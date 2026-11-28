@@ -51,7 +51,20 @@ const launch = () =>
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--no-sandbox"],
   });
 
+const consoleErrors = [];
+const watchPage = (pg) => {
+  pg.on("console", (m) => { if (m.type() === "error") consoleErrors.push(`${new URL(pg.url() || "about:blank").pathname}: ${m.text()}`); });
+  pg.on("pageerror", (e) => consoleErrors.push(`${pg.url()}: pageerror ${e.message}`));
+};
+const watchCtx = (c) => {
+  c.on("page", (pg) => { if (pg.url().startsWith("chrome-extension://") || true) watchPage(pg); });
+  for (const w of c.serviceWorkers()) w.on?.("console", (m) => { if (m.type() === "error") consoleErrors.push(`sw: ${m.text()}`); });
+  c.on("serviceworker", (w) => w.on?.("console", (m) => { if (m.type() === "error") consoleErrors.push(`sw: ${m.text()}`); }));
+};
 let ctx = await launch();
+watchCtx(ctx);
+let phrase = "";
+let address = "";
 try {
   let [sw] = ctx.serviceWorkers();
   sw ??= await ctx.waitForEvent("serviceworker", { timeout: 15000 });
@@ -65,12 +78,13 @@ try {
   check("popup opens with DEVNET badge", true);
   const words = await popup.locator(".words span").count();
   check("create screen shows 12-word phrase", words === 12, `${words} words`);
+  phrase = (await popup.locator(".words span").allTextContents()).map((w) => w.trim().replace(/^\d+[.)]?\s*/, "")).join(" ");
   await popup.getByLabel("I saved my recovery phrase").check();
   await popup.getByPlaceholder("At least 8 characters").fill("test-password-123");
   await popup.getByPlaceholder("Confirm password").fill("test-password-123");
   await popup.getByRole("button", { name: "Create wallet" }).click();
   await popup.getByText("Devnet balance").waitFor({ timeout: 20000 });
-  const address = (await popup.locator(".mono").first().textContent())?.trim();
+  address = (await popup.locator(".mono").first().textContent())?.trim();
   check("wallet created, address shown", address && address.length >= 32, address);
   await popup.waitForFunction(() => !document.querySelector(".balance")?.textContent?.includes("…"), null, { timeout: 15000 }).catch(() => {});
   check("devnet balance loads", (await popup.locator(".balance").textContent())?.includes("SOL"), await popup.locator(".balance").textContent());
@@ -208,6 +222,7 @@ try {
   // ---- browser restart: session is gone, password needed again
   await ctx.close();
   ctx = await launch();
+  watchCtx(ctx);
   [sw] = ctx.serviceWorkers();
   sw ??= await ctx.waitForEvent("serviceworker", { timeout: 15000 });
   const p2 = await ctx.newPage();
@@ -215,6 +230,18 @@ try {
   await p2.getByText("Locked").waitFor({ timeout: 10000 }).then(() => check("after browser restart the wallet is locked", true), () => check("after browser restart the wallet is locked", false));
   const after = await sw.evaluate(async () => ({ s: Object.keys(await chrome.storage.session.get(null)), l: Object.keys(await chrome.storage.local.get(null)) }));
   check("restart: session empty, vault persisted", after.s.length === 0 && after.l.includes("vault"), JSON.stringify(after));
+
+  // ---- seed phrase round-trip: wipe extension storage, restore from the 12 words, same address
+  await sw.evaluate(async () => { await chrome.storage.local.clear(); await chrome.storage.session.clear(); });
+  await p2.reload();
+  await p2.getByRole("button", { name: "Import phrase" }).click();
+  await p2.getByPlaceholder("12 or 24 words separated by spaces").fill(phrase);
+  await p2.getByPlaceholder("At least 8 characters").fill("restore-pass-456");
+  await p2.getByPlaceholder("Confirm password").fill("restore-pass-456");
+  await p2.getByRole("button", { name: "Import wallet" }).click();
+  await p2.getByText("Devnet balance").waitFor({ timeout: 20000 });
+  const restored = (await p2.locator(".mono").first().textContent())?.trim();
+  check("wipe + restore from 12-word phrase gives the same address", restored === address && phrase.split(" ").length === 12, `${restored} vs ${address}`);
 } catch (e) {
   check("smoke run completed without exception", false, e.stack?.split("\n").slice(0, 4).join(" | "));
 } finally {
@@ -223,6 +250,9 @@ try {
   rmSync(userDataDir, { recursive: true, force: true });
   rmSync(out, { recursive: true, force: true });
 }
+const realErrors = consoleErrors.filter((e) => !/net::ERR_|Failed to load resource|429/.test(e));
+check("no console/CSP errors in popup, approval window or service worker", realErrors.length === 0, realErrors.slice(0, 5).join(" || "));
+if (consoleErrors.length !== realErrors.length) console.log("network-only console messages ignored:", consoleErrors.length - realErrors.length);
 const failed = results.filter((x) => !x.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
 process.exit(failed.length ? 1 : 0);
