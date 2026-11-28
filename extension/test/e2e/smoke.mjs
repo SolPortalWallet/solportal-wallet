@@ -57,7 +57,7 @@ const watchPage = (pg) => {
   pg.on("pageerror", (e) => consoleErrors.push(`${pg.url()}: pageerror ${e.message}`));
 };
 const watchCtx = (c) => {
-  c.on("page", (pg) => { if (pg.url().startsWith("chrome-extension://") || true) watchPage(pg); });
+  c.on("page", (pg) => { watchPage(pg); });
   for (const w of c.serviceWorkers()) w.on?.("console", (m) => { if (m.type() === "error") consoleErrors.push(`sw: ${m.text()}`); });
   c.on("serviceworker", (w) => w.on?.("console", (m) => { if (m.type() === "error") consoleErrors.push(`sw: ${m.text()}`); }));
 };
