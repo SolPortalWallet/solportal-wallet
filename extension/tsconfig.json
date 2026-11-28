@@ -1,0 +1,10 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": ["chrome", "node", "vite/client"],
+    "baseUrl": "..",
+    "paths": { "@/*": ["./src/*"] }
+  },
+  "include": ["src", "test", "build.mjs"],
+  "exclude": ["test/e2e/*.mjs", "dist"]
+}

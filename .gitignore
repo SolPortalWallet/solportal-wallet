@@ -16,3 +16,6 @@ screenshots
 .DS_Store
 .node_modules.lock
 AGENTS.md
+
+# extension e2e artifacts
+extension/test/e2e/*.png

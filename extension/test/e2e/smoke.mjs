@@ -1,0 +1,228 @@
+/* global chrome */
+// Headless smoke test: loads extension/dist into Chromium and drives popup, approval
+// window and a local Wallet Standard dApp. No transaction is ever broadcast; the one
+// transaction preview is rejected. Run: node extension/test/e2e/smoke.mjs
+import { chromium } from "playwright";
+import { build } from "vite";
+import http from "node:http";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { Connection, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const dist = resolve(here, "../../dist");
+const out = mkdtempSync(join(tmpdir(), "sp-dapp-"));
+await build({
+  configFile: false,
+  logLevel: "warn",
+  publicDir: false,
+  define: { "process.env.NODE_ENV": '"production"' },
+  build: { outDir: out, emptyOutDir: true, lib: { entry: join(here, "dapp.ts"), name: "dapp", formats: ["iife"], fileName: () => "dapp.js" } },
+});
+const dappJs = readFileSync(join(out, "dapp.js"), "utf8");
+const server = http.createServer((req, res) => {
+  if (req.url === "/dapp.js") return res.writeHead(200, { "content-type": "text/javascript" }).end(dappJs);
+  res.writeHead(200, { "content-type": "text/html" }).end('<!doctype html><title>dapp</title><script src="/dapp.js"></script><body>test dapp</body>');
+});
+await new Promise((r) => server.listen(0, "127.0.0.1", r));
+const DAPP = `http://localhost:${server.address().port}/`;
+
+const results = [];
+const check = (name, cond, detail = "") => {
+  results.push({ name, ok: !!cond, detail });
+  console.log(`${cond ? "PASS" : "FAIL"} ${name}${detail ? ` :: ${detail}` : ""}`);
+};
+
+const userDataDir = mkdtempSync(join(tmpdir(), "sp-profile-"));
+// If the environment routes egress through an HTTP proxy, hand it to Chromium too (never printed).
+const proxyEnv = process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy;
+let proxy;
+if (proxyEnv) {
+  const u = new URL(proxyEnv);
+  proxy = { server: `${u.protocol}//${u.host}`, bypass: "localhost,127.0.0.1", ...(u.username ? { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) } : {}) };
+}
+const launch = () =>
+  chromium.launchPersistentContext(userDataDir, {
+    channel: "chromium",
+    headless: true,
+    ...(proxy ? { proxy } : {}),
+    args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--no-sandbox"],
+  });
+
+let ctx = await launch();
+try {
+  let [sw] = ctx.serviceWorkers();
+  sw ??= await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  const extId = new URL(sw.url()).host;
+  check("service worker registers", sw.url().endsWith("/background.js"), sw.url());
+
+  // ---- popup: create wallet
+  const popup = await ctx.newPage();
+  await popup.goto(`chrome-extension://${extId}/popup.html`);
+  await popup.getByText("DEVNET", { exact: true }).waitFor();
+  check("popup opens with DEVNET badge", true);
+  const words = await popup.locator(".words span").count();
+  check("create screen shows 12-word phrase", words === 12, `${words} words`);
+  await popup.getByLabel("I saved my recovery phrase").check();
+  await popup.getByPlaceholder("At least 8 characters").fill("test-password-123");
+  await popup.getByPlaceholder("Confirm password").fill("test-password-123");
+  await popup.getByRole("button", { name: "Create wallet" }).click();
+  await popup.getByText("Devnet balance").waitFor({ timeout: 20000 });
+  const address = (await popup.locator(".mono").first().textContent())?.trim();
+  check("wallet created, address shown", address && address.length >= 32, address);
+  await popup.waitForFunction(() => !document.querySelector(".balance")?.textContent?.includes("…"), null, { timeout: 15000 }).catch(() => {});
+  check("devnet balance loads", (await popup.locator(".balance").textContent())?.includes("SOL"), await popup.locator(".balance").textContent());
+
+  // storage contents: vault is ciphertext, no plaintext phrase/key in local storage
+  const store = await sw.evaluate(async () => ({ local: await chrome.storage.local.get(null), session: Object.keys(await chrome.storage.session.get(null)) }));
+  check("local storage holds only ciphertext vault + public data", store.local.vault?.ct && !JSON.stringify(store.local).match(/"phrase"|secretKey|mnemonic/), Object.keys(store.local).join(","));
+  check("decrypted key lives in session storage", store.session.includes("sk"), store.session.join(","));
+
+  // ---- dApp discovery
+  const dapp = await ctx.newPage();
+  await dapp.goto(DAPP);
+  await dapp.waitForFunction(() => typeof window.__wallets === "function");
+  const wallets = await dapp.evaluate(() => window.__wallets());
+  const sp = wallets.find((w) => w.name.startsWith("SolPortal"));
+  check("dApp sees wallet via getWallets()", !!sp, JSON.stringify(wallets));
+  check("chains = solana:devnet only", JSON.stringify(sp?.chains) === '["solana:devnet"]', JSON.stringify(sp?.chains));
+  const need = ["standard:connect", "standard:disconnect", "standard:events", "solana:signMessage", "solana:signTransaction", "solana:signAndSendTransaction", "solana:signAllTransactions"];
+  check("all required features present", need.every((f) => sp?.features.includes(f)), sp?.features.join(","));
+  const globals = await dapp.evaluate(() => window.__hasWindowSolana());
+  check("does not define window.solana / window.phantom", !globals.solana && !globals.phantom, JSON.stringify(globals));
+
+  const nextApproval = () => ctx.waitForEvent("page", { predicate: (p) => p.url().includes("/approve.html"), timeout: 15000 });
+
+  // silent connect before approval -> no accounts, no popup
+  const silent = await dapp.evaluate(() => window.__connect(true));
+  check("silent connect before approval returns no accounts", silent.accounts?.length === 0, JSON.stringify(silent));
+
+  // connect -> reject
+  let ap = nextApproval();
+  let call = dapp.evaluate(() => window.__connect());
+  let win = await ap;
+  await win.getByText("Connect to this site").waitFor();
+  check("approval window shows site origin", (await win.locator(".origin").textContent()) === new URL(DAPP).origin);
+  await win.getByRole("button", { name: "Reject" }).click();
+  let r = await call;
+  check("reject returns 4001 User rejected", r.error?.code === 4001, JSON.stringify(r));
+
+  // connect -> close window
+  ap = nextApproval();
+  call = dapp.evaluate(() => window.__connect());
+  win = await ap;
+  await win.getByText("Connect to this site").waitFor();
+  await win.close();
+  r = await Promise.race([call, new Promise((res) => setTimeout(() => res({ timeout: true }), 10000))]);
+  check("closing the approval window = 4001 rejection (no hang)", r.error?.code === 4001, JSON.stringify(r));
+
+  // signMessage before connect -> unauthorized
+  r = await dapp.evaluate(() => window.__signTx("AA==", "solana:devnet"));
+  check("signing before connect is refused", !!r.error, JSON.stringify(r));
+
+  // connect -> approve
+  ap = nextApproval();
+  call = dapp.evaluate(() => window.__connect());
+  win = await ap;
+  await win.getByRole("button", { name: "Approve" }).click();
+  r = await call;
+  check("connect approved returns the wallet address", r.accounts?.[0] === address, JSON.stringify(r));
+
+  // signMessage -> approve
+  ap = nextApproval();
+  call = dapp.evaluate(() => window.__signMessage("Hello from the SolPortal smoke test (devnet)"));
+  win = await ap;
+  await win.getByText("Hello from the SolPortal smoke test").waitFor();
+  await win.getByRole("button", { name: "Approve" }).click();
+  r = await call;
+  check("signMessage approved returns a 64-byte signature", r.sigLen === 64, JSON.stringify(r).slice(0, 80));
+
+  // mainnet refused without any popup
+  r = await dapp.evaluate(() => window.__signAndSend("AA==", "solana:mainnet"));
+  check("solana:mainnet request refused (4901, devnet-only)", r.error?.code === 4901 && /devnet-only/.test(r.error.message), JSON.stringify(r));
+
+  // transaction preview (simulated on devnet), then reject. Nothing is signed or sent.
+  const conn = new Connection("https://api.devnet.solana.com", "confirmed");
+  const { blockhash } = await conn.getLatestBlockhash();
+  const me = new PublicKey(address);
+  const dest = new PublicKey("11111111111111111111111111111112");
+  const tx = new Transaction({ feePayer: me, recentBlockhash: blockhash }).add(SystemProgram.transfer({ fromPubkey: me, toPubkey: dest, lamports: 1000 }));
+  const txB64 = tx.serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+  ap = nextApproval();
+  call = dapp.evaluate((t) => window.__signTx(t, "solana:devnet"), txB64);
+  win = await ap;
+  await win.getByText("Sign a transaction").waitFor();
+  await win.waitForFunction(() => !document.body.innerText.includes("Simulating on devnet"), null, { timeout: 20000 });
+  const preview = await win.locator("body").innerText();
+  check("tx preview shows destination + simulation result", /Sends 0\.000001 SOL to/.test(preview) && /(SOL|Simulation failed)/.test(preview), preview.replace(/\s+/g, " ").slice(0, 300));
+  await win.screenshot({ path: join(here, "approve-tx.png") });
+  await win.getByRole("button", { name: "Reject" }).click();
+  r = await call;
+  check("tx reject returns 4001", r.error?.code === 4001, JSON.stringify(r));
+
+  // ---- service worker sleep / wake: stop the worker via CDP, then use the wallet again
+  const browserCdp = await ctx.browser()?.newBrowserCDPSession?.().catch(() => null);
+  let stopped = false;
+  try {
+    const cdp = browserCdp ?? (await ctx.newCDPSession(popup));
+    const { targetInfos } = await cdp.send("Target.getTargets");
+    const t = targetInfos.find((x) => x.type === "service_worker" && x.url.includes(extId));
+    if (t) {
+      await cdp.send("Target.closeTarget", { targetId: t.targetId });
+      stopped = true;
+    }
+  } catch (e) {
+    console.log("could not stop SW via CDP:", e.message);
+  }
+  await new Promise((res) => setTimeout(res, 1500));
+  r = await dapp.evaluate(() => window.__connect(true));
+  check(`after SW ${stopped ? "was stopped" : "(stop not possible)"}, request wakes it and state survives`, r.accounts?.[0] === address, JSON.stringify(r));
+  await popup.reload();
+  await popup.getByText("Devnet balance").waitFor({ timeout: 10000 }).then(() => check("still unlocked after SW restart (session storage)", true), () => check("still unlocked after SW restart (session storage)", false));
+
+  // ---- manual lock wipes session
+  await popup.getByRole("button", { name: "Lock" }).click();
+  await popup.getByText("Locked").waitFor();
+  [sw] = ctx.serviceWorkers();
+  sw ??= await ctx.waitForEvent("serviceworker");
+  const sess = await sw.evaluate(async () => Object.keys(await chrome.storage.session.get(null)));
+  check("manual lock wipes session storage", sess.length === 0, JSON.stringify(sess));
+  await popup.getByPlaceholder("Password").fill("wrong-password");
+  await popup.getByRole("button", { name: "Unlock" }).click();
+  await popup.getByText("Wrong password").waitFor({ timeout: 10000 }).then(() => check("wrong password rejected", true), () => check("wrong password rejected", false));
+
+  // locked wallet: request opens approval with unlock form
+  ap = nextApproval();
+  call = dapp.evaluate(() => window.__signMessage("locked test"));
+  win = await ap;
+  await win.getByText("Unlock to continue").waitFor().then(() => check("approval while locked asks for the password", true), () => check("approval while locked asks for the password", false));
+  await win.getByPlaceholder("Password").fill("test-password-123");
+  await win.getByRole("button", { name: "Unlock" }).click();
+  await win.getByRole("button", { name: "Approve" }).click();
+  r = await call;
+  check("unlock in approval window then approve works", r.sigLen === 64, JSON.stringify(r).slice(0, 60));
+  await win.waitForEvent("close", { timeout: 5000 }).catch(() => {});
+
+  // ---- browser restart: session is gone, password needed again
+  await ctx.close();
+  ctx = await launch();
+  [sw] = ctx.serviceWorkers();
+  sw ??= await ctx.waitForEvent("serviceworker", { timeout: 15000 });
+  const p2 = await ctx.newPage();
+  await p2.goto(`chrome-extension://${extId}/popup.html`);
+  await p2.getByText("Locked").waitFor({ timeout: 10000 }).then(() => check("after browser restart the wallet is locked", true), () => check("after browser restart the wallet is locked", false));
+  const after = await sw.evaluate(async () => ({ s: Object.keys(await chrome.storage.session.get(null)), l: Object.keys(await chrome.storage.local.get(null)) }));
+  check("restart: session empty, vault persisted", after.s.length === 0 && after.l.includes("vault"), JSON.stringify(after));
+} catch (e) {
+  check("smoke run completed without exception", false, e.stack?.split("\n").slice(0, 4).join(" | "));
+} finally {
+  await ctx.close().catch(() => {});
+  server.close();
+  rmSync(userDataDir, { recursive: true, force: true });
+  rmSync(out, { recursive: true, force: true });
+}
+const failed = results.filter((x) => !x.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+process.exit(failed.length ? 1 : 0);

@@ -11,6 +11,8 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
+import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
+import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
 import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
@@ -22,6 +24,7 @@ import { Route as ApiPortfolioHistoryRouteImport } from './routes/api/portfolio-
 import { Route as ApiPriceRouteImport } from './routes/api/price'
 import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
+import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
@@ -38,6 +41,16 @@ const IndexRoute = IndexRouteImport.update({
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
   id: '/api/client-error',
   path: '/api/client-error',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDevnetRoute = ApiDevnetRouteImport.update({
+  id: '/api/devnet',
+  path: '/api/devnet',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDevnetFaucetRoute = ApiDevnetFaucetRouteImport.update({
+  id: '/api/devnet-faucet',
+  path: '/api/devnet-faucet',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExploreRoute = ApiExploreRouteImport.update({
@@ -95,6 +108,11 @@ const ApiQuoteRoute = ApiQuoteRouteImport.update({
   path: '/api/quote',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSparksRoute = ApiSparksRouteImport.update({
+  id: '/api/sparks',
+  path: '/api/sparks',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiStakeRoute = ApiStakeRouteImport.update({
   id: '/api/stake',
   path: '/api/stake',
@@ -134,6 +152,8 @@ const ApiWalletRoute = ApiWalletRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/devnet': typeof ApiDevnetRoute
+  '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -145,6 +165,7 @@ export interface FileRoutesByFullPath {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
@@ -156,6 +177,8 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/devnet': typeof ApiDevnetRoute
+  '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -167,6 +190,7 @@ export interface FileRoutesByTo {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
@@ -179,6 +203,8 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/devnet': typeof ApiDevnetRoute
+  '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -190,6 +216,7 @@ export interface FileRoutesById {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
@@ -203,6 +230,8 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/api/client-error'
+    | '/api/devnet'
+    | '/api/devnet-faucet'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -214,6 +243,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
@@ -225,6 +255,8 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/api/client-error'
+    | '/api/devnet'
+    | '/api/devnet-faucet'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -236,6 +268,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
@@ -247,6 +280,8 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/api/client-error'
+    | '/api/devnet'
+    | '/api/devnet-faucet'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -258,6 +293,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
@@ -270,6 +306,8 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
+  ApiDevnetRoute: typeof ApiDevnetRoute
+  ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
   ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
@@ -281,6 +319,7 @@ export interface RootRouteChildren {
   ApiPriceRoute: typeof ApiPriceRoute
   ApiPricesRoute: typeof ApiPricesRoute
   ApiQuoteRoute: typeof ApiQuoteRoute
+  ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiSupportRoute: typeof ApiSupportRoute
@@ -304,6 +343,20 @@ declare module '@tanstack/react-router' {
       path: '/api/client-error'
       fullPath: '/api/client-error'
       preLoaderRoute: typeof ApiClientErrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/devnet': {
+      id: '/api/devnet'
+      path: '/api/devnet'
+      fullPath: '/api/devnet'
+      preLoaderRoute: typeof ApiDevnetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/devnet-faucet': {
+      id: '/api/devnet-faucet'
+      path: '/api/devnet-faucet'
+      fullPath: '/api/devnet-faucet'
+      preLoaderRoute: typeof ApiDevnetFaucetRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/explore': {
@@ -383,6 +436,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiQuoteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/sparks': {
+      id: '/api/sparks'
+      path: '/api/sparks'
+      fullPath: '/api/sparks'
+      preLoaderRoute: typeof ApiSparksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/stake': {
       id: '/api/stake'
       path: '/api/stake'
@@ -438,6 +498,8 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
+  ApiDevnetRoute: ApiDevnetRoute,
+  ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
   ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
@@ -449,6 +511,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPriceRoute: ApiPriceRoute,
   ApiPricesRoute: ApiPricesRoute,
   ApiQuoteRoute: ApiQuoteRoute,
+  ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiSupportRoute: ApiSupportRoute,

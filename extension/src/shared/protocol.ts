@@ -1,0 +1,98 @@
+/** Messages between inpage <-> content <-> service worker <-> extension pages. */
+
+export const DEVNET_CHAIN = "solana:devnet" as const;
+export const DEVNET_RPC = "https://api.devnet.solana.com";
+export const FAUCET_URL = "https://faucet.solana.com";
+export const AUTO_LOCK_MINUTES = 15;
+
+/** Tags on window.postMessage between the MAIN-world inpage script and the content script. */
+export const INPAGE_TAG = "solportal:inpage";
+export const CONTENT_TAG = "solportal:content";
+
+export const DAPP_METHODS = [
+  "standard:connect",
+  "standard:disconnect",
+  "solana:signMessage",
+  "solana:signTransaction",
+  "solana:signAllTransactions",
+  "solana:signAndSendTransaction",
+] as const;
+export type DappMethod = (typeof DAPP_METHODS)[number];
+
+/** EIP-1193 / Phantom-style codes so dApps show the right message. */
+export const ERR = {
+  USER_REJECTED: { code: 4001, message: "User rejected the request." },
+  UNAUTHORIZED: { code: 4100, message: "The requested method and/or account has not been authorized by the user." },
+  UNSUPPORTED_CHAIN: {
+    code: 4901,
+    message: "SolPortal extension is devnet-only. Mainnet (and any chain other than solana:devnet) is refused.",
+  },
+  INVALID: { code: -32602, message: "Invalid request." },
+  INTERNAL: { code: -32603, message: "Internal error." },
+} as const;
+
+export type WalletError = { code: number; message: string };
+
+/** Serializable params (Uint8Array -> base64) as they cross the content script. */
+export type DappParams =
+  | { method: "standard:connect"; silent?: boolean }
+  | { method: "standard:disconnect" }
+  | { method: "solana:signMessage"; message: string; chain?: string }
+  | {
+      method: "solana:signTransaction" | "solana:signAllTransactions";
+      transactions: string[];
+      chain?: string;
+    }
+  | {
+      method: "solana:signAndSendTransaction";
+      transaction: string;
+      chain?: string;
+      options?: { skipPreflight?: boolean; maxRetries?: number; preflightCommitment?: string; minContextSlot?: number };
+    };
+
+export type InpageRequest = { tag: typeof INPAGE_TAG; id: string; params: DappParams };
+export type ContentResponse = {
+  tag: typeof CONTENT_TAG;
+  id: string;
+  ok: boolean;
+  result?: unknown;
+  error?: WalletError;
+};
+
+/** Content script -> service worker */
+export type DappRequestMsg = { type: "dapp:request"; id: string; params: DappParams };
+/** Service worker -> content script (tabs.sendMessage) */
+export type DappResultMsg = { type: "dapp:result"; id: string; ok: boolean; result?: unknown; error?: WalletError };
+
+export function isChainAllowed(chain: string | undefined): boolean {
+  return chain === undefined || chain === DEVNET_CHAIN;
+}
+
+export function isDappParams(value: unknown): value is DappParams {
+  if (!value || typeof value !== "object") return false;
+  const p = value as Record<string, unknown>;
+  if (!DAPP_METHODS.includes(p.method as DappMethod)) return false;
+  if (p.chain !== undefined && typeof p.chain !== "string") return false;
+  switch (p.method) {
+    case "solana:signMessage":
+      return typeof p.message === "string" && p.message.length < 1_000_000;
+    case "solana:signTransaction":
+    case "solana:signAllTransactions":
+      return (
+        Array.isArray(p.transactions) &&
+        p.transactions.length > 0 &&
+        p.transactions.length <= 50 &&
+        p.transactions.every((t) => typeof t === "string" && t.length < 10_000)
+      );
+    case "solana:signAndSendTransaction":
+      return typeof p.transaction === "string" && p.transaction.length < 10_000;
+    default:
+      return true;
+  }
+}
+
+export function isInpageRequest(value: unknown): value is InpageRequest {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  return v.tag === INPAGE_TAG && typeof v.id === "string" && v.id.length <= 64 && isDappParams(v.params);
+}
