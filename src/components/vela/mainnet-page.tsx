@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, Check, Copy, ExternalLink, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, Check, ChevronsRight, Copy, ExternalLink, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import {
   CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
@@ -16,14 +16,17 @@ import {
   createVaultRecord,
   formatSol,
   lamportsToInput,
-  maxSendLamports,
   newMnemonic,
   parseImport,
   parseSolToLamports,
   quizPickCorrect,
   quizWrongMessage,
+  overCap,
+  remainingAfterSend,
   removeConfirmed,
   sendAllLamports,
+  swipeConfirms,
+  swipeProgress,
   unlockVaultRecord,
   validateRecipient,
   type QuizQuestion,
@@ -668,6 +671,10 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
             balance={balance}
             rentMin={rentMin}
             onClose={() => setSending(false)}
+            onFinished={() => {
+              setSending(false);
+              void refresh();
+            }}
             onDone={() => {
               void refresh();
               window.setTimeout(() => void refresh(), 4000);
@@ -718,19 +725,145 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
 
 /* ---------------- 4. send ---------------- */
 
-type Stage = { kind: "form" } | { kind: "preparing" } | { kind: "confirm"; p: Prepared; to: string; lamports: number } | { kind: "sending"; sig: string | null } | { kind: "done"; sig: string };
+type Stage =
+  | { kind: "form" }
+  | { kind: "preparing" }
+  | { kind: "confirm"; p: Prepared; to: string; lamports: number; remaining: number; all: boolean }
+  | { kind: "sending"; sig: string | null }
+  | { kind: "done"; sig: string };
+
+const THUMB_PX = 52;
+
+/**
+ * Swipe-to-confirm: drag the gold thumb to the end (90%+ of its travel) to sign and send.
+ * Releasing early snaps back. Enter or Space confirms for keyboard and screen-reader users.
+ * Fires at most once per mount.
+ */
+function SwipeToSend({ label, disabled, onConfirm }: { label: string; disabled: boolean; onConfirm: () => void }) {
+  const trackRef = useRef<HTMLDivElement>(null);
+  const start = useRef<{ x: number; id: number } | null>(null);
+  const fired = useRef(false);
+  const [progress, setProgress] = useState(0);
+  const [dragging, setDragging] = useState(false);
+  const [done, setDone] = useState(false);
+  const inactive = disabled || done;
+
+  function fire() {
+    if (fired.current || disabled) return;
+    fired.current = true;
+    setDone(true);
+    setProgress(1);
+    try {
+      navigator.vibrate?.(20);
+    } catch {
+      /* no haptics (iOS Safari) */
+    }
+    onConfirm();
+  }
+
+  function progressAt(clientX: number): number {
+    const width = trackRef.current?.getBoundingClientRect().width ?? 0;
+    return swipeProgress(clientX - (start.current?.x ?? clientX), width - 8, THUMB_PX);
+  }
+
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
+    if (inactive || (e.pointerType === "mouse" && e.button !== 0)) return;
+    start.current = { x: e.clientX, id: e.pointerId };
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setDragging(true);
+  }
+  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!start.current || start.current.id !== e.pointerId || inactive) return;
+    setProgress(progressAt(e.clientX));
+  }
+  function onPointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
+    if (!start.current || start.current.id !== e.pointerId) return;
+    const p = progressAt(e.clientX);
+    start.current = null;
+    setDragging(false);
+    if (e.type === "pointerup" && swipeConfirms(p)) fire();
+    else setProgress(0);
+  }
+  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fire();
+    }
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      role="button"
+      tabIndex={inactive ? -1 : 0}
+      aria-label={done ? "Sending" : label}
+      aria-disabled={inactive}
+      data-swipe-progress={progress.toFixed(2)}
+      onKeyDown={onKeyDown}
+      className={`relative h-[60px] w-full overflow-hidden rounded-full border border-[#e0b86a]/40 bg-[#100e0b] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#e0b86a]/70 ${
+        disabled ? "opacity-45" : ""
+      }`}
+      style={{ touchAction: "pan-y", boxShadow: "inset 0 2px 6px rgb(0 0 0 / 0.55), inset 0 -1px 0 rgb(224 184 106 / 0.12)" }}
+    >
+      <span
+        aria-hidden
+        className="absolute inset-y-0 left-0 rounded-full"
+        style={{
+          width: `calc(${THUMB_PX + 8}px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
+          background: "linear-gradient(90deg, rgb(224 184 106 / 0.08), rgb(224 184 106 / 0.28))",
+          transition: dragging ? "none" : "width 220ms ease-out",
+        }}
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-0 flex items-center justify-center pl-10 text-sm font-semibold tracking-wide text-[#e0b86a]"
+        style={{ opacity: done ? 1 : Math.max(0, 1 - progress * 1.6) }}
+      >
+        {done ? (
+          <>
+            <RefreshCw className="mr-2 size-4 animate-spin" aria-hidden /> Sending…
+          </>
+        ) : (
+          "Swipe to send"
+        )}
+      </span>
+      <div
+        aria-hidden
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerEnd}
+        onPointerCancel={onPointerEnd}
+        className={`absolute top-[3px] grid place-items-center rounded-full text-[#15130f] ${inactive ? "" : "cursor-grab active:cursor-grabbing"}`}
+        style={{
+          width: THUMB_PX,
+          height: THUMB_PX,
+          left: `calc(3px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
+          transition: dragging ? "none" : "left 220ms ease-out",
+          background: "linear-gradient(145deg, #f3d899 0%, #e0b86a 45%, #b48a3e 100%)",
+          boxShadow: "0 2px 8px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 245 220 / 0.6), inset 0 -2px 3px rgb(90 64 20 / 0.45)",
+          touchAction: "pan-y",
+        }}
+      >
+        {done ? <Check className="size-5" /> : <ChevronsRight className="size-6" />}
+      </div>
+    </div>
+  );
+}
 
 function SendPanel({
   address,
   balance,
   rentMin,
   onClose,
+  onFinished,
   onDone,
 }: {
   address: string;
   balance: number | null;
   rentMin: number;
   onClose: () => void;
+  /** Done on the success screen: close the card and refresh the balance. */
+  onFinished: () => void;
   onDone: () => void;
 }) {
   const [to, setTo] = useState("");
@@ -739,6 +872,9 @@ function SendPanel({
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const [error, setError] = useState<string | null>(null);
   const [fullTo, setFullTo] = useState(false);
+  /** Set by "Send all"; cleared when the amount is edited. Review then re-reads the balance and the real fee. */
+  const [sendAll, setSendAll] = useState(false);
+  const sendingRef = useRef(false);
 
   const recipient = to.trim() ? validateRecipient(to, address) : null;
   const lamports = parseSolToLamports(amount);
@@ -766,8 +902,23 @@ function SendPanel({
     setError(null);
     setStage({ kind: "preparing" });
     try {
+      if (sendAll) {
+        // Empty the wallet to exactly 0: fresh balance minus the fee the network quotes for this message.
+        const fresh = await getBalanceLamports(address);
+        let amt = sendAllLamports(fresh, DEFAULT_FEE_LAMPORTS);
+        let p = await prepareTransfer(address, validTo, amt);
+        if (p.feeLamports !== DEFAULT_FEE_LAMPORTS) {
+          amt = sendAllLamports(fresh, p.feeLamports);
+          p = await prepareTransfer(address, validTo, amt);
+        }
+        const recheck = checkSend({ amountLamports: amt, balanceLamports: fresh, feeLamports: p.feeLamports, recipientExists: exists, rentMinLamports: rentMin });
+        if (!recheck.ok) throw new Error(recheck.reason);
+        setAmount(lamportsToInput(amt));
+        setStage({ kind: "confirm", p, to: validTo, lamports: amt, remaining: remainingAfterSend(fresh, amt, p.feeLamports), all: true });
+        return;
+      }
       const p = await prepareTransfer(address, validTo, lamports);
-      setStage({ kind: "confirm", p, to: validTo, lamports });
+      setStage({ kind: "confirm", p, to: validTo, lamports, remaining: balance === null ? 0 : remainingAfterSend(balance, lamports, p.feeLamports), all: false });
     } catch (e) {
       setError(errText(e));
       setStage({ kind: "form" });
@@ -775,6 +926,8 @@ function SendPanel({
   }
 
   async function send(p: Prepared) {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setError(null);
     setStage({ kind: "sending", sig: null });
     try {
@@ -785,6 +938,8 @@ function SendPanel({
       setError(errText(e));
       setStage({ kind: "form" });
       onDone();
+    } finally {
+      sendingRef.current = false;
     }
   }
 
@@ -822,31 +977,33 @@ function SendPanel({
               <input
                 inputMode="decimal"
                 value={amount}
-                onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                onChange={(e) => {
+                  setSendAll(false);
+                  setAmount(e.target.value.replace(/[^0-9.]/g, ""));
+                }}
                 placeholder="0.00"
                 className={`${inputCls} tabular-nums`}
               />
               <button
                 type="button"
                 disabled={balance === null}
-                onClick={() => balance !== null && setAmount(lamportsToInput(maxSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin)))}
-                className="h-12 shrink-0 rounded-control border border-[#e0b86a]/50 px-4 text-sm font-semibold text-[#e0b86a] disabled:opacity-40"
+                aria-pressed={sendAll}
+                onClick={() => {
+                  if (balance === null) return;
+                  setSendAll(true);
+                  setAmount(lamportsToInput(sendAllLamports(balance, DEFAULT_FEE_LAMPORTS)));
+                }}
+                className={`h-12 shrink-0 rounded-control border px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-40 ${
+                  sendAll ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-[#e0b86a]/50 text-[#e0b86a]"
+                }`}
               >
-                Max
+                Send all
               </button>
             </div>
           </Field>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] text-muted">
-            <span>Max keeps {formatSol(rentMin)} SOL so the account stays open.</span>
-            <button
-              type="button"
-              disabled={balance === null}
-              onClick={() => balance !== null && setAmount(lamportsToInput(sendAllLamports(balance, DEFAULT_FEE_LAMPORTS)))}
-              className="shrink-0 pl-2 text-[#e0b86a] disabled:opacity-40"
-            >
-              Send all
-            </button>
-          </div>
+          <p className="mt-1.5 text-[11px] text-muted">
+            {sendAll ? "Sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or use Send all.`}
+          </p>
 
           {amount && !check.ok ? (
             <p className={`mt-2 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p>
@@ -883,6 +1040,10 @@ function SendPanel({
               <dd className="tabular-nums">{formatSol(stage.p.feeLamports)} SOL</dd>
             </div>
             <div className="flex justify-between gap-3">
+              <dt className="text-muted">Left in this wallet</dt>
+              <dd className="tabular-nums">{formatSol(stage.remaining)} SOL</dd>
+            </div>
+            <div className="flex justify-between gap-3">
               <dt className="text-muted">Network</dt>
               <dd className="font-medium text-[#e0b86a]">Solana Mainnet</dd>
             </div>
@@ -893,11 +1054,17 @@ function SendPanel({
           </dl>
           {!stage.p.sim.ok ? <p className="mt-2 text-xs text-danger">{stage.p.sim.error}</p> : null}
           <p className="mt-2 text-xs text-muted">Real SOL. Final once sent; it can't be reversed.</p>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <GhostButton onClick={() => setStage({ kind: "form" })}>Back</GhostButton>
-            <PrimaryButton disabled={!stage.p.sim.ok} onClick={() => void send(stage.p)}>
-              Sign & send
-            </PrimaryButton>
+          <div className="mt-3">
+            <SwipeToSend
+              label={`Swipe to send ${formatSol(stage.lamports)} SOL. Press Enter or Space to send.`}
+              disabled={!stage.p.sim.ok || overCap(stage.lamports)}
+              onConfirm={() => void send(stage.p)}
+            />
+          </div>
+          <div className="mt-2">
+            <GhostButton onClick={() => setStage({ kind: "form" })} className="h-10 text-sm">
+              Back
+            </GhostButton>
           </div>
         </>
       ) : null}
@@ -926,17 +1093,8 @@ function SendPanel({
               Solscan <ExternalLink className="size-3" aria-hidden />
             </span>
           </a>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <GhostButton onClick={onClose}>Done</GhostButton>
-            <PrimaryButton
-              onClick={() => {
-                setTo("");
-                setAmount("");
-                setStage({ kind: "form" });
-              }}
-            >
-              Send again
-            </PrimaryButton>
+          <div className="mt-4">
+            <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
           </div>
         </div>
       ) : null}

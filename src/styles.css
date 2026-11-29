@@ -99,9 +99,9 @@
   overflow: hidden;
   background:
     radial-gradient(1200px 700px at 50% -8%, rgb(224 184 106 / 0.16), transparent 58%),
-    radial-gradient(900px 640px at 112% 6%, rgb(153 69 255 / 0.2), transparent 55%),
+    radial-gradient(900px 640px at 112% 6%, rgb(224 184 106 / 0.1), transparent 55%),
     radial-gradient(820px 620px at -8% 88%, rgb(20 241 149 / 0.12), transparent 52%),
-    linear-gradient(165deg, #0c0b12 0%, #09090b 42%, #0a1214 100%);
+    linear-gradient(165deg, #0e0d0a 0%, #09090b 42%, #0a1214 100%);
 }
 
 .app-atmosphere__orb {
@@ -123,8 +123,9 @@
   top: 8%;
 }
 
-.app-atmosphere__orb--violet {
-  --orb: rgb(153 69 255 / 0.36);
+.app-atmosphere__orb--amber {
+  /* Was violet; SolPortal stays gold, no purple anywhere. */
+  --orb: rgb(224 184 106 / 0.16);
   --orb-duration: 38s;
   animation-direction: alternate-reverse;
   width: min(80vw, 32rem);

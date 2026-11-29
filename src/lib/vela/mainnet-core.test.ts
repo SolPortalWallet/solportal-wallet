@@ -17,7 +17,11 @@ import {
   checkSend,
   createVaultRecord,
   lamportsToInput,
-  maxSendLamports,
+  leavesDust,
+  remainingAfterSend,
+  SWIPE_CONFIRM_AT,
+  swipeConfirms,
+  swipeProgress,
   overCap,
   parseImport,
   parseSolToLamports,
@@ -140,8 +144,7 @@ test("mainnet: 0.5 SOL beta cap", () => {
   assert.equal(over.ok, false);
   assert.equal(over.ok ? "" : over.reason, OVER_CAP_MESSAGE);
   assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
-  // Max and Send all never exceed the cap
-  assert.equal(maxSendLamports(10_000_000_000, 5000, RENT_EXEMPT_MIN_LAMPORTS), CAP_LAMPORTS);
+  // Send all never exceeds the cap
   assert.equal(sendAllLamports(10_000_000_000, 5000), CAP_LAMPORTS);
 });
 
@@ -162,17 +165,60 @@ test("mainnet: rent checks for a new recipient and for what's left behind", () =
   assert.match(dust.ok ? "" : dust.reason, /keep an account open/);
   // Send all (balance - fee, leaves 0): allowed
   assert.deepEqual(checkSend({ ...base, amountLamports: sendAllLamports(2_500_000, 5000), recipientExists: true }), { ok: true });
-  // Max leaves exactly the reserve: allowed
-  const max = maxSendLamports(2_500_000, 5000, rent);
-  assert.equal(max, 2_500_000 - 5000 - rent);
-  assert.deepEqual(checkSend({ ...base, amountLamports: max, recipientExists: true }), { ok: true });
+  // A partial send leaving exactly the rent minimum: allowed
+  const keepRent = 2_500_000 - 5000 - rent;
+  assert.deepEqual(checkSend({ ...base, amountLamports: keepRent, recipientExists: true }), { ok: true });
+  // One lamport more leaves rent - 1: blocked
+  assert.equal(checkSend({ ...base, amountLamports: keepRent + 1, recipientExists: true }).ok, false);
   // Not enough for amount + fee
   const broke = checkSend({ ...base, amountLamports: 2_500_000, recipientExists: true });
   assert.match(broke.ok ? "" : broke.reason, /Not enough SOL/);
   // Empty / unloaded
   assert.equal(checkSend({ ...base, amountLamports: null, recipientExists: true }).ok, false);
   assert.equal(checkSend({ ...base, balanceLamports: null, amountLamports: 1000, recipientExists: true }).ok, false);
-  assert.equal(maxSendLamports(1000, 5000, rent), 0);
+  assert.equal(sendAllLamports(1000, 5000), 0);
+});
+
+test("mainnet: Send all empties the wallet to exactly 0 (no rent reserve)", () => {
+  const rent = RENT_EXEMPT_MIN_LAMPORTS;
+  // Joe's case: after Send all, 0.00065024 SOL must not stay behind.
+  for (const balance of [2_500_000, 650_240 + 5000, rent + 5000, 123_456_789, 500_005_000]) {
+    const amt = sendAllLamports(balance, 5000);
+    assert.equal(amt, balance - 5000);
+    assert.equal(remainingAfterSend(balance, amt, 5000), 0);
+    assert.deepEqual(checkSend({ amountLamports: amt, balanceLamports: balance, feeLamports: 5000, recipientExists: true, rentMinLamports: rent }), { ok: true });
+  }
+  // Uses the real fee it is given, not a fixed one
+  assert.equal(sendAllLamports(1_000_000, 10_000), 990_000);
+  assert.equal(remainingAfterSend(1_000_000, 990_000, 10_000), 0);
+  // Exactly 0 remaining is not dust; 1 lamport up to rent - 1 is; rent and above is fine
+  assert.equal(leavesDust(0, rent), false);
+  assert.equal(leavesDust(1, rent), true);
+  assert.equal(leavesDust(650_240, rent), true);
+  assert.equal(leavesDust(rent - 1, rent), true);
+  assert.equal(leavesDust(rent, rent), false);
+  // Partial sends still keep rent: 0.00065024 SOL left behind is blocked
+  const partial = checkSend({ amountLamports: 2_500_000 - 5000 - 650_240, balanceLamports: 2_500_000, feeLamports: 5000, recipientExists: true, rentMinLamports: rent });
+  assert.equal(partial.ok, false);
+  assert.match(partial.ok ? "" : partial.reason, /Send all to empty the wallet/);
+  // Over the cap, Send all is capped and the remainder follows the rent rule
+  assert.equal(sendAllLamports(500_005_000 + 100, 5000), CAP_LAMPORTS);
+});
+
+test("mainnet: swipe-to-send threshold", () => {
+  assert.equal(SWIPE_CONFIRM_AT, 0.9);
+  // 300px track, 56px thumb: 244px of travel
+  assert.equal(swipeProgress(0, 300, 56), 0);
+  assert.equal(swipeProgress(-40, 300, 56), 0);
+  assert.equal(swipeProgress(244, 300, 56), 1);
+  assert.equal(swipeProgress(999, 300, 56), 1);
+  assert.equal(swipeProgress(122, 300, 56), 0.5);
+  assert.equal(swipeProgress(50, 0, 56), 0);
+  assert.equal(swipeProgress(Number.NaN, 300, 56), 0);
+  assert.equal(swipeConfirms(swipeProgress(219, 300, 56)), false); // 89.8%
+  assert.equal(swipeConfirms(swipeProgress(220, 300, 56)), true); // 90.2%
+  assert.equal(swipeConfirms(0.5), false);
+  assert.equal(swipeConfirms(1), true);
 });
 
 /* ---------------- recovery-phrase check ---------------- */

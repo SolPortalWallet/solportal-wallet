@@ -98,7 +98,7 @@ function Atmosphere() {
   return (
     <div className="app-atmosphere" aria-hidden="true">
       <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
-      <div className="app-atmosphere__orb app-atmosphere__orb--violet" />
+      <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
       <div className="app-atmosphere__orb app-atmosphere__orb--teal" />
       <div className="app-atmosphere__grain" />
     </div>

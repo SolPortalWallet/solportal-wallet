@@ -121,10 +121,12 @@ export function checkSend(s: SendInput): SendCheck {
     return { ok: false, reason: "Not enough SOL to cover the amount and the network fee.", blocking: true };
   }
   const left = s.balanceLamports - amt - s.feeLamports;
-  if (left > 0 && left < s.rentMinLamports) {
+  // Exactly 0 left is fine: Solana closes a system account that ends at 0 lamports (Send all).
+  // Only a nonzero remainder below the rent minimum is invalid.
+  if (leavesDust(left, s.rentMinLamports)) {
     return {
       ok: false,
-      reason: `This would leave ${formatSol(left)} SOL, below the ${formatSol(s.rentMinLamports)} SOL Solana requires to keep an account open. Use Max, or send everything minus the fee.`,
+      reason: `This would leave ${formatSol(left)} SOL, below the ${formatSol(s.rentMinLamports)} SOL Solana requires to keep an account open. Send less, or use Send all to empty the wallet.`,
       blocking: true,
     };
   }
@@ -138,12 +140,21 @@ export function checkSend(s: SendInput): SendCheck {
   return { ok: true };
 }
 
-/** Max: balance minus fee minus a reserve that keeps this account rent-exempt, and never over the beta cap. */
-export function maxSendLamports(balanceLamports: number, feeLamports: number, reserveLamports: number): number {
-  return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports - reserveLamports));
+/** A partial send must leave 0 (account closes) or at least the rent minimum. */
+export function leavesDust(remainingLamports: number, rentMinLamports: number): boolean {
+  return remainingLamports > 0 && remainingLamports < rentMinLamports;
 }
 
-/** Everything minus the fee (closes this account to 0, which Solana allows). Also capped. */
+/** What stays in this wallet after the send and its fee (never negative). */
+export function remainingAfterSend(balanceLamports: number, amountLamports: number, feeLamports: number): number {
+  return Math.max(0, balanceLamports - amountLamports - feeLamports);
+}
+
+/**
+ * Send all: balance minus the fee, so the wallet ends at exactly 0 lamports (Solana closes a
+ * system account at 0, so no rent reserve is kept). Capped at the beta limit; above the cap
+ * the remainder stays and checkSend applies the usual rent rule to it.
+ */
 export function sendAllLamports(balanceLamports: number, feeLamports: number): number {
   return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports));
 }
@@ -152,6 +163,22 @@ export function formatSol(lamports: number): string {
   const sol = lamports / LAMPORTS;
   if (sol === 0) return "0";
   return sol.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/* ---------------- swipe to send ---------------- */
+
+/** The thumb must reach this share of its travel before a release counts as a confirm. */
+export const SWIPE_CONFIRM_AT = 0.9;
+
+/** 0..1 progress of a thumb dragged `dx` px along a track; travel is track width minus thumb width. */
+export function swipeProgress(dx: number, trackWidth: number, thumbWidth: number): number {
+  const travel = trackWidth - thumbWidth;
+  if (!(travel > 0) || !Number.isFinite(dx)) return 0;
+  return Math.min(1, Math.max(0, dx / travel));
+}
+
+export function swipeConfirms(progress: number): boolean {
+  return progress >= SWIPE_CONFIRM_AT;
 }
 
 /* ---------------- import / vault ---------------- */
