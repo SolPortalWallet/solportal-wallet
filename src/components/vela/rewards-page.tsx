@@ -1,5 +1,5 @@
 import { Check, Flame, Gift, Lock } from "lucide-react";
-import { REWARD_LADDER, rewardStatus, EMPTY_REWARDS } from "@/lib/vela/rewards";
+import { REWARD_LADDER, rewardStatus, EMPTY_REWARDS, formatClaimDay, nextRewardDay } from "@/lib/vela/rewards";
 import { useVela } from "@/lib/vela/store";
 import { PrimaryButton } from "@/components/vela/ui";
 
@@ -8,7 +8,12 @@ export function RewardsView() {
   const rewards = useVela((state) => state.rewards ?? EMPTY_REWARDS);
   const claimDaily = useVela((state) => state.claimDaily);
   const openSwap = useVela((state) => state.openSwap);
+  const hydrated = useVela((state) => state.hydrated);
   const status = rewardStatus(rewards);
+  const lastCheckIn = formatClaimDay(rewards.lastClaim);
+  const nextDay = nextRewardDay(rewards);
+  // A streak broke when today's claim restarts at Day 1 even though there was an earlier check-in.
+  const restarted = status.claimable && status.day === 1 && rewards.lastClaim !== null;
   // Days already banked in the current streak (today's included once claimed).
   const done = status.claimable ? status.day - 1 : status.day;
 
@@ -54,8 +59,12 @@ export function RewardsView() {
         })}
       </div>
 
-      <PrimaryButton className="mt-5" disabled={!status.claimable} onClick={() => claimDaily()}>
-        {status.claimable ? `Claim Day ${status.day}: +${REWARD_LADDER[status.day - 1]} free trade${REWARD_LADDER[status.day - 1] === 1 ? "" : "s"}` : "Come back tomorrow"}
+      <p className="mt-5 text-center text-xs text-muted" data-testid="reward-last-checkin">
+        {lastCheckIn ? `Last check-in: ${lastCheckIn}` : "No check-ins yet"}
+        {restarted ? " · missed a day, streak restarts at Day 1" : ""}
+      </p>
+      <PrimaryButton className="mt-2" disabled={!hydrated || !status.claimable} onClick={() => claimDaily()}>
+        {!hydrated ? "Loading…" : status.claimable ? `Claim Day ${status.day}: +${REWARD_LADDER[status.day - 1]} free trade${REWARD_LADDER[status.day - 1] === 1 ? "" : "s"}` : `Come back tomorrow for Day ${nextDay}`}
       </PrimaryButton>
       {rewards.freeTrades > 0 ? (
         <button type="button" onClick={() => openSwap()} className="mt-3 w-full text-center text-sm font-medium text-accent">
@@ -63,7 +72,7 @@ export function RewardsView() {
         </button>
       ) : null}
       <p className="mt-4 text-xs leading-relaxed text-muted">
-        Check in once a day. Each free trade waives the 0.85% platform fee on one swap. Miss a day and the streak starts again at Day 1; your unused free trades stay. Sandbox rewards, nothing broadcasts.
+        Check in once a day. Each free trade waives the 0.85% platform fee on one swap. Miss a day and the streak starts again at Day 1; your unused free trades stay. Check-ins are saved on this device, in this app: Safari and the Home Screen app keep separate check-ins, so claim in the same one each day. Sandbox rewards, nothing broadcasts; free trades apply to sandbox swaps only, not mainnet.
       </p>
     </div>
   );

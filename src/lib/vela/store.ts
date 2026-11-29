@@ -8,7 +8,7 @@ import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
-import { claimReward, EMPTY_REWARDS, type Rewards } from "@/lib/vela/rewards";
+import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import {
   holdingKeyFor,
   setCustomTokens,
@@ -375,6 +375,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
+        // Never claim against the default (empty) rewards before the saved ones are loaded.
+        if (!useVela.persist.hasHydrated()) return 0;
         const result = claimReward(get().rewards ?? EMPTY_REWARDS);
         if (!result) return 0;
         set({
@@ -886,6 +888,9 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       name: "vela-sandbox-v1",
       storage: createJSONStorage(() => localStorage),
       skipHydration: true,
+      onRehydrateStorage: () => (state) => {
+        state?.setHydrated(true);
+      },
       partialize: (state) => ({
         wallet: state.wallet,
         accounts: state.accounts,
@@ -947,6 +952,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           watchlist: Array.isArray(saved.watchlist) ? saved.watchlist : [],
           customTokens,
           cardSkins: saved.cardSkins && typeof saved.cardSkins === "object" ? saved.cardSkins : {},
+          rewards: newerRewards(saved.rewards, current.rewards),
         };
       },
     },
