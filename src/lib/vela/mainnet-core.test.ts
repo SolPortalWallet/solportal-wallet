@@ -1,0 +1,170 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Keypair } from "@solana/web3.js";
+import { base58Encode } from "@/lib/vela/crypto";
+import {
+  CAP_LAMPORTS,
+  MAINNET_ACK_KEY,
+  MAINNET_BETA_CAP_SOL,
+  MAINNET_VAULT_KEY,
+  OVER_CAP_MESSAGE,
+  RENT_EXEMPT_MIN_LAMPORTS,
+  WrongPasswordError,
+  checkPassword,
+  checkSend,
+  createVaultRecord,
+  lamportsToInput,
+  maxSendLamports,
+  overCap,
+  parseImport,
+  parseSolToLamports,
+  parseVaultRecord,
+  removeConfirmed,
+  sendAllLamports,
+  unlockVaultRecord,
+  validateRecipient,
+} from "@/lib/vela/mainnet-core";
+
+// Standard BIP39 test vector; m/44'/501'/0'/0' address cross-checked in extension/test/keys.test.ts.
+const PHRASE = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
+const FAST = 1000; // PBKDF2 iterations for speed in tests; the app uses the 600k default.
+
+test("mainnet: vault storage key is frozen (changing it would orphan users' wallets)", () => {
+  assert.equal(MAINNET_VAULT_KEY, "solportal.mainnet.vault.v1");
+  assert.equal(MAINNET_ACK_KEY, "solportal.mainnet.ack.v1");
+});
+
+test("mainnet: vault never stores the secret in plaintext and round-trips (mnemonic)", async () => {
+  const { record, keypair } = await createVaultRecord({ kind: "mnemonic", phrase: PHRASE }, "correct horse", FAST);
+  const raw = JSON.stringify(record);
+  assert.ok(!raw.includes("abandon"), "phrase must not appear in storage");
+  assert.equal(record.v, 1);
+  assert.equal(record.kind, "mnemonic");
+  assert.equal(record.address, keypair.publicKey.toBase58());
+  const parsed = parseVaultRecord(raw);
+  assert.ok(parsed);
+  const again = await unlockVaultRecord(parsed, "correct horse");
+  assert.equal(again.publicKey.toBase58(), record.address);
+});
+
+test("mainnet: default vault uses the extension's 600k PBKDF2", async () => {
+  const { record } = await createVaultRecord({ kind: "mnemonic", phrase: PHRASE }, "correct horse");
+  assert.equal(record.blob.iterations, 600_000);
+  assert.equal(record.blob.kdf, "PBKDF2-SHA256");
+});
+
+test("mainnet: wrong password is rejected; a vault whose address was swapped is refused", async () => {
+  const { record } = await createVaultRecord({ kind: "mnemonic", phrase: PHRASE }, "correct horse", FAST);
+  await assert.rejects(() => unlockVaultRecord(record, "wrong password"), WrongPasswordError);
+  const swapped = { ...record, address: Keypair.generate().publicKey.toBase58() };
+  await assert.rejects(() => unlockVaultRecord(swapped, "correct horse"), /doesn't match/);
+});
+
+test("mainnet: password rules (min 8, must match)", async () => {
+  assert.match(checkPassword("short", "short") ?? "", /at least 8/);
+  assert.match(checkPassword("longenough", "different1") ?? "", /match/);
+  assert.equal(checkPassword("longenough", "longenough"), null);
+  await assert.rejects(() => createVaultRecord({ kind: "mnemonic", phrase: PHRASE }, "short", FAST), /at least 8/);
+});
+
+test("mainnet: import detects phrase vs base58 key and rejects junk", async () => {
+  assert.deepEqual(parseImport(`  ${PHRASE.toUpperCase()}  `), { kind: "mnemonic", phrase: PHRASE });
+  const kp = Keypair.generate();
+  const b58 = base58Encode(kp.secretKey);
+  const secret = parseImport(b58);
+  assert.equal(secret.kind, "secretKey");
+  const { record } = await createVaultRecord(secret, "correct horse", FAST);
+  assert.equal(record.address, kp.publicKey.toBase58());
+  assert.throws(() => parseImport(""), /Paste/);
+  assert.throws(() => parseImport(PHRASE.replace("about", "abandon")), /isn't valid/);
+  assert.throws(() => parseImport("one two three"), /12 or 24/);
+  assert.throws(() => parseImport("notbase58!!"), /base58/);
+});
+
+test("mainnet: unknown stored formats are not parsed (and the caller never deletes them)", () => {
+  assert.equal(parseVaultRecord(null), null);
+  assert.equal(parseVaultRecord("not json"), null);
+  assert.equal(parseVaultRecord(JSON.stringify({ v: 2, foo: 1 })), null);
+});
+
+test("mainnet: typed confirmation for removal", () => {
+  assert.equal(removeConfirmed("REMOVE"), true);
+  assert.equal(removeConfirmed(" REMOVE "), true);
+  assert.equal(removeConfirmed("remove"), false);
+  assert.equal(removeConfirmed(""), false);
+});
+
+test("mainnet: address validation", () => {
+  const me = Keypair.generate().publicKey.toBase58();
+  const other = Keypair.generate().publicKey.toBase58();
+  assert.deepEqual(validateRecipient(` ${other} `, me), { ok: true, address: other });
+  assert.equal(validateRecipient("11111111111111111111111111111111").ok, true); // System Program is a valid key
+  assert.equal(validateRecipient("").ok, false);
+  assert.equal(validateRecipient("hello").ok, false);
+  assert.equal(validateRecipient(other.slice(0, -1) + "0").ok, false); // 0 isn't base58
+  assert.equal(validateRecipient(other + other).ok, false); // too long
+  assert.equal(validateRecipient("0x52908400098527886E0F7030069857D2E4169EE7").ok, false); // EVM address
+  const self = validateRecipient(me, me);
+  assert.equal(self.ok, false);
+  assert.match(self.ok ? "" : self.error, /own address/);
+});
+
+test("mainnet: amount parsing has no float drift", () => {
+  assert.equal(parseSolToLamports("0.0025"), 2_500_000);
+  assert.equal(parseSolToLamports("0.1"), 100_000_000);
+  assert.equal(parseSolToLamports("1"), 1_000_000_000);
+  assert.equal(parseSolToLamports(".5"), 500_000_000);
+  assert.equal(parseSolToLamports("0.000000001"), 1);
+  assert.equal(parseSolToLamports("0.0000000001"), null);
+  assert.equal(parseSolToLamports(""), null);
+  assert.equal(parseSolToLamports("1.2.3"), null);
+  assert.equal(parseSolToLamports("-1"), null);
+  assert.equal(lamportsToInput(2_500_000), "0.0025");
+  assert.equal(lamportsToInput(1_000_000_000), "1");
+});
+
+test("mainnet: 0.5 SOL beta cap", () => {
+  assert.equal(MAINNET_BETA_CAP_SOL, 0.5);
+  assert.equal(CAP_LAMPORTS, 500_000_000);
+  assert.equal(overCap(500_000_000), false);
+  assert.equal(overCap(500_000_001), true);
+  const base = { balanceLamports: 10_000_000_000, feeLamports: 5000, recipientExists: true, rentMinLamports: RENT_EXEMPT_MIN_LAMPORTS };
+  assert.deepEqual(checkSend({ ...base, amountLamports: 500_000_000 }), { ok: true });
+  const over = checkSend({ ...base, amountLamports: parseSolToLamports("0.5000001") });
+  assert.equal(over.ok, false);
+  assert.equal(over.ok ? "" : over.reason, OVER_CAP_MESSAGE);
+  assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
+  // Max and Send all never exceed the cap
+  assert.equal(maxSendLamports(10_000_000_000, 5000, RENT_EXEMPT_MIN_LAMPORTS), CAP_LAMPORTS);
+  assert.equal(sendAllLamports(10_000_000_000, 5000), CAP_LAMPORTS);
+});
+
+test("mainnet: rent checks for a new recipient and for what's left behind", () => {
+  const rent = RENT_EXEMPT_MIN_LAMPORTS;
+  const base = { balanceLamports: 2_500_000, feeLamports: 5000, rentMinLamports: rent };
+  // New account below rent: blocked
+  const small = checkSend({ ...base, amountLamports: 500_000, recipientExists: false });
+  assert.equal(small.ok, false);
+  assert.match(small.ok ? "" : small.reason, /never held SOL/);
+  // Same amount to an existing account: fine
+  assert.deepEqual(checkSend({ ...base, amountLamports: 500_000, recipientExists: true }), { ok: true });
+  // Exactly rent to a new account: fine
+  assert.deepEqual(checkSend({ ...base, amountLamports: rent, recipientExists: false }), { ok: true });
+  // Leaving dust below rent in this wallet: blocked
+  const dust = checkSend({ ...base, amountLamports: 2_000_000, recipientExists: true });
+  assert.equal(dust.ok, false);
+  assert.match(dust.ok ? "" : dust.reason, /keep an account open/);
+  // Send all (balance - fee, leaves 0): allowed
+  assert.deepEqual(checkSend({ ...base, amountLamports: sendAllLamports(2_500_000, 5000), recipientExists: true }), { ok: true });
+  // Max leaves exactly the reserve: allowed
+  const max = maxSendLamports(2_500_000, 5000, rent);
+  assert.equal(max, 2_500_000 - 5000 - rent);
+  assert.deepEqual(checkSend({ ...base, amountLamports: max, recipientExists: true }), { ok: true });
+  // Not enough for amount + fee
+  const broke = checkSend({ ...base, amountLamports: 2_500_000, recipientExists: true });
+  assert.match(broke.ok ? "" : broke.reason, /Not enough SOL/);
+  // Empty / unloaded
+  assert.equal(checkSend({ ...base, amountLamports: null, recipientExists: true }).ok, false);
+  assert.equal(checkSend({ ...base, balanceLamports: null, amountLamports: 1000, recipientExists: true }).ok, false);
+  assert.equal(maxSendLamports(1000, 5000, rent), 0);
+});

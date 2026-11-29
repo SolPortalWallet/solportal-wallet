@@ -66,6 +66,7 @@ export type Tab = "home" | "explore" | "swap" | "market" | "more";
 export type MoreRoute =
   | "root"
   | "devnet"
+  | "mainnet"
   | "activity"
   | "stake"
   | "buy"

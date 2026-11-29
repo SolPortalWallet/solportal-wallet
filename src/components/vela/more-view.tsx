@@ -1,21 +1,25 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 
 // After a deploy, an open tab can ask for a chunk that no longer exists ("Load failed" on iOS). Reload once to pick up the new build.
-const DevnetPage = lazy(() =>
-  import("@/components/vela/devnet-page")
-    .then((mod) => {
-      sessionStorage.removeItem("sp-chunk-reload");
-      return mod;
-    })
-    .catch((error: unknown) => {
-    if (typeof window !== "undefined" && !sessionStorage.getItem("sp-chunk-reload")) {
-      sessionStorage.setItem("sp-chunk-reload", "1");
-      window.location.reload();
-      return new Promise<never>(() => {});
-    }
-    throw error;
-  }),
-);
+function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) {
+  return lazy(() =>
+    load()
+      .then((mod) => {
+        sessionStorage.removeItem("sp-chunk-reload");
+        return mod;
+      })
+      .catch((error: unknown) => {
+        if (typeof window !== "undefined" && !sessionStorage.getItem("sp-chunk-reload")) {
+          sessionStorage.setItem("sp-chunk-reload", "1");
+          window.location.reload();
+          return new Promise<never>(() => {});
+        }
+        throw error;
+      }),
+  );
+}
+const DevnetPage = lazyPage(() => import("@/components/vela/devnet-page"));
+const MainnetPage = lazyPage(() => import("@/components/vela/mainnet-page"));
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   ArrowDownLeft,
@@ -24,6 +28,7 @@ import {
   BookOpen,
   ChartNoAxesCombined,
   Check,
+  ChevronRight,
   Copy,
   CreditCard,
   Eye,
@@ -42,6 +47,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  Vault,
   WalletCards,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
@@ -80,6 +86,12 @@ export function MoreView() {
     return (
       <Suspense fallback={<PageBar title="Devnet" />}>
         <DevnetPage />
+      </Suspense>
+    );
+  if (more === "mainnet")
+    return (
+      <Suspense fallback={<PageBar title="Mainnet Wallet" />}>
+        <MainnetPage />
       </Suspense>
     );
   if (more === "activity") return <ActivityPage />;
@@ -129,6 +141,7 @@ function MoreRoot() {
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   const actions: Array<{ label: string; icon: IconType; tone: Tone; run: () => void }> = [
+    { label: "Mainnet", icon: Vault, tone: "gold", run: () => setMore("mainnet") },
     { label: "Buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
     { label: "Stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
     { label: "Collectibles", icon: Images, tone: "rose", run: () => setMore("collectibles") },
@@ -169,6 +182,8 @@ function MoreRoot() {
             </button>
           ))}
         </div>
+
+        <MainnetCard onOpen={() => setMore("mainnet")} />
 
         <ProCard pro={pro} onOpen={() => setMore("pro")} />
 
@@ -317,6 +332,27 @@ function ProfileCard({
         <p className="relative mt-3 border-t border-white/5 pt-3 text-xs text-muted">View balances only. This app can't sign or send from a watched wallet.</p>
       )}
     </div>
+  );
+}
+
+function MainnetCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="relative mt-4 flex w-full items-center gap-3 overflow-hidden rounded-card border border-[#e0b86a]/45 p-4 text-left active:scale-[0.99]"
+      style={{ background: "linear-gradient(135deg, #2a2213 0%, #15130f 60%, #2f2614 100%)" }}
+    >
+      <IconTile icon={Vault} tone="gold" size="lg" />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-2">
+          <span className="text-[16px] font-semibold">Mainnet Wallet</span>
+          <span className="rounded-full border border-[#e0b86a]/60 px-1.5 py-px font-mono text-[9px] font-semibold tracking-widest text-[#e0b86a] uppercase">Beta</span>
+        </span>
+        <span className="mt-0.5 block text-xs text-muted">Real SOL · send & receive · up to 0.5 SOL per send</span>
+      </span>
+      <ChevronRight className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+    </button>
   );
 }
 

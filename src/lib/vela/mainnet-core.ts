@@ -1,0 +1,213 @@
+/**
+ * Mainnet wallet (beta): pure logic shared by the page and the unit tests.
+ *
+ * Real money. Key material comes from the extension's audited code (BIP39 + SLIP-0010 on
+ * m/44'/501'/0'/0', AES-GCM vault with PBKDF2-SHA256 600k). Never use the DEMO wordlist in
+ * crypto.ts here. Only ciphertext is ever written to storage.
+ *
+ * STORAGE CONTRACT: the vault lives under MAINNET_VAULT_KEY forever. No code path or
+ * migration may delete or rename it, except the user's explicit, typed-confirmation
+ * "Remove wallet from this device". A future format change must read v1 and migrate it in
+ * parseVaultRecord, writing the new format under the same key only after it decrypts.
+ */
+import { Keypair, PublicKey } from "@solana/web3.js";
+import {
+  isValidMnemonic,
+  keypairFromBase58,
+  keypairFromStored,
+  newMnemonic,
+  normalizePhrase,
+  type StoredSecret,
+} from "../../../extension/src/shared/keys.ts";
+import { decryptVault, encryptVault, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
+import { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+
+export { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE, WrongPasswordError, newMnemonic, type StoredSecret };
+
+/** Never change this value. See the storage contract above. */
+export const MAINNET_VAULT_KEY = "solportal.mainnet.vault.v1";
+/** Set once the user ticks the real-money warning. Safe to lose (the warning shows again). */
+export const MAINNET_ACK_KEY = "solportal.mainnet.ack.v1";
+
+export const MIN_PASSWORD = 8;
+export const LAMPORTS = 1_000_000_000;
+/** Rent-exempt minimum for a 0-byte system account (890,880 lamports). The page asks the RPC and uses this as fallback. */
+export const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
+/** Base fee for one signature; the page asks getFeeForMessage and falls back to this. */
+export const DEFAULT_FEE_LAMPORTS = 5_000;
+export const CAP_LAMPORTS = Math.round(MAINNET_BETA_CAP_SOL * LAMPORTS);
+
+export type VaultRecord = {
+  v: 1;
+  address: string;
+  kind: StoredSecret["kind"];
+  createdAt: number;
+  blob: VaultBlob;
+};
+
+/* ---------------- amounts ---------------- */
+
+/** "0.0025" -> 2_500_000 lamports without float drift. Returns null for anything that isn't a plain positive decimal. */
+export function parseSolToLamports(input: string): number | null {
+  const s = input.trim();
+  if (!/^\d*\.?\d*$/.test(s) || s === "" || s === ".") return null;
+  const [whole = "0", frac = ""] = s.split(".");
+  if (frac.length > 9) return null;
+  const lamports = Number(whole || "0") * LAMPORTS + Number((frac + "000000000").slice(0, 9));
+  return Number.isSafeInteger(lamports) ? lamports : null;
+}
+
+export function lamportsToSol(lamports: number): number {
+  return lamports / LAMPORTS;
+}
+
+/** Plain decimal string for an input field, no exponent, trailing zeros trimmed. */
+export function lamportsToInput(lamports: number): string {
+  if (lamports <= 0) return "0";
+  const whole = Math.floor(lamports / LAMPORTS);
+  const frac = String(lamports % LAMPORTS).padStart(9, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
+}
+
+/* ---------------- addresses ---------------- */
+
+export type RecipientCheck = { ok: true; address: string } | { ok: false; error: string };
+
+export function validateRecipient(value: string, self?: string): RecipientCheck {
+  const v = value.trim();
+  if (!v) return { ok: false, error: "Enter a Solana address." };
+  if (v.length < 32 || v.length > 44 || !/^[1-9A-HJ-NP-Za-km-z]+$/.test(v)) {
+    return { ok: false, error: "That isn't a valid Solana address." };
+  }
+  let key: PublicKey;
+  try {
+    key = new PublicKey(v);
+  } catch {
+    return { ok: false, error: "That isn't a valid Solana address." };
+  }
+  if (key.toBase58() !== v) return { ok: false, error: "That isn't a valid Solana address." };
+  if (self && v === self) return { ok: false, error: "That's this wallet's own address." };
+  return { ok: true, address: v };
+}
+
+/* ---------------- send checks ---------------- */
+
+export type SendInput = {
+  amountLamports: number | null;
+  balanceLamports: number | null;
+  feeLamports: number;
+  /** null while the recipient lookup is pending or failed */
+  recipientExists: boolean | null;
+  rentMinLamports: number;
+};
+
+export type SendCheck = { ok: true } | { ok: false; reason: string; blocking: boolean };
+
+export function overCap(lamports: number): boolean {
+  return lamports > CAP_LAMPORTS;
+}
+
+/**
+ * Everything that must hold before Review is enabled. Order matters: the first failing rule's
+ * message is the one shown.
+ */
+export function checkSend(s: SendInput): SendCheck {
+  const amt = s.amountLamports;
+  if (amt === null || amt <= 0) return { ok: false, reason: "Enter an amount.", blocking: true };
+  if (overCap(amt)) return { ok: false, reason: OVER_CAP_MESSAGE, blocking: true };
+  if (s.balanceLamports === null) return { ok: false, reason: "Balance not loaded yet. Tap refresh.", blocking: true };
+  if (amt + s.feeLamports > s.balanceLamports) {
+    return { ok: false, reason: "Not enough SOL to cover the amount and the network fee.", blocking: true };
+  }
+  const left = s.balanceLamports - amt - s.feeLamports;
+  if (left > 0 && left < s.rentMinLamports) {
+    return {
+      ok: false,
+      reason: `This would leave ${formatSol(left)} SOL, below the ${formatSol(s.rentMinLamports)} SOL Solana requires to keep an account open. Use Max, or send everything minus the fee.`,
+      blocking: true,
+    };
+  }
+  if (s.recipientExists === false && amt < s.rentMinLamports) {
+    return {
+      ok: false,
+      reason: `This address has never held SOL. Solana needs at least ${formatSol(s.rentMinLamports)} SOL to open it, so a smaller send would fail. Send ${formatSol(s.rentMinLamports)} SOL or more.`,
+      blocking: true,
+    };
+  }
+  return { ok: true };
+}
+
+/** Max: balance minus fee minus a reserve that keeps this account rent-exempt, and never over the beta cap. */
+export function maxSendLamports(balanceLamports: number, feeLamports: number, reserveLamports: number): number {
+  return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports - reserveLamports));
+}
+
+/** Everything minus the fee (closes this account to 0, which Solana allows). Also capped. */
+export function sendAllLamports(balanceLamports: number, feeLamports: number): number {
+  return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports));
+}
+
+export function formatSol(lamports: number): string {
+  const sol = lamports / LAMPORTS;
+  if (sol === 0) return "0";
+  return sol.toFixed(9).replace(/0+$/, "").replace(/\.$/, "");
+}
+
+/* ---------------- import / vault ---------------- */
+
+export function parseImport(input: string): StoredSecret {
+  const t = input.trim();
+  if (!t) throw new Error("Paste a recovery phrase or a private key.");
+  const words = normalizePhrase(t).split(" ");
+  if (words.length >= 12) {
+    if (![12, 15, 18, 21, 24].includes(words.length)) throw new Error("A recovery phrase has 12 or 24 words.");
+    if (!isValidMnemonic(t)) throw new Error("That recovery phrase isn't valid. Check the spelling and word order.");
+    return { kind: "mnemonic", phrase: normalizePhrase(t) };
+  }
+  if (/\s/.test(t)) throw new Error("A recovery phrase has 12 or 24 words.");
+  keypairFromBase58(t); // throws a readable error
+  return { kind: "secretKey", secretKey: t };
+}
+
+export function checkPassword(password: string, confirm: string): string | null {
+  if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
+  if (password !== confirm) return "Passwords don't match.";
+  return null;
+}
+
+export async function createVaultRecord(secret: StoredSecret, password: string, iterations?: number): Promise<{ record: VaultRecord; keypair: Keypair }> {
+  if (password.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+  const keypair = keypairFromStored(secret);
+  const blob = await encryptVault(JSON.stringify(secret), password, iterations);
+  return {
+    record: { v: 1, address: keypair.publicKey.toBase58(), kind: secret.kind, createdAt: Date.now(), blob },
+    keypair,
+  };
+}
+
+/** Decrypts and re-derives; refuses a vault whose key doesn't match its stored address. */
+export async function unlockVaultRecord(record: VaultRecord, password: string): Promise<Keypair> {
+  const plain = await decryptVault(record.blob, password);
+  const keypair = keypairFromStored(JSON.parse(plain) as StoredSecret);
+  if (keypair.publicKey.toBase58() !== record.address) throw new Error("This vault doesn't match its address. Nothing was changed.");
+  return keypair;
+}
+
+/** Reads what's stored under MAINNET_VAULT_KEY. Unknown formats return null but are NEVER deleted. */
+export function parseVaultRecord(raw: string | null): VaultRecord | null {
+  if (!raw) return null;
+  try {
+    const r = JSON.parse(raw) as Partial<VaultRecord>;
+    if (r && r.v === 1 && typeof r.address === "string" && r.blob && typeof r.blob.ct === "string") return r as VaultRecord;
+    // Future versions: migrate here (read the old shape, return the new one). Never drop the data.
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Typed confirmation for "Remove wallet from this device". */
+export const REMOVE_CONFIRM_WORD = "REMOVE";
+export function removeConfirmed(typed: string): boolean {
+  return typed.trim() === REMOVE_CONFIRM_WORD;
+}
