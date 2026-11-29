@@ -1,15 +1,17 @@
 /**
  * Networks, RPC endpoints and the mainnet beta limits, all in one place.
  *
- * To use a dedicated RPC (Helius, Triton, QuickNode or your own proxy) later, change the
- * `rpc` URL here AND the matching entry in manifest.json `host_permissions`.
+ * Mainnet goes through SolPortal's own JSON-RPC proxy (/api/rpc on the web app), which
+ * holds the Helius API key server-side; devnet uses the public Solana devnet RPC.
+ * If you change an `rpc` URL, change the matching entry in manifest.json `host_permissions`
+ * (and the host check in scripts/package.mjs) too.
  * Never put an API key in this file: it ships inside the extension and anyone can read it.
- * Use a proxy that holds the key server-side instead.
+ * The proxy is HTTP POST only (no websocket), so the extension polls instead of subscribing.
  */
 
 export type Network = "devnet" | "mainnet";
 
-export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+export const MAINNET_RPC = "https://solportal-wallet.vercel.app/api/rpc";
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 
 export const NETWORKS: Record<
@@ -105,10 +107,14 @@ export function friendlyRpcError(err: unknown, network: Network): string {
   const raw = err instanceof Error ? err.message : String(err);
   const label = NETWORKS[network].label;
   if (/\b429\b|too many requests|rate.?limit/i.test(raw)) {
-    return `The public Solana ${label} RPC is rate-limiting requests (HTTP 429). Wait a minute and try again.`;
+    return `The Solana ${label} RPC is rate-limiting requests (HTTP 429). Wait a minute and try again.`;
   }
   if (/\b403\b|forbidden/i.test(raw)) {
-    return `The public Solana ${label} RPC refused the request (HTTP 403). Try again later; a dedicated RPC is needed for regular use.`;
+    return `The Solana ${label} RPC refused the request (HTTP 403). Try again later.`;
+  }
+  const unavailable = /(?:^|[\s:])(404|50[0-4]) [A-Za-z ]*:/.exec(raw);
+  if (unavailable) {
+    return `The Solana ${label} RPC is unavailable right now (HTTP ${unavailable[1]}). Try again later.`;
   }
   if (/failed to fetch|fetch failed|networkerror|network request failed|ERR_/i.test(raw)) {
     return `Could not reach the Solana ${label} RPC. Check your connection and try again.`;
@@ -118,7 +124,7 @@ export function friendlyRpcError(err: unknown, network: Network): string {
 
 export function isRpcAvailabilityError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
-  return /\b(429|403|5\d\d)\b|too many requests|forbidden|failed to fetch|fetch failed|networkerror|ERR_/i.test(raw);
+  return /\b(429|403|404|5\d\d)\b|too many requests|forbidden|failed to fetch|fetch failed|networkerror|ERR_/i.test(raw);
 }
 
 export function explorerTx(sig: string, network: Network): string {

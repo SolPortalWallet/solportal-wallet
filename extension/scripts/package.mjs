@@ -1,4 +1,4 @@
-// Static Chrome Web Store checks (host permissions: the public devnet + mainnet RPCs only) on extension/dist, then zips it with manifest.json at the root.
+// Static Chrome Web Store checks (host permissions: the public devnet RPC + the SolPortal mainnet RPC proxy only) on extension/dist, then zips it with manifest.json at the root.
 // Usage: node extension/scripts/package.mjs [out.zip]
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -29,7 +29,7 @@ const allowed = ["storage", "alarms"];
 expect(perms.every((p) => allowed.includes(p)), `permissions = ${JSON.stringify(perms)}`, `unexpected permissions ${JSON.stringify(perms)}`);
 expect(
   JSON.stringify([...(m.host_permissions ?? [])].sort()) ===
-    JSON.stringify(["https://api.devnet.solana.com/*", "https://api.mainnet-beta.solana.com/*"]),
+    JSON.stringify(["https://api.devnet.solana.com/*", "https://solportal-wallet.vercel.app/*"]),
   `host_permissions = ${JSON.stringify(m.host_permissions)}`,
   `host_permissions ${JSON.stringify(m.host_permissions)}`,
 );

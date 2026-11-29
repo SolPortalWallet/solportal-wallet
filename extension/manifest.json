@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SolPortal",
   "short_name": "SolPortal",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Non-custodial Solana wallet (Mainnet beta + Devnet): create or import a wallet, send SOL, and connect to dApps via Wallet Standard.",
   "minimum_chrome_version": "111",
   "icons": {
@@ -24,7 +24,7 @@
     "service_worker": "background.js"
   },
   "permissions": ["storage", "alarms"],
-  "host_permissions": ["https://api.devnet.solana.com/*", "https://api.mainnet-beta.solana.com/*"],
+  "host_permissions": ["https://api.devnet.solana.com/*", "https://solportal-wallet.vercel.app/*"],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

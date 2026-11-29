@@ -24,6 +24,7 @@ import { Route as ApiPortfolioHistoryRouteImport } from './routes/api/portfolio-
 import { Route as ApiPriceRouteImport } from './routes/api/price'
 import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
+import { Route as ApiRpcRouteImport } from './routes/api/rpc'
 import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
@@ -108,6 +109,11 @@ const ApiQuoteRoute = ApiQuoteRouteImport.update({
   path: '/api/quote',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiRpcRoute = ApiRpcRouteImport.update({
+  id: '/api/rpc',
+  path: '/api/rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSparksRoute = ApiSparksRouteImport.update({
   id: '/api/sparks',
   path: '/api/sparks',
@@ -165,6 +171,7 @@ export interface FileRoutesByFullPath {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/rpc': typeof ApiRpcRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
@@ -190,6 +197,7 @@ export interface FileRoutesByTo {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/rpc': typeof ApiRpcRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
@@ -216,6 +224,7 @@ export interface FileRoutesById {
   '/api/price': typeof ApiPriceRoute
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
+  '/api/rpc': typeof ApiRpcRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
@@ -243,6 +252,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/rpc'
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
@@ -268,6 +278,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/rpc'
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
@@ -293,6 +304,7 @@ export interface FileRouteTypes {
     | '/api/price'
     | '/api/prices'
     | '/api/quote'
+    | '/api/rpc'
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
@@ -319,6 +331,7 @@ export interface RootRouteChildren {
   ApiPriceRoute: typeof ApiPriceRoute
   ApiPricesRoute: typeof ApiPricesRoute
   ApiQuoteRoute: typeof ApiQuoteRoute
+  ApiRpcRoute: typeof ApiRpcRoute
   ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
@@ -436,6 +449,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiQuoteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/rpc': {
+      id: '/api/rpc'
+      path: '/api/rpc'
+      fullPath: '/api/rpc'
+      preLoaderRoute: typeof ApiRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/sparks': {
       id: '/api/sparks'
       path: '/api/sparks'
@@ -511,6 +531,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPriceRoute: ApiPriceRoute,
   ApiPricesRoute: ApiPricesRoute,
   ApiQuoteRoute: ApiQuoteRoute,
+  ApiRpcRoute: ApiRpcRoute,
   ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,

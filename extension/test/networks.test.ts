@@ -26,7 +26,7 @@ test("network constants: devnet default, public RPCs, both chains advertised", (
   assert.equal(parseNetwork(undefined), "devnet");
   assert.equal(parseNetwork("garbage"), "devnet");
   assert.equal(parseNetwork("mainnet"), "mainnet");
-  assert.equal(MAINNET_RPC, "https://api.mainnet-beta.solana.com");
+  assert.equal(MAINNET_RPC, "https://solportal-wallet.vercel.app/api/rpc");
   assert.equal(DEVNET_RPC, "https://api.devnet.solana.com");
   assert.deepEqual([...SUPPORTED_CHAINS], ["solana:mainnet", "solana:devnet"]);
   assert.equal(NETWORKS.mainnet.faucet, false);
@@ -108,6 +108,11 @@ test("RPC errors become readable messages", () => {
   assert.match(friendlyRpcError(new Error("failed to get balance: 403 Forbidden"), "mainnet"), /refused the request \(HTTP 403\)/);
   assert.match(friendlyRpcError(new TypeError("Failed to fetch"), "devnet"), /Could not reach the Solana Devnet RPC/);
   assert.equal(friendlyRpcError(new Error("Transaction failed: x"), "mainnet"), "Transaction failed: x");
+  assert.equal(
+    friendlyRpcError(new Error("failed to get balance of account X: Error: 404 : <!DOCTYPE html>"), "mainnet"),
+    "The Solana Mainnet RPC is unavailable right now (HTTP 404). Try again later.",
+  );
+  assert.match(friendlyRpcError(new Error('503 Service Unavailable: {"error":{"message":"RPC not configured"}}'), "mainnet"), /unavailable right now \(HTTP 503\)/);
 });
 
 test("summary with an unreachable RPC: decoded transfers, simulation unavailable, cap still enforced", async () => {

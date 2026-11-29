@@ -27,9 +27,16 @@ All in `src/shared/networks.ts`:
 
 ## RPC
 
-`src/shared/networks.ts` holds both RPC URLs (`MAINNET_RPC = https://api.mainnet-beta.solana.com`, `DEVNET_RPC = https://api.devnet.solana.com`). To use a dedicated RPC (Helius, Triton, QuickNode, or your own proxy), change the URL there **and** the matching `host_permissions` entry in `manifest.json` (and the host check in `scripts/package.mjs`). Never embed an API key in the extension: anyone can unzip it. Put the key behind a proxy you control.
+`src/shared/networks.ts` holds both RPC URLs:
 
-**Before a public launch, a dedicated RPC or proxy is required.** The public mainnet RPC rate-limits heavily (HTTP 429), and in testing (Nov 2026) it answered **HTTP 403 "Access forbidden" to every request carrying a `chrome-extension://` Origin header**, which is what an extension's service worker sends. A plain request with no Origin got 200. So with the public endpoint, mainnet balance, simulation and sending fail inside the extension. The extension handles this gracefully: rate-limit retries are off, and 403/429/network errors become a readable message ("The public Solana Mainnet RPC refused the request (HTTP 403)…") with no crash.
+- `MAINNET_RPC = https://solportal-wallet.vercel.app/api/rpc`: SolPortal's own JSON-RPC proxy on the web app (`src/routes/api/rpc.ts` + `src/lib/rpc-proxy.server.ts`). It forwards to Helius mainnet with `HELIUS_API_KEY`, which stays server-side and never ships in the extension. It allows only the methods the wallet needs (balance, blockhash, fee, account / multiple-accounts / lookup-table reads, signature statuses, block height, simulate, send and a few other reads), batches of up to 10, bodies up to ~100 KB, about 60 requests a minute per IP (JSON-RPC `-32005`, HTTP 429), and CORS for `chrome-extension://` / `moz-extension://` origins and the app itself. If `HELIUS_API_KEY` is not set on the deployment it answers HTTP 503 "RPC not configured", which the extension shows as an unavailable RPC.
+- `DEVNET_RPC = https://api.devnet.solana.com`: the public devnet RPC.
+
+The proxy is HTTP POST only; websocket subscriptions are not proxied. The extension never subscribes: it polls `getSignatureStatuses` and does not call `confirmTransaction`, so `@solana/web3.js` never opens a websocket.
+
+To change an RPC, edit the URL there **and** the matching `host_permissions` entry in `manifest.json` (and the host check in `scripts/package.mjs`). Never embed an API key in the extension: anyone can unzip it.
+
+Why a proxy: the public mainnet RPC rate-limits heavily (HTTP 429), and in testing (Nov 2026) it answered **HTTP 403 "Access forbidden" to every request carrying a `chrome-extension://` Origin header**, which is what an extension's service worker sends. Errors from any RPC are still handled gracefully: rate-limit retries are off, and 403/429/5xx/network errors become a readable message with no crash.
 
 ## Layout
 
