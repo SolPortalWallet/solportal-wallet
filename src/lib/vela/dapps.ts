@@ -452,6 +452,6 @@ export const RATE_CARD = [
   { name: "Launchpad spotlight", term: "Hero card + push to recents", price: "$2,000" },
   { name: "Referred deposits", term: "Where the partner program allows", price: "10–15%" },
   { name: "Swap platform fee", term: "Every native Jupiter swap", price: "85 bps" },
-  { name: "Fiat affiliate", term: "MoonPay, Transak, or Stripe", price: "~1%" },
+  { name: "Fiat affiliate", term: "MoonPay (not live yet)", price: "~1%" },
   { name: "LST partner share", term: "Slice of the staking rebate", price: "10% of rebate" },
 ];

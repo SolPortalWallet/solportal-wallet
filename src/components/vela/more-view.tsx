@@ -70,8 +70,9 @@ import { SupportChat } from "@/components/vela/support-chat";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import type { NftHolding } from "@/lib/vela/helius-parse";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
-const PARTNERS = ["MoonPay", "Transak", "Stripe"] as const;
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
@@ -129,6 +130,7 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
+  const { network: buyNetwork } = useWalletNetwork();
 
   const watching = activeAccount?.kind === "watch" || (!activeAccount && Boolean(watchAddress));
   const stakedUsd = useMemo(() => {
@@ -198,7 +200,7 @@ function MoreRoot() {
 
         <SettingsGroup title="Earn & Buy">
           <SettingsRow icon={Layers} tone="sky" title="Stake" subtitle="Liquid or native SOL staking" value={stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined} onClick={() => setMore("stake")} />
-          <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle="Card via MoonPay, Transak, or Stripe" onClick={() => setMore("buy")} />
+          <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card via MoonPay (test mode)"} onClick={() => setMore("buy")} />
         </SettingsGroup>
 
         <SettingsGroup title="Security">
@@ -582,11 +584,7 @@ function CollectiblesPage() {
 const SOL_MINT = "So11111111111111111111111111111111111111112";
 const BUY_PRESETS = [20, 25, 50] as const;
 /** MoonPay: $20 minimum (moonpay.com/buy/sol); per-purchase max depends on the buyer's verification level. */
-const PARTNER_LIMITS: Record<(typeof PARTNERS)[number], { min: number; max: number } | null> = {
-  MoonPay: { min: 20, max: 30_000 },
-  Transak: null,
-  Stripe: null,
-};
+const MOONPAY_LIMITS = { min: 20, max: 30_000 } as const;
 
 const SOL_PRICE_POLL_MS = 5_000;
 /** Without a fresh tick for this long the dot goes grey again. */
@@ -650,8 +648,9 @@ function useLiveSolPrice(): SolPriceState {
 
 const MOONPAY_KEY = (import.meta.env.VITE_MOONPAY_PUBLISHABLE_KEY as string | undefined)?.trim() ?? "";
 
-/** MoonPay hosted widget. A pk_test_ key opens MoonPay's sandbox automatically (test cards, no real money). */
+/** MoonPay hosted widget, test mode only: a pk_test_ key opens MoonPay's sandbox (test cards, no real money). Devnet only. */
 function openMoonPay(usd: number) {
+  if (!isMoonPayTestKey(MOONPAY_KEY)) return;
   const params = new URLSearchParams({
     apiKey: MOONPAY_KEY,
     currencyCode: "sol",
@@ -669,23 +668,46 @@ function openMoonPay(usd: number) {
 }
 
 function BuyPage() {
+  const { ready, network } = useWalletNetwork();
+  if (!ready) return <SubPage title="Buy">{null}</SubPage>;
+  if (buyMode(network, MOONPAY_KEY) === "coming-soon") return <BuyComingSoon />;
+  return <DevnetBuyPage />;
+}
+
+/** Mainnet: no live MoonPay key and no registered business yet, so nothing opens and nothing is charged. */
+function BuyComingSoon() {
+  return (
+    <SubPage title="Buy">
+      <div className="rounded-card border border-line bg-surface px-4 py-6 text-center">
+        <IconTile icon={CreditCard} tone="emerald" size="lg" />
+        <p className="mt-3 text-lg font-semibold">Buy coming soon</p>
+        <p className="mt-2 text-sm text-pretty text-muted">
+          Buying SOL with a card through MoonPay is not live on mainnet yet. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
+        </p>
+      </div>
+    </SubPage>
+  );
+}
+
+function DevnetBuyPage() {
   const priority = useVela((state) => state.priority);
   const setSheet = useVela((state) => state.setSheet);
   const [preset, setPreset] = useState<number | "other">(25);
   const [custom, setCustom] = useState("");
-  const [partner, setPartner] = useState<(typeof PARTNERS)[number]>("MoonPay");
+  const partner = BUY_PARTNER;
+  const testMode = isMoonPayTestKey(MOONPAY_KEY);
   const sol = useLiveSolPrice();
   const usd = preset === "other" ? Number(custom.replace(/[^0-9.]/g, "")) || 0 : preset;
-  const limits = PARTNER_LIMITS[partner];
+  const limits = MOONPAY_LIMITS;
   const spread = 0.015;
   const out = usd > 0 ? (usd * (1 - spread)) / sol.price : 0;
   const commission = usd * 0.01;
   const problem =
     usd <= 0
       ? "Enter an amount."
-      : limits && usd < limits.min
+      : usd < limits.min
         ? `${partner}'s minimum is ${formatUsd(limits.min)}.`
-        : limits && usd > limits.max
+        : usd > limits.max
           ? `${partner}'s maximum is ${formatUsd(limits.max)} per purchase.`
           : null;
 
@@ -760,21 +782,11 @@ function BuyPage() {
         </label>
       ) : null}
       <p className="mt-2 text-xs text-muted">
-        {limits
-          ? `${partner} limits: ${formatUsd(limits.min)} minimum, up to ${formatUsd(limits.max)} per purchase depending on your ${partner} verification level.`
-          : `Limits are set by ${partner} at checkout.`}
+        {`${partner} limits: ${formatUsd(limits.min)} minimum, up to ${formatUsd(limits.max)} per purchase depending on your ${partner} verification level.`}
       </p>
-      <div className="mt-3 grid gap-2">
-        {PARTNERS.map((name) => (
-          <button
-            key={name}
-            onClick={() => setPartner(name)}
-            className={`h-12 rounded-control border px-4 text-left text-sm ${partner === name ? "border-accent" : "border-line bg-surface"}`}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
+      <p className="mt-3 rounded-control border border-line bg-surface px-4 py-3 text-sm">
+        {partner} {testMode ? "(test mode, devnet only)" : "(preview, devnet only)"}
+      </p>
       {problem ? (
         <p className="mt-4 text-sm text-danger">{problem}</p>
       ) : (
@@ -786,9 +798,9 @@ function BuyPage() {
         <PrimaryButton disabled={Boolean(problem)} onClick={review}>
           Review purchase
         </PrimaryButton>
-        {partner === "MoonPay" && MOONPAY_KEY ? (
+        {testMode ? (
           <GhostButton disabled={Boolean(problem)} onClick={() => openMoonPay(usd)}>
-            {MOONPAY_KEY.startsWith("pk_test_") ? "Open MoonPay (test mode)" : "Buy with MoonPay"}
+            Open MoonPay (test mode)
           </GhostButton>
         ) : null}
       </div>
