@@ -9,18 +9,19 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
-import { DEVNET_CHAIN, ERR, INPAGE_TAG, isChainAllowed, isDappParams, isInpageRequest } from "../src/shared/protocol.ts";
+import { DEVNET_CHAIN, ERR, INPAGE_TAG, isDappParams, isInpageRequest, isKnownChain, MAINNET_CHAIN } from "../src/shared/protocol.ts";
 import { decodeTx, parseTokenAccount } from "../src/shared/summary.ts";
 import { signTx } from "../src/shared/sign.ts";
 
 const BH = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k"; // any 32-byte base58 value works as a blockhash offline
 
-test("mainnet and unknown chains are refused; devnet allowed", () => {
-  assert.equal(isChainAllowed(DEVNET_CHAIN), true);
-  assert.equal(isChainAllowed(undefined), true);
-  assert.equal(isChainAllowed("solana:mainnet"), false);
-  assert.equal(isChainAllowed("solana:testnet"), false);
-  assert.match(ERR.UNSUPPORTED_CHAIN.message, /devnet-only/);
+test("known chains are mainnet and devnet; others are unknown", () => {
+  assert.equal(isKnownChain(DEVNET_CHAIN), true);
+  assert.equal(isKnownChain(MAINNET_CHAIN), true);
+  assert.equal(isKnownChain(undefined), true);
+  assert.equal(isKnownChain("solana:testnet"), false);
+  assert.equal(isKnownChain("eip155:1"), false);
+  assert.equal(ERR.UNSUPPORTED_CHAIN.code, 4901);
   assert.equal(ERR.USER_REJECTED.code, 4001);
 });
 

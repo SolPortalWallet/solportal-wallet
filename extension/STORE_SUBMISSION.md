@@ -1,19 +1,21 @@
-# SolPortal browser extension: Chrome Web Store submission notes (devnet build)
+# SolPortal browser extension: Chrome Web Store submission notes (Mainnet beta + Devnet build)
 
-Package: `solportal-extension-devnet.zip` (Manifest V3, `manifest.json` at the zip root), version 0.1.0.
+Package: `solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root), version 0.2.0. The earlier devnet-only package (`solportal-extension-devnet.zip`, v0.1.0) is kept unchanged.
 Source: `extension/` in the solportal-wallet repo. Build with `npm run build:ext`, check and zip with `npm run package:ext`.
 
-> This build is **Solana devnet only**. It refuses any other chain, mainnet included. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
+> This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 0.5 SOL out per transaction; an extra confirm when a transaction can't be simulated). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
+>
+> **Launch blocker:** the public mainnet RPC answers HTTP 403 to requests from a `chrome-extension://` origin (seen in testing, Nov 2026), so Mainnet needs a dedicated RPC or proxy before release. See the README "RPC" section.
 
 ---
 
 ## 1. Single purpose (paste into "Single purpose description")
 
-SolPortal is a non-custodial Solana wallet for the Solana **devnet** test network. It lets the user create or import a wallet, see the devnet SOL balance, send devnet SOL, and connect the wallet to Solana web apps through the Wallet Standard. Every connection, message signature and transaction needs the user's explicit approval in a SolPortal window.
+SolPortal is a non-custodial Solana wallet for Solana **Mainnet** (beta) and the **Devnet** test network. It lets the user create or import a wallet, switch between Mainnet and Devnet, see the SOL balance, send SOL, and connect the wallet to Solana web apps through the Wallet Standard. Every connection, message signature and transaction needs the user's explicit approval in a SolPortal window, which shows the network and a simulated preview.
 
 ## 2. Short description (132 chars max)
 
-Non-custodial Solana devnet wallet: create or import, send devnet SOL, and connect to dApps via Wallet Standard with clear approvals.
+Non-custodial Solana wallet for Mainnet (beta, 0.5 SOL limit) and Devnet. Send SOL and connect to dApps with clear approvals.
 
 ## 3. Permission justifications
 
@@ -21,7 +23,8 @@ Non-custodial Solana devnet wallet: create or import, send devnet SOL, and conne
 |---|---|
 | `storage` | Saves the **encrypted** wallet vault (AES-GCM ciphertext; key derived from the user's password with PBKDF2-SHA256 at 600,000 iterations), the public address and the list of sites the user connected, all in `chrome.storage.local`. While the wallet is unlocked, the decrypted key is held only in `chrome.storage.session`, which lives in memory, is restricted to trusted extension contexts, and is wiped when the browser closes or the wallet locks. |
 | `alarms` | Runs the auto-lock: a one-minute alarm checks idle time and wipes the session key after 15 minutes without wallet activity. An alarm is used because MV3 service workers can be suspended at any time, so timers in memory are not reliable. |
-| Host permission `https://api.devnet.solana.com/*` | The only server the extension talks to: the public Solana devnet RPC, used to read the balance, simulate transactions for the approval preview, look up address lookup tables, and broadcast transactions the user approved. |
+| Host permission `https://api.mainnet-beta.solana.com/*` | The public Solana **Mainnet** RPC, used only while the user has Mainnet selected: read the balance, simulate transactions for the approval preview and the beta limit check, look up address lookup tables, and broadcast transactions the user approved. |
+| Host permission `https://api.devnet.solana.com/*` | The public Solana **Devnet** RPC, used for the same calls while Devnet is selected. These two RPC hosts are the only servers the extension talks to. |
 | Content scripts on `https://*/*` (plus `http://localhost/*`, `http://127.0.0.1/*`) | A wallet has to be discoverable by any Solana web app the user visits. The scripts only register the wallet through the Wallet Standard event (`wallet-standard:register-wallet`) and relay requests the page makes to the extension. They don't read page content, collect browsing data, change the page or inject UI. The localhost entries let developers test their own dApps locally. |
 
 Not requested: `tabs`, `scripting`, `activeTab`, `webRequest`, `cookies`, `history`, `identity`, `unlimitedStorage`, `externally_connectable`, optional permissions or a custom CSP.
@@ -35,7 +38,7 @@ Use these answers on the "Privacy practices" tab:
 - **Data collected:** none. Under the Web Store categories, SolPortal collects no personally identifiable information, health, financial or payment information, authentication information, personal communications, location, web history, user activity or website content.
   - Note for the reviewer: wallet keys and the password are handled only on the device and are never sent to the developer or anyone else (see below), so they don't count as "collected".
 - **Non-custodial:** the recovery phrase and private key are created on the device (BIP39 with the `@scure/bip39` library; SLIP-0010 ed25519 on the Solana path m/44'/501'/0'/0'). They are stored only as password-encrypted ciphertext in the browser's extension storage and never leave the device. The developer has no server, account system, analytics, telemetry, crash reporting or ads in the extension.
-- **Network traffic:** only JSON-RPC calls to `https://api.devnet.solana.com` (balance, simulation, lookup tables, latest blockhash, broadcasting transactions the user approved). These calls contain public blockchain data only: public addresses and signed transactions. Solana Foundation's public RPC may log IP addresses under its own policy.
+- **Network traffic:** only JSON-RPC calls to `https://api.mainnet-beta.solana.com` or `https://api.devnet.solana.com`, whichever network the user selected (balance, simulation, lookup tables, latest blockhash, broadcasting transactions the user approved). These calls contain public blockchain data only: public addresses and signed transactions. Solana Foundation's public RPC may log IP addresses under its own policy.
 - **What websites see:** after the user approves a connection, a site gets the wallet's public address, plus the signatures and signed transactions for requests the user approves. Nothing else.
 - **Certifications to tick:** data is not sold to third parties; not used or transferred for purposes unrelated to the single purpose; not used or transferred to determine creditworthiness or for lending.
 - **Privacy policy URL:** the Web Store requires one for wallets. Host a page that states the points above (for example at https://solportal-wallet.vercel.app/privacy). No such page exists in the repo yet.
@@ -46,40 +49,40 @@ Use these answers on the "Privacy practices" tab:
 - A 440×280 small promo tile.
 - A 128×128 icon. It is already in the package (`icons/icon-128.png`).
 - Category: Developer Tools (or Productivity). Language: English.
-- Put "Devnet only. Test network, no real funds" at the start of the description, so reviewers and users can't mistake it for a mainnet wallet.
+- Start the description with: "Beta. Supports Solana Mainnet and Devnet (default). Not yet audited. Mainnet is limited to 0.5 SOL out per transaction." so reviewers and users know the limits.
+- Suggested description body: create or import a wallet (12-word recovery phrase, encrypted on the device); switch between Devnet and Mainnet; see your balance and send SOL; connect to Solana dApps through the Wallet Standard; every request opens an approval window that shows the network, the site, and a simulated preview of SOL and token changes. Beta safety limits on Mainnet: at most 0.5 SOL out per transaction, and an extra confirmation when a transaction can't be simulated.
 
 ---
 
 ## 6. What was tested automatically
 
-- **Unit tests** (`extension/test/*.test.ts`, part of `npm test`), 18 of 18 passing:
+- **Unit tests** (`extension/test/*.test.ts`, part of `npm test`), 25 of 25 passing:
   - Vault: encrypt/decrypt round trip at 600k PBKDF2; wrong password throws; a tampered ciphertext fails the GCM tag check; fresh salt and IV each time; an empty password is refused.
   - Keys: the SLIP-0010 spec vector 1; the BIP39 vector "abandon ×11 about" on m/44'/501'/0'/0' gives `HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk`; the phrase and the exported base58 key restore the same address; 32-byte seeds import; garbage keys, phrases from the web app's demo wordlist and bad checksums are rejected; new phrases are 12 valid BIP39 words; signMessage produces a verifiable ed25519 signature.
-  - Protocol: mainnet and testnet are refused while devnet is allowed; request validation works; legacy and v0 (with an address lookup table) transactions decode and sign; signing is refused when the wallet is not a required signer; the SPL token account parser works.
-- **Headless Chromium smoke test** (`npm run test:ext:e2e`, Chromium 156 with `--load-extension`), 29 of 29 passing:
-  - The service worker registers, and the popup shows the DEVNET badge and a 12-word phrase.
-  - A wallet is created and its devnet balance loads.
-  - `storage.local` holds only the ciphertext vault and public data, and the key is in `storage.session`.
-  - The test dApp finds the wallet with `getWallets()`. The chain is `solana:devnet` only, all 7 features are present, and `window.solana` and `window.phantom` are left untouched.
-  - A silent connect returns no accounts before approval.
-  - The approval window shows the right origin.
-  - Reject returns 4001, closing the window returns 4001 with no hang, and signing before connect returns 4100.
-  - An approved connect returns the address, and an approved signMessage returns a 64-byte signature.
-  - `solana:mainnet` returns 4901 "devnet-only" without opening a window.
-  - The transaction preview shows the destination and the simulation result, and rejecting it returns 4001.
-  - Service worker sleep/wake: the worker was **stopped via CDP**, and the next dApp request woke it with state intact. The popup was still unlocked afterwards.
-  - Manual lock wipes session storage, a wrong password is rejected, and an approval while locked asks for the password and then works.
-  - After a browser restart the wallet is locked, session storage is empty and the vault is kept.
+  - Protocol: mainnet and devnet are known chains, testnet and others are not; request validation works; legacy and v0 (with an address lookup table) transactions decode and sign; signing is refused when the wallet is not a required signer; the SPL token account parser works.
+  - Networks and beta limits: Devnet is the default; RPC constants; chain/network matching (match passes, mismatch gives 4901 with the "switch to …" message both ways, unknown chains give 4901); popup Send cap (0.5 allowed, above refused, Devnet uncapped); dApp cap from the simulated SOL change with the fee added back (and not when someone else pays the fee), incoming SOL never capped; a failed simulation needs the extra confirm on Mainnet only; decoded transfers enforce the cap when simulation fails; 429/403/network errors become readable messages; a summary built against a rate-limited RPC marks simulation "unavailable" and still catches a 0.6 SOL transfer.
+- **Headless Chromium smoke test** (`npm run test:ext:e2e`, Chromium with `--load-extension`), 46 of 46 passing. Nothing is broadcast and nothing signed is sent; every transaction preview is rejected.
+  - Devnet (default): service worker registers; the popup shows the DEVNET badge and a 12-word phrase; wallet created and devnet balance loads; `storage.local` holds only the ciphertext vault and public data, the key is in `storage.session`.
+  - The test dApp finds the wallet with `getWallets()`, chains `["solana:mainnet","solana:devnet"]`, all 7 features, `window.solana` and `window.phantom` untouched.
+  - Silent connect, origin shown, Reject = 4001, closing the window = 4001 with no hang, signing before connect = 4100, approved connect and signMessage work.
+  - On Devnet, a `solana:mainnet` request gets 4901 "SolPortal is on Devnet, switch to Mainnet in the extension" without a window; `solana:testnet` gets 4901.
+  - Devnet transaction preview shows the destination and simulation result; reject = 4001.
+  - Mainnet: the first switch shows the warning (real money, beta, not audited) with the confirm button disabled until the box is ticked; the badge reads MAINNET in gold `#e0b86a`; the choice is stored in `storage.local`; the faucet link is hidden; the mainnet balance loads or shows a readable RPC error; popup Send of 0.6 SOL shows "Over the beta limit (0.5 SOL)" with Send disabled, 0.5 SOL is allowed.
+  - On Mainnet, a `solana:devnet` request gets 4901 "SolPortal is on Mainnet, switch to Devnet in the extension".
+  - A 0.001 SOL `solana:mainnet` dApp transaction opens the approval window with the MAINNET banner. From the test sandbox the public mainnet RPC answered 403, so the preview was in the "simulation unavailable" state: the strong warning showed and Approve stayed disabled until the extra checkbox was ticked. Rejected = 4001. (The test accepts either a successful simulation or this state.)
+  - A 0.6 SOL `solana:mainnet` dApp transaction shows "Over the beta limit (0.5 SOL)" and Approve stays disabled even with the extra checkbox ticked. Rejected = 4001.
+  - Switching back to Devnet restores the DEVNET badge, and the Mainnet warning does not show a second time.
+  - Service worker sleep/wake (worker **stopped via CDP**, state intact), manual lock wipes session storage, wrong password rejected, approval while locked asks for the password, browser restart locks the wallet, wipe + restore from the 12 words gives the same address, and no console/CSP errors.
 - **Read-only devnet preview check** (`extension/test/e2e/summary-devnet.ts`): simulating a legacy and a v0 transfer from a funded devnet account shows the correct SOL change (transfer plus 0.000005 fee) and the destination.
-- **Static/package checks** (`extension/scripts/package.mjs`): MV3, permissions `storage` and `alarms` only, a single devnet host permission, default CSP, no remote code, and `manifest.json` at the zip root.
+- **Static/package checks** (`extension/scripts/package.mjs`): MV3, permissions `storage` and `alarms` only, host permissions exactly the devnet and mainnet public RPCs, default CSP, no remote code, and `manifest.json` at the zip root.
 
-**Not exercised on purpose:** nothing was broadcast to devnet. That means no airdrop, no "Send SOL" from the popup and no approved `signAndSendTransaction`. A preview with token balance changes and a v0 transaction resolving an **on-chain** lookup table also need a funded wallet or an on-chain setup, so they are in the manual list below.
+**Not exercised on purpose:** nothing was broadcast on either network: no airdrop, no "Send SOL" from the popup and no approved `signAndSendTransaction`. A successful **mainnet** simulation could not be tested from the sandbox (the public RPC returned 403 to the extension), and a preview with token balance changes or an on-chain lookup table needs a funded wallet, so these are in the manual list below.
 
 ---
 
 ## 7. Manual test checklist for Joe
 
-Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`, or unzip `solportal-extension-devnet.zip` and load that folder. Use a **throwaway** devnet wallet and never a real seed phrase.
+Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`, or unzip `solportal-extension.zip` and load that folder. Use a **throwaway** wallet and never a real seed phrase. For the Mainnet checks, fund it with only a few dollars of SOL.
 
 ### A. MV3 compliance
 - [ ] `chrome://extensions` shows no errors or warnings for SolPortal after loading.
@@ -98,10 +101,18 @@ Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpack
 ### C. Wallet Standard and dApps (devnet)
 - [ ] Fund the wallet from https://faucet.solana.com (devnet) and confirm the balance updates after Refresh.
 - [ ] Send 0.01 devnet SOL to a second throwaway address. Confirm the explorer link opens with `?cluster=devnet`.
-- [ ] Open a devnet-capable dApp that uses the Solana wallet adapter (for example a Solana dApp scaffold running on localhost, or https://explorer.solana.com/?cluster=devnet tools). Confirm **"SolPortal (Devnet)"** appears in the wallet list and that Connect opens the approval window with the right site.
+- [ ] Open a devnet-capable dApp that uses the Solana wallet adapter (for example a Solana dApp scaffold running on localhost, or https://explorer.solana.com/?cluster=devnet tools). Confirm **"SolPortal"** appears in the wallet list and that Connect opens the approval window with the right site.
 - [ ] Ask the dApp to sign a message and a transaction. The approval window should show the SOL change, the fee, where SOL is going and the programs. Try one transaction that moves an SPL token and check the token line.
 - [ ] Do a v0 transaction that uses an address lookup table (many devnet dApps do). The preview should load rather than fail with "lookup table not found".
-- [ ] **Jupiter (jup.ag)** and **Raydium (raydium.io)** run on mainnet. Expected result: SolPortal either doesn't appear in their wallet list (it only advertises `solana:devnet`), or, if you connect, any sign or send request fails with "SolPortal extension is devnet-only…" (code 4901). It must **never** sign a mainnet transaction. Confirm one of these two outcomes and that nothing hangs.
+- [ ] With the extension on **Devnet**, open **Jupiter (jup.ag)** and try a swap. Any sign or send request must fail with "SolPortal is on Devnet, switch to Mainnet in the extension" (code 4901) and nothing hangs. It must never sign a mainnet transaction while on Devnet.
+
+### C2. Mainnet (beta). Only after a dedicated RPC is configured, with a few dollars of SOL
+- [ ] Popup → Mainnet: the warning appears once and needs the checkbox; the badge reads MAINNET in gold; the faucet link is gone; the balance loads (with the public RPC you will likely see the readable 403 error instead).
+- [ ] Send 0.6 SOL: "Over the beta limit (0.5 SOL)" and Send disabled. Send 0.001 SOL to a second throwaway address and check the explorer link has no `?cluster=` suffix.
+- [ ] On jup.ag, swap about $1 of SOL for USDC. The approval window shows the red/gold MAINNET banner, the SOL change and the USDC token line. Approve only if the numbers match what Jupiter shows.
+- [ ] Try a swap of more than 0.5 SOL: "Over the beta limit (0.5 SOL)" and Approve disabled.
+- [ ] On a devnet-only dApp while on Mainnet: requests fail with "SolPortal is on Mainnet, switch to Devnet in the extension".
+- [ ] Open an approval on Mainnet, switch the popup to Devnet, then click Approve: it must be refused.
 - [ ] Close the approval window with the X instead of clicking Reject. The dApp should show a rejection right away.
 - [ ] In the popup, remove a site under Connected sites (Revoke). The site's next signing request should fail with "not authorized" (4100) until you connect again.
 

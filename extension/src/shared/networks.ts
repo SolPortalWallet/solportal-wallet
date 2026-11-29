@@ -1,0 +1,129 @@
+/**
+ * Networks, RPC endpoints and the mainnet beta limits, all in one place.
+ *
+ * To use a dedicated RPC (Helius, Triton, QuickNode or your own proxy) later, change the
+ * `rpc` URL here AND the matching entry in manifest.json `host_permissions`.
+ * Never put an API key in this file: it ships inside the extension and anyone can read it.
+ * Use a proxy that holds the key server-side instead.
+ */
+
+export type Network = "devnet" | "mainnet";
+
+export const MAINNET_RPC = "https://api.mainnet-beta.solana.com";
+export const DEVNET_RPC = "https://api.devnet.solana.com";
+
+export const NETWORKS: Record<
+  Network,
+  { chain: `solana:${string}`; rpc: string; label: string; badge: string; explorerSuffix: string; faucet: boolean }
+> = {
+  devnet: { chain: "solana:devnet", rpc: DEVNET_RPC, label: "Devnet", badge: "DEVNET", explorerSuffix: "?cluster=devnet", faucet: true },
+  mainnet: { chain: "solana:mainnet", rpc: MAINNET_RPC, label: "Mainnet", badge: "MAINNET", explorerSuffix: "", faucet: false },
+};
+
+/** New installs start on devnet. */
+export const DEFAULT_NETWORK: Network = "devnet";
+
+/** Chains advertised to dApps through the Wallet Standard. */
+export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
+
+/**
+ * Beta safety limit: the most native SOL one mainnet transaction may send out of the
+ * wallet (popup Send amount, or a dApp transaction's simulated SOL loss excluding fees).
+ */
+export const MAINNET_BETA_CAP_SOL = 0.5;
+export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
+
+export function parseNetwork(value: unknown): Network {
+  return value === "mainnet" ? "mainnet" : DEFAULT_NETWORK;
+}
+
+export function networkForChain(chain: string): Network | null {
+  for (const n of Object.keys(NETWORKS) as Network[]) if (NETWORKS[n].chain === chain) return n;
+  return null;
+}
+
+export type ChainError = { code: 4901; message: string };
+
+/**
+ * A dApp request's chain must match the network selected in the extension.
+ * `undefined` (the dApp named no chain) runs on the selected network; the approval
+ * window shows which one. Returns null when the request may proceed.
+ */
+export function checkChain(chain: string | undefined, selected: Network): ChainError | null {
+  if (chain === undefined) return null;
+  const wanted = networkForChain(chain);
+  if (!wanted) {
+    return { code: 4901, message: `SolPortal supports solana:mainnet and solana:devnet only, not ${chain}.` };
+  }
+  if (wanted !== selected) {
+    return {
+      code: 4901,
+      message: `SolPortal is on ${NETWORKS[selected].label}, switch to ${NETWORKS[wanted].label} in the extension.`,
+    };
+  }
+  return null;
+}
+
+/** Popup Send: is this amount over the mainnet beta cap? */
+export function sendOverCap(sol: number, network: Network): boolean {
+  return network === "mainnet" && Number.isFinite(sol) && sol > MAINNET_BETA_CAP_SOL + 1e-12;
+}
+
+/** The parts of a transaction preview the cap and the warning need. */
+export type CapInput = {
+  signerIsFeePayer: boolean;
+  /** Native SOL sent out of the wallet by decoded System transfers (offline decode). */
+  decodedOutSol: number;
+  simulation: { ok: true; solDelta: number; feeSol: number } | { ok: false };
+};
+
+export type CapStatus = {
+  /** Native SOL leaving the wallet, excluding the network fee (the larger of the simulation and the decoded transfers). */
+  outSol: number;
+  overCap: boolean;
+  /** Simulation failed or was unavailable: on mainnet the user must tick an extra confirm box. */
+  needsSimAck: boolean;
+};
+
+/**
+ * Mainnet beta checks for one dApp transaction. The simulated SOL change already has
+ * the fee taken off when the wallet pays it, so the fee is added back before comparing.
+ * Decoded System transfers are a second check that also works when simulation fails.
+ * On devnet nothing is capped and no extra confirm is needed.
+ */
+export function capStatus(s: CapInput, network: Network): CapStatus {
+  const simOut = s.simulation.ok
+    ? Math.max(0, -(s.simulation.solDelta + (s.signerIsFeePayer ? s.simulation.feeSol : 0)))
+    : 0;
+  const outSol = Math.max(simOut, s.decodedOutSol);
+  if (network !== "mainnet") return { outSol, overCap: false, needsSimAck: false };
+  return { outSol, overCap: outSol > MAINNET_BETA_CAP_SOL + 1e-12, needsSimAck: !s.simulation.ok };
+}
+
+/** Turn RPC failures (rate limits, blocks, network errors) into a readable message. */
+export function friendlyRpcError(err: unknown, network: Network): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const label = NETWORKS[network].label;
+  if (/\b429\b|too many requests|rate.?limit/i.test(raw)) {
+    return `The public Solana ${label} RPC is rate-limiting requests (HTTP 429). Wait a minute and try again.`;
+  }
+  if (/\b403\b|forbidden/i.test(raw)) {
+    return `The public Solana ${label} RPC refused the request (HTTP 403). Try again later; a dedicated RPC is needed for regular use.`;
+  }
+  if (/failed to fetch|fetch failed|networkerror|network request failed|ERR_/i.test(raw)) {
+    return `Could not reach the Solana ${label} RPC. Check your connection and try again.`;
+  }
+  return raw;
+}
+
+export function isRpcAvailabilityError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  return /\b(429|403|5\d\d)\b|too many requests|forbidden|failed to fetch|fetch failed|networkerror|ERR_/i.test(raw);
+}
+
+export function explorerTx(sig: string, network: Network): string {
+  return `https://explorer.solana.com/tx/${sig}${NETWORKS[network].explorerSuffix}`;
+}
+export function explorerAddress(addr: string, network: Network): string {
+  return `https://explorer.solana.com/address/${addr}${NETWORKS[network].explorerSuffix}`;
+}

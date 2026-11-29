@@ -4,18 +4,30 @@
  * pending approvals), so the worker can be killed and woken at any point. All
  * listeners are registered synchronously at top level so Chrome can wake us for them.
  */
-import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import {
+  Connection,
+  Keypair,
+  LAMPORTS_PER_SOL,
+  PublicKey,
+  SystemProgram,
+  Transaction,
+} from "@solana/web3.js";
 import {
   AUTO_LOCK_MINUTES,
-  DEVNET_RPC,
   ERR,
-  isChainAllowed,
   isDappParams,
   type DappParams,
   type DappResultMsg,
   type WalletError,
 } from "../shared/protocol.ts";
-import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../shared/vault.ts";
+import {
+  decryptVault,
+  encryptVault,
+  fromB64,
+  toB64,
+  WrongPasswordError,
+  type VaultBlob,
+} from "../shared/vault.ts";
 import {
   isValidMnemonic,
   keypairFromBase58,
@@ -26,8 +38,26 @@ import {
 } from "../shared/keys.ts";
 import { summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
+import {
+  capStatus,
+  checkChain,
+  friendlyRpcError,
+  NETWORKS,
+  OVER_CAP_MESSAGE,
+  parseNetwork,
+  sendOverCap,
+  type Network,
+} from "../shared/networks.ts";
 
-const connection = new Connection(DEVNET_RPC, "confirmed");
+// One connection per network. Rate-limit retries are off so a 429 from the public RPC
+// surfaces at once as a readable error instead of a long silent backoff.
+const connections: Partial<Record<Network, Connection>> = {};
+function connectionFor(network: Network): Connection {
+  return (connections[network] ??= new Connection(NETWORKS[network].rpc, {
+    commitment: "confirmed",
+    disableRetryOnRateLimit: true,
+  }));
+}
 
 type Pending = {
   id: string;
@@ -36,16 +66,37 @@ type Pending = {
   frameId: number;
   origin: string;
   params: DappParams;
+  /** Network selected when the request arrived; approving on another network is refused. */
+  network: Network;
+  /** Cached preview from approval:summary, reused for the mainnet beta checks on approve. */
+  summaries?: TxSummary[];
   windowId?: number;
   createdAt: number;
 };
 
-type LocalState = { vault?: VaultBlob; address?: string; connected?: string[] };
+type LocalState = {
+  vault?: VaultBlob;
+  address?: string;
+  connected?: string[];
+  network?: Network;
+  mainnetAck?: boolean;
+};
 
 // ---------- storage helpers ----------
 
 async function local(): Promise<LocalState> {
-  return (await chrome.storage.local.get(["vault", "address", "connected"])) as LocalState;
+  return (await chrome.storage.local.get([
+    "vault",
+    "address",
+    "connected",
+    "network",
+    "mainnetAck",
+  ])) as LocalState;
+}
+
+async function currentNetwork(): Promise<Network> {
+  const { network } = (await chrome.storage.local.get("network")) as { network?: unknown };
+  return parseNetwork(network);
 }
 
 async function sessionKeypair(): Promise<Keypair | null> {
@@ -120,7 +171,10 @@ function originOf(sender: chrome.runtime.MessageSender): string | null {
   }
 }
 
-async function deliver(p: Pick<Pending, "tabId" | "frameId" | "requestId">, msg: Omit<DappResultMsg, "type" | "id">) {
+async function deliver(
+  p: Pick<Pending, "tabId" | "frameId" | "requestId">,
+  msg: Omit<DappResultMsg, "type" | "id">,
+) {
   const out: DappResultMsg = { type: "dapp:result", id: p.requestId, ...msg };
   try {
     await chrome.tabs.sendMessage(p.tabId, out, { frameId: p.frameId });
@@ -155,8 +209,11 @@ async function handleDappRequest(
 ): Promise<{ done: true; ok: boolean; result?: unknown; error?: WalletError } | { done: false }> {
   const origin = originOf(sender);
   if (!origin || sender.tab?.id === undefined) return { done: true, ok: false, error: ERR.INVALID };
-  if ("chain" in params && !isChainAllowed(params.chain)) return { done: true, ok: false, error: ERR.UNSUPPORTED_CHAIN };
   const state = await local();
+  const network = parseNetwork(state.network);
+  // The chain must match the selected network: never sign for the other one.
+  const chainErr = "chain" in params ? checkChain(params.chain, network) : null;
+  if (chainErr) return { done: true, ok: false, error: chainErr };
   const connected = state.connected ?? [];
 
   if (params.method === "standard:disconnect") {
@@ -164,7 +221,8 @@ async function handleDappRequest(
     return { done: true, ok: true, result: null };
   }
   if (params.method === "standard:connect") {
-    if (state.address && connected.includes(origin)) return { done: true, ok: true, result: { address: state.address } };
+    if (state.address && connected.includes(origin))
+      return { done: true, ok: true, result: { address: state.address } };
     if (params.silent) return { done: true, ok: true, result: { address: null } };
   } else if (!connected.includes(origin) || !state.address) {
     return { done: true, ok: false, error: ERR.UNAUTHORIZED };
@@ -177,6 +235,7 @@ async function handleDappRequest(
     frameId: sender.frameId ?? 0,
     origin,
     params,
+    network,
     createdAt: Date.now(),
   });
   return { done: false };
@@ -200,17 +259,61 @@ async function summarize(p: Pending): Promise<TxSummary[] | null> {
         ? params.transactions
         : null;
   if (!txs) return null;
-  return Promise.all(txs.map((t) => summarizeTx(connection, fromB64(t), owner)));
+  const connection = connectionFor(p.network);
+  const summaries = await Promise.all(
+    txs.map((t) => summarizeTx(connection, fromB64(t), owner, p.network)),
+  );
+  // Cache for the beta checks at approve time (only if the request is still pending).
+  if (await getPending(p.id))
+    await chrome.storage.session.set({ [`pending:${p.id}`]: { ...p, summaries } });
+  return summaries;
 }
 
-async function approve(p: Pending): Promise<unknown> {
+/** Mainnet beta checks, enforced here as well as in the approval window. */
+async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise<void> {
+  if (p.network !== "mainnet") return;
+  const m = p.params.method;
+  if (
+    m !== "solana:signTransaction" &&
+    m !== "solana:signAllTransactions" &&
+    m !== "solana:signAndSendTransaction"
+  )
+    return;
+  let summaries = p.summaries;
+  if (!summaries) {
+    try {
+      summaries = (await summarize(p)) ?? [];
+    } catch (err) {
+      throw new Error(
+        `Could not check the beta limit for this transaction: ${friendlyRpcError(err, p.network)}`,
+      );
+    }
+  }
+  for (const s of summaries) {
+    const st = capStatus(s, "mainnet");
+    if (st.overCap) throw new Error(OVER_CAP_MESSAGE);
+    if (st.needsSimAck && !ackSimFailure)
+      throw new Error("Simulation failed: tick the confirm box to approve anyway.");
+  }
+}
+
+async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
   const kp = await sessionKeypair();
   if (!kp) throw new Error("Wallet is locked");
+  const now = await currentNetwork();
+  if (now !== p.network) {
+    throw new Error(
+      `SolPortal is now on ${NETWORKS[now].label}, but this request was for ${NETWORKS[p.network].label}. Ask the site to send it again.`,
+    );
+  }
+  await enforceMainnetLimits(p, ackSimFailure);
+  const connection = connectionFor(p.network);
   const params = p.params;
   switch (params.method) {
     case "standard:connect": {
       const { connected = [] } = await local();
-      if (!connected.includes(p.origin)) await chrome.storage.local.set({ connected: [...connected, p.origin] });
+      if (!connected.includes(p.origin))
+        await chrome.storage.local.set({ connected: [...connected, p.origin] });
       return { address: kp.publicKey.toBase58() };
     }
     case "solana:signMessage": {
@@ -226,7 +329,8 @@ async function approve(p: Pending): Promise<unknown> {
       const sig = await connection.sendRawTransaction(signed, {
         skipPreflight: params.options?.skipPreflight,
         maxRetries: params.options?.maxRetries,
-        preflightCommitment: (params.options?.preflightCommitment as "confirmed" | undefined) ?? "confirmed",
+        preflightCommitment:
+          (params.options?.preflightCommitment as "confirmed" | undefined) ?? "confirmed",
         minContextSlot: params.options?.minContextSlot,
       });
       return { signature: sig };
@@ -245,12 +349,13 @@ type UiMsg =
   | { type: "ui:unlock"; password: string }
   | { type: "ui:lock" }
   | { type: "ui:balance" }
+  | { type: "ui:setNetwork"; network: Network; acceptMainnetRisk?: boolean }
   | { type: "ui:send"; to: string; sol: number }
   | { type: "ui:revoke"; origin: string }
   | { type: "ui:reset" }
   | { type: "approval:get"; id: string }
   | { type: "approval:summary"; id: string }
-  | { type: "approval:decide"; id: string; approve: boolean };
+  | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean };
 
 async function handleUi(msg: UiMsg): Promise<unknown> {
   switch (msg.type) {
@@ -258,7 +363,25 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const s = await local();
       const kp = await sessionKeypair();
       if (kp) await touch();
-      return { hasVault: !!s.vault, unlocked: !!kp, address: s.address ?? null, connected: s.connected ?? [] };
+      return {
+        hasVault: !!s.vault,
+        unlocked: !!kp,
+        address: s.address ?? null,
+        connected: s.connected ?? [],
+        network: parseNetwork(s.network),
+        mainnetAck: !!s.mainnetAck,
+      };
+    }
+    case "ui:setNetwork": {
+      const network = parseNetwork(msg.network);
+      if (network === "mainnet") {
+        const { mainnetAck } = await local();
+        if (!mainnetAck && !msg.acceptMainnetRisk)
+          throw new Error("Accept the Mainnet warning first");
+        if (!mainnetAck) await chrome.storage.local.set({ mainnetAck: true });
+      }
+      await chrome.storage.local.set({ network });
+      return { network };
     }
     case "ui:create":
       if (!isValidMnemonic(msg.phrase)) throw new Error("Invalid recovery phrase");
@@ -280,33 +403,56 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       return { locked: true };
     case "ui:balance": {
       const { address } = await local();
-      if (!address) return { sol: null };
-      const lamports = await connection.getBalance(new PublicKey(address), "confirmed");
-      return { sol: lamports / LAMPORTS_PER_SOL };
+      const network = await currentNetwork();
+      if (!address) return { sol: null, network };
+      try {
+        const lamports = await connectionFor(network).getBalance(
+          new PublicKey(address),
+          "confirmed",
+        );
+        return { sol: lamports / LAMPORTS_PER_SOL, network };
+      } catch (err) {
+        throw new Error(friendlyRpcError(err, network));
+      }
     }
     case "ui:send": {
       const kp = await sessionKeypair();
       if (!kp) throw new Error("Wallet is locked");
       await touch();
-      const to = new PublicKey(msg.to.trim());
+      const network = await currentNetwork();
+      const connection = connectionFor(network);
+      let to: PublicKey;
+      try {
+        to = new PublicKey(msg.to.trim());
+      } catch {
+        throw new Error("Invalid recipient address");
+      }
       const lamports = Math.round(msg.sol * LAMPORTS_PER_SOL);
       if (!Number.isFinite(lamports) || lamports <= 0) throw new Error("Enter an amount above 0");
-      const { blockhash, lastValidBlockHeight } = await connection.getLatestBlockhash("confirmed");
-      const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight }).add(
-        SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports }),
-      );
-      tx.sign(kp);
-      const signature = await connection.sendRawTransaction(tx.serialize());
-      // Poll instead of a websocket subscription: works the same in a sleeping/waking worker.
-      for (let i = 0; i < 30; i++) {
-        const { value } = await connection.getSignatureStatuses([signature]);
-        const st = value[0];
-        if (st?.err) throw new Error(`Transaction failed: ${JSON.stringify(st.err)}`);
-        if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized") return { signature };
-        if ((await connection.getBlockHeight("confirmed")) > lastValidBlockHeight) throw new Error("Transaction expired");
-        await new Promise((r) => setTimeout(r, 1000));
+      if (sendOverCap(msg.sol, network)) throw new Error(OVER_CAP_MESSAGE);
+      try {
+        const { blockhash, lastValidBlockHeight } =
+          await connection.getLatestBlockhash("confirmed");
+        const tx = new Transaction({ feePayer: kp.publicKey, blockhash, lastValidBlockHeight }).add(
+          SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports }),
+        );
+        tx.sign(kp);
+        const signature = await connection.sendRawTransaction(tx.serialize());
+        // Poll instead of a websocket subscription: works the same in a sleeping/waking worker.
+        for (let i = 0; i < 30; i++) {
+          const { value } = await connection.getSignatureStatuses([signature]);
+          const st = value[0];
+          if (st?.err) throw new Error(`Transaction failed: ${JSON.stringify(st.err)}`);
+          if (st?.confirmationStatus === "confirmed" || st?.confirmationStatus === "finalized")
+            return { signature };
+          if ((await connection.getBlockHeight("confirmed")) > lastValidBlockHeight)
+            throw new Error("Transaction expired");
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        return { signature, unconfirmed: true };
+      } catch (err) {
+        throw new Error(friendlyRpcError(err, network));
       }
-      return { signature, unconfirmed: true };
     }
     case "ui:revoke": {
       const { connected = [] } = await local();
@@ -321,7 +467,14 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const p = await getPending(msg.id);
       if (!p) return { missing: true };
       const s = await local();
-      return { pending: p, unlocked: !!(await sessionKeypair()), address: s.address ?? null };
+      const { summaries: _cached, ...pending } = p;
+      void _cached;
+      return {
+        pending,
+        unlocked: !!(await sessionKeypair()),
+        address: s.address ?? null,
+        currentNetwork: parseNetwork(s.network),
+      };
     }
     case "approval:summary": {
       const p = await getPending(msg.id);
@@ -336,14 +489,17 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       } else {
         await touch();
         try {
-          const result = await approve(p);
+          const result = await approve(p, !!msg.ackSimFailure);
           await chrome.storage.session.remove(`pending:${p.id}`);
           await deliver(p, { ok: true, result });
         } catch (err) {
           await chrome.storage.session.remove(`pending:${p.id}`);
           await deliver(p, {
             ok: false,
-            error: { code: ERR.INTERNAL.code, message: err instanceof Error ? err.message : String(err) },
+            error: {
+              code: ERR.INTERNAL.code,
+              message: err instanceof Error ? err.message : String(err),
+            },
           });
           if (p.windowId !== undefined) void chrome.windows.remove(p.windowId).catch(() => {});
           throw err;
@@ -371,12 +527,19 @@ chrome.runtime.onMessage.addListener((raw: unknown, sender, sendResponse) => {
       return false;
     }
     handleDappRequest(m.id, m.params, sender).then(sendResponse, (err) =>
-      sendResponse({ done: true, ok: false, error: { code: ERR.INTERNAL.code, message: String(err?.message ?? err) } }),
+      sendResponse({
+        done: true,
+        ok: false,
+        error: { code: ERR.INTERNAL.code, message: String(err?.message ?? err) },
+      }),
     );
     return true;
   }
 
-  if (typeof msg?.type === "string" && (msg.type.startsWith("ui:") || msg.type.startsWith("approval:"))) {
+  if (
+    typeof msg?.type === "string" &&
+    (msg.type.startsWith("ui:") || msg.type.startsWith("approval:"))
+  ) {
     // Wallet management is only reachable from the extension's own pages, never a tab.
     if (!fromExtensionPage) return false;
     handleUi(msg as UiMsg).then(

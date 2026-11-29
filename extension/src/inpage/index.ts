@@ -1,7 +1,8 @@
 /**
  * MAIN-world script: registers SolPortal with the Wallet Standard. It does not touch
  * window.solana / window.phantom, so it coexists with Phantom and other wallets.
- * Devnet only.
+ * Advertises solana:mainnet and solana:devnet; the service worker only accepts the
+ * chain that matches the network selected in the extension (else error 4901).
  */
 import { registerWallet } from "@wallet-standard/wallet";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
@@ -30,11 +31,12 @@ import {
   type SolanaSignTransactionOutput,
 } from "@solana/wallet-standard-features";
 import { ReadonlyWalletAccount } from "@wallet-standard/wallet";
-import { CONTENT_TAG, DEVNET_CHAIN, ERR, INPAGE_TAG, type ContentResponse, type DappParams } from "../shared/protocol.ts";
+import { CONTENT_TAG, ERR, INPAGE_TAG, isKnownChain, type ContentResponse, type DappParams } from "../shared/protocol.ts";
+import { SUPPORTED_CHAINS } from "../shared/networks.ts";
 import { base58Decode } from "../../../src/lib/vela/crypto.ts";
 import { ICON } from "./icon.ts";
 
-const CHAINS = [DEVNET_CHAIN] as const;
+const CHAINS = SUPPORTED_CHAINS;
 const FEATURES = [
   "solana:signAndSendTransaction",
   "solana:signTransaction",
@@ -85,14 +87,15 @@ function call<T>(params: DappParams): Promise<T> {
 }
 
 function assertChain(chain: string | undefined) {
-  if (chain !== undefined && chain !== DEVNET_CHAIN) {
-    throw new WalletError(ERR.UNSUPPORTED_CHAIN.code, ERR.UNSUPPORTED_CHAIN.message);
+  // Unknown chains fail here; mainnet vs devnet is checked against the selected network in the service worker.
+  if (!isKnownChain(chain)) {
+    throw new WalletError(ERR.UNSUPPORTED_CHAIN.code, `${ERR.UNSUPPORTED_CHAIN.message} Got ${chain}.`);
   }
 }
 
 class SolPortalWallet implements Wallet {
   readonly version = "1.0.0" as const;
-  readonly name = "SolPortal (Devnet)";
+  readonly name = "SolPortal";
   readonly icon = ICON;
   readonly chains = CHAINS;
   #accounts: WalletAccount[] = [];
@@ -175,10 +178,14 @@ class SolPortalWallet implements Wallet {
       assertChain(i.chain);
       this.#account(i.account);
     });
+    const chain = inputs.find((i) => i.chain !== undefined)?.chain;
+    if (inputs.some((i) => i.chain !== undefined && i.chain !== chain)) {
+      throw new WalletError(ERR.INVALID.code, "All transactions in one request must use the same chain.");
+    }
     const res = await call<{ signedTransactions: string[] }>({
       method: inputs.length > 1 ? "solana:signAllTransactions" : "solana:signTransaction",
       transactions: inputs.map((i) => b64(i.transaction)),
-      chain: DEVNET_CHAIN,
+      chain,
     });
     return res.signedTransactions.map((t) => ({ signedTransaction: unb64(t) }));
   };

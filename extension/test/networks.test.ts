@@ -1,0 +1,134 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import {
+  capStatus,
+  checkChain,
+  DEFAULT_NETWORK,
+  DEVNET_RPC,
+  explorerTx,
+  friendlyRpcError,
+  MAINNET_BETA_CAP_SOL,
+  MAINNET_RPC,
+  NETWORKS,
+  networkForChain,
+  OVER_CAP_MESSAGE,
+  parseNetwork,
+  sendOverCap,
+  SUPPORTED_CHAINS,
+} from "../src/shared/networks.ts";
+import { summarizeTx } from "../src/shared/summary.ts";
+
+const BH = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
+
+test("network constants: devnet default, public RPCs, both chains advertised", () => {
+  assert.equal(DEFAULT_NETWORK, "devnet");
+  assert.equal(parseNetwork(undefined), "devnet");
+  assert.equal(parseNetwork("garbage"), "devnet");
+  assert.equal(parseNetwork("mainnet"), "mainnet");
+  assert.equal(MAINNET_RPC, "https://api.mainnet-beta.solana.com");
+  assert.equal(DEVNET_RPC, "https://api.devnet.solana.com");
+  assert.deepEqual([...SUPPORTED_CHAINS], ["solana:mainnet", "solana:devnet"]);
+  assert.equal(NETWORKS.mainnet.faucet, false);
+  assert.equal(NETWORKS.devnet.faucet, true);
+  assert.equal(networkForChain("solana:mainnet"), "mainnet");
+  assert.equal(networkForChain("solana:mainnet-beta"), null);
+  assert.equal(MAINNET_BETA_CAP_SOL, 0.5);
+  assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
+  assert.equal(explorerTx("sig", "devnet"), "https://explorer.solana.com/tx/sig?cluster=devnet");
+  assert.equal(explorerTx("sig", "mainnet"), "https://explorer.solana.com/tx/sig");
+});
+
+test("chain must match the selected network", () => {
+  assert.equal(checkChain("solana:devnet", "devnet"), null);
+  assert.equal(checkChain("solana:mainnet", "mainnet"), null);
+  assert.equal(checkChain(undefined, "mainnet"), null);
+  assert.equal(checkChain(undefined, "devnet"), null);
+  assert.deepEqual(checkChain("solana:mainnet", "devnet"), {
+    code: 4901,
+    message: "SolPortal is on Devnet, switch to Mainnet in the extension.",
+  });
+  assert.deepEqual(checkChain("solana:devnet", "mainnet"), {
+    code: 4901,
+    message: "SolPortal is on Mainnet, switch to Devnet in the extension.",
+  });
+  const unknown = checkChain("solana:testnet", "mainnet");
+  assert.equal(unknown?.code, 4901);
+  assert.match(unknown!.message, /mainnet and solana:devnet only/);
+});
+
+test("popup Send cap applies on mainnet only, strictly above 0.5", () => {
+  assert.equal(sendOverCap(0.5, "mainnet"), false);
+  assert.equal(sendOverCap(0.500000001, "mainnet"), true);
+  assert.equal(sendOverCap(0.6, "mainnet"), true);
+  assert.equal(sendOverCap(100, "devnet"), false);
+  assert.equal(sendOverCap(Number.NaN, "mainnet"), false);
+});
+
+test("dApp cap uses the simulated SOL change excluding the fee", () => {
+  const fee = 0.000005;
+  // 0.5 SOL out + fee: exactly at the cap -> allowed
+  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5 - fee, feeSol: fee } }, "mainnet");
+  assert.equal(at.overCap, false);
+  assert.ok(Math.abs(at.outSol - 0.5) < 1e-9);
+  // 0.5000001 SOL out -> over
+  assert.equal(
+    capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5000001 - fee, feeSol: fee } }, "mainnet").overCap,
+    true,
+  );
+  // fee paid by someone else: fee not added back
+  assert.equal(
+    capStatus({ signerIsFeePayer: false, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: fee } }, "mainnet").overCap,
+    false,
+  );
+  // incoming SOL is never capped
+  const incoming = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: 3, feeSol: fee } }, "mainnet");
+  assert.equal(incoming.overCap, false);
+  assert.equal(incoming.outSol, 0);
+  // devnet: no cap, no extra confirm
+  const dev = capStatus({ signerIsFeePayer: true, decodedOutSol: 9, simulation: { ok: false } }, "devnet");
+  assert.equal(dev.overCap, false);
+  assert.equal(dev.needsSimAck, false);
+});
+
+test("failed simulation on mainnet needs an extra confirm; decoded transfers still enforce the cap", () => {
+  const small = capStatus({ signerIsFeePayer: true, decodedOutSol: 0.1, simulation: { ok: false } }, "mainnet");
+  assert.deepEqual(small, { outSol: 0.1, overCap: false, needsSimAck: true });
+  const big = capStatus({ signerIsFeePayer: true, decodedOutSol: 0.75, simulation: { ok: false } }, "mainnet");
+  assert.equal(big.overCap, true);
+  // decoded transfers above the cap win even if the simulation shows a smaller net change
+  assert.equal(
+    capStatus({ signerIsFeePayer: true, decodedOutSol: 0.8, simulation: { ok: true, solDelta: -0.1, feeSol: 0 } }, "mainnet").overCap,
+    true,
+  );
+});
+
+test("RPC errors become readable messages", () => {
+  assert.match(friendlyRpcError(new Error("429 Too Many Requests: {...}"), "mainnet"), /Mainnet RPC is rate-limiting/);
+  assert.match(friendlyRpcError(new Error("failed to get balance: 403 Forbidden"), "mainnet"), /refused the request \(HTTP 403\)/);
+  assert.match(friendlyRpcError(new TypeError("Failed to fetch"), "devnet"), /Could not reach the Solana Devnet RPC/);
+  assert.equal(friendlyRpcError(new Error("Transaction failed: x"), "mainnet"), "Transaction failed: x");
+});
+
+test("summary with an unreachable RPC: decoded transfers, simulation unavailable, cap still enforced", async () => {
+  const kp = Keypair.generate();
+  const to = Keypair.generate().publicKey;
+  const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: BH })
+    .add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: to, lamports: 600_000_000 }))
+    .add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: kp.publicKey, lamports: 5_000_000_000 }));
+  const bytes = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+  const rateLimited = {
+    getMultipleAccountsInfo: async () => {
+      throw new Error("429 Too Many Requests");
+    },
+  } as unknown as Parameters<typeof summarizeTx>[0];
+  const s = await summarizeTx(rateLimited, bytes, kp.publicKey, "mainnet");
+  assert.equal(s.simulation.ok, false);
+  assert.equal(s.simulation.ok === false && s.simulation.unavailable, true);
+  assert.ok(Math.abs(s.decodedOutSol - 0.6) < 1e-9, "self-transfer is not counted as outgoing");
+  assert.equal(s.solTransfers[0]!.from, kp.publicKey.toBase58());
+  const st = capStatus(s, "mainnet");
+  assert.equal(st.overCap, true);
+  assert.equal(st.needsSimAck, true);
+  void PublicKey;
+});

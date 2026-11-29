@@ -46,3 +46,14 @@ a { color: var(--gold); }
 .kv:last-child { border-bottom: none; }
 .origin { font-size: 18px; font-family: Georgia, serif; word-break: break-all; }
 .warn { border-color: var(--red); }
+.badge.devnet { background: transparent; color: var(--muted); border-color: var(--muted); }
+.badge.mainnet { background: var(--gold); color: var(--ink); border-color: var(--gold); }
+.netswitch { display: flex; gap: 6px; }
+.netswitch button { flex: 1; padding: 6px; font-size: 12px; }
+.netbanner { border-radius: 10px; padding: 10px 12px; font-weight: 700; letter-spacing: .12em; text-align: center; font-size: 13px; }
+.netbanner.mainnet { background: var(--gold); color: #7a1408; border: 2px solid var(--red); }
+.netbanner.mainnet small { display: block; letter-spacing: 0; font-weight: 600; font-size: 11px; margin-top: 2px; }
+.netbanner.devnet { background: transparent; color: var(--muted); border: 1px dashed var(--muted); font-size: 11px; }
+.limit { color: var(--red); font-weight: 700; font-size: 13px; margin: 8px 0 0; }
+.check { display: flex; gap: 8px; align-items: flex-start; color: var(--text); font-size: 12px; }
+.check input { width: auto; margin-top: 2px; }

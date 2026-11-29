@@ -2,13 +2,21 @@ import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
+import { MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, sendOverCap, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
 
-type State = { hasVault: boolean; unlocked: boolean; address: string | null; connected: string[] };
+type State = {
+  hasVault: boolean;
+  unlocked: boolean;
+  address: string | null;
+  connected: string[];
+  network: Network;
+  mainnetAck: boolean;
+};
 
-function Onboarding({ onDone }: { onDone: () => void }) {
+function Onboarding({ onDone, network }: { onDone: () => void; network: Network }) {
   const [mode, setMode] = useState<"create" | "phrase" | "key">("create");
   const [phrase] = useState(() => newMnemonic());
   const [saved, setSaved] = useState(false);
@@ -36,7 +44,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   }
 
   return (
-    <Shell>
+    <Shell network={network}>
       <div className="tabs">
         <button className={mode === "create" ? "" : "ghost"} onClick={() => setMode("create")}>Create</button>
         <button className={mode === "phrase" ? "" : "ghost"} onClick={() => { setMode("phrase"); setSecret(""); }}>Import phrase</button>
@@ -45,7 +53,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
       {mode === "create" ? (
         <div className="card">
           <p className="engraved">Your recovery phrase</p>
-          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. Devnet only: never send real funds here.</p>
+          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. SolPortal starts on Devnet (test network). Mainnet is beta software: only use small amounts.</p>
           <div className="words">
             {phrase.split(" ").map((w, i) => (
               <span key={i}><i>{i + 1}</i>{w}</span>
@@ -83,7 +91,7 @@ function Onboarding({ onDone }: { onDone: () => void }) {
   );
 }
 
-function Unlock({ onDone, onReset }: { onDone: () => void; onReset: () => void }) {
+function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () => void; network: Network }) {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -101,7 +109,7 @@ function Unlock({ onDone, onReset }: { onDone: () => void; onReset: () => void }
     }
   }
   return (
-    <Shell>
+    <Shell network={network}>
       <form className="card" onSubmit={submit}>
         <p className="engraved">Locked</p>
         <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -113,7 +121,34 @@ function Unlock({ onDone, onReset }: { onDone: () => void; onReset: () => void }
   );
 }
 
+function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCancel: () => void }) {
+  const [ok, setOk] = useState(false);
+  return (
+    <div className="card warn" role="dialog" aria-label="Switch to Mainnet">
+      <p className="engraved">Switch to Mainnet?</p>
+      <p>Mainnet uses <b>real money</b>. Transactions are final and cannot be reversed.</p>
+      <ul className="muted" style={{ paddingLeft: 18, margin: "6px 0" }}>
+        <li>SolPortal is <b>beta software</b> and has <b>not yet been audited</b>.</li>
+        <li>Beta limit: at most {MAINNET_BETA_CAP_SOL} SOL out per transaction.</li>
+        <li>Only use an amount you can afford to lose. Back up your recovery phrase.</li>
+      </ul>
+      <label className="check">
+        <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
+        I understand that Mainnet uses real funds and SolPortal is unaudited beta software.
+      </label>
+      <div className="row" style={{ marginTop: 10 }}>
+        <button className="ghost" onClick={onCancel}>Cancel</button>
+        <button disabled={!ok} onClick={onConfirm}>Switch to Mainnet</button>
+      </div>
+    </div>
+  );
+}
+
 function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
+  const network = state.network;
+  const net = NETWORKS[network];
+  const [warn, setWarn] = useState(false);
+  const [netErr, setNetErr] = useState("");
   const [sol, setSol] = useState<number | null>(null);
   const [balErr, setBalErr] = useState("");
   const [to, setTo] = useState("");
@@ -128,19 +163,38 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       const r = await api<{ sol: number | null }>({ type: "ui:balance" });
       setSol(r.sol);
     } catch (e) {
+      setSol(null);
       setBalErr((e as Error).message);
     }
   }, []);
   useEffect(() => {
+    setSol(null);
+    setSendMsg(null);
     void loadBalance();
-  }, [loadBalance]);
+  }, [loadBalance, network]);
+
+  async function switchTo(next: Network, acceptMainnetRisk = false) {
+    setNetErr("");
+    if (next === network) return;
+    if (next === "mainnet" && !state.mainnetAck && !acceptMainnetRisk) return setWarn(true);
+    try {
+      await api({ type: "ui:setNetwork", network: next, acceptMainnetRisk });
+      setWarn(false);
+      refresh();
+    } catch (e) {
+      setNetErr((e as Error).message);
+    }
+  }
+
+  const amountNum = Number(amount);
+  const overCap = sendOverCap(amountNum, network);
 
   async function send() {
     setBusy(true);
     setSendMsg(null);
     try {
       const r = await api<{ signature: string }>({ type: "ui:send", to, sol: Number(amount) });
-      setSendMsg({ ok: true, text: "Sent on devnet.", sig: r.signature });
+      setSendMsg({ ok: true, text: `Sent on ${net.label}.`, sig: r.signature });
       setTo("");
       setAmount("");
       void loadBalance();
@@ -153,14 +207,24 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 
   return (
     <Shell
+      network={network}
       right={
         <button className="ghost" style={{ padding: "4px 8px", fontSize: 12 }} onClick={async () => { await api({ type: "ui:lock" }); refresh(); }}>
           Lock
         </button>
       }
     >
+      <div className="netswitch" role="group" aria-label="Network">
+        {(["devnet", "mainnet"] as const).map((n) => (
+          <button key={n} className={n === network ? "" : "ghost"} aria-pressed={n === network} onClick={() => void switchTo(n)}>
+            {NETWORKS[n].label}
+          </button>
+        ))}
+      </div>
+      {netErr && <p className="err">{netErr}</p>}
+      {warn && <MainnetWarning onConfirm={() => void switchTo("mainnet", true)} onCancel={() => setWarn(false)} />}
       <div className="card">
-        <p className="engraved">Devnet balance</p>
+        <p className="engraved">{net.label} balance</p>
         <div className="balance">{sol === null ? "…" : `${sol.toLocaleString(undefined, { maximumFractionDigits: 6 })} SOL`}</div>
         {balErr && <p className="err">{balErr}</p>}
         <p className="mono" style={{ marginTop: 8 }}>{state.address}</p>
@@ -171,21 +235,27 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
           <button className="ghost" onClick={() => void loadBalance()}>Refresh</button>
         </div>
         <p className="muted" style={{ marginTop: 8 }}>
-          Need devnet SOL? <a href={FAUCET_URL} target="_blank" rel="noreferrer">Open the Solana faucet</a> ·{" "}
-          <a href={state.address ? explorerAddress(state.address) : "#"} target="_blank" rel="noreferrer">Explorer</a>
+          {net.faucet && (
+            <>
+              Need devnet SOL? <a href={FAUCET_URL} target="_blank" rel="noreferrer">Open the Solana faucet</a> ·{" "}
+            </>
+          )}
+          <a href={state.address ? explorerAddress(state.address, network) : "#"} target="_blank" rel="noreferrer">Explorer</a>
         </p>
       </div>
       <div className="card">
-        <p className="engraved">Send SOL (devnet)</p>
+        <p className="engraved">Send SOL ({net.label})</p>
+        {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_BETA_CAP_SOL} SOL per transaction.</p>}
         <input placeholder="Recipient address" value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
         <input placeholder="Amount in SOL" inputMode="decimal" value={amount} style={{ marginTop: 8 }} onChange={(e) => setAmount(e.target.value)} />
-        <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !to || !(Number(amount) > 0)} onClick={send}>
+        {overCap && <p className="limit">{OVER_CAP_MESSAGE}</p>}
+        <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !to || !(amountNum > 0) || overCap} onClick={send}>
           {busy ? "Sending…" : "Send"}
         </button>
         {sendMsg && (
           <p className={sendMsg.ok ? "ok" : "err"}>
             {sendMsg.text}{" "}
-            {sendMsg.sig && <a href={explorerTx(sendMsg.sig)} target="_blank" rel="noreferrer">{short(sendMsg.sig, 6)}</a>}
+            {sendMsg.sig && <a href={explorerTx(sendMsg.sig, network)} target="_blank" rel="noreferrer">{short(sendMsg.sig, 6)}</a>}
           </p>
         )}
       </div>
@@ -211,10 +281,11 @@ function App() {
   useEffect(refresh, [refresh]);
 
   if (!state) return <Shell><p className="muted">Loading…</p></Shell>;
-  if (!state.hasVault) return <Onboarding onDone={refresh} />;
+  if (!state.hasVault) return <Onboarding onDone={refresh} network={state.network} />;
   if (!state.unlocked)
     return (
       <Unlock
+        network={state.network}
         onDone={refresh}
         onReset={async () => {
           if (confirm("Remove this wallet from the extension? You can only restore it with its recovery phrase or private key.")) {

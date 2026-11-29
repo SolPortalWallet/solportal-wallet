@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
+import { NETWORKS, type Network } from "../shared/networks.ts";
 
-export function Shell({ children, right }: { children: ReactNode; right?: ReactNode }) {
+export function Shell({ children, right, network }: { children: ReactNode; right?: ReactNode; network?: Network }) {
   return (
     <div className="wrap">
       <div className="top">
@@ -9,7 +10,15 @@ export function Shell({ children, right }: { children: ReactNode; right?: ReactN
           SolPortal
         </div>
         <div className="row" style={{ flex: "none", alignItems: "center" }}>
-          <span className="badge" title="This extension only works on Solana devnet">DEVNET</span>
+          {network && (
+            <span
+              className={`badge ${network}`}
+              data-testid="network-badge"
+              title={network === "mainnet" ? "Solana Mainnet: real funds (beta)" : "Solana Devnet: test network, no real funds"}
+            >
+              {NETWORKS[network].badge}
+            </span>
+          )}
           {right}
         </div>
       </div>

@@ -10,9 +10,4 @@ export function short(address: string | null | undefined, n = 4): string {
   return `${address.slice(0, n)}…${address.slice(-n)}`;
 }
 
-export function explorerTx(sig: string): string {
-  return `https://explorer.solana.com/tx/${sig}?cluster=devnet`;
-}
-export function explorerAddress(addr: string): string {
-  return `https://explorer.solana.com/address/${addr}?cluster=devnet`;
-}
+export { explorerAddress, explorerTx } from "../shared/networks.ts";

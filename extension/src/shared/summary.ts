@@ -1,6 +1,6 @@
 /**
  * Human-readable preview of a transaction: decode legacy or v0 (resolving address
- * lookup tables), simulate on devnet, and report SOL / SPL token balance changes for
+ * lookup tables), simulate on the selected network, and report SOL / SPL token balance changes for
  * the signer plus where SOL is going.
  */
 import { Buffer } from "buffer";
@@ -13,6 +13,7 @@ import {
   type AddressLookupTableAccount,
   type MessageAccountKeys,
 } from "@solana/web3.js";
+import { friendlyRpcError, NETWORKS, type Network } from "./networks.ts";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PCnBxCrPsxbQ8f";
@@ -23,11 +24,13 @@ export type TxSummary = {
   feePayer: string;
   signerIsFeePayer: boolean;
   programs: string[];
-  solTransfers: Array<{ to: string; sol: number }>;
+  solTransfers: Array<{ from: string; to: string; sol: number }>;
+  /** Native SOL the decoded System transfers send out of the signer's account (to someone else). */
+  decodedOutSol: number;
   lookupTables: string[];
   simulation:
     | { ok: true; solDelta: number; feeSol: number; tokenChanges: TokenChange[]; logs: string[]; unitsConsumed?: number }
-    | { ok: false; error: string; logs: string[] };
+    | { ok: false; error: string; logs: string[]; unavailable?: boolean };
   warnings: string[];
 };
 
@@ -39,11 +42,17 @@ export function decodeTx(bytes: Uint8Array): VersionedTransaction {
 export async function resolveKeys(
   connection: Connection,
   tx: VersionedTransaction,
+  network: Network = "devnet",
 ): Promise<{ keys: MessageAccountKeys; tables: AddressLookupTableAccount[] }> {
   const tables: AddressLookupTableAccount[] = [];
   for (const lookup of tx.message.addressTableLookups) {
-    const res = await connection.getAddressLookupTable(lookup.accountKey);
-    if (!res.value) throw new Error(`Address lookup table ${lookup.accountKey.toBase58()} not found on devnet`);
+    let res;
+    try {
+      res = await connection.getAddressLookupTable(lookup.accountKey);
+    } catch (err) {
+      throw new Error(`Could not load the transaction's address lookup tables: ${friendlyRpcError(err, network)}`);
+    }
+    if (!res.value) throw new Error(`Address lookup table ${lookup.accountKey.toBase58()} not found on ${NETWORKS[network].label}`);
     tables.push(res.value);
   }
   return { keys: tx.message.getAccountKeys({ addressLookupTableAccounts: tables }), tables };
@@ -60,10 +69,16 @@ export function parseTokenAccount(data: Uint8Array): { mint: string; owner: stri
   };
 }
 
-export async function summarizeTx(connection: Connection, bytes: Uint8Array, signer: PublicKey): Promise<TxSummary> {
+export async function summarizeTx(
+  connection: Connection,
+  bytes: Uint8Array,
+  signer: PublicKey,
+  network: Network = "devnet",
+): Promise<TxSummary> {
   const tx = decodeTx(bytes);
   const warnings: string[] = [];
-  const { keys } = await resolveKeys(connection, tx);
+  const label = NETWORKS[network].label;
+  const { keys } = await resolveKeys(connection, tx, network);
   const msg = tx.message;
   const all = keys.staticAccountKeys.concat(keys.accountKeysFromLookups?.writable ?? [], keys.accountKeysFromLookups?.readonly ?? []);
   const feePayer = all[0]!.toBase58();
@@ -90,7 +105,7 @@ export async function summarizeTx(connection: Connection, bytes: Uint8Array, sig
         const instruction = { programId, keys: keysForIx, data: Buffer.from(ix.data) };
         if (SystemInstruction.decodeInstructionType(instruction) === "Transfer") {
           const t = SystemInstruction.decodeTransfer(instruction);
-          solTransfers.push({ to: t.toPubkey.toBase58(), sol: Number(t.lamports) / 1e9 });
+          solTransfers.push({ from: t.fromPubkey.toBase58(), to: t.toPubkey.toBase58(), sol: Number(t.lamports) / 1e9 });
         }
       } catch {
         /* not a decodable system ix */
@@ -98,10 +113,30 @@ export async function summarizeTx(connection: Connection, bytes: Uint8Array, sig
     }
   }
 
+  const decodedOutSol = solTransfers
+    .filter((t) => t.from === signerB58 && t.to !== signerB58)
+    .reduce((n, t) => n + t.sol, 0);
+
   // Writable accounts we care about: the signer + token accounts that may belong to the signer.
   const writable = all.filter((_, i) => msg.isAccountWritable(i));
   const watch = [signer, ...writable.filter((k) => !k.equals(signer))].slice(0, 40);
-  const pre = await connection.getMultipleAccountsInfo(watch);
+  let pre: Awaited<ReturnType<Connection["getMultipleAccountsInfo"]>>;
+  try {
+    pre = await connection.getMultipleAccountsInfo(watch);
+  } catch (err) {
+    warnings.push(`Simulation unavailable: the ${label} RPC returned an error.`);
+    return {
+      version: tx.version === "legacy" ? "legacy" : 0,
+      feePayer,
+      signerIsFeePayer,
+      programs: [...programs],
+      solTransfers,
+      decodedOutSol,
+      lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
+      simulation: { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] },
+      warnings,
+    };
+  }
 
   let feeSol = 0;
   try {
@@ -122,7 +157,7 @@ export async function summarizeTx(connection: Connection, bytes: Uint8Array, sig
     const v = sim.value;
     if (v.err) {
       simulation = { ok: false, error: JSON.stringify(v.err), logs: v.logs ?? [] };
-      warnings.push("Simulation failed: this transaction would probably fail on devnet.");
+      warnings.push(`Simulation failed: this transaction would probably fail on ${label}.`);
     } else {
       const postAccounts = v.accounts ?? [];
       const preLamports = pre[0]?.lamports ?? 0;
@@ -151,8 +186,8 @@ export async function summarizeTx(connection: Connection, bytes: Uint8Array, sig
       simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed };
     }
   } catch (err) {
-    simulation = { ok: false, error: err instanceof Error ? err.message : String(err), logs: [] };
-    warnings.push("Could not simulate this transaction on devnet.");
+    simulation = { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] };
+    warnings.push(`Simulation unavailable: could not simulate this transaction on ${label}.`);
   }
 
   return {
@@ -161,6 +196,7 @@ export async function summarizeTx(connection: Connection, bytes: Uint8Array, sig
     signerIsFeePayer,
     programs: [...programs],
     solTransfers,
+    decodedOutSol,
     lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
     simulation,
     warnings,

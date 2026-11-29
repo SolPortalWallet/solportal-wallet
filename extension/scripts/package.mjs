@@ -1,4 +1,4 @@
-// Static Chrome Web Store checks on extension/dist, then zips it with manifest.json at the root.
+// Static Chrome Web Store checks (host permissions: the public devnet + mainnet RPCs only) on extension/dist, then zips it with manifest.json at the root.
 // Usage: node extension/scripts/package.mjs [out.zip]
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -7,30 +7,35 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const dist = join(root, "dist");
-const out = resolve(process.argv[2] ?? join(root, "solportal-extension-devnet.zip"));
+const out = resolve(process.argv[2] ?? join(root, "solportal-extension.zip"));
 const fail = [];
 const ok = (m) => console.log(`PASS ${m}`);
 const bad = (m) => (fail.push(m), console.log(`FAIL ${m}`));
+const expect = (cond, okMsg, badMsg) => (cond ? ok(okMsg) : bad(badMsg));
 
 const files = [];
 (function walk(d) {
   for (const f of readdirSync(d)) {
     const p = join(d, f);
-    statSync(p).isDirectory() ? walk(p) : files.push(p);
+    if (statSync(p).isDirectory()) walk(p);
+    else files.push(p);
   }
 })(dist);
 
 const m = JSON.parse(readFileSync(join(dist, "manifest.json"), "utf8"));
-m.manifest_version === 3 ? ok("manifest_version 3") : bad("manifest_version is not 3");
+expect(m.manifest_version === 3, "manifest_version 3", "manifest_version is not 3");
 const perms = m.permissions ?? [];
 const allowed = ["storage", "alarms"];
-perms.every((p) => allowed.includes(p)) ? ok(`permissions = ${JSON.stringify(perms)}`) : bad(`unexpected permissions ${JSON.stringify(perms)}`);
-JSON.stringify(m.host_permissions) === '["https://api.devnet.solana.com/*"]'
-  ? ok(`host_permissions = ${JSON.stringify(m.host_permissions)}`)
-  : bad(`host_permissions ${JSON.stringify(m.host_permissions)}`);
-!m.content_security_policy ? ok("default MV3 CSP (no override)") : bad("content_security_policy overridden");
-!m.optional_permissions && !m.optional_host_permissions ? ok("no optional permissions") : bad("optional permissions present");
-!m.externally_connectable ? ok("no externally_connectable") : bad("externally_connectable present");
+expect(perms.every((p) => allowed.includes(p)), `permissions = ${JSON.stringify(perms)}`, `unexpected permissions ${JSON.stringify(perms)}`);
+expect(
+  JSON.stringify([...(m.host_permissions ?? [])].sort()) ===
+    JSON.stringify(["https://api.devnet.solana.com/*", "https://api.mainnet-beta.solana.com/*"]),
+  `host_permissions = ${JSON.stringify(m.host_permissions)}`,
+  `host_permissions ${JSON.stringify(m.host_permissions)}`,
+);
+expect(!m.content_security_policy, "default MV3 CSP (no override)", "content_security_policy overridden");
+expect(!m.optional_permissions && !m.optional_host_permissions, "no optional permissions", "optional permissions present");
+expect(!m.externally_connectable, "no externally_connectable", "externally_connectable present");
 for (const ref of [m.background.service_worker, m.action.default_popup, ...m.content_scripts.flatMap((c) => c.js), ...Object.values(m.icons)]) {
   if (!files.includes(join(dist, ref))) bad(`manifest references missing file ${ref}`);
 }
@@ -62,4 +67,8 @@ if (fail.length) {
 rmSync(out, { force: true });
 execFileSync("zip", ["-q", "-r", "-X", out, "."], { cwd: dist });
 const listing = execFileSync("unzip", ["-Z1", out], { encoding: "utf8" }).split("\n");
-listing.includes("manifest.json") ? ok(`manifest.json at zip root -> ${out}`) : (bad("manifest.json not at zip root"), process.exit(1));
+if (listing.includes("manifest.json")) ok(`manifest.json at zip root -> ${out}`);
+else {
+  bad("manifest.json not at zip root");
+  process.exit(1);
+}

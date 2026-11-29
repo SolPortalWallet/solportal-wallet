@@ -2,14 +2,21 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
+import { capStatus, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, type CapStatus, type Network } from "../shared/networks.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
 
 document.body.classList.add("window");
 
-type Pending = { id: string; origin: string; params: DappParams; createdAt: number };
-type GetResult = { missing?: boolean; pending?: Pending; unlocked?: boolean; address?: string | null };
+type Pending = { id: string; origin: string; params: DappParams; network: Network; createdAt: number };
+type GetResult = {
+  missing?: boolean;
+  pending?: Pending;
+  unlocked?: boolean;
+  address?: string | null;
+  currentNetwork?: Network;
+};
 
 const TITLES: Record<DappParams["method"], string> = {
   "standard:connect": "Connect to this site",
@@ -38,10 +45,10 @@ function decodeMessage(b64: string): string {
   }
 }
 
-function TxCard({ s, index, total }: { s: TxSummary; index: number; total: number }) {
+function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: number; cap: CapStatus }) {
   const sim = s.simulation;
   return (
-    <div className={`card ${s.warnings.length ? "warn" : ""}`}>
+    <div className={`card ${s.warnings.length || cap.overCap ? "warn" : ""}`} data-testid="tx-card">
       <p className="engraved">{total > 1 ? `Transaction ${index + 1} of ${total}` : "Estimated changes"} · {s.version === 0 ? "v0" : "legacy"}</p>
       {sim.ok ? (
         <>
@@ -63,7 +70,14 @@ function TxCard({ s, index, total }: { s: TxSummary; index: number; total: numbe
           <div className="kv"><span className="muted">Network fee</span><span className="muted">{sim.feeSol} SOL</span></div>
         </>
       ) : (
-        <p className="err">Simulation failed: {sim.error}</p>
+        <p className="err">
+          {sim.unavailable ? "Simulation unavailable" : "Simulation failed"}: {sim.error}
+        </p>
+      )}
+      {cap.overCap && (
+        <p className="limit">
+          {OVER_CAP_MESSAGE}: this sends about {cap.outSol.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} SOL out of your wallet.
+        </p>
       )}
       {s.solTransfers.map((t, i) => (
         <div className="kv" key={i}>
@@ -91,6 +105,7 @@ function App() {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [ackSim, setAckSim] = useState(false);
 
   const load = () => api<GetResult>({ type: "approval:get", id }).then(setData, (e) => setError(e.message));
   useEffect(() => {
@@ -108,7 +123,7 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      await api({ type: "approval:decide", id, approve });
+      await api({ type: "approval:decide", id, approve, ackSimFailure: approve && ackSim });
       window.close();
     } catch (e) {
       setError((e as Error).message);
@@ -138,13 +153,41 @@ function App() {
     );
 
   const p = data.pending;
+  const network: Network = p.network ?? "devnet";
+  const net = NETWORKS[network];
+  const isMainnet = network === "mainnet";
   const isTx = p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage";
+  const caps = Array.isArray(summaries) ? summaries.map((s) => capStatus(s, network)) : [];
+  const overCap = caps.some((c) => c.overCap);
+  const needsSimAck = caps.some((c) => c.needsSimAck);
+  const networkChanged = !!data.currentNetwork && data.currentNetwork !== network;
+  // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
+  const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
+  const approveDisabled =
+    busy || !data.unlocked || networkChanged || overCap || mainnetTxBlocked || (needsSimAck && !ackSim);
   return (
-    <Shell>
+    <Shell network={network}>
+      <div className={`netbanner ${network}`} data-testid="network-banner">
+        {isMainnet ? (
+          <>
+            SOLANA MAINNET
+            <small>Real funds · beta, not audited · limit {MAINNET_BETA_CAP_SOL} SOL per transaction</small>
+          </>
+        ) : (
+          "SOLANA DEVNET · test network"
+        )}
+      </div>
+      {networkChanged && (
+        <div className="card warn">
+          <p className="err">
+            SolPortal is now on {NETWORKS[data.currentNetwork!].label}, but this request is for {net.label}. Reject it and ask the site to try again.
+          </p>
+        </div>
+      )}
       <div className="card">
         <p className="engraved">{TITLES[p.params.method]}</p>
         <div className="origin">{p.origin}</div>
-        <p className="muted">{p.origin.startsWith("https://") ? "Secure connection" : "Not HTTPS. Be careful."} · Solana devnet</p>
+        <p className="muted">{p.origin.startsWith("https://") ? "Secure connection" : "Not HTTPS. Be careful."} · Solana {net.label}</p>
         {data.address && <p className="muted">Wallet <span className="mono">{short(data.address, 6)}</span></p>}
       </div>
 
@@ -161,12 +204,27 @@ function App() {
       )}
       {isTx &&
         (summaries === "loading" ? (
-          <div className="card"><p className="muted">Simulating on devnet…</p></div>
+          <div className="card"><p className="muted">Simulating on {net.label}…</p></div>
         ) : summaries ? (
-          summaries.map((s, i) => <TxCard key={i} s={s} index={i} total={summaries.length} />)
+          summaries.map((s, i) => <TxCard key={i} s={s} index={i} total={summaries.length} cap={caps[i]!} />)
         ) : (
-          <div className="card warn"><p className="err">Could not preview this transaction{summaryErr ? `: ${summaryErr}` : "."}</p></div>
+          <div className="card warn">
+            <p className="err">Could not preview this transaction{summaryErr ? `: ${summaryErr}` : "."}</p>
+            {isMainnet && <p className="limit">Approve is disabled: the beta limit cannot be checked without a preview.</p>}
+          </div>
         ))}
+      {isMainnet && needsSimAck && !overCap && (
+        <div className="card warn" data-testid="sim-warning">
+          <p className="limit">Simulation did not succeed on Mainnet.</p>
+          <p className="muted">
+            SolPortal could not confirm what this transaction does with real funds. It may fail, or do something other than the site says. Only continue if you trust this site completely.
+          </p>
+          <label className="check">
+            <input type="checkbox" checked={ackSim} onChange={(e) => setAckSim(e.target.checked)} />
+            I understand the risk and want to approve without a successful simulation.
+          </label>
+        </div>
+      )}
 
       {!data.unlocked ? (
         <form className="card" onSubmit={unlock}>
@@ -178,7 +236,7 @@ function App() {
       {error && <p className="err">{error}</p>}
       <div className="row">
         <button className="ghost" disabled={busy} onClick={() => decide(false)}>Reject</button>
-        <button disabled={busy || !data.unlocked} onClick={() => decide(true)}>{busy ? "Working…" : "Approve"}</button>
+        <button disabled={approveDisabled} onClick={() => decide(true)}>{busy ? "Working…" : "Approve"}</button>
       </div>
     </Shell>
   );

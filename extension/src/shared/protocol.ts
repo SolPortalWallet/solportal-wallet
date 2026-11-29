@@ -1,7 +1,8 @@
 /** Messages between inpage <-> content <-> service worker <-> extension pages. */
 
+export { DEVNET_RPC, MAINNET_RPC } from "./networks.ts";
 export const DEVNET_CHAIN = "solana:devnet" as const;
-export const DEVNET_RPC = "https://api.devnet.solana.com";
+export const MAINNET_CHAIN = "solana:mainnet" as const;
 export const FAUCET_URL = "https://faucet.solana.com";
 export const AUTO_LOCK_MINUTES = 15;
 
@@ -25,7 +26,7 @@ export const ERR = {
   UNAUTHORIZED: { code: 4100, message: "The requested method and/or account has not been authorized by the user." },
   UNSUPPORTED_CHAIN: {
     code: 4901,
-    message: "SolPortal extension is devnet-only. Mainnet (and any chain other than solana:devnet) is refused.",
+    message: "SolPortal supports solana:mainnet and solana:devnet only.",
   },
   INVALID: { code: -32602, message: "Invalid request." },
   INTERNAL: { code: -32603, message: "Internal error." },
@@ -64,8 +65,9 @@ export type DappRequestMsg = { type: "dapp:request"; id: string; params: DappPar
 /** Service worker -> content script (tabs.sendMessage) */
 export type DappResultMsg = { type: "dapp:result"; id: string; ok: boolean; result?: unknown; error?: WalletError };
 
-export function isChainAllowed(chain: string | undefined): boolean {
-  return chain === undefined || chain === DEVNET_CHAIN;
+/** Chains SolPortal knows (whether a request may run also depends on the selected network: see checkChain). */
+export function isKnownChain(chain: string | undefined): boolean {
+  return chain === undefined || chain === DEVNET_CHAIN || chain === MAINNET_CHAIN;
 }
 
 export function isDappParams(value: unknown): value is DappParams {

@@ -1,7 +1,7 @@
 /* global chrome */
 // Headless smoke test: loads extension/dist into Chromium and drives popup, approval
-// window and a local Wallet Standard dApp. No transaction is ever broadcast; the one
-// transaction preview is rejected. Run: node extension/test/e2e/smoke.mjs
+// window and a local Wallet Standard dApp, on devnet and on mainnet. No transaction is
+// ever broadcast and nothing signed is sent: every transaction preview is rejected. Run: node extension/test/e2e/smoke.mjs
 import { chromium } from "playwright";
 import { build } from "vite";
 import http from "node:http";
@@ -101,7 +101,7 @@ try {
   const wallets = await dapp.evaluate(() => window.__wallets());
   const sp = wallets.find((w) => w.name.startsWith("SolPortal"));
   check("dApp sees wallet via getWallets()", !!sp, JSON.stringify(wallets));
-  check("chains = solana:devnet only", JSON.stringify(sp?.chains) === '["solana:devnet"]', JSON.stringify(sp?.chains));
+  check("chains = solana:mainnet + solana:devnet", JSON.stringify(sp?.chains) === '["solana:mainnet","solana:devnet"]', JSON.stringify(sp?.chains));
   const need = ["standard:connect", "standard:disconnect", "standard:events", "solana:signMessage", "solana:signTransaction", "solana:signAndSendTransaction", "solana:signAllTransactions"];
   check("all required features present", need.every((f) => sp?.features.includes(f)), sp?.features.join(","));
   const globals = await dapp.evaluate(() => window.__hasWindowSolana());
@@ -153,9 +153,11 @@ try {
   r = await call;
   check("signMessage approved returns a 64-byte signature", r.sigLen === 64, JSON.stringify(r).slice(0, 80));
 
-  // mainnet refused without any popup
+  // mainnet request while the wallet is on devnet: refused without any popup
   r = await dapp.evaluate(() => window.__signAndSend("AA==", "solana:mainnet"));
-  check("solana:mainnet request refused (4901, devnet-only)", r.error?.code === 4901 && /devnet-only/.test(r.error.message), JSON.stringify(r));
+  check("on Devnet, a solana:mainnet request is refused (4901, switch hint)", r.error?.code === 4901 && /SolPortal is on Devnet, switch to Mainnet/.test(r.error.message), JSON.stringify(r));
+  r = await dapp.evaluate(() => window.__signTx("AA==", "solana:testnet"));
+  check("unknown chain solana:testnet refused (4901)", r.error?.code === 4901, JSON.stringify(r));
 
   // transaction preview (simulated on devnet), then reject. Nothing is signed or sent.
   const conn = new Connection("https://api.devnet.solana.com", "confirmed");
@@ -168,13 +170,104 @@ try {
   call = dapp.evaluate((t) => window.__signTx(t, "solana:devnet"), txB64);
   win = await ap;
   await win.getByText("Sign a transaction").waitFor();
-  await win.waitForFunction(() => !document.body.innerText.includes("Simulating on devnet"), null, { timeout: 20000 });
+  await win.waitForFunction(() => !document.body.innerText.includes("Simulating on Devnet"), null, { timeout: 20000 });
   const preview = await win.locator("body").innerText();
   check("tx preview shows destination + simulation result", /Sends 0\.000001 SOL to/.test(preview) && /(SOL|Simulation failed)/.test(preview), preview.replace(/\s+/g, " ").slice(0, 300));
   await win.screenshot({ path: join(here, "approve-tx.png") });
   await win.getByRole("button", { name: "Reject" }).click();
   r = await call;
   check("tx reject returns 4001", r.error?.code === 4001, JSON.stringify(r));
+
+  // ---- MAINNET: one-time warning, badge, balance, send cap
+  const badge = () => popup.getByTestId("network-badge").textContent();
+  await popup.getByRole("button", { name: "Mainnet", exact: true }).click();
+  const warnDlg = popup.getByRole("dialog", { name: "Switch to Mainnet" });
+  await warnDlg.waitFor({ timeout: 5000 });
+  const warnText = await warnDlg.innerText();
+  const confirmBtn = warnDlg.getByRole("button", { name: "Switch to Mainnet" });
+  check("first switch to Mainnet shows the warning (real money, beta, not audited) with confirm disabled",
+    /real money/i.test(warnText) && /beta/i.test(warnText) && /not yet been audited/i.test(warnText) && (await confirmBtn.isDisabled()), warnText.replace(/\s+/g, " ").slice(0, 160));
+  await warnDlg.getByRole("checkbox").check();
+  await confirmBtn.click();
+  await popup.getByText("Mainnet balance").waitFor({ timeout: 10000 });
+  const badgeInfo = await popup.getByTestId("network-badge").evaluate((el) => ({ text: el.textContent, bg: getComputedStyle(el).backgroundColor }));
+  check("badge shows MAINNET in gold #e0b86a", badgeInfo.text === "MAINNET" && badgeInfo.bg === "rgb(224, 184, 106)", JSON.stringify(badgeInfo));
+  const stored = await sw.evaluate(async () => chrome.storage.local.get(["network", "mainnetAck"]));
+  check("selected network stored in chrome.storage.local", stored.network === "mainnet" && stored.mainnetAck === true, JSON.stringify(stored));
+  check("faucet link hidden on Mainnet", (await popup.getByText("Open the Solana faucet").count()) === 0);
+  await popup.waitForFunction(() => !document.querySelector(".balance")?.textContent?.includes("…") || document.querySelector(".err"), null, { timeout: 15000 }).catch(() => {});
+  const balTxt = (await popup.locator(".balance").textContent()) ?? "";
+  const balErr = (await popup.locator(".err").allTextContents()).join(" ");
+  check("mainnet balance loads (or shows a readable RPC error, no crash)", balTxt.includes("SOL") || /RPC/.test(balErr), `${balTxt} ${balErr}`.trim());
+  await popup.getByPlaceholder("Recipient address").fill("11111111111111111111111111111112");
+  await popup.getByPlaceholder("Amount in SOL").fill("0.6");
+  const sendBtn = popup.getByRole("button", { name: "Send", exact: true });
+  check("popup Send of 0.6 SOL on Mainnet: 'Over the beta limit (0.5 SOL)' and Send disabled",
+    (await popup.getByText("Over the beta limit (0.5 SOL)").count()) === 1 && (await sendBtn.isDisabled()));
+  await popup.getByPlaceholder("Amount in SOL").fill("0.5");
+  check("0.5 SOL is within the cap (no limit message)", (await popup.getByText("Over the beta limit (0.5 SOL)").count()) === 0);
+  await popup.getByPlaceholder("Recipient address").fill("");
+  await popup.getByPlaceholder("Amount in SOL").fill("");
+
+  // ---- MAINNET: dApp requests
+  r = await dapp.evaluate(() => window.__signTx("AA==", "solana:devnet"));
+  check("on Mainnet, a solana:devnet request is refused (4901, switch hint)", r.error?.code === 4901 && /SolPortal is on Mainnet, switch to Devnet/.test(r.error.message), JSON.stringify(r));
+
+  // Mainnet txs use a dummy blockhash: the preview simulates with replaceRecentBlockhash, and nothing is ever sent.
+  const DUMMY_BH = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
+  const mkTx = (lamports) => new Transaction({ feePayer: me, recentBlockhash: DUMMY_BH })
+    .add(SystemProgram.transfer({ fromPubkey: me, toPubkey: dest, lamports }))
+    .serialize({ requireAllSignatures: false, verifySignatures: false }).toString("base64");
+  const settle = (w) => w.waitForFunction(() => !document.body.innerText.includes("Simulating on Mainnet"), null, { timeout: 25000 });
+
+  ap = nextApproval();
+  call = dapp.evaluate((t) => window.__signTx(t, "solana:mainnet"), mkTx(1_000_000));
+  win = await ap;
+  await win.getByText("Sign a transaction").waitFor();
+  const banner = win.getByTestId("network-banner");
+  check("mainnet dApp request opens the approval window with the MAINNET banner", /MAINNET/.test((await banner.textContent()) ?? ""), (await banner.textContent()) ?? "");
+  await settle(win);
+  let body = (await win.locator("body").innerText()).replace(/\s+/g, " ");
+  const simState = /Simulation unavailable/.test(body) ? "unavailable" : /Simulation failed/.test(body) ? "failed" : "ok";
+  const approveBtn = win.getByRole("button", { name: "Approve" });
+  if (simState === "ok") {
+    check("0.001 SOL mainnet tx (simulation ok): within cap, Approve enabled", !(await approveBtn.isDisabled()), body.slice(0, 200));
+  } else {
+    // The test wallet is unfunded, so mainnet simulation normally fails (AccountNotFound), or the public RPC may be unreachable.
+    const disabledBefore = await approveBtn.isDisabled();
+    await win.getByTestId("sim-warning").getByRole("checkbox").check();
+    const enabledAfter = !(await approveBtn.isDisabled());
+    check(`mainnet simulation ${simState}: strong warning, Approve needs the extra confirm checkbox`, /Simulation did not succeed on Mainnet/.test(body) && disabledBefore && enabledAfter, body.slice(0, 220));
+  }
+  console.log(`  (mainnet simulation state from the sandbox: ${simState})`);
+  await win.getByRole("button", { name: "Reject" }).click();
+  r = await call;
+  check("mainnet tx reject returns 4001 (nothing signed)", r.error?.code === 4001 && !r.signed, JSON.stringify(r));
+
+  ap = nextApproval();
+  call = dapp.evaluate((t) => window.__signTx(t, "solana:mainnet"), mkTx(600_000_000));
+  win = await ap;
+  await win.getByText("Sign a transaction").waitFor();
+  await settle(win);
+  body = (await win.locator("body").innerText()).replace(/\s+/g, " ");
+  const ack = win.getByTestId("sim-warning");
+  if (await ack.count()) await ack.getByRole("checkbox").check();
+  check("0.6 SOL mainnet tx: 'Over the beta limit (0.5 SOL)' and Approve disabled",
+    /Over the beta limit \(0\.5 SOL\)/.test(body) && (await win.getByRole("button", { name: "Approve" }).isDisabled()), body.slice(0, 220));
+  await win.screenshot({ path: join(here, "approve-mainnet-overcap.png") });
+  await win.getByRole("button", { name: "Reject" }).click();
+  r = await call;
+  check("over-cap tx reject returns 4001", r.error?.code === 4001, JSON.stringify(r));
+
+  // ---- back to devnet: no warning the second time either way
+  await popup.getByRole("button", { name: "Devnet", exact: true }).click();
+  await popup.getByText("Devnet balance").waitFor({ timeout: 10000 });
+  await popup.getByRole("button", { name: "Mainnet", exact: true }).click();
+  await popup.getByText("Mainnet balance").waitFor({ timeout: 10000 });
+  const noWarn = (await popup.getByRole("dialog", { name: "Switch to Mainnet" }).count()) === 0;
+  await popup.getByRole("button", { name: "Devnet", exact: true }).click();
+  await popup.getByText("Devnet balance").waitFor({ timeout: 10000 });
+  check("warning is one-time; switching back to Devnet restores the DEVNET badge", noWarn && (await badge()) === "DEVNET", `noWarn=${noWarn}`);
 
   // ---- service worker sleep / wake: stop the worker via CDP, then use the wallet again
   const browserCdp = await ctx.browser()?.newBrowserCDPSession?.().catch(() => null);
