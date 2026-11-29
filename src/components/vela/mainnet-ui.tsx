@@ -1,6 +1,8 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Check, ChevronsRight, Lock, RefreshCw } from "lucide-react";
-import { WrongPasswordError, swipeConfirms, swipeProgress, unlockVaultRecord, type VaultRecord } from "@/lib/vela/mainnet-core";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace } from "lucide-react";
+import { WrongPasswordError, swipeConfirms, swipeProgress } from "@/lib/vela/mainnet-core";
+import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-keyring";
+import { useVela } from "@/lib/vela/store";
 import type { WalletNetwork } from "@/lib/vela/network";
 import { shortAddr } from "@/lib/vela/format";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
@@ -65,56 +67,198 @@ export function NetworkPill({ network, onChange }: { network: WalletNetwork; onC
   );
 }
 
+type UnlockInfo = {
+  keyring: boolean;
+  faceId: boolean;
+  appUnlocked: boolean;
+  activeWaiting: boolean;
+  name: string;
+  address: string;
+  otherWallets: number;
+};
+
+const unlockInputCls =
+  "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
+
+function unlockErr(err: unknown, wrong: string): string {
+  if (err instanceof WrongPasswordError) return wrong;
+  return chunkErrorText(err) ?? (err instanceof Error ? err.message : "Couldn't unlock.");
+}
+
 /**
- * Inline password prompt for a locked Mainnet Wallet. Decrypts in this tab only; the key goes
- * straight into the mainnet.ts session (memory), never into React state that outlives it.
+ * The one unlock for every Mainnet Wallet (page and inline: Swap, Incinerator, in-app browser).
+ * - First unlock after the update: "Set one password for SolPortal" (the active wallet's password
+ *   becomes the SolPortal password; wallets with the same password move with it).
+ * - Then: "Unlock with Face ID" first when it is on, the SolPortal password always available.
+ * - A wallet that still needs its old password asks for it once, after SolPortal is unlocked.
+ * Keys go straight into the mainnet.ts session (memory), never into React state.
  */
-export function MainnetUnlock({ vault, purpose }: { vault: VaultRecord; purpose: string }) {
+export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string; variant?: "inline" | "page" }) {
+  const setToast = useVela((state) => state.setToast);
+  const [info, setInfo] = useState<UnlockInfo | null>(null);
+  const [face, setFace] = useState<FaceIdSupport | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState<"password" | "face" | "old" | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    let off: (() => void) | undefined;
+    void loadMainnet().then((m) => {
+      if (!live) return;
+      const sync = () => {
+        const active = m.readActiveWallet();
+        if (!active) return setInfo(null);
+        const sec = m.securityState();
+        setInfo({
+          keyring: sec.keyring,
+          faceId: sec.faceId,
+          appUnlocked: sec.appUnlocked,
+          activeWaiting: sec.waiting.includes(active.address),
+          name: active.name,
+          address: active.address,
+          otherWallets: m.readWallets().length - 1,
+        });
+      };
+      sync();
+      off = m.onSessionChange(sync);
+    });
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, []);
+
+  const faceOn = Boolean(info?.keyring && info.faceId);
+  useEffect(() => {
+    if (faceOn) void faceIdSupport().then(setFace);
+  }, [faceOn]);
+
+  if (!info) return null;
+  const stage: "set" | "old" | "unlock" = !info.keyring ? "set" : info.appUnlocked && info.activeWaiting ? "old" : "unlock";
 
   async function submit(e: FormEvent) {
     e.preventDefault();
     if (!password || busy) return;
-    setBusy(true);
+    setBusy(stage === "old" ? "old" : "password");
     setError(null);
+    setNote(null);
     try {
-      const kp = await unlockVaultRecord(vault, password);
-      setPassword("");
       const m = await loadMainnet();
-      m.setSession(kp);
+      if (stage === "old") {
+        await m.migrateActiveWallet(password);
+        setPassword("");
+        setToast(`${info?.name ?? "Wallet"} now uses your SolPortal password`);
+        return;
+      }
+      const out = await m.unlockWithPassword(password);
+      setPassword("");
+      if (out.kind === "unlocked" && out.started) {
+        const left = out.started.waiting.length;
+        setToast(left ? `One password set. ${left} wallet${left > 1 ? "s" : ""} still need${left > 1 ? "" : "s"} its old password once.` : "One password set for all your wallets");
+      } else if (out.kind === "legacy-only") {
+        setToast(info?.keyring ? "Unlocked with this wallet's old password. Your SolPortal password is different." : "Unlocked");
+      }
     } catch (err) {
-      setError(err instanceof WrongPasswordError ? "Wrong password." : (chunkErrorText(err) ?? (err instanceof Error ? err.message : "Couldn't unlock.")));
+      setError(unlockErr(err, stage === "old" ? `That isn't the old password for ${info?.name ?? "this wallet"}.` : "Wrong password."));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
+  async function faceUnlock() {
+    if (busy) return;
+    setBusy("face");
+    setError(null);
+    try {
+      const m = await loadMainnet();
+      await m.unlockWithFaceIdNow();
+    } catch (err) {
+      setError(faceIdErrText(err));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const page = variant === "page";
+  const title =
+    stage === "set" ? "Set one password for SolPortal" : stage === "old" ? `${info.name} needs its old password once` : page ? "SolPortal is locked" : "Mainnet Wallet locked";
+  const body =
+    stage === "set"
+      ? `Enter the password for ${info.name} (${shortAddr(info.address)}). It becomes your one SolPortal password${
+          info.otherWallets > 0 ? " and unlocks every wallet that uses it. A wallet with a different password asks for it once" : ""
+        }.`
+      : stage === "old"
+        ? `SolPortal is unlocked. Enter the password ${info.name} used before, once, to move it under your SolPortal password. Its old copy stays on this device as a backup.`
+        : page
+          ? `One password unlocks all your mainnet wallets. It locks again after 15 minutes without use.`
+          : `Unlock ${shortAddr(info.address)} to ${purpose}. It locks again after 15 minutes without use.`;
+  const label = stage === "set" ? `Password for ${info.name}` : stage === "old" ? `Old password for ${info.name}` : "SolPortal password";
+  const faceReady = stage === "unlock" && faceOn;
+
   return (
-    <Engraved className="mt-4">
-      <MainnetBadge />
-      <p className="mt-3 flex items-center gap-2 font-semibold">
-        <Lock className="size-4 text-[#e0b86a]" aria-hidden /> Mainnet Wallet locked
-      </p>
-      <p className="mt-1 text-xs text-pretty text-muted">
-        Unlock {shortAddr(vault.address)} to {purpose}. It locks again after 15 minutes without use.
-      </p>
-      <form onSubmit={(e) => void submit(e)} className="mt-3 flex gap-2">
-        <input
-          type="password"
-          autoComplete="current-password"
-          aria-label="Mainnet Wallet password"
-          placeholder="Password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          className="h-11 min-w-0 flex-1 rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70"
-        />
-        <button type="submit" disabled={busy || !password} className="h-11 shrink-0 rounded-control bg-accent px-4 text-sm font-semibold text-on-accent disabled:opacity-40">
-          {busy ? "Unlocking…" : "Unlock"}
-        </button>
-      </form>
-      {error ? <p className="mt-2 text-sm text-danger" role="alert">{error}</p> : null}
+    <Engraved className={page ? "mt-3" : "mt-4"}>
+      <div data-testid="mainnet-unlock" data-stage={stage}>
+        <MainnetBadge />
+        <p className={`mt-3 flex items-center gap-2 font-semibold ${page ? "text-lg" : ""}`}>
+          {stage === "set" ? <KeyRound className="size-4 shrink-0 text-[#e0b86a]" aria-hidden /> : <Lock className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />} {title}
+        </p>
+        <p className="mt-1 text-xs text-pretty text-muted">{body}</p>
+        {faceReady ? (
+          <div className="mt-3">
+            <button
+              type="button"
+              onClick={() => void faceUnlock()}
+              disabled={busy !== null || face?.ok === false}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] px-4 text-base font-semibold text-[#15130f] disabled:opacity-45"
+            >
+              <ScanFace className="size-5" aria-hidden /> {busy === "face" ? "Waiting for Face ID…" : "Unlock with Face ID"}
+            </button>
+            {face?.ok === false ? <p className="mt-1.5 text-xs text-muted">{face.reason}</p> : null}
+            <p className="mt-3 text-center text-[11px] tracking-wide text-muted uppercase">or use your password</p>
+          </div>
+        ) : null}
+        <form onSubmit={(e) => void submit(e)} className="mt-3">
+          <label className="block">
+            <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+            <input
+              type="password"
+              autoComplete="current-password"
+              aria-label={label}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className={unlockInputCls}
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={busy !== null || !password}
+            className={`mt-3 flex h-12 w-full items-center justify-center rounded-control px-4 text-base font-semibold disabled:opacity-40 ${
+              faceReady ? "border border-line bg-surface text-fg" : "bg-accent text-on-accent"
+            }`}
+          >
+            {busy === "password" || busy === "old"
+              ? stage === "set"
+                ? "Setting up…"
+                : "Unlocking…"
+              : stage === "set"
+                ? "Set password and unlock"
+                : stage === "old"
+                  ? "Move to one password"
+                  : "Unlock"}
+          </button>
+        </form>
+        {stage === "set" ? (
+          <p className="mt-2 text-[11px] text-pretty text-muted">Nothing is deleted: each wallet's current encrypted copy stays on this device as a backup.</p>
+        ) : null}
+        {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
+        {error ? (
+          <p className="mt-2 text-sm text-danger" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </div>
     </Engraved>
   );
 }

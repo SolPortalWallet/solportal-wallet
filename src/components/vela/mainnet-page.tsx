@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, KeyRound, Lock, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
@@ -13,7 +13,6 @@ import {
   buildPhraseQuiz,
   checkPassword,
   checkSend,
-  createVaultRecord,
   formatSol,
   lamportsToInput,
   newMnemonic,
@@ -26,19 +25,22 @@ import {
   remainingAfterSend,
   removeConfirmed,
   sendAllLamports,
-  unlockVaultRecord,
   validateRecipient,
   type ImportMode,
   type QuizQuestion,
   type StoredSecret,
-  type VaultRecord,
 } from "@/lib/vela/mainnet-core";
+import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-keyring";
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { MAINNET_IMPORT_EVENT, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
   addMainnetWallet,
+  changeAppPassword,
+  createFirstWallet,
+  dismissFaceIdOffer,
   errText,
+  faceIdOfferDismissed,
   getBalanceLamports,
   getSession,
   getTokenAccounts,
@@ -51,14 +53,16 @@ import {
   recentTxs,
   removeWalletFromDevice,
   rentMinLamports,
+  securityState,
   setAcked,
-  setSession,
   signAndSend,
   solscanAccount,
   solscanTx,
   switchWallet,
   touch,
-  writeVault,
+  turnOffFaceId,
+  turnOnFaceId,
+  type SecurityState,
   type MainnetTx,
   type MainnetTokenAccount,
   type Prepared,
@@ -74,7 +78,7 @@ import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Engraved, MainnetBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { Engraved, MainnetBadge, MainnetUnlock, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 
 const GOLD = "#e0b86a";
 const TITLE = "Mainnet Wallet";
@@ -96,6 +100,7 @@ export default function MainnetPage() {
   const [active, setActive] = useState<MainnetWallet | null>(null);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [adding, setAdding] = useState<AddStart | null>(null);
+  const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, appUnlocked: false, waiting: [] });
 
   useEffect(() => {
     setAckedState(hasAcked());
@@ -103,6 +108,7 @@ export default function MainnetPage() {
       setWallets(readWallets());
       setActive(readActiveWallet());
       setKeypair(getSession());
+      setSec(securityState());
     };
     sync();
     // Opened from the sandbox "Have a real private key?" link: go straight to the encrypted import.
@@ -145,10 +151,10 @@ export default function MainnetPage() {
         mode="first"
         start={adding ?? "choose"}
         wallets={[]}
-        save={(record, kp) => {
-          writeVault(record);
+        passwordMode={sec.keyring && !sec.appUnlocked ? "existing" : sec.keyring ? "none" : "new"}
+        save={async (secret, _name, password) => {
+          await createFirstWallet(secret, password);
           setAdding(null);
-          setSession(kp);
         }}
       />
     );
@@ -159,24 +165,26 @@ export default function MainnetPage() {
         mode="add"
         start={adding}
         wallets={wallets}
+        passwordMode={sec.appUnlocked ? "none" : "existing"}
         onCancel={() => setAdding(null)}
-        save={(record, kp, name) => {
-          addMainnetWallet(name, record, kp);
+        save={async (secret, name, password) => {
+          await addMainnetWallet(name, secret, password || undefined);
           setAdding(null);
         }}
       />
     );
-  const switcher = <WalletSwitcher wallets={wallets} active={active} onAdd={() => setAdding("choose")} />;
-  if (!keypair || keypair.publicKey.toBase58() !== active.address)
-    return <Unlock key={active.id} wallet={active} switcher={switcher} onUnlocked={(kp) => setSession(kp)} />;
-  return <WalletScreen key={active.id} wallet={active} keypair={keypair} switcher={switcher} />;
+  const switcher = <WalletSwitcher wallets={wallets} active={active} sec={sec} onAdd={() => setAdding("choose")} />;
+  if (!keypair || keypair.publicKey.toBase58() !== active.address) return <Unlock key={active.id} wallet={active} switcher={switcher} sec={sec} />;
+  return <WalletScreen key={active.id} wallet={active} keypair={keypair} switcher={switcher} sec={sec} wallets={wallets} />;
 }
 
 /* ---------------- wallet switcher ---------------- */
 
-function WalletSwitcher({ wallets, active, onAdd }: { wallets: MainnetWallet[]; active: MainnetWallet; onAdd: () => void }) {
+function WalletSwitcher({ wallets, active, sec, onAdd }: { wallets: MainnetWallet[]; active: MainnetWallet; sec: SecurityState; onAdd: () => void }) {
   const [open, setOpen] = useState(false);
   const full = wallets.length >= MAX_MAINNET_WALLETS;
+  // Before the one-password setup has run, a new wallet would have nothing to be sealed under.
+  const addBlocked = !sec.keyring;
   return (
     <div className="relative" data-testid="wallet-switcher">
       <button
@@ -213,17 +221,24 @@ function WalletSwitcher({ wallets, active, onAdd }: { wallets: MainnetWallet[]; 
                     aria-current={isActive}
                     onClick={() => {
                       setOpen(false);
-                      if (!isActive) switchWallet(w.id);
+                      if (!isActive) void switchWallet(w.id);
                     }}
                     className="flex w-full items-center gap-3 px-3 py-3 text-left active:bg-surface-2"
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{w.name}</span>
                       <span className="block font-mono text-xs text-muted">
-                        {shortAddr(w.address)} · {w.vault.kind === "mnemonic" ? "phrase" : "private key"}
+                        {shortAddr(w.address)} · {w.kind === "mnemonic" ? "phrase" : "private key"}
                       </span>
+                      {sec.keyring && sec.waiting.includes(w.address) ? (
+                        <span className="mt-0.5 block text-[11px] font-medium text-[#e0b86a]">Needs its old password once</span>
+                      ) : null}
                     </span>
-                    {isActive ? <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" /> : <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />}
+                    {isActive ? (
+                      <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" />
+                    ) : sec.appUnlocked && !sec.waiting.includes(w.address) ? null : (
+                      <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />
+                    )}
                   </button>
                 </li>
               );
@@ -231,7 +246,7 @@ function WalletSwitcher({ wallets, active, onAdd }: { wallets: MainnetWallet[]; 
           </ul>
           <button
             type="button"
-            disabled={full}
+            disabled={full || addBlocked}
             onClick={() => {
               setOpen(false);
               onAdd();
@@ -243,7 +258,11 @@ function WalletSwitcher({ wallets, active, onAdd }: { wallets: MainnetWallet[]; 
           <p className="px-3 pb-3 text-[11px] text-pretty text-muted">
             {full
               ? `Up to ${MAX_MAINNET_WALLETS} mainnet wallets per device. Remove one to add another.`
-              : "Switching locks this wallet. Each wallet unlocks with its own password."}
+              : addBlocked
+                ? "Unlock first to set your one SolPortal password, then add wallets without a new password."
+                : sec.appUnlocked
+                  ? "One password unlocks all your wallets. Switching needs no password while SolPortal is unlocked."
+                  : "One password unlocks all your wallets."}
           </p>
         </div>
       ) : null}
@@ -413,14 +432,17 @@ function Setup({
   mode,
   start,
   wallets,
+  passwordMode,
   save,
   onCancel,
 }: {
   mode: "first" | "add";
   start: AddStart;
   wallets: MainnetWallet[];
-  /** Encrypt is done; this stores it. Throws (duplicate, limit, private mode) to show the error here. */
-  save: (record: VaultRecord, kp: Keypair, name: string) => void;
+  /** new: choose the SolPortal password (first wallet). existing: SolPortal is locked, enter it. none: unlocked, no password. */
+  passwordMode: "new" | "existing" | "none";
+  /** Seals the secret under the SolPortal password and stores it. Throws (wrong password, duplicate, limit, private mode) to show the error here. */
+  save: (secret: StoredSecret, name: string, password: string) => Promise<void>;
   onCancel?: () => void;
 }) {
   const [step, setStep] = useState<SetupStep>(start === "choose" ? { kind: "choose" } : { kind: "import" });
@@ -459,15 +481,16 @@ function Setup({
 
   async function finish(secret: StoredSecret) {
     setError(null);
-    const pwError = checkPassword(password, confirm);
-    if (pwError) return setError(pwError);
+    if (passwordMode === "new") {
+      const pwError = checkPassword(password, confirm);
+      if (pwError) return setError(pwError);
+    } else if (passwordMode === "existing" && !password) return setError("Enter your SolPortal password.");
     setBusy(true);
     try {
-      const { record, keypair } = await createVaultRecord(secret, password);
-      save(record, keypair, name);
+      await save(secret, name, passwordMode === "none" ? "" : password);
       reset();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't save the wallet.");
+      setError(e instanceof WrongPasswordError ? "Wrong SolPortal password." : e instanceof Error ? e.message : "Couldn't save the wallet.");
     } finally {
       setBusy(false);
     }
@@ -479,21 +502,32 @@ function Setup({
     </Field>
   ) : null;
 
-  const passwordFields = (
-    <>
-      <Field label={`Password (at least ${MIN_PASSWORD} characters)`}>
-        <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
-      </Field>
-      <Field label="Confirm password">
-        <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
-      </Field>
-      <p className="mt-2 text-xs text-muted">
-        {adding
-          ? "This password unlocks only this wallet (it can be the same as your other wallet's). It can't be reset: if you forget it, import the key again."
-          : "The password unlocks the wallet on this device. It can't be reset: if you forget it, import your recovery phrase again."}
+  const passwordFields =
+    passwordMode === "new" ? (
+      <>
+        <Field label={`SolPortal password (at least ${MIN_PASSWORD} characters)`}>
+          <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+        </Field>
+        <Field label="Confirm password">
+          <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+        </Field>
+        <p className="mt-2 text-xs text-pretty text-muted">
+          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. It can't be reset: if you forget it, import your recovery phrase again.
+        </p>
+      </>
+    ) : passwordMode === "existing" ? (
+      <>
+        <Field label="SolPortal password">
+          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+        </Field>
+        <p className="mt-2 text-xs text-muted">No new password: this wallet is encrypted under your SolPortal password.</p>
+      </>
+    ) : (
+      <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
+        <span>No new password: it's encrypted under your SolPortal password and unlocks with your other wallets.</span>
       </p>
-    </>
-  );
+    );
 
   const cancelOut = adding && onCancel ? onCancel : null;
 
@@ -517,7 +551,7 @@ function Setup({
             <h2 className="mt-3 text-2xl font-semibold text-balance">{adding ? "Add another mainnet wallet" : "Set up your mainnet wallet"}</h2>
             <p className="mt-2 text-sm text-pretty text-muted">
               {adding
-                ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device with its own password. Up to ${MAX_MAINNET_WALLETS} wallets.`
+                ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device under your SolPortal password. Up to ${MAX_MAINNET_WALLETS} wallets.`
                 : "Create a new wallet with a 12-word recovery phrase, or import one you already have."}
             </p>
             <div className="mt-6 space-y-3">
@@ -590,7 +624,7 @@ function Setup({
 
         {step.kind === "password" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold">{adding ? "Name it and choose a password" : "Choose a password"}</h2>
+            <h2 className="mt-3 text-2xl font-semibold">{adding ? "Name your wallet" : passwordMode === "new" ? "Choose your SolPortal password" : "Save your wallet"}</h2>
             {nameField}
             {passwordFields}
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -673,7 +707,7 @@ function Setup({
             )}
             <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
               <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
-              <span>Encrypted with your password on this device. It never leaves this device and isn't sent anywhere.</span>
+              <span>Encrypted on this device under your SolPortal password. It never leaves this device and isn't sent anywhere.</span>
             </p>
             {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
@@ -729,56 +763,22 @@ function Setup({
 
 /* ---------------- unlock / remove ---------------- */
 
-function Unlock({ wallet, switcher, onUnlocked }: { wallet: MainnetWallet; switcher: ReactNode; onUnlocked: (kp: Keypair) => void }) {
-  const vault = wallet.vault;
-  const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function unlock() {
-    setBusy(true);
-    setError(null);
-    try {
-      const kp = await unlockVaultRecord(vault, password);
-      setPassword("");
-      onUnlocked(kp);
-    } catch (e) {
-      setError(e instanceof WrongPasswordError ? "Wrong password." : e instanceof Error ? e.message : "Couldn't unlock.");
-    } finally {
-      setBusy(false);
-    }
-  }
-
+function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: ReactNode; sec: SecurityState }) {
   return (
     <div>
       <PageBar title={TITLE} />
       <div className="px-5 pt-4 pb-10">
         {switcher}
-        <Engraved className="mt-3">
-          <MainnetBadge />
-          <p className="mt-3 flex items-center gap-2 text-lg font-semibold">
-            <Lock className="size-4 text-[#e0b86a]" aria-hidden /> {wallet.name} is locked
-          </p>
-          <p className="mt-1 font-mono text-xs text-muted">{shortAddr(vault.address)}</p>
-        </Engraved>
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void unlock();
-          }}
-        >
-          <Field label={`Password for ${wallet.name}`}>
-            <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
-          </Field>
-          {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
-          <div className="mt-4">
-            <PrimaryButton type="submit" disabled={busy || !password}>
-              {busy ? "Unlocking…" : "Unlock"}
-            </PrimaryButton>
-          </div>
-        </form>
-        <p className="mt-4 text-xs text-pretty text-muted">The wallet locks after 15 minutes without use, when you switch wallets, and every time the app reloads.</p>
-        <RemoveWallet wallet={wallet} hint="Forgot the password? Remove this wallet here, then import its recovery phrase or private key again." />
+        <MainnetUnlock variant="page" purpose="use it" />
+        <p className="mt-4 text-xs text-pretty text-muted">SolPortal locks after 15 minutes without use, when you tap the lock, and every time the app reloads.</p>
+        <RemoveWallet
+          wallet={wallet}
+          hint={
+            sec.keyring
+              ? "Forgot your password? A wallet's old password still opens its backup copy here. Otherwise remove the wallet and import its recovery phrase or private key again."
+              : "Forgot the password? Remove this wallet here, then import its recovery phrase or private key again."
+          }
+        />
       </div>
     </div>
   );
@@ -836,8 +836,19 @@ function QrSvg({ value }: { value: string }) {
   );
 }
 
-function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; keypair: Keypair; switcher: ReactNode }) {
-  const vault = wallet.vault;
+function WalletScreen({
+  wallet,
+  keypair,
+  switcher,
+  sec,
+  wallets,
+}: {
+  wallet: MainnetWallet;
+  keypair: Keypair;
+  switcher: ReactNode;
+  sec: SecurityState;
+  wallets: MainnetWallet[];
+}) {
   const setToast = useVela((state) => state.setToast);
   const openExternal = useVela((state) => state.openExternal);
   const openSwap = useVela((state) => state.openSwap);
@@ -904,6 +915,7 @@ function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; ke
       />
       <div className="px-5 pt-4 pb-10">
         {switcher}
+        <FaceIdOffer sec={sec} />
         <Engraved className="mt-3">
           <div className="flex items-center justify-between">
             <MainnetBadge />
@@ -926,7 +938,7 @@ function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; ke
           <button type="button" onClick={copy} className="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted active:text-fg">
             {shortAddr(address)} <Copy className="size-3" aria-hidden />
           </button>
-          <p className="mt-2 text-[11px] text-muted">{vault.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
+          <p className="mt-2 text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
           <div className="mt-4 grid grid-cols-3 gap-2 whitespace-nowrap">
             <GhostButton onClick={() => setSending((s) => !s)} className="border-[#e0b86a]/40 px-2 text-[15px]">
               <Send className="mr-1 size-4 shrink-0" aria-hidden /> Send
@@ -990,6 +1002,8 @@ function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; ke
 
         <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
 
+        <SecuritySection sec={sec} wallets={wallets} />
+
         <button
           type="button"
           onClick={() => openExternal(`${window.location.origin}/bridge-test.html`)}
@@ -1030,6 +1044,225 @@ function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; ke
         </div>
 
         <RemoveWallet wallet={wallet} />
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- security: one password + Face ID ---------------- */
+
+function useFaceIdSupport(enabled: boolean): FaceIdSupport | null {
+  const [support, setSupport] = useState<FaceIdSupport | null>(null);
+  useEffect(() => {
+    if (enabled) void faceIdSupport().then(setSupport);
+  }, [enabled]);
+  return support;
+}
+
+async function enableFaceIdNow(setToast: (t: string | null) => void): Promise<string | null> {
+  try {
+    await turnOnFaceId();
+    setToast("Face ID unlock is on");
+    return null;
+  } catch (e) {
+    return faceIdErrText(e);
+  }
+}
+
+/** Offered once the SolPortal password exists and Face ID is off (dismissable). */
+function FaceIdOffer({ sec }: { sec: SecurityState }) {
+  const setToast = useVela((state) => state.setToast);
+  const show = sec.keyring && sec.appUnlocked && !sec.faceId && !faceIdOfferDismissed();
+  const support = useFaceIdSupport(show);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!show || !support?.ok) return null;
+  return (
+    <div data-testid="faceid-offer" className="mt-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 p-3">
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Unlock with Face ID?
+      </p>
+      <p className="mt-1 text-xs text-pretty text-muted">Open all your mainnet wallets with Face ID. Your password always works too.</p>
+      {error ? (
+        <p className="mt-2 text-xs text-danger" role="alert">
+          {error}
+        </p>
+      ) : null}
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <GhostButton className="h-10 text-sm" disabled={busy} onClick={dismissFaceIdOffer}>
+          Not now
+        </GhostButton>
+        <PrimaryButton
+          className="h-10 text-sm"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError(null);
+            void enableFaceIdNow(setToast).then((err) => {
+              setError(err);
+              setBusy(false);
+            });
+          }}
+        >
+          {busy ? "Waiting…" : "Turn on Face ID"}
+        </PrimaryButton>
+      </div>
+    </div>
+  );
+}
+
+/** Settings in the Mainnet Wallet: Face ID, change the SolPortal password, wallets still waiting. */
+function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: MainnetWallet[] }) {
+  const setToast = useVela((state) => state.setToast);
+  const support = useFaceIdSupport(sec.keyring);
+  const [faceBusy, setFaceBusy] = useState(false);
+  const [faceError, setFaceError] = useState<string | null>(null);
+  const [changing, setChanging] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [pwError, setPwError] = useState<string | null>(null);
+  const [pwBusy, setPwBusy] = useState(false);
+  if (!sec.keyring) return null;
+  const waiting = wallets.filter((w) => sec.waiting.includes(w.address));
+
+  async function savePassword() {
+    setPwError(null);
+    const bad = checkPassword(next, confirm);
+    if (bad) return setPwError(bad);
+    if (!current) return setPwError("Enter your current password.");
+    setPwBusy(true);
+    try {
+      await changeAppPassword(current, next);
+      setCurrent("");
+      setNext("");
+      setConfirm("");
+      setChanging(false);
+      setToast("SolPortal password changed");
+    } catch (e) {
+      setPwError(e instanceof WrongPasswordError ? "That isn't your current password." : e instanceof Error ? e.message : "Couldn't change the password.");
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-8" data-testid="security-section">
+      <SectionLabel>Security</SectionLabel>
+      <div className="mt-3 divide-y divide-line rounded-control border border-line">
+        <div className="px-3 py-3">
+          <div className="flex items-center justify-between gap-3">
+            <span className="min-w-0">
+              <span className="flex items-center gap-1.5 text-sm font-medium">
+                <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Face ID unlock
+              </span>
+              <span className="block text-xs text-muted">{sec.faceId ? "On. Your password always works too." : "Off"}</span>
+            </span>
+            {sec.faceId ? (
+              <button
+                type="button"
+                onClick={() => {
+                  turnOffFaceId();
+                  setToast("Face ID unlock is off");
+                }}
+                className="h-9 shrink-0 rounded-control border border-line px-3 text-sm"
+              >
+                Turn off
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={faceBusy || support?.ok === false || !sec.appUnlocked}
+                onClick={() => {
+                  setFaceBusy(true);
+                  setFaceError(null);
+                  void enableFaceIdNow(setToast).then((err) => {
+                    setFaceError(err);
+                    setFaceBusy(false);
+                  });
+                }}
+                className="h-9 shrink-0 rounded-control bg-[#e0b86a] px-3 text-sm font-semibold text-[#15130f] disabled:opacity-40"
+              >
+                {faceBusy ? "Waiting…" : "Turn on"}
+              </button>
+            )}
+          </div>
+          {!sec.faceId && support?.ok === false ? <p className="mt-1.5 text-xs text-muted">{support.reason}</p> : null}
+          {sec.faceId ? <p className="mt-1.5 text-[11px] text-muted">Turning it off deletes the Face ID copy here. The SolPortal passkey can be deleted in iPhone Settings → Passwords.</p> : null}
+          {faceError ? (
+            <p className="mt-1.5 text-xs text-danger" role="alert">
+              {faceError}
+            </p>
+          ) : null}
+        </div>
+        <div className="px-3 py-3">
+          {!changing ? (
+            <button type="button" onClick={() => setChanging(true)} className="flex w-full items-center justify-between text-left text-sm font-medium">
+              <span className="flex items-center gap-1.5">
+                <KeyRound className="size-4 text-[#e0b86a]" aria-hidden /> Change SolPortal password
+              </span>
+              <ChevronDown className="size-4 -rotate-90 text-muted" aria-hidden />
+            </button>
+          ) : (
+            <div>
+              <p className="text-sm font-medium">Change SolPortal password</p>
+              <Field label="Current password">
+                <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label={`New password (at least ${MIN_PASSWORD} characters)`}>
+                <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
+              </Field>
+              <Field label="Confirm new password">
+                <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+              </Field>
+              {pwError ? (
+                <p className="mt-2 text-sm text-danger" role="alert">
+                  {pwError}
+                </p>
+              ) : null}
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <GhostButton
+                  disabled={pwBusy}
+                  onClick={() => {
+                    setChanging(false);
+                    setCurrent("");
+                    setNext("");
+                    setConfirm("");
+                    setPwError(null);
+                  }}
+                >
+                  Cancel
+                </GhostButton>
+                <PrimaryButton disabled={pwBusy} onClick={() => void savePassword()}>
+                  {pwBusy ? "Saving…" : "Save"}
+                </PrimaryButton>
+              </div>
+              <p className="mt-2 text-[11px] text-pretty text-muted">Face ID stays on. Old per-wallet backup copies keep their old passwords.</p>
+            </div>
+          )}
+        </div>
+        {waiting.length ? (
+          <div className="px-3 py-3">
+            <p className="text-sm font-medium">Needs its old password once</p>
+            <p className="mt-0.5 text-xs text-pretty text-muted">These wallets had a different password. Open one and enter its old password once to move it under your SolPortal password. Until then its old password still works.</p>
+            <ul className="mt-2 space-y-1.5">
+              {waiting.map((w) => (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    onClick={() => void switchWallet(w.id)}
+                    className="flex w-full items-center justify-between rounded-control border border-[#e0b86a]/40 px-3 py-2 text-left text-sm"
+                  >
+                    <span className="min-w-0 truncate">
+                      {w.name} <span className="font-mono text-xs text-muted">{shortAddr(w.address)}</span>
+                    </span>
+                    <Lock className="size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </div>
     </div>
   );

@@ -90,7 +90,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         <p className="mt-1 text-sm text-pretty text-muted">
           Closes token accounts in your Mainnet Wallet for their rent (~0.002 SOL each). {feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.
         </p>
-        {!net.unlocked && net.vault ? <MainnetUnlock vault={net.vault} purpose="burn and close token accounts" /> : null}
+        {!net.unlocked && net.vault ? <MainnetUnlock purpose="burn and close token accounts" /> : null}
         {scanError ? <p className="mt-3 text-sm text-danger">{scanError}</p> : null}
         {accounts === null && !scanError ? <p className="mt-3 text-sm text-muted">Scanning your token accounts…</p> : null}
         {accounts !== null && !metaReady ? <p className="mt-3 text-sm text-muted">Pricing tokens…</p> : null}

@@ -362,7 +362,7 @@ export function SwapView() {
       {slippageTooHigh ? <p className="mt-2 text-xs text-danger">Mainnet beta allows up to {slippageLabel(MAINNET_MAX_SLIPPAGE_BPS)} slippage.</p> : null}
 
       {onMainnet && net.vault && !net.unlocked ? (
-        <MainnetUnlock vault={net.vault} purpose="swap on mainnet" />
+        <MainnetUnlock purpose="swap on mainnet" />
       ) : onMainnet ? null : watchAddress ? (
         <p className="mt-4 rounded-card border border-line bg-surface p-4 text-sm text-pretty text-muted">
           View only. Approvals stay in the sandbox wallet and do not touch the watched account.

@@ -10,7 +10,7 @@
  */
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
-import type { VaultRecord } from "@/lib/vela/mainnet-core";
+import type { MainnetWalletRef } from "@/lib/vela/mainnet";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 
 export type WalletNetwork = "mainnet" | "sandbox";
@@ -75,7 +75,8 @@ export type WalletNetworkState = {
   /** null until read on the client (SSR / first paint). */
   ready: boolean;
   network: WalletNetwork;
-  vault: VaultRecord | null;
+  /** The active Mainnet Wallet (address + kind), readable without unlocking. */
+  vault: MainnetWalletRef | null;
   /** Name of the active Mainnet Wallet (several can live on one device). */
   mainnetName: string | null;
   /** How many Mainnet Wallets are on this device. */
@@ -93,7 +94,7 @@ export type WalletNetworkState = {
  * touch mainnet don't pull web3.js session code into their first paint.
  */
 export function useWalletNetwork(): WalletNetworkState {
-  const [vault, setVault] = useState<VaultRecord | null>(null);
+  const [vault, setVault] = useState<MainnetWalletRef | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [walletCount, setWalletCount] = useState(0);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
@@ -110,7 +111,7 @@ export function useWalletNetwork(): WalletNetworkState {
       if (!live) return;
       const sync = () => {
         const active = m.readActiveWallet();
-        const v = active?.vault ?? null;
+        const v = active ? { address: active.address, kind: active.kind } : null;
         setVault(v);
         setName(active?.name ?? null);
         setWalletCount(m.readWallets().length);

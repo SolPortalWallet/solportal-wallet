@@ -225,7 +225,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
         </p>
         <p className="mt-1 text-xs text-muted">Check every character of the site before you approve.</p>
 
-        {!net.unlocked && net.vault ? <MainnetUnlock vault={net.vault} purpose={`answer ${host}`} /> : null}
+        {!net.unlocked && net.vault ? <MainnetUnlock purpose={`answer ${host}`} /> : null}
 
         {req.method === "standard:connect" ? (
           <p className="mt-3 rounded-control bg-surface px-3 py-3 text-sm text-pretty">

@@ -9,8 +9,11 @@
  *   Each vault is its own AES-GCM/PBKDF2 blob with its own password (the same password is allowed).
  * - The active wallet id lives under MAINNET_ACTIVE_KEY. Losing it just falls back to the first wallet.
  * - Entries that don't parse are skipped when reading but are written back untouched, never dropped.
+ * - Since the one-password update, a wallet added while SolPortal is unlocked has no password vault
+ *   of its own: its entry is {id, name, address, kind, store: "mk"} and its secret is sealed under the
+ *   master key (see mainnet-keyring.ts). Older app versions skip such entries but keep them on write.
  */
-import { parseVaultRecord, MAINNET_VAULT_KEY, type VaultRecord } from "@/lib/vela/mainnet-core";
+import { parseVaultRecord, MAINNET_VAULT_KEY, type StoredSecret, type VaultRecord } from "@/lib/vela/mainnet-core";
 
 /** Never change these values. */
 export const MAINNET_VAULTS_KEY = "solportal.mainnet.vaults.v1";
@@ -23,11 +26,22 @@ export const MAX_MAINNET_WALLETS = 10;
 export const DEFAULT_PRIMARY_NAME = "Mainnet Wallet";
 export const MAX_NAME_LENGTH = 32;
 
-export type MainnetWallet = { id: string; name: string; address: string; vault: VaultRecord; primary: boolean };
+export type MainnetWallet = {
+  id: string;
+  name: string;
+  address: string;
+  kind: StoredSecret["kind"];
+  /** The wallet's own password vault (legacy). null for wallets that only exist under the SolPortal password. */
+  vault: VaultRecord | null;
+  primary: boolean;
+};
 
 export type KeyValueStore = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
-type StoredEntry = { id: string; name: string; address: string; vault: VaultRecord };
+type StoredEntry = { id: string; name: string; address: string; kind: StoredSecret["kind"]; vault: VaultRecord | null };
+type RawEntry = { id?: unknown; name?: unknown; address?: unknown; kind?: unknown; vault?: unknown; store?: unknown };
+
+const ADDRESS_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
 /** Raw list under MAINNET_VAULTS_KEY, unknown/broken entries included (so a write never drops them). */
 function readRawExtras(store: KeyValueStore): unknown[] {
@@ -43,12 +57,18 @@ function readRawExtras(store: KeyValueStore): unknown[] {
 
 function parseEntry(item: unknown): StoredEntry | null {
   if (!item || typeof item !== "object") return null;
-  const e = item as Partial<StoredEntry>;
+  const e = item as RawEntry;
   if (typeof e.id !== "string" || !e.id || e.id === PRIMARY_WALLET_ID) return null;
+  const name = typeof e.name === "string" && e.name.trim() ? e.name : "Wallet";
+  if (e.store === "mk" && e.vault === undefined) {
+    if (typeof e.address !== "string" || !ADDRESS_RE.test(e.address)) return null;
+    const kind = e.kind === "mnemonic" ? "mnemonic" : "secretKey";
+    return { id: e.id, name, address: e.address, kind, vault: null };
+  }
   const vault = parseVaultRecord(JSON.stringify(e.vault ?? null));
   if (!vault) return null;
   if (typeof e.address === "string" && e.address !== vault.address) return null;
-  return { id: e.id, name: typeof e.name === "string" && e.name.trim() ? e.name : "Wallet", address: vault.address, vault };
+  return { id: e.id, name, address: vault.address, kind: vault.kind, vault };
 }
 
 function writeExtras(store: KeyValueStore, list: unknown[]): void {
@@ -78,7 +98,7 @@ export function listWallets(store: KeyValueStore): MainnetWallet[] {
     } catch {
       /* default name */
     }
-    out.push({ id: PRIMARY_WALLET_ID, name, address: primary.address, vault: primary, primary: true });
+    out.push({ id: PRIMARY_WALLET_ID, name, address: primary.address, kind: primary.kind, vault: primary, primary: true });
   }
   const seen = new Set(out.map((w) => w.address));
   for (const item of readRawExtras(store)) {
@@ -123,23 +143,29 @@ function newId(): string {
 }
 
 /**
- * Adds an already-encrypted vault as an extra wallet and makes it active. Never touches the v1
- * key. Refuses an 11th wallet and an address that is already on this device.
+ * Adds a wallet and makes it active. Pass `vault` for a wallet with its own password vault (legacy
+ * format), or `address` + `kind` for one sealed under the SolPortal password. Never touches the
+ * v1 key. Refuses an 11th wallet and an address that is already on this device.
  */
-export function addWallet(store: KeyValueStore, input: { name: string; vault: VaultRecord }): MainnetWallet {
+export function addWallet(
+  store: KeyValueStore,
+  input: { name: string; vault: VaultRecord } | { name: string; address: string; kind: StoredSecret["kind"] },
+): MainnetWallet {
   const list = listWallets(store);
+  const address = "vault" in input ? input.vault.address : input.address;
   if (list.length >= MAX_MAINNET_WALLETS) throw new Error(`You can keep up to ${MAX_MAINNET_WALLETS} mainnet wallets on this device. Remove one first.`);
-  const dup = list.find((w) => w.address === input.vault.address);
+  const dup = list.find((w) => w.address === address);
   if (dup) throw new Error(`This wallet is already on this device as "${dup.name}".`);
-  const entry: StoredEntry = {
-    id: newId(),
-    name: cleanName(input.name, `Wallet ${list.length + 1}`),
-    address: input.vault.address,
-    vault: input.vault,
-  };
-  writeExtras(store, [...readRawExtras(store), entry]);
-  store.setItem(MAINNET_ACTIVE_KEY, entry.id);
-  return { ...entry, primary: false };
+  const id = newId();
+  const name = cleanName(input.name, `Wallet ${list.length + 1}`);
+  const stored =
+    "vault" in input
+      ? { id, name, address, vault: input.vault }
+      : { id, name, address, kind: input.kind, store: "mk" as const };
+  writeExtras(store, [...readRawExtras(store), stored]);
+  store.setItem(MAINNET_ACTIVE_KEY, id);
+  const kind = "vault" in input ? input.vault.kind : input.kind;
+  return { id, name, address, kind, vault: "vault" in input ? input.vault : null, primary: false };
 }
 
 export function renameWallet(store: KeyValueStore, id: string, name: string): void {

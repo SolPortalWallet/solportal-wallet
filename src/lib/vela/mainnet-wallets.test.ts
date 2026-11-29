@@ -86,9 +86,9 @@ test("wallets: each vault has its own password", async () => {
   const store = fakeStore({ [MAINNET_VAULT_KEY]: JSON.stringify(a.record) });
   addWallet(store, { name: "B", vault: b.record });
   const [wa, wb] = listWallets(store);
-  assert.equal((await unlockVaultRecord(wb.vault, "password-B", )).publicKey.toBase58(), b.record.address);
-  await assert.rejects(unlockVaultRecord(wb.vault, "password-A"), WrongPasswordError);
-  assert.equal((await unlockVaultRecord(wa.vault, "password-A")).publicKey.toBase58(), a.record.address);
+  assert.equal((await unlockVaultRecord(wb.vault!, "password-B", )).publicKey.toBase58(), b.record.address);
+  await assert.rejects(unlockVaultRecord(wb.vault!, "password-A"), WrongPasswordError);
+  assert.equal((await unlockVaultRecord(wa.vault!, "password-A")).publicKey.toBase58(), a.record.address);
 });
 
 test("wallets: duplicates are refused, the default name is numbered", async () => {

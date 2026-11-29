@@ -1,7 +1,8 @@
 /**
  * Mainnet wallet (beta): storage, the in-memory session and RPC calls through SolPortal's own
  * /api/rpc proxy (Helius key stays server-side). HTTP only, so confirmation is polled.
- * The decrypted key lives only in this module's memory: never in storage, never logged.
+ * The decrypted key and the master key (one SolPortal password, see mainnet-keyring.ts) live only
+ * in this module's memory: never in storage, never logged.
  */
 import { Buffer } from "buffer";
 import {
@@ -17,12 +18,38 @@ import { friendlyRpcError } from "../../../extension/src/shared/networks.ts";
 import {
   DEFAULT_FEE_LAMPORTS,
   MAINNET_ACK_KEY,
-  MAINNET_VAULT_KEY,
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_CAP_MESSAGE,
-  type VaultRecord,
+  unlockVaultRecord,
+  WrongPasswordError,
+  type StoredSecret,
 } from "@/lib/vela/mainnet-core";
+import {
+  FACE_ID_OFFER_KEY,
+  MAINNET_WALLETS_V2_KEY,
+  changeKeyringPassword,
+  createKeyring,
+  deleteKeyring,
+  disableFaceId,
+  enableFaceId,
+  hasKeyring,
+  migrateWallet,
+  newMasterKey,
+  openSealed,
+  readKeyring,
+  removeSealed,
+  sealSecret,
+  sealedFor,
+  startKeyring,
+  unlockWithFaceId,
+  unwrapWithPassword,
+  walletStatus,
+  webAuthnPrf,
+  wipe,
+  writeSealed,
+  type PrfAuthenticator,
+} from "@/lib/vela/mainnet-keyring";
 import {
   assertPriorityWithinCap,
   pickPriorityMicroLamports,
@@ -32,8 +59,11 @@ import {
 } from "@/lib/vela/priority-fee";
 import { landTransaction, type LandingRpc } from "@/lib/vela/tx-landing";
 import {
+  DEFAULT_PRIMARY_NAME,
+  MAX_MAINNET_WALLETS,
   activeWallet,
   addWallet,
+  canAddWallet,
   listWallets,
   removeWallet,
   renameWallet,
@@ -50,10 +80,14 @@ export const IDLE_LOCK_MS = 15 * 60 * 1000;
 
 /* ---------------- storage (ciphertext only) ---------------- */
 
-/** The ACTIVE Mainnet Wallet's vault (the v1 vault unless the user switched). Everything signs with this one. */
-export function readVault(): VaultRecord | null {
+/** What a feature needs to know about the active wallet without unlocking it. */
+export type MainnetWalletRef = { address: string; kind: StoredSecret["kind"] };
+
+/** The ACTIVE Mainnet Wallet (address + kind). Everything signs with this one. */
+export function readVault(): MainnetWalletRef | null {
   try {
-    return activeWallet(localStorage)?.vault ?? null;
+    const w = activeWallet(localStorage);
+    return w ? { address: w.address, kind: w.kind } : null;
   } catch {
     return null;
   }
@@ -76,44 +110,230 @@ export function readActiveWallet(): MainnetWallet | null {
   }
 }
 
-/** Refuses to overwrite an existing vault: the user must remove it explicitly first. Used for the FIRST wallet only. */
-export function writeVault(record: VaultRecord): void {
-  if (localStorage.getItem(MAINNET_VAULT_KEY)) throw new Error("A mainnet wallet already exists on this device.");
-  localStorage.setItem(MAINNET_VAULT_KEY, JSON.stringify(record));
-  if (localStorage.getItem(MAINNET_VAULT_KEY) === null) throw new Error("This browser wouldn't save the wallet (private mode?).");
+function notify(): void {
+  listeners.forEach((l) => l());
+}
+
+function persist(): void {
   void navigator.storage?.persist?.().catch(() => false);
+}
+
+/* ---------------- one SolPortal password ---------------- */
+
+export type SecurityState = {
+  /** The one SolPortal password is set (keyring exists). False = first unlock after the update, or no wallet yet. */
+  keyring: boolean;
+  faceId: boolean;
+  /** The master key is in memory: every wallet sealed under it opens without a password. */
+  appUnlocked: boolean;
+  /** Wallets that still need their old password once (only meaningful once the keyring exists). */
+  waiting: string[];
+};
+
+export function securityState(): SecurityState {
+  try {
+    const ring = readKeyring(localStorage);
+    const wallets = listWallets(localStorage);
+    return {
+      keyring: ring !== null,
+      faceId: Boolean(ring?.faceId),
+      appUnlocked: getMasterKey() !== null,
+      waiting: ring ? wallets.filter((w) => walletStatus(localStorage, w) === "needs-old-password").map((w) => w.address) : [],
+    };
+  } catch {
+    return { keyring: false, faceId: false, appUnlocked: false, waiting: [] };
+  }
+}
+
+export function walletNeedsOldPassword(address: string): boolean {
+  return securityState().waiting.includes(address);
+}
+
+export type UnlockOutcome =
+  /** Active wallet unlocked (and, with the keyring, every wallet sealed under it). */
+  | { kind: "unlocked"; started?: { migrated: string[]; waiting: string[] } }
+  /** SolPortal unlocked, but the active wallet still needs its old password once. */
+  | { kind: "needs-old-password"; address: string }
+  /** The password was this wallet's OLD password, not the SolPortal one: only this wallet is unlocked. */
+  | { kind: "legacy-only" };
+
+/** Opens the active wallet with the master key in memory, if it is sealed under it. */
+async function openActiveWithMk(): Promise<UnlockOutcome> {
+  const mk = getMasterKey();
+  const active = activeWallet(localStorage);
+  if (!mk || !active) throw new Error("Wallet locked.");
+  const sealed = sealedFor(localStorage, active.address);
+  if (!sealed) {
+    setSessionKey(null);
+    return { kind: "needs-old-password", address: active.address };
+  }
+  setSessionKey(await openSealed(mk, sealed));
+  return { kind: "unlocked" };
 }
 
 /**
- * Saves another encrypted wallet next to the first, makes it active and unlocks it with the key
- * that was just derived (the previous wallet's key is wiped first). Never touches the v1 vault.
+ * The unlock button. Before the one-password update has run on this device (no keyring), the
+ * password that opens the active wallet becomes the SolPortal password and every wallet with the
+ * same password moves under it. After that, it unwraps the master key; if that fails, it still
+ * accepts the active wallet's OLD password (its legacy vault is kept as a backup), unlocking just it.
+ * Throws WrongPasswordError when nothing opens.
  */
-export function addMainnetWallet(name: string, record: VaultRecord, kp: Keypair): MainnetWallet {
-  if (kp.publicKey.toBase58() !== record.address) throw new Error("Key and vault don't match. Nothing was saved.");
-  lock();
-  const w = addWallet(localStorage, { name, vault: record });
-  void navigator.storage?.persist?.().catch(() => false);
-  setSession(kp);
+export async function unlockWithPassword(password: string): Promise<UnlockOutcome> {
+  const store = localStorage;
+  const active = activeWallet(store);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  if (!hasKeyring(store)) {
+    if (!active.vault) throw new Error("This wallet needs the SolPortal password, which isn't set on this device.");
+    try {
+      const started = await startKeyring(store, listWallets(store), active, password);
+      setMasterKey(started.mk);
+      setSessionKey(started.keypair);
+      persist();
+      return { kind: "unlocked", started: { migrated: started.migrated, waiting: started.waiting } };
+    } catch (error) {
+      if (error instanceof WrongPasswordError) throw error;
+      // Never block access: if the new password record can't be saved, unlock the old way.
+      const kp = await unlockVaultRecord(active.vault, password);
+      setSessionKey(kp);
+      return { kind: "legacy-only" };
+    }
+  }
+  let mk: Uint8Array;
+  try {
+    mk = await unwrapWithPassword(store, password);
+  } catch (error) {
+    if (!(error instanceof WrongPasswordError) || !active.vault) throw error;
+    const kp = await unlockVaultRecord(active.vault, password); // throws WrongPasswordError
+    setSessionKey(kp);
+    return { kind: "legacy-only" };
+  }
+  setMasterKey(mk);
+  return openActiveWithMk();
+}
+
+/** Face ID: unwraps the master key with the passkey's PRF output, then opens the active wallet. */
+export async function unlockWithFaceIdNow(auth: PrfAuthenticator = webAuthnPrf()): Promise<UnlockOutcome> {
+  const mk = await unlockWithFaceId(localStorage, auth);
+  setMasterKey(mk);
+  return openActiveWithMk();
+}
+
+/** "Needs its old password once": moves the active wallet under the SolPortal password and unlocks it. */
+export async function migrateActiveWallet(oldPassword: string): Promise<void> {
+  const mk = getMasterKey();
+  if (!mk) throw new Error("Unlock SolPortal first.");
+  const active = activeWallet(localStorage);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  const kp = await migrateWallet(localStorage, mk, active, oldPassword);
+  setSessionKey(kp);
+}
+
+/** New device / first wallet: sets the SolPortal password and seals the wallet under it. */
+export async function createFirstWallet(secret: StoredSecret, password: string): Promise<MainnetWallet> {
+  const store = localStorage;
+  if (listWallets(store).length > 0) throw new Error("A mainnet wallet already exists on this device.");
+  let mk = getMasterKey();
+  const fresh = !hasKeyring(store);
+  if (fresh) mk = newMasterKey();
+  // A keyring with no wallets left should not exist (removing the last wallet deletes it); if it does, use it.
+  else if (!mk) mk = await unwrapWithPassword(store, password);
+  if (!mk) throw new Error("Unlock SolPortal first.");
+  const sealed = await sealSecret(mk, secret);
+  writeSealed(store, sealed);
+  if (fresh) await createKeyring(store, mk, password);
+  const w = addWallet(store, { name: DEFAULT_PRIMARY_NAME, address: sealed.address, kind: sealed.kind });
+  setMasterKey(mk);
+  setSessionKey(await openSealed(mk, sealed));
+  persist();
   return w;
 }
 
-/** Makes another wallet active. Always locks first, so the previous key leaves memory; the target asks for its own password. */
-export function switchWallet(id: string): void {
-  lock();
+/**
+ * Adds another wallet under the SolPortal password (no new password) and makes it active.
+ * Needs SolPortal unlocked, or its password in `password`.
+ */
+export async function addMainnetWallet(name: string, secret: StoredSecret, password?: string): Promise<MainnetWallet> {
+  const store = localStorage;
+  if (!hasKeyring(store)) throw new Error("Unlock your wallet first to set your SolPortal password.");
+  let mk = getMasterKey();
+  if (!mk) {
+    if (!password) throw new Error("Enter your SolPortal password.");
+    mk = await unwrapWithPassword(store, password);
+    setMasterKey(mk);
+  }
+  const sealed = await sealSecret(mk, secret);
+  const address = sealed.address;
+  const dup = listWallets(store).find((w) => w.address === address);
+  if (dup) throw new Error(`This wallet is already on this device as "${dup.name}".`);
+  if (!canAddWallet(store)) throw new Error(`You can keep up to ${MAX_MAINNET_WALLETS} mainnet wallets on this device. Remove one first.`);
+  writeSealed(store, sealed);
+  setSessionKey(null);
+  const w = addWallet(store, { name, address, kind: sealed.kind });
+  setSessionKey(await openSealed(mk, sealed));
+  persist();
+  return w;
+}
+
+/**
+ * Makes another wallet active. The previous wallet's key leaves memory; with SolPortal unlocked the
+ * target opens straight away (no password), otherwise it shows the unlock screen.
+ */
+export async function switchWallet(id: string): Promise<void> {
+  setSessionKey(null);
   setActiveWallet(localStorage, id);
-  listeners.forEach((l) => l());
+  notify();
+  if (getMasterKey()) {
+    try {
+      await openActiveWithMk();
+    } catch {
+      /* stays locked; the unlock screen explains */
+    }
+  }
+}
+
+export async function changeAppPassword(current: string, next: string): Promise<void> {
+  await changeKeyringPassword(localStorage, current, next);
+  notify();
+}
+
+export async function turnOnFaceId(auth: PrfAuthenticator = webAuthnPrf()): Promise<void> {
+  const mk = getMasterKey();
+  if (!mk) throw new Error("Unlock SolPortal first.");
+  await enableFaceId(localStorage, mk, auth);
+  touch();
+  notify();
+}
+
+export function turnOffFaceId(): void {
+  disableFaceId(localStorage);
+  notify();
 }
 
 export function renameMainnetWallet(id: string, name: string): void {
   renameWallet(localStorage, id, name);
-  listeners.forEach((l) => l());
+  notify();
 }
 
-/** The ONLY place a vault is deleted. Called from the typed-confirmation Remove flow, for one wallet. */
+/**
+ * The ONLY place a wallet's keys are deleted. Called from the typed-confirmation Remove flow, for
+ * one wallet: its legacy vault and its sealed copy. Removing the last wallet also clears the
+ * SolPortal password record (nothing is left under it).
+ */
 export function removeWalletFromDevice(id: string): void {
+  const store = localStorage;
+  const target = listWallets(store).find((w) => w.id === id);
   lock();
-  removeWallet(localStorage, id);
-  listeners.forEach((l) => l());
+  removeWallet(store, id);
+  if (target) removeSealed(store, target.address);
+  if (listWallets(store).length === 0) {
+    deleteKeyring(store);
+    try {
+      store.removeItem(MAINNET_WALLETS_V2_KEY);
+    } catch {
+      /* nothing left */
+    }
+  }
+  notify();
 }
 
 export function hasAcked(): boolean {
@@ -131,14 +351,60 @@ export function setAcked(): void {
   }
 }
 
+export function faceIdOfferDismissed(): boolean {
+  try {
+    return localStorage.getItem(FACE_ID_OFFER_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+export function dismissFaceIdOffer(): void {
+  try {
+    localStorage.setItem(FACE_ID_OFFER_KEY, "1");
+  } catch {
+    /* shows again */
+  }
+  notify();
+}
+
 /* ---------------- session (memory only) ---------------- */
 
 let session: Keypair | null = null;
+let masterKey: Uint8Array | null = null;
 let lastActive = Date.now();
 const listeners = new Set<() => void>();
 
+function wipeKeypair(kp: Keypair | null): void {
+  if (!kp) return;
+  // Best effort wipe of the bytes web3.js keeps internally.
+  const inner = (kp as unknown as { _keypair?: { secretKey?: Uint8Array } })._keypair;
+  inner?.secretKey?.fill(0);
+}
+
+function setSessionKey(kp: Keypair | null): void {
+  if (session && session !== kp) wipeKeypair(session);
+  session = kp;
+  if (kp) {
+    lastActive = Date.now();
+    watchIdle();
+  }
+  notify();
+}
+
+function setMasterKey(mk: Uint8Array): void {
+  if (masterKey && masterKey !== mk) wipe(masterKey);
+  masterKey = mk;
+  lastActive = Date.now();
+  watchIdle();
+}
+
+function getMasterKey(): Uint8Array | null {
+  if ((session || masterKey) && Date.now() - lastActive > IDLE_LOCK_MS) lock();
+  return masterKey;
+}
+
 export function getSession(): Keypair | null {
-  if (session && Date.now() - lastActive > IDLE_LOCK_MS) lock();
+  if ((session || masterKey) && Date.now() - lastActive > IDLE_LOCK_MS) lock();
   return session;
 }
 let watching = false;
@@ -152,23 +418,20 @@ function watchIdle(): void {
   });
 }
 
+/** Unlocks one wallet with a key already in hand (legacy path and tests). */
 export function setSession(kp: Keypair): void {
-  session = kp;
-  lastActive = Date.now();
-  watchIdle();
-  listeners.forEach((l) => l());
+  setSessionKey(kp);
 }
 export function touch(): void {
-  if (session) lastActive = Date.now();
+  if (session || masterKey) lastActive = Date.now();
 }
+/** Lock and the 15-min idle lock: the wallet key AND the master key leave memory. */
 export function lock(): void {
-  if (session) {
-    // Best effort wipe of the bytes web3.js keeps internally.
-    const inner = (session as unknown as { _keypair?: { secretKey?: Uint8Array } })._keypair;
-    inner?.secretKey?.fill(0);
-  }
+  wipeKeypair(session);
   session = null;
-  listeners.forEach((l) => l());
+  wipe(masterKey);
+  masterKey = null;
+  notify();
 }
 export function onSessionChange(fn: () => void): () => void {
   listeners.add(fn);
@@ -176,7 +439,7 @@ export function onSessionChange(fn: () => void): () => void {
 }
 /** Checks the idle clock (also catches iOS suspending timers while the app is hidden). */
 export function lockIfIdle(): boolean {
-  if (session && Date.now() - lastActive > IDLE_LOCK_MS) {
+  if ((session || masterKey) && Date.now() - lastActive > IDLE_LOCK_MS) {
     lock();
     return true;
   }
