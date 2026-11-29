@@ -290,7 +290,7 @@ function Warning({ onAccept }: { onAccept: () => void }) {
           <li>• It's a beta and hasn't had a security audit. Only keep small amounts here.</li>
           <li>• Each send or swap is limited to {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
           <li>• Your key is encrypted with your password and stays on this device. SolPortal can't recover it: your recovery phrase is the only backup.</li>
-          <li>• Send, receive and swap on mainnet. Swap, Incinerator, Buy and the in-app browser use this wallet once it exists.</li>
+          <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
         </ul>
         <label className="mt-6 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
           <input
@@ -997,7 +997,7 @@ function WalletScreen({
           <span>Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.</span>
         </p>
         <p className="mt-2 rounded-control border border-line px-3 py-3 text-xs text-muted">
-          Beta: up to {MAINNET_BETA_CAP_SOL} SOL per send or swap. Swap, Incinerator, Buy and the in-app browser use this wallet (switch any of them back to Sandbox with the pill at the top).
+          Beta: up to {MAINNET_BETA_CAP_SOL} SOL per send or swap. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) (switch any of them back to Sandbox with the pill at the top).
         </p>
 
         <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
