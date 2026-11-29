@@ -47,8 +47,26 @@ export function formatAmt(value: number, maxDigits = 4): string {
   if (abs >= 1000) {
     return value.toLocaleString("en-US", { maximumFractionDigits: 2 });
   }
-  if (abs < 0.0001) return value.toExponential(2);
+  if (abs < 0.0001) return formatTiny(value);
   return value.toLocaleString("en-US", { maximumFractionDigits: maxDigits });
+}
+
+/** Smallest amount spelled out; anything below reads "< 0.000000001". Never scientific notation. */
+export const TINY_FLOOR = 1e-9;
+
+/**
+ * Plain decimals for tiny amounts, two significant digits: 0.000000001, 0.000042.
+ * Below 1e-9 (a fraction of a lamport-sized unit) it reads "< 0.000000001".
+ */
+export function formatTiny(value: number): string {
+  if (!Number.isFinite(value)) return "—";
+  const abs = Math.abs(value);
+  if (abs === 0) return "0";
+  const sign = value < 0 ? "-" : "";
+  if (abs < TINY_FLOOR * 0.9999) return `${sign}< ${TINY_FLOOR.toFixed(9)}`;
+  const digits = Math.min(12, Math.max(4, Math.floor(-Math.log10(abs)) + 2));
+  const text = abs.toFixed(digits).replace(/0+$/, "").replace(/\.$/, "");
+  return `${sign}${text}`;
 }
 
 export function shortAddr(address: string): string {

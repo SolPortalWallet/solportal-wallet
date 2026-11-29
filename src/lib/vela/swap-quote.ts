@@ -55,6 +55,45 @@ export function impactLevel(pct: number): "ok" | "warn" | "danger" {
   return "ok";
 }
 
+/** A quote worth less than this (USD) is dust: "Amount too small to swap". */
+export const DUST_USD = 0.001;
+/** …or fewer base units of the output token than this (a few lamports). */
+export const DUST_BASE_UNITS = 10;
+
+/**
+ * Output too small to be a real swap. Price impact means nothing at this size, so the
+ * screen says "Amount too small to swap" instead of a red impact warning.
+ */
+export function isDustOutput(outUi: number, outDecimals: number, outPriceUsd: number): boolean {
+  if (!(outUi > 0)) return true;
+  if (outUi * 10 ** outDecimals < DUST_BASE_UNITS) return true;
+  return outPriceUsd > 0 && outUi * outPriceUsd < DUST_USD;
+}
+
+/**
+ * Pay amount after the pay token changes. A number typed for one token means nothing for
+ * another, so it resets; flipping carries the quote's output over (it's an amount of the new
+ * pay token) only when that output is a real amount the wallet holds.
+ */
+export function amountAfterTokenChange(args: {
+  change: "pick-in" | "pick-out" | "flip";
+  payTokenChanged: boolean;
+  amount: string;
+  /** Flip only: the current quote's output (in the token that becomes the pay token). */
+  quotedOutUi?: number | null;
+  quotedOutDust?: boolean;
+  nextPayDecimals?: number;
+  nextPayBalance?: number;
+}): string {
+  if (!args.payTokenChanged) return args.amount;
+  if (args.change !== "flip") return "";
+  const out = args.quotedOutUi ?? 0;
+  const decimals = Math.min(6, args.nextPayDecimals ?? 6);
+  const rounded = Number(out.toFixed(decimals));
+  if (args.quotedOutDust || !(rounded > 0) || !((args.nextPayBalance ?? 0) >= rounded)) return "";
+  return rounded.toFixed(decimals).replace(/0+$/, "").replace(/\.$/, "");
+}
+
 /** Route labels from Jupiter's routePlan: "PancakeSwap" or "Perps 68% · Whirlpool 13%". */
 export function routeText(plan: JupiterQuote["routePlan"]): string {
   if (!plan.length) return "—";

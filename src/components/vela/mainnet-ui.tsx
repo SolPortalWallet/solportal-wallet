@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace } from "lucide-react";
-import { WrongPasswordError, swipeConfirms, swipeProgress } from "@/lib/vela/mainnet-core";
+import { WrongPasswordError } from "@/lib/vela/mainnet-core";
+import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-keyring";
 import { useVela } from "@/lib/vela/store";
 import type { WalletNetwork } from "@/lib/vela/network";
@@ -269,77 +270,140 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
   );
 }
 
-const THUMB_PX = 52;
+const THUMB_PX = 56;
+const TRACK_PX = 64;
+const INSET_PX = 4;
+const SNAP = "transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1)";
+
+function haptic(ms: number) {
+  try {
+    navigator.vibrate?.(ms);
+  } catch {
+    /* no haptics (iOS Safari) */
+  }
+}
 
 /**
  * Swipe-to-confirm: drag the gold thumb to the end (90%+ of its travel) to sign and send.
  * Shared by mainnet Send, Swap, Incinerator and the in-app browser approval.
  * Releasing early snaps back. Enter or Space confirms for keyboard and screen-reader users.
  * Fires at most once per mount.
+ *
+ * iPhone: the drag lives in a ref (createSwipeDrag) and paints with transforms on the next frame,
+ * so parent re-renders (quote countdown, balance polling) never reset it mid-drag. The thumb takes
+ * the gesture outright (touch-action none + non-passive touch listeners), so the sheet's scroll,
+ * text selection, the callout and the edge back-swipe can't cancel it halfway.
  */
 export function SwipeToConfirm({
   label,
   disabled,
   onConfirm,
+  onDragChange,
   idleText = "Swipe to send",
   busyText = "Sending…",
 }: {
   label: string;
   disabled: boolean;
   onConfirm: () => void;
+  /** True while a finger is on the thumb (the swap sheet holds its quote steady meanwhile). */
+  onDragChange?: (dragging: boolean) => void;
   idleText?: string;
   busyText?: string;
 }) {
   const trackRef = useRef<HTMLDivElement>(null);
-  const start = useRef<{ x: number; id: number } | null>(null);
-  const fired = useRef(false);
-  const [progress, setProgress] = useState(0);
-  const [dragging, setDragging] = useState(false);
+  const thumbRef = useRef<HTMLDivElement>(null);
+  const fillRef = useRef<HTMLSpanElement>(null);
+  const textRef = useRef<HTMLSpanElement>(null);
   const [done, setDone] = useState(false);
   const inactive = disabled || done;
 
-  function fire() {
-    if (fired.current || disabled) return;
-    fired.current = true;
-    setDone(true);
-    setProgress(1);
-    try {
-      navigator.vibrate?.(20);
-    } catch {
-      /* no haptics (iOS Safari) */
-    }
-    onConfirm();
-  }
+  const latest = useRef({ onConfirm, onDragChange });
+  latest.current = { onConfirm, onDragChange };
 
-  function progressAt(clientX: number): number {
-    const width = trackRef.current?.getBoundingClientRect().width ?? 0;
-    return swipeProgress(clientX - (start.current?.x ?? clientX), width - 8, THUMB_PX);
-  }
+  const paint = (p: number, animate: boolean) => {
+    const track = trackRef.current;
+    if (!track) return;
+    const travel = Number(track.dataset.travel) || 0;
+    const x = travel * p;
+    const transition = animate ? SNAP : "none";
+    if (thumbRef.current) {
+      thumbRef.current.style.transition = transition;
+      thumbRef.current.style.transform = `translate3d(${x}px, 0, 0)`;
+    }
+    if (fillRef.current) {
+      fillRef.current.style.transition = transition;
+      fillRef.current.style.transform = `translate3d(${x - travel}px, 0, 0)`;
+    }
+    if (textRef.current) textRef.current.style.opacity = String(Math.max(0, 1 - p * 1.6));
+    track.dataset.swipeProgress = p.toFixed(2);
+  };
+
+  const options = (): SwipeDragOptions => ({
+    disabled,
+    measureTravel: () => {
+      const track = trackRef.current;
+      const travel = Math.max(0, (track?.getBoundingClientRect().width ?? 0) - THUMB_PX - INSET_PX * 2);
+      if (track) track.dataset.travel = String(travel);
+      return travel;
+    },
+    paint,
+    onConfirm: () => {
+      setDone(true);
+      haptic(20);
+      latest.current.onConfirm();
+    },
+    onDragChange: (d) => latest.current.onDragChange?.(d),
+    onArmed: () => haptic(8),
+  });
+  const drag = useRef<SwipeDrag | null>(null);
+  if (!drag.current) drag.current = createSwipeDrag(options());
+  useEffect(() => {
+    drag.current?.update(options());
+  });
+  useEffect(() => () => drag.current?.dispose(), []);
+
+  // Block the native gesture outright: iOS fires pointercancel when it starts a scroll or a
+  // back-swipe, and touch-action alone isn't honoured everywhere. React's touch listeners are passive.
+  useEffect(() => {
+    const thumb = thumbRef.current;
+    if (!thumb) return;
+    const block = (e: TouchEvent) => {
+      if (e.cancelable) e.preventDefault();
+    };
+    thumb.addEventListener("touchstart", block, { passive: false });
+    thumb.addEventListener("touchmove", block, { passive: false });
+    return () => {
+      thumb.removeEventListener("touchstart", block);
+      thumb.removeEventListener("touchmove", block);
+    };
+  }, []);
 
   function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
     if (inactive || (e.pointerType === "mouse" && e.button !== 0)) return;
-    start.current = { x: e.clientX, id: e.pointerId };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDragging(true);
+    if (!drag.current?.down(e.pointerId, e.clientX)) return;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      /* pointer already gone */
+    }
   }
   function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!start.current || start.current.id !== e.pointerId || inactive) return;
-    setProgress(progressAt(e.clientX));
+    drag.current?.move(e.pointerId, e.clientX);
   }
-  function onPointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!start.current || start.current.id !== e.pointerId) return;
-    const p = progressAt(e.clientX);
-    start.current = null;
-    setDragging(false);
-    if (e.type === "pointerup" && swipeConfirms(p)) fire();
-    else setProgress(0);
+  function onPointerUp(e: ReactPointerEvent<HTMLDivElement>) {
+    drag.current?.up(e.pointerId, e.clientX);
+  }
+  function onPointerCancel(e: ReactPointerEvent<HTMLDivElement>) {
+    drag.current?.cancel(e.pointerId);
   }
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      fire();
+      drag.current?.confirm();
     }
   }
+
+  const noTouchUi = { WebkitUserSelect: "none", userSelect: "none", WebkitTouchCallout: "none", WebkitTapHighlightColor: "transparent" } as const;
 
   return (
     <div
@@ -348,26 +412,36 @@ export function SwipeToConfirm({
       tabIndex={inactive ? -1 : 0}
       aria-label={done ? busyText.replace(/…$/, "") : label}
       aria-disabled={inactive}
-      data-swipe-progress={progress.toFixed(2)}
+      data-swipe-progress="0.00"
+      data-swipe-confirm=""
       onKeyDown={onKeyDown}
-      className={`relative h-[60px] w-full overflow-hidden rounded-full border border-[#e0b86a]/40 bg-[#100e0b] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#e0b86a]/70 ${
+      onContextMenu={(e) => e.preventDefault()}
+      className={`relative mx-1 w-auto overflow-hidden rounded-full border border-[#e0b86a]/40 bg-[#100e0b] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#e0b86a]/70 ${
         disabled ? "opacity-45" : ""
       }`}
-      style={{ touchAction: "pan-y", boxShadow: "inset 0 2px 6px rgb(0 0 0 / 0.55), inset 0 -1px 0 rgb(224 184 106 / 0.12)" }}
+      style={{
+        ...noTouchUi,
+        height: TRACK_PX,
+        touchAction: "pan-y",
+        overscrollBehavior: "contain",
+        boxShadow: "inset 0 2px 6px rgb(0 0 0 / 0.55), inset 0 -1px 0 rgb(224 184 106 / 0.12)",
+      }}
     >
       <span
+        ref={fillRef}
         aria-hidden
-        className="absolute inset-y-0 left-0 rounded-full"
+        className="pointer-events-none absolute inset-0 rounded-full"
         style={{
-          width: `calc(${THUMB_PX + 8}px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
+          transform: `translate3d(calc(-100% + ${THUMB_PX + (INSET_PX - 1) * 2}px), 0, 0)`,
           background: "linear-gradient(90deg, rgb(224 184 106 / 0.08), rgb(224 184 106 / 0.28))",
-          transition: dragging ? "none" : "width 220ms ease-out",
+          willChange: "transform",
         }}
       />
       <span
+        ref={textRef}
         aria-hidden
-        className="pointer-events-none absolute inset-0 flex items-center justify-center pl-10 text-sm font-semibold tracking-wide text-[#e0b86a]"
-        style={{ opacity: done ? 1 : Math.max(0, 1 - progress * 1.6) }}
+        className="pointer-events-none absolute inset-0 flex items-center justify-center pl-12 text-sm font-semibold tracking-wide text-[#e0b86a]"
+        style={done ? { opacity: 1 } : undefined}
       >
         {done ? (
           <>
@@ -378,25 +452,31 @@ export function SwipeToConfirm({
         )}
       </span>
       <div
+        ref={thumbRef}
         aria-hidden
+        data-swipe-thumb=""
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        className={`absolute top-[3px] grid place-items-center rounded-full text-[#15130f] ${inactive ? "" : "cursor-grab active:cursor-grabbing"}`}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerCancel}
+        onLostPointerCapture={onPointerCancel}
+        className={`absolute grid place-items-center rounded-full text-[#15130f] ${inactive ? "" : "cursor-grab active:cursor-grabbing"}`}
         style={{
+          ...noTouchUi,
+          top: INSET_PX - 1,
+          left: INSET_PX - 1,
           width: THUMB_PX,
           height: THUMB_PX,
-          left: `calc(3px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
-          transition: dragging ? "none" : "left 220ms ease-out",
+          touchAction: "none",
+          willChange: "transform",
           background: "linear-gradient(145deg, #f3d899 0%, #e0b86a 45%, #b48a3e 100%)",
           boxShadow: "0 2px 8px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 245 220 / 0.6), inset 0 -2px 3px rgb(90 64 20 / 0.45)",
-          touchAction: "pan-y",
         }}
       >
-        {done ? <Check className="size-5" /> : <ChevronsRight className="size-6" />}
+        {/* Bigger invisible hit area around the thumb. */}
+        <span aria-hidden className="absolute -inset-3 rounded-full" />
+        {done ? <Check className="pointer-events-none size-5" /> : <ChevronsRight className="pointer-events-none size-6" />}
       </div>
     </div>
   );
 }
-

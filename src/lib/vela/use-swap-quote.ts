@@ -8,7 +8,7 @@ const DEBOUNCE_MS = 400;
 
 /**
  * Live Jupiter quote for the Swap tab. Debounces typing, refreshes every 10 s while the page is
- * visible, and falls back to `fallback()` (the local estimate) only when the live quote fails.
+ * visible and not paused, and falls back to `fallback()` (the local estimate) only when the live quote fails.
  */
 export function useSwapQuote(args: {
   input: SwapSide | null;
@@ -16,8 +16,12 @@ export function useSwapQuote(args: {
   amountText: string;
   slippageBps: number;
   fallback: () => SwapQuoteView | null;
+  /** Hold the auto-refresh and the countdown (e.g. while the confirm sheet is open). */
+  paused?: boolean;
 }) {
   const { input, output, amountText, slippageBps } = args;
+  const pausedRef = useRef(Boolean(args.paused));
+  pausedRef.current = Boolean(args.paused);
   const fallbackRef = useRef(args.fallback);
   fallbackRef.current = args.fallback;
 
@@ -89,6 +93,7 @@ export function useSwapQuote(args: {
   useEffect(() => {
     if (!key) return;
     const tick = () => {
+      if (pausedRef.current) return;
       const t = Date.now();
       setNow(t);
       if (document.visibilityState !== "visible") return;

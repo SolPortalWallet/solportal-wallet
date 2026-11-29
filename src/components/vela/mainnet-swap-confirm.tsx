@@ -58,6 +58,11 @@ export function MainnetSwapConfirm({
   const [stage, setStage] = useState<Stage>({ kind: "confirm" });
   const [now, setNow] = useState(() => Date.now());
   const sending = useRef(false);
+  // While a finger is on the slider the quote is held as it was when the drag began, so the
+  // countdown can't swap the slider for the refresh button (or disable it) mid-swipe. Sending
+  // re-quotes and checks the result against this review anyway.
+  const [heldStale, setHeldStale] = useState<boolean | null>(null);
+  const [expiredDuringDrag, setExpiredDuringDrag] = useState(false);
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 1000);
     return () => window.clearInterval(t);
@@ -73,7 +78,7 @@ export function MainnetSwapConfirm({
   const feeUi = feeToken ? rawToUi(prepared.feeRaw.toString(), feeToken.decimals) : 0;
   const sim = prepared.summary.simulation;
   const age = now - prepared.preparedAt;
-  const stale = age > QUOTE_MAX_AGE_MS;
+  const stale = heldStale ?? age > QUOTE_MAX_AGE_MS;
   const canSwipe = sim.ok && prepared.cap.ok && !stale;
 
   const symbolFor = (mint: string) => (mint === input.mint ? input : mint === output.mint ? output : null);
@@ -124,8 +129,8 @@ export function MainnetSwapConfirm({
   }
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm mainnet swap">
-      <div className="max-h-[92%] overflow-y-auto rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
+    <div className="absolute inset-0 z-40 flex flex-col justify-end overscroll-contain bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm mainnet swap">
+      <div className="max-h-[92%] overflow-y-auto overscroll-contain rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Confirm swap</h2>
           {stage.kind === "confirm" || stage.kind === "error" ? (
@@ -196,6 +201,11 @@ export function MainnetSwapConfirm({
                 <PrimaryButton onClick={onRefresh}>
                   <RefreshCw className="mr-2 size-4" /> Quote expired · refresh
                 </PrimaryButton>
+                {expiredDuringDrag ? (
+                  <p className="mt-2 text-center text-[11px] text-muted" role="status">
+                    The quote expired while you were swiping. Nothing was sent; refresh for an updated quote.
+                  </p>
+                ) : null}
               </div>
             ) : stage.kind === "confirm" ? (
               <div className="mt-3">
@@ -205,6 +215,16 @@ export function MainnetSwapConfirm({
                   busyText="Swapping…"
                   disabled={!canSwipe}
                   onConfirm={() => void swap()}
+                  onDragChange={(d) => {
+                    const expired = Date.now() - prepared.preparedAt > QUOTE_MAX_AGE_MS;
+                    if (d) {
+                      setHeldStale(expired);
+                      setExpiredDuringDrag(false);
+                    } else {
+                      setHeldStale(null);
+                      if (expired && !sending.current) setExpiredDuringDrag(true);
+                    }
+                  }}
                 />
                 <p className="mt-2 text-center text-[11px] text-muted">Quote refreshes in {Math.max(0, Math.ceil((QUOTE_MAX_AGE_MS - age) / 1000))}s · real SOL, final once sent</p>
               </div>

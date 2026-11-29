@@ -8,6 +8,8 @@ import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import {
   fromDemoQuote,
   impactLevel,
+  isDustOutput,
+  amountAfterTokenChange,
   parseSlippagePct,
   QUOTE_REFRESH_MS,
   rateLine,
@@ -132,10 +134,12 @@ export function SwapView() {
     if (first && (useVela.getState().holdings[first.symbol] ?? 0) > 0) {
       setInTok(first);
       setOutTok(second.mint === first.mint ? defaultToken(first.symbol === "USDC" ? "SOL" : "USDC") : second);
+      setAmount((a) => amountAfterTokenChange({ change: "pick-in", payTokenChanged: true, amount: a }));
     } else if (first) {
       // Not held: buy it instead, paying with USDC (or SOL when buying USDC).
       setOutTok(first);
       setInTok(defaultToken(first.symbol === "USDC" ? "SOL" : "USDC"));
+      setAmount((a) => amountAfterTokenChange({ change: "pick-in", payTokenChanged: true, amount: a }));
     }
     clearSwapPrefill();
   }, [prefill, clearSwapPrefill]);
@@ -158,6 +162,9 @@ export function SwapView() {
     output: outSide,
     amountText: amount,
     slippageBps,
+    // The confirm sheet has its own prepared quote; refreshing this one underneath it only
+    // re-renders the screen while the user swipes.
+    paused: Boolean(prepared),
     fallback: () => {
       if (!(amountIn > 0) || !(inLive.priceUsd > 0) || !(outLive.priceUsd > 0)) return null;
       const demo = quoteDemo(inLive, outLive, amountIn, wallet?.address ?? "Sandbox", { prioritization: priority, slippageBps });
@@ -180,6 +187,8 @@ export function SwapView() {
   const freeTrade = !onMainnet && freeTrades > 0;
   const feeRefundOut = shown && freeTrade && shown.feeSymbol === outTok.symbol ? shown.feeUi : 0;
   const tooMuch = amountIn > balance + 1e-8;
+  // Dust output (a few base units or < $0.001): "Amount too small to swap"; price impact is meaningless there.
+  const dust = Boolean(shown) && amountIn > 0 && !tooMuch && isDustOutput(shown?.outUi ?? 0, outTok.decimals, outLive.priceUsd);
   const rawIn = uiToRaw(amount, inTok.decimals);
   const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
   const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
@@ -207,9 +216,11 @@ export function SwapView() {
       preparing ||
       mainnetHoldings.solLamports === null ||
       (!budget && !accountStateFailed) ||
-      Boolean(budgetMsg)
-    : viewOnly || !wallet || !shown || tooMuch;
-  const impact = shown ? impactLevel(shown.impactPct) : "ok";
+      Boolean(budgetMsg) ||
+      dust
+    : viewOnly || !wallet || !shown || tooMuch || dust;
+  // A balance problem or dust outranks the price-impact warning.
+  const impact = shown && !dust && !tooMuch ? impactLevel(shown.impactPct) : "ok";
   const outPrice = outLive.priceUsd > 0 ? outLive.priceUsd : shown && shown.outUi > 0 ? (shown.inUi * inLive.priceUsd) / (shown.outUi + shown.feeUi) : 0;
   const inUsd = amountIn > 0 ? amountIn * inLive.priceUsd : 0;
   const outUsd = shown ? shown.outUi * outPrice : 0;
@@ -302,10 +313,12 @@ export function SwapView() {
     if (picking === "in") {
       if (token.mint === outTok.mint) setOutTok(inTok);
       setInTok(token);
+      setAmount((a) => amountAfterTokenChange({ change: "pick-in", payTokenChanged: token.mint !== inTok.mint, amount: a }));
     } else if (picking === "out") {
       if (token.mint === inTok.mint) {
         if ((holdings[outTok.symbol] ?? 0) > 0) setInTok(outTok);
         else setInTok(defaultToken(token.symbol === "USDC" ? "SOL" : "USDC"));
+        setAmount((a) => amountAfterTokenChange({ change: "pick-out", payTokenChanged: true, amount: a }));
       }
       setOutTok(token);
     }
@@ -316,7 +329,17 @@ export function SwapView() {
     const nextIn = outTok;
     setOutTok(inTok);
     setInTok(nextIn);
-    if (shown && (holdings[nextIn.symbol] ?? 0) > 0) setAmount(String(Number(shown.outUi.toFixed(Math.min(6, nextIn.decimals)))));
+    setAmount(
+      amountAfterTokenChange({
+        change: "flip",
+        payTokenChanged: nextIn.mint !== inTok.mint,
+        amount,
+        quotedOutUi: shown?.outUi ?? null,
+        quotedOutDust: dust,
+        nextPayDecimals: nextIn.decimals,
+        nextPayBalance: onMainnet ? mainnetBalanceOf(nextIn.mint) : (holdings[nextIn.symbol] ?? 0),
+      }),
+    );
   }
 
   const statusLabel =
@@ -392,7 +415,9 @@ export function SwapView() {
               setAmount(String(Math.floor(max * 1e6) / 1e6));
               return;
             }
-            setAmount(String(Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance)));
+            const maxUi = Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance);
+            // Plain decimals: String(5e-7) would put "5e-7" in the field.
+            setAmount(maxUi > 0 ? maxUi.toFixed(Math.min(9, inTok.decimals)).replace(/\.?0+$/, "") : "0");
           }}
         />
         <button
@@ -459,7 +484,7 @@ export function SwapView() {
           <Row k="Route" v={shown.route} />
           <Row
             k="Price impact"
-            v={`${shown.impactPct < 0.01 ? "<0.01" : shown.impactPct.toFixed(2)}%`}
+            v={dust ? "—" : `${shown.impactPct < 0.01 ? "<0.01" : shown.impactPct.toFixed(2)}%`}
             tone={impact === "danger" ? "text-danger" : impact === "warn" ? "text-amber-300" : undefined}
           />
           <Row k="Min after slippage" v={`${formatAmt(shown.minOutUi, 6)} ${outTok.symbol}`} />
@@ -474,7 +499,12 @@ export function SwapView() {
         </dl>
       ) : null}
 
-      {shown && impact !== "ok" ? (
+      {dust ? (
+        <p className="mt-3 flex items-start gap-2 rounded-card border border-line p-3 text-xs text-muted" role="status">
+          <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+          Amount too small to swap. The output is dust, so try a larger amount.
+        </p>
+      ) : shown && impact !== "ok" ? (
         <p className={`mt-3 flex items-start gap-2 rounded-card border p-3 text-xs ${impact === "danger" ? "border-danger/40 text-danger" : "border-amber-400/40 text-amber-300"}`}>
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
           High price impact. You get noticeably less than the market rate; try a smaller amount.
@@ -500,6 +530,8 @@ export function SwapView() {
                     ? "Enter an amount"
                     : budgetMsg
                       ? "Not enough SOL"
+                      : dust
+                      ? "Amount too small to swap"
                       : preparing
                       ? "Simulating…"
                       : !shown
@@ -513,7 +545,9 @@ export function SwapView() {
                   ? "Enter an amount"
                   : !shown
                     ? "Fetching quote…"
-                    : "Review swap"}
+                    : dust
+                      ? "Amount too small to swap"
+                      : "Review swap"}
         </PrimaryButton>
       </div>
 
