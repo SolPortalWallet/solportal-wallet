@@ -25,9 +25,17 @@ import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { TokenPicker } from "@/components/vela/token-picker";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
-import { solInputOverCap, WSOL_MINT, MAINNET_MAX_SLIPPAGE_BPS } from "@/lib/vela/mainnet-swap";
-import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
-import type { PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import {
+  MAINNET_MAX_SLIPPAGE_BPS,
+  normalizeAmountInput,
+  solInputOverCap,
+  SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS,
+  swapSolBudget,
+  swapSolBudgetMessage,
+  WSOL_MINT,
+} from "@/lib/vela/mainnet-swap";
+import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
+import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
 import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 
@@ -64,6 +72,28 @@ export function SwapView() {
   const [prepared, setPrepared] = useState<PreparedSwap | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [mainnetError, setMainnetError] = useState<string | null>(null);
+  const [accountState, setAccountState] = useState<SwapAccountState | null>(null);
+  // If the account check can't be read, review stays possible: the simulation still catches a shortfall.
+  const [accountStateFailed, setAccountStateFailed] = useState(false);
+  const mainnetAddress = onMainnet ? net.mainnetAddress : null;
+  const accountsKey = mainnetHoldings.tokens.length;
+
+  // Which token accounts this pair would have to open (fee account, output account, wSOL wrap), read before review.
+  useEffect(() => {
+    setAccountState(null);
+    setAccountStateFailed(false);
+    if (!mainnetAddress) return;
+    let live = true;
+    void import("@/lib/vela/mainnet-swap-client")
+      .then((m) => m.swapAccountState(mainnetAddress, inTok.mint, outTok.mint))
+      .then(
+        (v) => live && setAccountState(v),
+        () => live && setAccountStateFailed(true),
+      );
+    return () => {
+      live = false;
+    };
+  }, [mainnetAddress, inTok.mint, outTok.mint, accountsKey]);
 
   useEffect(() => {
     if (!prefill) return;
@@ -152,9 +182,31 @@ export function SwapView() {
   const rawIn = uiToRaw(amount, inTok.decimals);
   const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
   const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
+  const inIsSol = inTok.mint === WSOL_MINT;
+  const solBalanceLamports = mainnetHoldings.solLamports;
+  const budget =
+    onMainnet && accountState && solBalanceLamports !== null
+      ? swapSolBudget({
+          balanceLamports: solBalanceLamports,
+          amountLamports: inIsSol && rawIn ? Number(rawIn) : 0,
+          ...accountState,
+          networkFeeLamports: SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS,
+          rentMinLamports: RENT_EXEMPT_MIN_LAMPORTS,
+        })
+      : null;
+  const budgetMsg =
+    budget && amountIn > 0 && !tooMuch ? swapSolBudgetMessage(budget, { balanceLamports: solBalanceLamports ?? 0, rentMinLamports: RENT_EXEMPT_MIN_LAMPORTS }, inIsSol) : null;
   const mainnetLocked = onMainnet && !net.unlocked;
   const blocked = onMainnet
-    ? mainnetLocked || !shown || tooMuch || overCapIn || slippageTooHigh || preparing || mainnetHoldings.solLamports === null
+    ? mainnetLocked ||
+      !shown ||
+      tooMuch ||
+      overCapIn ||
+      slippageTooHigh ||
+      preparing ||
+      mainnetHoldings.solLamports === null ||
+      (!budget && !accountStateFailed) ||
+      Boolean(budgetMsg)
     : viewOnly || !wallet || !shown || tooMuch;
   const impact = shown ? impactLevel(shown.impactPct) : "ok";
   const outPrice = outLive.priceUsd > 0 ? outLive.priceUsd : shown && shown.outUi > 0 ? (shown.inUi * inLive.priceUsd) / (shown.outUi + shown.feeUi) : 0;
@@ -291,6 +343,16 @@ export function SwapView() {
         <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
         {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
+      {net.vault && !onMainnet ? (
+        <button
+          type="button"
+          onClick={() => net.setNetwork("mainnet")}
+          className="mt-2 flex w-full items-center justify-between gap-2 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2 text-left text-xs text-[#e0b86a]"
+        >
+          <span>Sandbox swap · simulated. Tap to use your Mainnet Wallet.</span>
+          <span className="shrink-0 font-mono font-semibold tracking-widest uppercase">Mainnet</span>
+        </button>
+      ) : null}
       <p className="mt-1 text-sm text-muted">
         {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_BETA_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
       </p>
@@ -317,15 +379,16 @@ export function SwapView() {
           token={inTok}
           icon={inTok.image ?? meta[inTok.mint]?.icon}
           amount={amount}
-          onAmount={setAmount}
+          onAmount={(v) => setAmount(normalizeAmountInput(v))}
           hint={`Balance ${formatAmt(balance, 4)} ${inTok.symbol}`}
           usd={inUsd}
           onPick={() => setPicking("in")}
           onMax={() => {
             if (onMainnet && inTok.mint === WSOL_MINT) {
-              // Keep ~0.01 SOL for fees and new token-account rent, and stay under the beta cap.
-              const max = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, balance - 0.01));
-              setAmount(String(Number(max.toFixed(6))));
+              // What this pair can afford after account setup, the wSOL wrap, the fee and the rent minimum; under the beta cap.
+              const affordable = budget ? budget.maxAmountLamports / 1e9 : Math.max(0, balance - 0.01);
+              const max = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, affordable));
+              setAmount(String(Math.floor(max * 1e6) / 1e6));
               return;
             }
             setAmount(String(Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance)));
@@ -417,6 +480,11 @@ export function SwapView() {
         </p>
       ) : null}
 
+      {budgetMsg ? (
+        <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-pretty text-danger" role="alert">
+          {budgetMsg}
+        </p>
+      ) : null}
       {mainnetError ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">{mainnetError}</p> : null}
       <div className="mt-4">
         <PrimaryButton disabled={blocked} onClick={review}>
@@ -429,7 +497,9 @@ export function SwapView() {
                   ? "Not enough balance"
                   : !(amountIn > 0)
                     ? "Enter an amount"
-                    : preparing
+                    : budgetMsg
+                      ? "Not enough SOL"
+                      : preparing
                       ? "Simulating…"
                       : !shown
                         ? "Fetching quote…"

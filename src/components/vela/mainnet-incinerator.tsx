@@ -10,6 +10,8 @@ import type { WalletNetworkState } from "@/lib/vela/network";
 import { tokenMetaSettled, useTokenMeta } from "@/lib/vela/use-token-meta";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetBanner, MainnetUnlock, NetworkPill, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { useMarket } from "@/lib/vela/use-market";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
   { kind: "empty", title: "Empty accounts", hint: "Nothing to burn, just rent to reclaim" },
@@ -199,17 +201,31 @@ function ConfirmSheet({
 }) {
   const p = run.prepared;
   const fired = useRef(false);
+  const market = useMarket();
+  const solPrice = market.tokens.SOL?.priceUsd ?? null;
   const all = p.batches.flatMap((b) => b.plan.items);
   const burns = all.filter((i) => i.amountRaw !== "0");
   const nfts = all.filter((i) => i.kind === "nft").length;
   const failedAt = run.kind === "sending" ? run.progress.findIndex((x) => x.error) : -1;
+  if (run.kind === "done") {
+    const back = p.simulatedNetLamports;
+    return (
+      <MainnetSuccessSheet
+        amount={`${back < 0 ? "-" : "+"}${formatSol(Math.abs(back))} SOL`}
+        usd={solPrice && solPrice > 0 ? `≈ ${formatUsd((Math.abs(back) / 1e9) * solPrice)}` : null}
+        subline={`Reclaimed ${formatSol(p.reclaimLamports)} SOL · ${all.length} account${all.length === 1 ? "" : "s"} closed`}
+        signatures={run.sigs}
+        onClose={onFinished}
+      />
+    );
+  }
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm incinerate">
       <div className="max-h-[92%] overflow-y-auto rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">Confirm incinerate</h2>
           {run.kind !== "sending" || failedAt >= 0 ? (
-            <button type="button" aria-label="Close" onClick={run.kind === "done" ? onFinished : onClose} className="grid size-10 place-items-center text-muted">
+            <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 place-items-center text-muted">
               <X className="size-5" />
             </button>
           ) : null}
@@ -270,10 +286,10 @@ function ConfirmSheet({
           </div>
         ) : null}
 
-        {run.kind === "sending" || run.kind === "done" ? (
+        {run.kind === "sending" ? (
           <ul className="mt-3 space-y-1.5 text-sm">
             {p.batches.map((b, i) => {
-              const st = run.kind === "done" ? { sig: run.sigs[i], done: true } : run.progress[i]!;
+              const st = run.progress[i]!;
               return (
                 <li key={i} className="flex items-center justify-between gap-2 rounded-control border border-line px-3 py-2">
                   <span className="flex items-center gap-2">
@@ -290,12 +306,6 @@ function ConfirmSheet({
             })}
             {failedAt >= 0 && run.kind === "sending" ? <li className="text-xs text-danger">{run.progress[failedAt]!.error}. Later transactions were not sent.</li> : null}
           </ul>
-        ) : null}
-        {run.kind === "done" ? (
-          <div className="mt-4">
-            <p className="mb-3 text-sm font-medium text-[#e0b86a]">Done. The rent is back in your Mainnet Wallet.</p>
-            <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
-          </div>
         ) : null}
       </div>
     </div>

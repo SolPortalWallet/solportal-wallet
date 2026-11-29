@@ -16,14 +16,30 @@ import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-hi
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
 import { BackupNudge } from "@/components/vela/backup";
+import { MainnetHome } from "@/components/vela/mainnet-home";
+import { NetworkPill } from "@/components/vela/mainnet-ui";
+import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { MAINNET_VAULT_KEY } from "@/lib/vela/mainnet-core";
 
 export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
+  const net = useWalletNetwork();
   if (watchAddress) return <WatchedHome address={watchAddress} />;
-  return <SandboxHome />;
+  if (net.network === "mainnet" && net.mainnetAddress) return <MainnetHome net={net} />;
+  // Avoid flashing sandbox balances while the Mainnet Wallet is still being read on this device.
+  if (!net.ready && hasMainnetVault()) return <div className="px-5 pt-5 pb-6" />;
+  return <SandboxHome net={net} />;
 }
 
-function SandboxHome() {
+function hasMainnetVault(): boolean {
+  try {
+    return localStorage.getItem(MAINNET_VAULT_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function SandboxHome({ net }: { net: WalletNetworkState }) {
   const wallet = useVela((state) => state.wallet);
   const holdings = useVela((state) => state.holdings);
   const setSheet = useVela((state) => state.setSheet);
@@ -66,6 +82,12 @@ function SandboxHome() {
 
   return (
     <div className="px-5 pt-5 pb-6">
+      {net.vault ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <SectionLabel>Sandbox</SectionLabel>
+          <NetworkPill network={net.network} onChange={net.setNetwork} />
+        </div>
+      ) : null}
       <BalanceCard
         label="Sandbox · nothing broadcasts"
         address={wallet?.address ?? null}

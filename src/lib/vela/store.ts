@@ -67,6 +67,7 @@ export type MoreRoute =
   | "root"
   | "devnet"
   | "mainnet"
+  | "incinerator"
   | "activity"
   | "stake"
   | "buy"

@@ -69,6 +69,7 @@ import { StakeView } from "@/components/vela/stake-view";
 import { SupportChat } from "@/components/vela/support-chat";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
+import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
@@ -95,6 +96,7 @@ export function MoreView() {
         <MainnetPage />
       </Suspense>
     );
+  if (more === "incinerator") return <IncineratorPage />;
   if (more === "activity") return <ActivityPage />;
   if (more === "stake") return <StakePage />;
   if (more === "watch") return <WatchWalletPage />;
@@ -406,6 +408,19 @@ function SubPage({ title, children }: { title: string; children: ReactNode }) {
     <div>
       <PageBar title={title} />
       <div className="px-5 pt-4 pb-8">{children}</div>
+    </div>
+  );
+}
+
+/** Mainnet Incinerator as its own page, opened from the Mainnet Wallet. Back returns to the wallet. */
+function IncineratorPage() {
+  const setMore = useVela((state) => state.setMore);
+  return (
+    <div>
+      <PageBar title="Incinerator" onBack={() => setMore("mainnet")} />
+      <div className="px-5 pb-8">
+        <IncineratorCard />
+      </div>
     </div>
   );
 }

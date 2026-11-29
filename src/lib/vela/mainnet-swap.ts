@@ -157,3 +157,137 @@ export function parseSwapBuildBody(body: unknown, isAddress: (v: string) => bool
   if (inputMint === WSOL_MINT && BigInt(amount) > BigInt(CAP_LAMPORTS)) return { ok: false, error: `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)` };
   return { ok: true, value: { inputMint, outputMint, amount, slippageBps, userPublicKey } };
 }
+
+/* ---------------- affordability (before quoting) ---------------- */
+
+/**
+ * Network fee budget for one swap: 5000 lamports base + Jupiter's priority fee, which swap-build
+ * caps at 100_000 lamports ("medium", maxLamports). Deliberately the upper bound.
+ */
+export const SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS = 105_000;
+
+export type SwapSolBudgetInput = {
+  balanceLamports: number;
+  /** SOL being swapped, in lamports (0 when the input token isn't SOL). */
+  amountLamports: number;
+  /** Rent for SolPortal's fee token account, when this swap has to create it (paid once, ever). */
+  feeAccountSetupLamports: number;
+  /** Rent for the user's own output token account, when it doesn't exist yet (stays with the user). */
+  outputAtaRentLamports: number;
+  /** Rent for the temporary wSOL account Jupiter opens to wrap / unwrap SOL; refunded in the same tx. */
+  wsolTempRentLamports: number;
+  networkFeeLamports: number;
+  /** Solana's rent minimum for a plain wallet. The wallet has to end at or above it. */
+  rentMinLamports: number;
+};
+
+export type SwapSolBudget = {
+  /** Peak SOL the transaction needs while it runs. */
+  needLamports: number;
+  /** Rent that leaves the wallet for good: the fee account and the user's new output account. */
+  setupLamports: number;
+  /** SOL left after the swap (temporary rent refunded). */
+  afterLamports: number;
+  ok: boolean;
+  /** Largest SOL input that fits (0 when even the setup doesn't fit). Only meaningful for SOL input. */
+  maxAmountLamports: number;
+};
+
+/**
+ * Pure rule: amount + permanent setup + temporary wSOL rent + network fee must fit in the balance,
+ * and the wallet must end at or above the rent minimum. "End at exactly 0" isn't offered because
+ * the real fee is only known after simulation, so a 0 target would land a few lamports off and fail.
+ */
+export function swapSolBudget(s: SwapSolBudgetInput): SwapSolBudget {
+  const setup = s.feeAccountSetupLamports + s.outputAtaRentLamports;
+  const need = s.amountLamports + setup + s.wsolTempRentLamports + s.networkFeeLamports;
+  const after = s.balanceLamports - s.amountLamports - setup - s.networkFeeLamports;
+  const ok = need <= s.balanceLamports && after >= s.rentMinLamports;
+  // The temp rent comes back, so the end balance is at least it; reserve whatever the rent minimum still needs on top.
+  const reserve = Math.max(s.wsolTempRentLamports, s.rentMinLamports);
+  const max = Math.max(0, s.balanceLamports - setup - s.networkFeeLamports - reserve);
+  return {
+    needLamports: need,
+    setupLamports: setup,
+    afterLamports: after,
+    ok,
+    maxAmountLamports: max,
+  };
+}
+
+/** 6-decimal SOL, rounded the safe way: up for what's needed, down for what can be tried. */
+function solText(lamports: number, mode: "up" | "down"): string {
+  const micro = mode === "up" ? Math.ceil(lamports / 1_000) : Math.floor(lamports / 1_000);
+  const v = (micro / 1_000_000).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
+  return v === "" ? "0" : v;
+}
+
+/** SOL the wallet is short of for this exact swap (0 when it fits). */
+export function swapSolShortfall(
+  b: SwapSolBudget,
+  s: Pick<SwapSolBudgetInput, "balanceLamports" | "rentMinLamports">,
+): number {
+  return Math.max(0, b.needLamports - s.balanceLamports, s.rentMinLamports - b.afterLamports);
+}
+
+/** The form's message when the budget doesn't fit; null when it does. */
+export function swapSolBudgetMessage(
+  b: SwapSolBudget,
+  s: Pick<SwapSolBudgetInput, "balanceLamports" | "rentMinLamports">,
+  inputIsSol: boolean,
+): string | null {
+  if (b.ok) return null;
+  const setup =
+    b.setupLamports > 0
+      ? ` (includes one-time account setup ${solText(b.setupLamports, "up")} SOL)`
+      : "";
+  const head = `Not enough SOL: this swap needs about ${solText(b.needLamports, "up")} SOL${setup}.`;
+  if (inputIsSol && b.maxAmountLamports > 0)
+    return `${head} Try up to ${solText(b.maxAmountLamports, "down")} SOL.`;
+  return `${head} Your wallet has ${solText(s.balanceLamports, "down")} SOL; add about ${solText(swapSolShortfall(b, s), "up")} SOL to make this swap.`;
+}
+
+/* ---------------- readable simulation errors ---------------- */
+
+/**
+ * Turns a simulation / send error ({"InstructionError":[4,{"Custom":1}]}, "InsufficientFundsForRent", …)
+ * plus the program logs into one sentence. Unknown errors keep a short raw tail for support.
+ */
+export function readableSwapError(raw: string, logs: string[] = []): string {
+  const text = `${raw}\n${logs.join("\n")}`;
+  if (/0x1771|SlippageToleranceExceeded|"Custom":\s*6001\b/i.test(text))
+    return "The price moved more than your slippage allows. Refresh the quote, or raise slippage a little.";
+  if (/InsufficientFundsForRent/i.test(text))
+    return "This would leave your wallet below Solana's rent minimum (about 0.00089 SOL). Swap a little less.";
+  if (/InsufficientFundsForFee/i.test(text)) return "Not enough SOL left for the network fee.";
+  if (/AccountNotFound|Attempt to debit an account but found no record/i.test(text))
+    return "This wallet has no SOL on mainnet yet. Send some SOL to it first.";
+  if (
+    /insufficient lamports|"Custom":\s*1\b|custom program error: 0x1\b|insufficient funds/i.test(
+      text,
+    )
+  ) {
+    return "Not enough SOL to cover the swap plus the one-time account setup and fees. Try a smaller amount.";
+  }
+  if (/BlockhashNotFound|blockhash not found|block height exceeded/i.test(text))
+    return "The quote expired. Refresh and try again.";
+  if (/"Custom":\s*6000\b|0x1770\b|EmptyRoute/i.test(text))
+    return "Jupiter found no route for this pair right now. Try another amount or token.";
+  if (/exceeded CUs|ComputationalBudgetExceeded|exceeded maximum compute/i.test(text))
+    return "The route was too complex for one transaction. Refresh the quote to get a simpler route.";
+  const tail = raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
+  return `The swap would fail (${tail}). Nothing was sent.`;
+}
+
+/* ---------------- amount input ---------------- */
+
+/** Cleans what was typed: digits and one dot, no leading zeros ("00.0051" → "0.0051", ".5" → "0.5"). */
+export function normalizeAmountInput(value: string): string {
+  let v = value.replace(/,/g, ".").replace(/[^0-9.]/g, "");
+  const dot = v.indexOf(".");
+  if (dot !== -1) v = v.slice(0, dot + 1) + v.slice(dot + 1).replace(/\./g, "");
+  const [whole = "", ...rest] = v.split(".");
+  let w = whole.replace(/^0+(?=\d)/, "");
+  if (dot !== -1 && w === "") w = "0";
+  return dot !== -1 ? `${w}.${rest.join("")}` : w;
+}

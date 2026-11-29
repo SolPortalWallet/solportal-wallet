@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, Check, Copy, ExternalLink, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, Copy, ExternalLink, Flame, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import {
   CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
@@ -58,7 +58,12 @@ import {
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useVela } from "@/lib/vela/store";
+import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
+import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { useMarket } from "@/lib/vela/use-market";
+import { isSolanaAddress } from "@/lib/vela/address";
+import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 
@@ -542,7 +547,19 @@ function QrSvg({ value }: { value: string }) {
 function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypair: Keypair; onRemoved: () => void }) {
   const setToast = useVela((state) => state.setToast);
   const openExternal = useVela((state) => state.openExternal);
+  const openSwap = useVela((state) => state.openSwap);
+  const setMore = useVela((state) => state.setMore);
   const address = keypair.publicKey.toBase58();
+
+  // Both open on this wallet: pin the device to mainnet first, in case it was left on the sandbox.
+  function swapOnMainnet() {
+    writePreference("mainnet");
+    openSwap();
+  }
+  function openIncinerator() {
+    writePreference("mainnet");
+    setMore("incinerator");
+  }
   const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -625,6 +642,14 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
             </GhostButton>
             <GhostButton onClick={copy} className="px-2 text-[15px]">
               <Copy className="mr-1 size-4 shrink-0" aria-hidden /> Copy
+            </GhostButton>
+          </div>
+          <div className="mt-2 grid grid-cols-2 gap-2 whitespace-nowrap">
+            <GhostButton onClick={swapOnMainnet} className="border-[#e0b86a]/40 px-2 text-[15px]">
+              <ArrowLeftRight className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Swap
+            </GhostButton>
+            <GhostButton onClick={openIncinerator} className="border-[#e0b86a]/40 px-2 text-[15px]">
+              <Flame className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Incinerator
             </GhostButton>
           </div>
         </Engraved>
@@ -773,7 +798,7 @@ type Stage =
   | { kind: "preparing" }
   | { kind: "confirm"; p: Prepared; to: string; lamports: number; remaining: number; all: boolean }
   | { kind: "sending"; sig: string | null }
-  | { kind: "done"; sig: string };
+  | { kind: "done"; sig: string; to: string; lamports: number };
 
 function SendPanel({
   address,
@@ -800,6 +825,15 @@ function SendPanel({
   /** Set by "Send all"; cleared when the amount is edited. Review then re-reads the balance and the real fee. */
   const [sendAll, setSendAll] = useState(false);
   const sendingRef = useRef(false);
+  const market = useMarket();
+  const solPrice = market.tokens.SOL?.priceUsd ?? 0;
+  const [book, setBook] = useState<SavedAddress[]>([]);
+  const [picking, setPicking] = useState(false);
+  useEffect(() => {
+    const load = () => setBook(readAddressBook(isSolanaAddress));
+    load();
+    return onAddressBookChange(load);
+  }, []);
 
   const recipient = to.trim() ? validateRecipient(to, address) : null;
   const lamports = parseSolToLamports(amount);
@@ -850,14 +884,14 @@ function SendPanel({
     }
   }
 
-  async function send(p: Prepared) {
+  async function send(p: Prepared, sentTo: string, sentLamports: number) {
     if (sendingRef.current) return;
     sendingRef.current = true;
     setError(null);
     setStage({ kind: "sending", sig: null });
     try {
       const sig = await signAndSend(p, (s) => setStage({ kind: "sending", sig: s }));
-      setStage({ kind: "done", sig });
+      setStage({ kind: "done", sig, to: sentTo, lamports: sentLamports });
       onDone();
     } catch (e) {
       setError(errText(e));
@@ -881,16 +915,46 @@ function SendPanel({
       {stage.kind === "form" || stage.kind === "preparing" ? (
         <>
           <Field label="Recipient">
-            <input
-              value={to}
-              onChange={(e) => setTo(e.target.value)}
-              placeholder="Solana address"
-              autoCapitalize="none"
-              autoCorrect="off"
-              spellCheck={false}
-              className={`${inputCls} font-mono text-[14px]`}
-            />
+            <div className="flex gap-2">
+              <input
+                value={to}
+                onChange={(e) => setTo(e.target.value)}
+                placeholder="Solana address"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                className={`${inputCls} min-w-0 font-mono text-[14px]`}
+              />
+              <button
+                type="button"
+                aria-expanded={picking}
+                disabled={!book.length}
+                onClick={() => setPicking((v) => !v)}
+                className="h-12 shrink-0 rounded-control border border-[#e0b86a]/50 px-3 text-sm font-semibold whitespace-nowrap text-[#e0b86a] disabled:opacity-40"
+              >
+                Saved{book.length ? ` (${book.length})` : ""}
+              </button>
+            </div>
           </Field>
+          {picking && book.length ? (
+            <ul className="mt-2 max-h-56 divide-y divide-line overflow-y-auto rounded-control border border-[#e0b86a]/30 bg-bg">
+              {book.map((e) => (
+                <li key={e.address}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTo(e.address);
+                      setPicking(false);
+                    }}
+                    className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm active:bg-surface"
+                  >
+                    <span className="truncate font-medium">{e.name ?? "Unnamed"}</span>
+                    <span className="shrink-0 font-mono text-xs text-muted">{shortAddr(e.address)}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {recipient && !recipient.ok ? <p className="mt-1.5 text-xs text-danger">{recipient.error}</p> : null}
           {validTo && exists === null ? <p className="mt-1.5 text-xs text-muted">Checking address…</p> : null}
           {validTo && exists === false ? (
@@ -983,7 +1047,7 @@ function SendPanel({
             <SwipeToConfirm
               label={`Swipe to send ${formatSol(stage.lamports)} SOL. Press Enter or Space to send.`}
               disabled={!stage.p.sim.ok || overCap(stage.lamports)}
-              onConfirm={() => void send(stage.p)}
+              onConfirm={() => void send(stage.p, stage.to, stage.lamports)}
             />
           </div>
           <div className="mt-2">
@@ -1008,20 +1072,19 @@ function SendPanel({
       ) : null}
 
       {stage.kind === "done" ? (
-        <div className="mt-3">
-          <p className="flex items-center gap-2 text-sm font-medium" style={{ color: GOLD }}>
+        <>
+          <p className="mt-3 flex items-center gap-2 text-sm font-medium" style={{ color: GOLD }}>
             <Check className="size-4" aria-hidden /> Confirmed on mainnet
           </p>
-          <a href={solscanTx(stage.sig)} target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-between rounded-control border border-[#e0b86a]/50 px-3 py-2 text-sm">
-            <span className="font-mono text-xs">{shortAddr(stage.sig)}</span>
-            <span className="flex items-center gap-1 text-[#e0b86a]">
-              Solscan <ExternalLink className="size-3" aria-hidden />
-            </span>
-          </a>
-          <div className="mt-4">
-            <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
-          </div>
-        </div>
+          <MainnetSuccessSheet
+            amount={`${formatSol(stage.lamports)} SOL`}
+            usd={solPrice > 0 ? `≈ ${formatUsd((stage.lamports / 1e9) * solPrice)}` : null}
+            subline={`Sent to ${shortAddr(stage.to)}`}
+            signatures={[stage.sig]}
+            saveAddress={stage.to}
+            onClose={onFinished}
+          />
+        </>
       ) : null}
     </div>
   );

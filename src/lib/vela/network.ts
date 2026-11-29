@@ -29,6 +29,30 @@ export function parsePreference(raw: string | null): NetworkPreference {
   return raw === "mainnet" || raw === "sandbox" ? raw : null;
 }
 
+/**
+ * One-time reset (Nov 2026): a "sandbox" pick left over from earlier testing kept Swap and the
+ * Incinerator on the sandbox after the Mainnet Wallet existed. Drop that stale pick once per device;
+ * a later pick of "sandbox" with the pill sticks as before.
+ */
+export const PREF_RESET_KEY = "solportal.network.pref.reset.v2";
+
+/** Pure rule for the reset: returns the preference to keep, and whether the stored one is cleared. */
+export function migratePreference(input: { preference: NetworkPreference; resetDone: boolean }): { preference: NetworkPreference; clear: boolean } {
+  if (input.resetDone) return { preference: input.preference, clear: false };
+  return input.preference === "sandbox" ? { preference: null, clear: true } : { preference: input.preference, clear: false };
+}
+
+function runPreferenceReset(): void {
+  try {
+    const done = localStorage.getItem(PREF_RESET_KEY) === "1";
+    const next = migratePreference({ preference: parsePreference(localStorage.getItem(NETWORK_PREF_KEY)), resetDone: done });
+    if (next.clear) localStorage.removeItem(NETWORK_PREF_KEY);
+    if (!done) localStorage.setItem(PREF_RESET_KEY, "1");
+  } catch {
+    /* private mode: nothing to reset */
+  }
+}
+
 export function readPreference(): NetworkPreference {
   try {
     return parsePreference(localStorage.getItem(NETWORK_PREF_KEY));
@@ -73,6 +97,7 @@ export function useWalletNetwork(): WalletNetworkState {
     let live = true;
     let off: (() => void) | undefined;
     const readPref = () => setPref(readPreference());
+    runPreferenceReset();
     readPref();
     void import("@/lib/vela/mainnet").then((m) => {
       if (!live) return;

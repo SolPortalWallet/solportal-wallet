@@ -8,7 +8,18 @@ import { VersionedTransaction } from "@solana/web3.js";
 import { summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
 import { mainnetConnection, signAndSendVersioned } from "@/lib/vela/mainnet";
-import { platformFeeRaw, swapCapCheck, TOKEN_ACCOUNT_RENT, type SwapBuildResponse, type SwapCapResult } from "@/lib/vela/mainnet-swap";
+import {
+  pickFeeMint,
+  platformFeeRaw,
+  swapCapCheck,
+  SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS,
+  TOKEN_ACCOUNT_RENT,
+  WSOL_MINT,
+  type SwapBuildResponse,
+  type SwapCapResult,
+} from "@/lib/vela/mainnet-swap";
+import { findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
+import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { PublicKey } from "@solana/web3.js";
 
 export type PreparedSwap = {
@@ -18,6 +29,8 @@ export type PreparedSwap = {
   cap: SwapCapResult;
   feeRaw: bigint;
   networkFeeLamports: number;
+  /** True when the network fee is an estimate (the simulation failed, so its exact fee is unknown). */
+  networkFeeEstimated: boolean;
   /** Rent paid once for the fee wallet's token account when this swap creates it. */
   setupRentLamports: number;
   /** Simulated SOL leaving the wallet, excluding the network fee (null when simulation failed). */
@@ -53,7 +66,18 @@ export async function prepareMainnetSwap(args: {
   }
 
   const summary = await summarizeTx(mainnetConnection(), bytes, user, "mainnet");
-  const networkFeeLamports = summary.simulation.ok ? Math.round(summary.simulation.feeSol * LAMPORTS) : 0;
+  let networkFeeLamports = summary.simulation.ok ? Math.round(summary.simulation.feeSol * LAMPORTS) : 0;
+  let networkFeeEstimated = false;
+  if (!summary.simulation.ok) {
+    // Still show what the fee would be: the cluster's fee for this exact message, else our upper bound.
+    networkFeeEstimated = true;
+    try {
+      const r = await mainnetConnection().getFeeForMessage(tx.message, "confirmed");
+      networkFeeLamports = typeof r.value === "number" && r.value > 0 ? r.value : SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS;
+    } catch {
+      networkFeeLamports = SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS;
+    }
+  }
   const simulatedOutflowLamports = summary.simulation.ok ? Math.max(0, Math.round(-(summary.simulation.solDelta + summary.simulation.feeSol) * LAMPORTS)) : null;
   const feeRaw = platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.platformFeeAmount);
   const cap = swapCapCheck({
@@ -74,6 +98,7 @@ export async function prepareMainnetSwap(args: {
     cap,
     feeRaw,
     networkFeeLamports,
+    networkFeeEstimated,
     setupRentLamports: body.createsFeeAccount ? TOKEN_ACCOUNT_RENT : 0,
     simulatedOutflowLamports,
     preparedAt: Date.now(),
@@ -93,4 +118,53 @@ export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) =
     },
     onSent,
   );
+}
+
+export type SwapAccountState = {
+  /** Rent for SolPortal's fee account if this pair's fee account doesn't exist yet. */
+  feeAccountSetupLamports: number;
+  /** Rent for the user's output token account if it doesn't exist yet. */
+  outputAtaRentLamports: number;
+  /** Rent Jupiter holds briefly for the wSOL wrap account (SOL on either side, no wSOL account yet). */
+  wsolTempRentLamports: number;
+};
+
+/**
+ * Which token accounts this swap would have to open, read before quoting (read-only RPC, no key).
+ * Matches swap-build: fee account = fee wallet's classic-SPL ATA of the treasury mint; Jupiter uses
+ * the user's ATA of the output mint and wraps / unwraps SOL through the user's wSOL ATA.
+ */
+export async function swapAccountState(
+  user: string,
+  inputMint: string,
+  outputMint: string,
+): Promise<SwapAccountState> {
+  const c = mainnetConnection();
+  const fee = pickFeeMint(inputMint, outputMint);
+  const solSide = inputMint === WSOL_MINT || outputMint === WSOL_MINT;
+  const outIsSol = outputMint === WSOL_MINT;
+  let outProgram = TOKEN_PROGRAM_ID;
+  if (!outIsSol) {
+    const mintInfo = await c.getAccountInfo(new PublicKey(outputMint), "confirmed");
+    if (mintInfo) outProgram = mintInfo.owner.toBase58();
+  }
+  const feeAta = fee
+    ? findAssociatedTokenAddress(feeWalletAddress(), fee.mint, TOKEN_PROGRAM_ID)
+    : null;
+  const outAta = outIsSol ? null : findAssociatedTokenAddress(user, outputMint, outProgram);
+  const wsolAta = solSide ? findAssociatedTokenAddress(user, WSOL_MINT, TOKEN_PROGRAM_ID) : null;
+  const keys = [feeAta, outAta, wsolAta];
+  const present = keys.filter((k): k is string => Boolean(k));
+  const infos = present.length
+    ? await c.getMultipleAccountsInfo(
+        present.map((k) => new PublicKey(k)),
+        "confirmed",
+      )
+    : [];
+  const exists = (k: string | null) => (k ? Boolean(infos[present.indexOf(k)]) : true);
+  return {
+    feeAccountSetupLamports: exists(feeAta) ? 0 : TOKEN_ACCOUNT_RENT,
+    outputAtaRentLamports: exists(outAta) ? 0 : TOKEN_ACCOUNT_RENT,
+    wsolTempRentLamports: exists(wsolAta) ? 0 : TOKEN_ACCOUNT_RENT,
+  };
 }

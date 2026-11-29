@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, ExternalLink, RefreshCw, X } from "lucide-react";
-import { formatAmt } from "@/lib/vela/format";
+import { ExternalLink, RefreshCw, X } from "lucide-react";
+import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { formatSol, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
-import { feeLine } from "@/lib/vela/mainnet-swap";
+import { feeLine, readableSwapError } from "@/lib/vela/mainnet-swap";
 import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
 import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { useMarket } from "@/lib/vela/use-market";
 
 export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
 
@@ -18,6 +20,7 @@ type Stage = { kind: "confirm" } | { kind: "sending"; sig: string | null } | { k
 function errMessage(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
   if (/0x1771|SlippageToleranceExceeded|Custom":6001/i.test(raw)) return "The price moved past your slippage, so the swap failed on-chain. Nothing was swapped (only the network fee was used).";
+  if (/InstructionError|InsufficientFunds|insufficient lamports|"Custom"/i.test(raw)) return readableSwapError(raw);
   if (/blockhash not found|block height exceeded/i.test(raw)) return "The quote expired before it landed. Nothing was sent; refresh and try again.";
   if (/load failed/i.test(raw)) return "Connection dropped. Check Solscan before trying again.";
   return raw.length > 200 ? `${raw.slice(0, 200)}…` : raw;
@@ -72,6 +75,20 @@ export function MainnetSwapConfirm({
       ]
     : [];
 
+  const market = useMarket();
+  if (stage.kind === "done") {
+    const outPrice = market.tokens[output.symbol]?.priceUsd ?? 0;
+    return (
+      <MainnetSuccessSheet
+        amount={`${formatAmt(outUi, 6)} ${output.symbol}`}
+        usd={outPrice > 0 ? `≈ ${formatUsd(outUi * outPrice)}` : null}
+        subline={`Swapped ${formatAmt(inUi, 6)} ${input.symbol} → ${formatAmt(outUi, 6)} ${output.symbol}`}
+        signatures={[stage.sig]}
+        onClose={onFinished}
+      />
+    );
+  }
+
   async function swap() {
     if (sending.current) return;
     sending.current = true;
@@ -115,7 +132,10 @@ export function MainnetSwapConfirm({
                 k="SolPortal fee"
                 v={feeToken && feeUi > 0 ? `${feeLine(prepared.build.fee, prepared.build.feeBps)} · ${formatAmt(feeUi, 6)} ${feeToken.symbol}` : feeLine(prepared.build.fee, prepared.build.feeBps)}
               />
-              <Row k="Network fee" v={sim.ok ? `${formatSol(prepared.networkFeeLamports)} SOL` : "—"} />
+              <Row
+                k="Network fee"
+                v={prepared.networkFeeLamports > 0 ? `${prepared.networkFeeEstimated ? "≈ " : ""}${formatSol(prepared.networkFeeLamports)} SOL` : "—"}
+              />
               {prepared.setupRentLamports > 0 ? <Row k="One-time fee account setup" v={`${formatSol(prepared.setupRentLamports)} SOL`} /> : null}
               <Row k="Route" v={q.route} />
               <Row k="Simulation" v={sim.ok ? "Will succeed" : "Would fail"} tone={sim.ok ? "text-emerald-300" : "text-danger"} />
@@ -123,7 +143,7 @@ export function MainnetSwapConfirm({
             {prepared.setupRentLamports > 0 ? (
               <p className="mt-2 text-[11px] text-pretty text-muted">First swap of this fee token ever: it opens SolPortal's fee account (rent, paid once).</p>
             ) : null}
-            {!sim.ok ? <p className="mt-2 text-xs break-words text-danger">Simulation failed: {sim.error.slice(0, 160)}</p> : null}
+            {!sim.ok ? <p className="mt-2 text-xs text-pretty break-words text-danger">{readableSwapError(sim.error, sim.logs)}</p> : null}
             {changes.length ? (
               <div className="mt-3 rounded-control border border-line px-3 py-2.5 text-sm">
                 <p className="text-xs text-muted">Balance changes (simulated, incl. fees)</p>
@@ -192,24 +212,6 @@ export function MainnetSwapConfirm({
           </div>
         ) : null}
 
-        {stage.kind === "done" ? (
-          <div className="mt-4">
-            <p className="flex items-center gap-2 text-sm font-medium text-[#e0b86a]">
-              <Check className="size-4" aria-hidden /> Swap confirmed on mainnet
-            </p>
-            <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-between rounded-control border border-[#e0b86a]/50 px-3 py-2 text-sm">
-              <span className="font-mono text-xs">
-                {stage.sig.slice(0, 6)}…{stage.sig.slice(-6)}
-              </span>
-              <span className="flex items-center gap-1 text-[#e0b86a]">
-                Solscan <ExternalLink className="size-3" aria-hidden />
-              </span>
-            </a>
-            <div className="mt-4">
-              <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
-            </div>
-          </div>
-        ) : null}
       </div>
     </div>
   );
