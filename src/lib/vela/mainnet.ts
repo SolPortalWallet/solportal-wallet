@@ -28,11 +28,13 @@ import {
 import {
   FACE_ID_OFFER_KEY,
   MAINNET_WALLETS_V2_KEY,
+  cancelFaceIdSetup,
   changeKeyringPassword,
   createKeyring,
   deleteKeyring,
   disableFaceId,
   enableFaceId,
+  faceIdPending,
   hasKeyring,
   migrateWallet,
   newMasterKey,
@@ -48,6 +50,7 @@ import {
   webAuthnPrf,
   wipe,
   writeSealed,
+  type FaceIdSetupResult,
   type PrfAuthenticator,
 } from "@/lib/vela/mainnet-keyring";
 import {
@@ -124,6 +127,8 @@ export type SecurityState = {
   /** The one SolPortal password is set (keyring exists). False = first unlock after the update, or no wallet yet. */
   keyring: boolean;
   faceId: boolean;
+  /** A Face ID passkey was made; one more tap finishes setup (iOS 18 gives the PRF output on get only). */
+  faceIdPending?: boolean;
   /** The master key is in memory: every wallet sealed under it opens without a password. */
   appUnlocked: boolean;
   /** Wallets that still need their old password once (only meaningful once the keyring exists). */
@@ -137,6 +142,7 @@ export function securityState(): SecurityState {
     return {
       keyring: ring !== null,
       faceId: Boolean(ring?.faceId),
+      faceIdPending: !ring?.faceId && faceIdPending(localStorage),
       appUnlocked: getMasterKey() !== null,
       waiting: ring ? wallets.filter((w) => walletStatus(localStorage, w) === "needs-old-password").map((w) => w.address) : [],
     };
@@ -296,16 +302,29 @@ export async function changeAppPassword(current: string, next: string): Promise<
   notify();
 }
 
-export async function turnOnFaceId(auth: PrfAuthenticator = webAuthnPrf()): Promise<void> {
+/**
+ * Face ID setup, called straight from the tap with nothing awaited first (WebKit needs the
+ * WebAuthn call inside the user gesture). "needs-finish": the passkey exists, one more tap reads
+ * its PRF output (iOS 18).
+ */
+export function turnOnFaceId(auth: PrfAuthenticator = webAuthnPrf()): Promise<FaceIdSetupResult> {
   const mk = getMasterKey();
-  if (!mk) throw new Error("Unlock SolPortal first.");
-  await enableFaceId(localStorage, mk, auth);
-  touch();
-  notify();
+  if (!mk) return Promise.reject(new Error("Unlock SolPortal first."));
+  return enableFaceId(localStorage, mk, auth).then((result) => {
+    touch();
+    notify();
+    return result;
+  });
+}
+
+/** A passkey was made; one more tap finishes Face ID setup. */
+export function faceIdSetupPending(): boolean {
+  return faceIdPending(localStorage);
 }
 
 export function turnOffFaceId(): void {
   disableFaceId(localStorage);
+  cancelFaceIdSetup(localStorage);
   notify();
 }
 

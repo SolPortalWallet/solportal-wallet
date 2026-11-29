@@ -36,9 +36,9 @@ function mockPrf(deviceSecret: string, opts: { prfAtCreate?: boolean; supported?
       if (opts.supported === false) return { credentialId: credId, prf: null, prfEnabled: false };
       return { credentialId: credId, prf: opts.prfAtCreate ? out(salt) : null, prfEnabled: true };
     },
-    async get(_id: Uint8Array, salt: Uint8Array) {
+    async get(_id: Uint8Array | null, salt: Uint8Array) {
       auth.gets++;
-      return opts.supported === false ? null : out(salt);
+      return { credentialId: credId, prf: opts.supported === false ? null : out(salt) };
     },
   };
   return auth;
@@ -161,8 +161,12 @@ test("change password: rewraps the master key only", async () => {
 
 test("Face ID: wraps the master key with a mocked PRF output; password stays the fallback", async () => {
   const device = mockPrf("device-A");
-  await m.turnOnFaceId(device);
+  assert.equal(await m.turnOnFaceId(device), "needs-finish", "iOS 18: create gives no PRF output");
+  assert.equal(device.gets, 0, "no get() without a second tap");
+  assert.equal(m.securityState().faceIdPending, true);
+  assert.equal(await m.turnOnFaceId(device), "on");
   assert.equal(m.securityState().faceId, true);
+  assert.equal(m.securityState().faceIdPending, false);
   assert.equal(device.gets, 1, "Safari-style: PRF output comes from the first get");
   m.lock();
   const out = await m.unlockWithFaceIdNow(device);
@@ -197,7 +201,7 @@ test("Face ID: PRF unsupported (older iOS) -> nothing stored, password only", as
   await m.unlockWithPassword("third-pass-99");
   assert.equal(addr(), joe.address);
   // PRF output at creation (some authenticators) also works.
-  await m.turnOnFaceId(mockPrf("device-B", { prfAtCreate: true }));
+  assert.equal(await m.turnOnFaceId(mockPrf("device-B", { prfAtCreate: true })), "on");
   m.lock();
   await m.unlockWithFaceIdNow(mockPrf("device-B"));
   assert.equal(addr(), joe.address);

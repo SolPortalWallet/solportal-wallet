@@ -101,11 +101,14 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<"password" | "face" | "old" | null>(null);
+  /** Loaded at render so the Face ID tap can call WebAuthn with no await before it (Safari user activation). */
+  const mainnetRef = useRef<Awaited<ReturnType<typeof loadMainnet>> | null>(null);
 
   useEffect(() => {
     let live = true;
     let off: (() => void) | undefined;
     void loadMainnet().then((m) => {
+      mainnetRef.current = m;
       if (!live) return;
       const sync = () => {
         const active = m.readActiveWallet();
@@ -167,18 +170,21 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
     }
   }
 
-  async function faceUnlock() {
+  function faceUnlock() {
     if (busy) return;
+    const m = mainnetRef.current;
+    if (!m) return; // the Face ID button only shows once the module is loaded
+    // navigator.credentials.get() runs synchronously inside this call, still within the tap.
+    const call = m.unlockWithFaceIdNow();
     setBusy("face");
     setError(null);
-    try {
-      const m = await loadMainnet();
-      await m.unlockWithFaceIdNow();
-    } catch (err) {
-      setError(faceIdErrText(err));
-    } finally {
-      setBusy(null);
-    }
+    void call.then(
+      () => setBusy(null),
+      (err: unknown) => {
+        setError(faceIdErrText(err));
+        setBusy(null);
+      },
+    );
   }
 
   const page = variant === "page";
@@ -209,7 +215,7 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
           <div className="mt-3">
             <button
               type="button"
-              onClick={() => void faceUnlock()}
+              onClick={faceUnlock}
               disabled={busy !== null || face?.ok === false}
               className="flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] px-4 text-base font-semibold text-[#15130f] disabled:opacity-45"
             >

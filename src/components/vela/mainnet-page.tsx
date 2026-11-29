@@ -1059,30 +1059,56 @@ function useFaceIdSupport(enabled: boolean): FaceIdSupport | null {
   return support;
 }
 
-async function enableFaceIdNow(setToast: (t: string | null) => void): Promise<string | null> {
-  try {
-    await turnOnFaceId();
-    setToast("Face ID unlock is on");
-    return null;
-  } catch (e) {
-    return faceIdErrText(e);
+/**
+ * Face ID setup button state. `start` must run straight from the click: turnOnFaceId() calls
+ * navigator.credentials synchronously (no await before it) so Safari keeps the tap's user
+ * activation. iOS 18 needs a second tap to read the passkey's PRF output ("Tap to finish").
+ */
+function useFaceIdSetup(sec: SecurityState) {
+  const setToast = useVela((state) => state.setToast);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const finishing = Boolean(sec.faceIdPending);
+  function start() {
+    if (busy) return;
+    let call: Promise<"on" | "needs-finish">;
+    try {
+      call = turnOnFaceId(); // WebAuthn prompt opens here, inside the tap
+    } catch (e) {
+      call = Promise.reject(e);
+    }
+    setBusy(true);
+    setError(null);
+    void call.then(
+      (result) => {
+        setBusy(false);
+        if (result === "on") setToast("Face ID unlock is on");
+      },
+      (e: unknown) => {
+        setBusy(false);
+        setError(faceIdErrText(e));
+      },
+    );
   }
+  return { busy, error, finishing, start };
 }
 
 /** Offered once the SolPortal password exists and Face ID is off (dismissable). */
 function FaceIdOffer({ sec }: { sec: SecurityState }) {
-  const setToast = useVela((state) => state.setToast);
-  const show = sec.keyring && sec.appUnlocked && !sec.faceId && !faceIdOfferDismissed();
+  const show = sec.keyring && sec.appUnlocked && !sec.faceId && (Boolean(sec.faceIdPending) || !faceIdOfferDismissed());
   const support = useFaceIdSupport(show);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const { busy, error, finishing, start } = useFaceIdSetup(sec);
   if (!show || !support?.ok) return null;
   return (
     <div data-testid="faceid-offer" className="mt-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 p-3">
       <p className="flex items-center gap-2 text-sm font-semibold">
         <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Unlock with Face ID?
       </p>
-      <p className="mt-1 text-xs text-pretty text-muted">Open all your mainnet wallets with Face ID. Your iPhone will ask to save a passkey for SolPortal; that is how Face ID works in the app. Tap Continue. Your password always works too.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">
+        {finishing
+          ? "Face ID is set up. Tap Finish, then look at your iPhone to confirm with Face ID."
+          : "Open all your mainnet wallets with Face ID. Your iPhone will ask to save a passkey for SolPortal; that is how Face ID works in the app. Tap Continue. Your password always works too."}
+      </p>
       {error ? (
         <p className="mt-2 text-xs text-danger" role="alert">
           {error}
@@ -1092,19 +1118,8 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
         <GhostButton className="h-10 text-sm" disabled={busy} onClick={dismissFaceIdOffer}>
           Not now
         </GhostButton>
-        <PrimaryButton
-          className="h-10 text-sm"
-          disabled={busy}
-          onClick={() => {
-            setBusy(true);
-            setError(null);
-            void enableFaceIdNow(setToast).then((err) => {
-              setError(err);
-              setBusy(false);
-            });
-          }}
-        >
-          {busy ? "Waiting…" : "Turn on Face ID"}
+        <PrimaryButton className="h-10 text-sm" disabled={busy} onClick={start}>
+          {busy ? "Waiting…" : finishing ? "Finish" : "Turn on Face ID"}
         </PrimaryButton>
       </div>
     </div>
@@ -1115,8 +1130,7 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
 function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: MainnetWallet[] }) {
   const setToast = useVela((state) => state.setToast);
   const support = useFaceIdSupport(sec.keyring);
-  const [faceBusy, setFaceBusy] = useState(false);
-  const [faceError, setFaceError] = useState<string | null>(null);
+  const { busy: faceBusy, error: faceError, finishing, start: startFaceId } = useFaceIdSetup(sec);
   const [changing, setChanging] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -1156,7 +1170,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
               <span className="flex items-center gap-1.5 text-sm font-medium">
                 <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Face ID unlock
               </span>
-              <span className="block text-xs text-muted">{sec.faceId ? "On. Your password always works too." : "Off"}</span>
+              <span className="block text-xs text-muted">{sec.faceId ? "On. Your password always works too." : finishing ? "Face ID is set up. Tap Finish." : "Off"}</span>
             </span>
             {sec.faceId ? (
               <button
@@ -1173,17 +1187,10 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
               <button
                 type="button"
                 disabled={faceBusy || support?.ok === false || !sec.appUnlocked}
-                onClick={() => {
-                  setFaceBusy(true);
-                  setFaceError(null);
-                  void enableFaceIdNow(setToast).then((err) => {
-                    setFaceError(err);
-                    setFaceBusy(false);
-                  });
-                }}
+                onClick={startFaceId}
                 className="h-9 shrink-0 rounded-control bg-[#e0b86a] px-3 text-sm font-semibold text-[#15130f] disabled:opacity-40"
               >
-                {faceBusy ? "Waiting…" : "Turn on"}
+                {faceBusy ? "Waiting…" : finishing ? "Finish" : "Turn on"}
               </button>
             )}
           </div>

@@ -331,12 +331,26 @@ export async function startKeyring(
 
 /** The WebAuthn calls, behind an interface so tests can mock the PRF output. */
 export type PrfAuthenticator = {
-  /** Creates a platform passkey; returns its id and the PRF output if the authenticator gave one at creation. */
+  /**
+   * Creates a platform passkey; returns its id and the PRF output if the authenticator gave one at
+   * creation. `prfEnabled` is false when the passkey can't do PRF at all.
+   */
   create(prfSalt: Uint8Array): Promise<{ credentialId: Uint8Array; prf: Uint8Array | null; prfEnabled: boolean }>;
-  /** Face ID prompt for that passkey; returns the PRF output (null when PRF isn't supported). */
-  get(credentialId: Uint8Array, prfSalt: Uint8Array): Promise<Uint8Array | null>;
+  /**
+   * Face ID prompt for that passkey (or, with null, any SolPortal passkey on this device); returns
+   * the credential used and its PRF output (null when PRF isn't supported).
+   */
+  get(credentialId: Uint8Array | null, prfSalt: Uint8Array): Promise<{ credentialId: Uint8Array; prf: Uint8Array | null }>;
   rpId(): string;
 };
+
+export const FACE_ID_NO_PRF_MESSAGE = "This iPhone's passkeys don't support Face ID unlock for web apps. Your password still works.";
+/** A passkey was made but its PRF output still needs a Face ID prompt (a second tap on iOS). */
+export const FACE_ID_PENDING_KEY = "solportal.mainnet.faceid-pending.v1";
+/** Set when this device's passkeys reported no PRF support: the Face ID option stays hidden. */
+export const FACE_ID_UNSUPPORTED_KEY = "solportal.mainnet.faceid-unsupported.v1";
+
+type FaceIdPending = { v: 1; credentialId: string | null; prfSalt: string; rpId: string; createdAt: number };
 
 export class FaceIdUnsupportedError extends Error {
   constructor(message = FACE_ID_IOS_MESSAGE) {
@@ -379,37 +393,115 @@ export function faceIdEnabled(store: KeyValueStore): boolean {
   return Boolean(readKeyring(store)?.faceId);
 }
 
-/**
- * Turns Face ID on: creates a passkey, takes its PRF output and stores MK wrapped by it (a second
- * copy next to the password one). Nothing is written unless the copy unwraps back to MK.
- */
-export async function enableFaceId(store: KeyValueStore, mk: Uint8Array, auth: PrfAuthenticator): Promise<void> {
+function readPending(store: KeyValueStore): FaceIdPending | null {
+  try {
+    const raw = store.getItem(FACE_ID_PENDING_KEY);
+    if (!raw) return null;
+    const p = JSON.parse(raw) as FaceIdPending;
+    return p && p.v === 1 && typeof p.prfSalt === "string" ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** True when a passkey exists and one more Face ID tap finishes the setup. */
+export function faceIdPending(store: KeyValueStore): boolean {
+  return readPending(store) !== null;
+}
+
+export function faceIdMarkedUnsupported(store: KeyValueStore): boolean {
+  return store.getItem(FACE_ID_UNSUPPORTED_KEY) === "1";
+}
+
+export type FaceIdSetupResult = "on" | "needs-finish";
+
+async function storeWrap(store: KeyValueStore, mk: Uint8Array, prf: Uint8Array, credentialId: Uint8Array, salt: Uint8Array, rpId: string): Promise<void> {
   const ring = readKeyring(store);
   if (!ring) throw new Error("Set your SolPortal password first.");
-  const salt = globalThis.crypto.getRandomValues(new Uint8Array(32));
-  const created = await auth.create(salt);
-  let prf = created.prf;
-  if (!prf) {
-    if (!created.prfEnabled) throw new FaceIdUnsupportedError();
-    prf = await auth.get(created.credentialId, salt); // Safari returns the PRF output on the first get
+  try {
+    const wrap = await wrapWithPrf(mk, prf, credentialId, salt, rpId);
+    const back = await unwrapWithPrf(wrap, prf);
+    const same = back.length === mk.length && back.every((b, i) => b === mk[i]);
+    wipe(back);
+    if (!same) throw new Error("Couldn't verify Face ID. Nothing was changed.");
+    writeKeyring(store, { ...(readKeyring(store) ?? ring), faceId: wrap });
+    store.removeItem(FACE_ID_PENDING_KEY);
+  } finally {
+    wipe(prf);
   }
-  if (!prf) throw new FaceIdUnsupportedError();
-  const wrap = await wrapWithPrf(mk, prf, created.credentialId, salt, auth.rpId());
-  const back = await unwrapWithPrf(wrap, prf);
-  const same = back.length === mk.length && back.every((b, i) => b === mk[i]);
-  wipe(back);
-  wipe(prf);
-  if (!same) throw new Error("Couldn't verify Face ID. Nothing was changed.");
-  const latest = readKeyring(store) ?? ring;
-  writeKeyring(store, { ...latest, faceId: wrap });
+}
+
+function markUnsupported(store: KeyValueStore): never {
+  store.removeItem(FACE_ID_PENDING_KEY);
+  store.setItem(FACE_ID_UNSUPPORTED_KEY, "1");
+  throw new FaceIdUnsupportedError(FACE_ID_NO_PRF_MESSAGE);
+}
+
+/**
+ * Turns Face ID on, in one or two taps. Must be called straight from the tap, with nothing awaited
+ * before it: WebKit only allows navigator.credentials.create()/get() inside the user gesture, so
+ * the WebAuthn call is the first thing that runs (all inputs are synchronous) and the master key is
+ * wrapped only after it returns.
+ * - First tap: creates the passkey. If it already gave the PRF output, Face ID is on ("on").
+ *   iOS 18 usually gives only prf.enabled; the passkey is remembered and "needs-finish" comes back,
+ *   because the get() that reads the PRF output needs a fresh tap.
+ * - Next tap (pending passkey): get() on that passkey, wrap, "on".
+ * - A passkey that already exists (InvalidStateError) is reused through get() on the next tap.
+ * Nothing is written to the keyring unless the copy unwraps back to MK.
+ */
+export function enableFaceId(store: KeyValueStore, mk: Uint8Array, auth: PrfAuthenticator): Promise<FaceIdSetupResult> {
+  const ring = readKeyring(store);
+  if (!ring) return Promise.reject(new Error("Set your SolPortal password first."));
+  const pending = readPending(store);
+  if (pending) {
+    const salt = fromB64(pending.prfSalt);
+    const wantId = pending.credentialId ? fromB64(pending.credentialId) : null;
+    return auth.get(wantId, salt).then(async (got) => {
+      if (!got.prf) markUnsupported(store);
+      await storeWrap(store, mk, got.prf, got.credentialId, salt, auth.rpId());
+      return "on" as const;
+    });
+  }
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const rpId = auth.rpId();
+  const remember = (credentialId: Uint8Array | null) =>
+    store.setItem(FACE_ID_PENDING_KEY, JSON.stringify({ v: 1, credentialId: credentialId ? toB64(credentialId) : null, prfSalt: toB64(salt), rpId, createdAt: Date.now() } satisfies FaceIdPending));
+  return auth.create(salt).then(
+    async (created): Promise<FaceIdSetupResult> => {
+      if (created.prf) {
+        await storeWrap(store, mk, created.prf, created.credentialId, salt, rpId);
+        return "on";
+      }
+      if (!created.prfEnabled) markUnsupported(store);
+      remember(created.credentialId);
+      return "needs-finish";
+    },
+    (error: unknown): FaceIdSetupResult => {
+      if (errName(error) === "InvalidStateError") {
+        remember(null); // reuse the passkey that is already there, on the next tap
+        return "needs-finish";
+      }
+      throw error;
+    },
+  );
+}
+
+/** Forgets a half-finished setup (the passkey itself stays in iPhone Settings → Passwords). */
+export function cancelFaceIdSetup(store: KeyValueStore): void {
+  store.removeItem(FACE_ID_PENDING_KEY);
+}
+
+function errName(error: unknown): string {
+  return error && typeof error === "object" && "name" in error ? String((error as { name: unknown }).name) : "";
 }
 
 /** MK from Face ID. Throws when Face ID is off, cancelled, or the passkey gives no PRF output. */
 export async function unlockWithFaceId(store: KeyValueStore, auth: PrfAuthenticator): Promise<Uint8Array> {
   const wrap = readKeyring(store)?.faceId;
   if (!wrap) throw new Error("Face ID unlock is off.");
-  const prf = await auth.get(fromB64(wrap.credentialId), fromB64(wrap.prfSalt));
-  if (!prf) throw new FaceIdUnsupportedError();
+  // First await is the WebAuthn call itself, so it stays inside the tap's user activation.
+  const { prf } = await auth.get(fromB64(wrap.credentialId), fromB64(wrap.prfSalt));
+  if (!prf) throw new FaceIdUnsupportedError(FACE_ID_NO_PRF_MESSAGE);
   try {
     return await unwrapWithPrf(wrap, prf);
   } finally {
@@ -448,6 +540,11 @@ export async function faceIdSupport(): Promise<FaceIdSupport> {
     if (typeof window === "undefined" || !window.isSecureContext || !("PublicKeyCredential" in window) || !navigator.credentials) {
       return { ok: false, reason: "Face ID unlock isn't available in this browser. Your password still works." };
     }
+    try {
+      if (window.localStorage?.getItem(FACE_ID_UNSUPPORTED_KEY) === "1") return { ok: false, reason: FACE_ID_NO_PRF_MESSAGE };
+    } catch {
+      /* storage blocked: keep checking */
+    }
     const ios = iosMajor(navigator.userAgent);
     if (ios !== null && ios < 18) return { ok: false, reason: FACE_ID_IOS_MESSAGE };
     const pkc = window.PublicKeyCredential as PKC;
@@ -471,55 +568,84 @@ function prfBytes(r: PrfResults | undefined): Uint8Array | null {
   return first instanceof ArrayBuffer ? new Uint8Array(first.slice(0)) : new Uint8Array(first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength));
 }
 
-/** Real WebAuthn: platform authenticator, userVerification required, rp id = this host. */
+/** A standalone ArrayBuffer copy (WebKit is happiest with plain ArrayBuffers in WebAuthn options). */
+function ab(bytes: Uint8Array): ArrayBuffer {
+  return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+}
+
+function rand(n: number): ArrayBuffer {
+  return ab(globalThis.crypto.getRandomValues(new Uint8Array(n)));
+}
+
+/**
+ * Real WebAuthn: platform authenticator, discoverable passkey, userVerification required, rp id =
+ * this host. Both calls build their options synchronously and call navigator.credentials straight
+ * away (no await before it) so Safari keeps the tap's user activation.
+ */
 export function webAuthnPrf(): PrfAuthenticator {
   const rpId = () => window.location.hostname;
   return {
     rpId,
-    async create(prfSalt) {
-      const cred = (await navigator.credentials.create({
+    create(prfSalt) {
+      const options: CredentialCreationOptions = {
         publicKey: {
           rp: { id: rpId(), name: "SolPortal" },
-          user: { id: globalThis.crypto.getRandomValues(new Uint8Array(16)), name: "SolPortal Mainnet Wallet", displayName: "SolPortal Mainnet Wallet" },
-          challenge: globalThis.crypto.getRandomValues(new Uint8Array(32)),
+          user: { id: rand(16), name: "SolPortal Mainnet Wallet", displayName: "SolPortal Mainnet Wallet" },
+          challenge: rand(32),
           pubKeyCredParams: [
             { type: "public-key", alg: -7 },
             { type: "public-key", alg: -257 },
           ],
-          authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "preferred", userVerification: "required" },
+          authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "required", requireResidentKey: true, userVerification: "required" },
           attestation: "none",
           timeout: 60_000,
-          extensions: { prf: { eval: { first: prfSalt } } } as AuthenticationExtensionsClientInputs,
+          extensions: { prf: { eval: { first: ab(prfSalt) } } } as AuthenticationExtensionsClientInputs,
         },
-      })) as PublicKeyCredential | null;
-      if (!cred) throw new Error("Face ID was cancelled.");
-      const ext = cred.getClientExtensionResults() as PrfResults;
-      return { credentialId: new Uint8Array(cred.rawId), prf: prfBytes(ext), prfEnabled: ext.prf?.enabled === true || prfBytes(ext) !== null };
+      };
+      return navigator.credentials.create(options).then((c) => {
+        const cred = c as PublicKeyCredential | null;
+        if (!cred) throw namedError("NotAllowedError", "Face ID was cancelled.");
+        const ext = cred.getClientExtensionResults() as PrfResults;
+        const prf = prfBytes(ext);
+        return { credentialId: new Uint8Array(cred.rawId), prf, prfEnabled: prf !== null || ext.prf?.enabled === true };
+      });
     },
-    async get(credentialId, prfSalt) {
-      const cred = (await navigator.credentials.get({
+    get(credentialId, prfSalt) {
+      const options: CredentialRequestOptions = {
         publicKey: {
-          challenge: globalThis.crypto.getRandomValues(new Uint8Array(32)),
+          challenge: rand(32),
           rpId: rpId(),
-          allowCredentials: [{ type: "public-key", id: credentialId as BufferSource, transports: ["internal"] }],
+          allowCredentials: credentialId ? [{ type: "public-key", id: ab(credentialId), transports: ["internal", "hybrid"] }] : [],
           userVerification: "required",
           timeout: 60_000,
-          extensions: { prf: { eval: { first: prfSalt } } } as AuthenticationExtensionsClientInputs,
+          extensions: { prf: { eval: { first: ab(prfSalt) } } } as AuthenticationExtensionsClientInputs,
         },
-      })) as PublicKeyCredential | null;
-      if (!cred) throw new Error("Face ID was cancelled.");
-      return prfBytes(cred.getClientExtensionResults() as PrfResults);
+      };
+      return navigator.credentials.get(options).then((c) => {
+        const cred = c as PublicKeyCredential | null;
+        if (!cred) throw namedError("NotAllowedError", "Face ID was cancelled.");
+        return { credentialId: new Uint8Array(cred.rawId), prf: prfBytes(cred.getClientExtensionResults() as PrfResults) };
+      });
     },
   };
 }
 
+function namedError(name: string, message: string): Error {
+  const e = new Error(message);
+  e.name = name;
+  return e;
+}
+
 /** Readable line for a Face ID failure (cancel, timeout, unsupported). */
 export function faceIdErrText(error: unknown): string {
+  const name = errName(error);
+  const env = (import.meta as { env?: { DEV?: boolean } }).env;
+  if (env?.DEV) console.warn("[faceid]", name || "error"); // dev only: the error name, never key material
   if (error instanceof FaceIdUnsupportedError) return error.message;
-  const name = error instanceof Error ? error.name : "";
   if (name === "NotAllowedError" || name === "AbortError") return "Face ID was cancelled or timed out. Use your password, or try again.";
-  if (name === "InvalidStateError") return "Face ID is already set up for SolPortal on this device. Try again.";
-  if (name === "SecurityError") return "Face ID can't be used on this address. Use your password.";
+  if (name === "InvalidStateError") return "A SolPortal passkey is already on this iPhone. Tap again to use it.";
+  if (name === "SecurityError") return "Face ID can't be used on this web address (passkey domain mismatch). Use your password.";
+  if (name === "NotSupportedError") return FACE_ID_NO_PRF_MESSAGE;
   const msg = error instanceof Error ? error.message : String(error);
   return msg.length > 160 ? `${msg.slice(0, 160)}…` : msg;
 }
