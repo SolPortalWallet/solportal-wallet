@@ -1082,7 +1082,7 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
       <p className="flex items-center gap-2 text-sm font-semibold">
         <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Unlock with Face ID?
       </p>
-      <p className="mt-1 text-xs text-pretty text-muted">Open all your mainnet wallets with Face ID. Your password always works too.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">Open all your mainnet wallets with Face ID. Your iPhone will ask to save a passkey for SolPortal; that is how Face ID works in the app. Tap Continue. Your password always works too.</p>
       {error ? (
         <p className="mt-2 text-xs text-danger" role="alert">
           {error}
