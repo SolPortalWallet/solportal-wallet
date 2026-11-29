@@ -10,6 +10,7 @@ import {
   RENT_EXEMPT_MIN_LAMPORTS,
   REMOVE_CONFIRM_WORD,
   WrongPasswordError,
+  buildPhraseQuiz,
   checkPassword,
   checkSend,
   createVaultRecord,
@@ -19,10 +20,13 @@ import {
   newMnemonic,
   parseImport,
   parseSolToLamports,
+  quizPickCorrect,
+  quizWrongMessage,
   removeConfirmed,
   sendAllLamports,
   unlockVaultRecord,
   validateRecipient,
+  type QuizQuestion,
   type VaultRecord,
 } from "@/lib/vela/mainnet-core";
 import {
@@ -180,7 +184,117 @@ function Warning({ onAccept }: { onAccept: () => void }) {
 
 /* ---------------- 2. create / import ---------------- */
 
-type SetupStep = { kind: "choose" } | { kind: "phrase"; phrase: string } | { kind: "password"; phrase: string } | { kind: "import" };
+type SetupStep =
+  | { kind: "choose" }
+  | { kind: "phrase"; phrase: string }
+  | { kind: "quiz"; phrase: string; quiz: QuizQuestion[] }
+  | { kind: "password"; phrase: string }
+  | { kind: "import" };
+
+const COPY_WARNING = "Anyone who sees these words can take your funds. Don't paste them into chats, notes that sync, or screenshots. Paste them only into a password manager.";
+
+/** Copy the phrase, but only after an inline warning. */
+function CopyPhrase({ phrase }: { phrase: string }) {
+  const [state, setState] = useState<"idle" | "warn" | "copied" | "failed">("idle");
+  useEffect(() => {
+    if (state !== "copied") return;
+    const t = setTimeout(() => setState("idle"), 4000);
+    return () => clearTimeout(t);
+  }, [state]);
+
+  function doCopy() {
+    if (!navigator.clipboard?.writeText) return setState("failed");
+    navigator.clipboard.writeText(phrase).then(
+      () => setState("copied"),
+      () => setState("failed"),
+    );
+  }
+
+  if (state === "warn") {
+    return (
+      <div role="alert" className="mt-3 rounded-card border border-[#e0b86a]/60 bg-[#e0b86a]/10 p-3">
+        <p className="flex items-start gap-2 text-sm text-pretty">
+          <AlertTriangle className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+          <span>{COPY_WARNING}</span>
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <GhostButton className="h-10 text-sm" onClick={() => setState("idle")}>
+            Cancel
+          </GhostButton>
+          <PrimaryButton className="h-10 text-sm" onClick={doCopy}>
+            Copy anyway
+          </PrimaryButton>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="mt-3">
+      <button
+        type="button"
+        onClick={() => setState("warn")}
+        className="flex items-center gap-1.5 rounded-control border border-[#e0b86a]/40 px-3 py-2 text-xs font-medium text-[#e0b86a] active:bg-[#e0b86a]/10"
+      >
+        {state === "copied" ? <Check className="size-3.5" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
+        {state === "copied" ? "Copied" : "Copy phrase"}
+      </button>
+      {state === "copied" ? <p className="mt-1.5 text-xs text-muted" aria-live="polite">Copied. Paste it into your password manager, then copy something else to clear the clipboard.</p> : null}
+      {state === "failed" ? <p className="mt-1.5 text-xs text-danger" aria-live="polite">Couldn't copy. Write the words down instead.</p> : null}
+    </div>
+  );
+}
+
+/** Asks for 3 random word positions. A wrong pick locks the check; Back shows the phrase and the next try uses new positions. */
+function PhraseQuiz({ quiz, onBack, onPassed }: { quiz: QuizQuestion[]; onBack: () => void; onPassed: () => void }) {
+  const [picks, setPicks] = useState<Record<number, string>>({});
+  const wrong = quiz.find((q) => picks[q.position] !== undefined && !quizPickCorrect(q, picks[q.position]));
+  const allRight = quiz.every((q) => picks[q.position] !== undefined && quizPickCorrect(q, picks[q.position]));
+
+  return (
+    <>
+      <h2 className="mt-3 text-2xl font-semibold">Check your recovery phrase</h2>
+      <p className="mt-2 text-sm text-pretty text-muted">Tap the right word for each position, using what you wrote down.</p>
+      <div className="mt-4 space-y-4">
+        {quiz.map((q) => {
+          const pick = picks[q.position];
+          const done = pick !== undefined;
+          return (
+            <section key={q.position} data-quiz-position={q.position} className="rounded-card border border-[#e0b86a]/30 bg-surface p-3">
+              <p className="font-mono text-xs tracking-[0.18em] text-[#e0b86a] uppercase">Word #{q.position}</p>
+              <div className="mt-2 grid grid-cols-3 gap-2">
+                {q.options.map((opt) => {
+                  const picked = pick === opt;
+                  const right = picked && quizPickCorrect(q, opt);
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      disabled={done || !!wrong}
+                      onClick={() => setPicks((p) => ({ ...p, [q.position]: opt }))}
+                      aria-pressed={picked}
+                      className={`h-11 rounded-control border px-1 font-mono text-sm ${
+                        right ? "border-emerald-400 bg-emerald-400/10 text-emerald-300" : picked ? "border-danger bg-danger/10 text-danger" : "border-line bg-bg text-fg"
+                      } ${!picked && (done || wrong) ? "opacity-40" : ""}`}
+                    >
+                      {opt}
+                    </button>
+                  );
+                })}
+              </div>
+              {done && !quizPickCorrect(q, pick) ? <p className="mt-2 text-sm text-danger" role="alert">{quizWrongMessage(q.position)}</p> : null}
+            </section>
+          );
+        })}
+      </div>
+      <div className="mt-5 grid grid-cols-2 gap-2">
+        <GhostButton onClick={onBack}>Back to phrase</GhostButton>
+        <PrimaryButton disabled={!allRight} onClick={onPassed}>
+          Continue
+        </PrimaryButton>
+      </div>
+    </>
+  );
+}
 
 function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) => void }) {
   const [step, setStep] = useState<SetupStep>({ kind: "choose" });
@@ -260,17 +374,27 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
                 </li>
               ))}
             </ol>
+            <CopyPhrase phrase={step.phrase} />
             <label className="mt-4 flex items-start gap-3 text-sm">
               <input type="checkbox" checked={saved} onChange={(e) => setSaved(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-[#e0b86a]" />
               <span>I saved my recovery phrase somewhere safe.</span>
             </label>
             <div className="mt-5 grid grid-cols-2 gap-2">
               <GhostButton onClick={() => setStep({ kind: "choose" })}>Cancel</GhostButton>
-              <PrimaryButton disabled={!saved} onClick={() => setStep({ kind: "password", phrase: step.phrase })}>
+              <PrimaryButton disabled={!saved} onClick={() => setStep({ kind: "quiz", phrase: step.phrase, quiz: buildPhraseQuiz(step.phrase) })}>
                 I saved it
               </PrimaryButton>
             </div>
           </>
+        ) : null}
+
+        {step.kind === "quiz" ? (
+          <PhraseQuiz
+            key={step.quiz.map((q) => `${q.position}:${q.options.join(",")}`).join("|")}
+            quiz={step.quiz}
+            onBack={() => setStep({ kind: "phrase", phrase: step.phrase })}
+            onPassed={() => setStep({ kind: "password", phrase: step.phrase })}
+          />
         ) : null}
 
         {step.kind === "password" ? (

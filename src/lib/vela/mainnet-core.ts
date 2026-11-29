@@ -19,6 +19,7 @@ import {
   normalizePhrase,
   type StoredSecret,
 } from "../../../extension/src/shared/keys.ts";
+import { wordlist as BIP39_WORDS } from "@scure/bip39/wordlists/english.js";
 import { decryptVault, encryptVault, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 
@@ -210,4 +211,81 @@ export function parseVaultRecord(raw: string | null): VaultRecord | null {
 export const REMOVE_CONFIRM_WORD = "REMOVE";
 export function removeConfirmed(typed: string): boolean {
   return typed.trim() === REMOVE_CONFIRM_WORD;
+}
+
+/* ---------------- recovery-phrase check (new wallets only) ---------------- */
+
+/** Uniform integer in [0, n). Uses crypto.getRandomValues with rejection sampling (no modulo bias). */
+export function secureRandomInt(n: number): number {
+  if (!Number.isInteger(n) || n <= 0) throw new Error("n must be a positive integer");
+  const limit = Math.floor(0x1_0000_0000 / n) * n;
+  const buf = new Uint32Array(1);
+  for (;;) {
+    globalThis.crypto.getRandomValues(buf);
+    if (buf[0] < limit) return buf[0] % n;
+  }
+}
+
+export type RandomInt = (n: number) => number;
+
+export type QuizQuestion = {
+  /** 1-based word position ("Word #4") */
+  position: number;
+  answer: string;
+  /** answer plus decoys, shuffled, all distinct */
+  options: string[];
+};
+
+export const QUIZ_QUESTIONS = 3;
+export const QUIZ_OPTIONS = 6;
+/** At most this many decoys come from other words in the same phrase, so the check tests position, not just recognition. */
+const QUIZ_PHRASE_DECOYS = 2;
+
+function shuffle<T>(items: T[], rand: RandomInt): T[] {
+  const a = items.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = rand(i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+/**
+ * Picks `count` distinct random positions (sorted) and, for each, `optionCount` distinct word
+ * buttons: the right word, up to two other words from the phrase, and the rest from the BIP39
+ * list (never a word that's in the phrase). Pure apart from `rand`, so tests can seed it.
+ */
+export function buildPhraseQuiz(phrase: string, rand: RandomInt = secureRandomInt, count = QUIZ_QUESTIONS, optionCount = QUIZ_OPTIONS): QuizQuestion[] {
+  const words = normalizePhrase(phrase).split(" ");
+  if (words.length < count) throw new Error("Phrase is too short for the check.");
+  if (optionCount < 2) throw new Error("Need at least 2 options.");
+  const positions = shuffle(
+    words.map((_, i) => i),
+    rand,
+  )
+    .slice(0, count)
+    .sort((a, b) => a - b);
+  const inPhrase = new Set(words);
+  return positions.map((idx) => {
+    const answer = words[idx];
+    const chosen = new Set<string>([answer]);
+    const phraseDecoys = shuffle(
+      [...inPhrase].filter((w) => w !== answer),
+      rand,
+    ).slice(0, Math.min(QUIZ_PHRASE_DECOYS, optionCount - 1));
+    for (const w of phraseDecoys) chosen.add(w);
+    while (chosen.size < optionCount) {
+      const w = BIP39_WORDS[rand(BIP39_WORDS.length)];
+      if (!inPhrase.has(w)) chosen.add(w);
+    }
+    return { position: idx + 1, answer, options: shuffle([...chosen], rand) };
+  });
+}
+
+export function quizPickCorrect(q: QuizQuestion, pick: string): boolean {
+  return pick === q.answer;
+}
+
+export function quizWrongMessage(position: number): string {
+  return `That's not word #${position}. Check your paper.`;
 }

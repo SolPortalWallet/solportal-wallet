@@ -9,7 +9,10 @@ import {
   MAINNET_VAULT_KEY,
   OVER_CAP_MESSAGE,
   RENT_EXEMPT_MIN_LAMPORTS,
+  QUIZ_OPTIONS,
+  QUIZ_QUESTIONS,
   WrongPasswordError,
+  buildPhraseQuiz,
   checkPassword,
   checkSend,
   createVaultRecord,
@@ -19,6 +22,9 @@ import {
   parseImport,
   parseSolToLamports,
   parseVaultRecord,
+  quizPickCorrect,
+  quizWrongMessage,
+  secureRandomInt,
   removeConfirmed,
   sendAllLamports,
   unlockVaultRecord,
@@ -167,4 +173,80 @@ test("mainnet: rent checks for a new recipient and for what's left behind", () =
   assert.equal(checkSend({ ...base, amountLamports: null, recipientExists: true }).ok, false);
   assert.equal(checkSend({ ...base, balanceLamports: null, amountLamports: 1000, recipientExists: true }).ok, false);
   assert.equal(maxSendLamports(1000, 5000, rent), 0);
+});
+
+/* ---------------- recovery-phrase check ---------------- */
+
+// Public BIP39 test vector (Trezor), never a real wallet.
+const QUIZ_PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+
+/** Deterministic PRNG (mulberry32) so failures reproduce. */
+function seeded(seed: number) {
+  let t = seed >>> 0;
+  return (n: number) => {
+    t = (t + 0x6d2b79f5) >>> 0;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return (((r ^ (r >>> 14)) >>> 0) / 4294967296) * n | 0;
+  };
+}
+
+test("quiz: 3 distinct, sorted, in-range positions whose answer is the word at that position", () => {
+  const words = PHRASE.split(" ");
+  for (let seed = 1; seed <= 300; seed++) {
+    const quiz = buildPhraseQuiz(QUIZ_PHRASE, seeded(seed));
+    assert.equal(quiz.length, QUIZ_QUESTIONS);
+    const pos = quiz.map((q) => q.position);
+    assert.equal(new Set(pos).size, pos.length, "positions must be distinct");
+    assert.deepEqual(pos, [...pos].sort((a, b) => a - b));
+    for (const q of quiz) {
+      assert.ok(q.position >= 1 && q.position <= 12);
+      assert.equal(q.answer, QUIZ_PHRASE.split(" ")[q.position - 1]);
+    }
+  }
+  // repeated-word phrase still works
+  const q = buildPhraseQuiz(PHRASE, seeded(7));
+  for (const x of q) assert.equal(x.answer, words[x.position - 1]);
+});
+
+test("quiz: options are distinct, include the answer once, decoys differ from the answer and are BIP39 words", async () => {
+  const { wordlist } = await import("@scure/bip39/wordlists/english.js");
+  const bip = new Set(wordlist);
+  for (let seed = 1; seed <= 300; seed++) {
+    for (const phrase of [QUIZ_PHRASE, PHRASE]) {
+      for (const q of buildPhraseQuiz(phrase, seeded(seed))) {
+        assert.equal(q.options.length, QUIZ_OPTIONS);
+        assert.equal(new Set(q.options).size, q.options.length, "options must be distinct");
+        assert.equal(q.options.filter((o) => o === q.answer).length, 1);
+        for (const o of q.options) assert.ok(bip.has(o), `${o} is a BIP39 word`);
+        const decoys = q.options.filter((o) => o !== q.answer);
+        assert.equal(decoys.length, QUIZ_OPTIONS - 1);
+        assert.ok(decoys.every((d) => d !== q.answer));
+      }
+    }
+  }
+});
+
+test("quiz: positions vary across runs and every position gets picked", () => {
+  const seen = new Set<number>();
+  for (let seed = 1; seed <= 200; seed++) for (const q of buildPhraseQuiz(QUIZ_PHRASE, seeded(seed))) seen.add(q.position);
+  assert.equal(seen.size, 12);
+  // and with the real secure RNG
+  const a = buildPhraseQuiz(QUIZ_PHRASE);
+  assert.equal(new Set(a.map((q) => q.position)).size, 3);
+});
+
+test("quiz: answer check and wrong-pick message", () => {
+  const [q] = buildPhraseQuiz(QUIZ_PHRASE, seeded(3));
+  assert.ok(quizPickCorrect(q, q.answer));
+  assert.ok(!quizPickCorrect(q, q.options.find((o) => o !== q.answer)!));
+  assert.equal(quizWrongMessage(4), "That's not word #4. Check your paper.");
+});
+
+test("quiz: secureRandomInt stays in range", () => {
+  for (let i = 0; i < 2000; i++) {
+    const v = secureRandomInt(7);
+    assert.ok(Number.isInteger(v) && v >= 0 && v < 7);
+  }
+  assert.throws(() => secureRandomInt(0));
 });
