@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState } from "react";
+import { Check, ExternalLink, RefreshCw, X } from "lucide-react";
+import { formatAmt } from "@/lib/vela/format";
+import { formatSol, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { feeLine } from "@/lib/vela/mainnet-swap";
+import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
+import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+
+export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
+
+/** A quote older than this can't be swiped; the user refreshes it first. */
+export const QUOTE_MAX_AGE_MS = 40_000;
+
+type Stage = { kind: "confirm" } | { kind: "sending"; sig: string | null } | { kind: "done"; sig: string } | { kind: "error"; message: string; sig: string | null };
+
+function errMessage(e: unknown): string {
+  const raw = e instanceof Error ? e.message : String(e);
+  if (/0x1771|SlippageToleranceExceeded|Custom":6001/i.test(raw)) return "The price moved past your slippage, so the swap failed on-chain. Nothing was swapped (only the network fee was used).";
+  if (/blockhash not found|block height exceeded/i.test(raw)) return "The quote expired before it landed. Nothing was sent; refresh and try again.";
+  if (/load failed/i.test(raw)) return "Connection dropped. Check Solscan before trying again.";
+  return raw.length > 200 ? `${raw.slice(0, 200)}…` : raw;
+}
+
+export function MainnetSwapConfirm({
+  prepared,
+  input,
+  output,
+  onClose,
+  onRefresh,
+  onFinished,
+}: {
+  prepared: PreparedSwap;
+  input: SwapSideInfo;
+  output: SwapSideInfo;
+  onClose: () => void;
+  onRefresh: () => void;
+  onFinished: () => void;
+}) {
+  const [stage, setStage] = useState<Stage>({ kind: "confirm" });
+  const [now, setNow] = useState(() => Date.now());
+  const sending = useRef(false);
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const q = prepared.build.quote;
+  const inUi = rawToUi(q.inAmount, input.decimals);
+  const outUi = rawToUi(q.outAmount, output.decimals);
+  const minUi = rawToUi(q.otherAmountThreshold, output.decimals);
+  const impact = Math.abs(Number(q.priceImpactPct)) * 100;
+  const feeSide = prepared.build.fee?.side ?? null;
+  const feeToken = feeSide === "input" ? input : feeSide === "output" ? output : null;
+  const feeUi = feeToken ? rawToUi(prepared.feeRaw.toString(), feeToken.decimals) : 0;
+  const sim = prepared.summary.simulation;
+  const age = now - prepared.preparedAt;
+  const stale = age > QUOTE_MAX_AGE_MS;
+  const canSwipe = sim.ok && prepared.cap.ok && !stale;
+
+  const symbolFor = (mint: string) => (mint === input.mint ? input : mint === output.mint ? output : null);
+  const changes = sim.ok
+    ? [
+        { label: "SOL", value: sim.solDelta },
+        ...sim.tokenChanges
+          .filter((c) => c.mint !== "So11111111111111111111111111111111111111112")
+          .map((c) => {
+            const side = symbolFor(c.mint);
+            return { label: side?.symbol ?? `${c.mint.slice(0, 4)}…`, value: rawToUi(c.delta.replace(/^-/, ""), side?.decimals ?? 0) * (c.delta.startsWith("-") ? -1 : 1) };
+          }),
+      ]
+    : [];
+
+  async function swap() {
+    if (sending.current) return;
+    sending.current = true;
+    setStage({ kind: "sending", sig: null });
+    let sig: string | null = null;
+    try {
+      const done = await sendPreparedSwap(prepared, (s) => {
+        sig = s;
+        setStage({ kind: "sending", sig: s });
+      });
+      setStage({ kind: "done", sig: done });
+    } catch (e) {
+      setStage({ kind: "error", message: errMessage(e), sig });
+    }
+  }
+
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm mainnet swap">
+      <div className="max-h-[92%] overflow-y-auto rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Confirm swap</h2>
+          {stage.kind === "confirm" || stage.kind === "error" ? (
+            <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 place-items-center text-muted">
+              <X className="size-5" />
+            </button>
+          ) : null}
+        </div>
+        <div className="mt-2">
+          <MainnetBanner />
+        </div>
+
+        {stage.kind === "confirm" || stage.kind === "error" ? (
+          <>
+            <dl className="mt-3 space-y-2.5 rounded-control bg-surface px-3 py-3 text-sm">
+              <Row k="You pay" v={`${formatAmt(inUi, 6)} ${input.symbol}`} strong />
+              <Row k="You receive (est.)" v={`${formatAmt(outUi, 6)} ${output.symbol}`} strong />
+              <Row k="Minimum received" v={`${formatAmt(minUi, 6)} ${output.symbol}`} />
+              <Row k="Price impact" v={`${impact < 0.01 ? "<0.01" : impact.toFixed(2)}%`} tone={impact > 5 ? "text-danger" : impact > 1 ? "text-amber-300" : undefined} />
+              <Row k="Slippage" v={slippageLabel(q.slippageBps)} />
+              <Row
+                k="SolPortal fee"
+                v={feeToken && feeUi > 0 ? `${feeLine(prepared.build.fee, prepared.build.feeBps)} · ${formatAmt(feeUi, 6)} ${feeToken.symbol}` : feeLine(prepared.build.fee, prepared.build.feeBps)}
+              />
+              <Row k="Network fee" v={sim.ok ? `${formatSol(prepared.networkFeeLamports)} SOL` : "—"} />
+              {prepared.setupRentLamports > 0 ? <Row k="One-time fee account setup" v={`${formatSol(prepared.setupRentLamports)} SOL`} /> : null}
+              <Row k="Route" v={q.route} />
+              <Row k="Simulation" v={sim.ok ? "Will succeed" : "Would fail"} tone={sim.ok ? "text-emerald-300" : "text-danger"} />
+            </dl>
+            {prepared.setupRentLamports > 0 ? (
+              <p className="mt-2 text-[11px] text-pretty text-muted">First swap of this fee token ever: it opens SolPortal's fee account (rent, paid once).</p>
+            ) : null}
+            {!sim.ok ? <p className="mt-2 text-xs break-words text-danger">Simulation failed: {sim.error.slice(0, 160)}</p> : null}
+            {changes.length ? (
+              <div className="mt-3 rounded-control border border-line px-3 py-2.5 text-sm">
+                <p className="text-xs text-muted">Balance changes (simulated, incl. fees)</p>
+                {changes.map((c) => (
+                  <p key={c.label} className="mt-1 flex justify-between tabular-nums">
+                    <span>{c.label}</span>
+                    <span className={c.value < 0 ? "text-danger" : "text-emerald-300"}>
+                      {c.value > 0 ? "+" : ""}
+                      {formatAmt(c.value, 6)}
+                    </span>
+                  </p>
+                ))}
+              </div>
+            ) : null}
+            <p className={`mt-2 text-xs ${prepared.cap.ok ? "text-muted" : "font-semibold text-danger"}`}>
+              {prepared.cap.ok
+                ? `Beta limit: about ${formatSol(prepared.cap.spendLamports)} of ${MAINNET_BETA_CAP_SOL} SOL (${prepared.cap.basis}).`
+                : prepared.cap.reason}
+            </p>
+            {stage.kind === "error" ? (
+              <div className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">
+                {stage.message}
+                {stage.sig ? (
+                  <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-1 flex items-center gap-1 text-xs text-[#e0b86a]">
+                    Check on Solscan <ExternalLink className="size-3" />
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+            {stale && stage.kind === "confirm" ? (
+              <div className="mt-3">
+                <PrimaryButton onClick={onRefresh}>
+                  <RefreshCw className="mr-2 size-4" /> Quote expired · refresh
+                </PrimaryButton>
+              </div>
+            ) : stage.kind === "confirm" ? (
+              <div className="mt-3">
+                <SwipeToConfirm
+                  label={`Swipe to swap ${formatAmt(inUi, 6)} ${input.symbol} for ${output.symbol}. Press Enter or Space to swap.`}
+                  idleText="Swipe to swap"
+                  busyText="Swapping…"
+                  disabled={!canSwipe}
+                  onConfirm={() => void swap()}
+                />
+                <p className="mt-2 text-center text-[11px] text-muted">Quote refreshes in {Math.max(0, Math.ceil((QUOTE_MAX_AGE_MS - age) / 1000))}s · real SOL, final once sent</p>
+              </div>
+            ) : (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <GhostButton onClick={onClose}>Close</GhostButton>
+                <PrimaryButton onClick={onRefresh}>New quote</PrimaryButton>
+              </div>
+            )}
+          </>
+        ) : null}
+
+        {stage.kind === "sending" ? (
+          <div className="mt-4 text-sm">
+            <p className="flex items-center gap-2">
+              <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Signing and sending…"}
+            </p>
+            {stage.sig ? (
+              <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+                View on Solscan <ExternalLink className="size-3" aria-hidden />
+              </a>
+            ) : null}
+          </div>
+        ) : null}
+
+        {stage.kind === "done" ? (
+          <div className="mt-4">
+            <p className="flex items-center gap-2 text-sm font-medium text-[#e0b86a]">
+              <Check className="size-4" aria-hidden /> Swap confirmed on mainnet
+            </p>
+            <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-2 flex items-center justify-between rounded-control border border-[#e0b86a]/50 px-3 py-2 text-sm">
+              <span className="font-mono text-xs">
+                {stage.sig.slice(0, 6)}…{stage.sig.slice(-6)}
+              </span>
+              <span className="flex items-center gap-1 text-[#e0b86a]">
+                Solscan <ExternalLink className="size-3" aria-hidden />
+              </span>
+            </a>
+            <div className="mt-4">
+              <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Row({ k, v, tone, strong }: { k: string; v: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <dt className="shrink-0 text-muted">{k}</dt>
+      <dd className={`text-right break-words tabular-nums ${strong ? "font-semibold" : ""} ${tone ?? ""}`}>{v}</dd>
+    </div>
+  );
+}

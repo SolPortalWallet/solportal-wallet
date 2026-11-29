@@ -14,6 +14,7 @@ import {
   SLIPPAGE_PRESETS_BPS,
   slippageLabel,
   type SwapSide,
+  uiToRaw,
 } from "@/lib/vela/swap-quote";
 import { pickerRowToToken, shortMint, type PickerRow } from "@/lib/vela/token-picker";
 import { customTokenLookup, holdingKeyFor, tokenLookup, type CustomToken, type Token } from "@/lib/vela/tokens";
@@ -22,6 +23,13 @@ import { useSwapQuote } from "@/lib/vela/use-swap-quote";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { TokenPicker } from "@/components/vela/token-picker";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
+import { solInputOverCap, WSOL_MINT, MAINNET_MAX_SLIPPAGE_BPS } from "@/lib/vela/mainnet-swap";
+import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
+import type { PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/mainnet-ui";
+import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -50,6 +58,12 @@ export function SwapView() {
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [showSettings, setShowSettings] = useState(false);
   const market = useMarket();
+  const net = useWalletNetwork();
+  const onMainnet = net.network === "mainnet";
+  const mainnetHoldings = useMainnetHoldings(onMainnet ? net.mainnetAddress : null);
+  const [prepared, setPrepared] = useState<PreparedSwap | null>(null);
+  const [preparing, setPreparing] = useState(false);
+  const [mainnetError, setMainnetError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!prefill) return;
@@ -120,22 +134,61 @@ export function SwapView() {
     },
   });
 
-  const balance = holdings[inTok.symbol] ?? 0;
-  const noFunds = Boolean(wallet) && !watchAddress && !((holdings.SOL ?? 0) > 0) && !((holdings.USDC ?? 0) > 0) && (inTok.symbol === "SOL" || inTok.symbol === "USDC");
-  const outBalance = holdings[outTok.symbol] ?? 0;
-  const viewOnly = Boolean(watchAddress);
+  const mainnetBalanceOf = (mint: string): number => {
+    if (mint === WSOL_MINT) return (mainnetHoldings.solLamports ?? 0) / 1e9;
+    return mainnetHoldings.tokens.filter((t) => t.mint === mint).reduce((sum, t) => sum + t.uiAmount, 0);
+  };
+  const balance = onMainnet ? mainnetBalanceOf(inTok.mint) : (holdings[inTok.symbol] ?? 0);
+  const noFunds = onMainnet
+    ? mainnetHoldings.solLamports === 0 && inTok.mint === WSOL_MINT
+    : Boolean(wallet) && !watchAddress && !((holdings.SOL ?? 0) > 0) && !((holdings.USDC ?? 0) > 0) && (inTok.symbol === "SOL" || inTok.symbol === "USDC");
+  const outBalance = onMainnet ? mainnetBalanceOf(outTok.mint) : (holdings[outTok.symbol] ?? 0);
+  const viewOnly = !onMainnet && Boolean(watchAddress);
   const shown = quote && !pending ? quote : null;
   const freeTrades = useVela((state) => state.rewards?.freeTrades ?? 0);
-  const freeTrade = freeTrades > 0;
+  const freeTrade = !onMainnet && freeTrades > 0;
   const feeRefundOut = shown && freeTrade && shown.feeSymbol === outTok.symbol ? shown.feeUi : 0;
   const tooMuch = amountIn > balance + 1e-8;
-  const blocked = viewOnly || !wallet || !shown || tooMuch;
+  const rawIn = uiToRaw(amount, inTok.decimals);
+  const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
+  const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
+  const mainnetLocked = onMainnet && !net.unlocked;
+  const blocked = onMainnet
+    ? mainnetLocked || !shown || tooMuch || overCapIn || slippageTooHigh || preparing || mainnetHoldings.solLamports === null
+    : viewOnly || !wallet || !shown || tooMuch;
   const impact = shown ? impactLevel(shown.impactPct) : "ok";
   const outPrice = outLive.priceUsd > 0 ? outLive.priceUsd : shown && shown.outUi > 0 ? (shown.inUi * inLive.priceUsd) / (shown.outUi + shown.feeUi) : 0;
   const inUsd = amountIn > 0 ? amountIn * inLive.priceUsd : 0;
   const outUsd = shown ? shown.outUi * outPrice : 0;
 
+  async function reviewMainnet() {
+    if (!net.keypair || !rawIn || preparing) return;
+    setPreparing(true);
+    setMainnetError(null);
+    try {
+      const { prepareMainnetSwap } = await import("@/lib/vela/mainnet-swap-client");
+      const solPrice = market.tokens.SOL?.priceUsd ?? null;
+      const p = await prepareMainnetSwap({
+        inputMint: inTok.mint,
+        outputMint: outTok.mint,
+        amountRaw: rawIn,
+        slippageBps,
+        user: net.keypair.publicKey.toBase58(),
+        solPriceUsd: solPrice && solPrice > 0 ? solPrice : null,
+      });
+      setPrepared(p);
+    } catch (e) {
+      setMainnetError(e instanceof Error ? e.message : "Couldn't prepare the swap.");
+    } finally {
+      setPreparing(false);
+    }
+  }
+
   function review() {
+    if (onMainnet) {
+      void reviewMainnet();
+      return;
+    }
     if (!shown || !wallet) return;
     const isNew = !tokenLookup(outTok.symbol);
     const intent: TxIntent = {
@@ -219,7 +272,10 @@ export function SwapView() {
   return (
     <div className="px-5 pt-5 pb-6">
       <div className="flex items-center justify-between gap-3">
-        <SectionLabel>Jupiter</SectionLabel>
+        <span className="flex items-center gap-2">
+          <SectionLabel>Jupiter</SectionLabel>
+          {onMainnet ? <MainnetBadge label="Mainnet" /> : null}
+        </span>
         <button
           type="button"
           aria-expanded={showSettings}
@@ -231,12 +287,20 @@ export function SwapView() {
           Slippage {slippageLabel(slippageBps)}
         </button>
       </div>
-      <h1 className="mt-1 text-3xl font-semibold tracking-tight">Swap</h1>
-      <p className="mt-1 text-sm text-muted">Live Jupiter quotes · 0.85% platform fee</p>
+      <div className="mt-1 flex items-center justify-between gap-3">
+        <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
+        {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+      </div>
+      <p className="mt-1 text-sm text-muted">
+        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_BETA_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
+      </p>
 
       {showSettings ? <SlippagePanel bps={slippageBps} onChange={setSlippageBps} /> : null}
+      {slippageTooHigh ? <p className="mt-2 text-xs text-danger">Mainnet beta allows up to {slippageLabel(MAINNET_MAX_SLIPPAGE_BPS)} slippage.</p> : null}
 
-      {watchAddress ? (
+      {onMainnet && net.vault && !net.unlocked ? (
+        <MainnetUnlock vault={net.vault} purpose="swap on mainnet" />
+      ) : onMainnet ? null : watchAddress ? (
         <p className="mt-4 rounded-card border border-line bg-surface p-4 text-sm text-pretty text-muted">
           View only. Approvals stay in the sandbox wallet and do not touch the watched account.
         </p>
@@ -257,7 +321,15 @@ export function SwapView() {
           hint={`Balance ${formatAmt(balance, 4)} ${inTok.symbol}`}
           usd={inUsd}
           onPick={() => setPicking("in")}
-          onMax={() => setAmount(String(Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance)))}
+          onMax={() => {
+            if (onMainnet && inTok.mint === WSOL_MINT) {
+              // Keep ~0.01 SOL for fees and new token-account rent, and stay under the beta cap.
+              const max = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, balance - 0.01));
+              setAmount(String(Number(max.toFixed(6))));
+              return;
+            }
+            setAmount(String(Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance)));
+          }}
         />
         <button
           type="button"
@@ -287,7 +359,7 @@ export function SwapView() {
           className="mt-3 flex w-full items-center gap-3 rounded-card border border-accent/40 bg-accent/10 px-3 py-2.5 text-left text-sm"
         >
           <CreditCard className="size-4 shrink-0 text-accent" />
-          <span className="min-w-0 flex-1 text-pretty">No SOL to swap.</span>
+          <span className="min-w-0 flex-1 text-pretty">{onMainnet ? "No SOL in your Mainnet Wallet." : "No SOL to swap."}</span>
           <span className="shrink-0 font-medium text-accent">Add funds with card</span>
         </button>
       ) : null}
@@ -330,10 +402,10 @@ export function SwapView() {
           <Row k="Slippage" v={slippageLabel(slippageBps)} />
           <Row
             k="Platform fee"
-            v={freeTrade ? `Free trade · ${freeTrades} left` : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)}`}
+            v={onMainnet ? "0.85% on SOL / USDC / USDT pairs" : freeTrade ? `Free trade · ${freeTrades} left` : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)}`}
             tone={freeTrade ? "text-accent" : undefined}
           />
-          <Row k="Fee mint" v={shown.feeSymbol} />
+          {onMainnet ? null : <Row k="Fee mint" v={shown.feeSymbol} />}
           <Row k="Fee recipient" v="SolPortal cold wallet" />
         </dl>
       ) : null}
@@ -345,11 +417,53 @@ export function SwapView() {
         </p>
       ) : null}
 
+      {mainnetError ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">{mainnetError}</p> : null}
       <div className="mt-4">
         <PrimaryButton disabled={blocked} onClick={review}>
-          {viewOnly ? "View only" : tooMuch ? "Not enough balance" : !(amountIn > 0) ? "Enter an amount" : !shown ? "Fetching quote…" : "Review swap"}
+          {onMainnet
+            ? mainnetLocked
+              ? "Unlock to swap"
+              : overCapIn
+                ? `Over the ${MAINNET_BETA_CAP_SOL} SOL beta limit`
+                : tooMuch
+                  ? "Not enough balance"
+                  : !(amountIn > 0)
+                    ? "Enter an amount"
+                    : preparing
+                      ? "Simulating…"
+                      : !shown
+                        ? "Fetching quote…"
+                        : "Review mainnet swap"
+            : viewOnly
+              ? "View only"
+              : tooMuch
+                ? "Not enough balance"
+                : !(amountIn > 0)
+                  ? "Enter an amount"
+                  : !shown
+                    ? "Fetching quote…"
+                    : "Review swap"}
         </PrimaryButton>
       </div>
+
+      {prepared ? (
+        <MainnetSwapConfirm
+          prepared={prepared}
+          input={{ symbol: inTok.symbol, mint: inTok.mint, decimals: inTok.decimals }}
+          output={{ symbol: outTok.symbol, mint: outTok.mint, decimals: outTok.decimals }}
+          onClose={() => setPrepared(null)}
+          onRefresh={() => {
+            setPrepared(null);
+            void reviewMainnet();
+          }}
+          onFinished={() => {
+            setPrepared(null);
+            setAmount("");
+            void mainnetHoldings.refresh();
+            window.setTimeout(() => void mainnetHoldings.refresh(), 4000);
+          }}
+        />
+      ) : null}
 
       {picking ? <TokenPicker side={picking} onSelect={pick} onClose={() => setPicking(null)} /> : null}
     </div>

@@ -29,6 +29,7 @@ import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
+import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
@@ -134,6 +135,11 @@ const ApiSupportRoute = ApiSupportRouteImport.update({
   path: '/api/support',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
+  id: '/api/swap-build',
+  path: '/api/swap-build',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTokenRoute = ApiTokenRouteImport.update({
   id: '/api/token',
   path: '/api/token',
@@ -176,6 +182,7 @@ export interface FileRoutesByFullPath {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
@@ -202,6 +209,7 @@ export interface FileRoutesByTo {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
@@ -229,6 +237,7 @@ export interface FileRoutesById {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
@@ -257,6 +266,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/swap-build'
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
@@ -283,6 +293,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/swap-build'
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
@@ -309,6 +320,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/swap-build'
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
@@ -336,6 +348,7 @@ export interface RootRouteChildren {
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiSupportRoute: typeof ApiSupportRoute
+  ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
@@ -484,6 +497,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSupportRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/swap-build': {
+      id: '/api/swap-build'
+      path: '/api/swap-build'
+      fullPath: '/api/swap-build'
+      preLoaderRoute: typeof ApiSwapBuildRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/token': {
       id: '/api/token'
       path: '/api/token'
@@ -536,6 +556,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiSupportRoute: ApiSupportRoute,
+  ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,

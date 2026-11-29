@@ -35,6 +35,7 @@ import {
   errText,
   getBalanceLamports,
   getSession,
+  getTokenAccounts,
   hasAcked,
   lock,
   onSessionChange,
@@ -51,12 +52,14 @@ import {
   touch,
   writeVault,
   type MainnetTx,
+  type MainnetTokenAccount,
   type Prepared,
 } from "@/lib/vela/mainnet";
-import { shortAddr } from "@/lib/vela/format";
+import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
+import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useVela } from "@/lib/vela/store";
 import { PageBar } from "@/components/vela/more-ui";
-import { DangerButton, GhostButton, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 
 const GOLD = "#e0b86a";
@@ -137,9 +140,9 @@ function Warning({ onAccept }: { onAccept: () => void }) {
         <ul className="mt-4 space-y-2.5 text-sm text-pretty">
           <li>• It holds real SOL on Solana mainnet. Sends are final and can't be reversed.</li>
           <li>• It's a beta and hasn't had a security audit. Only keep small amounts here.</li>
-          <li>• Each send is limited to {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
+          <li>• Each send or swap is limited to {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
           <li>• Your key is encrypted with your password and stays on this device. SolPortal can't recover it: your recovery phrase is the only backup.</li>
-          <li>• Send and receive SOL only. Swaps on mainnet coming soon.</li>
+          <li>• Send, receive and swap on mainnet. Swap, Incinerator, Buy and the in-app browser use this wallet once it exists.</li>
         </ul>
         <label className="mt-6 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
           <input
@@ -662,8 +665,10 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
           <span>Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.</span>
         </p>
         <p className="mt-2 rounded-control border border-line px-3 py-3 text-xs text-muted">
-          Beta: send and receive SOL only, up to {MAINNET_BETA_CAP_SOL} SOL per send. Swaps on mainnet coming soon.
+          Beta: up to {MAINNET_BETA_CAP_SOL} SOL per send or swap. Swap, Incinerator, Buy and the in-app browser use this wallet (switch any of them back to Sandbox with the pill at the top).
         </p>
+
+        <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
 
         <div className="mt-8">
           <SectionLabel>Recent activity</SectionLabel>
@@ -694,6 +699,56 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
 
         <RemoveWallet onRemoved={onRemoved} />
       </div>
+    </div>
+  );
+}
+
+/* ---------------- tokens ---------------- */
+
+/** SPL + Token-2022 balances (getTokenAccountsByOwner), with symbol and logo from the token search. */
+function TokenList({ address, refreshKey }: { address: string; refreshKey: string }) {
+  const [list, setList] = useState<MainnetTokenAccount[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let live = true;
+    getTokenAccounts(address).then(
+      (v) => live && (setList(v), setFailed(false)),
+      () => live && setFailed(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [address, refreshKey]);
+  const held = (list ?? []).filter((t) => t.amountRaw !== "0");
+  const meta = useTokenMeta(held.map((t) => t.mint));
+  return (
+    <div className="mt-8">
+      <SectionLabel>Tokens</SectionLabel>
+      {list === null ? (
+        <p className="mt-3 text-sm text-muted">{failed ? "Couldn't load tokens. Tap refresh." : "Loading…"}</p>
+      ) : held.length === 0 ? (
+        <p className="mt-3 text-sm text-muted">No tokens yet. Swap SOL for a token and it shows up here.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-line rounded-control border border-line">
+          {held.map((t) => {
+            const m = meta[t.mint];
+            const symbol = m?.symbol ?? `${t.mint.slice(0, 4)}…`;
+            return (
+              <li key={t.account} className="flex items-center gap-3 px-3 py-2.5">
+                <TokenMark small symbol={symbol} src={m?.icon ?? null} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium">{symbol}</p>
+                  <p className="truncate text-[11px] text-muted">{m?.name ?? shortAddr(t.mint)}</p>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm tabular-nums">{formatAmt(t.uiAmount, t.uiAmount >= 1000 ? 2 : 6)}</p>
+                  {m?.priceUsd ? <p className="text-[11px] text-muted tabular-nums">{formatUsd(t.uiAmount * m.priceUsd)}</p> : null}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

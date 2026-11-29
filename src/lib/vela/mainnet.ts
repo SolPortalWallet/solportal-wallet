@@ -242,6 +242,11 @@ export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): 
   touch();
   const sig = await conn().sendRawTransaction(p.tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
   onSent?.(sig);
+  return waitForConfirmation(sig, p.lastValidBlockHeight);
+}
+
+/** Polls (HTTP only) until confirmed, failed, expired or 90 s. */
+export async function waitForConfirmation(sig: string, lastValidBlockHeight: number): Promise<string> {
   const started = Date.now();
   while (Date.now() - started < 90_000) {
     await new Promise((resolve) => setTimeout(resolve, 1_500));
@@ -256,7 +261,7 @@ export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): 
     if (!status) {
       try {
         const height = await conn().getBlockHeight("confirmed");
-        if (height > p.lastValidBlockHeight) throw new Error("expired");
+        if (height > lastValidBlockHeight) throw new Error("expired");
       } catch (error) {
         if (error instanceof Error && error.message === "expired")
           throw new Error("The network dropped it before confirming (blockhash expired). Check Solscan; if it isn't there, nothing was sent.");
@@ -264,6 +269,86 @@ export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): 
     }
   }
   throw new Error("Still confirming after 90 seconds. Check the Solscan link before trying again.");
+}
+
+/** The shared mainnet connection (same-origin /api/rpc). For previews and simulations. */
+export function mainnetConnection(): Connection {
+  return conn();
+}
+
+/**
+ * Signs an already-simulated v0/legacy transaction with the in-memory key and sends it once.
+ * `guard` re-checks the exact bytes about to be signed (caps, fee payer); it throws to abort.
+ * Refuses a transaction that needs any other signer, or whose fee payer isn't this wallet.
+ */
+export async function signAndSendVersioned(
+  tx: VersionedTransaction,
+  lastValidBlockHeight: number,
+  guard: (tx: VersionedTransaction) => void,
+  onSent?: (sig: string) => void,
+): Promise<string> {
+  const kp = getSession();
+  if (!kp) throw new Error("Wallet locked. Unlock and try again; nothing was sent.");
+  const keys = tx.message.staticAccountKeys;
+  if (!keys[0]?.equals(kp.publicKey)) throw new Error("This wallet isn't the fee payer. Nothing was sent.");
+  if (tx.message.header.numRequiredSignatures !== 1) throw new Error("This transaction needs another signer. Nothing was sent.");
+  guard(tx);
+  tx.sign([kp]);
+  touch();
+  const sig = await conn().sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
+  onSent?.(sig);
+  return waitForConfirmation(sig, lastValidBlockHeight);
+}
+
+/** Signs only (dApp signTransaction). Same signer checks as above, minus the fee-payer rule. */
+export function signVersionedOnly(tx: VersionedTransaction, guard: (tx: VersionedTransaction) => void): VersionedTransaction {
+  const kp = getSession();
+  if (!kp) throw new Error("Wallet locked. Unlock and try again.");
+  const idx = tx.message.staticAccountKeys.findIndex((k) => k.equals(kp.publicKey));
+  if (idx < 0 || idx >= tx.message.header.numRequiredSignatures) throw new Error("This transaction doesn't ask this wallet to sign.");
+  guard(tx);
+  tx.sign([kp]);
+  touch();
+  return tx;
+}
+
+export type MainnetTokenAccount = {
+  account: string;
+  mint: string;
+  owner: string;
+  programId: string;
+  amountRaw: string;
+  decimals: number;
+  uiAmount: number;
+  lamports: number;
+  state: string;
+};
+
+const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
+
+/** Every SPL Token and Token-2022 account this wallet owns (getTokenAccountsByOwner, jsonParsed). */
+export async function getTokenAccounts(address: string): Promise<MainnetTokenAccount[]> {
+  const owner = new PublicKey(address);
+  const lists = await Promise.all(TOKEN_PROGRAMS.map((p) => conn().getParsedTokenAccountsByOwner(owner, { programId: new PublicKey(p) }, "confirmed")));
+  const out: MainnetTokenAccount[] = [];
+  lists.forEach((list, i) => {
+    for (const item of list.value) {
+      const info = (item.account.data as { parsed?: { info?: { mint?: string; owner?: string; state?: string; tokenAmount?: { amount?: string; decimals?: number; uiAmount?: number | null } } } }).parsed?.info;
+      if (!info?.mint || !info.tokenAmount) continue;
+      out.push({
+        account: item.pubkey.toBase58(),
+        mint: info.mint,
+        owner: info.owner ?? address,
+        programId: TOKEN_PROGRAMS[i]!,
+        amountRaw: info.tokenAmount.amount ?? "0",
+        decimals: info.tokenAmount.decimals ?? 0,
+        uiAmount: info.tokenAmount.uiAmount ?? 0,
+        lamports: item.account.lamports,
+        state: info.state ?? "initialized",
+      });
+    }
+  });
+  return out;
 }
 
 export type MainnetTx = { signature: string; at: number | null; ok: boolean };

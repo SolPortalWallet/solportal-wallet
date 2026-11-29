@@ -16,7 +16,7 @@ import {
 import { friendlyRpcError, NETWORKS, type Network } from "./networks.ts";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PCnBxCrPsxbQ8f";
+export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
 export type TokenChange = { mint: string; account: string; before: string; after: string; delta: string };
 export type TxSummary = {
