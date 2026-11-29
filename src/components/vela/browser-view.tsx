@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bookmark, ChevronLeft, ExternalLink, FlaskConical, Lock, RotateCw, ShieldAlert, X } from "lucide-react";
 import { dappById, intentForAction, type Dapp } from "@/lib/vela/dapps";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
@@ -6,6 +6,10 @@ import { openSafeHttpUrl } from "@/lib/vela/open-url";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { tokenBySymbol } from "@/lib/vela/tokens";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { MainnetBadge } from "@/components/vela/mainnet-ui";
+import { MainnetBridgeHost } from "@/components/vela/mainnet-bridge";
+import { originOf } from "@/lib/vela/bridge";
 
 export function BrowserView() {
   const browser = useVela((state) => state.browser);
@@ -263,6 +267,10 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
   const [frame, setFrame] = useState<FrameState>("checking");
   const [loaded, setLoaded] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+  const [loadTick, setLoadTick] = useState(0);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const net = useWalletNetwork();
+  const onMainnet = net.network === "mainnet" && Boolean(net.mainnetAddress);
   const host = (() => {
     try {
       return new URL(url).host;
@@ -275,6 +283,11 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
     const controller = new AbortController();
     setFrame("checking");
     setLoaded(false);
+    // SolPortal's own pages (e.g. /bridge-test.html) always embed; no need to ask the server.
+    if (originOf(url) === window.location.origin) {
+      setFrame("ok");
+      return () => controller.abort();
+    }
     void fetch(`/api/frame-check?url=${encodeURIComponent(url)}`, { signal: controller.signal })
       .then((res) => res.json() as Promise<{ embeddable?: boolean }>)
       .then((body) => setFrame(body.embeddable === false ? "blocked" : "ok"))
@@ -298,6 +311,7 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
           {url.startsWith("https://") ? <Lock className="size-3 shrink-0 text-accent" /> : <ShieldAlert className="size-3 shrink-0 text-danger" />}
           <span className="truncate font-mono text-xs">{host}</span>
         </div>
+        {onMainnet ? <MainnetBadge label="Mainnet" /> : null}
         <button aria-label="Reload" className="grid size-9 place-items-center text-muted" onClick={() => { setLoaded(false); setReloadKey((k) => k + 1); }}>
           <RotateCw className="size-4" />
         </button>
@@ -343,14 +357,19 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
           {frame === "ok" ? (
             <iframe
               key={reloadKey}
+              ref={iframeRef}
               src={url}
               title={host}
-              onLoad={() => setLoaded(true)}
+              onLoad={() => {
+                setLoaded(true);
+                setLoadTick((t) => t + 1);
+              }}
               sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"
               referrerPolicy="strict-origin-when-cross-origin"
               className="size-full border-0 bg-white"
             />
           ) : null}
+          {frame === "ok" && onMainnet ? <MainnetBridgeHost iframeRef={iframeRef} url={url} net={net} loadTick={loadTick} /> : null}
         </div>
       )}
     </div>

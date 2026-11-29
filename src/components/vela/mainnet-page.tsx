@@ -541,6 +541,7 @@ function QrSvg({ value }: { value: string }) {
 
 function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypair: Keypair; onRemoved: () => void }) {
   const setToast = useVela((state) => state.setToast);
+  const openExternal = useVela((state) => state.openExternal);
   const address = keypair.publicKey.toBase58();
   const [balance, setBalance] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
@@ -669,6 +670,18 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
         </p>
 
         <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
+
+        <button
+          type="button"
+          onClick={() => openExternal(`${window.location.origin}/bridge-test.html`)}
+          className="mt-4 flex w-full items-center justify-between rounded-control border border-line px-3 py-3 text-left text-sm"
+        >
+          <span>
+            <span className="block font-medium">Test the in-app browser</span>
+            <span className="block text-xs text-muted">Connect, sign a message, send 0.000001 SOL to yourself</span>
+          </span>
+          <ExternalLink className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+        </button>
 
         <div className="mt-8">
           <SectionLabel>Recent activity</SectionLabel>
