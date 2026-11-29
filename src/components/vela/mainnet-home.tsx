@@ -90,6 +90,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           onClick={copy}
           className="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted active:text-fg"
         >
+          {net.walletCount > 1 && net.mainnetName ? <span className="font-sans font-medium text-fg/80">{net.mainnetName} ·</span> : null}
           {shortAddr(address)} <Copy className="size-3" aria-hidden />
         </button>
         {error ? <p className="mt-2 text-xs text-danger">{error}</p> : null}

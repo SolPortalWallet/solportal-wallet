@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, Copy, ExternalLink, Flame, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, KeyRound, Lock, Plus, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import {
   CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
@@ -17,7 +17,8 @@ import {
   formatSol,
   lamportsToInput,
   newMnemonic,
-  parseImport,
+  importAddress,
+  parseImportAs,
   parseSolToLamports,
   quizPickCorrect,
   quizWrongMessage,
@@ -27,11 +28,16 @@ import {
   sendAllLamports,
   unlockVaultRecord,
   validateRecipient,
+  type ImportMode,
   type QuizQuestion,
+  type StoredSecret,
   type VaultRecord,
 } from "@/lib/vela/mainnet-core";
+import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
+import { MAINNET_IMPORT_EVENT, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
+  addMainnetWallet,
   errText,
   getBalanceLamports,
   getSession,
@@ -40,15 +46,17 @@ import {
   lock,
   onSessionChange,
   prepareTransfer,
-  readVault,
+  readActiveWallet,
+  readWallets,
   recentTxs,
-  removeVaultFromDevice,
+  removeWalletFromDevice,
   rentMinLamports,
   setAcked,
   setSession,
   signAndSend,
   solscanAccount,
   solscanTx,
+  switchWallet,
   touch,
   writeVault,
   type MainnetTx,
@@ -84,14 +92,30 @@ const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text
 
 export default function MainnetPage() {
   const [acked, setAckedState] = useState<boolean | null>(null);
-  const [vault, setVault] = useState<VaultRecord | null>(null);
+  const [wallets, setWallets] = useState<MainnetWallet[]>([]);
+  const [active, setActive] = useState<MainnetWallet | null>(null);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [adding, setAdding] = useState<AddStart | null>(null);
 
   useEffect(() => {
     setAckedState(hasAcked());
-    setVault(readVault());
-    setKeypair(getSession());
-    return onSessionChange(() => setKeypair(getSession()));
+    const sync = () => {
+      setWallets(readWallets());
+      setActive(readActiveWallet());
+      setKeypair(getSession());
+    };
+    sync();
+    // Opened from the sandbox "Have a real private key?" link: go straight to the encrypted import.
+    const takeImport = () => {
+      if (takeMainnetImportRequest()) setAdding("key");
+    };
+    takeImport();
+    window.addEventListener(MAINNET_IMPORT_EVENT, takeImport);
+    const off = onSessionChange(sync);
+    return () => {
+      off();
+      window.removeEventListener(MAINNET_IMPORT_EVENT, takeImport);
+    };
   }, []);
 
   useEffect(() => {
@@ -114,18 +138,117 @@ export default function MainnetPage() {
         }}
       />
     );
-  if (!vault)
+  if (!active)
     return (
       <Setup
-        onCreated={(record, kp) => {
-          setVault(record);
+        key={`first-${adding ?? "choose"}`}
+        mode="first"
+        start={adding ?? "choose"}
+        wallets={[]}
+        save={(record, kp) => {
+          writeVault(record);
+          setAdding(null);
           setSession(kp);
         }}
       />
     );
-  if (!keypair || keypair.publicKey.toBase58() !== vault.address)
-    return <Unlock vault={vault} onUnlocked={(kp) => setSession(kp)} onRemoved={() => setVault(null)} />;
-  return <WalletScreen vault={vault} keypair={keypair} onRemoved={() => setVault(null)} />;
+  if (adding)
+    return (
+      <Setup
+        key={`add-${adding}`}
+        mode="add"
+        start={adding}
+        wallets={wallets}
+        onCancel={() => setAdding(null)}
+        save={(record, kp, name) => {
+          addMainnetWallet(name, record, kp);
+          setAdding(null);
+        }}
+      />
+    );
+  const switcher = <WalletSwitcher wallets={wallets} active={active} onAdd={() => setAdding("choose")} />;
+  if (!keypair || keypair.publicKey.toBase58() !== active.address)
+    return <Unlock key={active.id} wallet={active} switcher={switcher} onUnlocked={(kp) => setSession(kp)} />;
+  return <WalletScreen key={active.id} wallet={active} keypair={keypair} switcher={switcher} />;
+}
+
+/* ---------------- wallet switcher ---------------- */
+
+function WalletSwitcher({ wallets, active, onAdd }: { wallets: MainnetWallet[]; active: MainnetWallet; onAdd: () => void }) {
+  const [open, setOpen] = useState(false);
+  const full = wallets.length >= MAX_MAINNET_WALLETS;
+  return (
+    <div className="relative" data-testid="wallet-switcher">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-label={`Mainnet wallet: ${active.name}. Switch wallet`}
+        onClick={() => setOpen((o) => !o)}
+        className="flex w-full items-center gap-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 px-3 py-2.5 text-left active:bg-[#e0b86a]/15"
+      >
+        <span className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 bg-[#15130f] font-mono text-xs font-semibold text-[#e0b86a]">
+          {active.name.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-2">
+            <span className="truncate font-semibold">{active.name}</span>
+            <span className="shrink-0 rounded-full border border-[#e0b86a]/60 px-1.5 py-px font-mono text-[9px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
+          </span>
+          <span className="block font-mono text-xs text-muted">{shortAddr(active.address)}</span>
+        </span>
+        <span className="flex shrink-0 items-center gap-1 text-xs text-[#e0b86a]">
+          {wallets.length > 1 ? `${wallets.length} wallets` : "Wallets"}
+          <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+        </span>
+      </button>
+      {open ? (
+        <div className="mt-2 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-surface">
+          <ul className="divide-y divide-line">
+            {wallets.map((w) => {
+              const isActive = w.id === active.id;
+              return (
+                <li key={w.id}>
+                  <button
+                    type="button"
+                    aria-current={isActive}
+                    onClick={() => {
+                      setOpen(false);
+                      if (!isActive) switchWallet(w.id);
+                    }}
+                    className="flex w-full items-center gap-3 px-3 py-3 text-left active:bg-surface-2"
+                  >
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-sm font-medium">{w.name}</span>
+                      <span className="block font-mono text-xs text-muted">
+                        {shortAddr(w.address)} · {w.vault.kind === "mnemonic" ? "phrase" : "private key"}
+                      </span>
+                    </span>
+                    {isActive ? <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" /> : <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            disabled={full}
+            onClick={() => {
+              setOpen(false);
+              onAdd();
+            }}
+            className="flex w-full items-center gap-2 border-t border-[#e0b86a]/30 px-3 py-3 text-sm font-semibold text-[#e0b86a] disabled:opacity-40"
+          >
+            <Plus className="size-4" aria-hidden /> Add mainnet wallet
+          </button>
+          <p className="px-3 pb-3 text-[11px] text-pretty text-muted">
+            {full
+              ? `Up to ${MAX_MAINNET_WALLETS} mainnet wallets per device. Remove one to add another.`
+              : "Switching locks this wallet. Each wallet unlocks with its own password."}
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 /* ---------------- 1. warning ---------------- */
@@ -176,7 +299,8 @@ type SetupStep =
   | { kind: "phrase"; phrase: string }
   | { kind: "quiz"; phrase: string; quiz: QuizQuestion[] }
   | { kind: "password"; phrase: string }
-  | { kind: "import" };
+  | { kind: "import" }
+  | { kind: "confirmImport"; secret: StoredSecret; address: string };
 
 const COPY_WARNING = "Anyone who sees these words can take your funds. Don't paste them into chats, notes that sync, or screenshots. Paste them only into a password manager.";
 
@@ -283,34 +407,77 @@ function PhraseQuiz({ quiz, onBack, onPassed }: { quiz: QuizQuestion[]; onBack: 
   );
 }
 
-function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) => void }) {
-  const [step, setStep] = useState<SetupStep>({ kind: "choose" });
+type AddStart = "choose" | "phrase" | "key";
+
+function Setup({
+  mode,
+  start,
+  wallets,
+  save,
+  onCancel,
+}: {
+  mode: "first" | "add";
+  start: AddStart;
+  wallets: MainnetWallet[];
+  /** Encrypt is done; this stores it. Throws (duplicate, limit, private mode) to show the error here. */
+  save: (record: VaultRecord, kp: Keypair, name: string) => void;
+  onCancel?: () => void;
+}) {
+  const [step, setStep] = useState<SetupStep>(start === "choose" ? { kind: "choose" } : { kind: "import" });
+  const [importMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
   const [saved, setSaved] = useState(false);
   const [secretInput, setSecretInput] = useState("");
+  const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const adding = mode === "add";
 
-  async function finish(raw: { kind: "mnemonic"; phrase: string } | { kind: "import"; input: string }) {
+  function reset() {
+    setSecretInput("");
+    setPassword("");
+    setConfirm("");
+    setError(null);
+  }
+  function backToChoose() {
+    reset();
+    setStep({ kind: "choose" });
+  }
+
+  function checkImport() {
+    setError(null);
+    try {
+      const secret = parseImportAs(secretInput, importMode);
+      const address = importAddress(secret);
+      setSecretInput("");
+      setStep({ kind: "confirmImport", secret, address });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "That couldn't be read.");
+    }
+  }
+
+  async function finish(secret: StoredSecret) {
     setError(null);
     const pwError = checkPassword(password, confirm);
     if (pwError) return setError(pwError);
     setBusy(true);
     try {
-      const secret = raw.kind === "mnemonic" ? { kind: "mnemonic" as const, phrase: raw.phrase } : parseImport(raw.input);
       const { record, keypair } = await createVaultRecord(secret, password);
-      writeVault(record);
-      setPassword("");
-      setConfirm("");
-      setSecretInput("");
-      onCreated(record, keypair);
+      save(record, keypair, name);
+      reset();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't create the wallet.");
+      setError(e instanceof Error ? e.message : "Couldn't save the wallet.");
     } finally {
       setBusy(false);
     }
   }
+
+  const nameField = adding ? (
+    <Field label="Name">
+      <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="e.g. Fee wallet" className={inputCls} />
+    </Field>
+  ) : null;
 
   const passwordFields = (
     <>
@@ -320,19 +487,39 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
       <Field label="Confirm password">
         <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
       </Field>
-      <p className="mt-2 text-xs text-muted">The password unlocks the wallet on this device. It can't be reset: if you forget it, import your recovery phrase again.</p>
+      <p className="mt-2 text-xs text-muted">
+        {adding
+          ? "This password unlocks only this wallet (it can be the same as your other wallet's). It can't be reset: if you forget it, import the key again."
+          : "The password unlocks the wallet on this device. It can't be reset: if you forget it, import your recovery phrase again."}
+      </p>
     </>
   );
 
+  const cancelOut = adding && onCancel ? onCancel : null;
+
   return (
     <div>
-      <PageBar title={TITLE} />
+      <PageBar
+        title={adding ? "Add mainnet wallet" : TITLE}
+        onBack={
+          cancelOut
+            ? () => {
+                reset();
+                cancelOut();
+              }
+            : undefined
+        }
+      />
       <div className="px-5 pt-5 pb-10">
         <MainnetBadge />
         {step.kind === "choose" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold text-balance">Set up your mainnet wallet</h2>
-            <p className="mt-2 text-sm text-pretty text-muted">Create a new wallet with a 12-word recovery phrase, or import one you already have.</p>
+            <h2 className="mt-3 text-2xl font-semibold text-balance">{adding ? "Add another mainnet wallet" : "Set up your mainnet wallet"}</h2>
+            <p className="mt-2 text-sm text-pretty text-muted">
+              {adding
+                ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device with its own password. Up to ${MAX_MAINNET_WALLETS} wallets.`
+                : "Create a new wallet with a 12-word recovery phrase, or import one you already have."}
+            </p>
             <div className="mt-6 space-y-3">
               <PrimaryButton
                 onClick={() => {
@@ -342,7 +529,24 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
               >
                 Create new wallet
               </PrimaryButton>
-              <GhostButton onClick={() => setStep({ kind: "import" })}>Import phrase or private key</GhostButton>
+              <GhostButton
+                onClick={() => {
+                  setImportMode("phrase");
+                  setStep({ kind: "import" });
+                }}
+              >
+                Import recovery phrase
+              </GhostButton>
+              <GhostButton
+                onClick={() => {
+                  setImportMode("key");
+                  setStep({ kind: "import" });
+                }}
+                className="border-[#e0b86a]/40"
+              >
+                <KeyRound className="mr-1.5 size-4 text-[#e0b86a]" aria-hidden /> Import private key
+              </GhostButton>
+              {cancelOut ? <GhostButton onClick={cancelOut}>Cancel</GhostButton> : null}
             </div>
           </>
         ) : null}
@@ -367,7 +571,7 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
               <span>I saved my recovery phrase somewhere safe.</span>
             </label>
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton onClick={() => setStep({ kind: "choose" })}>Cancel</GhostButton>
+              <GhostButton onClick={backToChoose}>Cancel</GhostButton>
               <PrimaryButton disabled={!saved} onClick={() => setStep({ kind: "quiz", phrase: step.phrase, quiz: buildPhraseQuiz(step.phrase) })}>
                 I saved it
               </PrimaryButton>
@@ -386,11 +590,12 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
 
         {step.kind === "password" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold">Choose a password</h2>
+            <h2 className="mt-3 text-2xl font-semibold">{adding ? "Name it and choose a password" : "Choose a password"}</h2>
+            {nameField}
             {passwordFields}
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton disabled={busy} onClick={() => setStep({ kind: "choose" })}>
+              <GhostButton disabled={busy} onClick={backToChoose}>
                 Cancel
               </GhostButton>
               <PrimaryButton disabled={busy} onClick={() => void finish({ kind: "mnemonic", phrase: step.phrase })}>
@@ -403,26 +608,116 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
         {step.kind === "import" ? (
           <>
             <h2 className="mt-3 text-2xl font-semibold">Import a wallet</h2>
-            <Field label="Recovery phrase (12 or 24 words) or base58 private key">
-              <textarea
-                value={secretInput}
-                onChange={(e) => setSecretInput(e.target.value)}
-                rows={3}
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                className="w-full rounded-control border border-line bg-bg px-3 py-2 font-mono text-[16px] outline-none focus:border-[#e0b86a]/70"
-              />
-            </Field>
-            <p className="mt-1 text-xs text-muted">Phrases use the standard Solana path (m/44'/501'/0'/0'), the same as Phantom and Solflare.</p>
-            {passwordFields}
-            {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
+            <div role="tablist" aria-label="Import with" className="mt-4 grid grid-cols-2 rounded-control border border-line bg-surface p-1 text-sm font-semibold">
+              {(
+                [
+                  ["phrase", "Recovery phrase"],
+                  ["key", "Private key"],
+                ] as const
+              ).map(([m, label]) => (
+                <button
+                  key={m}
+                  type="button"
+                  role="tab"
+                  aria-selected={importMode === m}
+                  onClick={() => {
+                    setImportMode(m);
+                    setSecretInput("");
+                    setError(null);
+                  }}
+                  className={`h-10 rounded-[10px] ${importMode === m ? "bg-[#e0b86a] text-[#15130f]" : "text-muted"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {importMode === "key" ? (
+              <>
+                <Field label="Private key (base58)">
+                  <textarea
+                    value={secretInput}
+                    onChange={(e) => {
+                      setSecretInput(e.target.value);
+                      setError(null);
+                    }}
+                    rows={3}
+                    placeholder="Paste the private key, one long string of letters and numbers"
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-control border border-line bg-bg px-3 py-2 font-mono text-[16px] break-all outline-none focus:border-[#e0b86a]/70"
+                  />
+                </Field>
+                <p className="mt-1 text-xs text-pretty text-muted">From Phantom: Settings → your account → Show Private Key. Solflare and Backpack export the same base58 format.</p>
+              </>
+            ) : (
+              <>
+                <Field label="Recovery phrase (12 or 24 words)">
+                  <textarea
+                    value={secretInput}
+                    onChange={(e) => {
+                      setSecretInput(e.target.value);
+                      setError(null);
+                    }}
+                    rows={3}
+                    autoCapitalize="none"
+                    autoCorrect="off"
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-control border border-line bg-bg px-3 py-2 font-mono text-[16px] outline-none focus:border-[#e0b86a]/70"
+                  />
+                </Field>
+                <p className="mt-1 text-xs text-muted">Phrases use the standard Solana path (m/44'/501'/0'/0'), the same as Phantom and Solflare.</p>
+              </>
+            )}
+            <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
+              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
+              <span>Encrypted with your password on this device. It never leaves this device and isn't sent anywhere.</span>
+            </p>
+            {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton disabled={busy} onClick={() => setStep({ kind: "choose" })}>
-                Cancel
+              <GhostButton onClick={cancelOut && start !== "choose" ? cancelOut : backToChoose}>Cancel</GhostButton>
+              <PrimaryButton disabled={!secretInput.trim()} onClick={checkImport}>
+                Continue
+              </PrimaryButton>
+            </div>
+          </>
+        ) : null}
+
+        {step.kind === "confirmImport" ? (
+          <>
+            <h2 className="mt-3 text-2xl font-semibold">Is this your wallet?</h2>
+            <p className="mt-2 text-sm text-pretty text-muted">
+              This {step.secret.kind === "mnemonic" ? "recovery phrase" : "private key"} controls the address below. Check it matches the wallet you expect before saving.
+            </p>
+            <Engraved className="mt-4">
+              <p className="font-mono text-[10px] tracking-[0.2em] text-[#e0b86a] uppercase">Address</p>
+              <p className="mt-1 text-2xl font-semibold tracking-tight">{shortAddr(step.address)}</p>
+              <p data-testid="import-address" className="mt-2 font-mono text-xs break-all text-fg/85">
+                {step.address}
+              </p>
+            </Engraved>
+            {wallets.some((w) => w.address === step.address) ? (
+              <p className="mt-3 text-sm text-danger" role="alert">
+                This wallet is already on this device as "{wallets.find((w) => w.address === step.address)?.name}".
+              </p>
+            ) : null}
+            {nameField}
+            {passwordFields}
+            {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
+            <div className="mt-5 grid grid-cols-2 gap-2">
+              <GhostButton
+                disabled={busy}
+                onClick={() => {
+                  reset();
+                  setStep({ kind: "import" });
+                }}
+              >
+                Back
               </GhostButton>
-              <PrimaryButton disabled={busy || !secretInput.trim()} onClick={() => void finish({ kind: "import", input: secretInput })}>
-                {busy ? "Encrypting…" : "Import"}
+              <PrimaryButton disabled={busy || wallets.some((w) => w.address === step.address)} onClick={() => void finish(step.secret)}>
+                {busy ? "Encrypting…" : "Save wallet"}
               </PrimaryButton>
             </div>
           </>
@@ -434,7 +729,8 @@ function Setup({ onCreated }: { onCreated: (record: VaultRecord, kp: Keypair) =>
 
 /* ---------------- unlock / remove ---------------- */
 
-function Unlock({ vault, onUnlocked, onRemoved }: { vault: VaultRecord; onUnlocked: (kp: Keypair) => void; onRemoved: () => void }) {
+function Unlock({ wallet, switcher, onUnlocked }: { wallet: MainnetWallet; switcher: ReactNode; onUnlocked: (kp: Keypair) => void }) {
+  const vault = wallet.vault;
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -456,11 +752,12 @@ function Unlock({ vault, onUnlocked, onRemoved }: { vault: VaultRecord; onUnlock
   return (
     <div>
       <PageBar title={TITLE} />
-      <div className="px-5 pt-5 pb-10">
-        <Engraved>
+      <div className="px-5 pt-4 pb-10">
+        {switcher}
+        <Engraved className="mt-3">
           <MainnetBadge />
           <p className="mt-3 flex items-center gap-2 text-lg font-semibold">
-            <Lock className="size-4 text-[#e0b86a]" aria-hidden /> Locked
+            <Lock className="size-4 text-[#e0b86a]" aria-hidden /> {wallet.name} is locked
           </p>
           <p className="mt-1 font-mono text-xs text-muted">{shortAddr(vault.address)}</p>
         </Engraved>
@@ -470,7 +767,7 @@ function Unlock({ vault, onUnlocked, onRemoved }: { vault: VaultRecord; onUnlock
             void unlock();
           }}
         >
-          <Field label="Password">
+          <Field label={`Password for ${wallet.name}`}>
             <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
           </Field>
           {error ? <p className="mt-2 text-sm text-danger">{error}</p> : null}
@@ -480,14 +777,14 @@ function Unlock({ vault, onUnlocked, onRemoved }: { vault: VaultRecord; onUnlock
             </PrimaryButton>
           </div>
         </form>
-        <p className="mt-4 text-xs text-pretty text-muted">The wallet locks after 15 minutes without use, and every time the app reloads.</p>
-        <RemoveWallet onRemoved={onRemoved} hint="Forgot the password? Remove the wallet here, then import your recovery phrase again." />
+        <p className="mt-4 text-xs text-pretty text-muted">The wallet locks after 15 minutes without use, when you switch wallets, and every time the app reloads.</p>
+        <RemoveWallet wallet={wallet} hint="Forgot the password? Remove this wallet here, then import its recovery phrase or private key again." />
       </div>
     </div>
   );
 }
 
-function RemoveWallet({ onRemoved, hint }: { onRemoved: () => void; hint?: string }) {
+function RemoveWallet({ wallet, hint }: { wallet: MainnetWallet; hint?: string }) {
   const [open, setOpen] = useState(false);
   const [typed, setTyped] = useState("");
   if (!open)
@@ -495,15 +792,15 @@ function RemoveWallet({ onRemoved, hint }: { onRemoved: () => void; hint?: strin
       <div className="mt-10 text-center">
         {hint ? <p className="mb-2 text-xs text-muted">{hint}</p> : null}
         <button type="button" onClick={() => setOpen(true)} className="text-xs text-danger">
-          Remove wallet from this device
+          Remove "{wallet.name}" from this device
         </button>
       </div>
     );
   return (
     <div className="mt-8 rounded-card border border-danger/60 p-4">
-      <p className="text-sm font-semibold text-danger">Remove wallet from this device</p>
+      <p className="text-sm font-semibold text-danger">Remove "{wallet.name}" from this device</p>
       <p className="mt-1 text-xs text-pretty text-muted">
-        This deletes the encrypted key from this device. Any SOL stays on the blockchain, but you can only get it back with your recovery phrase or private key. Type {REMOVE_CONFIRM_WORD} to confirm.
+        This deletes the encrypted key for {shortAddr(wallet.address)} from this device. Your other mainnet wallets stay. Any SOL stays on the blockchain, but you can only get it back with this wallet's recovery phrase or private key. Type {REMOVE_CONFIRM_WORD} to confirm.
       </p>
       <input value={typed} onChange={(e) => setTyped(e.target.value)} autoCapitalize="characters" placeholder={REMOVE_CONFIRM_WORD} className={`${inputCls} mt-3 font-mono`} />
       <div className="mt-3 grid grid-cols-2 gap-2">
@@ -515,13 +812,7 @@ function RemoveWallet({ onRemoved, hint }: { onRemoved: () => void; hint?: strin
         >
           Keep it
         </GhostButton>
-        <DangerButton
-          disabled={!removeConfirmed(typed)}
-          onClick={() => {
-            removeVaultFromDevice();
-            onRemoved();
-          }}
-        >
+        <DangerButton disabled={!removeConfirmed(typed)} onClick={() => removeWalletFromDevice(wallet.id)}>
           Remove
         </DangerButton>
       </div>
@@ -545,7 +836,8 @@ function QrSvg({ value }: { value: string }) {
   );
 }
 
-function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypair: Keypair; onRemoved: () => void }) {
+function WalletScreen({ wallet, keypair, switcher }: { wallet: MainnetWallet; keypair: Keypair; switcher: ReactNode }) {
+  const vault = wallet.vault;
   const setToast = useVela((state) => state.setToast);
   const openExternal = useVela((state) => state.openExternal);
   const openSwap = useVela((state) => state.openSwap);
@@ -611,7 +903,8 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
         }
       />
       <div className="px-5 pt-4 pb-10">
-        <Engraved>
+        {switcher}
+        <Engraved className="mt-3">
           <div className="flex items-center justify-between">
             <MainnetBadge />
             <a href={solscanAccount(address)} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-muted">
@@ -736,7 +1029,7 @@ function WalletScreen({ vault, keypair, onRemoved }: { vault: VaultRecord; keypa
           )}
         </div>
 
-        <RemoveWallet onRemoved={onRemoved} />
+        <RemoveWallet wallet={wallet} />
       </div>
     </div>
   );

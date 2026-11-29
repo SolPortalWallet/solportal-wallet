@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, Copy, Eye, KeyRound, MoreVertical, Plus, Sparkles } from "lucide-react";
+import { ArrowRight, Check, ChevronDown, Copy, Eye, KeyRound, MoreVertical, Plus, Sparkles } from "lucide-react";
+import { requestMainnetImport } from "@/lib/vela/mainnet-intent";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { formatUsd, shortAddr } from "@/lib/vela/format";
@@ -272,6 +273,7 @@ export function AddWalletSheet() {
   const createWallet = useVela((state) => state.createWallet);
   const addWatchAccount = useVela((state) => state.addWatchAccount);
   const setToast = useVela((state) => state.setToast);
+  const setMore = useVela((state) => state.setMore);
   const [step, setStep] = useState<AddStep>("menu");
   const [name, setName] = useState("");
   const [text, setText] = useState("");
@@ -355,6 +357,17 @@ export function AddWalletSheet() {
         placeholder="e.g. Trading, Savings"
         className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3 text-sm outline-none"
       />
+
+      {step === "menu" || step === "import" ? (
+        <RealKeyNote
+          onOpen={() => {
+            setText("");
+            setSheet(null);
+            requestMainnetImport();
+            setMore("mainnet");
+          }}
+        />
+      ) : null}
 
       {step === "menu" ? (
         <div className="mt-4 space-y-2">
@@ -461,6 +474,24 @@ export function AddWalletSheet() {
         <GhostButton onClick={back}>Back</GhostButton>
       </div>
     </Overlay>
+  );
+}
+
+/** Points real keys away from this unencrypted sandbox sheet, to the encrypted Mainnet Wallet import. */
+function RealKeyNote({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid="real-key-note"
+      className="mt-4 flex w-full items-start gap-3 rounded-card border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-3 text-left active:bg-[#e0b86a]/20"
+    >
+      <KeyRound className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+      <span className="min-w-0 flex-1 text-sm text-pretty text-[#e0b86a]">
+        <span className="font-semibold">Have a real private key or recovery phrase?</span> Import it to your Mainnet Wallet (encrypted)
+      </span>
+      <ArrowRight className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+    </button>
   );
 }
 

@@ -197,6 +197,33 @@ export function parseImport(input: string): StoredSecret {
   return { kind: "secretKey", secretKey: t };
 }
 
+export type ImportMode = "phrase" | "key";
+
+/** Like parseImport, but for one tab: the phrase tab only takes a phrase, the key tab only a base58 key. */
+export function parseImportAs(input: string, mode: ImportMode): StoredSecret {
+  const t = input.trim();
+  if (mode === "key") {
+    if (!t) throw new Error("Paste a base58 private key.");
+    if (/\s/.test(t)) throw new Error("That looks like a recovery phrase. Use the Recovery phrase tab.");
+    if (t.startsWith("[")) throw new Error("Paste the base58 key (one long string), not the [1,2,3…] byte list.");
+    try {
+      keypairFromBase58(t);
+    } catch {
+      throw new Error("That isn't a valid base58 private key. Copy it again from the wallet's Export private key screen.");
+    }
+    return { kind: "secretKey", secretKey: t };
+  }
+  if (!t) throw new Error("Paste a recovery phrase.");
+  const s = parseImport(t);
+  if (s.kind !== "mnemonic") throw new Error("That looks like a private key. Use the Private key tab.");
+  return s;
+}
+
+/** The public address an import would add, derived locally (shown so the user can confirm it before saving). */
+export function importAddress(secret: StoredSecret): string {
+  return keypairFromStored(secret).publicKey.toBase58();
+}
+
 export function checkPassword(password: string, confirm: string): string | null {
   if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
   if (password !== confirm) return "Passwords don't match.";

@@ -19,7 +19,7 @@ import { BackupNudge } from "@/components/vela/backup";
 import { MainnetHome } from "@/components/vela/mainnet-home";
 import { NetworkPill } from "@/components/vela/mainnet-ui";
 import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
-import { MAINNET_VAULT_KEY } from "@/lib/vela/mainnet-core";
+import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
@@ -33,7 +33,7 @@ export function HomeView() {
 
 function hasMainnetVault(): boolean {
   try {
-    return localStorage.getItem(MAINNET_VAULT_KEY) !== null;
+    return hasAnyMainnetWallet(localStorage);
   } catch {
     return false;
   }

@@ -76,7 +76,11 @@ export type WalletNetworkState = {
   ready: boolean;
   network: WalletNetwork;
   vault: VaultRecord | null;
-  /** The mainnet address, readable without unlocking (it is stored next to the ciphertext). */
+  /** Name of the active Mainnet Wallet (several can live on one device). */
+  mainnetName: string | null;
+  /** How many Mainnet Wallets are on this device. */
+  walletCount: number;
+  /** The ACTIVE mainnet address, readable without unlocking (it is stored next to the ciphertext). */
   mainnetAddress: string | null;
   /** The unlocked key for `mainnetAddress`, or null while locked. Never persist or log it. */
   keypair: Keypair | null;
@@ -90,6 +94,8 @@ export type WalletNetworkState = {
  */
 export function useWalletNetwork(): WalletNetworkState {
   const [vault, setVault] = useState<VaultRecord | null>(null);
+  const [name, setName] = useState<string | null>(null);
+  const [walletCount, setWalletCount] = useState(0);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [pref, setPref] = useState<NetworkPreference>(null);
   const [ready, setReady] = useState(false);
@@ -103,8 +109,11 @@ export function useWalletNetwork(): WalletNetworkState {
     void loadMainnet().then((m) => {
       if (!live) return;
       const sync = () => {
-        const v = m.readVault();
+        const active = m.readActiveWallet();
+        const v = active?.vault ?? null;
         setVault(v);
+        setName(active?.name ?? null);
+        setWalletCount(m.readWallets().length);
         const kp = m.getSession();
         setKeypair(kp && v && kp.publicKey.toBase58() === v.address ? kp : null);
       };
@@ -139,6 +148,8 @@ export function useWalletNetwork(): WalletNetworkState {
     ready,
     network,
     vault,
+    mainnetName: vault ? name : null,
+    walletCount,
     mainnetAddress: vault?.address ?? null,
     keypair: network === "mainnet" ? keypair : null,
     unlocked: network === "mainnet" && keypair !== null,

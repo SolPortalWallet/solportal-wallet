@@ -21,7 +21,6 @@ import {
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_CAP_MESSAGE,
-  parseVaultRecord,
   type VaultRecord,
 } from "@/lib/vela/mainnet-core";
 import {
@@ -32,6 +31,15 @@ import {
   sizeComputeUnits,
 } from "@/lib/vela/priority-fee";
 import { landTransaction, type LandingRpc } from "@/lib/vela/tx-landing";
+import {
+  activeWallet,
+  addWallet,
+  listWallets,
+  removeWallet,
+  renameWallet,
+  setActiveWallet,
+  type MainnetWallet,
+} from "@/lib/vela/mainnet-wallets";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
@@ -42,15 +50,33 @@ export const IDLE_LOCK_MS = 15 * 60 * 1000;
 
 /* ---------------- storage (ciphertext only) ---------------- */
 
+/** The ACTIVE Mainnet Wallet's vault (the v1 vault unless the user switched). Everything signs with this one. */
 export function readVault(): VaultRecord | null {
   try {
-    return parseVaultRecord(localStorage.getItem(MAINNET_VAULT_KEY));
+    return activeWallet(localStorage)?.vault ?? null;
   } catch {
     return null;
   }
 }
 
-/** Refuses to overwrite an existing vault: the user must remove it explicitly first. */
+/** Every Mainnet Wallet on this device, the original (v1) first. Addresses only; keys stay encrypted. */
+export function readWallets(): MainnetWallet[] {
+  try {
+    return listWallets(localStorage);
+  } catch {
+    return [];
+  }
+}
+
+export function readActiveWallet(): MainnetWallet | null {
+  try {
+    return activeWallet(localStorage);
+  } catch {
+    return null;
+  }
+}
+
+/** Refuses to overwrite an existing vault: the user must remove it explicitly first. Used for the FIRST wallet only. */
 export function writeVault(record: VaultRecord): void {
   if (localStorage.getItem(MAINNET_VAULT_KEY)) throw new Error("A mainnet wallet already exists on this device.");
   localStorage.setItem(MAINNET_VAULT_KEY, JSON.stringify(record));
@@ -58,10 +84,36 @@ export function writeVault(record: VaultRecord): void {
   void navigator.storage?.persist?.().catch(() => false);
 }
 
-/** The ONLY place the vault is deleted. Called from the typed-confirmation Remove flow. */
-export function removeVaultFromDevice(): void {
+/**
+ * Saves another encrypted wallet next to the first, makes it active and unlocks it with the key
+ * that was just derived (the previous wallet's key is wiped first). Never touches the v1 vault.
+ */
+export function addMainnetWallet(name: string, record: VaultRecord, kp: Keypair): MainnetWallet {
+  if (kp.publicKey.toBase58() !== record.address) throw new Error("Key and vault don't match. Nothing was saved.");
   lock();
-  localStorage.removeItem(MAINNET_VAULT_KEY);
+  const w = addWallet(localStorage, { name, vault: record });
+  void navigator.storage?.persist?.().catch(() => false);
+  setSession(kp);
+  return w;
+}
+
+/** Makes another wallet active. Always locks first, so the previous key leaves memory; the target asks for its own password. */
+export function switchWallet(id: string): void {
+  lock();
+  setActiveWallet(localStorage, id);
+  listeners.forEach((l) => l());
+}
+
+export function renameMainnetWallet(id: string, name: string): void {
+  renameWallet(localStorage, id, name);
+  listeners.forEach((l) => l());
+}
+
+/** The ONLY place a vault is deleted. Called from the typed-confirmation Remove flow, for one wallet. */
+export function removeWalletFromDevice(id: string): void {
+  lock();
+  removeWallet(localStorage, id);
+  listeners.forEach((l) => l());
 }
 
 export function hasAcked(): boolean {
