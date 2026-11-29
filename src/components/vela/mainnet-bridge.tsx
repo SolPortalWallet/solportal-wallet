@@ -19,6 +19,8 @@ import {
 } from "@/lib/vela/bridge";
 import { base58Encode } from "@/lib/vela/crypto";
 import { formatSol } from "@/lib/vela/mainnet-core";
+import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
+import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import type { WalletNetworkState } from "@/lib/vela/network";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBanner, MainnetUnlock, SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -127,12 +129,12 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
     let live = true;
     void (async () => {
       try {
-        const [{ summarizeTx }, m, { PublicKey }] = await Promise.all([import("../../../extension/src/shared/summary.ts"), import("@/lib/vela/mainnet"), import("@solana/web3.js")]);
+        const [{ summarizeTx }, m, { PublicKey }] = await importFresh(() => Promise.all([import("../../../extension/src/shared/summary.ts"), import("@/lib/vela/mainnet"), import("@solana/web3.js")]));
         const summaries: TxSummary[] = [];
         for (const t of txs) summaries.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner), "mainnet"));
         if (live) setAnalysis({ loading: false, summaries, error: null });
       } catch (e) {
-        if (live) setAnalysis({ loading: false, summaries: [], error: e instanceof Error ? e.message : "Couldn't read this transaction." });
+        if (live) setAnalysis({ loading: false, summaries: [], error: chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't read this transaction.") });
       }
     })();
     return () => {
@@ -154,8 +156,13 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
     if (busy) return;
     setBusy(true);
     setError(null);
+    // Signing/sending: a stale-deploy failure in here shows the reload banner instead of reloading.
+    await runCritical(approveInner);
+  }
+
+  async function approveInner() {
     try {
-      const m = await import("@/lib/vela/mainnet");
+      const m = await loadMainnet();
       const kp = m.getSession();
       if (!kp || kp.publicKey.toBase58() !== owner) throw new Error("Wallet locked. Unlock and try again.");
       if (req.method === "standard:connect") {
@@ -163,7 +170,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
         return;
       }
       if (req.method === "solana:signMessage") {
-        const { signMessage } = await import("../../../extension/src/shared/sign.ts");
+        const { signMessage } = await importFresh(() => import("../../../extension/src/shared/sign.ts"));
         const msg = Buffer.from(req.payload!.message!, "base64");
         const sig = signMessage(new Uint8Array(msg), kp);
         m.touch();
@@ -182,8 +189,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       }
       onDone(okMessage(req.id, { signedTransactions: signed.map((s) => Buffer.from(s.serialize()).toString("base64")), signatures: signed.map((s) => base58Encode(s.signatures[0]!)) }));
     } catch (e) {
-      const m = await import("@/lib/vela/mainnet");
-      setError(m.errText(e));
+      setError(await mainnetErrText(e));
       setBusy(false);
       setAttempt((a) => a + 1);
     }

@@ -62,6 +62,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { useMarket } from "@/lib/vela/use-market";
+import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
@@ -891,7 +892,7 @@ function SendPanel({
     setError(null);
     setStage({ kind: "sending", sig: null });
     try {
-      const sig = await signAndSend(p, (s) => setStage({ kind: "sending", sig: s }));
+      const sig = await runCritical(() => signAndSend(p, (s) => setStage({ kind: "sending", sig: s })));
       setStage({ kind: "done", sig, to: sentTo, lamports: sentLamports });
       onDone();
     } catch (e) {

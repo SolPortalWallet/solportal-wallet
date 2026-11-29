@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
 import type { VaultRecord } from "@/lib/vela/mainnet-core";
+import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 
 export type WalletNetwork = "mainnet" | "sandbox";
 export type NetworkPreference = WalletNetwork | null;
@@ -99,7 +100,7 @@ export function useWalletNetwork(): WalletNetworkState {
     const readPref = () => setPref(readPreference());
     runPreferenceReset();
     readPref();
-    void import("@/lib/vela/mainnet").then((m) => {
+    void loadMainnet().then((m) => {
       if (!live) return;
       const sync = () => {
         const v = m.readVault();

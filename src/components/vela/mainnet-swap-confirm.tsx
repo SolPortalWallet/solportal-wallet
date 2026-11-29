@@ -10,6 +10,7 @@ import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { useMarket } from "@/lib/vela/use-market";
+import { chunkErrorText, runCritical } from "@/lib/vela/chunk-reload";
 
 export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
 
@@ -29,6 +30,8 @@ function droppedUnlanded(e: unknown): boolean {
 }
 
 function errMessage(e: unknown): string {
+  const stale = chunkErrorText(e);
+  if (stale) return stale;
   const raw = e instanceof Error ? e.message : String(e);
   if (/0x1771|SlippageToleranceExceeded|Custom":6001/i.test(raw)) return "The price moved past your slippage, so the swap failed on-chain. Nothing was swapped (only the network fee was used).";
   if (/InstructionError|InsufficientFunds|insufficient lamports|"Custom"/i.test(raw)) return readableSwapError(raw);
@@ -107,10 +110,12 @@ export function MainnetSwapConfirm({
     let sig: string | null = null;
     try {
       // Rebuilds with a fresh quote + blockhash, re-checks it against this review, then lands it.
-      const done = await sendPreparedSwap(prepared, (s) => {
-        sig = s;
-        setStage({ kind: "sending", sig: s });
-      });
+      const done = await runCritical(() =>
+        sendPreparedSwap(prepared, (s) => {
+          sig = s;
+          setStage({ kind: "sending", sig: s });
+        }),
+      );
       setStage({ kind: "done", sig: done });
     } catch (e) {
       setStage({ kind: "error", message: errMessage(e), sig, expired: droppedUnlanded(e) });

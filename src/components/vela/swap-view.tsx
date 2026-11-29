@@ -38,6 +38,7 @@ import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/
 import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
 import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
+import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -84,7 +85,7 @@ export function SwapView() {
     setAccountStateFailed(false);
     if (!mainnetAddress) return;
     let live = true;
-    void import("@/lib/vela/mainnet-swap-client")
+    void importFresh(() => import("@/lib/vela/mainnet-swap-client"))
       .then((m) => m.swapAccountState(mainnetAddress, inTok.mint, outTok.mint))
       .then(
         (v) => live && setAccountState(v),
@@ -218,7 +219,7 @@ export function SwapView() {
     setPreparing(true);
     setMainnetError(null);
     try {
-      const { prepareMainnetSwap } = await import("@/lib/vela/mainnet-swap-client");
+      const { prepareMainnetSwap } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
       const solPrice = market.tokens.SOL?.priceUsd ?? null;
       const p = await prepareMainnetSwap({
         inputMint: inTok.mint,
@@ -230,7 +231,7 @@ export function SwapView() {
       });
       setPrepared(p);
     } catch (e) {
-      setMainnetError(e instanceof Error ? e.message : "Couldn't prepare the swap.");
+      setMainnetError(chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't prepare the swap."));
     } finally {
       setPreparing(false);
     }

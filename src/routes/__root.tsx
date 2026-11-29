@@ -3,6 +3,8 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { useEffect } from "react";
 import { installCrashReporter } from "@/lib/vela/crash-report";
+import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
+import { installUpdateCheck } from "@/lib/vela/update-check";
 import { DEFAULT_CARD_SKIN_SRC } from "@/lib/vela/card-skins";
 import appCss from "../styles.css?url";
 
@@ -46,6 +48,15 @@ export const Route = createRootRoute({
 
 function CrashReporter() {
   useEffect(() => installCrashReporter(), []);
+  // Stale-deploy guard (one reload on a missing chunk) + the light "Update available" check.
+  useEffect(() => {
+    const offGuard = installChunkReloadGuard();
+    const offCheck = installUpdateCheck();
+    return () => {
+      offGuard();
+      offCheck();
+    };
+  }, []);
   return null;
 }
 

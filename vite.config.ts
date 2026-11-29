@@ -142,6 +142,13 @@ function authPopupPlugin(): Plugin {
   };
 }
 
+/**
+ * Build identity, baked into both the client and the server bundles. The client compares its own
+ * value with /api/version to notice a newer deploy ("Update available. Tap to reload").
+ */
+const BUILD_ID =
+  process.env.VERCEL_GIT_COMMIT_SHA || process.env.VERCEL_DEPLOYMENT_ID || `build-${Date.now().toString(36)}`;
+
 // `0.0.0.0:8080` is the live-preview contract — don't change host/port.
 // The dev server starts once `src/router.tsx` and `src/routes/` exist — see
 // AGENTS.md § "First scaffold".
@@ -157,6 +164,7 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  define: { __SP_BUILD_ID__: JSON.stringify(command === "build" ? BUILD_ID : "dev") },
   plugins: [
     pgliteBootstrapPlugin(),
     // Before tanstackStart so /auth/popup never falls through to the SPA.

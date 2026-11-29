@@ -1,25 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
+import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
-// After a deploy, an open tab can ask for a chunk that no longer exists ("Load failed" on iOS). Reload once to pick up the new build.
-function lazyPage<T extends ComponentType>(load: () => Promise<{ default: T }>) {
-  return lazy(() =>
-    load()
-      .then((mod) => {
-        sessionStorage.removeItem("sp-chunk-reload");
-        return mod;
-      })
-      .catch((error: unknown) => {
-        if (typeof window !== "undefined" && !sessionStorage.getItem("sp-chunk-reload")) {
-          sessionStorage.setItem("sp-chunk-reload", "1");
-          window.location.reload();
-          return new Promise<never>(() => {});
-        }
-        throw error;
-      }),
-  );
-}
-const DevnetPage = lazyPage(() => import("@/components/vela/devnet-page"));
-const MainnetPage = lazyPage(() => import("@/components/vela/mainnet-page"));
+// After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
+const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
+const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   ArrowDownLeft,

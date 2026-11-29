@@ -3,6 +3,8 @@ import { Check, ChevronsRight, Lock, RefreshCw } from "lucide-react";
 import { WrongPasswordError, swipeConfirms, swipeProgress, unlockVaultRecord, type VaultRecord } from "@/lib/vela/mainnet-core";
 import type { WalletNetwork } from "@/lib/vela/network";
 import { shortAddr } from "@/lib/vela/format";
+import { chunkErrorText } from "@/lib/vela/chunk-reload";
+import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -80,10 +82,10 @@ export function MainnetUnlock({ vault, purpose }: { vault: VaultRecord; purpose:
     try {
       const kp = await unlockVaultRecord(vault, password);
       setPassword("");
-      const m = await import("@/lib/vela/mainnet");
+      const m = await loadMainnet();
       m.setSession(kp);
     } catch (err) {
-      setError(err instanceof WrongPasswordError ? "Wrong password." : err instanceof Error ? err.message : "Couldn't unlock.");
+      setError(err instanceof WrongPasswordError ? "Wrong password." : (chunkErrorText(err) ?? (err instanceof Error ? err.message : "Couldn't unlock.")));
     } finally {
       setBusy(false);
     }

@@ -12,6 +12,8 @@ import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/component
 import { MainnetBadge, MainnetBanner, MainnetUnlock, NetworkPill, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { useMarket } from "@/lib/vela/use-market";
+import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
+import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
   { kind: "empty", title: "Empty accounts", hint: "Nothing to burn, just rent to reclaim" },
@@ -35,12 +37,11 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const scan = useCallback(async () => {
     setScanError(null);
     try {
-      const m = await import("@/lib/vela/mainnet");
+      const m = await loadMainnet();
       setAccounts(await m.getTokenAccounts(address));
       setSelected(null);
     } catch (e) {
-      const m = await import("@/lib/vela/mainnet");
-      setScanError(m.errText(e));
+      setScanError(await mainnetErrText(e));
     }
   }, [address]);
   useEffect(() => {
@@ -67,10 +68,10 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
     setError(null);
     setRun({ kind: "preparing" });
     try {
-      const { prepareIncineration } = await import("@/lib/vela/mainnet-incinerator-client");
+      const { prepareIncineration } = await importFresh(() => import("@/lib/vela/mainnet-incinerator-client"));
       setRun({ kind: "confirm", prepared: await prepareIncineration(address, chosen, feeBps, feeWallet) });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't simulate.");
+      setError(chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't simulate."));
       setRun({ kind: "idle" });
     }
   }
@@ -144,13 +145,21 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
             const progress = prepared.batches.map(() => ({}));
             setRun({ kind: "sending", prepared, progress });
             try {
-              const { sendIncineration } = await import("@/lib/vela/mainnet-incinerator-client");
-              const sigs = await sendIncineration(address, prepared, feeWallet, (i, state) =>
-                setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r)),
-              );
+              // In flight: a stale-deploy failure shows the reload banner instead of reloading mid-burn.
+              const sigs = await runCritical(async () => {
+                const { sendIncineration } = await importFresh(() => import("@/lib/vela/mainnet-incinerator-client"));
+                return sendIncineration(address, prepared, feeWallet, (i, state) =>
+                  setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r)),
+                );
+              });
               setRun({ kind: "done", prepared, sigs });
-            } catch {
-              /* the failing batch shows its error in the sheet */
+            } catch (e) {
+              // The failing batch shows its error in the sheet; a missing chunk means nothing was sent yet.
+              const friendly = chunkErrorText(e);
+              if (friendly) {
+                setError(friendly);
+                setRun({ kind: "idle" });
+              }
             }
           }}
           onFinished={() => {

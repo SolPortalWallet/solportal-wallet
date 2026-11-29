@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import type { MainnetTokenAccount } from "@/lib/vela/mainnet";
+import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 
 export type MainnetHoldings = {
   solLamports: number | null;
@@ -21,13 +22,12 @@ export function useMainnetHoldings(address: string | null): MainnetHoldings {
     setLoading(true);
     setError(null);
     try {
-      const m = await import("@/lib/vela/mainnet");
+      const m = await loadMainnet();
       const [bal, list] = await Promise.all([m.getBalanceLamports(address), m.getTokenAccounts(address)]);
       setSol(bal);
       setTokens(list);
     } catch (e) {
-      const m = await import("@/lib/vela/mainnet");
-      setError(m.errText(e));
+      setError(await mainnetErrText(e));
     } finally {
       setLoading(false);
     }

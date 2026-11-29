@@ -32,6 +32,7 @@ import {
   sizeComputeUnits,
 } from "@/lib/vela/priority-fee";
 import { landTransaction, type LandingRpc } from "@/lib/vela/tx-landing";
+import { chunkErrorText } from "@/lib/vela/chunk-reload";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -159,6 +160,8 @@ function conn(): Connection {
 }
 
 export function errText(error: unknown): string {
+  const stale = chunkErrorText(error);
+  if (stale) return stale;
   const raw = error instanceof Error ? error.message : String(error);
   if (/load failed/i.test(raw)) return "Connection dropped. Check your signal and try again.";
   if (/insufficient funds for rent|InsufficientFundsForRent/i.test(raw))

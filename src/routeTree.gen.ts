@@ -33,6 +33,7 @@ import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
+import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 
 const IndexRoute = IndexRouteImport.update({
@@ -155,6 +156,11 @@ const ApiTokenSearchRoute = ApiTokenSearchRouteImport.update({
   path: '/api/token-search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiVersionRoute = ApiVersionRouteImport.update({
+  id: '/api/version',
+  path: '/api/version',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiWalletRoute = ApiWalletRouteImport.update({
   id: '/api/wallet',
   path: '/api/wallet',
@@ -186,6 +192,7 @@ export interface FileRoutesByFullPath {
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
 }
 export interface FileRoutesByTo {
@@ -213,6 +220,7 @@ export interface FileRoutesByTo {
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
 }
 export interface FileRoutesById {
@@ -241,6 +249,7 @@ export interface FileRoutesById {
   '/api/token': typeof ApiTokenRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
 }
 export interface FileRouteTypes {
@@ -270,6 +279,7 @@ export interface FileRouteTypes {
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/version'
     | '/api/wallet'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -297,6 +307,7 @@ export interface FileRouteTypes {
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/version'
     | '/api/wallet'
   id:
     | '__root__'
@@ -324,6 +335,7 @@ export interface FileRouteTypes {
     | '/api/token'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/version'
     | '/api/wallet'
   fileRoutesById: FileRoutesById
 }
@@ -352,6 +364,7 @@ export interface RootRouteChildren {
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
+  ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
 }
 
@@ -525,6 +538,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/version': {
+      id: '/api/version'
+      path: '/api/version'
+      fullPath: '/api/version'
+      preLoaderRoute: typeof ApiVersionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/wallet': {
       id: '/api/wallet'
       path: '/api/wallet'
@@ -560,6 +580,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
+  ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
 }
 export const routeTree = rootRouteImport

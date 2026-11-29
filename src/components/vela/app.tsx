@@ -9,6 +9,7 @@ import { MoreView } from "@/components/vela/more-view";
 import { Onboarding } from "@/components/vela/onboarding";
 import { Sheets } from "@/components/vela/sheets";
 import { SwapView } from "@/components/vela/swap-view";
+import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
@@ -47,6 +48,7 @@ export function VelaApp() {
         </div>
         {(wallet || watchAddress) && !browser ? <Nav tab={tab} onTab={setTab} /> : null}
         <Sheets />
+        <UpdateBar />
         {wallet || watchAddress ? <BrowserView /> : null}
         {toast ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-24 z-50 rounded-control border border-line bg-surface px-4 py-3 text-sm text-fg">
