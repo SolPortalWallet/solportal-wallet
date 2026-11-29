@@ -1,7 +1,9 @@
 /**
  * Client side of Mainnet Swap (beta): ask /api/swap-build for the unsigned transaction, check it,
  * simulate it through /api/rpc and work out everything the confirm screen shows. Signing happens
- * only in sendPreparedSwap, after the swipe.
+ * only in sendPreparedSwap, after the swipe: it REBUILDS the swap (fresh quote, fresh blockhash),
+ * checks it against what the user confirmed, then signs and lands it straight away. A blockhash
+ * from review time can be most of its ~60-90 s life old by the swipe, which is how swaps expired.
  */
 import { Buffer } from "buffer";
 import { VersionedTransaction } from "@solana/web3.js";
@@ -9,6 +11,7 @@ import { summarizeTx, type TxSummary } from "../../../extension/src/shared/summa
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
 import { mainnetConnection, signAndSendVersioned } from "@/lib/vela/mainnet";
 import {
+  checkRebuiltSwap,
   pickFeeMint,
   platformFeeRaw,
   swapCapCheck,
@@ -21,8 +24,20 @@ import {
 import { findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { PublicKey } from "@solana/web3.js";
+import { assertPriorityWithinCap, readComputeBudget, SWAP_PRIORITY_GUARD_LAMPORTS } from "@/lib/vela/priority-fee";
+
+export type SwapRequest = {
+  inputMint: string;
+  outputMint: string;
+  amountRaw: string;
+  slippageBps: number;
+  user: string;
+  solPriceUsd: number | null;
+};
 
 export type PreparedSwap = {
+  /** What was asked, so the swipe can rebuild the same swap. */
+  request: SwapRequest;
   build: SwapBuildResponse;
   tx: VersionedTransaction;
   summary: TxSummary;
@@ -38,14 +53,14 @@ export type PreparedSwap = {
   preparedAt: number;
 };
 
-export async function prepareMainnetSwap(args: {
-  inputMint: string;
-  outputMint: string;
-  amountRaw: string;
-  slippageBps: number;
-  user: string;
-  solPriceUsd: number | null;
-}): Promise<PreparedSwap> {
+/** Priority fee in the exact message, read from its ComputeBudget instructions. */
+export function swapComputeBudget(tx: VersionedTransaction) {
+  const keys = tx.message.staticAccountKeys;
+  return readComputeBudget(tx.message.compiledInstructions.map((ix) => ({ programId: keys[ix.programIdIndex]?.toBase58() ?? "", data: ix.data })));
+}
+
+/** Asks /api/swap-build and checks the transaction it returns (fee payer, signers, pair, priority cap). */
+export async function fetchSwapBuild(args: SwapRequest): Promise<{ body: SwapBuildResponse; tx: VersionedTransaction; bytes: Uint8Array }> {
   const res = await fetch("/api/swap-build", {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -64,6 +79,13 @@ export async function prepareMainnetSwap(args: {
   if (body.quote.inputMint !== args.inputMint || body.quote.outputMint !== args.outputMint || body.quote.inAmount !== args.amountRaw) {
     throw new Error("The swap came back for a different pair or amount. Nothing was signed.");
   }
+  assertPriorityWithinCap(swapComputeBudget(tx), SWAP_PRIORITY_GUARD_LAMPORTS);
+  return { body, tx, bytes };
+}
+
+export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwap> {
+  const { body, tx, bytes } = await fetchSwapBuild(args);
+  const user = new PublicKey(args.user);
 
   const summary = await summarizeTx(mainnetConnection(), bytes, user, "mainnet");
   let networkFeeLamports = summary.simulation.ok ? Math.round(summary.simulation.feeSol * LAMPORTS) : 0;
@@ -92,6 +114,7 @@ export async function prepareMainnetSwap(args: {
     simulatedOutflowLamports,
   });
   return {
+    request: args,
     build: body,
     tx,
     summary,
@@ -105,16 +128,46 @@ export async function prepareMainnetSwap(args: {
   };
 }
 
-/** Signs the exact simulated transaction in memory and sends it once; resolves when confirmed. */
-export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) => void): Promise<string> {
+/** A rebuilt swap that no longer matches the review: the confirm sheet asks for a new review. */
+export class SwapNeedsReviewError extends Error {
+  readonly needsReview = true;
+}
+
+export type SendSwapDeps = {
+  build?: (args: SwapRequest) => Promise<{ body: SwapBuildResponse; tx: VersionedTransaction }>;
+  signAndSend?: typeof signAndSendVersioned;
+};
+
+/**
+ * After the swipe: rebuild the swap now (fresh quote + fresh blockhash), check it against what the
+ * user confirmed (pair, amount, fee terms, fee account, minimum received within slippage, cap,
+ * priority fee), then sign in memory and land it (send, rebroadcast every ~2 s, poll).
+ */
+export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) => void, deps: SendSwapDeps = {}): Promise<string> {
   if (!p.summary.simulation.ok) throw new Error("The simulation failed, so this swap wasn't sent.");
   if (!p.cap.ok) throw new Error(p.cap.reason);
-  return signAndSendVersioned(
-    p.tx,
-    p.build.lastValidBlockHeight,
-    () => {
-      // Cap re-check right before signing (the swipe could come long after the review).
-      if (!p.cap.ok) throw new Error(p.cap.reason);
+  const { body, tx } = await (deps.build ?? fetchSwapBuild)(p.request);
+  const check = checkRebuiltSwap(p.build, body);
+  if (!check.ok) throw new SwapNeedsReviewError(check.reason);
+  // Cap on the rebuilt quote; SOL outflow from the reviewed simulation (same input amount, same accounts).
+  const cap = swapCapCheck({
+    inputMint: body.quote.inputMint,
+    outputMint: body.quote.outputMint,
+    inAmount: body.quote.inAmount,
+    outAmount: body.quote.outAmount,
+    feeRaw: platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.platformFeeAmount),
+    feeSide: body.fee?.side ?? null,
+    swapUsdValue: body.quote.swapUsdValue,
+    solPriceUsd: p.request.solPriceUsd,
+    simulatedOutflowLamports: p.simulatedOutflowLamports,
+  });
+  if (!cap.ok) throw new SwapNeedsReviewError(cap.reason);
+  return (deps.signAndSend ?? signAndSendVersioned)(
+    tx,
+    body.lastValidBlockHeight,
+    (signing) => {
+      // Last look at the exact bytes being signed.
+      assertPriorityWithinCap(swapComputeBudget(signing), SWAP_PRIORITY_GUARD_LAMPORTS);
     },
     onSent,
   );

@@ -5,6 +5,7 @@
  */
 import { Buffer } from "buffer";
 import {
+  ComputeBudgetProgram,
   Connection,
   PublicKey,
   SystemProgram,
@@ -23,6 +24,14 @@ import {
   parseVaultRecord,
   type VaultRecord,
 } from "@/lib/vela/mainnet-core";
+import {
+  assertPriorityWithinCap,
+  pickPriorityMicroLamports,
+  readComputeBudget,
+  SEND_PRIORITY_MAX_LAMPORTS,
+  sizeComputeUnits,
+} from "@/lib/vela/priority-fee";
+import { landTransaction, type LandingRpc } from "@/lib/vela/tx-landing";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -186,8 +195,15 @@ export async function rentMinLamports(): Promise<number> {
   }
 }
 
+/** Compute budget picked at review time and kept for the send, so the fee shown is the fee paid. */
+export type Priority = { microLamports: number; units: number };
+
 export type Prepared = {
   tx: Transaction;
+  from: string;
+  to: string;
+  lamports: number;
+  priority: Priority;
   lastValidBlockHeight: number;
   feeLamports: number;
   sim: { ok: true; unitsConsumed: number | null } | { ok: false; error: string };
@@ -201,74 +217,136 @@ function simError(err: unknown, logs: string[] | null | undefined): string {
   return `Simulation failed: ${JSON.stringify(err).slice(0, 140)}`;
 }
 
-/** Builds the transfer, asks the real fee, and simulates it (no signature needed). */
-export async function prepareTransfer(from: string, to: string, lamports: number): Promise<Prepared> {
-  if (overCap(lamports)) throw new Error(OVER_CAP_MESSAGE);
+/** Recent prioritization fees (micro-lamports per CU) for these writable accounts; [] on failure. */
+export async function recentPriorityFees(writable: string[]): Promise<number[]> {
+  try {
+    const list = await conn().getRecentPrioritizationFees({ lockedWritableAccounts: writable.slice(0, 128).map((a) => new PublicKey(a)) });
+    return list.map((f) => f.prioritizationFee);
+  } catch {
+    return [];
+  }
+}
+
+/** Plain transfer CU fallback when simulation can't tell (2 compute budget ixs + 1 transfer ≈ 450). */
+const TRANSFER_CU_FALLBACK = 3_000;
+const SIM_CU_LIMIT = 200_000;
+
+export function buildTransferTx(from: string, to: string, lamports: number, priority: Priority, blockhash: string, lastValidBlockHeight: number): Transaction {
   const payer = new PublicKey(from);
-  const { blockhash, lastValidBlockHeight } = await conn().getLatestBlockhash("confirmed");
-  const tx = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(
+  return new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(
+    ComputeBudgetProgram.setComputeUnitLimit({ units: priority.units }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority.microLamports }),
     SystemProgram.transfer({ fromPubkey: payer, toPubkey: new PublicKey(to), lamports }),
   );
-  const message = tx.compileMessage();
-  let feeLamports = DEFAULT_FEE_LAMPORTS;
-  try {
-    const fee = await conn().getFeeForMessage(message, "confirmed");
-    if (typeof fee.value === "number") feeLamports = fee.value;
-  } catch {
-    /* fall back to the base fee */
-  }
+}
+
+/**
+ * Builds the transfer with a priority fee, sizes its compute limit from simulation, asks the real
+ * fee for the final message. Pass `priority` to reuse an earlier pick (send-all re-prepares).
+ */
+export async function prepareTransfer(from: string, to: string, lamports: number, opts: { priority?: Priority } = {}): Promise<Prepared> {
+  if (overCap(lamports)) throw new Error(OVER_CAP_MESSAGE);
+  const [{ blockhash, lastValidBlockHeight }, fees] = await Promise.all([
+    conn().getLatestBlockhash("confirmed"),
+    opts.priority ? Promise.resolve([] as number[]) : recentPriorityFees([from, to]),
+  ]);
   let sim: Prepared["sim"];
+  let units = opts.priority?.units ?? TRANSFER_CU_FALLBACK;
+  const simPrice = opts.priority?.microLamports ?? pickPriorityMicroLamports(fees, TRANSFER_CU_FALLBACK);
   try {
-    const res = await conn().simulateTransaction(new VersionedTransaction(message), { sigVerify: false, commitment: "confirmed" });
-    sim = res.value.err ? { ok: false, error: simError(res.value.err, res.value.logs) } : { ok: true, unitsConsumed: res.value.unitsConsumed ?? null };
+    const probe = buildTransferTx(from, to, lamports, { microLamports: simPrice, units: SIM_CU_LIMIT }, blockhash, lastValidBlockHeight);
+    const res = await conn().simulateTransaction(new VersionedTransaction(probe.compileMessage()), { sigVerify: false, commitment: "confirmed" });
+    if (res.value.err) sim = { ok: false, error: simError(res.value.err, res.value.logs) };
+    else {
+      sim = { ok: true, unitsConsumed: res.value.unitsConsumed ?? null };
+      if (!opts.priority) units = sizeComputeUnits(res.value.unitsConsumed, TRANSFER_CU_FALLBACK);
+    }
   } catch (error) {
     sim = { ok: false, error: `Couldn't simulate: ${errText(error)}` };
   }
-  return { tx, lastValidBlockHeight, feeLamports, sim };
+  const priority: Priority = opts.priority ?? { units, microLamports: pickPriorityMicroLamports(fees, units) };
+  const tx = buildTransferTx(from, to, lamports, priority, blockhash, lastValidBlockHeight);
+  let feeLamports = DEFAULT_FEE_LAMPORTS + Math.ceil((priority.units * priority.microLamports) / 1_000_000);
+  try {
+    const fee = await conn().getFeeForMessage(tx.compileMessage(), "confirmed");
+    if (typeof fee.value === "number") feeLamports = fee.value;
+  } catch {
+    /* fall back to base + priority */
+  }
+  return { tx, from, to, lamports, priority, lastValidBlockHeight, feeLamports, sim };
 }
 
-/** Signs with the in-memory key, sends once through /api/rpc, then polls until confirmed. */
-export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): Promise<string> {
-  const kp = getSession();
-  if (!kp) throw new Error("Wallet locked. Unlock and try again; nothing was sent.");
-  // Re-check the cap on the exact bytes about to be signed (System transfer: u32 index, u64 lamports).
-  for (const ix of p.tx.instructions) {
+/** Checks a transfer about to be signed: compute budget within cap + exactly one capped System transfer. */
+export function checkTransferTx(tx: Transaction): void {
+  const cb = readComputeBudget(tx.instructions.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data })));
+  assertPriorityWithinCap(cb, SEND_PRIORITY_MAX_LAMPORTS);
+  let transfers = 0;
+  for (const ix of tx.instructions) {
+    if (ix.programId.equals(ComputeBudgetProgram.programId) && (ix.data[0] === 2 || ix.data[0] === 3)) continue;
     if (!ix.programId.equals(SystemProgram.programId) || ix.data.length < 12 || ix.data.readUInt32LE(0) !== 2) {
       throw new Error("Only plain SOL transfers are allowed in the beta. Nothing was sent.");
     }
     if (overCap(Number(ix.data.readBigUInt64LE(4)))) throw new Error(OVER_CAP_MESSAGE);
+    transfers++;
   }
-  p.tx.sign(kp);
-  touch();
-  const sig = await conn().sendRawTransaction(p.tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
-  onSent?.(sig);
-  return waitForConfirmation(sig, p.lastValidBlockHeight);
+  if (transfers !== 1) throw new Error("Only plain SOL transfers are allowed in the beta. Nothing was sent.");
 }
 
-/** Polls (HTTP only) until confirmed, failed, expired or 90 s. */
-export async function waitForConfirmation(sig: string, lastValidBlockHeight: number): Promise<string> {
-  const started = Date.now();
-  while (Date.now() - started < 90_000) {
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-    let status;
-    try {
-      ({ value: [status] } = await conn().getSignatureStatuses([sig]));
-    } catch {
-      continue;
-    }
-    if (status?.err) throw new Error(`Transaction failed on mainnet: ${JSON.stringify(status.err).slice(0, 120)}`);
-    if (status && (status.confirmationStatus === "confirmed" || status.confirmationStatus === "finalized")) return sig;
-    if (!status) {
-      try {
-        const height = await conn().getBlockHeight("confirmed");
-        if (height > lastValidBlockHeight) throw new Error("expired");
-      } catch (error) {
-        if (error instanceof Error && error.message === "expired")
-          throw new Error("The network dropped it before confirming (blockhash expired). Check Solscan; if it isn't there, nothing was sent.");
-      }
-    }
-  }
-  throw new Error("Still confirming after 90 seconds. Check the Solscan link before trying again.");
+/* ---------------- landing (send + rebroadcast + poll) ---------------- */
+
+type RpcReply = { id?: number; result?: unknown; error?: { message?: string } };
+
+/** getSignatureStatuses + getBlockHeight as ONE batched request (counts once against /api/rpc's limit). */
+async function pollBatch(sig: string): Promise<{ status: { err: unknown; confirmationStatus?: string | null } | null; blockHeight: number | null }> {
+  const res = await fetch(`${window.location.origin}/api/rpc`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify([
+      { jsonrpc: "2.0", id: 1, method: "getSignatureStatuses", params: [[sig]] },
+      { jsonrpc: "2.0", id: 2, method: "getBlockHeight", params: [{ commitment: "confirmed" }] },
+    ]),
+  });
+  if (!res.ok) throw new Error(`poll HTTP ${res.status}`);
+  const body = (await res.json()) as RpcReply[];
+  if (!Array.isArray(body)) throw new Error("poll: bad reply");
+  const statusReply = body.find((r) => r.id === 1);
+  const heightReply = body.find((r) => r.id === 2);
+  if (!statusReply || statusReply.error) throw new Error("poll: no status");
+  const value = (statusReply.result as { value?: Array<{ err: unknown; confirmationStatus?: string | null } | null> } | undefined)?.value;
+  const height = typeof heightReply?.result === "number" ? heightReply.result : null;
+  return { status: value?.[0] ?? null, blockHeight: height };
+}
+
+function landingRpc(): LandingRpc {
+  return {
+    send: (raw, { skipPreflight }) =>
+      conn().sendRawTransaction(raw, { skipPreflight, preflightCommitment: "confirmed", maxRetries: 0 }),
+    poll: pollBatch,
+  };
+}
+
+/** Sends signed bytes, rebroadcasts every ~2 s and polls until confirmed / failed / expired. */
+export async function landSigned(raw: Uint8Array, lastValidBlockHeight: number, onSent?: (sig: string) => void): Promise<string> {
+  const { signature } = await landTransaction({ raw, lastValidBlockHeight, rpc: landingRpc(), onSent });
+  return signature;
+}
+
+/**
+ * Signs with the in-memory key and lands it. The blockhash is fetched right here, just before
+ * signing (the review could be a minute old); amount, recipient and priority stay as reviewed.
+ */
+export async function signAndSend(p: Prepared, onSent?: (sig: string) => void): Promise<string> {
+  const kp = getSession();
+  if (!kp) throw new Error("Wallet locked. Unlock and try again; nothing was sent.");
+  if (p.from !== kp.publicKey.toBase58()) throw new Error("This wallet isn't the sender. Nothing was sent.");
+  const { blockhash, lastValidBlockHeight } = await conn().getLatestBlockhash("confirmed");
+  const tx = buildTransferTx(p.from, p.to, p.lamports, p.priority, blockhash, lastValidBlockHeight);
+  // Re-check the cap on the exact bytes about to be signed (System transfer: u32 index, u64 lamports).
+  checkTransferTx(tx);
+  tx.sign(kp);
+  touch();
+  return landSigned(tx.serialize(), lastValidBlockHeight, onSent);
 }
 
 /** The shared mainnet connection (same-origin /api/rpc). For previews and simulations. */
@@ -277,7 +355,8 @@ export function mainnetConnection(): Connection {
 }
 
 /**
- * Signs an already-simulated v0/legacy transaction with the in-memory key and sends it once.
+ * Signs an already-simulated v0/legacy transaction with the in-memory key and lands it
+ * (send, rebroadcast every ~2 s, poll). Callers fetch the blockhash right before calling this.
  * `guard` re-checks the exact bytes about to be signed (caps, fee payer); it throws to abort.
  * Refuses a transaction that needs any other signer, or whose fee payer isn't this wallet.
  */
@@ -295,9 +374,7 @@ export async function signAndSendVersioned(
   guard(tx);
   tx.sign([kp]);
   touch();
-  const sig = await conn().sendRawTransaction(tx.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
-  onSent?.(sig);
-  return waitForConfirmation(sig, lastValidBlockHeight);
+  return landSigned(tx.serialize(), lastValidBlockHeight, onSent);
 }
 
 /** Signs only (dApp signTransaction). Same signer checks as above, minus the fee-payer rule. */

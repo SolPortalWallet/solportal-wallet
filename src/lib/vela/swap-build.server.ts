@@ -21,6 +21,7 @@ import { buildQuoteUrl, JUPITER_API, PLATFORM_FEE_BPS } from "@/lib/vela/jupiter
 import { jupHeaders } from "@/lib/vela/jupiter-api.server";
 import { pickFeeMint, type SwapBuildRequestBody, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 import { heliusRpcUrl } from "@/lib/rpc-proxy.server";
+import { SWAP_PRIORITY_LEVEL, SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 import { routeText } from "@/lib/vela/swap-quote";
 
 /** Local dev without HELIUS_API_KEY falls back to the public RPC (reads only; nothing is sent from here). */
@@ -113,7 +114,8 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
       ...(feeAccount ? { feeAccount: feeAccount.toBase58() } : {}),
       wrapAndUnwrapSol: true,
       dynamicComputeUnitLimit: true,
-      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { priorityLevel: "medium", maxLamports: 100_000, global: false } },
+      // Dynamic priority fee ("high"), capped; the client refuses anything above the cap before signing.
+      prioritizationFeeLamports: { priorityLevelWithMaxLamports: { priorityLevel: SWAP_PRIORITY_LEVEL, maxLamports: SWAP_PRIORITY_MAX_LAMPORTS, global: false } },
     }),
     signal: AbortSignal.timeout(10_000),
   });

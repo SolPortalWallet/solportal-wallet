@@ -8,6 +8,7 @@ import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { useMarket } from "@/lib/vela/use-market";
 
 export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
@@ -15,7 +16,17 @@ export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
 /** A quote older than this can't be swiped; the user refreshes it first. */
 export const QUOTE_MAX_AGE_MS = 40_000;
 
-type Stage = { kind: "confirm" } | { kind: "sending"; sig: string | null } | { kind: "done"; sig: string } | { kind: "error"; message: string; sig: string | null };
+type Stage =
+  | { kind: "confirm" }
+  | { kind: "sending"; sig: string | null }
+  | { kind: "done"; sig: string }
+  | { kind: "error"; message: string; sig: string | null; expired: boolean };
+
+/** Dropped before landing (expired blockhash): it can never land, so a fresh rebuild is safe. */
+function droppedUnlanded(e: unknown): boolean {
+  const raw = e instanceof Error ? e.message : String(e);
+  return isBlockhashExpired(e) || /blockhash not found|block height exceeded/i.test(raw);
+}
 
 function errMessage(e: unknown): string {
   const raw = e instanceof Error ? e.message : String(e);
@@ -95,13 +106,15 @@ export function MainnetSwapConfirm({
     setStage({ kind: "sending", sig: null });
     let sig: string | null = null;
     try {
+      // Rebuilds with a fresh quote + blockhash, re-checks it against this review, then lands it.
       const done = await sendPreparedSwap(prepared, (s) => {
         sig = s;
         setStage({ kind: "sending", sig: s });
       });
       setStage({ kind: "done", sig: done });
     } catch (e) {
-      setStage({ kind: "error", message: errMessage(e), sig });
+      setStage({ kind: "error", message: errMessage(e), sig, expired: droppedUnlanded(e) });
+      sending.current = false;
     }
   }
 
@@ -190,6 +203,14 @@ export function MainnetSwapConfirm({
                 />
                 <p className="mt-2 text-center text-[11px] text-muted">Quote refreshes in {Math.max(0, Math.ceil((QUOTE_MAX_AGE_MS - age) / 1000))}s · real SOL, final once sent</p>
               </div>
+            ) : stage.kind === "error" && stage.expired ? (
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                <GhostButton onClick={onClose}>Close</GhostButton>
+                <PrimaryButton onClick={() => void swap()}>
+                  <RefreshCw className="mr-2 size-4" /> Try again
+                </PrimaryButton>
+                <p className="col-span-2 text-center text-[11px] text-muted">Try again gets a fresh quote and sends it only if it still matches this review.</p>
+              </div>
             ) : (
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <GhostButton onClick={onClose}>Close</GhostButton>
@@ -202,7 +223,7 @@ export function MainnetSwapConfirm({
         {stage.kind === "sending" ? (
           <div className="mt-4 text-sm">
             <p className="flex items-center gap-2">
-              <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Signing and sending…"}
+              <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Fresh quote, signing and sending…"}
             </p>
             {stage.sig ? (
               <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">

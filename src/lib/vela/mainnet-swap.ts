@@ -17,6 +17,7 @@
  * A non-SOL pair with no USD value or no SOL price is refused (we can't prove it's under the cap).
  */
 import { CAP_LAMPORTS, LAMPORTS, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -158,13 +159,52 @@ export function parseSwapBuildBody(body: unknown, isAddress: (v: string) => bool
   return { ok: true, value: { inputMint, outputMint, amount, slippageBps, userPublicKey } };
 }
 
+/* ---------------- rebuild at send time ---------------- */
+
+/** What the user saw and swiped on (the review's build). */
+export type ConfirmedSwapTerms = Pick<SwapBuildResponse, "quote" | "fee" | "feeBps" | "feeAccount" | "createsFeeAccount">;
+
+export type RebuildCheck = { ok: true } | { ok: false; reason: string; review: boolean };
+
+export const NEW_REVIEW_MESSAGE = "The price moved since your review. Nothing was sent; check the new quote and swipe again.";
+
+/**
+ * The swap is rebuilt (fresh quote + fresh blockhash) right when the user swipes. It is only sent
+ * when it is the swap they confirmed: same pair and amount, same fee terms and fee account, no new
+ * one-time setup, and a minimum received no worse than the confirmed minimum minus the slippage.
+ * `review: true` means: stop and show a new review.
+ */
+export function checkRebuiltSwap(confirmed: ConfirmedSwapTerms, rebuilt: SwapBuildResponse): RebuildCheck {
+  const a = confirmed.quote;
+  const b = rebuilt.quote;
+  if (b.inputMint !== a.inputMint || b.outputMint !== a.outputMint || b.inAmount !== a.inAmount) {
+    return { ok: false, review: true, reason: "The rebuilt swap is for a different pair or amount. Nothing was sent." };
+  }
+  if (rebuilt.feeBps !== confirmed.feeBps || (rebuilt.fee?.mint ?? null) !== (confirmed.fee?.mint ?? null) || (rebuilt.fee?.side ?? null) !== (confirmed.fee?.side ?? null)) {
+    return { ok: false, review: true, reason: "The SolPortal fee changed since your review. Nothing was sent." };
+  }
+  if (rebuilt.feeAccount !== confirmed.feeAccount) {
+    return { ok: false, review: true, reason: "The fee account changed since your review. Nothing was sent." };
+  }
+  if (rebuilt.createsFeeAccount && !confirmed.createsFeeAccount) {
+    return { ok: false, review: true, reason: "This swap now needs a one-time account setup you haven't reviewed. Nothing was sent." };
+  }
+  if (!/^\d+$/.test(a.otherAmountThreshold) || !/^\d+$/.test(b.otherAmountThreshold)) {
+    return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
+  }
+  const slippage = BigInt(Math.max(0, Math.min(10_000, a.slippageBps)));
+  const floor = (BigInt(a.otherAmountThreshold) * (10_000n - slippage)) / 10_000n;
+  if (BigInt(b.otherAmountThreshold) < floor) return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
+  return { ok: true };
+}
+
 /* ---------------- affordability (before quoting) ---------------- */
 
 /**
  * Network fee budget for one swap: 5000 lamports base + Jupiter's priority fee, which swap-build
- * caps at 100_000 lamports ("medium", maxLamports). Deliberately the upper bound.
+ * caps at SWAP_PRIORITY_MAX_LAMPORTS ("high", maxLamports). Deliberately the upper bound.
  */
-export const SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS = 105_000;
+export const SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS = 5_000 + SWAP_PRIORITY_MAX_LAMPORTS;
 
 export type SwapSolBudgetInput = {
   balanceLamports: number;

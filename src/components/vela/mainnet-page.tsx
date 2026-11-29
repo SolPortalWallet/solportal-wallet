@@ -868,7 +868,8 @@ function SendPanel({
         let p = await prepareTransfer(address, validTo, amt);
         if (p.feeLamports !== DEFAULT_FEE_LAMPORTS) {
           amt = sendAllLamports(fresh, p.feeLamports);
-          p = await prepareTransfer(address, validTo, amt);
+          // Same priority pick as the first pass, so the fee (and the amount that empties the wallet) holds.
+          p = await prepareTransfer(address, validTo, amt, { priority: p.priority });
         }
         const recheck = checkSend({ amountLamports: amt, balanceLamports: fresh, feeLamports: p.feeLamports, recipientExists: exists, rentMinLamports: rentMin });
         if (!recheck.ok) throw new Error(recheck.reason);
