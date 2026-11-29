@@ -1,0 +1,312 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, ExternalLink, Flame, RefreshCw, X } from "lucide-react";
+import { feeWalletAddress } from "@/lib/vela/fee-wallet";
+import { formatAmt, formatUsd } from "@/lib/vela/format";
+import { incineratorFeeBps } from "@/lib/vela/incinerator";
+import { formatSol } from "@/lib/vela/mainnet-core";
+import { classifyAccounts, defaultSelected, planIncineration, type BurnItem, type BurnKind, type ScannedAccount } from "@/lib/vela/mainnet-incinerator";
+import type { PreparedIncineration } from "@/lib/vela/mainnet-incinerator-client";
+import type { WalletNetworkState } from "@/lib/vela/network";
+import { tokenMetaSettled, useTokenMeta } from "@/lib/vela/use-token-meta";
+import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { MainnetBadge, MainnetBanner, MainnetUnlock, NetworkPill, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+
+const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
+  { kind: "empty", title: "Empty accounts", hint: "Nothing to burn, just rent to reclaim" },
+  { kind: "dust", title: "Dust under $1", hint: "Burned, then the account is closed" },
+  { kind: "unpriced", title: "No price found", hint: "Not selected: check before burning" },
+  { kind: "nft", title: "NFTs", hint: "Never preselected. Burning is permanent" },
+];
+
+type Run = { kind: "idle" } | { kind: "preparing" } | { kind: "confirm"; prepared: PreparedIncineration } | { kind: "sending"; prepared: PreparedIncineration; progress: Array<{ sig?: string; done?: boolean; error?: string }> } | { kind: "done"; prepared: PreparedIncineration; sigs: string[] };
+
+export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
+  const address = net.mainnetAddress!;
+  const [accounts, setAccounts] = useState<ScannedAccount[] | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<string> | null>(null);
+  const [run, setRun] = useState<Run>({ kind: "idle" });
+  const [error, setError] = useState<string | null>(null);
+  const feeBps = incineratorFeeBps();
+  const feeWallet = feeWalletAddress();
+
+  const scan = useCallback(async () => {
+    setScanError(null);
+    try {
+      const m = await import("@/lib/vela/mainnet");
+      setAccounts(await m.getTokenAccounts(address));
+      setSelected(null);
+    } catch (e) {
+      const m = await import("@/lib/vela/mainnet");
+      setScanError(m.errText(e));
+    }
+  }, [address]);
+  useEffect(() => {
+    void scan();
+  }, [scan]);
+
+  const meta = useTokenMeta((accounts ?? []).filter((a) => a.amountRaw !== "0").map((a) => a.mint));
+  const metaReady = (accounts ?? []).every((a) => a.amountRaw === "0" || tokenMetaSettled(a.mint));
+  const items = useMemo(() => classifyAccounts(accounts ?? [], meta), [accounts, meta]);
+  // Default picks are made once the metadata settles, so unpriced tokens never sneak in as "dust".
+  const picks = useMemo(() => selected ?? defaultSelected(items), [selected, items]);
+  const chosen = items.filter((i) => picks.has(i.account));
+  const plan = planIncineration(chosen, feeBps);
+
+  function toggle(account: string) {
+    const next = new Set(picks);
+    if (next.has(account)) next.delete(account);
+    else next.add(account);
+    setSelected(next);
+  }
+
+  async function review() {
+    if (!chosen.length) return;
+    setError(null);
+    setRun({ kind: "preparing" });
+    try {
+      const { prepareIncineration } = await import("@/lib/vela/mainnet-incinerator-client");
+      setRun({ kind: "confirm", prepared: await prepareIncineration(address, chosen, feeBps, feeWallet) });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't simulate.");
+      setRun({ kind: "idle" });
+    }
+  }
+
+  return (
+    <div className="mt-8">
+      <div className="flex items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
+          <SectionLabel>Incinerator</SectionLabel>
+          <MainnetBadge label="Mainnet" />
+        </span>
+        <NetworkPill network={net.network} onChange={net.setNetwork} />
+      </div>
+      <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
+        <p className="font-medium">Burn dust, reclaim rent</p>
+        <p className="mt-1 text-sm text-pretty text-muted">
+          Closes token accounts in your Mainnet Wallet for their rent (~0.002 SOL each). {feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.
+        </p>
+        {!net.unlocked && net.vault ? <MainnetUnlock vault={net.vault} purpose="burn and close token accounts" /> : null}
+        {scanError ? <p className="mt-3 text-sm text-danger">{scanError}</p> : null}
+        {accounts === null && !scanError ? <p className="mt-3 text-sm text-muted">Scanning your token accounts…</p> : null}
+        {accounts !== null && !metaReady ? <p className="mt-3 text-sm text-muted">Pricing tokens…</p> : null}
+        {accounts !== null && metaReady && items.length === 0 ? <p className="mt-3 text-sm text-muted">Nothing to burn. No empty accounts or dust under $1.</p> : null}
+
+        {metaReady
+          ? GROUPS.map((g) => {
+              const rows = items.filter((i) => i.kind === g.kind);
+              if (!rows.length) return null;
+              return (
+                <div key={g.kind} className="mt-4">
+                  <p className="text-xs font-medium tracking-wide text-muted uppercase">
+                    {g.title} · <span className="normal-case">{g.hint}</span>
+                  </p>
+                  <ul className="mt-1 divide-y divide-line">
+                    {rows.map((item) => (
+                      <BurnRow key={item.account} item={item} on={picks.has(item.account)} onToggle={() => toggle(item.account)} disabled={run.kind !== "idle"} />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })
+          : null}
+
+        {chosen.length ? (
+          <div className="mt-4 space-y-0.5 text-sm">
+            <p>
+              {chosen.length} account{chosen.length === 1 ? "" : "s"} · {plan.batches.length} transaction{plan.batches.length === 1 ? "" : "s"}
+            </p>
+            <p className="text-muted">Rent reclaimed {formatSol(plan.reclaimLamports)} SOL</p>
+            <p className="text-muted">
+              Fee {formatSol(plan.feeLamports)} SOL ({feeBps / 100}%) to SolPortal
+            </p>
+            <p className="font-medium text-[#e0b86a]">You get back about {formatSol(plan.netLamports)} SOL, minus network fees</p>
+          </div>
+        ) : null}
+        {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
+        <div className="mt-4">
+          <PrimaryButton disabled={!net.unlocked || !chosen.length || run.kind !== "idle"} onClick={() => void review()}>
+            <Flame className="mr-1.5 size-4" />
+            {run.kind === "preparing" ? "Simulating…" : !net.unlocked ? "Unlock to incinerate" : chosen.length ? `Review ${chosen.length} account${chosen.length === 1 ? "" : "s"}` : "Select accounts"}
+          </PrimaryButton>
+        </div>
+      </div>
+
+      {run.kind === "confirm" || run.kind === "sending" || run.kind === "done" ? (
+        <ConfirmSheet
+          run={run}
+          feeBps={feeBps}
+          onClose={() => setRun({ kind: "idle" })}
+          onSend={async (prepared) => {
+            const progress = prepared.batches.map(() => ({}));
+            setRun({ kind: "sending", prepared, progress });
+            try {
+              const { sendIncineration } = await import("@/lib/vela/mainnet-incinerator-client");
+              const sigs = await sendIncineration(address, prepared, feeWallet, (i, state) =>
+                setRun((r) => (r.kind === "sending" ? { ...r, progress: r.progress.map((p, j) => (j === i ? { ...p, ...state } : p)) } : r)),
+              );
+              setRun({ kind: "done", prepared, sigs });
+            } catch {
+              /* the failing batch shows its error in the sheet */
+            }
+          }}
+          onFinished={() => {
+            setRun({ kind: "idle" });
+            void scan();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function BurnRow({ item, on, onToggle, disabled }: { item: BurnItem; on: boolean; onToggle: () => void; disabled: boolean }) {
+  return (
+    <li>
+      <button type="button" role="checkbox" aria-checked={on} disabled={disabled} onClick={onToggle} className="flex w-full items-center gap-3 py-2 text-left text-sm">
+        <span className={`flex size-5 shrink-0 items-center justify-center rounded border ${on ? "border-[#e0b86a] bg-[#e0b86a] text-[#15130f]" : "border-line"}`}>
+          {on ? <Check className="size-3.5" /> : null}
+        </span>
+        <TokenMark small symbol={item.symbol} src={item.icon} />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate font-medium">
+            {item.symbol}
+            {item.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ? <span className="ml-1.5 rounded bg-line px-1 py-0.5 text-[10px] text-muted">Token-2022</span> : null}
+          </span>
+          <span className="text-xs text-muted">
+            {item.kind === "empty" ? "Empty account" : item.kind === "nft" ? "NFT · no floor price" : `${formatAmt(item.uiAmount, item.uiAmount >= 1000 ? 0 : 4)} ${item.valueUsd !== null ? `· ${formatUsd(item.valueUsd)}` : "· no price"}`}
+          </span>
+        </span>
+        <span className="text-xs text-muted tabular-nums">{formatSol(item.lamports)} SOL</span>
+      </button>
+    </li>
+  );
+}
+
+function ConfirmSheet({
+  run,
+  feeBps,
+  onClose,
+  onSend,
+  onFinished,
+}: {
+  run: Extract<Run, { kind: "confirm" | "sending" | "done" }>;
+  feeBps: number;
+  onClose: () => void;
+  onSend: (p: PreparedIncineration) => void;
+  onFinished: () => void;
+}) {
+  const p = run.prepared;
+  const fired = useRef(false);
+  const all = p.batches.flatMap((b) => b.plan.items);
+  const burns = all.filter((i) => i.amountRaw !== "0");
+  const nfts = all.filter((i) => i.kind === "nft").length;
+  const failedAt = run.kind === "sending" ? run.progress.findIndex((x) => x.error) : -1;
+  return (
+    <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm incinerate">
+      <div className="max-h-[92%] overflow-y-auto rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold">Confirm incinerate</h2>
+          {run.kind !== "sending" || failedAt >= 0 ? (
+            <button type="button" aria-label="Close" onClick={run.kind === "done" ? onFinished : onClose} className="grid size-10 place-items-center text-muted">
+              <X className="size-5" />
+            </button>
+          ) : null}
+        </div>
+        <div className="mt-2">
+          <MainnetBanner detail="Burns are permanent" />
+        </div>
+
+        <div className="mt-3 rounded-control bg-surface px-3 py-3 text-sm">
+          <p className="text-xs text-muted">What gets burned and closed</p>
+          <ul className="mt-1 max-h-48 space-y-1 overflow-y-auto">
+            {all.map((i) => (
+              <li key={i.account} className="flex justify-between gap-3">
+                <span className="truncate">{i.symbol}</span>
+                <span className="shrink-0 text-muted tabular-nums">{i.amountRaw === "0" ? "close" : `burn ${formatAmt(i.uiAmount, i.uiAmount >= 1000 ? 0 : 6)} + close`}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+        {p.excluded.length ? (
+          <div className="mt-2 rounded-control border border-amber-400/40 px-3 py-2 text-xs text-amber-300">
+            Left out (simulation said they can't close):
+            {p.excluded.map((x) => (
+              <p key={x.item.account}>
+                • {x.item.symbol}: {x.reason}
+              </p>
+            ))}
+          </div>
+        ) : null}
+        <dl className="mt-3 space-y-2 rounded-control bg-surface px-3 py-3 text-sm">
+          <Row k="Accounts closed" v={`${all.length}${burns.length ? ` (${burns.length} with a burn)` : ""}`} />
+          <Row k="Rent reclaimed" v={`${formatSol(p.reclaimLamports)} SOL`} />
+          <Row k={`SolPortal fee (${feeBps / 100}%)`} v={`${formatSol(p.feeLamports)} SOL`} />
+          <Row k="Network fees" v={`${formatSol(p.networkFeeLamports)} SOL`} />
+          <Row k="SOL back (simulated)" v={`${p.simulatedNetLamports < 0 ? "-" : "+"}${formatSol(Math.abs(p.simulatedNetLamports))} SOL`} strong />
+          <Row k="Transactions" v={String(p.batches.length)} />
+          <Row k="Simulation" v={p.ok ? "Will succeed" : "Would fail"} tone={p.ok ? "text-emerald-300" : "text-danger"} />
+        </dl>
+        {nfts ? <p className="mt-2 text-xs font-semibold text-danger">Includes {nfts} NFT{nfts === 1 ? "" : "s"}, gone for good.</p> : null}
+
+        {run.kind === "confirm" ? (
+          <div className="mt-3">
+            <SwipeToConfirm
+              label={`Swipe to burn and close ${all.length} accounts. Press Enter or Space to confirm.`}
+              idleText="Swipe to incinerate"
+              busyText="Burning…"
+              disabled={!p.ok || fired.current}
+              onConfirm={() => {
+                fired.current = true;
+                onSend(p);
+              }}
+            />
+            <div className="mt-2">
+              <GhostButton onClick={onClose} className="h-10 text-sm">
+                Back
+              </GhostButton>
+            </div>
+          </div>
+        ) : null}
+
+        {run.kind === "sending" || run.kind === "done" ? (
+          <ul className="mt-3 space-y-1.5 text-sm">
+            {p.batches.map((b, i) => {
+              const st = run.kind === "done" ? { sig: run.sigs[i], done: true } : run.progress[i]!;
+              return (
+                <li key={i} className="flex items-center justify-between gap-2 rounded-control border border-line px-3 py-2">
+                  <span className="flex items-center gap-2">
+                    {st.done ? <Check className="size-4 text-[#e0b86a]" /> : st.error ? <X className="size-4 text-danger" /> : <RefreshCw className="size-4 animate-spin text-[#e0b86a]" />}
+                    Transaction {i + 1} · {b.plan.items.length} account{b.plan.items.length === 1 ? "" : "s"}
+                  </span>
+                  {st.sig ? (
+                    <a href={`https://solscan.io/tx/${st.sig}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-[#e0b86a]">
+                      Solscan <ExternalLink className="size-3" />
+                    </a>
+                  ) : null}
+                </li>
+              );
+            })}
+            {failedAt >= 0 && run.kind === "sending" ? <li className="text-xs text-danger">{run.progress[failedAt]!.error}. Later transactions were not sent.</li> : null}
+          </ul>
+        ) : null}
+        {run.kind === "done" ? (
+          <div className="mt-4">
+            <p className="mb-3 text-sm font-medium text-[#e0b86a]">Done. The rent is back in your Mainnet Wallet.</p>
+            <PrimaryButton onClick={onFinished}>Done</PrimaryButton>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+function Row({ k, v, tone, strong }: { k: string; v: string; tone?: string; strong?: boolean }) {
+  return (
+    <div className="flex items-start justify-between gap-4">
+      <dt className="shrink-0 text-muted">{k}</dt>
+      <dd className={`text-right tabular-nums ${strong ? "font-semibold" : ""} ${tone ?? ""}`}>{v}</dd>
+    </div>
+  );
+}

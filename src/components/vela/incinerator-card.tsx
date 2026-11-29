@@ -5,15 +5,27 @@ import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
 import { useIncinerator } from "@/lib/vela/use-incinerator";
 import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { NetworkPill } from "@/components/vela/mainnet-ui";
+import { MainnetIncinerator } from "@/components/vela/mainnet-incinerator";
 
-export function IncineratorCard({
+export function IncineratorCard(props: { address?: string | null; holdings?: Record<string, number> | null; viewOnly?: boolean }) {
+  const net = useWalletNetwork();
+  // The watched-wallet view stays read-only; the user's own home uses the Mainnet Wallet when it's active.
+  if (!props.viewOnly && net.network === "mainnet" && net.mainnetAddress) return <MainnetIncinerator net={net} />;
+  return <SandboxIncineratorCard {...props} net={net} />;
+}
+
+function SandboxIncineratorCard({
   address,
   holdings,
   viewOnly,
+  net,
 }: {
   address?: string | null;
   holdings?: Record<string, number> | null;
   viewOnly?: boolean;
+  net: WalletNetworkState;
 }) {
   const { data, error, loading } = useIncinerator({ address, holdings });
   const setSheet = useVela((state) => state.setSheet);
@@ -80,7 +92,10 @@ export function IncineratorCard({
 
   return (
     <div className="mt-8">
-      <SectionLabel>Incinerator</SectionLabel>
+      <div className="flex items-center justify-between gap-2">
+        <SectionLabel>Incinerator</SectionLabel>
+        {net.vault && !viewOnly ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+      </div>
       <div className="mt-3 rounded-card border border-line bg-surface p-4">
         <p className="font-medium">One-click dead coins</p>
         <p className="mt-1 text-sm text-pretty text-muted">

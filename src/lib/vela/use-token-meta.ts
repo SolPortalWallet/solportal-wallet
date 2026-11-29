@@ -10,10 +10,14 @@ async function load(mints: string[]) {
   if (!missing.length) return;
   for (const mint of missing) inflight.add(mint);
   try {
-    const res = await fetch(`/api/token-search?mints=${missing.join(",")}`);
-    const body = res.ok ? ((await res.json()) as { tokens?: PickerToken[] }) : null;
-    for (const mint of missing) known.set(mint, body?.tokens?.find((token) => token.mint === mint) ?? null);
-    for (const listen of listeners) listen();
+    // The route looks up at most 50 mints per call.
+    for (let i = 0; i < missing.length; i += 50) {
+      const chunk = missing.slice(i, i + 50);
+      const res = await fetch(`/api/token-search?mints=${chunk.join(",")}`);
+      const body = res.ok ? ((await res.json()) as { tokens?: PickerToken[] }) : null;
+      for (const mint of chunk) known.set(mint, body?.tokens?.find((token) => token.mint === mint) ?? null);
+      for (const listen of listeners) listen();
+    }
   } catch {
     // Icons are cosmetic; leave the letter marks.
   } finally {
@@ -39,4 +43,9 @@ export function useTokenMeta(mints: string[]): Record<string, PickerToken> {
     if (meta) out[mint] = meta;
   }
   return out;
+}
+
+/** True once a lookup for this mint has finished (found or not). Read during render after useTokenMeta. */
+export function tokenMetaSettled(mint: string): boolean {
+  return known.has(mint);
 }
