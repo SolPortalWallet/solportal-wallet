@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, Check, ChevronsRight, Copy, ExternalLink, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, Check, Copy, ExternalLink, Lock, RefreshCw, Send, ShieldCheck } from "lucide-react";
 import {
   CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
@@ -25,8 +25,6 @@ import {
   remainingAfterSend,
   removeConfirmed,
   sendAllLamports,
-  swipeConfirms,
-  swipeProgress,
   unlockVaultRecord,
   validateRecipient,
   type QuizQuestion,
@@ -59,17 +57,10 @@ import { shortAddr } from "@/lib/vela/format";
 import { useVela } from "@/lib/vela/store";
 import { PageBar } from "@/components/vela/more-ui";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { Engraved, MainnetBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 
 const GOLD = "#e0b86a";
 const TITLE = "Mainnet Wallet";
-
-function MainnetBadge() {
-  return (
-    <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">
-      <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> Mainnet · beta
-    </span>
-  );
-}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -81,22 +72,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
-
-function Engraved({ children, className }: { children: ReactNode; className?: string }) {
-  return (
-    <div
-      className={`relative overflow-hidden rounded-card border border-[#e0b86a]/25 p-4 ${className ?? ""}`}
-      style={{ background: "linear-gradient(135deg, #1d1a14 0%, #15130f 55%, #262014 100%)" }}
-    >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -top-16 -right-12 size-48 rounded-full"
-        style={{ background: "radial-gradient(circle, rgb(224 184 106 / 0.18) 0%, transparent 70%)" }}
-      />
-      <div className="relative">{children}</div>
-    </div>
-  );
-}
 
 export default function MainnetPage() {
   const [acked, setAckedState] = useState<boolean | null>(null);
@@ -732,124 +707,6 @@ type Stage =
   | { kind: "sending"; sig: string | null }
   | { kind: "done"; sig: string };
 
-const THUMB_PX = 52;
-
-/**
- * Swipe-to-confirm: drag the gold thumb to the end (90%+ of its travel) to sign and send.
- * Releasing early snaps back. Enter or Space confirms for keyboard and screen-reader users.
- * Fires at most once per mount.
- */
-function SwipeToSend({ label, disabled, onConfirm }: { label: string; disabled: boolean; onConfirm: () => void }) {
-  const trackRef = useRef<HTMLDivElement>(null);
-  const start = useRef<{ x: number; id: number } | null>(null);
-  const fired = useRef(false);
-  const [progress, setProgress] = useState(0);
-  const [dragging, setDragging] = useState(false);
-  const [done, setDone] = useState(false);
-  const inactive = disabled || done;
-
-  function fire() {
-    if (fired.current || disabled) return;
-    fired.current = true;
-    setDone(true);
-    setProgress(1);
-    try {
-      navigator.vibrate?.(20);
-    } catch {
-      /* no haptics (iOS Safari) */
-    }
-    onConfirm();
-  }
-
-  function progressAt(clientX: number): number {
-    const width = trackRef.current?.getBoundingClientRect().width ?? 0;
-    return swipeProgress(clientX - (start.current?.x ?? clientX), width - 8, THUMB_PX);
-  }
-
-  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>) {
-    if (inactive || (e.pointerType === "mouse" && e.button !== 0)) return;
-    start.current = { x: e.clientX, id: e.pointerId };
-    e.currentTarget.setPointerCapture(e.pointerId);
-    setDragging(true);
-  }
-  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!start.current || start.current.id !== e.pointerId || inactive) return;
-    setProgress(progressAt(e.clientX));
-  }
-  function onPointerEnd(e: ReactPointerEvent<HTMLDivElement>) {
-    if (!start.current || start.current.id !== e.pointerId) return;
-    const p = progressAt(e.clientX);
-    start.current = null;
-    setDragging(false);
-    if (e.type === "pointerup" && swipeConfirms(p)) fire();
-    else setProgress(0);
-  }
-  function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      fire();
-    }
-  }
-
-  return (
-    <div
-      ref={trackRef}
-      role="button"
-      tabIndex={inactive ? -1 : 0}
-      aria-label={done ? "Sending" : label}
-      aria-disabled={inactive}
-      data-swipe-progress={progress.toFixed(2)}
-      onKeyDown={onKeyDown}
-      className={`relative h-[60px] w-full overflow-hidden rounded-full border border-[#e0b86a]/40 bg-[#100e0b] outline-none select-none focus-visible:ring-2 focus-visible:ring-[#e0b86a]/70 ${
-        disabled ? "opacity-45" : ""
-      }`}
-      style={{ touchAction: "pan-y", boxShadow: "inset 0 2px 6px rgb(0 0 0 / 0.55), inset 0 -1px 0 rgb(224 184 106 / 0.12)" }}
-    >
-      <span
-        aria-hidden
-        className="absolute inset-y-0 left-0 rounded-full"
-        style={{
-          width: `calc(${THUMB_PX + 8}px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
-          background: "linear-gradient(90deg, rgb(224 184 106 / 0.08), rgb(224 184 106 / 0.28))",
-          transition: dragging ? "none" : "width 220ms ease-out",
-        }}
-      />
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-0 flex items-center justify-center pl-10 text-sm font-semibold tracking-wide text-[#e0b86a]"
-        style={{ opacity: done ? 1 : Math.max(0, 1 - progress * 1.6) }}
-      >
-        {done ? (
-          <>
-            <RefreshCw className="mr-2 size-4 animate-spin" aria-hidden /> Sending…
-          </>
-        ) : (
-          "Swipe to send"
-        )}
-      </span>
-      <div
-        aria-hidden
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerEnd}
-        onPointerCancel={onPointerEnd}
-        className={`absolute top-[3px] grid place-items-center rounded-full text-[#15130f] ${inactive ? "" : "cursor-grab active:cursor-grabbing"}`}
-        style={{
-          width: THUMB_PX,
-          height: THUMB_PX,
-          left: `calc(3px + (100% - ${THUMB_PX + 8}px) * ${progress})`,
-          transition: dragging ? "none" : "left 220ms ease-out",
-          background: "linear-gradient(145deg, #f3d899 0%, #e0b86a 45%, #b48a3e 100%)",
-          boxShadow: "0 2px 8px rgb(0 0 0 / 0.5), inset 0 1px 0 rgb(255 245 220 / 0.6), inset 0 -2px 3px rgb(90 64 20 / 0.45)",
-          touchAction: "pan-y",
-        }}
-      >
-        {done ? <Check className="size-5" /> : <ChevronsRight className="size-6" />}
-      </div>
-    </div>
-  );
-}
-
 function SendPanel({
   address,
   balance,
@@ -1055,7 +912,7 @@ function SendPanel({
           {!stage.p.sim.ok ? <p className="mt-2 text-xs text-danger">{stage.p.sim.error}</p> : null}
           <p className="mt-2 text-xs text-muted">Real SOL. Final once sent; it can't be reversed.</p>
           <div className="mt-3">
-            <SwipeToSend
+            <SwipeToConfirm
               label={`Swipe to send ${formatSol(stage.lamports)} SOL. Press Enter or Space to send.`}
               disabled={!stage.p.sim.ok || overCap(stage.lamports)}
               onConfirm={() => void send(stage.p)}

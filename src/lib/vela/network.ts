@@ -1,0 +1,121 @@
+/**
+ * Which wallet a feature (Swap, Incinerator, in-app Browser, Buy) acts on.
+ *
+ * - No Mainnet Wallet on this device: everything stays in the sandbox / devnet, exactly as before.
+ * - A Mainnet Wallet exists: features use it by default ("mainnet"), unless the user switched
+ *   this device back to the sandbox with the network pill. The choice is a plain preference in
+ *   localStorage; it never touches the vault.
+ * - Mainnet but locked: the feature shows the inline password unlock (MainnetUnlock). The key
+ *   only ever lives in mainnet.ts memory, never here.
+ */
+import { useCallback, useEffect, useState } from "react";
+import type { Keypair } from "@solana/web3.js";
+import type { VaultRecord } from "@/lib/vela/mainnet-core";
+
+export type WalletNetwork = "mainnet" | "sandbox";
+export type NetworkPreference = WalletNetwork | null;
+
+/** Plain UI preference, safe to lose. Never the vault key. */
+export const NETWORK_PREF_KEY = "solportal.network.pref.v1";
+const PREF_EVENT = "solportal:network-pref";
+
+/** Pure rule: mainnet whenever a Mainnet Wallet exists, unless the user picked the sandbox. */
+export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference }): WalletNetwork {
+  if (!input.vaultExists) return "sandbox";
+  return input.preference === "sandbox" ? "sandbox" : "mainnet";
+}
+
+export function parsePreference(raw: string | null): NetworkPreference {
+  return raw === "mainnet" || raw === "sandbox" ? raw : null;
+}
+
+export function readPreference(): NetworkPreference {
+  try {
+    return parsePreference(localStorage.getItem(NETWORK_PREF_KEY));
+  } catch {
+    return null;
+  }
+}
+
+export function writePreference(pref: WalletNetwork): void {
+  try {
+    localStorage.setItem(NETWORK_PREF_KEY, pref);
+  } catch {
+    /* private mode: stays for this session only via the event below */
+  }
+  window.dispatchEvent(new Event(PREF_EVENT));
+}
+
+export type WalletNetworkState = {
+  /** null until read on the client (SSR / first paint). */
+  ready: boolean;
+  network: WalletNetwork;
+  vault: VaultRecord | null;
+  /** The mainnet address, readable without unlocking (it is stored next to the ciphertext). */
+  mainnetAddress: string | null;
+  /** The unlocked key for `mainnetAddress`, or null while locked. Never persist or log it. */
+  keypair: Keypair | null;
+  unlocked: boolean;
+  setNetwork: (network: WalletNetwork) => void;
+};
+
+/**
+ * Live view of the wallet network for a feature. Lazily imports mainnet.ts so pages that never
+ * touch mainnet don't pull web3.js session code into their first paint.
+ */
+export function useWalletNetwork(): WalletNetworkState {
+  const [vault, setVault] = useState<VaultRecord | null>(null);
+  const [keypair, setKeypair] = useState<Keypair | null>(null);
+  const [pref, setPref] = useState<NetworkPreference>(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    let live = true;
+    let off: (() => void) | undefined;
+    const readPref = () => setPref(readPreference());
+    readPref();
+    void import("@/lib/vela/mainnet").then((m) => {
+      if (!live) return;
+      const sync = () => {
+        const v = m.readVault();
+        setVault(v);
+        const kp = m.getSession();
+        setKeypair(kp && v && kp.publicKey.toBase58() === v.address ? kp : null);
+      };
+      sync();
+      setReady(true);
+      const unsub = m.onSessionChange(sync);
+      const onStorage = () => {
+        sync();
+        readPref();
+      };
+      window.addEventListener("storage", onStorage);
+      window.addEventListener(PREF_EVENT, readPref);
+      off = () => {
+        unsub();
+        window.removeEventListener("storage", onStorage);
+        window.removeEventListener(PREF_EVENT, readPref);
+      };
+    });
+    return () => {
+      live = false;
+      off?.();
+    };
+  }, []);
+
+  const setNetwork = useCallback((network: WalletNetwork) => {
+    writePreference(network);
+    setPref(network);
+  }, []);
+
+  const network = resolveNetwork({ vaultExists: Boolean(vault), preference: pref });
+  return {
+    ready,
+    network,
+    vault,
+    mainnetAddress: vault?.address ?? null,
+    keypair: network === "mainnet" ? keypair : null,
+    unlocked: network === "mainnet" && keypair !== null,
+    setNetwork,
+  };
+}
