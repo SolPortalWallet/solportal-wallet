@@ -77,12 +77,6 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
     answer: "Sites you connect from Explore are listed under More, Connected sites. Revoke any you don't recognise. Connecting never moves tokens by itself; only transactions you approve do.",
   },
   {
-    id: "pro",
-    title: "SolPortal Pro",
-    keywords: ["pro", "subscription", "premium", "upgrade", "cancel", "billing"],
-    answer: "SolPortal Pro is under More. You can turn it on or off there at any time.",
-  },
-  {
     id: "buy",
     title: "Buying crypto",
     keywords: ["buy", "card", "fiat", "onramp", "on-ramp", "moonpay", "bank", "usd", "cash"],
