@@ -26,6 +26,44 @@ export function resolveNetwork(input: { vaultExists: boolean; preference: Networ
   return input.preference === "sandbox" ? "sandbox" : "mainnet";
 }
 
+/**
+ * Pure rule for the app gate: the tabbed app opens when there is anything to show, a Playground
+ * (sandbox) wallet, a watched address, or a Mainnet Wallet. Only a device with none of them sees
+ * onboarding, so a mainnet-only user never has to make a Playground wallet first.
+ */
+export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean }): boolean {
+  return input.sandboxWallet || input.watching || input.mainnetVault;
+}
+
+/**
+ * Whether a Mainnet Wallet is on this device, for the gate. Until the lazy mainnet module has read
+ * the vault list (`ready`), trust the synchronous localStorage hint so a mainnet-only user doesn't
+ * see onboarding flash on every load; after that, the live list wins (removing the last wallet).
+ */
+export function mainnetVaultPresent(input: { ready: boolean; vault: boolean; hint: boolean }): boolean {
+  return input.ready ? input.vault : input.hint;
+}
+
+/**
+ * Pure rule: a sandbox-only screen has nothing to act on. True on the Playground side with no
+ * Playground wallet and no watched address (a mainnet-only user who switched the pill).
+ */
+export function needsPlaygroundWallet(input: { network: WalletNetwork; sandboxWallet: boolean; watching: boolean }): boolean {
+  return input.network === "sandbox" && !input.sandboxWallet && !input.watching;
+}
+
+/** More pages that only act on the Playground wallet (simulated stake, demo NFTs, sandbox history). */
+const PLAYGROUND_ONLY_ROUTES = new Set(["stake", "collectibles", "activity", "sites", "security", "rewards", "revenue"]);
+
+/**
+ * Pure rule: does this More page need a Playground wallet? Buy is Playground-only off Mainnet
+ * (on Mainnet it shows its own "coming soon").
+ */
+export function isPlaygroundOnlyRoute(route: string, network: WalletNetwork): boolean {
+  if (route === "buy") return network !== "mainnet";
+  return PLAYGROUND_ONLY_ROUTES.has(route);
+}
+
 export function parsePreference(raw: string | null): NetworkPreference {
   return raw === "mainnet" || raw === "sandbox" ? raw : null;
 }
