@@ -1,32 +1,203 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, Globe, Star, Info, MessageCircle, Pause, Play, Send as SendIcon } from "lucide-react";
+import { ArrowDownRight, ArrowUpRight, BadgeCheck, Globe, Star, Info, MessageCircle, Pause, Play, Search, Send as SendIcon, X } from "lucide-react";
 import { formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
 import { TICKER_COINS, TOP_COINS, type TopCoin } from "@/lib/vela/market-tickers";
+import { sparkMatchesPrice } from "@/lib/vela/sparks";
+import type { PickerToken } from "@/lib/vela/token-picker";
 import { buyRatio, formatAge, MEME_SORTS, sortMemeCoins, type MemeCoin, type MemeSort } from "@/lib/vela/memecoins";
 import { useVela, type WatchItem } from "@/lib/vela/store";
 import { useLivePrices, useMemeFeed, useNow, type LiveQuote } from "@/lib/vela/use-live";
+import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 
 // Movers ticker draws from the majors, the top-coins list and xStocks, deduped.
 const MOVER_COINS = [...TICKER_COINS, ...TOP_COINS.filter((top) => !TICKER_COINS.some((coin) => coin.mint === top.mint))];
 const TICKER_MINTS = MOVER_COINS.map((coin) => coin.mint);
+const SOL_COIN = TOP_COINS.find((coin) => coin.symbol === "SOL")!;
 
 export function MarketView() {
-  // One shared price poll for the ticker and Top coins (TOP_MINTS is a subset of TICKER_MINTS).
+  // One shared price poll for the banner, ticker and Top coins (TOP_MINTS is a subset of TICKER_MINTS).
   const prices = useLivePrices(TICKER_MINTS, 30_000);
+  const sparks = useSparks();
   return (
     <div className="pt-5 pb-8">
       <div className="px-5">
         <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
+        <MarketSearch />
+        <SolBanner quote={prices[SOL_COIN.mint]} points={sparks[SOL_COIN.mint]} />
       </div>
       <Ticker prices={prices} />
       <WatchStrip />
       <div className="px-5">
-        <TopCoins prices={prices} />
+        <TopCoins prices={prices} sparks={sparks} />
         <Memecoins />
       </div>
     </div>
+  );
+}
+
+/** 24h series per Top coin mint from /api/sparks (each validated server-side against its live price). */
+function useSparks(): Record<string, number[]> {
+  const [sparks, setSparks] = useState<Record<string, number[]>>({});
+  useEffect(() => {
+    let alive = true;
+    void fetch("/api/sparks")
+      .then((res) => (res.ok ? (res.json() as Promise<{ sparks?: Record<string, number[]> }>) : null))
+      .then((body) => {
+        if (alive && body?.sparks) setSparks(body.sparks);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+  return sparks;
+}
+
+/** A series is drawn only when it is this coin's own: its last close agrees with the live price. */
+function ownSpark(points: number[] | undefined, quote: LiveQuote | undefined): number[] | undefined {
+  return sparkMatchesPrice(points, quote?.priceUsd) ? points : undefined;
+}
+
+// ---------- Search ----------
+
+const SEARCH_PREVIEW = 6;
+
+function MarketSearch() {
+  const [query, setQuery] = useState("");
+  const [showAll, setShowAll] = useState(false);
+  const { results, searching, error } = useTokenSearch(query);
+  const setSheet = useVela((state) => state.setSheet);
+  const q = query.trim();
+  const open = (token: PickerToken) =>
+    setSheet({
+      kind: "asset",
+      amount: 0,
+      token: {
+        symbol: token.symbol,
+        name: token.name,
+        mint: token.mint,
+        decimals: token.decimals,
+        priceUsd: token.priceUsd,
+        image: token.icon,
+      },
+    });
+  const rows = showAll ? results : results.slice(0, SEARCH_PREVIEW);
+  return (
+    <div className="mt-3">
+      <label className="flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent">
+        <Search className="size-4 shrink-0 text-muted" aria-hidden />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setShowAll(false);
+          }}
+          placeholder="Search any Solana token or paste mint"
+          aria-label="Search tokens"
+          autoComplete="off"
+          spellCheck={false}
+          enterKeyHint="search"
+          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+        />
+        {query ? (
+          <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </label>
+      {q ? (
+        <div className="mt-2" aria-live="polite">
+          {searching && !results.length ? (
+            <ul className="divide-y divide-line rounded-card border border-line bg-surface" aria-label="Searching">
+              {[0, 1, 2].map((key) => (
+                <li key={key} className="flex items-center gap-3 px-4 py-3">
+                  <span className="size-10 shrink-0 animate-pulse rounded-full bg-surface-2" />
+                  <span className="h-4 flex-1 animate-pulse rounded bg-surface-2" />
+                </li>
+              ))}
+            </ul>
+          ) : error && !results.length ? (
+            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">Search is unavailable right now. Try again in a moment.</p>
+          ) : !results.length ? (
+            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">No tokens match "{q}".</p>
+          ) : (
+            <>
+              <ul className={`divide-y divide-line rounded-card border border-line bg-surface ${searching ? "opacity-60" : ""}`} aria-label="Search results">
+                {rows.map((token) => (
+                  <SearchRow key={token.mint} token={token} onOpen={() => open(token)} />
+                ))}
+              </ul>
+              {results.length > SEARCH_PREVIEW ? (
+                <button type="button" className="mt-1 w-full py-2 text-sm text-accent" onClick={() => setShowAll((value) => !value)}>
+                  {showAll ? "Show less" : `Show ${results.length - SEARCH_PREVIEW} more`}
+                </button>
+              ) : null}
+            </>
+          )}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function SearchRow({ token, onOpen }: { token: PickerToken; onOpen: () => void }) {
+  return (
+    <li className="flex items-center gap-1 pr-2">
+      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left" onClick={onOpen}>
+        <TokenMark symbol={token.symbol} src={token.icon} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            <span className="truncate font-medium">{token.symbol}</span>
+            {token.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
+          </span>
+          <span className="block truncate text-xs text-muted">{token.name}</span>
+        </span>
+        {token.priceUsd !== null ? <span className="shrink-0 text-right text-sm tabular-nums">{priceText(token.priceUsd)}</span> : null}
+      </button>
+      <WatchStar size="sm" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
+    </li>
+  );
+}
+
+// ---------- SOL banner ----------
+
+/** Live SOL price strip. Hidden until a real live quote arrives; the sparkline shows only with SOL's own series. */
+function SolBanner({ quote, points }: { quote: LiveQuote | undefined; points: number[] | undefined }) {
+  const setSheet = useVela((state) => state.setSheet);
+  const price = quote?.priceUsd;
+  if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) return null;
+  const series = ownSpark(points, quote);
+  const up = (quote?.change24hPct ?? 0) >= 0;
+  return (
+    <button
+      type="button"
+      aria-label={`Solana ${priceText(price)}, open details`}
+      onClick={() =>
+        setSheet({
+          kind: "asset",
+          amount: 0,
+          token: { ...SOL_COIN, priceUsd: price, change24hPct: quote?.change24hPct ?? null },
+        })
+      }
+      className="mt-3 flex h-14 w-full items-center gap-3 rounded-control border border-line bg-surface px-3 text-left"
+    >
+      <TokenMark symbol={SOL_COIN.symbol} src={SOL_COIN.image} small />
+      <span className="min-w-0 flex-1">
+        <span className="flex items-center gap-1.5 text-sm font-semibold">
+          SOL
+          <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden />
+        </span>
+        <span className="block text-[11px] text-muted">Solana · 24h</span>
+      </span>
+      {series ? <Sparkline points={series} up={up} /> : null}
+      <span className="text-right">
+        <span className="block text-sm font-semibold tabular-nums">{priceText(price)}</span>
+        <Change pct={quote?.change24hPct} className="text-xs" />
+      </span>
+    </button>
   );
 }
 
@@ -117,21 +288,8 @@ function Sparkline({ points, up }: { points: number[] | undefined; up: boolean }
   );
 }
 
-function TopCoins({ prices }: { prices: Record<string, LiveQuote> }) {
+function TopCoins({ prices, sparks }: { prices: Record<string, LiveQuote>; sparks: Record<string, number[]> }) {
   const [expanded, setExpanded] = useState(false);
-  const [sparks, setSparks] = useState<Record<string, number[]>>({});
-  useEffect(() => {
-    let alive = true;
-    void fetch("/api/sparks")
-      .then((res) => (res.ok ? (res.json() as Promise<{ sparks?: Record<string, number[]> }>) : null))
-      .then((body) => {
-        if (alive && body?.sparks) setSparks(body.sparks);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
   const rows = expanded ? TOP_COINS : TOP_COINS.slice(0, 5);
   return (
     <section className="mt-6">
@@ -139,7 +297,7 @@ function TopCoins({ prices }: { prices: Record<string, LiveQuote> }) {
       <p className="mt-1 text-xs text-muted">Established Solana-ecosystem assets. 24h change.</p>
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         {rows.map((coin) => (
-          <TopRow key={coin.mint} coin={coin} quote={prices[coin.mint]} points={sparks[coin.mint]} />
+          <TopRow key={coin.mint} coin={coin} quote={prices[coin.mint]} points={ownSpark(sparks[coin.mint], prices[coin.mint])} />
         ))}
       </ul>
       <button type="button" className="mt-2 w-full py-2 text-sm text-accent" onClick={() => setExpanded((value) => !value)}>

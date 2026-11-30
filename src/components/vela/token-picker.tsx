@@ -7,15 +7,12 @@ import {
   POPULAR_TOKENS,
   shortMint,
   type PickerRow,
-  type PickerToken,
 } from "@/lib/vela/token-picker";
 import { customTokenLookup, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
+import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { TokenMark } from "@/components/vela/ui";
-
-const SEARCH_DEBOUNCE_MS = 250;
-const searchCache = new Map<string, PickerToken[]>();
 
 export function TokenPicker({
   side,
@@ -30,9 +27,7 @@ export function TokenPicker({
   useVela((state) => state.customTokens);
   const market = useMarket();
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<PickerToken[]>([]);
-  const [searching, setSearching] = useState(false);
-  const [searchError, setSearchError] = useState(false);
+  const { results, searching, error: searchError } = useTokenSearch(query);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const allMints = useMemo(
@@ -76,47 +71,6 @@ export function TokenPicker({
     [holdings, market, meta, side],
   );
 
-  useEffect(() => {
-    const q = query.trim();
-    if (!q) {
-      setResults([]);
-      setSearching(false);
-      setSearchError(false);
-      return;
-    }
-    const cached = searchCache.get(q.toLowerCase());
-    if (cached) {
-      setResults(cached);
-      setSearching(false);
-      setSearchError(false);
-      return;
-    }
-    setSearching(true);
-    const controller = new AbortController();
-    const timer = window.setTimeout(() => {
-      void fetch(`/api/token-search?q=${encodeURIComponent(q)}`, { signal: controller.signal })
-        .then(async (res) => {
-          const body = (await res.json().catch(() => null)) as { tokens?: PickerToken[] } | null;
-          const tokens = Array.isArray(body?.tokens) ? body.tokens : [];
-          if (res.ok) {
-            searchCache.set(q.toLowerCase(), tokens);
-            if (searchCache.size > 100) searchCache.delete(searchCache.keys().next().value!);
-          }
-          setResults(tokens);
-          setSearchError(!res.ok);
-        })
-        .catch(() => {
-          if (!controller.signal.aborted) setSearchError(true);
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setSearching(false);
-        });
-    }, SEARCH_DEBOUNCE_MS);
-    return () => {
-      controller.abort();
-      window.clearTimeout(timer);
-    };
-  }, [query]);
 
   const sections = useMemo(
     () =>
