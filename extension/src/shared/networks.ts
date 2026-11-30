@@ -33,6 +33,10 @@ export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
  * wallet (popup Send amount, or a dApp transaction's simulated SOL loss excluding fees).
  */
 export const MAINNET_BETA_CAP_SOL = 0.5;
+/** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
+export const TERMS_VERSION = "2026-11-30";
+export const TERMS_URL = "https://solportal-wallet.vercel.app/terms.html";
+export const PRIVACY_URL = "https://solportal-wallet.vercel.app/privacy.html";
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {
