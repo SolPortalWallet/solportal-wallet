@@ -188,6 +188,11 @@
   will-change: transform;
 }
 
+/* Headlines are longer than price chips: scroll slower so they stay readable. */
+.news-track {
+  animation-duration: 140s;
+}
+
 .ticker-viewport:hover .ticker-track,
 .ticker-viewport:focus-within .ticker-track,
 .ticker-viewport:active .ticker-track {
