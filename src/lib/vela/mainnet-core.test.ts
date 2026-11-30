@@ -6,6 +6,7 @@ import {
   percentSendLamports,
   CAP_LAMPORTS,
   MAINNET_ACK_KEY,
+  MAINNET_TERMS_KEY,
   MAINNET_BETA_CAP_SOL,
   MAINNET_VAULT_KEY,
   OVER_CAP_MESSAGE,
@@ -43,6 +44,7 @@ const FAST = 1000; // PBKDF2 iterations for speed in tests; the app uses the 600
 test("mainnet: vault storage key is frozen (changing it would orphan users' wallets)", () => {
   assert.equal(MAINNET_VAULT_KEY, "solportal.mainnet.vault.v1");
   assert.equal(MAINNET_ACK_KEY, "solportal.mainnet.ack.v1");
+  assert.equal(MAINNET_TERMS_KEY, "solportal.mainnet.terms.v1");
 });
 
 test("mainnet: vault never stores the secret in plaintext and round-trips (mnemonic)", async () => {

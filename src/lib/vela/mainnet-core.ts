@@ -27,8 +27,10 @@ export { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE, WrongPasswordError, newMnemonic
 
 /** Never change this value. See the storage contract above. */
 export const MAINNET_VAULT_KEY = "solportal.mainnet.vault.v1";
-/** Set once the user ticks the real-money warning. Safe to lose (the warning shows again). */
+/** Old risk-only ack (no Terms). No longer counts: users agree to the Terms once more. */
 export const MAINNET_ACK_KEY = "solportal.mainnet.ack.v1";
+/** Set once the user agrees to the Terms (clickwrap) on the Mainnet warning: {"terms": version, "at": ISO time}. Safe to lose. */
+export const MAINNET_TERMS_KEY = "solportal.mainnet.terms.v1";
 
 export const MIN_PASSWORD = 8;
 export const LAMPORTS = 1_000_000_000;

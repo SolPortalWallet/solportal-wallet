@@ -14,10 +14,10 @@ import {
   VersionedTransaction,
   type Keypair,
 } from "@solana/web3.js";
-import { friendlyRpcError } from "../../../extension/src/shared/networks.ts";
+import { friendlyRpcError, TERMS_VERSION } from "../../../extension/src/shared/networks.ts";
 import {
   DEFAULT_FEE_LAMPORTS,
-  MAINNET_ACK_KEY,
+  MAINNET_TERMS_KEY,
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_CAP_MESSAGE,
@@ -355,16 +355,18 @@ export function removeWalletFromDevice(id: string): void {
   notify();
 }
 
+/** True once the user agreed to the current Terms version on the Mainnet warning. */
 export function hasAcked(): boolean {
   try {
-    return localStorage.getItem(MAINNET_ACK_KEY) === "1";
+    const raw = localStorage.getItem(MAINNET_TERMS_KEY);
+    return !!raw && (JSON.parse(raw) as { terms?: string }).terms === TERMS_VERSION;
   } catch {
     return false;
   }
 }
 export function setAcked(): void {
   try {
-    localStorage.setItem(MAINNET_ACK_KEY, "1");
+    localStorage.setItem(MAINNET_TERMS_KEY, JSON.stringify({ terms: TERMS_VERSION, at: new Date().toISOString() }));
   } catch {
     /* warning just shows again */
   }
