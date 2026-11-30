@@ -18,17 +18,38 @@ import { HomeBanners } from "@/components/vela/explore-banners";
 import { BackupNudge } from "@/components/vela/backup";
 import { MainnetHome } from "@/components/vela/mainnet-home";
 import { NetworkPill } from "@/components/vela/mainnet-ui";
-import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { needsPlaygroundWallet, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
+  const wallet = useVela((state) => state.wallet);
   const net = useWalletNetwork();
   if (watchAddress) return <WatchedHome address={watchAddress} />;
   if (net.network === "mainnet" && net.mainnetAddress) return <MainnetHome net={net} />;
   // Avoid flashing sandbox balances while the Mainnet Wallet is still being read on this device.
   if (!net.ready && hasMainnetVault()) return <div className="px-5 pt-5 pb-6" />;
+  if (needsPlaygroundWallet({ network: net.network, sandboxWallet: Boolean(wallet), watching: false })) return <PlaygroundEmptyHome net={net} />;
   return <SandboxHome net={net} />;
+}
+
+/** Playground picked with the pill, but this device only has a Mainnet Wallet: offer to make one. */
+function PlaygroundEmptyHome({ net }: { net: WalletNetworkState }) {
+  return (
+    <div className="px-5 pt-5 pb-6">
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <SectionLabel>Playground</SectionLabel>
+        {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+      </div>
+      <PlaygroundPrompt
+        title="No Playground wallet yet"
+        detail="The Playground uses simulated funds so you can practice sends, swaps and staking. Nothing broadcasts, and it's separate from your Mainnet Wallet."
+        mainnet={Boolean(net.vault)}
+      />
+      <HomeBanners />
+    </div>
+  );
 }
 
 function hasMainnetVault(): boolean {
@@ -451,7 +472,7 @@ function WatchBanner({ address }: { address: string }) {
   );
 }
 
-function AssetRow({
+export function AssetRow({
   mint,
   symbol,
   name,
@@ -535,7 +556,7 @@ export function Collectibles({
   );
 }
 
-function Quick({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+export function Quick({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
   return (
     <button onClick={onClick} className="flex flex-col items-center gap-2">
       <span className="grid size-11 place-items-center rounded-full border border-line bg-surface text-fg">{icon}</span>

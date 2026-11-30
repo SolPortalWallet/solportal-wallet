@@ -9,11 +9,15 @@ import { tokenBySymbol, walletTokens } from "@/lib/vela/tokens";
 import { AssetSheet } from "@/components/vela/asset-sheet";
 import { CardSkinSheet } from "@/components/vela/balance-card";
 import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
+import { PlaygroundOnlySheet } from "@/components/vela/playground-prompt";
 import { DangerButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
+  const hasPlayground = useVela((state) => Boolean(state.wallet));
   if (!sheet) return null;
+  // Simulated send / receive act on the Playground wallet; a mainnet-only device has none.
+  if ((sheet.kind === "send" || sheet.kind === "receive") && !hasPlayground) return <PlaygroundOnlySheet />;
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;
   if (sheet.kind === "receive") return <ReceiveSheet />;
   if (sheet.kind === "send") return <SendSheet />;

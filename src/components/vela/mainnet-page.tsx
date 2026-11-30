@@ -95,7 +95,11 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
 
-export default function MainnetPage() {
+/**
+ * `onExit`: where Back goes from the first-run screens (warning, set up). Onboarding passes it so
+ * Back returns to the Mainnet / Playground choice instead of More.
+ */
+export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
   const [acked, setAckedState] = useState<boolean | null>(null);
   const [wallets, setWallets] = useState<MainnetWallet[]>([]);
   const [active, setActive] = useState<MainnetWallet | null>(null);
@@ -139,6 +143,7 @@ export default function MainnetPage() {
   if (!acked)
     return (
       <Warning
+        onBack={onExit}
         onAccept={() => {
           setAcked();
           setAckedState(true);
@@ -151,6 +156,7 @@ export default function MainnetPage() {
         key={`first-${adding ?? "choose"}`}
         mode="first"
         start={adding ?? "choose"}
+        onExit={onExit}
         wallets={[]}
         passwordMode={sec.keyring && !sec.appUnlocked ? "existing" : sec.keyring ? "none" : "new"}
         save={async (secret, _name, password) => {
@@ -273,11 +279,11 @@ function WalletSwitcher({ wallets, active, sec, onAdd }: { wallets: MainnetWalle
 
 /* ---------------- 1. warning ---------------- */
 
-function Warning({ onAccept }: { onAccept: () => void }) {
+function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => void }) {
   const [checked, setChecked] = useState(false);
   return (
     <div>
-      <PageBar title={TITLE} />
+      <PageBar title={TITLE} onBack={onBack} />
       <div className="px-5 pt-5 pb-10">
         <div className="grid size-14 place-items-center rounded-full border border-[#e0b86a]/50 bg-[#e0b86a]/10">
           <AlertTriangle className="size-6 text-[#e0b86a]" aria-hidden />
@@ -436,6 +442,7 @@ function Setup({
   passwordMode,
   save,
   onCancel,
+  onExit,
 }: {
   mode: "first" | "add";
   start: AddStart;
@@ -445,6 +452,8 @@ function Setup({
   /** Seals the secret under the SolPortal password and stores it. Throws (wrong password, duplicate, limit, private mode) to show the error here. */
   save: (secret: StoredSecret, name: string, password: string) => Promise<void>;
   onCancel?: () => void;
+  /** First run only: Back from the page bar (onboarding returns to its choice screen). */
+  onExit?: () => void;
 }) {
   const [step, setStep] = useState<SetupStep>(start === "choose" ? { kind: "choose" } : { kind: "import" });
   const [importMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
@@ -542,7 +551,7 @@ function Setup({
                 reset();
                 cancelOut();
               }
-            : undefined
+            : onExit
         }
       />
       <div className="px-5 pt-5 pb-10">

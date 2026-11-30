@@ -1,12 +1,20 @@
-import { useMemo, useState } from "react";
-import { Fingerprint, KeyRound, ShieldAlert } from "lucide-react";
+import { Suspense, useMemo, useState, type ReactNode } from "react";
+import { ChevronRight, FlaskConical, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
+import { lazyWithReload } from "@/lib/vela/chunk-reload";
+import { writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { useVela, type WalletMode } from "@/lib/vela/store";
 import { GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { BackupPrompt } from "@/components/vela/backup";
 import { WatchAddressForm } from "@/components/vela/watch-address";
+import { MainnetBadge } from "@/components/vela/mainnet-ui";
+import { PageBar } from "@/components/vela/more-ui";
 
-type Step = "intro" | "safe" | "phrase" | "verify" | "import" | "passkey" | "watch";
+// The real Mainnet Wallet set up (warning, create / import, password). Same component More → Mainnet
+// uses, so keys and vault logic live in one place; loaded only when the user picks Mainnet.
+const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
+
+type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | "import" | "passkey" | "watch";
 
 export function Onboarding() {
   const createWallet = useVela((state) => state.createWallet);
@@ -85,19 +93,69 @@ export function Onboarding() {
     void finish("imported", result.words);
   }
 
+  if (step === "mainnet") {
+    // Once the wallet is saved, the app gate sees the vault and opens the tabs on Mainnet.
+    return (
+      <Suspense fallback={<PageBar title="Mainnet Wallet" onBack={() => setStep("intro")} />}>
+        <MainnetPage onExit={() => setStep("intro")} />
+      </Suspense>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col overflow-y-auto px-5 pt-8 pb-8">
       <div className="mb-8 flex items-center gap-3">
         <Mark className="size-11" />
         <div>
           <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
-          <p className="font-mono text-xs text-muted">Non-custodial · sandbox</p>
+          <p className="font-mono text-xs text-muted">Non-custodial · {step === "intro" ? "Solana" : "sandbox"}</p>
         </div>
       </div>
 
       {step === "intro" ? (
         <>
           <h1 className="max-w-xs text-4xl font-semibold tracking-tight text-balance">
+            Keys stay on this device.
+          </h1>
+          <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
+            Pick how you want to start. You can add the other one later and switch any time.
+          </p>
+          <div className="mt-8 flex flex-col gap-3">
+            <ChoiceCard
+              testId="choose-mainnet"
+              gold
+              icon={<Vault className="size-5" aria-hidden />}
+              title="Mainnet wallet"
+              badge={<MainnetBadge label="Real SOL" />}
+              detail="A real Solana wallet. Create a new one or import a recovery phrase or private key. Sends and swaps are final."
+              onClick={() => {
+                writePreference("mainnet");
+                setStep("mainnet");
+              }}
+            />
+            <ChoiceCard
+              testId="choose-playground"
+              icon={<FlaskConical className="size-5" aria-hidden />}
+              title="Playground"
+              badge={
+                <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-muted uppercase">
+                  Sandbox
+                </span>
+              }
+              detail="Practice with simulated funds. Nothing broadcasts and no real key is made."
+              onClick={() => setStep("playground")}
+            />
+          </div>
+          <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
+            Market and Explore work the same on both.
+          </p>
+        </>
+      ) : null}
+
+      {step === "playground" ? (
+        <>
+          <SectionLabel>Playground</SectionLabel>
+          <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">
             Keys stay on this device.
           </h1>
           <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
@@ -125,6 +183,9 @@ export function Onboarding() {
             </button>
             <button className="h-11 text-sm text-muted" onClick={() => setStep("watch")}>
               Watch a public address
+            </button>
+            <button className="h-11 text-sm text-muted" onClick={() => setStep("intro")}>
+              Back to wallet choice
             </button>
           </div>
         </>
@@ -159,7 +220,7 @@ export function Onboarding() {
             >
               I wrote it down
             </PrimaryButton>
-            <GhostButton onClick={() => setStep("intro")}>Back</GhostButton>
+            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
           </div>
         </>
       ) : null}
@@ -230,7 +291,7 @@ export function Onboarding() {
             <PrimaryButton disabled={busy} onClick={submitImport}>
               Import sandbox wallet
             </PrimaryButton>
-            <GhostButton onClick={() => setStep("intro")}>Back</GhostButton>
+            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
           </div>
         </>
       ) : null}
@@ -251,7 +312,7 @@ export function Onboarding() {
             <PrimaryButton disabled={busy} onClick={() => void finish("passkey", null)}>
               Create passkey wallet
             </PrimaryButton>
-            <GhostButton onClick={() => setStep("intro")}>Back</GhostButton>
+            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
           </div>
         </>
       ) : null}
@@ -265,11 +326,56 @@ export function Onboarding() {
           </p>
           <WatchAddressForm />
           <div className="mt-6">
-            <GhostButton onClick={() => setStep("intro")}>Back</GhostButton>
+            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
           </div>
         </>
       ) : null}
     </div>
+  );
+}
+
+function ChoiceCard({
+  icon,
+  title,
+  badge,
+  detail,
+  gold,
+  testId,
+  onClick,
+}: {
+  icon: ReactNode;
+  title: string;
+  badge: ReactNode;
+  detail: string;
+  gold?: boolean;
+  testId: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      data-testid={testId}
+      onClick={onClick}
+      className={`flex w-full items-center gap-3 rounded-card border p-4 text-left transition-transform active:scale-[0.99] ${
+        gold ? "border-[#e0b86a]/50 bg-[#e0b86a]/8" : "border-line bg-surface"
+      }`}
+    >
+      <span
+        className={`grid size-11 shrink-0 place-items-center rounded-full border ${
+          gold ? "border-[#e0b86a]/60 bg-[#15130f] text-[#e0b86a]" : "border-line bg-surface-2 text-accent"
+        }`}
+      >
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-2">
+          <span className="text-lg font-semibold">{title}</span>
+          {badge}
+        </span>
+        <span className="mt-1 block text-sm leading-snug text-pretty text-muted">{detail}</span>
+      </span>
+      <ChevronRight className={`size-5 shrink-0 ${gold ? "text-[#e0b86a]" : "text-muted"}`} aria-hidden />
+    </button>
   );
 }
 

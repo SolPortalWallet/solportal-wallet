@@ -55,7 +55,8 @@ import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
-import { useWalletNetwork } from "@/lib/vela/network";
+import { isPlaygroundOnlyRoute, useWalletNetwork } from "@/lib/vela/network";
+import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
 
@@ -67,6 +68,11 @@ const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 
 export function MoreView() {
   const more = useVela((state) => state.more);
+  const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
+  const { network } = useWalletNetwork();
+
+  // A mainnet-only device has no Playground wallet: sandbox pages explain instead of showing demo data.
+  if (!hasPlayground && isPlaygroundOnlyRoute(more, network)) return <PlaygroundOnlyPage route={more} />;
 
   if (more === "devnet")
     return (
@@ -116,7 +122,9 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
-  const { network: buyNetwork } = useWalletNetwork();
+  const { network: buyNetwork, vault: mainnetVault, mainnetName } = useWalletNetwork();
+  // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden.
+  const mainnetOnly = !wallet && !watchAddress && Boolean(mainnetVault);
 
   const watching = activeAccount?.kind === "watch" || (!activeAccount && Boolean(watchAddress));
   const stakedUsd = useMemo(() => {
@@ -145,10 +153,24 @@ function MoreRoot() {
     <div className="pb-10">
       <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg/85 px-5 backdrop-blur-md">
         <h1 className="text-xl font-semibold tracking-tight">More</h1>
-        <span className="rounded-full border border-line px-3 py-1.5 font-mono text-[10px] tracking-widest text-muted uppercase">Sandbox</span>
+        {buyNetwork === "mainnet" ? (
+          <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
+        ) : (
+          <span className="rounded-full border border-line px-3 py-1.5 font-mono text-[10px] tracking-widest text-muted uppercase">Sandbox</span>
+        )}
       </div>
 
       <div className="px-4">
+        {mainnetOnly && mainnetVault ? (
+          <ProfileCard
+            name={mainnetName ?? "Mainnet Wallet"}
+            address={mainnetVault.address}
+            kindLabel="Mainnet wallet"
+            watching={false}
+            switchLabel="Open"
+            onSwitch={() => setMore("mainnet")}
+          />
+        ) : (
         <ProfileCard
           name={activeAccount?.name ?? (watching ? "Watched wallet" : "Main Wallet")}
           address={activeAccount?.address ?? watchAddress ?? wallet?.address ?? ""}
@@ -156,6 +178,7 @@ function MoreRoot() {
           watching={watching}
           onSwitch={() => setSheet({ kind: "wallets" })}
         />
+        )}
 
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3 rounded-card border border-line/70 bg-surface/90 px-2 py-4">
           {actions.map((action) => (
@@ -177,7 +200,7 @@ function MoreRoot() {
 
         <SettingsGroup title="Wallet">
           <SettingsRow icon={History} tone="gold" title="Activity" subtitle="Swaps, dApps, fiat, stake, and burns" value={activity.length || undefined} onClick={() => setMore("activity")} />
-          <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : "NFTs for this wallet"} value={!watching && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : "NFTs for this wallet"} value={!watching && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
           <SettingsRow icon={Link2} tone="blue" title="Connected sites" subtitle="Permissions granted in Explore" value={connected.length || "None"} onClick={() => setMore("sites")} />
           <SettingsRow icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
           <SettingsRow icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
@@ -185,7 +208,7 @@ function MoreRoot() {
         </SettingsGroup>
 
         <SettingsGroup title="Earn & Buy">
-          <SettingsRow icon={Layers} tone="sky" title="Stake" subtitle="Liquid or native SOL staking" value={stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined} onClick={() => setMore("stake")} />
+          <SettingsRow icon={Layers} tone="sky" title="Stake" subtitle="Liquid or native SOL staking" value={wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined} onClick={() => setMore("stake")} />
           <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card via MoonPay (test mode)"} onClick={() => setMore("buy")} />
         </SettingsGroup>
 
@@ -211,9 +234,11 @@ function MoreRoot() {
           <SettingsRow icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
         </SettingsGroup>
 
-        <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
-          <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
-        </ul>
+        {wallet ? (
+          <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
+            <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
+          </ul>
+        ) : null}
         <p className="mt-4 text-center font-mono text-[10px] tracking-widest text-muted/70 uppercase">SolPortal · {APP_VERSION}</p>
       </div>
 
@@ -242,12 +267,14 @@ function ProfileCard({
   kindLabel,
   watching,
   onSwitch,
+  switchLabel = "Switch",
 }: {
   name: string;
   address: string;
   kindLabel: string | null;
   watching: boolean;
   onSwitch: () => void;
+  switchLabel?: string;
 }) {
   const setToast = useVela((state) => state.setToast);
   const [copied, setCopied] = useState(false);
@@ -308,7 +335,7 @@ function ProfileCard({
           className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/40 bg-[#e0b86a]/10 px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/20"
         >
           <ArrowLeftRight className="size-3.5" aria-hidden />
-          Switch
+          {switchLabel}
         </button>
       </div>
       {kindLabel ? (
@@ -384,6 +411,26 @@ function ProCard({ pro, onOpen }: { pro: boolean; onOpen: () => void }) {
       </span>
       {pro ? <span className="relative mt-2 block text-[11px] text-fg/55">Active in this sandbox</span> : null}
     </button>
+  );
+}
+
+const PLAYGROUND_TITLES: Record<string, string> = {
+  stake: "Stake",
+  collectibles: "Collectibles",
+  activity: "Activity",
+  sites: "Connected sites",
+  security: "Security",
+  rewards: "Daily rewards",
+  revenue: "Revenue",
+  buy: "Buy crypto",
+};
+
+function PlaygroundOnlyPage({ route }: { route: string }) {
+  const { vault } = useWalletNetwork();
+  return (
+    <SubPage title={PLAYGROUND_TITLES[route] ?? "Playground"}>
+      <PlaygroundPrompt mainnet={Boolean(vault)} />
+    </SubPage>
   );
 }
 

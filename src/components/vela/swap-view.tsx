@@ -25,7 +25,8 @@ import { useSwapQuote } from "@/lib/vela/use-swap-quote";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { TokenPicker } from "@/components/vela/token-picker";
-import { useWalletNetwork } from "@/lib/vela/network";
+import { needsPlaygroundWallet, useWalletNetwork } from "@/lib/vela/network";
+import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   MAINNET_MAX_SLIPPAGE_BPS,
@@ -345,6 +346,20 @@ export function SwapView() {
 
   const statusLabel =
     status === "live" ? "Live" : status === "estimated" ? "Estimated" : status === "loading" || pending ? "Fetching quote…" : "Enter an amount";
+
+  // Playground side with no Playground wallet (mainnet-only device): no demo balances to swap.
+  if (!net.ready && !wallet && !watchAddress) return <div className="px-5 pt-5 pb-6" />;
+  if (needsPlaygroundWallet({ network: net.network, sandboxWallet: Boolean(wallet), watching: Boolean(watchAddress) }))
+    return (
+      <div className="px-5 pt-5 pb-6">
+        <SectionLabel>Jupiter</SectionLabel>
+        <div className="mt-1 mb-4 flex items-center justify-between gap-3">
+          <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
+          {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        </div>
+        <PlaygroundPrompt detail="Playground swaps use simulated balances. Create a Playground wallet, or switch back to Mainnet to swap real tokens." mainnet={Boolean(net.vault)} />
+      </div>
+    );
 
   return (
     <div className="px-5 pt-5 pb-6">

@@ -4,6 +4,7 @@ import type { TokenLinks } from "@/lib/vela/social";
 import { Area, AreaChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { formatAmt, formatChangePct, formatUsd } from "@/lib/vela/format";
 import { buyCoin } from "@/lib/vela/open-coin";
+import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
 import { Overlay, TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
@@ -41,6 +42,17 @@ function timeLabel(t: number, range: Range): string {
 export function AssetSheet({ token, amount, viewOnly }: { token: AssetSheetToken; amount: number; viewOnly?: boolean }) {
   const setSheet = useVela((state) => state.setSheet);
   const openSwap = useVela((state) => state.openSwap);
+  const setMore = useVela((state) => state.setMore);
+  const net = useWalletNetwork();
+  // On Mainnet, Send / Receive open the Mainnet Wallet (real SOL), never the simulated sheets.
+  function sendOrReceive(kind: "send" | "receive") {
+    if (!viewOnly && net.network === "mainnet" && net.mainnetAddress) {
+      setSheet(null);
+      setMore("mainnet");
+      return;
+    }
+    setSheet({ kind });
+  }
 
   const [range, setRange] = useState<Range>("1D");
   const [history, setHistory] = useState<Point[]>([]);
@@ -254,8 +266,8 @@ export function AssetSheet({ token, amount, viewOnly }: { token: AssetSheetToken
       <div className="mt-5 grid grid-cols-4 gap-2">
         <Action icon={<Wallet className="size-5" />} label="Buy" primary onClick={() => buyCoin({ ...token, priceUsd: price })} />
         <Action icon={<ArrowLeftRight className="size-5" />} label="Swap" onClick={() => { setSheet(null); swap(); }} />
-        <Action icon={<ArrowUpRight className="size-5" />} label="Send" onClick={() => setSheet({ kind: "send" })} />
-        <Action icon={<ArrowDownLeft className="size-5" />} label="Receive" onClick={() => setSheet({ kind: "receive" })} />
+        <Action icon={<ArrowUpRight className="size-5" />} label="Send" onClick={() => sendOrReceive("send")} />
+        <Action icon={<ArrowDownLeft className="size-5" />} label="Receive" onClick={() => sendOrReceive("receive")} />
       </div>
     </Overlay>
   );

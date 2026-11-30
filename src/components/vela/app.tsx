@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
 import { Blueprint } from "@/components/vela/blueprint";
 import { BrowserView } from "@/components/vela/browser-view";
@@ -11,6 +11,8 @@ import { Sheets } from "@/components/vela/sheets";
 import { SwapView } from "@/components/vela/swap-view";
 import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
+import { mainnetVaultPresent, showWalletApp, useWalletNetwork } from "@/lib/vela/network";
+import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
@@ -28,6 +30,19 @@ export function VelaApp() {
   const toast = useVela((state) => state.toast);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
+  const net = useWalletNetwork();
+  // Synchronous read of the vault list (addresses only, no keys) so a mainnet-only user doesn't see
+  // onboarding flash while the mainnet module loads. Read after mount to keep SSR markup stable.
+  const [vaultHint, setVaultHint] = useState(false);
+  useEffect(() => {
+    try {
+      setVaultHint(hasAnyMainnetWallet(localStorage));
+    } catch {
+      setVaultHint(false);
+    }
+  }, []);
+  const mainnetVault = mainnetVaultPresent({ ready: net.ready, vault: Boolean(net.vault), hint: vaultHint });
+  const inApp = showWalletApp({ sandboxWallet: Boolean(wallet), watching: Boolean(watchAddress), mainnetVault });
 
   useEffect(() => {
     void useVela.persist.rehydrate();
@@ -44,12 +59,12 @@ export function VelaApp() {
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {wallet || watchAddress ? <WalletBody tab={tab} /> : <Onboarding />}
+          {inApp ? <WalletBody tab={tab} /> : <Onboarding />}
         </div>
-        {(wallet || watchAddress) && !browser ? <Nav tab={tab} onTab={setTab} /> : null}
+        {inApp && !browser ? <Nav tab={tab} onTab={setTab} /> : null}
         <Sheets />
         <UpdateBar />
-        {wallet || watchAddress ? <BrowserView /> : null}
+        {inApp ? <BrowserView /> : null}
         {toast ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-24 z-50 rounded-control border border-line bg-surface px-4 py-3 text-sm text-fg">
             {toast}

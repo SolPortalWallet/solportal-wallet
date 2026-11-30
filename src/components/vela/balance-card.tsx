@@ -103,6 +103,8 @@ export function BalanceCard({
   change,
   chart,
   footer,
+  identity,
+  badge,
 }: {
   label: string;
   address: string | null;
@@ -113,11 +115,16 @@ export function BalanceCard({
   /** Chart + range tabs, drawn inside the card with the skin's colors. */
   chart?: (theme: ChartTheme) => ReactNode;
   footer?: ReactNode;
+  /** Who the card belongs to when it isn't the Playground account (the Mainnet Wallet). */
+  identity?: { name: string; onClick: () => void; label: string };
+  /** Shown next to the address chip, e.g. the MAINNET badge. */
+  badge?: ReactNode;
 }) {
   const skin = useActiveSkin();
   const colors = paletteFor(skin);
   const setSheet = useVela((state) => state.setSheet);
-  const activeAccount = useVela((state) => state.accounts.find((account) => account.id === state.activeAccountId) ?? null);
+  const sandboxAccount = useVela((state) => state.accounts.find((account) => account.id === state.activeAccountId) ?? null);
+  const activeAccount = identity ? { name: identity.name } : sandboxAccount;
   const chip: CSSProperties = { background: colors.chip, borderColor: colors.chipBorder, color: colors.fg };
 
   return (
@@ -150,8 +157,8 @@ export function BalanceCard({
           <button
             type="button"
             className="flex min-w-0 items-center gap-2.5 text-left"
-            onClick={() => setSheet({ kind: "wallets" })}
-            aria-label="My wallets"
+            onClick={identity ? identity.onClick : () => setSheet({ kind: "wallets" })}
+            aria-label={identity ? identity.label : "My wallets"}
           >
             {activeAccount ? (
               <span
@@ -181,17 +188,20 @@ export function BalanceCard({
           </button>
         </div>
 
-        <button
-          type="button"
-          onClick={onCopy}
-          disabled={!address}
-          aria-label="Copy address"
-          className="mt-2 inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm"
-          style={chip}
-        >
-          {address ? shortAddr(address) : "—"}
-          <Copy className="size-3" style={{ color: colors.muted }} />
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={onCopy}
+            disabled={!address}
+            aria-label="Copy address"
+            className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm"
+            style={chip}
+          >
+            {address ? shortAddr(address) : "—"}
+            <Copy className="size-3" style={{ color: colors.muted }} />
+          </button>
+          {badge}
+        </div>
 
         <div className={chart ? "mt-2.5" : "mt-auto"}>
           <p className="font-mono text-[11px] tracking-[0.2em] uppercase" style={{ color: colors.muted }}>

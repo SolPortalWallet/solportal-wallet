@@ -1,29 +1,30 @@
-import {
-  ArrowDownLeft,
-  ArrowLeftRight,
-  ArrowUpRight,
-  ChevronRight,
-  Copy,
-  Flame,
-  RefreshCw,
-} from "lucide-react";
+import { useMemo, useState } from "react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, CreditCard, RefreshCw } from "lucide-react";
 import { formatSol } from "@/lib/vela/mainnet-core";
-import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
+import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
-import { SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Engraved, MainnetBadge, NetworkPill } from "@/components/vela/mainnet-ui";
+import { useMarket } from "@/lib/vela/use-market";
+import { mainnetPortfolio } from "@/lib/vela/mainnet-portfolio";
+import type { PortfolioRange } from "@/lib/vela/portfolio-history";
+import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
+import { SectionLabel } from "@/components/vela/ui";
+import { NetworkPill } from "@/components/vela/mainnet-ui";
+import { BalanceCard } from "@/components/vela/balance-card";
+import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
+import { AssetRow, Quick } from "@/components/vela/home";
 
 const GOLD = "#e0b86a";
 
 /**
- * Home while the Mainnet Wallet is active: its real SOL balance and tokens (read-only, from the
- * address; no key needed), shortcuts into the wallet, Swap and the Incinerator. Signing still
- * happens only inside those screens. The pill switches Home back to the sandbox.
+ * Home while the Mainnet Wallet is active, laid out like the Playground Home: balance card in USD
+ * (real SOL + priced tokens), the chart replaying real price history for what the wallet holds now,
+ * the same quick actions and the asset list with logos. Read-only from the address; signing happens
+ * only inside the Mainnet Wallet, Swap and Incinerator screens. The pill switches to the Playground.
  */
 export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
@@ -31,8 +32,27 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const openSwap = useVela((state) => state.openSwap);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
+  const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
   const meta = useTokenMeta(held.map((t) => t.mint));
+  // Only a live quote: the fallback snapshot carries placeholder prices, never shown as real money.
+  const solQuote = market.tokens.SOL?.source === "live" ? market.tokens.SOL : undefined;
+  const portfolio = useMemo(
+    () =>
+      mainnetPortfolio({
+        solLamports,
+        sol: solQuote ? { priceUsd: solQuote.priceUsd, icon: solQuote.image ?? null, change24hPct: solQuote.change24hPct ?? null } : null,
+        tokens: held,
+        meta,
+      }),
+    // held/meta are rebuilt every render; key on their content.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort())],
+  );
+  const total = portfolio.totalUsd;
+  const [range, setRange] = useState<PortfolioRange>("1D");
+  const history = usePortfolioHistory(total ? portfolio.chartHoldings : [], total ?? 0, range);
+  const showChart = !error && Boolean(total);
 
   function copy() {
     navigator.clipboard?.writeText(address).then(
@@ -41,128 +61,124 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     );
   }
 
-  const actions = [
-    { label: "Send", icon: ArrowUpRight, run: () => setMore("mainnet") },
-    { label: "Receive", icon: ArrowDownLeft, run: () => setMore("mainnet") },
-    {
-      label: "Swap",
-      icon: ArrowLeftRight,
-      run: () => {
-        writePreference("mainnet");
-        openSwap();
-      },
-    },
-    {
-      label: "Incinerator",
-      icon: Flame,
-      run: () => {
-        writePreference("mainnet");
-        setMore("incinerator");
-      },
-    },
-  ];
+  const amount = total !== null ? formatUsd(total) : error && !loading ? "—" : loading || solLamports === null ? "…" : "—";
+  const change = showChart
+    ? describeChange(history, range)
+    : solLamports === null
+      ? loading
+        ? { text: "Loading balance…", up: null }
+        : null
+      : total === null
+        ? { text: "USD when price data is available", up: null }
+        : null;
 
   return (
     <div className="px-5 pt-5 pb-6">
-      <div className="flex items-center justify-between gap-2">
-        <SectionLabel>Home</SectionLabel>
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <SectionLabel>Mainnet</SectionLabel>
         <NetworkPill network={net.network} onChange={net.setNetwork} />
       </div>
 
-      <Engraved className="mt-3">
-        <div className="flex items-center justify-between">
-          <MainnetBadge label="Mainnet" />
-          <button
-            type="button"
-            aria-label="Refresh balance"
-            disabled={loading}
-            onClick={() => void refresh()}
-            className="grid size-9 place-items-center rounded-full border border-[#e0b86a]/30 text-[#e0b86a] disabled:opacity-50"
-          >
-            <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden />
-          </button>
-        </div>
-        <p className="mt-2 text-3xl font-semibold tabular-nums">
-          {solLamports === null ? (loading ? "…" : "—") : `${formatSol(solLamports)} SOL`}
-        </p>
-        <button
-          type="button"
-          onClick={copy}
-          className="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted active:text-fg"
-        >
-          {net.walletCount > 1 && net.mainnetName ? <span className="font-sans font-medium text-fg/80">{net.mainnetName} ·</span> : null}
-          {shortAddr(address)} <Copy className="size-3" aria-hidden />
-        </button>
-        {error ? <p className="mt-2 text-xs text-danger">{error}</p> : null}
-        <button
-          type="button"
-          onClick={() => setMore("mainnet")}
-          className="mt-3 flex w-full items-center justify-between rounded-control border border-[#e0b86a]/40 px-3 py-2 text-left text-sm"
-        >
-          <span className="font-medium">Open Mainnet Wallet</span>
-          <ChevronRight className="size-4 shrink-0" style={{ color: GOLD }} aria-hidden />
-        </button>
-      </Engraved>
-
-      <div className="mt-4 grid grid-cols-4 gap-2">
-        {actions.map((a) => {
-          const Icon = a.icon;
-          return (
+      <BalanceCard
+        label="Mainnet · real SOL · sends are final"
+        address={address}
+        onCopy={copy}
+        identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Open Mainnet Wallet", onClick: () => setMore("mainnet") }}
+        badge={<LiveBadge />}
+        amount={amount}
+        change={change}
+        chart={showChart ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
+        footer={
+          <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
+            <span>{solLamports === null ? "— SOL" : `${formatSol(solLamports)} SOL`}</span>
             <button
-              key={a.label}
               type="button"
-              onClick={a.run}
-              className="flex flex-col items-center gap-1.5 rounded-control border border-[#e0b86a]/30 bg-surface py-3 text-xs font-medium active:scale-95"
+              aria-label="Refresh balance"
+              disabled={loading}
+              onClick={() => void refresh()}
+              className="grid size-6 place-items-center rounded-full disabled:opacity-50"
             >
-              <Icon className="size-4" style={{ color: GOLD }} aria-hidden />
-              {a.label}
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
             </button>
-          );
-        })}
-      </div>
+          </div>
+        }
+      />
+      {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
-      <div className="mt-6">
-        <SectionLabel>Tokens</SectionLabel>
-        {loading && held.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">Loading…</p>
-        ) : held.length === 0 ? (
-          <p className="mt-3 text-sm text-muted">
-            No tokens yet. Swap SOL for a token and it shows up here.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-line rounded-control border border-line">
-            {held.map((t) => {
-              const m = meta[t.mint];
-              const symbol = m?.symbol ?? `${t.mint.slice(0, 4)}…`;
-              return (
-                <li key={t.account} className="flex items-center gap-3 px-3 py-2.5">
-                  <TokenMark small symbol={symbol} src={m?.icon ?? null} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm font-medium">{symbol}</p>
-                    <p className="truncate text-[11px] text-muted">
-                      {m?.name ?? shortAddr(t.mint)}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm tabular-nums">
-                      {formatAmt(t.uiAmount, t.uiAmount >= 1000 ? 2 : 6)}
-                    </p>
-                    {m?.priceUsd ? (
-                      <p className="text-[11px] text-muted tabular-nums">
-                        {formatUsd(t.uiAmount * m.priceUsd)}
-                      </p>
-                    ) : null}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+      <button
+        type="button"
+        onClick={() => setMore("mainnet")}
+        className="mt-3 flex w-full items-center justify-between rounded-control border border-[#e0b86a]/40 bg-surface px-3 py-2.5 text-left text-sm"
+      >
+        <span className="font-medium">Open Mainnet Wallet</span>
+        <span className="flex items-center gap-1 text-xs text-muted">
+          Send, receive, security
+          <ChevronRight className="size-4 shrink-0" style={{ color: GOLD }} aria-hidden />
+        </span>
+      </button>
+
+      <div className="mt-6 grid grid-cols-4 gap-2">
+        <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => setMore("mainnet")} />
+        <Quick icon={<ArrowDownLeft className="size-4" />} label="Receive" onClick={() => setMore("mainnet")} />
+        <Quick
+          icon={<ArrowLeftRight className="size-4" />}
+          label="Swap"
+          onClick={() => {
+            writePreference("mainnet");
+            openSwap();
+          }}
+        />
+        <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
       </div>
 
       <HomeBanners />
 
-      <IncineratorCard />
+      <div className="mt-6 flex items-end justify-between">
+        <SectionLabel>Assets</SectionLabel>
+        <button
+          className="text-xs text-muted"
+          onClick={() => {
+            writePreference("mainnet");
+            openSwap();
+          }}
+        >
+          Swap
+        </button>
+      </div>
+      <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
+        {portfolio.rows.length === 0 ? (
+          <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
+        ) : (
+          portfolio.rows.map((row) => (
+            <AssetRow
+              key={row.key}
+              mint={row.mint}
+              symbol={row.symbol}
+              name={row.name}
+              image={row.icon}
+              amount={row.amount}
+              usd={row.usd}
+              change24hPct={row.change24hPct}
+            />
+          ))
+        )}
+        {!loading && solLamports !== null && held.length === 0 ? (
+          <li className="px-4 py-3 text-xs text-muted">Swap SOL for a token and it shows up here.</li>
+        ) : null}
+      </ul>
+
+      <div id="incinerator" className="scroll-mt-4">
+        <IncineratorCard />
+      </div>
     </div>
+  );
+}
+
+/** Solid so it reads on every card skin, light or dark. */
+function LiveBadge() {
+  return (
+    <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e0b86a]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">
+      <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> Mainnet
+    </span>
   );
 }
