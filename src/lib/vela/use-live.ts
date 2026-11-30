@@ -4,7 +4,8 @@ import type { MemeFeed } from "@/lib/vela/memecoins";
 export type LiveQuote = { priceUsd: number | null; change24hPct: number | null };
 
 /** Run `tick` now and every `ms` while the page is visible and `enabled`; resumes on focus. */
-export function useVisiblePoll(tick: () => void, ms: number, enabled = true) {
+/** `resetKey`: when it changes (e.g. a new list of mints), poll again right away instead of waiting a full interval. */
+export function useVisiblePoll(tick: () => void, ms: number, enabled = true, resetKey?: string) {
   const ref = useRef(tick);
   useEffect(() => {
     ref.current = tick;
@@ -28,7 +29,7 @@ export function useVisiblePoll(tick: () => void, ms: number, enabled = true) {
       stop();
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [ms, enabled]);
+  }, [ms, enabled, resetKey]);
 }
 
 /** Batch prices for a list of mints via /api/prices (Jupiter, free). */
@@ -53,6 +54,7 @@ export function useLivePrices(mints: string[], ms = 30_000): Record<string, Live
     },
     ms,
     Boolean(key),
+    key,
   );
   return prices;
 }
