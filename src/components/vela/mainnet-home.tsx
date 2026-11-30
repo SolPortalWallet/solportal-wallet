@@ -7,7 +7,7 @@ import { useVela } from "@/lib/vela/store";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetPortfolio } from "@/lib/vela/mainnet-portfolio";
+import { mainnetPortfolio, MAINNET_PINNED } from "@/lib/vela/mainnet-portfolio";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { SectionLabel } from "@/components/vela/ui";
@@ -34,7 +34,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
   const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
-  const meta = useTokenMeta(held.map((t) => t.mint));
+  const meta = useTokenMeta([...held.map((t) => t.mint), ...MAINNET_PINNED.map((p) => p.mint)]);
   // Only a live quote: the fallback snapshot carries placeholder prices, never shown as real money.
   const solQuote = market.tokens.SOL?.source === "live" ? market.tokens.SOL : undefined;
   const portfolio = useMemo(
@@ -44,10 +44,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         sol: solQuote ? { priceUsd: solQuote.priceUsd, icon: solQuote.image ?? null, change24hPct: solQuote.change24hPct ?? null } : null,
         tokens: held,
         meta,
+        pinned: MAINNET_PINNED,
+        pinnedQuotes: pinnedQuotes(market),
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort())],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market))],
   );
   const total = portfolio.totalUsd;
   const [range, setRange] = useState<PortfolioRange>("1D");
@@ -159,11 +161,22 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               amount={row.amount}
               usd={row.usd}
               change24hPct={row.change24hPct}
+              onClick={() => {
+                // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
+                writePreference("mainnet");
+                const isSol = row.symbol === "SOL";
+                openSwap({
+                  input: isSol ? "USDC" : "SOL",
+                  output: row.symbol,
+                  buy: true,
+                  token: { symbol: row.symbol, name: row.name, mint: row.mint, decimals: row.decimals, priceUsd: row.priceUsd, image: row.icon },
+                });
+              }}
             />
           ))
         )}
-        {!loading && solLamports !== null && held.length === 0 ? (
-          <li className="px-4 py-3 text-xs text-muted">Swap SOL for a token and it shows up here.</li>
+        {!loading && solLamports !== null ? (
+          <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
         ) : null}
       </ul>
 
@@ -181,4 +194,14 @@ function LiveBadge() {
       <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> Mainnet
     </span>
   );
+}
+
+/** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
+function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {
+  const out: Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> = {};
+  for (const pin of MAINNET_PINNED) {
+    const q = market.tokens[pin.symbol];
+    if (q && q.source === "live") out[pin.mint] = { priceUsd: q.priceUsd ?? null, icon: q.image ?? null, change24hPct: q.change24hPct ?? null };
+  }
+  return out;
 }
