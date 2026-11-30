@@ -4,7 +4,6 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 // After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -17,7 +16,6 @@ import {
   CreditCard,
   Eye,
   FlaskConical,
-  Gauge,
   GraduationCap,
   History,
   Images,
@@ -29,7 +27,6 @@ import {
   MessageCircle,
   Palette,
   ShieldCheck,
-  Sparkles,
   Trash2,
   Vault,
   WalletCards,
@@ -37,9 +34,9 @@ import {
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { loadKeypair } from "@/lib/vela/devnet";
 import { type TxIntent } from "@/lib/vela/provider";
-import { priorityFeeSol, useVela, type Priority } from "@/lib/vela/store";
+import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { resolveCardSkin } from "@/lib/vela/card-skins";
-import { holdingsUsd, tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
+import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
 import { Blueprint } from "@/components/vela/blueprint";
@@ -63,7 +60,6 @@ import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 const APP_VERSION = "0.1 sandbox";
-const PRIORITY_LABEL: Record<Priority, string> = { low: "Standard", fast: "Fast", protect: "Protected" };
 const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 
 export function MoreView() {
@@ -93,7 +89,6 @@ export function MoreView() {
   if (more === "collectibles") return <CollectiblesPage />;
   if (more === "buy") return <BuyPage />;
   if (more === "sites") return <SitesPage />;
-  if (more === "pro") return <ProPage />;
   if (more === "security") return <SecurityPage />;
   if (more === "blueprint") return <BlueprintPage />;
   if (more === "support") return <SupportPage />;
@@ -107,8 +102,6 @@ function MoreRoot() {
   const setSheet = useVela((state) => state.setSheet);
   const wallet = useVela((state) => state.wallet);
   const revenue = useVela((state) => state.revenue);
-  const pro = useVela((state) => state.pro);
-  const priority = useVela((state) => state.priority);
   const resetWallet = useVela((state) => state.resetWallet);
   const cardSkinName = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId).name);
   const watchAddress = useVela((state) => state.watchAddress);
@@ -196,7 +189,6 @@ function MoreRoot() {
 
         <MainnetCard onOpen={() => setMore("mainnet")} />
 
-        <ProCard pro={pro} onOpen={() => setMore("pro")} />
 
         <SettingsGroup title="Wallet">
           <SettingsRow icon={History} tone="gold" title="Activity" subtitle="Swaps, dApps, fiat, stake, and burns" value={activity.length || undefined} onClick={() => setMore("activity")} />
@@ -220,7 +212,6 @@ function MoreRoot() {
             subtitle={wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
             onClick={() => setMore("security")}
           />
-          <SettingsRow icon={Gauge} tone="teal" title="Network & priority fees" subtitle="Priority preset and custom RPC" value={PRIORITY_LABEL[priority]} onClick={() => setMore("pro")} />
         </SettingsGroup>
 
         <SettingsGroup title="Help">
@@ -371,48 +362,6 @@ function MainnetCard({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-function ProCard({ pro, onOpen }: { pro: boolean; onOpen: () => void }) {
-  const perks = ["Protected priority fees", "Custom RPC endpoint", "30-day P&L chart"];
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="pro-shimmer relative mt-4 block w-full overflow-hidden rounded-card border border-[#e0b86a]/40 p-4 text-left"
-      style={{ background: "linear-gradient(125deg, #3a2c12 0%, #1c160c 42%, #4b3816 78%, #6b5020 100%)" }}
-    >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute -right-10 -bottom-14 size-44 rounded-full"
-        style={{ background: "radial-gradient(circle, rgb(240 207 138 / 0.4) 0%, transparent 68%)" }}
-      />
-      <span className="relative flex items-start justify-between gap-3">
-        <span>
-          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] tracking-widest text-[#f0cf8a] uppercase">
-            <Sparkles className="size-3.5" aria-hidden />
-            SolPortal Pro
-          </span>
-          <span className="mt-1 block text-lg leading-tight font-semibold">{pro ? "Pro is active" : "Trade like a pro"}</span>
-        </span>
-        <span className="shrink-0 text-right">
-          <span className="block text-lg leading-tight font-semibold text-[#f0cf8a]">$9</span>
-          <span className="block text-[10px] text-fg/60">/ month · illustrative</span>
-        </span>
-      </span>
-      <ul className="relative mt-3 space-y-1.5">
-        {perks.map((perk) => (
-          <li key={perk} className="flex items-center gap-2 text-sm text-fg/85">
-            <Check className="size-3.5 text-[#f0cf8a]" aria-hidden />
-            {perk}
-          </li>
-        ))}
-      </ul>
-      <span className="relative mt-4 inline-flex h-10 items-center justify-center rounded-full bg-gradient-to-r from-[#f0cf8a] to-[#c99a4a] px-5 text-sm font-semibold text-on-accent">
-        {pro ? "Manage Pro" : "See Pro"}
-      </span>
-      {pro ? <span className="relative mt-2 block text-[11px] text-fg/55">Active in this sandbox</span> : null}
-    </button>
-  );
-}
 
 const PLAYGROUND_TITLES: Record<string, string> = {
   stake: "Stake",
@@ -897,78 +846,6 @@ function SitesPage() {
   );
 }
 
-function ProPage() {
-  const pro = useVela((state) => state.pro);
-  const setPro = useVela((state) => state.setPro);
-  const priority = useVela((state) => state.priority);
-  const setPriority = useVela((state) => state.setPriority);
-  const customRpc = useVela((state) => state.customRpc);
-  const setCustomRpc = useVela((state) => state.setCustomRpc);
-  const holdings = useVela((state) => state.holdings);
-  const equity = holdingsUsd(holdings);
-  const series = useMemo(() => buildSeries(equity), [equity]);
-
-  const options: Array<{ id: Priority; label: string; locked?: boolean }> = [
-    { id: "low", label: "Standard" },
-    { id: "fast", label: "Fast" },
-    { id: "protect", label: "Protected", locked: !pro },
-  ];
-
-  return (
-    <SubPage title="SolPortal Pro">
-      <p className="text-sm text-pretty text-muted">
-        Power-user preset. On the stores this is a subscription, so it has to go through Apple or Google billing — not a crypto checkout.
-      </p>
-      <div className={`mt-4 rounded-card border border-line bg-surface p-4 ${pro ? "" : "opacity-70"}`}>
-        <SectionLabel>30-day sandbox P&L</SectionLabel>
-        <div className="mt-3 h-40">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={series}>
-              <XAxis dataKey="d" hide />
-              <YAxis hide domain={["dataMin", "dataMax"]} />
-              <Tooltip
-                formatter={(value) => formatUsd(Number(value))}
-                contentStyle={{
-                  background: "var(--color-surface-2)",
-                  border: "1px solid var(--color-line)",
-                  borderRadius: 12,
-                  color: "var(--color-fg)",
-                }}
-              />
-              <Area dataKey="v" stroke="var(--color-accent)" fill="var(--color-accent)" fillOpacity={0.18} strokeWidth={2} />
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-      </div>
-      <div className="mt-4 grid grid-cols-3 gap-2">
-        {options.map((option) => (
-          <button
-            key={option.id}
-            disabled={option.locked}
-            onClick={() => setPriority(option.id)}
-            className={`h-12 rounded-control border text-sm disabled:opacity-40 ${
-              priority === option.id ? "border-accent bg-accent text-on-accent" : "border-line"
-            }`}
-          >
-            {option.label}
-          </button>
-        ))}
-      </div>
-      <label className="mt-4 block text-sm">
-        <span className="text-muted">Custom RPC</span>
-        <input
-          disabled={!pro}
-          value={customRpc}
-          onChange={(event) => setCustomRpc(event.target.value)}
-          className="mt-2 h-12 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs outline-none disabled:opacity-40"
-        />
-      </label>
-      <div className="mt-4">
-        <PrimaryButton onClick={() => setPro(!pro)}>{pro ? "Cancel Pro in sandbox" : "Start Pro · $9 / month"}</PrimaryButton>
-      </div>
-    </SubPage>
-  );
-}
 
 function SecurityPage() {
   const wallet = useVela((state) => state.wallet);
@@ -1011,16 +888,3 @@ function SecurityPage() {
   );
 }
 
-function buildSeries(equity: number) {
-  let x = 17;
-  let v = 100;
-  const raw: number[] = [];
-  for (let i = 0; i < 30; i += 1) {
-    x = (x * 48271) % 2147483647;
-    v *= 1 + ((x % 100) - 46) / 1400;
-    raw.push(v);
-  }
-  const last = raw[raw.length - 1] || 1;
-  const scale = equity > 0 ? equity / last : 1;
-  return raw.map((point, index) => ({ d: String(index + 1), v: point * scale }));
-}
