@@ -18,6 +18,7 @@ import {
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { buildQuoteUrl, JUPITER_API, PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
+import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { jupHeaders } from "@/lib/vela/jupiter-api.server";
 import { pickFeeMint, type SwapBuildRequestBody, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 import { heliusRpcUrl } from "@/lib/rpc-proxy.server";
@@ -82,7 +83,8 @@ async function loadLookupTables(addresses: string[]): Promise<AddressLookupTable
 
 export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapBuildResponse> {
   const user = new PublicKey(req.userPublicKey);
-  const fee = pickFeeMint(req.inputMint, req.outputMint);
+  // Fee switch: off until the LLC and audit (see mainnet-fees.ts).
+  const fee = mainnetFeesEnabled() ? pickFeeMint(req.inputMint, req.outputMint) : null;
   const feeBps = fee ? PLATFORM_FEE_BPS : 0;
   const feeOwner = new PublicKey(feeWalletAddress());
   const feeAccount = fee ? getAssociatedTokenAddressSync(new PublicKey(fee.mint), feeOwner, true, TOKEN_PROGRAM_ID) : null;
