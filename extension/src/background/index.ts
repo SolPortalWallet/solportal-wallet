@@ -47,6 +47,7 @@ import {
   parseNetwork,
   sendOverCap,
   type Network,
+  TERMS_VERSION,
 } from "../shared/networks.ts";
 
 // One connection per network. Rate-limit retries are off so a 429 from the public RPC
@@ -79,7 +80,9 @@ type LocalState = {
   address?: string;
   connected?: string[];
   network?: Network;
-  mainnetAck?: boolean;
+  /** Terms version the user agreed to (true = old risk-only ack, which no longer counts). */
+  mainnetAck?: boolean | string;
+  mainnetAckAt?: string;
 };
 
 // ---------- storage helpers ----------
@@ -91,6 +94,7 @@ async function local(): Promise<LocalState> {
     "connected",
     "network",
     "mainnetAck",
+    "mainnetAckAt",
   ])) as LocalState;
 }
 
@@ -369,16 +373,17 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         address: s.address ?? null,
         connected: s.connected ?? [],
         network: parseNetwork(s.network),
-        mainnetAck: !!s.mainnetAck,
+        mainnetAck: s.mainnetAck === TERMS_VERSION,
       };
     }
     case "ui:setNetwork": {
       const network = parseNetwork(msg.network);
       if (network === "mainnet") {
         const { mainnetAck } = await local();
-        if (!mainnetAck && !msg.acceptMainnetRisk)
-          throw new Error("Accept the Mainnet warning first");
-        if (!mainnetAck) await chrome.storage.local.set({ mainnetAck: true });
+        const agreed = mainnetAck === TERMS_VERSION;
+        if (!agreed && !msg.acceptMainnetRisk)
+          throw new Error("Agree to the Terms of Service first");
+        if (!agreed) await chrome.storage.local.set({ mainnetAck: TERMS_VERSION, mainnetAckAt: new Date().toISOString() });
       }
       await chrome.storage.local.set({ network });
       return { network };
