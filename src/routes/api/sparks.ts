@@ -1,7 +1,13 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { TOP_COINS } from "@/lib/vela/market-tickers";
+import { parseCoinbaseCandles, pickSparks } from "@/lib/vela/sparks";
 
-/** 24h sparklines for the Top coins list: Coinbase Exchange 15-minute candles (public, keyless). */
+/**
+ * 24h sparklines for the Top coins list: Coinbase Exchange 15-minute candles (public, keyless).
+ * Coinbase is keyed by ticker, so each series is checked against the coin's live Jupiter price
+ * and dropped when it belongs to a different asset (see pickSparks).
+ */
 const TTL_MS = 10 * 60_000;
 let cache: { at: number; value: Record<string, number[]> } | null = null;
 let inflight: Promise<Record<string, number[]>> | null = null;
@@ -15,14 +21,8 @@ async function candles(symbol: string): Promise<number[]> {
       headers: { accept: "application/json", "user-agent": "solportal-wallet" },
     });
     if (!res.ok) return [];
-    const rows = (await res.json()) as unknown;
-    if (!Array.isArray(rows)) return [];
-    // Rows are [time, low, high, open, close, volume], newest first. Keep the last 24h, oldest first.
-    return rows
-      .slice(0, 96)
-      .map((row) => (Array.isArray(row) ? Number(row[4]) : NaN))
-      .filter((close) => Number.isFinite(close) && close > 0)
-      .reverse();
+    // Keep the last 24h (96 x 15 min), oldest first.
+    return parseCoinbaseCandles(await res.json(), 96);
   } catch {
     return [];
   } finally {
@@ -31,14 +31,13 @@ async function candles(symbol: string): Promise<number[]> {
 }
 
 async function build(): Promise<Record<string, number[]>> {
-  const lists = await Promise.all(TOP_COINS.map((coin) => candles(coin.symbol)));
-  const out: Record<string, number[]> = {};
-  TOP_COINS.forEach((coin, i) => {
-    const points = lists[i] ?? [];
-    if (points.length > 1) out[coin.mint] = points;
-    else if (cache?.value[coin.mint]) out[coin.mint] = cache.value[coin.mint]!;
-  });
-  return out;
+  const [lists, quotes] = await Promise.all([
+    Promise.all(TOP_COINS.map((coin) => candles(coin.symbol))),
+    fetchJupiterPrices(TOP_COINS.map((coin) => coin.mint)).catch(() => []),
+  ]);
+  const live: Record<string, number> = {};
+  for (const quote of quotes) live[quote.mint] = quote.priceUsd;
+  return pickSparks(TOP_COINS, lists, live, cache?.value ?? null);
 }
 
 export const Route = createFileRoute("/api/sparks")({
