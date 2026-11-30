@@ -53,14 +53,15 @@ export function needsPlaygroundWallet(input: { network: WalletNetwork; sandboxWa
 }
 
 /** More pages that only act on the Playground wallet (simulated stake, demo NFTs, sandbox history). */
-const PLAYGROUND_ONLY_ROUTES = new Set(["stake", "collectibles", "activity", "sites", "security", "rewards", "revenue"]);
+const PLAYGROUND_ONLY_ROUTES = new Set(["stake", "activity", "sites", "security", "rewards", "revenue"]);
 
 /**
  * Pure rule: does this More page need a Playground wallet? Buy is Playground-only off Mainnet
  * (on Mainnet it shows its own "coming soon").
  */
 export function isPlaygroundOnlyRoute(route: string, network: WalletNetwork): boolean {
-  if (route === "buy") return network !== "mainnet";
+  // Buy and Collectibles have their own Mainnet versions.
+  if (route === "buy" || route === "collectibles") return network !== "mainnet";
   return PLAYGROUND_ONLY_ROUTES.has(route);
 }
 

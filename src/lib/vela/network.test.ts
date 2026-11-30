@@ -50,7 +50,7 @@ test("playground screens need a playground wallet only on the sandbox side", () 
 });
 
 test("playground-only More pages; Buy only off mainnet", () => {
-  for (const route of ["stake", "collectibles", "activity", "sites", "security", "rewards", "revenue"]) {
+  for (const route of ["stake", "activity", "sites", "security", "rewards", "revenue"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "mainnet"), true, route);
   }
   for (const route of ["root", "mainnet", "incinerator", "watch", "pro", "support", "blueprint", "devnet"]) {
@@ -58,4 +58,6 @@ test("playground-only More pages; Buy only off mainnet", () => {
   }
   assert.equal(isPlaygroundOnlyRoute("buy", "mainnet"), false);
   assert.equal(isPlaygroundOnlyRoute("buy", "sandbox"), true);
+  assert.equal(isPlaygroundOnlyRoute("collectibles", "mainnet"), false);
+  assert.equal(isPlaygroundOnlyRoute("collectibles", "sandbox"), true);
 });
