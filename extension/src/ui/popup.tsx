@@ -2,7 +2,7 @@ import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, sendOverCap, type Network } from "../shared/networks.ts";
+import { MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -134,11 +134,13 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       </ul>
       <label className="check">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
-        I understand that Mainnet uses real funds and SolPortal is unaudited beta software.
+        I agree to the <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>, and I understand that Mainnet uses real funds,
+        SolPortal is unaudited beta software, and I could lose what I put in it.
       </label>
       <div className="row" style={{ marginTop: 10 }}>
         <button className="ghost" onClick={onCancel}>Cancel</button>
-        <button disabled={!ok} onClick={onConfirm}>Switch to Mainnet</button>
+        <button disabled={!ok} onClick={onConfirm}>Agree and switch</button>
       </div>
     </div>
   );
