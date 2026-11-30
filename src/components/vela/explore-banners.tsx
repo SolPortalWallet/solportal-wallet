@@ -177,7 +177,7 @@ function BannerCarousel({
             aria-label={`${banner.title}. ${banner.cta}`}
             aria-roledescription="slide"
             aria-current={i === index ? "true" : undefined}
-            className={`group relative ${compact ? "h-[6.5rem]" : "h-[11rem]"} w-[calc(100%-1.5rem)] shrink-0 snap-start overflow-hidden rounded-[1.5rem] bg-[#0c0c10] text-left shadow-[0_10px_28px_-12px_rgb(0_0_0/0.85),0_2px_6px_rgb(0_0_0/0.35)] ring-1 ring-[#e0b86a]/25 ring-inset`}
+            className={`group relative ${compact ? "h-[6.5rem]" : "h-[11rem]"} w-full shrink-0 snap-start overflow-hidden rounded-[1.5rem] bg-[#0c0c10] text-left shadow-[0_10px_28px_-12px_rgb(0_0_0/0.85),0_2px_6px_rgb(0_0_0/0.35)] ring-1 ring-[#e0b86a]/25 ring-inset`}
           >
             <img
               src={banner.image}
