@@ -184,7 +184,7 @@ try {
   const warnDlg = popup.getByRole("dialog", { name: "Switch to Mainnet" });
   await warnDlg.waitFor({ timeout: 5000 });
   const warnText = await warnDlg.innerText();
-  const confirmBtn = warnDlg.getByRole("button", { name: "Switch to Mainnet" });
+  const confirmBtn = warnDlg.getByRole("button", { name: "Agree and switch" });
   check("first switch to Mainnet shows the warning (real money, beta, not audited) with confirm disabled",
     /real money/i.test(warnText) && /beta/i.test(warnText) && /not yet been audited/i.test(warnText) && (await confirmBtn.isDisabled()), warnText.replace(/\s+/g, " ").slice(0, 160));
   await warnDlg.getByRole("checkbox").check();
@@ -193,7 +193,7 @@ try {
   const badgeInfo = await popup.getByTestId("network-badge").evaluate((el) => ({ text: el.textContent, bg: getComputedStyle(el).backgroundColor }));
   check("badge shows MAINNET in gold #e0b86a", badgeInfo.text === "MAINNET" && badgeInfo.bg === "rgb(224, 184, 106)", JSON.stringify(badgeInfo));
   const stored = await sw.evaluate(async () => chrome.storage.local.get(["network", "mainnetAck"]));
-  check("selected network stored in chrome.storage.local", stored.network === "mainnet" && stored.mainnetAck === true, JSON.stringify(stored));
+  check("selected network stored in chrome.storage.local", stored.network === "mainnet" && typeof stored.mainnetAck === "string", JSON.stringify(stored));
   check("faucet link hidden on Mainnet", (await popup.getByText("Open the Solana faucet").count()) === 0);
   await popup.waitForFunction(() => !document.querySelector(".balance")?.textContent?.includes("…") || document.querySelector(".err"), null, { timeout: 15000 }).catch(() => {});
   const balTxt = (await popup.locator(".balance").textContent()) ?? "";
