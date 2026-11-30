@@ -427,7 +427,8 @@ export function SwapView() {
             // Max this pair can spend: for SOL, keep room for account setup, the wSOL wrap, fees and the rent minimum.
             let maxUi: number;
             if (onMainnet && inTok.mint === WSOL_MINT) {
-              const affordable = budget ? budget.maxAmountLamports / 1e9 : Math.max(0, balance - 0.01);
+              // Before the account check lands, keep room for two token-account rents plus fees.
+              const affordable = budget ? budget.maxAmountLamports / 1e9 : Math.max(0, balance - 0.0045);
               maxUi = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, affordable));
             } else {
               maxUi = Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance);
@@ -439,6 +440,11 @@ export function SwapView() {
             const floored = Math.floor(want * factor) / factor;
             // Plain decimals: String(5e-7) would put "5e-7" in the field.
             setAmount(floored > 0 ? floored.toFixed(dp).replace(/\.?0+$/, "") : "0");
+            if (!(floored > 0) && balance > 0) {
+              useVela.getState().setToast(
+                onMainnet && inTok.mint === WSOL_MINT ? "Not enough SOL left after account setup and network fees." : "Balance too small to split.",
+              );
+            }
           }}
         />
         <button
