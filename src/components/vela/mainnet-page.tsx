@@ -77,6 +77,7 @@ import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
+import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, MainnetUnlock, SwipeToConfirm } from "@/components/vela/mainnet-ui";
@@ -306,11 +307,17 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
             onChange={(e) => setChecked(e.target.checked)}
             className="mt-0.5 size-5 shrink-0 accent-[#e0b86a]"
           />
-          <span>I understand this is real money in an unaudited beta, and I could lose what I put in it.</span>
+          <span>
+            I agree to the{" "}
+            <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Terms of Service</a>{" "}
+            and{" "}
+            <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>, and I
+            understand this is real money in an unaudited beta, and I could lose what I put in it.
+          </span>
         </label>
         <div className="mt-5">
           <PrimaryButton disabled={!checked} onClick={onAccept}>
-            Continue
+            Agree and continue
           </PrimaryButton>
         </div>
       </div>
