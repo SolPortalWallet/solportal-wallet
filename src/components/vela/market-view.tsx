@@ -8,13 +8,13 @@ import { buyRatio, formatAge, MEME_SORTS, sortMemeCoins, type MemeCoin, type Mem
 import { useVela, type WatchItem } from "@/lib/vela/store";
 import { useLivePrices, useMemeFeed, useNow, type LiveQuote } from "@/lib/vela/use-live";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
+import { useNews } from "@/lib/vela/use-news";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 
 // Movers ticker draws from the majors, the top-coins list and xStocks, deduped.
 const MOVER_COINS = [...TICKER_COINS, ...TOP_COINS.filter((top) => !TICKER_COINS.some((coin) => coin.mint === top.mint))];
 const TICKER_MINTS = MOVER_COINS.map((coin) => coin.mint);
-const SOL_COIN = TOP_COINS.find((coin) => coin.symbol === "SOL")!;
 
 export function MarketView() {
   // One shared price poll for the banner, ticker and Top coins (TOP_MINTS is a subset of TICKER_MINTS).
@@ -24,11 +24,9 @@ export function MarketView() {
     <div className="pt-5 pb-8">
       <div className="px-5">
         <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-        <MarketSearch />
-        <SolBanner quote={prices[SOL_COIN.mint]} points={sparks[SOL_COIN.mint]} />
       </div>
+      <NewsTicker />
       <Ticker prices={prices} />
-      <WatchStrip />
       <div className="px-5">
         <TopCoins prices={prices} sparks={sparks} />
         <Memecoins />
@@ -162,44 +160,7 @@ function SearchRow({ token, onOpen }: { token: PickerToken; onOpen: () => void }
   );
 }
 
-// ---------- SOL banner ----------
-
-/** Live SOL price strip. Hidden until a real live quote arrives; the sparkline shows only with SOL's own series. */
-function SolBanner({ quote, points }: { quote: LiveQuote | undefined; points: number[] | undefined }) {
-  const setSheet = useVela((state) => state.setSheet);
-  const price = quote?.priceUsd;
-  if (price === null || price === undefined || !Number.isFinite(price) || price <= 0) return null;
-  const series = ownSpark(points, quote);
-  const up = (quote?.change24hPct ?? 0) >= 0;
-  return (
-    <button
-      type="button"
-      aria-label={`Solana ${priceText(price)}, open details`}
-      onClick={() =>
-        setSheet({
-          kind: "asset",
-          amount: 0,
-          token: { ...SOL_COIN, priceUsd: price, change24hPct: quote?.change24hPct ?? null },
-        })
-      }
-      className="mt-3 flex h-14 w-full items-center gap-3 rounded-control border border-line bg-surface px-3 text-left"
-    >
-      <TokenMark symbol={SOL_COIN.symbol} src={SOL_COIN.image} small />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-1.5 text-sm font-semibold">
-          SOL
-          <span className="size-1.5 rounded-full bg-emerald-400" aria-hidden />
-        </span>
-        <span className="block text-[11px] text-muted">Solana · 24h</span>
-      </span>
-      {series ? <Sparkline points={series} up={up} /> : null}
-      <span className="text-right">
-        <span className="block text-sm font-semibold tabular-nums">{priceText(price)}</span>
-        <Change pct={quote?.change24hPct} className="text-xs" />
-      </span>
-    </button>
-  );
-}
+// ---------- Price helpers ----------
 
 function priceText(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "—";
@@ -218,6 +179,41 @@ function Change({ pct, className }: { pct: number | null | undefined; className?
       <Arrow className="size-3.5" aria-hidden />
       {Math.abs(pct).toFixed(2)}%
     </span>
+  );
+}
+
+// ---------- News ticker ----------
+
+/** Slow-scrolling Solana headlines (same /api/news feed as Explore); tap opens the article. Hidden until headlines load. */
+function NewsTicker() {
+  const { news } = useNews();
+  const headlines = (news?.headlines ?? []).slice(0, 12);
+  if (!headlines.length) return null;
+  const items = (copy: number) =>
+    headlines.map((item) => (
+      <button
+        key={`${copy}-${item.url}`}
+        type="button"
+        tabIndex={copy === 0 ? 0 : -1}
+        aria-hidden={copy === 0 ? undefined : true}
+        onClick={() => useVela.getState().openExternal(item.url)}
+        className="mr-6 inline-flex h-9 max-w-[85vw] shrink-0 items-center gap-2 text-sm"
+      >
+        <span className="size-1.5 shrink-0 rounded-full bg-[#e0b86a]" aria-hidden />
+        <span className="truncate font-medium">{item.title}</span>
+        <span className="shrink-0 text-xs text-muted">{item.source}</span>
+      </button>
+    ));
+  return (
+    <div className="mt-4 flex items-center border-y border-line bg-surface/60">
+      <span className="z-10 shrink-0 pr-2 pl-5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">News</span>
+      <div className="ticker-viewport min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Solana news headlines">
+        <div className="ticker-track news-track flex w-max">
+          {items(0)}
+          {items(1)}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -295,6 +291,7 @@ function TopCoins({ prices, sparks }: { prices: Record<string, LiveQuote>; spark
     <section className="mt-6">
       <h2 className="text-xl font-semibold tracking-tight">Top coins</h2>
       <p className="mt-1 text-xs text-muted">Established Solana-ecosystem assets. 24h change.</p>
+      <MarketSearch />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         {rows.map((coin) => (
           <TopRow key={coin.mint} coin={coin} quote={prices[coin.mint]} points={ownSpark(sparks[coin.mint], prices[coin.mint])} />
@@ -335,43 +332,6 @@ function TopRow({ coin, quote, points }: { coin: TopCoin; quote: LiveQuote | und
         </span>
       </button>
     </li>
-  );
-}
-
-/** Slim row of starred coins under the ticker; hidden until something is starred. */
-function WatchStrip() {
-  const watchlist = useVela((state) => state.watchlist);
-  const setSheet = useVela((state) => state.setSheet);
-  const mints = useMemo(() => watchlist.map((item) => item.mint), [watchlist]);
-  const prices = useLivePrices(mints, 30_000);
-  if (!watchlist.length) return null;
-  return (
-    <div className="mt-2 flex gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Watchlist">
-      <span className="grid h-8 shrink-0 place-items-center text-[#e0b86a]" aria-hidden>
-        <Star className="size-4 fill-current" />
-      </span>
-      {watchlist.map((item) => {
-        const quote = prices[item.mint];
-        return (
-          <button
-            key={item.mint}
-            type="button"
-            onClick={() =>
-              setSheet({
-                kind: "asset",
-                amount: 0,
-                token: { ...item, priceUsd: quote?.priceUsd ?? null, change24hPct: quote?.change24hPct ?? null },
-              })
-            }
-            className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/30 bg-surface px-2.5 text-xs"
-          >
-            <TokenMark symbol={item.symbol} src={item.image} small />
-            <span className="font-semibold">{item.symbol}</span>
-            <Change pct={quote?.change24hPct} className="text-[11px]" />
-          </button>
-        );
-      })}
-    </div>
   );
 }
 
