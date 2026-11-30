@@ -1,5 +1,5 @@
 /* SolPortal service worker: installable app + offline shell. Never caches API calls. */
-const VERSION = "sp-v1";
+const VERSION = "sp-v2";
 const SHELL = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/__grok/icon-180.png"];
 
 self.addEventListener("install", (event) => {
