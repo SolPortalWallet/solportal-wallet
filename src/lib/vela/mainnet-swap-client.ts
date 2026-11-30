@@ -5,6 +5,7 @@
  * checks it against what the user confirmed, then signs and lands it straight away. A blockhash
  * from review time can be most of its ~60-90 s life old by the swipe, which is how swaps expired.
  */
+import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { Buffer } from "buffer";
 import { VersionedTransaction } from "@solana/web3.js";
 import { summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
@@ -193,7 +194,8 @@ export async function swapAccountState(
   outputMint: string,
 ): Promise<SwapAccountState> {
   const c = mainnetConnection();
-  const fee = pickFeeMint(inputMint, outputMint);
+  // Fees off (mainnet-fees.ts): no fee account to open, so none is budgeted.
+  const fee = mainnetFeesEnabled() ? pickFeeMint(inputMint, outputMint) : null;
   const solSide = inputMint === WSOL_MINT || outputMint === WSOL_MINT;
   const outIsSol = outputMint === WSOL_MINT;
   let outProgram = TOKEN_PROGRAM_ID;
