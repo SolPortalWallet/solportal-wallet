@@ -4,12 +4,12 @@
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
 
-  --color-bg: #09090b;
-  --color-surface: #141416;
-  --color-surface-2: #1e1e22;
-  --color-line: rgb(244 239 230 / 0.14);
+  --color-bg: #050506;
+  --color-surface: #1d1a16;
+  --color-surface-2: #29251d;
+  --color-line: rgb(224 184 106 / 0.26);
   --color-fg: #f4efe6;
-  --color-muted: #9c968c;
+  --color-muted: #b6ae9f;
   --color-accent: #e0b86a;
   --color-on-accent: #1a1408;
   --color-danger: #ff6b4a;
@@ -98,10 +98,10 @@
   pointer-events: none;
   overflow: hidden;
   background:
-    radial-gradient(1200px 700px at 50% -8%, rgb(224 184 106 / 0.16), transparent 58%),
-    radial-gradient(900px 640px at 112% 6%, rgb(224 184 106 / 0.1), transparent 55%),
-    radial-gradient(820px 620px at -8% 88%, rgb(20 241 149 / 0.12), transparent 52%),
-    linear-gradient(165deg, #0e0d0a 0%, #09090b 42%, #0a1214 100%);
+    radial-gradient(1200px 700px at 50% -8%, rgb(224 184 106 / 0.08), transparent 58%),
+    radial-gradient(900px 640px at 112% 6%, rgb(224 184 106 / 0.05), transparent 55%),
+    radial-gradient(820px 620px at -8% 88%, rgb(20 241 149 / 0.05), transparent 52%),
+    linear-gradient(165deg, #070605 0%, #050506 50%, #040607 100%);
 }
 
 .app-atmosphere__orb {
@@ -115,7 +115,7 @@
 }
 
 .app-atmosphere__orb--gold {
-  --orb: rgb(224 184 106 / 0.38);
+  --orb: rgb(224 184 106 / 0.14);
   --orb-duration: 30s;
   width: min(72vw, 28rem);
   height: min(72vw, 28rem);
@@ -125,7 +125,7 @@
 
 .app-atmosphere__orb--amber {
   /* Was violet; SolPortal stays gold, no purple anywhere. */
-  --orb: rgb(224 184 106 / 0.16);
+  --orb: rgb(224 184 106 / 0.06);
   --orb-duration: 38s;
   animation-direction: alternate-reverse;
   width: min(80vw, 32rem);
@@ -135,7 +135,7 @@
 }
 
 .app-atmosphere__orb--teal {
-  --orb: rgb(20 241 149 / 0.22);
+  --orb: rgb(20 241 149 / 0.07);
   --orb-duration: 34s;
   width: min(70vw, 26rem);
   height: min(70vw, 26rem);
@@ -268,4 +268,10 @@
 @media (prefers-reduced-motion: reduce) {
   .success-pop,
   .success-rise { animation: none; }
+}
+
+/* Cards sit one step above the near-black background: soft top highlight + drop shadow. */
+.bg-surface,
+.bg-surface-2 {
+  box-shadow: inset 0 1px 0 rgb(255 240 210 / 0.06), 0 8px 24px rgb(0 0 0 / 0.45);
 }
