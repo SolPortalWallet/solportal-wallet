@@ -48,6 +48,16 @@ function tag(block: string, name: string): string | null {
   return match ? decode(match[1]!) : null;
 }
 
+/** Feed description as plain text: tags stripped (twice, for entity-escaped HTML), whitespace collapsed, capped. */
+export function feedSummary(raw: string | null, max = 320): string | null {
+  if (!raw) return null;
+  const text = decode(raw).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+  if (text.length < 20) return null;
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), max - 40)).trimEnd()}…`;
+}
+
 async function loadFeed(feed: (typeof FEEDS)[number]): Promise<Headline[]> {
   const xml = await getText(feed.url);
   const items = xml.match(/<item[\s>][\s\S]*?<\/item>/gi) ?? [];
@@ -58,7 +68,14 @@ async function loadFeed(feed: (typeof FEEDS)[number]): Promise<Headline[]> {
     if (!title || !link || !/^https?:\/\//.test(link)) continue;
     if (!feed.all && !SOLANA_WORDS.test(`${title} ${tag(item, "description") ?? ""}`)) continue;
     const date = Date.parse(tag(item, "pubDate") ?? "");
-    out.push({ title, url: link, source: feed.source, publishedAt: Number.isFinite(date) ? date : null, image: rssItemImage(item) });
+    out.push({
+      title,
+      url: link,
+      source: feed.source,
+      publishedAt: Number.isFinite(date) ? date : null,
+      image: rssItemImage(item),
+      summary: feedSummary(item.match(/<description[^>]*>([\s\S]*?)<\/description>/i)?.[1] ?? null),
+    });
   }
   return out;
 }

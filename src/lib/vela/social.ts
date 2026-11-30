@@ -2,6 +2,8 @@ export type Headline = {
   title: string;
   url: string;
   source: string;
+  /** Short plain-text summary from the feed's own description, when it has one. */
+  summary?: string | null;
   publishedAt: number | null;
   /** Article image from the feed (media:thumbnail, media:content, enclosure, or first <img>). */
   image?: string | null;
