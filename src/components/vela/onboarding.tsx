@@ -1,5 +1,5 @@
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { ChevronRight, FlaskConical, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Flame, FlaskConical, LineChart, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
@@ -114,40 +114,57 @@ export function Onboarding() {
 
       {step === "intro" ? (
         <>
-          <h1 className="max-w-xs text-4xl font-semibold tracking-tight text-balance">
-            Keys stay on this device.
+          <p className="text-sm font-medium text-[#e0b86a]">Welcome 👋</p>
+          <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">
+            Your friendly Solana wallet.
           </h1>
           <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
-            Pick how you want to start. You can add the other one later and switch any time.
+            Swap coins, follow the market, and turn dead tokens back into SOL. No sign-up, no email, and your keys never leave this phone.
           </p>
-          <div className="mt-8 flex flex-col gap-3">
+          <ul className="mt-5 flex flex-wrap gap-2" aria-label="What you can do">
+            {[
+              { icon: <ArrowLeftRight className="size-3.5" aria-hidden />, label: "Swap on Jupiter" },
+              { icon: <LineChart className="size-3.5" aria-hidden />, label: "Live market" },
+              { icon: <Flame className="size-3.5" aria-hidden />, label: "Burn junk for SOL" },
+            ].map((item) => (
+              <li
+                key={item.label}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/8 px-3 py-1 text-xs font-medium text-fg"
+              >
+                <span className="text-[#e0b86a]">{item.icon}</span>
+                {item.label}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-8 text-sm font-semibold">How do you want to start?</p>
+          <div className="mt-3 flex flex-col gap-3">
+            <ChoiceCard
+              testId="choose-playground"
+              gold
+              icon={<FlaskConical className="size-5" aria-hidden />}
+              title="Try it free"
+              badge={
+                <span className="rounded-full bg-[#e0b86a] px-2 py-0.5 font-mono text-[10px] font-bold tracking-widest text-[#1a1408] uppercase">
+                  New here
+                </span>
+              }
+              detail="Play with practice SOL in the Playground. Nothing real is spent, so you can tap anything."
+              onClick={() => setStep("playground")}
+            />
             <ChoiceCard
               testId="choose-mainnet"
-              gold
               icon={<Vault className="size-5" aria-hidden />}
-              title="Mainnet wallet"
-              badge={<MainnetBadge label="Real SOL" />}
-              detail="A real Solana wallet. Create a new one or import a recovery phrase or private key. Sends and swaps are final."
+              title="Use real SOL"
+              badge={<MainnetBadge label="Mainnet" />}
+              detail="Create a new wallet or bring your own recovery phrase. Real sends and swaps are final."
               onClick={() => {
                 writePreference("mainnet");
                 setStep("mainnet");
               }}
             />
-            <ChoiceCard
-              testId="choose-playground"
-              icon={<FlaskConical className="size-5" aria-hidden />}
-              title="Playground"
-              badge={
-                <span className="rounded-full border border-line px-2 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-muted uppercase">
-                  Sandbox
-                </span>
-              }
-              detail="Practice with simulated funds. Nothing broadcasts and no real key is made."
-              onClick={() => setStep("playground")}
-            />
           </div>
           <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
-            Market and Explore work the same on both.
+            You can add the other one later and switch any time.
           </p>
         </>
       ) : null}
