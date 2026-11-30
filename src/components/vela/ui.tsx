@@ -95,3 +95,32 @@ export function Overlay({
 export function SectionLabel({ children }: { children: ReactNode }) {
   return <p className="font-mono text-xs tracking-widest text-muted uppercase">{children}</p>;
 }
+
+/** 25 / 50 / 75 / 100% shortcuts for an amount field. */
+export function PercentChips({ onPick, disabled, className }: { onPick: (pct: number) => void; disabled?: boolean; className?: string }) {
+  return (
+    <div className={`grid grid-cols-4 gap-2 ${className ?? ""}`}>
+      {[25, 50, 75, 100].map((pct) => (
+        <button
+          key={pct}
+          type="button"
+          disabled={disabled}
+          aria-label={`Use ${pct}% of balance`}
+          onClick={() => onPick(pct)}
+          className="h-9 rounded-full border border-accent/40 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40"
+        >
+          {pct}%
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Amount for a % chip: a share of the balance, never above what can actually be spent. */
+export function percentAmount(balance: number, maxSpendable: number, pct: number, decimals = 9): string {
+  const want = pct >= 100 ? maxSpendable : Math.min(maxSpendable, (balance * pct) / 100);
+  const dp = Math.min(9, decimals);
+  const factor = 10 ** dp;
+  const v = Math.floor(Math.max(0, want) * factor) / factor;
+  return v > 0 ? v.toFixed(dp).replace(/\.?0+$/, "") : "0";
+}

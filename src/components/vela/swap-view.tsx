@@ -408,17 +408,22 @@ export function SwapView() {
           hint={`Balance ${formatAmt(balance, 4)} ${inTok.symbol}`}
           usd={inUsd}
           onPick={() => setPicking("in")}
-          onMax={() => {
+          onPercent={(pct) => {
+            // Max this pair can spend: for SOL, keep room for account setup, the wSOL wrap, fees and the rent minimum.
+            let maxUi: number;
             if (onMainnet && inTok.mint === WSOL_MINT) {
-              // What this pair can afford after account setup, the wSOL wrap, the fee and the rent minimum; under the beta cap.
               const affordable = budget ? budget.maxAmountLamports / 1e9 : Math.max(0, balance - 0.01);
-              const max = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, affordable));
-              setAmount(String(Math.floor(max * 1e6) / 1e6));
-              return;
+              maxUi = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, affordable));
+            } else {
+              maxUi = Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance);
             }
-            const maxUi = Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance);
+            // A share of the balance, never above what can actually be spent.
+            const want = pct >= 100 ? maxUi : Math.min(maxUi, (balance * pct) / 100);
+            const dp = Math.min(onMainnet && inTok.mint === WSOL_MINT ? 6 : 9, inTok.decimals);
+            const factor = 10 ** dp;
+            const floored = Math.floor(want * factor) / factor;
             // Plain decimals: String(5e-7) would put "5e-7" in the field.
-            setAmount(maxUi > 0 ? maxUi.toFixed(Math.min(9, inTok.decimals)).replace(/\.?0+$/, "") : "0");
+            setAmount(floored > 0 ? floored.toFixed(dp).replace(/\.?0+$/, "") : "0");
           }}
         />
         <button
@@ -667,7 +672,7 @@ function TokenField({
   hint,
   usd,
   onPick,
-  onMax,
+  onPercent,
   readOnly,
   inputRef,
 }: {
@@ -680,17 +685,27 @@ function TokenField({
   hint: string;
   usd: number;
   onPick: () => void;
-  onMax?: () => void;
+  onPercent?: (pct: number) => void;
   readOnly?: boolean;
 }) {
   return (
     <div className="rounded-card border border-line bg-surface p-4">
       <div className="flex items-center justify-between">
         <p className="text-xs text-muted">{label}</p>
-        {onMax ? (
-          <button type="button" className="text-xs text-accent" onClick={onMax}>
-            Max
-          </button>
+        {onPercent ? (
+          <div className="flex gap-1.5">
+            {[25, 50, 75, 100].map((pct) => (
+              <button
+                key={pct}
+                type="button"
+                aria-label={`Use ${pct}% of balance`}
+                className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15"
+                onClick={() => onPercent(pct)}
+              >
+                {pct}%
+              </button>
+            ))}
+          </div>
         ) : null}
       </div>
       <div className="mt-2 flex items-center gap-3">

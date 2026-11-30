@@ -13,7 +13,7 @@ import {
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
 import { useStakeMarket, useWatchedStake } from "@/lib/vela/use-stake";
-import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { PercentChips, percentAmount, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 
 type Mode = "lst-stake" | "lst-unstake" | "native-stake";
 
@@ -317,6 +317,15 @@ export function StakeView() {
           className="mt-2 w-full bg-transparent text-3xl font-semibold tabular-nums outline-none"
         />
       </label>
+      <PercentChips
+        className="mt-2"
+        disabled={!canAct}
+        onPick={(pct) => {
+          // Unstake spends the LST; staking spends SOL and keeps a little for fees.
+          if (mode === "lst-unstake") setAmount(percentAmount(lstBalance, lstBalance, pct));
+          else setAmount(percentAmount(solBalance, solBalance - 0.01, pct));
+        }}
+      />
       <dl className="mt-3 space-y-1 text-sm text-muted">
         {mode === "lst-stake" && lst ? (
           <div>You receive about {formatAmt(lstOut, 4)} {lst.symbol} (simulated).</div>

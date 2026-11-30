@@ -9,7 +9,7 @@ import { tokenBySymbol, walletTokens } from "@/lib/vela/tokens";
 import { AssetSheet } from "@/components/vela/asset-sheet";
 import { CardSkinSheet } from "@/components/vela/balance-card";
 import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
-import { DangerButton, GhostButton, Overlay, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { DangerButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -266,6 +266,15 @@ function SendSheet() {
         />
       </div>
       <p className="text-xs text-muted">Balance {formatAmt(holdings[symbol] ?? 0)}</p>
+      <PercentChips
+        className="mt-2"
+        disabled={!(holdings[symbol] ?? 0)}
+        onPick={(pct) => {
+          const bal = holdings[symbol] ?? 0;
+          // Keep a little SOL for network fees.
+          setAmount(percentAmount(bal, symbol === "SOL" ? bal - 0.01 : bal, pct));
+        }}
+      />
       <input
         value={to}
         onChange={(event) => setTo(event.target.value)}

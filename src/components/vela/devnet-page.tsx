@@ -30,7 +30,7 @@ import { incineratorFeeBps } from "@/lib/vela/incinerator";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { useVela } from "@/lib/vela/store";
 import { PageBar } from "@/components/vela/more-ui";
-import { DangerButton, GhostButton, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { DangerButton, GhostButton, PercentChips, percentAmount, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 
 const NETWORK_FEE = 0.000005;
 
@@ -247,6 +247,18 @@ export default function DevnetPage() {
                     onChange={(event) => setAmount(event.target.value.replace(/[^0-9.]/g, ""))}
                     placeholder="Amount in SOL"
                     className="mt-2 h-12 w-full rounded-control border border-line bg-bg px-3 text-sm tabular-nums outline-none"
+                  />
+                )}
+                {nftTarget ? null : (
+                  <PercentChips
+                    className="mt-2"
+                    disabled={!balance}
+                    onPick={(pct) => {
+                      if (!balance) return;
+                      // 100% empties the wallet minus the fee; a partial send keeps rent (0.00089088 SOL) too.
+                      const max = pct >= 100 ? balance - NETWORK_FEE : balance - NETWORK_FEE - 0.00089088;
+                      setAmount(percentAmount(balance, max, pct));
+                    }}
                   />
                 )}
                 {to && !isValidAddress(to) ? <p className="mt-2 text-xs text-danger">That isn't a valid Solana address.</p> : null}

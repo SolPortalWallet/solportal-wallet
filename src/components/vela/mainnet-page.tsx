@@ -24,6 +24,7 @@ import {
   overCap,
   remainingAfterSend,
   removeConfirmed,
+  percentSendLamports,
   sendAllLamports,
   validateRecipient,
   type ImportMode,
@@ -1358,6 +1359,8 @@ function SendPanel({
   const [fullTo, setFullTo] = useState(false);
   /** Set by "Send all"; cleared when the amount is edited. Review then re-reads the balance and the real fee. */
   const [sendAll, setSendAll] = useState(false);
+  /** Which % chip filled the amount; cleared when the amount is edited. */
+  const [pctChip, setPctChip] = useState<number | null>(null);
   const sendingRef = useRef(false);
   const market = useMarket();
   const solPrice = market.tokens.SOL?.priceUsd ?? 0;
@@ -1497,36 +1500,45 @@ function SendPanel({
           ) : null}
 
           <Field label="Amount (SOL)">
-            <div className="flex gap-2">
-              <input
-                inputMode="decimal"
-                value={amount}
-                onChange={(e) => {
-                  setSendAll(false);
-                  setAmount(e.target.value.replace(/[^0-9.]/g, ""));
-                }}
-                placeholder="0.00"
-                className={`${inputCls} tabular-nums`}
-              />
-              <button
-                type="button"
-                disabled={balance === null}
-                aria-pressed={sendAll}
-                onClick={() => {
-                  if (balance === null) return;
-                  setSendAll(true);
-                  setAmount(lamportsToInput(sendAllLamports(balance, DEFAULT_FEE_LAMPORTS)));
-                }}
-                className={`h-12 shrink-0 rounded-control border px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-40 ${
-                  sendAll ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-[#e0b86a]/50 text-[#e0b86a]"
-                }`}
-              >
-                Send all
-              </button>
+            <input
+              inputMode="decimal"
+              value={amount}
+              onChange={(e) => {
+                setSendAll(false);
+                setPctChip(null);
+                setAmount(e.target.value.replace(/[^0-9.]/g, ""));
+              }}
+              placeholder="0.00"
+              className={`${inputCls} tabular-nums`}
+            />
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              {[25, 50, 75, 100].map((pct) => {
+                const on = pctChip === pct;
+                return (
+                  <button
+                    key={pct}
+                    type="button"
+                    disabled={balance === null}
+                    aria-pressed={on}
+                    aria-label={pct === 100 ? "Send all (100%)" : `Send ${pct}%`}
+                    onClick={() => {
+                      if (balance === null) return;
+                      setPctChip(pct);
+                      setSendAll(pct === 100);
+                      setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
+                    }}
+                    className={`h-10 rounded-control border text-sm font-semibold tabular-nums disabled:opacity-40 ${
+                      on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-[#e0b86a]/50 text-[#e0b86a]"
+                    }`}
+                  >
+                    {pct}%
+                  </button>
+                );
+              })}
             </div>
           </Field>
           <p className="mt-1.5 text-[11px] text-muted">
-            {sendAll ? "Sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or use Send all.`}
+            {sendAll ? "100%: sends everything minus the network fee. This wallet ends at 0 SOL." : `Partial sends must leave at least ${formatSol(rentMin)} SOL, or tap 100%.`}
           </p>
 
           {amount && !check.ok ? (
