@@ -41,6 +41,7 @@ import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-cli
 import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
+import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -491,7 +492,7 @@ export function SwapView() {
           <Row k="Slippage" v={slippageLabel(slippageBps)} />
           <Row
             k="Platform fee"
-            v={onMainnet ? "0.85% on SOL / USDC / USDT pairs" : freeTrade ? `Free trade · ${freeTrades} left` : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)}`}
+            v={onMainnet ? (mainnetFeesEnabled() ? "0.85% on SOL / USDC / USDT pairs" : "None") : freeTrade ? `Free trade · ${freeTrades} left` : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)}`}
             tone={freeTrade ? "text-accent" : undefined}
           />
           {onMainnet ? null : <Row k="Fee mint" v={shown.feeSymbol} />}

@@ -3,6 +3,7 @@ import { Check, ExternalLink, Flame, RefreshCw, X } from "lucide-react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { incineratorFeeBps } from "@/lib/vela/incinerator";
+import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { formatSol } from "@/lib/vela/mainnet-core";
 import { classifyAccounts, defaultSelected, planIncineration, type BurnItem, type BurnKind, type ScannedAccount } from "@/lib/vela/mainnet-incinerator";
 import type { PreparedIncineration } from "@/lib/vela/mainnet-incinerator-client";
@@ -31,7 +32,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const [selected, setSelected] = useState<Set<string> | null>(null);
   const [run, setRun] = useState<Run>({ kind: "idle" });
   const [error, setError] = useState<string | null>(null);
-  const feeBps = incineratorFeeBps();
+  const feeBps = mainnetFeesEnabled() ? incineratorFeeBps() : 0;
   const feeWallet = feeWalletAddress();
 
   const scan = useCallback(async () => {
@@ -88,7 +89,8 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
       <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
         <p className="font-medium">Burn dust, reclaim rent</p>
         <p className="mt-1 text-sm text-pretty text-muted">
-          Closes token accounts in your Mainnet Wallet for their rent (~0.002 SOL each). {feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.
+          Closes token accounts in your Mainnet Wallet for their rent (~0.002 SOL each).{" "}
+          {feeBps > 0 ? `${feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.` : "No SolPortal fee: you keep all the reclaimed SOL."}
         </p>
         {!net.unlocked && net.vault ? <MainnetUnlock purpose="burn and close token accounts" /> : null}
         {scanError ? <p className="mt-3 text-sm text-danger">{scanError}</p> : null}
@@ -121,9 +123,11 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
               {chosen.length} account{chosen.length === 1 ? "" : "s"} · {plan.batches.length} transaction{plan.batches.length === 1 ? "" : "s"}
             </p>
             <p className="text-muted">Rent reclaimed {formatSol(plan.reclaimLamports)} SOL</p>
-            <p className="text-muted">
-              Fee {formatSol(plan.feeLamports)} SOL ({feeBps / 100}%) to SolPortal
-            </p>
+            {feeBps > 0 ? (
+              <p className="text-muted">
+                Fee {formatSol(plan.feeLamports)} SOL ({feeBps / 100}%) to SolPortal
+              </p>
+            ) : null}
             <p className="font-medium text-[#e0b86a]">You get back about {formatSol(plan.netLamports)} SOL, minus network fees</p>
           </div>
         ) : null}
@@ -267,7 +271,7 @@ function ConfirmSheet({
         <dl className="mt-3 space-y-2 rounded-control bg-surface px-3 py-3 text-sm">
           <Row k="Accounts closed" v={`${all.length}${burns.length ? ` (${burns.length} with a burn)` : ""}`} />
           <Row k="Rent reclaimed" v={`${formatSol(p.reclaimLamports)} SOL`} />
-          <Row k={`SolPortal fee (${feeBps / 100}%)`} v={`${formatSol(p.feeLamports)} SOL`} />
+          {feeBps > 0 ? <Row k={`SolPortal fee (${feeBps / 100}%)`} v={`${formatSol(p.feeLamports)} SOL`} /> : <Row k="SolPortal fee" v="None" />}
           <Row k="Network fees" v={`${formatSol(p.networkFeeLamports)} SOL`} />
           <Row k="SOL back (simulated)" v={`${p.simulatedNetLamports < 0 ? "-" : "+"}${formatSol(Math.abs(p.simulatedNetLamports))} SOL`} strong />
           <Row k="Transactions" v={String(p.batches.length)} />

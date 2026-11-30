@@ -153,7 +153,7 @@ export function MainnetSwapConfirm({
               <Row k="Slippage" v={slippageLabel(q.slippageBps)} />
               <Row
                 k="SolPortal fee"
-                v={feeToken && feeUi > 0 ? `${feeLine(prepared.build.fee, prepared.build.feeBps)} · ${formatAmt(feeUi, 6)} ${feeToken.symbol}` : feeLine(prepared.build.fee, prepared.build.feeBps)}
+                v={feeToken && feeUi > 0 ? `${feeLine(prepared.build.fee, prepared.build.feeBps)} · ${formatAmt(feeUi, 6)} ${feeToken.symbol}` : prepared.build.feeBps > 0 ? feeLine(prepared.build.fee, prepared.build.feeBps) : "None"}
               />
               <Row
                 k="Network fee"
