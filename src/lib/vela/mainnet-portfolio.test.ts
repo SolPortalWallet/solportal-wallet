@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SOL_MINT, mainnetPortfolio } from "./mainnet-portfolio.ts";
+import { MAINNET_PINNED, SOL_MINT, mainnetPortfolio } from "./mainnet-portfolio.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const ODD = "Odd1111111111111111111111111111111111111111";
@@ -45,4 +45,29 @@ test("empty wallet: a real $0 total, SOL row kept, nothing to chart", () => {
   assert.equal(p.totalUsd, 0);
   assert.equal(p.rows.length, 1);
   assert.deepEqual(p.chartHoldings, []);
+});
+
+test("pinned main coins list at 0 after held tokens and never change the total", () => {
+  const usdc = MAINNET_PINNED[0]!;
+  const p = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [{ account: "acc1", mint: usdc.mint, amountRaw: "2000000", uiAmount: 2, decimals: 6 }],
+    meta: { [usdc.mint]: { symbol: "USDC", name: "USD Coin", icon: null, priceUsd: 1 } },
+    pinned: MAINNET_PINNED,
+    pinnedQuotes: { [MAINNET_PINNED[2]!.mint]: { priceUsd: 0.5, icon: "x", change24hPct: 1 } },
+  });
+  assert.equal(p.totalUsd, 102);
+  assert.equal(p.rows.filter((r) => r.mint === usdc.mint).length, 1, "held USDC not duplicated by its pin");
+  const pins = p.rows.filter((r) => r.pinned);
+  assert.equal(pins.length, MAINNET_PINNED.length - 1);
+  assert.ok(pins.every((r) => r.amount === 0 && r.usd === 0));
+  assert.equal(p.rows.findIndex((r) => r.pinned), 2, "pins come after SOL and held tokens");
+  assert.equal(pins.find((r) => r.symbol === "JUP")?.priceUsd, 0.5);
+  assert.equal(p.chartHoldings.length, 2);
+});
+
+test("no pinned rows until the balance has loaded", () => {
+  const p = mainnetPortfolio({ solLamports: null, sol: null, tokens: [], meta: {}, pinned: MAINNET_PINNED });
+  assert.equal(p.rows.length, 0);
 });

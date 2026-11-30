@@ -7,10 +7,24 @@
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
+/** Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them. */
+export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number }> = [
+  { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", decimals: 6 },
+  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KLNaKQWhz6czALRKtBhq", symbol: "USDT", name: "Tether USD", decimals: 6 },
+  { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter", decimals: 6 },
+  { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", symbol: "JitoSOL", name: "Jito Staked SOL", decimals: 9 },
+  { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", decimals: 5 },
+  { mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF", name: "dogwifhat", decimals: 6 },
+];
+
+export type MainnetPinnedQuote = { priceUsd: number | null; icon: string | null; change24hPct: number | null };
+
 export type MainnetTokenInput = { account: string; mint: string; amountRaw: string; uiAmount: number; decimals: number };
 export type MainnetMetaInput = { symbol: string; name: string; icon: string | null; priceUsd: number | null };
 
 export type MainnetAssetRow = {
+  /** A main coin shown at 0 because it isn't held. */
+  pinned?: boolean;
   key: string;
   mint: string;
   symbol: string;
@@ -40,6 +54,8 @@ export function mainnetPortfolio(input: {
   sol: { priceUsd: number | null; icon: string | null; change24hPct: number | null } | null;
   tokens: MainnetTokenInput[];
   meta: Record<string, MainnetMetaInput | undefined>;
+  pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number }>;
+  pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
   if (input.solLamports !== null) {
@@ -78,6 +94,29 @@ export function mainnetPortfolio(input: {
     })
     .sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
   rows.push(...tokenRows);
+
+  // Pinned main coins not held yet: listed at 0 after everything held. Never counted in the total.
+  if (input.solLamports !== null && input.pinned) {
+    const heldMints = new Set(rows.filter((r) => r.amount > 0).map((r) => r.mint));
+    for (const pin of input.pinned) {
+      if (heldMints.has(pin.mint)) continue;
+      const q = input.pinnedQuotes?.[pin.mint];
+      const m = input.meta[pin.mint];
+      rows.push({
+        key: `pin:${pin.mint}`,
+        mint: pin.mint,
+        symbol: pin.symbol,
+        name: pin.name,
+        icon: q?.icon ?? m?.icon ?? null,
+        amount: 0,
+        decimals: pin.decimals,
+        priceUsd: priced(q?.priceUsd ?? m?.priceUsd),
+        usd: 0,
+        change24hPct: q?.change24hPct ?? null,
+        pinned: true,
+      });
+    }
+  }
 
   const solRow = rows[0]?.key === "SOL" ? rows[0] : null;
   let totalUsd: number | null = null;
