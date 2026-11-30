@@ -8,6 +8,7 @@ import type { NewsSnapshot } from "@/lib/vela/social";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-ui";
+import { WatchStar } from "@/components/vela/watch-star";
 
 type Row = {
   mint: string;
@@ -66,10 +67,11 @@ function HotCard({ coin, change, livePrice }: { coin: MemeCoin; change: number |
   const trades = buys !== null || sells !== null ? (buys ?? 0) + (sells ?? 0) : null;
   const hasChange = change !== null && Number.isFinite(change);
   return (
+    <div className="relative w-40 shrink-0 snap-start">
     <button
       type="button"
       onClick={() => openCoinSheet({ ...coin, priceUsd: livePrice ?? coin.priceUsd, change24hPct: change })}
-      className="flex w-40 shrink-0 snap-start flex-col rounded-card border border-line bg-surface p-3 text-left transition active:scale-[0.98]"
+      className="flex w-full flex-col rounded-card border border-line bg-surface p-3 pr-8 text-left transition active:scale-[0.98]"
     >
       <span className="flex items-center gap-2">
         <CoinImage src={coin.image} symbol={coin.symbol} small />
@@ -111,6 +113,10 @@ function HotCard({ coin, change, livePrice }: { coin: MemeCoin; change: number |
         </span>
       ) : null}
     </button>
+    <span className="absolute top-1 right-1">
+      <WatchStar size="sm" item={{ mint: coin.mint, symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image: coin.image }} />
+    </span>
+    </div>
   );
 }
 
@@ -214,11 +220,11 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
               const price = quote?.priceUsd ?? row.priceUsd;
               const change = quote?.change24hPct ?? row.change24hPct;
               return (
-                <li key={row.mint}>
+                <li key={row.mint} className="flex items-center pr-1.5">
                   <button
                     type="button"
                     onClick={() => openCoinSheet({ ...row, priceUsd: price, change24hPct: change })}
-                    className="flex w-full items-center gap-3 px-3.5 py-3 text-left"
+                    className="flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left"
                   >
                     <span className="relative shrink-0">
                       <CoinImage src={row.image} symbol={row.symbol} />
@@ -236,6 +242,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                       <ChangeText pct={change} className="block text-xs" />
                     </span>
                   </button>
+                  <WatchStar size="sm" item={{ mint: row.mint, symbol: row.symbol, name: row.name, decimals: row.decimals ?? 6, image: row.image }} />
                 </li>
               );
             })}
