@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
-import { ArrowDownRight, ArrowUpRight, BadgeCheck, Globe, Star, Info, MessageCircle, Pause, Play, Search, Send as SendIcon, X } from "lucide-react";
-import { formatCompactUsd, formatUsd, shortAddr } from "@/lib/vela/format";
+import { ArrowDownRight, ArrowUpRight, BadgeCheck, ExternalLink, Globe, Star, Info, MessageCircle, Pause, Play, Search, Send as SendIcon, X } from "lucide-react";
+import { formatCompactUsd, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
 import { TICKER_COINS, TOP_COINS, type TopCoin } from "@/lib/vela/market-tickers";
 import { sparkMatchesPrice } from "@/lib/vela/sparks";
 import type { PickerToken } from "@/lib/vela/token-picker";
@@ -9,6 +9,8 @@ import { useVela, type WatchItem } from "@/lib/vela/store";
 import { useLivePrices, useMemeFeed, useNow, type LiveQuote } from "@/lib/vela/use-live";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { useNews } from "@/lib/vela/use-news";
+import { hostOf } from "@/lib/vela/explore-search";
+import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 
@@ -184,34 +186,101 @@ function Change({ pct, className }: { pct: number | null | undefined; className?
 
 // ---------- News ticker ----------
 
-/** Slow-scrolling Solana headlines (same /api/news feed as Explore); tap opens the article. Hidden until headlines load. */
+/** Seconds each headline card takes to scroll past: slow enough to read (~30 px/s). */
+const NEWS_SECONDS_PER_CARD = 9;
+
+/** Slow-scrolling Solana headline cards with pictures (same /api/news feed as Explore). Hidden until headlines load. */
 function NewsTicker() {
   const { news } = useNews();
+  const [open, setOpen] = useState<Headline | null>(null);
   const headlines = (news?.headlines ?? []).slice(0, 12);
   if (!headlines.length) return null;
-  const items = (copy: number) =>
+  const cards = (copy: number) =>
     headlines.map((item) => (
       <button
         key={`${copy}-${item.url}`}
         type="button"
         tabIndex={copy === 0 ? 0 : -1}
         aria-hidden={copy === 0 ? undefined : true}
-        onClick={() => useVela.getState().openExternal(item.url)}
-        className="mr-6 inline-flex h-9 max-w-[85vw] shrink-0 items-center gap-2 text-sm"
+        onClick={() => setOpen(item)}
+        className="mr-3 flex h-[76px] w-[272px] shrink-0 items-center gap-3 rounded-card border border-line bg-surface p-2 text-left"
       >
-        <span className="size-1.5 shrink-0 rounded-full bg-[#e0b86a]" aria-hidden />
-        <span className="truncate font-medium">{item.title}</span>
-        <span className="shrink-0 text-xs text-muted">{item.source}</span>
+        <NewsPicture item={item} className="size-[60px] rounded-lg" />
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-[13px] leading-snug font-semibold text-pretty">{item.title}</span>
+          <span className="mt-1 block truncate text-[11px] text-muted">
+            {item.source}
+            {item.publishedAt ? ` · ${formatWhen(item.publishedAt)}` : ""}
+          </span>
+        </span>
       </button>
     ));
   return (
-    <div className="mt-4 flex items-center border-y border-line bg-surface/60">
-      <span className="z-10 shrink-0 pr-2 pl-5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">News</span>
-      <div className="ticker-viewport min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Solana news headlines">
-        <div className="ticker-track news-track flex w-max">
-          {items(0)}
-          {items(1)}
+    <section className="mt-4" aria-label="Solana news">
+      <p className="px-5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Solana news</p>
+      <div className="ticker-viewport mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <div className="ticker-track flex w-max pl-5" style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s` }}>
+          {cards(0)}
+          {cards(1)}
         </div>
+      </div>
+      {open ? <ArticleSheet item={open} onClose={() => setOpen(null)} /> : null}
+    </section>
+  );
+}
+
+/** Article image from the feed, else the source's favicon. */
+function NewsPicture({ item, className }: { item: Headline; className: string }) {
+  const host = hostOf(item.url);
+  const favicon = host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : null;
+  const candidates = [item.image ?? null, favicon].filter((src): src is string => Boolean(src));
+  const [attempt, setAttempt] = useState(0);
+  const src = candidates[attempt];
+  return (
+    <span className={`grid shrink-0 place-items-center overflow-hidden border border-line bg-surface-2 ${className}`}>
+      {src ? (
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          className={src === favicon ? "size-8 rounded-md" : "size-full object-cover"}
+          onError={() => setAttempt((value) => value + 1)}
+        />
+      ) : null}
+    </span>
+  );
+}
+
+/**
+ * In-app article preview: picture, headline and the feed's own summary. News sites block being shown
+ * inside other apps, so "Read full article" opens the browser straight away instead of a blocked frame.
+ */
+function ArticleSheet({ item, onClose }: { item: Headline; onClose: () => void }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={item.title} onClick={onClose}>
+      <div
+        className="max-h-[85dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-line bg-bg px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
+        {item.image ? <img src={item.image} alt="" className="aspect-video w-full rounded-card border border-line object-cover" /> : null}
+        <p className="mt-4 text-xs text-muted">
+          {item.source}
+          {item.publishedAt ? ` · ${formatWhen(item.publishedAt)}` : ""}
+        </p>
+        <h2 className="mt-1 text-xl leading-snug font-semibold text-balance">{item.title}</h2>
+        {item.summary ? <p className="mt-3 text-[15px] leading-relaxed text-pretty text-muted">{item.summary}</p> : null}
+        <a
+          href={item.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] font-semibold text-black"
+        >
+          Read full article <ExternalLink className="size-4" aria-hidden />
+        </a>
+        <button type="button" onClick={onClose} className="mt-2 h-11 w-full text-sm text-muted">
+          Close
+        </button>
       </div>
     </div>
   );
