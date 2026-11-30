@@ -159,6 +159,17 @@ export function sendAllLamports(balanceLamports: number, feeLamports: number): n
   return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports));
 }
 
+/**
+ * Amount for a 25/50/75/100% chip. 100% is Send all. A partial share is clamped so the wallet keeps
+ * the fee plus the rent minimum (a partial send may not leave dust below rent), and to the beta cap.
+ */
+export function percentSendLamports(balanceLamports: number, feeLamports: number, rentMinLamports: number, pct: number): number {
+  if (pct >= 100) return sendAllLamports(balanceLamports, feeLamports);
+  const share = Math.floor((balanceLamports * pct) / 100);
+  const maxPartial = balanceLamports - feeLamports - rentMinLamports;
+  return Math.max(0, Math.min(CAP_LAMPORTS, share, maxPartial));
+}
+
 export function formatSol(lamports: number): string {
   const sol = lamports / LAMPORTS;
   if (sol === 0) return "0";

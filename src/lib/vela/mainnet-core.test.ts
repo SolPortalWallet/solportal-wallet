@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { base58Encode } from "@/lib/vela/crypto";
 import {
+  percentSendLamports,
   CAP_LAMPORTS,
   MAINNET_ACK_KEY,
   MAINNET_BETA_CAP_SOL,
@@ -295,4 +296,19 @@ test("quiz: secureRandomInt stays in range", () => {
     assert.ok(Number.isInteger(v) && v >= 0 && v < 7);
   }
   assert.throws(() => secureRandomInt(0));
+});
+
+test("percent chips: shares, rent floor, cap, 100% = send all", () => {
+  const fee = 5000;
+  const rent = 890_880;
+  assert.equal(percentSendLamports(100_000_000, fee, rent, 25), 25_000_000);
+  assert.equal(percentSendLamports(100_000_000, fee, rent, 50), 50_000_000);
+  assert.equal(percentSendLamports(100_000_000, fee, rent, 75), 75_000_000);
+  assert.equal(percentSendLamports(100_000_000, fee, rent, 100), 100_000_000 - fee);
+  // 75% of a tiny balance would leave less than rent: clamp to keep fee + rent.
+  assert.equal(percentSendLamports(2_000_000, fee, rent, 75), 2_000_000 - fee - rent);
+  // balance below fee + rent: nothing partial to send
+  assert.equal(percentSendLamports(500_000, fee, rent, 50), 0);
+  // beta cap applies
+  assert.equal(percentSendLamports(CAP_LAMPORTS * 4, fee, rent, 50), CAP_LAMPORTS);
 });
