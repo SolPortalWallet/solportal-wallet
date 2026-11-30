@@ -179,6 +179,7 @@ function BannerCarousel({
             aria-current={i === index ? "true" : undefined}
             className={`group relative ${compact ? "h-[6.5rem]" : "h-[11rem]"} w-full shrink-0 snap-start overflow-hidden rounded-[1.5rem] bg-[#0c0c10] text-left shadow-[0_10px_28px_-12px_rgb(0_0_0/0.85),0_2px_6px_rgb(0_0_0/0.35)] ring-1 ring-[#e0b86a]/25 ring-inset`}
           >
+            <span aria-hidden className="banner-zoom pointer-events-none absolute inset-0" style={{ animationDelay: `${-i * 3}s` }}>
             <img
               src={banner.image}
               alt=""
@@ -189,6 +190,7 @@ function BannerCarousel({
               decoding="async"
               className="pointer-events-none absolute inset-0 size-full object-cover object-right transition-transform duration-500 group-active:scale-[1.02]"
             />
+            </span>
             <span
               aria-hidden
               className="pointer-events-none absolute inset-0"
@@ -197,6 +199,7 @@ function BannerCarousel({
                   "linear-gradient(90deg, rgb(8 8 11 / 0.92) 0%, rgb(8 8 11 / 0.78) 38%, rgb(8 8 11 / 0.25) 64%, transparent 82%), linear-gradient(0deg, rgb(8 8 11 / 0.45) 0%, transparent 40%)",
               }}
             />
+            <span aria-hidden className="banner-sheen pointer-events-none absolute inset-0" style={{ animationDelay: `${1.5 + i * 0.8}s` }} />
             <span aria-hidden className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-[#e0b86a]/60 to-transparent" />
             {compact ? (
               <span className="relative z-10 flex h-full max-w-[70%] flex-col justify-center px-4">
