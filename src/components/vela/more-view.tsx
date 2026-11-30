@@ -200,7 +200,7 @@ function MoreRoot() {
 
         <SettingsGroup title="Wallet">
           <SettingsRow icon={History} tone="gold" title="Activity" subtitle="Swaps, dApps, fiat, stake, and burns" value={activity.length || undefined} onClick={() => setMore("activity")} />
-          <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : "NFTs for this wallet"} value={!watching && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
           <SettingsRow icon={Link2} tone="blue" title="Connected sites" subtitle="Permissions granted in Explore" value={connected.length || "None"} onClick={() => setMore("sites")} />
           <SettingsRow icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
           <SettingsRow icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
@@ -553,17 +553,22 @@ function CollectiblesPage() {
   const nfts = useVela((state) => state.nfts);
   const setSheet = useVela((state) => state.setSheet);
   const watchAddress = useVela((state) => state.watchAddress);
+  const setMore = useVela((state) => state.setMore);
+  const { network, mainnetAddress } = useWalletNetwork();
+  // Mainnet: the real NFTs of the Mainnet Wallet (read by address, no key). Never the playground's demo NFTs.
+  const onMainnet = !watchAddress && network === "mainnet" && Boolean(mainnetAddress);
+  const readAddress = watchAddress ?? (onMainnet ? mainnetAddress : null);
   const [watched, setWatched] = useState<NftHolding[] | null>(null);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
-    if (!watchAddress) {
+    if (!readAddress) {
       setWatched(null);
       return;
     }
     const controller = new AbortController();
     setLoading(true);
-    void fetch(`/api/wallet?address=${encodeURIComponent(watchAddress)}`, { signal: controller.signal })
+    void fetch(`/api/wallet?address=${encodeURIComponent(readAddress)}`, { signal: controller.signal })
       .then(async (res) => {
         const body = (await res.json()) as { nfts?: NftHolding[] };
         if (!res.ok) throw new Error("failed");
@@ -579,9 +584,9 @@ function CollectiblesPage() {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [watchAddress]);
+  }, [readAddress]);
 
-  const items = watchAddress
+  const items = readAddress
     ? (watched ?? []).map((nft) => ({ ...nft, pattern: undefined }))
     : nfts.map((nft) => ({
         id: nft.id,
@@ -595,6 +600,18 @@ function CollectiblesPage() {
     <SubPage title="Collectibles">
       {watchAddress ? (
         <Collectibles items={items} empty={loading ? "Loading collectibles…" : "No NFTs in this wallet."} />
+      ) : onMainnet ? (
+        <>
+          <div className="grid grid-cols-1 gap-2">
+            <GhostButton onClick={() => setMore("mainnet")}>
+              <ArrowDownLeft className="mr-1.5 size-4" /> Receive
+            </GhostButton>
+          </div>
+          <p className="mt-2 text-xs text-muted">Your Mainnet Wallet&apos;s real NFTs. Sending NFTs on Mainnet is coming soon.</p>
+          <div className="mt-4">
+            <Collectibles items={items} empty={loading ? "Loading collectibles…" : "No NFTs in your Mainnet Wallet yet."} />
+          </div>
+        </>
       ) : (
         <>
           <div className="grid grid-cols-2 gap-2">
