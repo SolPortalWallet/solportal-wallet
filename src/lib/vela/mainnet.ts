@@ -39,7 +39,9 @@ import {
   migrateWallet,
   newMasterKey,
   openSealed,
+  passwordLockRemaining,
   readKeyring,
+  revealWalletSecret,
   removeSealed,
   sealSecret,
   sealedFor,
@@ -49,10 +51,13 @@ import {
   walletStatus,
   webAuthnPrf,
   wipe,
+  withPasswordGuard,
   writeSealed,
   type FaceIdSetupResult,
   type PrfAuthenticator,
+  type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
+export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 import {
   assertPriorityWithinCap,
   pickPriorityMicroLamports,
@@ -312,10 +317,33 @@ export async function switchWallet(id: string): Promise<void> {
   }
 }
 
+/** Re-wraps the master key under a new password. The current password is checked under the wrong-password guard. */
 export async function changeAppPassword(current: string, next: string): Promise<void> {
-  await changeKeyringPassword(localStorage, current, next);
+  await withPasswordGuard(localStorage, () => changeKeyringPassword(localStorage, current, next));
   clearPasswordUpgrade(localStorage, sessionStore());
   notify();
+}
+
+/**
+ * Show private key / recovery phrase for the ACTIVE wallet. Always decrypts again with the password
+ * typed now (even while unlocked; Face ID doesn't count), under the wrong-password guard. The result
+ * is returned to the caller only: never kept here, stored, logged or sent anywhere.
+ */
+export async function revealActiveSecret(password: string): Promise<RevealedSecret> {
+  const active = activeWallet(localStorage);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  const revealed = await withPasswordGuard(localStorage, () => revealWalletSecret(localStorage, active, password));
+  touch();
+  return revealed;
+}
+
+/** Milliseconds left before the password can be tried again (0 when it can). */
+export function passwordLockRemainingMs(): number {
+  try {
+    return passwordLockRemaining(localStorage);
+  } catch {
+    return 0;
+  }
 }
 
 /**
