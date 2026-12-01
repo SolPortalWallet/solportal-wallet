@@ -9,6 +9,8 @@ import {
   XRAY_BUSY_RETRY_AFTER_S,
   XRAY_CACHE_CONTROL,
   XRAY_MAX_CONCURRENT,
+  XRAY_GLOBAL_COLD_LIMIT,
+  takeColdScan,
   XRAY_PARTIAL_CACHE_CONTROL,
   handleXrayMethodNotAllowed,
   handleXrayPreflight,
@@ -400,3 +402,13 @@ describe("handleXrayRequest", () => {
     assert.equal(((await last!.json()) as { code: string }).code, "rate_limited");
   });
 });
+
+it("M2: cold scans have a per-instance global budget per minute", () => {
+  resetXrayLimits();
+  const t = 50_000_000;
+  for (let i = 0; i < XRAY_GLOBAL_COLD_LIMIT; i++) assert.equal(takeColdScan(t + i), true);
+  assert.equal(takeColdScan(t + 1000), false);
+  assert.equal(takeColdScan(t + 60_000), true, "a new window refills it");
+  resetXrayLimits();
+});
+

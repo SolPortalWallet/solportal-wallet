@@ -146,7 +146,8 @@ test("add: a new wallet needs no new password and is sealed under the master key
 test("change password: rewraps the master key only", async () => {
   const sealedBefore = mem.get(MAINNET_WALLETS_V2_KEY);
   await assert.rejects(m.changeAppPassword("wrong-pass", "brand-new-pass"), WrongPasswordError);
-  await assert.rejects(m.changeAppPassword("first-pass", "short"), /at least 8/);
+  await assert.rejects(m.changeAppPassword("first-pass", "short"), /at least 12/);
+  await assert.rejects(m.changeAppPassword("first-pass", "elevenchars"), /at least 12/, "M4: new passwords need 12+");
   await m.changeAppPassword("first-pass", "brand-new-pass");
   assert.equal(mem.get(MAINNET_WALLETS_V2_KEY), sealedBefore, "wallet secrets untouched");
   m.lock();

@@ -32,7 +32,10 @@ export const MAINNET_ACK_KEY = "solportal.mainnet.ack.v1";
 /** Set once the user agrees to the Terms (clickwrap) on the Mainnet warning: {"terms": version, "at": ISO time}. Safe to lose. */
 export const MAINNET_TERMS_KEY = "solportal.mainnet.terms.v1";
 
-export const MIN_PASSWORD = 8;
+/** Minimum for any NEW password (create, change). Audit M4: 12+ resists offline guessing of a stolen vault. */
+export const MIN_PASSWORD = 12;
+/** Passwords set before round 2 may be 8-11 characters; they keep working for unlock and migration. */
+export const LEGACY_MIN_PASSWORD = 8;
 export const LAMPORTS = 1_000_000_000;
 /** Rent-exempt minimum for a 0-byte system account (890,880 lamports). The page asks the RPC and uses this as fallback. */
 export const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
@@ -244,7 +247,7 @@ export function checkPassword(password: string, confirm: string): string | null 
 }
 
 export async function createVaultRecord(secret: StoredSecret, password: string, iterations?: number): Promise<{ record: VaultRecord; keypair: Keypair }> {
-  if (password.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+  if (password.length < LEGACY_MIN_PASSWORD) throw new Error(`Use at least ${LEGACY_MIN_PASSWORD} characters.`);
   const keypair = keypairFromStored(secret);
   const blob = await encryptVault(JSON.stringify(secret), password, iterations);
   return {

@@ -7,50 +7,59 @@
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
 
-/** RPC methods the extension and the web app use. Everything else is refused. */
+/**
+ * RPC methods the extension and the web app actually call through this proxy (reviewed in the
+ * round-2 audit against every Connection call in src/ and extension/src/). Everything else is refused.
+ * Server-side features (X-ray, incinerator, swap build) call Helius directly and don't need any of these.
+ */
 export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   // Reads
   "getAccountInfo", // also Connection.getAddressLookupTable
   "getBalance",
   "getBlockHeight",
-  "getEpochInfo",
   "getFeeForMessage",
-  "getHealth",
   "getLatestBlockhash",
   "getMinimumBalanceForRentExemption",
   "getMultipleAccounts", // Connection.getMultipleAccountsInfo
   "getRecentPrioritizationFees",
   "getSignatureStatuses",
   "getSignaturesForAddress",
-  "getSlot",
-  "getTokenAccountBalance",
-  "getTokenAccountsByOwner",
-  "getTransaction",
-  "isBlockhashValid",
+  "getTokenAccountsByOwner", // Connection.getParsedTokenAccountsByOwner
   // Transactions
   "simulateTransaction",
   "sendTransaction", // Connection.sendRawTransaction
 ]);
 
-/** Reads that scan history or many accounts: a tighter per-IP budget so the Helius plan can't be drained. */
+/** Reads that scan history or many accounts, and simulations: a tighter per-IP budget. */
 export const RPC_EXPENSIVE_METHODS: ReadonlySet<string> = new Set([
-  "getTransaction",
   "getSignaturesForAddress",
   "getTokenAccountsByOwner",
   "getMultipleAccounts",
   "simulateTransaction",
-  "sendTransaction",
 ]);
 
-export const RPC_MAX_BATCH = 10;
-export const RPC_MAX_BODY_BYTES = 100 * 1024;
+/** The app batches at most 2 calls (status + block height while landing a transaction). */
+export const RPC_MAX_BATCH = 5;
+/** A max-size transaction is ~1.7 KB as base64; 100 account keys are ~4.5 KB. */
+export const RPC_MAX_BODY_BYTES = 32 * 1024;
 /** Per IP, per window, per serverless instance: JSON-RPC calls (each call in a batch counts). */
-export const RPC_RATE_LIMIT = 120;
+export const RPC_RATE_LIMIT = 90;
 /** Per IP, per window, per instance: calls to RPC_EXPENSIVE_METHODS. */
-export const RPC_EXPENSIVE_LIMIT = 40;
+export const RPC_EXPENSIVE_LIMIT = 30;
+/** Per IP, per window, per instance: sendTransaction. Landing rebroadcasts every ~2 s (~30 a minute). */
+export const RPC_SEND_LIMIT = 40;
 /** All callers together, per window, per instance: a ceiling on what one instance forwards to Helius. */
-export const RPC_GLOBAL_LIMIT = 3_000;
+export const RPC_GLOBAL_LIMIT = 1_500;
 export const RPC_RATE_WINDOW_MS = 60_000;
+
+/** Per-method parameter caps (the upstream maxima are higher, and cost credits). */
+export const RPC_MAX_SIGNATURES_PAGE = 100;
+export const RPC_MAX_ACCOUNT_KEYS = 100;
+export const RPC_MAX_STATUS_SIGNATURES = 256;
+export const RPC_MAX_FEE_ACCOUNTS = 128;
+export const RPC_MAX_SIM_ACCOUNTS = 64;
+/** A serialized transaction is at most 1232 bytes: ~1644 chars base64, ~1700 base58. */
+export const RPC_MAX_TX_CHARS = 1_700;
 export const APP_ORIGIN = "https://solportal-wallet.vercel.app";
 
 const HELIUS_MAINNET = "https://mainnet.helius-rpc.com/";
@@ -123,9 +132,9 @@ export function rpcPreflight(request: Request): Response {
 }
 
 // Fixed-window limiters, per serverless instance (best effort: Vercel runs several instances, and
-// a cold start resets them). A shared store or a Vercel WAF rate-limit rule is the durable layer
-// on top; see docs in README "RPC proxy limits". Each call in a batch counts.
-type Window = { n: number; heavy: number; t: number };
+// a cold start resets them). No free shared store is configured, so the Helius dashboard's usage
+// alerts are the backstop; see README "RPC proxy limits". Each call in a batch counts.
+type Window = { n: number; heavy: number; sends: number; t: number };
 const hits = new Map<string, Window>();
 let global: { n: number; t: number } = { n: 0, t: 0 };
 
@@ -136,7 +145,7 @@ export function resetRpcRateLimit(): void {
 
 export type RateVerdict = { ok: true } | { ok: false; message: string };
 
-export function takeRateBudget(ip: string, calls: number, heavy: number, now: number): RateVerdict {
+export function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): RateVerdict {
   if (now - global.t >= RPC_RATE_WINDOW_MS) global = { n: 0, t: now };
   if (global.n + calls > RPC_GLOBAL_LIMIT) return { ok: false, message: "RPC is busy, try again in a minute" };
   if (hits.size > 10_000) {
@@ -144,13 +153,15 @@ export function takeRateBudget(ip: string, calls: number, heavy: number, now: nu
   }
   let w = hits.get(ip);
   if (!w || now - w.t >= RPC_RATE_WINDOW_MS) {
-    w = { n: 0, heavy: 0, t: now };
+    w = { n: 0, heavy: 0, sends: 0, t: now };
     hits.set(ip, w);
   }
   if (w.n + calls > RPC_RATE_LIMIT) return { ok: false, message: "Too many requests, slow down" };
   if (w.heavy + heavy > RPC_EXPENSIVE_LIMIT) return { ok: false, message: "Too many heavy requests, slow down" };
+  if (w.sends + sends > RPC_SEND_LIMIT) return { ok: false, message: "Too many transactions sent, slow down" };
   w.n += calls;
   w.heavy += heavy;
+  w.sends += sends;
   global.n += calls;
   return { ok: true };
 }
@@ -171,7 +182,42 @@ function idOf(item: unknown): Id {
   return null;
 }
 
-/** Validate one call: a JSON-RPC 2.0 object whose method is on the allowlist. */
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Per-method parameter caps. Returns a reason when the call asks for more than the app ever does. */
+export function paramProblem(method: string, params: unknown): string | null {
+  const list = Array.isArray(params) ? params : params === undefined ? [] : null;
+  if (!list) return "params must be an array";
+  const [first, second] = list;
+  switch (method) {
+    case "getSignaturesForAddress": {
+      const limit = isObj(second) ? second.limit : undefined;
+      if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1 || limit > RPC_MAX_SIGNATURES_PAGE) {
+        return `limit must be 1-${RPC_MAX_SIGNATURES_PAGE}`;
+      }
+      return null;
+    }
+    case "getMultipleAccounts":
+      return Array.isArray(first) && first.length <= RPC_MAX_ACCOUNT_KEYS ? null : `at most ${RPC_MAX_ACCOUNT_KEYS} accounts`;
+    case "getSignatureStatuses":
+      return Array.isArray(first) && first.length <= RPC_MAX_STATUS_SIGNATURES ? null : `at most ${RPC_MAX_STATUS_SIGNATURES} signatures`;
+    case "getRecentPrioritizationFees":
+      return first === undefined || (Array.isArray(first) && first.length <= RPC_MAX_FEE_ACCOUNTS) ? null : `at most ${RPC_MAX_FEE_ACCOUNTS} accounts`;
+    case "sendTransaction":
+    case "simulateTransaction": {
+      if (typeof first !== "string" || first.length === 0 || first.length > RPC_MAX_TX_CHARS) return "transaction too large";
+      const addrs = isObj(second) && isObj(second.accounts) ? second.accounts.addresses : undefined;
+      if (addrs !== undefined && (!Array.isArray(addrs) || addrs.length > RPC_MAX_SIM_ACCOUNTS)) return `at most ${RPC_MAX_SIM_ACCOUNTS} accounts`;
+      return null;
+    }
+    case "getFeeForMessage":
+      return typeof first === "string" && first.length <= RPC_MAX_TX_CHARS ? null : "message too large";
+    default:
+      return null;
+  }
+}
+
+/** Validate one call: a JSON-RPC 2.0 object whose method is on the allowlist, within the param caps. */
 function check(item: unknown): { call: RpcCall } | { error: RpcError } {
   if (!item || typeof item !== "object" || Array.isArray(item)) {
     return { error: rpcError(null, -32600, "Invalid request") };
@@ -184,6 +230,8 @@ function check(item: unknown): { call: RpcCall } | { error: RpcError } {
   if (!RPC_ALLOWED_METHODS.has(o.method)) {
     return { error: rpcError(id, -32601, `Method not allowed: ${o.method.slice(0, 64)}`) };
   }
+  const problem = paramProblem(o.method, o.params);
+  if (problem) return { error: rpcError(id, -32602, `Invalid params for ${o.method}: ${problem}`) };
   const call: RpcCall = { jsonrpc: "2.0", method: o.method };
   if ("id" in o) call.id = id;
   if ("params" in o) call.params = o.params;
@@ -241,7 +289,8 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   }
 
   const heavy = calls.filter((c) => RPC_EXPENSIVE_METHODS.has(c.method)).length;
-  const budget = takeRateBudget(clientIp(request), calls.length, heavy, now);
+  const sends = calls.filter((c) => c.method === "sendTransaction").length;
+  const budget = takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
 
   let res: Response;

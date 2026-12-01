@@ -5,7 +5,7 @@ import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { incineratorFeeBps } from "@/lib/vela/incinerator";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { formatSol } from "@/lib/vela/mainnet-core";
-import { classifyAccounts, defaultSelected, planIncineration, type BurnItem, type BurnKind, type ScannedAccount } from "@/lib/vela/mainnet-incinerator";
+import { burnSummary, classifyAccounts, defaultSelected, planIncineration, type BurnItem, type BurnKind, type ScannedAccount } from "@/lib/vela/mainnet-incinerator";
 import type { PreparedIncineration } from "@/lib/vela/mainnet-incinerator-client";
 import type { WalletNetworkState } from "@/lib/vela/network";
 import { tokenMetaSettled, useTokenMeta } from "@/lib/vela/use-token-meta";
@@ -17,10 +17,10 @@ import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reloa
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
-  { kind: "empty", title: "Empty accounts", hint: "Nothing to burn, just rent to reclaim" },
-  { kind: "dust", title: "Dust under $1", hint: "Burned, then the account is closed" },
-  { kind: "unpriced", title: "No price found", hint: "Not selected: check before burning" },
-  { kind: "nft", title: "NFTs", hint: "Never preselected. Burning is permanent" },
+  { kind: "empty", title: "Empty accounts", hint: "Selected. Nothing is burned, only rent is reclaimed" },
+  { kind: "dust", title: "Small balances under $1", hint: "Not selected. Pick any you want to burn, or sell them in Swap" },
+  { kind: "unpriced", title: "No price found", hint: "Not selected. These may still have value" },
+  { kind: "nft", title: "NFTs", hint: "Not selected. Burning removes the NFT" },
 ];
 
 type Run = { kind: "idle" } | { kind: "preparing" } | { kind: "confirm"; prepared: PreparedIncineration } | { kind: "sending"; prepared: PreparedIncineration; progress: Array<{ sig?: string; done?: boolean; error?: string }> } | { kind: "done"; prepared: PreparedIncineration; sigs: string[] };
@@ -56,6 +56,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   const picks = useMemo(() => selected ?? defaultSelected(items), [selected, items]);
   const chosen = items.filter((i) => picks.has(i.account));
   const plan = planIncineration(chosen, feeBps);
+  const burning = burnSummary(chosen);
 
   function toggle(account: string) {
     const next = new Set(picks);
@@ -87,16 +88,16 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         <NetworkPill network={net.network} onChange={net.setNetwork} />
       </div>
       <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
-        <p className="font-medium">Burn dust, reclaim rent</p>
+        <p className="font-medium">Close token accounts, reclaim rent</p>
         <p className="mt-1 text-sm text-pretty text-muted">
-          Closes token accounts in your Mainnet Wallet for their rent (~0.002 SOL each).{" "}
+          Closes unused token accounts in your Mainnet Wallet and returns their rent (~0.002 SOL each).{" "}
           {feeBps > 0 ? `${feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.` : "No SolPortal fee: you keep all the reclaimed SOL."}
         </p>
         {!net.unlocked && net.vault ? <MainnetUnlock purpose="burn and close token accounts" /> : null}
         {scanError ? <p className="mt-3 text-sm text-danger">{scanError}</p> : null}
         {accounts === null && !scanError ? <p className="mt-3 text-sm text-muted">Scanning your token accounts…</p> : null}
         {accounts !== null && !metaReady ? <p className="mt-3 text-sm text-muted">Pricing tokens…</p> : null}
-        {accounts !== null && metaReady && items.length === 0 ? <p className="mt-3 text-sm text-muted">Nothing to burn. No empty accounts or dust under $1.</p> : null}
+        {accounts !== null && metaReady && items.length === 0 ? <p className="mt-3 text-sm text-muted">Nothing to clean up. No empty accounts or balances under $1.</p> : null}
 
         {metaReady
           ? GROUPS.map((g) => {
@@ -123,6 +124,13 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
               {chosen.length} account{chosen.length === 1 ? "" : "s"} · {plan.batches.length} transaction{plan.batches.length === 1 ? "" : "s"}
             </p>
             <p className="text-muted">Rent reclaimed {formatSol(plan.reclaimLamports)} SOL</p>
+            {burning.burns ? (
+              <p className="text-muted">
+                Burns {burning.burns} token balance{burning.burns === 1 ? "" : "s"}
+                {burning.valueUsd > 0 ? ` worth about ${formatUsd(burning.valueUsd)}` : ""}
+                {burning.unpriced + burning.nfts ? ` (${burning.unpriced + burning.nfts} without a price)` : ""}
+              </p>
+            ) : null}
             {feeBps > 0 ? (
               <p className="text-muted">
                 Fee {formatSol(plan.feeLamports)} SOL ({feeBps / 100}%) to SolPortal
@@ -219,6 +227,7 @@ function ConfirmSheet({
   const all = p.batches.flatMap((b) => b.plan.items);
   const burns = all.filter((i) => i.amountRaw !== "0");
   const nfts = all.filter((i) => i.kind === "nft").length;
+  const burning = burnSummary(all);
   const failedAt = run.kind === "sending" ? run.progress.findIndex((x) => x.error) : -1;
   if (run.kind === "done") {
     const back = p.simulatedNetLamports;
@@ -244,7 +253,7 @@ function ConfirmSheet({
           ) : null}
         </div>
         <div className="mt-2">
-          <MainnetBanner detail="Burns are permanent" />
+          <MainnetBanner detail={burns.length ? "Burned tokens can't be recovered" : "Closing accounts is final once sent"} />
         </div>
 
         <div className="mt-3 rounded-control bg-surface px-3 py-3 text-sm">
@@ -270,6 +279,7 @@ function ConfirmSheet({
         ) : null}
         <dl className="mt-3 space-y-2 rounded-control bg-surface px-3 py-3 text-sm">
           <Row k="Accounts closed" v={`${all.length}${burns.length ? ` (${burns.length} with a burn)` : ""}`} />
+          {burns.length ? <Row k="Token value burned" v={burning.valueUsd > 0 ? `≈ ${formatUsd(burning.valueUsd)}${burning.unpriced + burning.nfts ? ` + ${burning.unpriced + burning.nfts} unpriced` : ""}` : `${burning.unpriced + burning.nfts} unpriced`} /> : null}
           <Row k="Rent reclaimed" v={`${formatSol(p.reclaimLamports)} SOL`} />
           {feeBps > 0 ? <Row k={`SolPortal fee (${feeBps / 100}%)`} v={`${formatSol(p.feeLamports)} SOL`} /> : <Row k="SolPortal fee" v="None" />}
           <Row k="Network fees" v={`${formatSol(p.networkFeeLamports)} SOL`} />
@@ -277,7 +287,7 @@ function ConfirmSheet({
           <Row k="Transactions" v={String(p.batches.length)} />
           <Row k="Simulation" v={p.ok ? "Will succeed" : "Would fail"} tone={p.ok ? "text-emerald-300" : "text-danger"} />
         </dl>
-        {nfts ? <p className="mt-2 text-xs font-semibold text-danger">Includes {nfts} NFT{nfts === 1 ? "" : "s"}, gone for good.</p> : null}
+        {nfts ? <p className="mt-2 text-xs font-semibold text-danger">Includes {nfts} NFT{nfts === 1 ? "" : "s"}. Burning removes {nfts === 1 ? "it" : "them"} from your wallet permanently.</p> : null}
 
         {run.kind === "confirm" ? (
           <div className="mt-3">

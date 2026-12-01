@@ -10,6 +10,7 @@ import { useLivePrices, useMemeFeed, useNow, type LiveQuote } from "@/lib/vela/u
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { useNews } from "@/lib/vela/use-news";
 import { hostOf } from "@/lib/vela/explore-search";
+import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
@@ -270,14 +271,17 @@ function ArticleSheet({ item, onClose }: { item: Headline; onClose: () => void }
         </p>
         <h2 className="mt-1 text-xl leading-snug font-semibold text-balance">{item.title}</h2>
         {item.summary ? <p className="mt-3 text-[15px] leading-relaxed text-pretty text-muted">{item.summary}</p> : null}
-        <a
-          href={item.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] font-semibold text-black"
-        >
-          Read full article <ExternalLink className="size-4" aria-hidden />
-        </a>
+        {/* Feed URLs come from third parties: only http(s) links are rendered (audit L3). */}
+        {safeHttpUrl(item.url) ? (
+          <a
+            href={safeHttpUrl(item.url)!}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] font-semibold text-black"
+          >
+            Read full article <ExternalLink className="size-4" aria-hidden />
+          </a>
+        ) : null}
         <button type="button" onClick={onClose} className="mt-2 h-11 w-full text-sm text-muted">
           Close
         </button>

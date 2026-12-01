@@ -102,6 +102,20 @@ describe("signing", () => {
     assert.equal(verifyShareParams({ ...summaryToParams(MESSY), sig }), null);
   });
 
+  it("L2: setting XRAY_SHARE_SECRET keeps older Helius-signed links valid, and signs new ones with the secret", () => {
+    delete process.env.XRAY_SHARE_SECRET;
+    process.env.HELIUS_API_KEY = "helius-test-key";
+    const old = signedShareParams(MESSY)!;
+    process.env.XRAY_SHARE_SECRET = "fresh-secret";
+    assert.deepEqual(verifyShareParams(old), MESSY, "links made before the secret still verify");
+    const fresh = signedShareParams(MESSY)!;
+    assert.notEqual(fresh.sig, old.sig, "new links use the secret");
+    assert.deepEqual(verifyShareParams(fresh), MESSY);
+    delete process.env.HELIUS_API_KEY;
+    assert.equal(verifyShareParams(old), null, "rotating the Helius key retires the old fallback links");
+    assert.deepEqual(verifyShareParams(fresh), MESSY);
+  });
+
   it("uses a different key for the secret than for the Helius fallback", () => {
     process.env.XRAY_SHARE_SECRET = "same";
     const a = signShareSummary(MESSY);

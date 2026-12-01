@@ -8,6 +8,7 @@ import {
   TX_MAX_BYTES,
   WSOL_MINT,
   classifyAccounts,
+  burnSummary,
   defaultSelected,
   estimateTxBytes,
   planBatches,
@@ -43,7 +44,9 @@ test("classify: empty, dust, unpriced, NFT; keeps valuable, frozen and wSOL-with
   assert.equal(kinds[frozen.account], undefined);
   assert.equal(kinds[wsolFull.account], undefined);
   const sel = defaultSelected(items);
-  assert.ok(sel.has(empty.account) && sel.has(dust.account));
+  assert.ok(sel.has(empty.account), "empty accounts are preselected (nothing burned)");
+  assert.ok(!sel.has(dust.account), "M3: priced dust is opt-in, never preselected");
+  assert.ok([...sel].every((a) => items.find((i) => i.account === a)?.kind === "empty"), "only empty accounts are preselected");
   assert.ok(!sel.has(nft.account), "NFTs are never preselected");
   assert.ok(!sel.has(unpriced.account), "unpriced tokens are never preselected");
 });
@@ -100,4 +103,21 @@ test("pre-sign check rejects a changed fee, a foreign account or rent to someone
   assert.throws(() => checkBatchTx(other, owner, batch, feeWallet));
   const elsewhere = buildBatchTx(new PublicKey(rand()), batch, feeWallet, bh, 1);
   assert.throws(() => checkBatchTx(elsewhere, owner, batch, feeWallet));
+});
+
+test("M3: burnSummary reports the value a selection burns", () => {
+  const base = { mint: "M", programId: TOKEN_PROGRAM, decimals: 6, lamports: 2_039_280, state: "initialized", symbol: "X", name: "X", icon: null };
+  const items = [
+    { ...base, account: "a", amountRaw: "0", uiAmount: 0, kind: "empty" as const, valueUsd: 0 },
+    { ...base, account: "b", amountRaw: "500000", uiAmount: 0.5, kind: "dust" as const, valueUsd: 0.4 },
+    { ...base, account: "c", amountRaw: "100", uiAmount: 0.0001, kind: "dust" as const, valueUsd: 0.25 },
+    { ...base, account: "d", amountRaw: "7", uiAmount: 7, kind: "unpriced" as const, valueUsd: null },
+    { ...base, account: "e", amountRaw: "1", uiAmount: 1, decimals: 0, kind: "nft" as const, valueUsd: null },
+  ];
+  const s = burnSummary(items);
+  assert.equal(s.burns, 4);
+  assert.ok(Math.abs(s.valueUsd - 0.65) < 1e-9);
+  assert.equal(s.unpriced, 1);
+  assert.equal(s.nfts, 1);
+  assert.deepEqual(burnSummary(items.slice(0, 1)), { burns: 0, valueUsd: 0, unpriced: 0, nfts: 0 });
 });

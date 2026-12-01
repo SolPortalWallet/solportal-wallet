@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
-import { getAssociatedTokenAddressSync } from "@solana/spl-token";
+import { getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
 import { CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { feeAccountForToken, DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
 import { tokenBySymbol } from "@/lib/vela/tokens";

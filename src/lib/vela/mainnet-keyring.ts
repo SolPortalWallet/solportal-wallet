@@ -18,7 +18,7 @@
 import type { Keypair } from "@solana/web3.js";
 import { keypairFromStored, type StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
-import { MIN_PASSWORD, unlockVaultRecord } from "@/lib/vela/mainnet-core";
+import { LEGACY_MIN_PASSWORD, MIN_PASSWORD, unlockVaultRecord } from "@/lib/vela/mainnet-core";
 import type { KeyValueStore, MainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 /** Never change these values. */
@@ -106,7 +106,8 @@ function writeKeyring(store: KeyValueStore, record: KeyringRecord): void {
 }
 
 async function wrapWithPassword(mk: Uint8Array, password: string, iterations?: number): Promise<VaultBlob> {
-  if (password.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+  // Migration re-wraps under an existing (possibly pre-M4, 8+ char) password; new ones are checked by the callers.
+  if (password.length < LEGACY_MIN_PASSWORD) throw new Error(`Use at least ${LEGACY_MIN_PASSWORD} characters.`);
   return encryptVault(toB64(mk), password, iterations);
 }
 
@@ -134,6 +135,7 @@ export async function unwrapWithPassword(store: KeyValueStore, password: string)
 export async function changeKeyringPassword(store: KeyValueStore, current: string, next: string, iterations?: number): Promise<void> {
   const ring = readKeyring(store);
   if (!ring) throw new Error("No SolPortal password is set on this device yet.");
+  if (next.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
   const mk = await unwrapWithPassword(store, current);
   try {
     const pw = await wrapWithPassword(mk, next, iterations);

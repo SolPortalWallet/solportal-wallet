@@ -73,10 +73,12 @@ test("mainnet: wrong password is rejected; a vault whose address was swapped is 
   await assert.rejects(() => unlockVaultRecord(swapped, "correct horse"), /doesn't match/);
 });
 
-test("mainnet: password rules (min 8, must match)", async () => {
-  assert.match(checkPassword("short", "short") ?? "", /at least 8/);
-  assert.match(checkPassword("longenough", "different1") ?? "", /match/);
-  assert.equal(checkPassword("longenough", "longenough"), null);
+test("mainnet: password rules (new passwords min 12, must match; existing 8+ still unlock)", async () => {
+  assert.match(checkPassword("short", "short") ?? "", /at least 12/);
+  assert.match(checkPassword("elevenchars", "elevenchars") ?? "", /at least 12/, "M4: 12+ for new passwords");
+  assert.equal(checkPassword("twelve-chars", "twelve-chars"), null);
+  assert.match(checkPassword("long-enough-1", "different-12") ?? "", /match/);
+  assert.equal(checkPassword("long-enough-1", "long-enough-1"), null);
   await assert.rejects(() => createVaultRecord({ kind: "mnemonic", phrase: PHRASE }, "short", FAST), /at least 8/);
 });
 

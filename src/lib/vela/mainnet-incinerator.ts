@@ -6,8 +6,9 @@
  *   rent, ~0.00204 SOL for a plain account) to the wallet.
  * - Never listed: tokens worth $1 or more, frozen accounts (can't be burned or closed), and
  *   wrapped SOL with a balance (closing it would unwrap, not burn; Swap handles that).
- * - Preselected: empty accounts and priced dust under $1. Never preselected: NFTs and tokens
- *   with no price (they may be worth something we can't see).
+ * - Preselected: empty accounts only (nothing is burned, just rent reclaimed). Anything with a
+ *   balance (priced dust, unpriced tokens, NFTs) is an explicit per-item choice, with its value
+ *   shown, because burning destroys the tokens (audit M3).
  * - Each transaction is self-contained: its own burns and closes plus the 5% fee on exactly the
  *   rent it reclaims, sent to the fee wallet in the same transaction.
  */
@@ -78,8 +79,25 @@ export function classifyAccounts(accounts: ScannedAccount[], info: Record<string
   return out.sort((x, y) => order[x.kind] - order[y.kind] || y.lamports - x.lamports);
 }
 
+/** Only empty accounts are preselected: closing them burns nothing. Every burn is opt-in (M3). */
 export function defaultSelected(items: BurnItem[]): Set<string> {
-  return new Set(items.filter((i) => i.kind === "empty" || i.kind === "dust").map((i) => i.account));
+  return new Set(items.filter((i) => i.kind === "empty").map((i) => i.account));
+}
+
+/** What a selection burns: known USD value, plus how many burned items have no price or are NFTs. */
+export function burnSummary(items: BurnItem[]): { burns: number; valueUsd: number; unpriced: number; nfts: number } {
+  let burns = 0;
+  let valueUsd = 0;
+  let unpriced = 0;
+  let nfts = 0;
+  for (const i of items) {
+    if (i.amountRaw === "0") continue;
+    burns++;
+    if (i.kind === "nft") nfts++;
+    else if (i.valueUsd === null) unpriced++;
+    else valueUsd += i.valueUsd;
+  }
+  return { burns, valueUsd, unpriced, nfts };
 }
 
 /** 5% (500 bps) of the lamports one transaction reclaims, rounded down. */

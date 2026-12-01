@@ -292,12 +292,12 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
         <div className="mt-4">
           <MainnetBadge />
         </div>
-        <h2 className="mt-3 text-2xl font-semibold text-balance">This wallet uses real money</h2>
+        <h2 className="mt-3 text-2xl font-semibold text-balance">Before you use Mainnet</h2>
         <ul className="mt-4 space-y-2.5 text-sm text-pretty">
-          <li>• It holds real SOL on Solana mainnet. Sends are final and can't be reversed.</li>
-          <li>• It's a beta and hasn't had a security audit. Only keep small amounts here.</li>
+          <li>• This wallet holds real SOL on Solana mainnet. Transactions are final once confirmed.</li>
+          <li>• SolPortal is in beta. We suggest starting with small amounts.</li>
           <li>• Each send or swap is limited to {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
-          <li>• Your key is encrypted with your password and stays on this device. SolPortal can't recover it: your recovery phrase is the only backup.</li>
+          <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
           <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
         </ul>
         <label className="mt-6 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
@@ -311,8 +311,8 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
             I agree to the{" "}
             <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Terms of Service</a>{" "}
             and{" "}
-            <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>, and I
-            understand this is real money in an unaudited beta, and I could lose what I put in it.
+            <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>. I
+            understand that I'm responsible for my recovery phrase and that transactions are final.
           </span>
         </label>
         <div className="mt-5">
@@ -1605,7 +1605,7 @@ function SendPanel({
             </div>
           </dl>
           {!stage.p.sim.ok ? <p className="mt-2 text-xs text-danger">{stage.p.sim.error}</p> : null}
-          <p className="mt-2 text-xs text-muted">Real SOL. Final once sent; it can't be reversed.</p>
+          <p className="mt-2 text-xs text-muted">Mainnet transactions are final once sent.</p>
           <div className="mt-3">
             <SwipeToConfirm
               label={`Swipe to send ${formatSol(stage.lamports)} SOL. Press Enter or Space to send.`}

@@ -15,7 +15,7 @@ import {
   TransactionMessage,
   VersionedTransaction,
 } from "@solana/web3.js";
-import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@solana/spl-token";
+import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "@/lib/vela/spl-lite";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { buildQuoteUrl, JUPITER_API, PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
@@ -65,6 +65,17 @@ function toIx(ix: JupIx): TransactionInstruction {
 const FALLBACK_MICRO_LAMPORTS = 20_000;
 const COMPUTE_BUDGET = ComputeBudgetProgram.programId.toBase58();
 
+/**
+ * Upstream (Jupiter) error text is shown to the user only when it is a short plain sentence;
+ * anything else (URLs, stack traces, JSON, long text) becomes the generic fallback (audit L6).
+ */
+export function upstreamErrorText(raw: unknown, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
+  const text = raw.trim();
+  if (!text || text.length > 120 || /https?:|[{}<>\\[\]`]|\bat\s+\S+\s+\(|api[-_]?key/i.test(text)) return fallback;
+  return /^[\w\s.,:;'"()%/+-]+$/.test(text) ? text : fallback;
+}
+
 export class SwapBuildError extends Error {
   status: number;
   constructor(message: string, status = 502) {
@@ -96,7 +107,7 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
   );
   const quote = (await quoteRes.json().catch(() => null)) as Record<string, unknown> | null;
   if (!quoteRes.ok || !quote || typeof quote.outAmount !== "string") {
-    throw new SwapBuildError(typeof quote?.error === "string" ? quote.error : "No route for this swap right now.", quoteRes.status >= 400 && quoteRes.status < 500 ? 422 : 502);
+    throw new SwapBuildError(upstreamErrorText(quote?.error, "No route for this swap right now."), quoteRes.status >= 400 && quoteRes.status < 500 ? 422 : 502);
   }
 
   // 2. does the fee wallet's token account exist? (else create it idempotently in this tx)
@@ -122,7 +133,7 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
     signal: AbortSignal.timeout(10_000),
   });
   const ixs = (await ixRes.json().catch(() => null)) as JupSwapIxs | null;
-  if (!ixRes.ok || !ixs?.swapInstruction) throw new SwapBuildError(ixs?.error ?? "Jupiter couldn't build this swap.", 502);
+  if (!ixRes.ok || !ixs?.swapInstruction) throw new SwapBuildError(upstreamErrorText(ixs?.error, "Jupiter couldn't build this swap."), 502);
 
   const budget = (ixs.computeBudgetInstructions ?? []).map(toIx);
   // ComputeBudget SetComputeUnitPrice has discriminator 3.

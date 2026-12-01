@@ -4,7 +4,7 @@
  * rebuilt with a fresh blockhash right before signing and re-checked instruction by instruction.
  */
 import { ComputeBudgetProgram, PublicKey, SystemInstruction, SystemProgram, Transaction, VersionedTransaction } from "@solana/web3.js";
-import { createBurnCheckedInstruction, createCloseAccountInstruction } from "@solana/spl-token";
+import { createBurnCheckedInstruction, createCloseAccountInstruction } from "@/lib/vela/spl-lite";
 import { summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
 import { mainnetConnection, recentPriorityFees, signAndSendVersioned } from "@/lib/vela/mainnet";
