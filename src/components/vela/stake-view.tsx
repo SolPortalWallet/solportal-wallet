@@ -339,7 +339,7 @@ export function StakeView() {
         {rewards ? (
           <div>
             Estimated yearly rewards: {formatAmt(rewards.sol, 4)} SOL
-            {rewards.usd !== null ? ` · ${formatUsd(rewards.usd)}` : ""} at {formatApy(apy)}.
+            {rewards.usd !== null ? ` · ${formatUsd(rewards.usd)}` : ""} at {formatApy(apy)}. APY is variable and not guaranteed.
           </div>
         ) : null}
       </dl>

@@ -7,7 +7,12 @@ import {
   rpcPreflight,
   RPC_ALLOWED_METHODS,
   RPC_EXPENSIVE_LIMIT,
+  RPC_GLOBAL_LIMIT,
+  RPC_MAX_BATCH,
   RPC_RATE_LIMIT,
+  RPC_SEND_LIMIT,
+  paramProblem,
+  takeRateBudget,
 } from "./rpc-proxy.server.ts";
 
 const KEY = "test-secret-helius-key";
@@ -110,31 +115,32 @@ describe("rpc-proxy.server", () => {
     assert.equal(m.calls.length, 0);
   });
 
-  it("supports batches up to 10, forwarding allowed calls and erroring the rest", async () => {
+  it("supports batches up to RPC_MAX_BATCH, forwarding allowed calls and erroring the rest", async () => {
     const m = mockFetch(echo);
-    const res = await handleRpcProxy(req([call("getSlot", 1), call("getProgramAccounts", 2), call("getLatestBlockhash", 3)]), {
+    const res = await handleRpcProxy(req([call("getBlockHeight", 1), call("getProgramAccounts", 2), call("getLatestBlockhash", 3)]), {
       fetch: m.fn,
     });
     assert.equal(res.status, 200);
     const body = (await res.json()) as Array<{ id: number; result?: unknown; error?: { code: number } }>;
     assert.equal(body.length, 3);
-    assert.deepEqual((m.calls[0].body as Array<{ method: string }>).map((c) => c.method), ["getSlot", "getLatestBlockhash"]);
+    assert.deepEqual((m.calls[0].body as Array<{ method: string }>).map((c) => c.method), ["getBlockHeight", "getLatestBlockhash"]);
     assert.equal(body.find((r) => r.id === 2)?.error?.code, -32601);
     assert.ok(body.find((r) => r.id === 1)?.result);
 
-    const ten = Array.from({ length: 10 }, (_, i) => call("getSlot", i));
-    assert.equal((await handleRpcProxy(req(ten), { fetch: m.fn })).status, 200);
+    assert.equal(RPC_MAX_BATCH, 5);
+    const max = Array.from({ length: RPC_MAX_BATCH }, (_, i) => call("getBlockHeight", i));
+    assert.equal((await handleRpcProxy(req(max), { fetch: m.fn })).status, 200);
 
-    const eleven = Array.from({ length: 11 }, (_, i) => call("getSlot", i));
-    const big = await handleRpcProxy(req(eleven), { fetch: m.fn });
+    const over = Array.from({ length: RPC_MAX_BATCH + 1 }, (_, i) => call("getBlockHeight", i));
+    const big = await handleRpcProxy(req(over), { fetch: m.fn });
     assert.equal(big.status, 400);
     assert.match((await big.json()).error.message, /Batch too large/);
     assert.equal(m.calls.length, 2);
   });
 
-  it("rejects bodies over ~100 KB with 413", async () => {
+  it("rejects bodies over 32 KB with 413", async () => {
     const m = mockFetch(echo);
-    const res = await handleRpcProxy(req(call("sendTransaction", 1, ["A".repeat(110 * 1024)])), { fetch: m.fn });
+    const res = await handleRpcProxy(req(call("sendTransaction", 1, ["A".repeat(33 * 1024)])), { fetch: m.fn });
     assert.equal(res.status, 413);
     assert.equal(m.calls.length, 0);
   });
@@ -144,16 +150,16 @@ describe("rpc-proxy.server", () => {
     let t = 1_000_000;
     const now = () => t;
     for (let i = 0; i < RPC_RATE_LIMIT; i++) {
-      assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 200);
+      assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
     }
-    const limited = await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now });
+    const limited = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now });
     assert.equal(limited.status, 429);
     assert.equal((await limited.json()).error.code, -32005);
     assert.equal(limited.headers.get("access-control-allow-origin"), EXT);
     // another IP is unaffected, and the window resets after a minute
-    assert.equal((await handleRpcProxy(req(call("getSlot"), { ip: "5.6.7.8" }), { fetch: m.fn, now })).status, 200);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { ip: "5.6.7.8" }), { fetch: m.fn, now })).status, 200);
     t += 60_001;
-    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 200);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
   });
 
   it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
@@ -167,13 +173,13 @@ describe("rpc-proxy.server", () => {
     assert.ok(!isAllowedOrigin("chrome-extension://", URL_));
 
     const m = mockFetch(echo);
-    const bad = await handleRpcProxy(req(call("getSlot"), { origin: "https://evil.example" }), { fetch: m.fn });
+    const bad = await handleRpcProxy(req(call("getBlockHeight"), { origin: "https://evil.example" }), { fetch: m.fn });
     assert.equal(bad.status, 403);
     assert.equal(bad.headers.get("access-control-allow-origin"), null);
     assert.equal(m.calls.length, 0);
 
     // No Origin (curl, scripts, servers) is refused (H4).
-    const noOrigin = await handleRpcProxy(req(call("getSlot"), { origin: null }), { fetch: m.fn });
+    const noOrigin = await handleRpcProxy(req(call("getBlockHeight"), { origin: null }), { fetch: m.fn });
     assert.equal(noOrigin.status, 403);
     assert.equal((await noOrigin.json()).error.message, "Origin required");
     assert.equal(m.calls.length, 0);
@@ -194,7 +200,7 @@ describe("rpc-proxy.server", () => {
   it("returns 503 'RPC not configured' when HELIUS_API_KEY is missing", async () => {
     delete process.env.HELIUS_API_KEY;
     const m = mockFetch(echo);
-    const res = await handleRpcProxy(req(call("getSlot")), { fetch: m.fn });
+    const res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn });
     assert.equal(res.status, 503);
     const body = await res.json();
     assert.equal(body.error.message, "RPC not configured");
@@ -205,23 +211,23 @@ describe("rpc-proxy.server", () => {
     const thrower = (async () => {
       throw new Error(`connect ECONNREFUSED https://mainnet.helius-rpc.com/?api-key=${KEY}`);
     }) as typeof fetch;
-    let res = await handleRpcProxy(req(call("getSlot")), { fetch: thrower });
+    let res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: thrower });
     assert.equal(res.status, 502);
     assert.ok(!(await res.text()).includes(KEY));
 
     const leaky = mockFetch(() => new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, error: { code: -1, message: `bad ${KEY}` } })));
-    res = await handleRpcProxy(req(call("getSlot")), { fetch: leaky.fn });
+    res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: leaky.fn });
     const text = await res.text();
     assert.ok(!text.includes(KEY));
     assert.match(text, /\[redacted\]/);
 
     const limited = mockFetch(() => new Response("Too many requests", { status: 429 }));
-    res = await handleRpcProxy(req(call("getSlot")), { fetch: limited.fn });
+    res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: limited.fn });
     assert.equal(res.status, 429);
     assert.equal((await res.json()).error.code, -32005);
 
     const down = mockFetch(() => new Response(`oops ${KEY}`, { status: 500 }));
-    res = await handleRpcProxy(req(call("getSlot")), { fetch: down.fn });
+    res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: down.fn });
     assert.equal(res.status, 502);
     assert.ok(!(await res.text()).includes(KEY));
   });
@@ -229,31 +235,92 @@ describe("rpc-proxy.server", () => {
   it("H4: a missing or unlisted extension origin never reaches Helius", async () => {
     delete process.env.RPC_ALLOWED_ORIGINS;
     const m = mockFetch(echo);
-    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn })).status, 403); // EXT no longer listed
-    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: null }), { fetch: m.fn })).status, 403);
-    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: "null" }), { fetch: m.fn })).status, 403);
-    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: "https://solportal-wallet.vercel.app" }), { fetch: m.fn })).status, 200);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn })).status, 403); // EXT no longer listed
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: null }), { fetch: m.fn })).status, 403);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "null" }), { fetch: m.fn })).status, 403);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "https://solportal-wallet.vercel.app" }), { fetch: m.fn })).status, 200);
     assert.equal(m.calls.length, 1);
   });
 
   it("H4: every call in a batch counts against the per-IP limit", async () => {
     const m = mockFetch(echo);
     const now = () => 5_000_000;
-    const batch = Array.from({ length: 10 }, (_, i) => call("getSlot", i));
-    for (let i = 0; i < RPC_RATE_LIMIT / 10; i++) {
+    const batch = Array.from({ length: 5 }, (_, i) => call("getBlockHeight", i));
+    for (let i = 0; i < RPC_RATE_LIMIT / 5; i++) {
       assert.equal((await handleRpcProxy(req(batch), { fetch: m.fn, now })).status, 200);
     }
-    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 429);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 429);
   });
 
   it("H4: expensive methods have a tighter per-IP budget", async () => {
     const m = mockFetch(echo);
     const now = () => 9_000_000;
     for (let i = 0; i < RPC_EXPENSIVE_LIMIT; i++) {
-      assert.equal((await handleRpcProxy(req(call("getSignaturesForAddress", i)), { fetch: m.fn, now })).status, 200);
+      const r = await handleRpcProxy(req(call("getSignaturesForAddress", i, ["11111111111111111111111111111111", { limit: 10 }])), { fetch: m.fn, now });
+      assert.equal(r.status, 200);
     }
-    assert.equal((await handleRpcProxy(req(call("getTransaction")), { fetch: m.fn, now })).status, 429);
+    assert.equal((await handleRpcProxy(req(call("getTokenAccountsByOwner")), { fetch: m.fn, now })).status, 429);
     // cheap reads still work for that IP
-    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 200);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
+  });
+
+  it("H4 r2: the allowlist is only what the app and extension call (history/scan methods removed)", () => {
+    for (const m of ["getTransaction", "getSlot", "getEpochInfo", "getHealth", "isBlockhashValid", "getTokenAccountBalance"]) {
+      assert.ok(!RPC_ALLOWED_METHODS.has(m), m);
+    }
+    for (const m of ["getTokenAccountsByOwner", "getSignaturesForAddress", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees"]) {
+      assert.ok(RPC_ALLOWED_METHODS.has(m), m);
+    }
+  });
+
+  it("H4 r2: per-method parameter caps", async () => {
+    const A = "11111111111111111111111111111111";
+    assert.match(paramProblem("getSignaturesForAddress", [A]) ?? "", /limit/); // default 1000 is refused
+    assert.match(paramProblem("getSignaturesForAddress", [A, { limit: 1000 }]) ?? "", /limit/);
+    assert.equal(paramProblem("getSignaturesForAddress", [A, { limit: 10 }]), null);
+    assert.equal(paramProblem("getMultipleAccounts", [Array(100).fill(A)]), null);
+    assert.ok(paramProblem("getMultipleAccounts", [Array(101).fill(A)]));
+    assert.ok(paramProblem("getSignatureStatuses", [Array(257).fill("s")]));
+    assert.equal(paramProblem("getRecentPrioritizationFees", []), null);
+    assert.ok(paramProblem("getRecentPrioritizationFees", [Array(129).fill(A)]));
+    assert.equal(paramProblem("sendTransaction", ["A".repeat(1644), { encoding: "base64" }]), null);
+    assert.ok(paramProblem("sendTransaction", ["A".repeat(1701)]));
+    assert.ok(paramProblem("simulateTransaction", ["AAAA", { accounts: { addresses: Array(65).fill(A) } }]));
+    assert.ok(paramProblem("getBalance", { not: "an array" }));
+    assert.equal(paramProblem("getBlockHeight", undefined), null);
+
+    const m = mockFetch(echo);
+    const res = await handleRpcProxy(req(call("getSignaturesForAddress", 4, [A, { limit: 1000 }])), { fetch: m.fn });
+    assert.equal(res.status, 400);
+    const body = await res.json();
+    assert.equal(body.id, 4);
+    assert.equal(body.error.code, -32602);
+    assert.equal(m.calls.length, 0);
+  });
+
+  it("H4 r2: sendTransaction has its own per-IP budget that fits a landing loop", async () => {
+    const m = mockFetch(echo);
+    const now = () => 11_000_000;
+    const tx = ["A".repeat(200), { encoding: "base64", skipPreflight: true }];
+    for (let i = 0; i < RPC_SEND_LIMIT; i++) {
+      assert.equal((await handleRpcProxy(req(call("sendTransaction", i, tx)), { fetch: m.fn, now })).status, 200);
+    }
+    assert.equal((await handleRpcProxy(req(call("sendTransaction", 99, tx)), { fetch: m.fn, now })).status, 429);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
+  });
+
+  it("H4 r2: a one-minute landing loop (30 sends + 15 status batches) stays inside the limits", () => {
+    const t = 13_000_000;
+    for (let i = 0; i < 30; i++) assert.equal(takeRateBudget("9.9.9.9", 1, 0, t + i * 2000, 1).ok, true);
+    for (let i = 0; i < 15; i++) assert.equal(takeRateBudget("9.9.9.9", 2, 0, t + i * 4000).ok, true);
+    // and leaves room for the screen around it
+    assert.ok(RPC_RATE_LIMIT - 60 >= 20);
+  });
+
+  it("H4 r2: the global per-instance ceiling applies across IPs", () => {
+    const t = 17_000_000;
+    let ok = 0;
+    for (let i = 0; i < RPC_GLOBAL_LIMIT / 5 + 5; i++) if (takeRateBudget(`10.0.${i >> 8}.${i & 255}`, 5, 0, t).ok) ok++;
+    assert.equal(ok * 5, RPC_GLOBAL_LIMIT);
   });
 });

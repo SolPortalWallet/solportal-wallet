@@ -534,7 +534,7 @@ export function SwapView() {
       ) : shown && impact !== "ok" ? (
         <p className={`mt-3 flex items-start gap-2 rounded-card border p-3 text-xs ${impact === "danger" ? "border-danger/40 text-danger" : "border-amber-400/40 text-amber-300"}`}>
           <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
-          High price impact. You get noticeably less than the market rate; try a smaller amount.
+          Price impact is high for this amount, so you'd receive less than the market rate. A smaller amount may get a better price.
         </p>
       ) : null}
 
@@ -652,7 +652,7 @@ function SlippagePanel({ bps, onChange }: { bps: number; onChange: (bps: number)
         </label>
       ) : null}
       {editing && custom && !parsed ? <p className="mt-1 text-xs text-danger">Enter 0.01–50%.</p> : null}
-      {bps > 300 ? <p className="mt-1 text-xs text-amber-300">High slippage can get you a much worse price.</p> : null}
+      {bps > 300 ? <p className="mt-1 text-xs text-amber-300">Higher slippage lets the trade go through at a lower price if the market moves.</p> : null}
     </div>
   );
 }
