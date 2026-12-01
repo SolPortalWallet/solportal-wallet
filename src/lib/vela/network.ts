@@ -7,6 +7,10 @@
  *   localStorage; it never touches the vault.
  * - Mainnet but locked: the feature shows the inline password unlock (MainnetUnlock). The key
  *   only ever lives in mainnet.ts memory, never here.
+ *
+ * SANDBOX_UI_ENABLED hides the Playground / Devnet switch and entry points in the web app
+ * without deleting that code. When it is false, every user is on mainnet (a saved sandbox
+ * preference is ignored). Flip it to true to bring the switch back.
  */
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
@@ -16,14 +20,23 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 export type WalletNetwork = "mainnet" | "sandbox";
 export type NetworkPreference = WalletNetwork | null;
 
+/** Web-app Playground / Devnet UI. False = mainnet only; the hidden code stays in the repo. */
+export const SANDBOX_UI_ENABLED = false;
+
 /** Plain UI preference, safe to lose. Never the vault key. */
 export const NETWORK_PREF_KEY = "solportal.network.pref.v1";
 const PREF_EVENT = "solportal:network-pref";
 
 /** Pure rule: mainnet whenever a Mainnet Wallet exists, unless the user picked the sandbox. */
-export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference }): WalletNetwork {
+export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference; sandboxUiEnabled?: boolean }): WalletNetwork {
+  if (!(input.sandboxUiEnabled ?? SANDBOX_UI_ENABLED)) return "mainnet";
   if (!input.vaultExists) return "sandbox";
   return input.preference === "sandbox" ? "sandbox" : "mainnet";
+}
+
+/** Network pill and other Playground / Devnet entry points in the web app. */
+export function showNetworkSwitch(sandboxUiEnabled: boolean = SANDBOX_UI_ENABLED): boolean {
+  return sandboxUiEnabled;
 }
 
 /**
@@ -31,7 +44,8 @@ export function resolveNetwork(input: { vaultExists: boolean; preference: Networ
  * (sandbox) wallet, a watched address, or a Mainnet Wallet. Only a device with none of them sees
  * onboarding, so a mainnet-only user never has to make a Playground wallet first.
  */
-export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean }): boolean {
+export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean; sandboxUiEnabled?: boolean }): boolean {
+  if (!(input.sandboxUiEnabled ?? SANDBOX_UI_ENABLED)) return input.watching || input.mainnetVault;
   return input.sandboxWallet || input.watching || input.mainnetVault;
 }
 
@@ -146,6 +160,11 @@ export function useWalletNetwork(): WalletNetworkState {
     const readPref = () => setPref(readPreference());
     runPreferenceReset();
     readPref();
+    // Route a leftover sandbox pick to mainnet while the Playground UI is hidden.
+    if (!SANDBOX_UI_ENABLED && readPreference() === "sandbox") {
+      writePreference("mainnet");
+      readPref();
+    }
     void loadMainnet().then((m) => {
       if (!live) return;
       const sync = () => {

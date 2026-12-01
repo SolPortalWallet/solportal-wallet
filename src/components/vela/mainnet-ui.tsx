@@ -4,7 +4,7 @@ import { WrongPasswordError } from "@/lib/vela/mainnet-core";
 import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { useVela } from "@/lib/vela/store";
-import type { WalletNetwork } from "@/lib/vela/network";
+import { showNetworkSwitch, type WalletNetwork } from "@/lib/vela/network";
 import { shortAddr } from "@/lib/vela/format";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
@@ -104,8 +104,9 @@ export function Engraved({ children, className }: { children: ReactNode; classNa
   );
 }
 
-/** Mainnet / Sandbox switch. Only shown when a Mainnet Wallet exists on this device. */
+/** Mainnet / Sandbox switch. Hidden while SANDBOX_UI_ENABLED is false; the component stays so it can come back. */
 export function NetworkPill({ network, onChange }: { network: WalletNetwork; onChange: (n: WalletNetwork) => void }) {
+  if (!showNetworkSwitch()) return null;
   return (
     <div role="radiogroup" aria-label="Network" className="inline-flex shrink-0 rounded-full border border-line bg-surface p-0.5 text-[11px] font-semibold">
       {(["mainnet", "sandbox"] as const).map((n) => (

@@ -1,7 +1,7 @@
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Flame, FlaskConical, LineChart, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
-import { writePreference } from "@/lib/vela/network";
+import { SANDBOX_UI_ENABLED, writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { useVela, type WalletMode } from "@/lib/vela/store";
 import { GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
@@ -18,7 +18,7 @@ type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | 
 
 export function Onboarding() {
   const createWallet = useVela((state) => state.createWallet);
-  const [step, setStep] = useState<Step>("intro");
+  const [step, setStep] = useState<Step>(() => (SANDBOX_UI_ENABLED ? "intro" : "mainnet"));
   const [phrase, setPhrase] = useState<string[]>(() => generatePhrase());
   const [checks, setChecks] = useState<number[]>([]);
   const [round, setRound] = useState(0);
@@ -96,8 +96,8 @@ export function Onboarding() {
   if (step === "mainnet") {
     // Once the wallet is saved, the app gate sees the vault and opens the tabs on Mainnet.
     return (
-      <Suspense fallback={<PageBar title="Mainnet Wallet" onBack={() => setStep("intro")} />}>
-        <MainnetPage onExit={() => setStep("intro")} />
+      <Suspense fallback={<PageBar title="Mainnet Wallet" onBack={SANDBOX_UI_ENABLED ? () => setStep("intro") : undefined} />}>
+        <MainnetPage onExit={SANDBOX_UI_ENABLED ? () => setStep("intro") : undefined} />
       </Suspense>
     );
   }

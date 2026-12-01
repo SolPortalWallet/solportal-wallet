@@ -1,16 +1,24 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isPlaygroundOnlyRoute, mainnetVaultPresent, migratePreference, needsPlaygroundWallet, parsePreference, resolveNetwork, showWalletApp } from "@/lib/vela/network";
+import { isPlaygroundOnlyRoute, mainnetVaultPresent, migratePreference, needsPlaygroundWallet, parsePreference, resolveNetwork, showNetworkSwitch, showWalletApp, SANDBOX_UI_ENABLED } from "@/lib/vela/network";
 
-test("no mainnet wallet: always sandbox, whatever the preference", () => {
-  assert.equal(resolveNetwork({ vaultExists: false, preference: null }), "sandbox");
-  assert.equal(resolveNetwork({ vaultExists: false, preference: "mainnet" }), "sandbox");
-});
-
-test("mainnet wallet present: mainnet by default, sandbox only when picked", () => {
+test("web app is mainnet-only by default: a leftover sandbox preference is ignored", () => {
+  assert.equal(SANDBOX_UI_ENABLED, false);
+  assert.equal(showNetworkSwitch(), false);
+  assert.equal(resolveNetwork({ vaultExists: false, preference: null }), "mainnet");
+  assert.equal(resolveNetwork({ vaultExists: false, preference: "sandbox" }), "mainnet");
+  assert.equal(resolveNetwork({ vaultExists: true, preference: "sandbox" }), "mainnet");
   assert.equal(resolveNetwork({ vaultExists: true, preference: null }), "mainnet");
   assert.equal(resolveNetwork({ vaultExists: true, preference: "mainnet" }), "mainnet");
-  assert.equal(resolveNetwork({ vaultExists: true, preference: "sandbox" }), "sandbox");
+});
+
+test("playground rules still work when the sandbox UI flag is on", () => {
+  assert.equal(resolveNetwork({ vaultExists: false, preference: null, sandboxUiEnabled: true }), "sandbox");
+  assert.equal(resolveNetwork({ vaultExists: false, preference: "mainnet", sandboxUiEnabled: true }), "sandbox");
+  assert.equal(resolveNetwork({ vaultExists: true, preference: null, sandboxUiEnabled: true }), "mainnet");
+  assert.equal(resolveNetwork({ vaultExists: true, preference: "mainnet", sandboxUiEnabled: true }), "mainnet");
+  assert.equal(resolveNetwork({ vaultExists: true, preference: "sandbox", sandboxUiEnabled: true }), "sandbox");
+  assert.equal(showNetworkSwitch(true), true);
 });
 
 test("preference parsing ignores junk", () => {
@@ -28,11 +36,18 @@ test("one-time reset drops a stale sandbox pick, keeps everything else", () => {
   assert.deepEqual(migratePreference({ preference: "sandbox", resetDone: true }), { preference: "sandbox", clear: false });
 });
 
-test("app gate: any of playground wallet, watched address or mainnet vault opens the tabs", () => {
+test("app gate with sandbox UI off: only a watched address or mainnet vault opens the tabs", () => {
   assert.equal(showWalletApp({ sandboxWallet: false, watching: false, mainnetVault: false }), false);
-  assert.equal(showWalletApp({ sandboxWallet: true, watching: false, mainnetVault: false }), true);
+  assert.equal(showWalletApp({ sandboxWallet: true, watching: false, mainnetVault: false }), false);
   assert.equal(showWalletApp({ sandboxWallet: false, watching: true, mainnetVault: false }), true);
   assert.equal(showWalletApp({ sandboxWallet: false, watching: false, mainnetVault: true }), true);
+});
+
+test("app gate with sandbox UI on: a playground wallet also opens the tabs", () => {
+  assert.equal(showWalletApp({ sandboxWallet: false, watching: false, mainnetVault: false, sandboxUiEnabled: true }), false);
+  assert.equal(showWalletApp({ sandboxWallet: true, watching: false, mainnetVault: false, sandboxUiEnabled: true }), true);
+  assert.equal(showWalletApp({ sandboxWallet: false, watching: true, mainnetVault: false, sandboxUiEnabled: true }), true);
+  assert.equal(showWalletApp({ sandboxWallet: false, watching: false, mainnetVault: true, sandboxUiEnabled: true }), true);
 });
 
 test("vault presence: hint until the mainnet module is ready, then the live list", () => {
