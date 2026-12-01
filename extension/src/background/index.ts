@@ -28,6 +28,7 @@ import {
   WrongPasswordError,
   type VaultBlob,
 } from "../shared/vault.ts";
+import { newPasswordProblem } from "../shared/password-strength.ts";
 import {
   isValidMnemonic,
   keypairFromBase58,
@@ -136,7 +137,8 @@ async function unlock(password: string): Promise<{ address: string }> {
 
 async function createVault(secret: StoredSecret, password: string): Promise<{ address: string }> {
   // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
-  if (password.length < 12) throw new Error("Use a password of at least 12 characters");
+  const weak = newPasswordProblem(password);
+  if (weak) throw new Error(weak);
   const kp = keypairFromStored(secret);
   const vault = await encryptVault(JSON.stringify(secret), password);
   await chrome.storage.session.clear();

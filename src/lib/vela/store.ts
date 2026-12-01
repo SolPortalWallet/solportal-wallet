@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
+import { openSealedPhrases, sealedPhraseStorage, type SealedPhrase } from "@/lib/vela/sandbox-phrase-seal";
 import { GLOBAL_SKIN_KEY, type CardSkinId } from "@/lib/vela/card-skins";
 import { addressFromPhrase, fakeSignature, randomAddress } from "@/lib/vela/crypto";
 import { dappById } from "@/lib/vela/dapps";
@@ -27,6 +28,8 @@ export type Wallet = {
   mode: WalletMode;
   address: string;
   phrase: string[] | null;
+  /** The phrase as saved: AES-GCM under a non-extractable per-browser key (audit L4). `phrase` is filled from it after load. */
+  phraseSealed?: SealedPhrase;
   createdAt: number;
   /** false when the user skipped the phrase backup at creation; missing means backed up (older wallets). */
   backedUp?: boolean;
@@ -339,6 +342,27 @@ export function priorityFeeSol(priority: Priority): number {
   if (priority === "protect") return 0.0002;
   if (priority === "fast") return 0.00005;
   return 0.000005;
+}
+
+const phraseStorage = sealedPhraseStorage(() => localStorage);
+
+/**
+ * After load, fill each sealed sandbox phrase back into memory. Applied only to wallets that still
+ * have no plain phrase and the same address, so a wallet created meanwhile is never overwritten.
+ */
+export async function restoreSealedPhrases(): Promise<void> {
+  const before = useVela.getState();
+  const opened = await openSealedPhrases([before.wallet, ...before.accounts.map((a) => a.wallet)]);
+  if (!opened.size) return;
+  const fill = (w: Wallet | null): Wallet | null => {
+    if (!w || w.phrase) return w;
+    const words = opened.get(w.address);
+    return words ? { ...w, phrase: words } : w;
+  };
+  useVela.setState((state) => ({
+    wallet: fill(state.wallet),
+    accounts: state.accounts.map((a) => (a.wallet && !a.wallet.phrase && opened.has(a.wallet.address) ? { ...a, wallet: fill(a.wallet) } : a)),
+  }));
 }
 
 export const useVela = create<Persisted & Ephemeral & Actions>()(
@@ -886,10 +910,12 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
     }),
     {
       name: "vela-sandbox-v1",
-      storage: createJSONStorage(() => localStorage),
+      // Audit L4: sandbox phrases are sealed before they reach localStorage (see sandbox-phrase-seal.ts).
+      storage: createJSONStorage(() => phraseStorage),
       skipHydration: true,
       onRehydrateStorage: () => (state) => {
         state?.setHydrated(true);
+        void restoreSealedPhrases();
       },
       partialize: (state) => ({
         wallet: state.wallet,

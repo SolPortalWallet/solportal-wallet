@@ -1,6 +1,7 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
+import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
 import { MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
@@ -28,7 +29,8 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
 
   async function submit() {
     setError("");
-    if (pw.length < 12) return setError("Password must be at least 12 characters.");
+    const weak = newPasswordProblem(pw);
+    if (weak) return setError(weak);
     if (pw !== pw2) return setError("Passwords do not match.");
     setBusy(true);
     try {
@@ -80,6 +82,12 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       <div className="card">
         <p className="engraved">Password</p>
         <input type="password" placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
+        {pw && (
+          <p className="muted" data-testid="password-strength">
+            Strength: {passwordStrength(pw).label}
+            {passwordStrength(pw).hint ? ` · ${passwordStrength(pw).hint}` : ""}
+          </p>
+        )}
         <input type="password" placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
         <p className="muted">Encrypts the wallet on this device (AES-GCM, PBKDF2 600k).</p>
       </div>

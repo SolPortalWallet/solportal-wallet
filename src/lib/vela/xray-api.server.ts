@@ -15,6 +15,9 @@
  *     disclaimer,
  *     share: { address, g, sc, d, s, e, r, sig } | null   // signed share-link params; null without a grade
  *   }
+ * CORS (audit M2): `*` with no credentials, GET only; preflights asking for any other method get 405.
+ * Retry-After is exposed to browser callers. Deterministic 400s (bad or repeated `address`) are
+ * CDN-cacheable so junk retries don't reach the function.
  * Errors are always JSON `{ error: string, code: string }`:
  *   400 invalid_address · 422 not_a_wallet (+ accountType) · 429 rate_limited | busy (+ Retry-After header,
  *   retryAfter seconds) · 502 scan_failed · 503 unavailable.
@@ -34,12 +37,17 @@ export const XRAY_GLOBAL_COLD_LIMIT = 120;
 
 export const XRAY_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=600";
 export const XRAY_PARTIAL_CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=60";
+/** Bad input never becomes valid: let the CDN answer repeats (audit M2). */
+export const XRAY_BAD_INPUT_CACHE_CONTROL = "public, max-age=300, s-maxage=3600";
+/** Longest `address` value looked at; base58 Solana addresses are 32–44 characters. */
+export const XRAY_MAX_ADDRESS_PARAM = 64;
 
 export const XRAY_CORS_HEADERS: Record<string, string> = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, OPTIONS",
   "access-control-allow-headers": "Content-Type",
   "access-control-max-age": "86400",
+  "access-control-expose-headers": "Retry-After",
 };
 
 // Fixed-window per-IP limiter, like /api/rpc and /api/client-error. Per serverless instance, best effort.
@@ -85,15 +93,30 @@ export function handleXrayMethodNotAllowed(): Response {
   return json({ error: "Method not allowed. Use GET /api/xray?address=<wallet>.", code: "method_not_allowed" }, 405, { allow: "GET, OPTIONS" });
 }
 
-export function handleXrayPreflight(): Response {
+/** CORS preflight. Only GET is offered; a preflight for another method gets 405 (audit M2). */
+export function handleXrayPreflight(request?: Request): Response {
+  const method = request?.headers.get("access-control-request-method")?.trim().toUpperCase();
+  if (method && method !== "GET") {
+    return new Response(null, { status: 405, headers: { ...XRAY_CORS_HEADERS, allow: "GET, OPTIONS", "cache-control": "no-store" } });
+  }
   return new Response(null, { status: 204, headers: XRAY_CORS_HEADERS });
 }
 
+function badInput(error: string): Response {
+  return json({ error, code: "invalid_address" }, 400, { "cache-control": XRAY_BAD_INPUT_CACHE_CONTROL });
+}
+
 export async function handleXrayRequest(request: Request, deps?: XrayDeps): Promise<Response> {
-  const address = new URL(request.url).searchParams.get("address")?.trim() ?? "";
-  if (!address) return json({ error: "Paste a wallet address to scan.", code: "invalid_address" }, 400);
+  const params = new URL(request.url).searchParams.getAll("address");
+  if (params.length > 1) return badInput("Send one address per request.");
+  const rawAddress = params[0] ?? "";
+  if (rawAddress.length > XRAY_MAX_ADDRESS_PARAM) {
+    return badInput("That isn't a valid Solana address. Paste a public wallet address (32–44 characters).");
+  }
+  const address = rawAddress.trim();
+  if (!address) return badInput("Paste a wallet address to scan.");
   if (!isSolanaAddress(address)) {
-    return json({ error: "That isn't a valid Solana address. Paste a public wallet address (32–44 characters).", code: "invalid_address" }, 400);
+    return badInput("That isn't a valid Solana address. Paste a public wallet address (32–44 characters).");
   }
   const retryAfter = overLimit(clientIp(request), Date.now());
   if (retryAfter !== null) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", retryAfter);
