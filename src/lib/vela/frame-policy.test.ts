@@ -2,7 +2,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { frameAllowed, isPublicHost } from "@/lib/vela/frame-policy";
 
-const host = "solportal-wallet.vercel.app";
+const host = "solportalwallet.com";
 describe("frame policy", () => {
   it("blocks DENY and SAMEORIGIN", () => {
     assert.equal(frameAllowed({ xFrameOptions: "DENY", csp: null }, host), false);
@@ -11,7 +11,8 @@ describe("frame policy", () => {
   it("reads frame-ancestors", () => {
     assert.equal(frameAllowed({ xFrameOptions: null, csp: "default-src 'self'; frame-ancestors 'self'" }, host), false);
     assert.equal(frameAllowed({ xFrameOptions: null, csp: "frame-ancestors *" }, host), true);
-    assert.equal(frameAllowed({ xFrameOptions: null, csp: "frame-ancestors https://*.vercel.app" }, host), true);
+    assert.equal(frameAllowed({ xFrameOptions: null, csp: "frame-ancestors https://solportalwallet.com" }, host), true);
+    assert.equal(frameAllowed({ xFrameOptions: null, csp: "frame-ancestors https://*.vercel.app" }, "solportal-wallet.vercel.app"), true);
   });
   it("allows pages with no policy", () => {
     assert.equal(frameAllowed({ xFrameOptions: null, csp: "default-src 'self'" }, host), true);
