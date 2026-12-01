@@ -22,6 +22,7 @@ import {
 import { wordlist as BIP39_WORDS } from "@scure/bip39/wordlists/english.js";
 import { decryptVault, encryptVault, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { newPasswordProblem } from "../../../extension/src/shared/password-strength.ts";
 
 export { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE, WrongPasswordError, newMnemonic, type StoredSecret };
 
@@ -240,8 +241,11 @@ export function importAddress(secret: StoredSecret): string {
   return keypairFromStored(secret).publicKey.toBase58();
 }
 
+/** Rule for any NEW password: 12+ characters and not easy to guess (audit M4), then the confirm match. */
 export function checkPassword(password: string, confirm: string): string | null {
   if (password.length < MIN_PASSWORD) return `Use at least ${MIN_PASSWORD} characters.`;
+  const weak = newPasswordProblem(password);
+  if (weak) return weak;
   if (password !== confirm) return "Passwords don't match.";
   return null;
 }
