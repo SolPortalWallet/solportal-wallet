@@ -84,11 +84,6 @@ function RootDocument() {
         <AuthProvider>
           <Outlet />
         </AuthProvider>
-        <footer className="flex justify-center py-6">
-          <a href="https://twelve.tools" target="_blank" rel="noopener">
-            <img src="/badges/twelve-tools.svg" alt="Featured on Twelve Tools" width="200" height="54" loading="lazy" />
-          </a>
-        </footer>
         <Scripts />
       </body>
     </html>
