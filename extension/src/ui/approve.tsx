@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { DEFAULT_NETWORK, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import type { DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
@@ -161,7 +161,7 @@ function App() {
     );
 
   const p = data.pending;
-  const network: Network = p.network ?? "devnet";
+  const network: Network = p.network ?? DEFAULT_NETWORK;
   const net = NETWORKS[network];
   const isMainnet = network === "mainnet";
   const isTx = p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage";

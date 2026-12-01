@@ -14,10 +14,11 @@ type State = {
   address: string | null;
   connected: string[];
   network: Network;
+  developerMode: boolean;
   mainnetAck: boolean;
 };
 
-function Onboarding({ onDone, network }: { onDone: () => void; network: Network }) {
+function Onboarding({ onDone, network, onBrandLongPress }: { onDone: () => void; network: Network; onBrandLongPress?: () => void }) {
   const [mode, setMode] = useState<"create" | "phrase" | "key">("create");
   const [phrase] = useState(() => newMnemonic());
   const [saved, setSaved] = useState(false);
@@ -46,7 +47,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
   }
 
   return (
-    <Shell network={network}>
+    <Shell network={network} onBrandLongPress={onBrandLongPress}>
       <div className="tabs">
         <button className={mode === "create" ? "" : "ghost"} onClick={() => setMode("create")}>Create</button>
         <button className={mode === "phrase" ? "" : "ghost"} onClick={() => { setMode("phrase"); setSecret(""); }}>Import phrase</button>
@@ -55,7 +56,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       {mode === "create" ? (
         <div className="card">
           <p className="engraved">Your recovery phrase</p>
-          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. SolPortal starts on Devnet (test network). Mainnet is in beta, so we suggest starting with small amounts.</p>
+          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. SolPortal starts on Mainnet (beta). Outgoing transactions are capped at {MAINNET_BETA_CAP_SOL} SOL. We suggest starting with small amounts.</p>
           <div className="words">
             {phrase.split(" ").map((w, i) => (
               <span key={i}><i>{i + 1}</i>{w}</span>
@@ -99,7 +100,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
   );
 }
 
-function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () => void; network: Network }) {
+function Unlock({ onDone, onReset, network, onBrandLongPress }: { onDone: () => void; onReset: () => void; network: Network; onBrandLongPress?: () => void }) {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -117,7 +118,7 @@ function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () 
     }
   }
   return (
-    <Shell network={network}>
+    <Shell network={network} onBrandLongPress={onBrandLongPress}>
       <form className="card" onSubmit={submit}>
         <p className="engraved">Locked</p>
         <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
@@ -154,7 +155,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
   );
 }
 
-function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
+function Wallet({ state, refresh, onBrandLongPress }: { state: State; refresh: () => void; onBrandLongPress?: () => void }) {
   const network = state.network;
   const net = NETWORKS[network];
   const [warn, setWarn] = useState(false);
@@ -218,19 +219,22 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
   return (
     <Shell
       network={network}
+      onBrandLongPress={onBrandLongPress}
       right={
         <button className="ghost" style={{ padding: "4px 8px", fontSize: 12 }} onClick={async () => { await api({ type: "ui:lock" }); refresh(); }}>
           Lock
         </button>
       }
     >
-      <div className="netswitch" role="group" aria-label="Network">
-        {(["devnet", "mainnet"] as const).map((n) => (
-          <button key={n} className={n === network ? "" : "ghost"} aria-pressed={n === network} onClick={() => void switchTo(n)}>
-            {NETWORKS[n].label}
-          </button>
-        ))}
-      </div>
+      {state.developerMode ? (
+        <div className="netswitch" role="group" aria-label="Network">
+          {(["devnet", "mainnet"] as const).map((n) => (
+            <button key={n} className={n === network ? "" : "ghost"} aria-pressed={n === network} onClick={() => void switchTo(n)}>
+              {NETWORKS[n].label}
+            </button>
+          ))}
+        </div>
+      ) : null}
       {netErr && <p className="err">{netErr}</p>}
       {warn && <MainnetWarning onConfirm={() => void switchTo("mainnet", true)} onCancel={() => setWarn(false)} />}
       <div className="card">
@@ -290,12 +294,19 @@ function App() {
   }, []);
   useEffect(refresh, [refresh]);
 
+  async function toggleDeveloperMode() {
+    if (!state) return;
+    await api({ type: "ui:setDeveloperMode", enabled: !state.developerMode });
+    refresh();
+  }
+
   if (!state) return <Shell><p className="muted">Loading…</p></Shell>;
-  if (!state.hasVault) return <Onboarding onDone={refresh} network={state.network} />;
+  if (!state.hasVault) return <Onboarding onDone={refresh} network={state.network} onBrandLongPress={() => void toggleDeveloperMode()} />;
   if (!state.unlocked)
     return (
       <Unlock
         network={state.network}
+        onBrandLongPress={() => void toggleDeveloperMode()}
         onDone={refresh}
         onReset={async () => {
           if (confirm("Remove this wallet from the extension? You can only restore it with its recovery phrase or private key.")) {
@@ -305,7 +316,7 @@ function App() {
         }}
       />
     );
-  return <Wallet state={state} refresh={refresh} />;
+  return <Wallet state={state} refresh={refresh} onBrandLongPress={() => void toggleDeveloperMode()} />;
 }
 
 createRoot(document.getElementById("root")!).render(

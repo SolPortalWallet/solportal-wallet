@@ -2,6 +2,7 @@ import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Flame, FlaskConical, LineChart, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
+import { useDeveloperMode } from "@/lib/vela/developer";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { useVela, type WalletMode } from "@/lib/vela/store";
 import { GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
@@ -18,6 +19,7 @@ type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | 
 
 export function Onboarding() {
   const createWallet = useVela((state) => state.createWallet);
+  const { enabled: developerMode } = useDeveloperMode();
   const [step, setStep] = useState<Step>("intro");
   const [phrase, setPhrase] = useState<string[]>(() => generatePhrase());
   const [checks, setChecks] = useState<number[]>([]);
@@ -138,21 +140,24 @@ export function Onboarding() {
           </ul>
           <p className="mt-8 text-sm font-semibold">How do you want to start?</p>
           <div className="mt-3 flex flex-col gap-3">
-            <ChoiceCard
-              testId="choose-playground"
-              gold
-              icon={<FlaskConical className="size-5" aria-hidden />}
-              title="Try it free"
-              badge={
-                <span className="rounded-full bg-[#e0b86a] px-2 py-0.5 font-mono text-[10px] font-bold tracking-widest text-[#1a1408] uppercase">
-                  New here
-                </span>
-              }
-              detail="Play with practice SOL in the Playground. Nothing real is spent, so you can tap anything."
-              onClick={() => setStep("playground")}
-            />
+            {developerMode ? (
+              <ChoiceCard
+                testId="choose-playground"
+                gold
+                icon={<FlaskConical className="size-5" aria-hidden />}
+                title="Try it free"
+                badge={
+                  <span className="rounded-full bg-[#e0b86a] px-2 py-0.5 font-mono text-[10px] font-bold tracking-widest text-[#1a1408] uppercase">
+                    New here
+                  </span>
+                }
+                detail="Play with practice SOL in the Playground. Nothing real is spent, so you can tap anything."
+                onClick={() => setStep("playground")}
+              />
+            ) : null}
             <ChoiceCard
               testId="choose-mainnet"
+              gold={!developerMode}
               icon={<Vault className="size-5" aria-hidden />}
               title="Use real SOL"
               badge={<MainnetBadge label="Mainnet" />}
@@ -166,9 +171,15 @@ export function Onboarding() {
           <a href="/xray" className="mt-4 text-center text-sm font-medium text-[#e0b86a]">
             Just curious? X-ray any wallet (beta) →
           </a>
-          <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
-            You can add the other one later and switch any time.
-          </p>
+          {developerMode ? (
+            <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
+              You can add the other one later and switch any time.
+            </p>
+          ) : (
+            <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
+              Self-custody on Solana mainnet. Keys stay on this device.
+            </p>
+          )}
         </>
       ) : null}
 
