@@ -6,6 +6,7 @@ import {
   resetRpcRateLimit,
   rpcPreflight,
   RPC_ALLOWED_METHODS,
+  RPC_EXPENSIVE_LIMIT,
   RPC_RATE_LIMIT,
 } from "./rpc-proxy.server.ts";
 
@@ -13,6 +14,7 @@ const KEY = "test-secret-helius-key";
 const URL_ = "https://solportal-wallet.vercel.app/api/rpc";
 const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const originalKey = process.env.HELIUS_API_KEY;
+const originalOrigins = process.env.RPC_ALLOWED_ORIGINS;
 
 type Call = { url: string; body: unknown };
 
@@ -45,8 +47,12 @@ describe("rpc-proxy.server", () => {
   beforeEach(() => {
     resetRpcRateLimit();
     process.env.HELIUS_API_KEY = KEY;
+    // The extension is allowed only because it is listed explicitly (as in production config).
+    process.env.RPC_ALLOWED_ORIGINS = EXT;
   });
   afterEach(() => {
+    if (originalOrigins === undefined) delete process.env.RPC_ALLOWED_ORIGINS;
+    else process.env.RPC_ALLOWED_ORIGINS = originalOrigins;
     if (originalKey === undefined) delete process.env.HELIUS_API_KEY;
     else process.env.HELIUS_API_KEY = originalKey;
   });
@@ -133,7 +139,7 @@ describe("rpc-proxy.server", () => {
     assert.equal(m.calls.length, 0);
   });
 
-  it("rate-limits per IP at 60 a minute with -32005 and HTTP 429", async () => {
+  it("rate-limits per IP (RPC_RATE_LIMIT calls a minute) with -32005 and HTTP 429", async () => {
     const m = mockFetch(echo);
     let t = 1_000_000;
     const now = () => t;
@@ -150,9 +156,11 @@ describe("rpc-proxy.server", () => {
     assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 200);
   });
 
-  it("CORS: allows extension origins and the app origin, refuses others", async () => {
+  it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
     assert.ok(isAllowedOrigin(EXT, URL_));
-    assert.ok(isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    // Extensions that are not listed in RPC_ALLOWED_ORIGINS are refused (H4).
+    assert.ok(!isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    assert.ok(!isAllowedOrigin("chrome-extension://otherextensionidotherextensionid", URL_));
     assert.ok(isAllowedOrigin("https://solportal-wallet.vercel.app", URL_));
     assert.ok(isAllowedOrigin("http://localhost:4173", "http://localhost:4173/api/rpc"));
     assert.ok(!isAllowedOrigin("https://evil.example", URL_));
@@ -164,8 +172,11 @@ describe("rpc-proxy.server", () => {
     assert.equal(bad.headers.get("access-control-allow-origin"), null);
     assert.equal(m.calls.length, 0);
 
+    // No Origin (curl, scripts, servers) is refused (H4).
     const noOrigin = await handleRpcProxy(req(call("getSlot"), { origin: null }), { fetch: m.fn });
-    assert.equal(noOrigin.status, 200);
+    assert.equal(noOrigin.status, 403);
+    assert.equal((await noOrigin.json()).error.message, "Origin required");
+    assert.equal(m.calls.length, 0);
 
     const pre = rpcPreflight(
       new Request(URL_, { method: "OPTIONS", headers: { origin: EXT, "access-control-request-method": "POST" } }),
@@ -213,5 +224,36 @@ describe("rpc-proxy.server", () => {
     res = await handleRpcProxy(req(call("getSlot")), { fetch: down.fn });
     assert.equal(res.status, 502);
     assert.ok(!(await res.text()).includes(KEY));
+  });
+
+  it("H4: a missing or unlisted extension origin never reaches Helius", async () => {
+    delete process.env.RPC_ALLOWED_ORIGINS;
+    const m = mockFetch(echo);
+    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn })).status, 403); // EXT no longer listed
+    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: null }), { fetch: m.fn })).status, 403);
+    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: "null" }), { fetch: m.fn })).status, 403);
+    assert.equal((await handleRpcProxy(req(call("getSlot"), { origin: "https://solportal-wallet.vercel.app" }), { fetch: m.fn })).status, 200);
+    assert.equal(m.calls.length, 1);
+  });
+
+  it("H4: every call in a batch counts against the per-IP limit", async () => {
+    const m = mockFetch(echo);
+    const now = () => 5_000_000;
+    const batch = Array.from({ length: 10 }, (_, i) => call("getSlot", i));
+    for (let i = 0; i < RPC_RATE_LIMIT / 10; i++) {
+      assert.equal((await handleRpcProxy(req(batch), { fetch: m.fn, now })).status, 200);
+    }
+    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 429);
+  });
+
+  it("H4: expensive methods have a tighter per-IP budget", async () => {
+    const m = mockFetch(echo);
+    const now = () => 9_000_000;
+    for (let i = 0; i < RPC_EXPENSIVE_LIMIT; i++) {
+      assert.equal((await handleRpcProxy(req(call("getSignaturesForAddress", i)), { fetch: m.fn, now })).status, 200);
+    }
+    assert.equal((await handleRpcProxy(req(call("getTransaction")), { fetch: m.fn, now })).status, 429);
+    // cheap reads still work for that IP
+    assert.equal((await handleRpcProxy(req(call("getSlot")), { fetch: m.fn, now })).status, 200);
   });
 });
