@@ -364,13 +364,13 @@ type TokenLookup = {
 };
 
 /** Match a holding by symbol, name, or (full or partial) mint address. */
-function matchesQuery(query: string, token: { symbol: string; name: string; mint: string }): boolean {
+export function matchesQuery(query: string, token: { symbol: string; name: string; mint: string }): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
   return token.symbol.toLowerCase().includes(q) || token.name.toLowerCase().includes(q) || token.mint.toLowerCase() === q || token.mint.toLowerCase().startsWith(q);
 }
 
-function AssetSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+export function AssetSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
     <label className="mt-3 flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-2">
       <Search className="size-4 shrink-0 text-muted" />
@@ -397,7 +397,7 @@ function AssetSearch({ value, onChange }: { value: string; onChange: (value: str
 }
 
 /** When the search box holds a mint address the wallet doesn't hold, look the coin up live. */
-function TokenAddressResult({ query, knownMints }: { query: string; knownMints: string[] }) {
+export function TokenAddressResult({ query, knownMints }: { query: string; knownMints: string[] }) {
   const setSheet = useVela((state) => state.setSheet);
   const mint = query.trim();
   const shouldLookup = isSolanaAddress(mint) && !knownMints.includes(mint);

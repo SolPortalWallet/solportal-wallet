@@ -16,7 +16,8 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { AssetRow, Quick } from "@/components/vela/home";
+import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
+import { isSolanaAddress } from "@/lib/vela/address";
 
 const GOLD = "#e0b86a";
 
@@ -52,6 +53,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market))],
   );
   const total = portfolio.totalUsd;
+  const [query, setQuery] = useState("");
+  const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.mint }));
   const [range, setRange] = useState<PortfolioRange>("1D");
   const history = usePortfolioHistory(total ? portfolio.chartHoldings : [], total ?? 0, range);
   const showChart = !error && Boolean(total);
@@ -150,11 +153,16 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           Swap
         </button>
       </div>
+      <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
+        {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.map((row) => row.mint)} /> : null}
+        {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && !isSolanaAddress(query.trim()) ? (
+          <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
+        ) : null}
         {portfolio.rows.length === 0 ? (
           <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
         ) : (
-          portfolio.rows.map((row) => (
+          visibleRows.map((row) => (
             <AssetRow
               key={row.key}
               mint={row.mint}
