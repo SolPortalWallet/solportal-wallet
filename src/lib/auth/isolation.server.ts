@@ -18,9 +18,8 @@ import { getRequest } from "@tanstack/react-start/server";
  * requests (SSR / server-to-server, which send no `Sec-Fetch-Site`), and
  * top-level GET navigations (how the OAuth callback and normal page loads
  * arrive). Every cross-site / same-site *scripted* request is rejected.
- * Together with `__Host-` cookies and Better Auth's `trustedOrigins`, this
- * closes the sibling-tenant attack surface. Enforced at the `authMiddleware`
- * chokepoint (see `middleware.ts`).
+ * Used by the server-only app-data client (`src/lib/app-data/client.server.ts`)
+ * to close the sibling-tenant attack surface.
  */
 export class CrossSiteRequestError extends Error {
   readonly status = 403;
