@@ -1,0 +1,6 @@
+# gitleaks baseline: fingerprints of known historical findings, never secret values.
+# Format: <commit>:<file>:<rule>:<line>. Each entry still needs the secret rotated; ignoring it here only stops
+# CI from failing on history that can't be changed without a rewrite.
+#
+# Old preview login secret (src/lib/auth/preview.ts, removed from the tree). Rotate it, then keep this entry.
+b40af7c566b3242ecf39d4fa436aa6cb0a3f6471:src/lib/auth/preview.ts:generic-api-key:20
