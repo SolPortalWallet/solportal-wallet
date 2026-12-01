@@ -8,7 +8,7 @@ export const Route = createFileRoute("/api/xray")({
   server: {
     handlers: {
       GET: ({ request }) => handleXrayRequest(request),
-      OPTIONS: () => handleXrayPreflight(),
+      OPTIONS: ({ request }) => handleXrayPreflight(request),
       POST: () => handleXrayMethodNotAllowed(),
       PUT: () => handleXrayMethodNotAllowed(),
       PATCH: () => handleXrayMethodNotAllowed(),
