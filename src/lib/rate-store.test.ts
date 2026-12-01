@@ -16,7 +16,7 @@ import {
   type RateResult,
 } from "./rate-store.ts";
 import { handleRpcProxy, resetRpcRateLimit, takeRateBudget } from "./rpc-proxy.server.ts";
-import { handleXrayRequest, resetXrayLimits, takeColdScan, XRAY_GLOBAL_COLD_LIMIT } from "./vela/xray-api.server.ts";
+import { handleXrayRequest, resetXrayLimits, takeColdScan, XRAY_PUBLIC_COLD_LIMIT } from "./vela/xray-api.server.ts";
 import { handleFrameCheck, resetFrameCheck, FRAME_RATE_LIMIT } from "./vela/frame-check.server.ts";
 import { handleSwapBuild, SWAP_BUILD_LIMIT } from "../routes/api/swap-build.ts";
 import { handleSupport, SUPPORT_MAX_PER_WINDOW } from "../routes/api/support.ts";
@@ -282,7 +282,7 @@ describe("routes use the shared store", () => {
     const cold = fake.calls.find((c) => c.method === "consume");
     assert.ok(cold, "takeColdScan should consume from the shared store");
     assert.match((cold?.ops ?? []).map((op) => op.key).join(" "), /xray:.*cold|cold/);
-    assert.equal(cold?.ops?.[0]?.limit, XRAY_GLOBAL_COLD_LIMIT);
+    assert.equal(cold?.ops?.[0]?.limit, XRAY_PUBLIC_COLD_LIMIT);
   });
 
   it("handleRpcProxy, handleXrayRequest and handleFrameCheck consume from the injected store", async () => {
