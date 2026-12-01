@@ -15,7 +15,6 @@ import {
   Copy,
   CreditCard,
   Eye,
-  FlaskConical,
   GraduationCap,
   History,
   Images,
@@ -60,7 +59,7 @@ import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
-const APP_VERSION = "0.1 sandbox";
+const APP_VERSION = "0.2.2 beta";
 const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 
 export function MoreView() {
@@ -131,7 +130,6 @@ function MoreRoot() {
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   const actions: Array<{ label: string; icon: IconType; tone: Tone; run: () => void }> = [
-    { label: "Mainnet", icon: Vault, tone: "gold", run: () => setMore("mainnet") },
     { label: "Buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
     { label: "Stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
     { label: "Collectibles", icon: Images, tone: "rose", run: () => setMore("collectibles") },
@@ -140,7 +138,6 @@ function MoreRoot() {
     { label: "Sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
     { label: "Support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
     { label: "Learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
-    { label: "Devnet", icon: FlaskConical, tone: "emerald", run: () => setMore("devnet") },
   ];
 
   return (
@@ -246,7 +243,7 @@ function MoreRoot() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet sandbox. Prices, quotes, and stake data are live; swaps, stakes, and signatures are simulated and nothing broadcasts.
+            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 0.5 SOL while an independent security review is underway. Playground lets you practice with test SOL first.
           </p>
         </Overlay>
       ) : null}
