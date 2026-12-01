@@ -1,13 +1,16 @@
 /**
- * Wallet X-ray link-preview image (1200×630 PNG), rendered server-side with satori + resvg (via @vercel/og).
+ * Wallet X-ray link-preview image (1200×630 PNG), rendered server-side with satori (element → SVG) and
+ * @resvg/resvg-js (SVG → PNG) directly. (It used @vercel/og, whose 0.x line pins a satori with improper SVG
+ * escaping, GHSA-wx4j-mvgx-mqwp.)
  * Mirrors the canvas share card in components/vela/xray-share-card.ts. Only a verified share summary gets a
  * grade card; anything else gets the branded "X-ray any Solana wallet" card, so nobody can forge a grade.
  *
  * Elements are plain { type, props } objects (what satori consumes) so this file stays JSX-free and testable
  * under node --test. Static shapes (background, grid, frame, ring) are one inline SVG; all text is satori text.
  */
-import type { ReactElement } from "react";
-import { ImageResponse } from "@vercel/og";
+import type { ReactNode } from "react";
+import type { Resvg as ResvgClass } from "@resvg/resvg-js";
+import type satoriFn from "satori";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummariesFromCounts, type Severity } from "@/components/vela/xray-shared";
 import { GRADE_TITLES, XRAY_DISCLAIMER, XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
 import { OG_FONTS_B64, OG_LOGO_DATA_URL } from "@/lib/vela/xray-og-assets";
@@ -323,14 +326,37 @@ function fonts() {
   return fontCache;
 }
 
+/** Render a card element to PNG bytes: satori lays out the element as SVG, resvg rasterizes it at 1200 px wide. */
+export async function renderCardPng(element: El): Promise<Uint8Array> {
+  const { satori, Resvg } = await renderer();
+  const svg = await satori(element as unknown as ReactNode, { width: OG_W, height: OG_H, fonts: fonts() });
+  return new Resvg(svg, { fitTo: { mode: "width", value: OG_W } }).render().asPng();
+}
+
+/**
+ * Loaded on first render, not at module load: satori (+ its HarfBuzz/Yoga WASM) and resvg's native binding stay off
+ * every other route's cold start, and a load failure only fails this route (which falls back to the static card).
+ */
+let rendererPromise: Promise<{ satori: typeof satoriFn; Resvg: typeof ResvgClass }> | null = null;
+function renderer() {
+  rendererPromise ??= Promise.all([import("satori"), import("@resvg/resvg-js")])
+    .then(([s, r]) => ({ satori: s.default, Resvg: r.Resvg }))
+    .catch((err) => {
+      rendererPromise = null; // let the next request retry
+      throw err;
+    });
+  return rendererPromise;
+}
+
 /** PNG response for a verified summary (immutable) or the branded fallback (short cache). */
-export function renderXrayOg(summary: XrayShareSummary | null): Response {
+export async function renderXrayOg(summary: XrayShareSummary | null): Promise<Response> {
   const element = summary ? gradeCardElement(summary) : fallbackCardElement();
-  return new ImageResponse(element as unknown as ReactElement, {
-    width: OG_W,
-    height: OG_H,
-    fonts: fonts(),
+  const png = await renderCardPng(element);
+  return new Response(png as BodyInit, {
+    status: 200,
     headers: {
+      "content-type": "image/png",
+      "content-length": String(png.byteLength),
       "cache-control": summary ? OG_CACHE_SIGNED : OG_CACHE_FALLBACK,
       "x-content-type-options": "nosniff",
     },

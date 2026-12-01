@@ -40,8 +40,8 @@ describe("x-ray share card renderer", () => {
   it("the card module imports satori and resvg, not @vercel/og", () => {
     const src = read("src/lib/vela/xray-og.server.ts");
     assert.ok(!/from\s+["']@vercel\/og["']/.test(src), "xray-og.server.ts still imports @vercel/og");
-    assert.ok(/from\s+["']satori["']/.test(src), "xray-og.server.ts must import satori");
-    assert.ok(/from\s+["']@resvg\/resvg-(?:js|wasm)["']/.test(src), "xray-og.server.ts must import resvg");
+    assert.ok(/(?:from\s+|import\(\s*)["']satori["']/.test(src), "xray-og.server.ts must import satori");
+    assert.ok(/(?:from\s+|import\(\s*)["']@resvg\/resvg-(?:js|wasm)["']/.test(src), "xray-og.server.ts must import resvg");
   });
 
   it("renders the fallback card as a valid 1200×630 PNG", async () => {
