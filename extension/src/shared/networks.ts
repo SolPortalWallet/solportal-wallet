@@ -13,7 +13,7 @@ import type { TxRisk } from "./tx-risk.ts";
 
 export type Network = "devnet" | "mainnet";
 
-export const MAINNET_RPC = "https://solportal-wallet.vercel.app/api/rpc";
+export const MAINNET_RPC = "https://solportalwallet.com/api/rpc";
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 
 export const NETWORKS: Record<
@@ -37,8 +37,8 @@ export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
 export const MAINNET_BETA_CAP_SOL = 0.5;
 /** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
 export const TERMS_VERSION = "2026-12-01";
-export const TERMS_URL = "https://solportal-wallet.vercel.app/terms.html";
-export const PRIVACY_URL = "https://solportal-wallet.vercel.app/privacy.html";
+export const TERMS_URL = "https://solportalwallet.com/terms.html";
+export const PRIVACY_URL = "https://solportalwallet.com/privacy.html";
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {
