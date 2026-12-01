@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
@@ -35,10 +36,16 @@ import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
+import { Route as ApiXrayRouteImport } from './routes/api/xray'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const XrayRoute = XrayRouteImport.update({
+  id: '/xray',
+  path: '/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
@@ -166,9 +173,15 @@ const ApiWalletRoute = ApiWalletRouteImport.update({
   path: '/api/wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiXrayRoute = ApiXrayRouteImport.update({
+  id: '/api/xray',
+  path: '/api/xray',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -194,9 +207,11 @@ export interface FileRoutesByFullPath {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
+  '/api/xray': typeof ApiXrayRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -222,10 +237,12 @@ export interface FileRoutesByTo {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
+  '/api/xray': typeof ApiXrayRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -251,11 +268,13 @@ export interface FileRoutesById {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
+  '/api/xray': typeof ApiXrayRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/xray'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -281,9 +300,11 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/version'
     | '/api/wallet'
+    | '/api/xray'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/xray'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -309,9 +330,11 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/version'
     | '/api/wallet'
+    | '/api/xray'
   id:
     | '__root__'
     | '/'
+    | '/xray'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -337,10 +360,12 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/version'
     | '/api/wallet'
+    | '/api/xray'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  XrayRoute: typeof XrayRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
@@ -366,6 +391,7 @@ export interface RootRouteChildren {
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
+  ApiXrayRoute: typeof ApiXrayRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -375,6 +401,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/xray': {
+      id: '/xray'
+      path: '/xray'
+      fullPath: '/xray'
+      preLoaderRoute: typeof XrayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/client-error': {
@@ -552,11 +585,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiWalletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/xray': {
+      id: '/api/xray'
+      path: '/api/xray'
+      fullPath: '/api/xray'
+      preLoaderRoute: typeof ApiXrayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  XrayRoute: XrayRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
@@ -582,6 +623,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
+  ApiXrayRoute: ApiXrayRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

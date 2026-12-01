@@ -163,6 +163,9 @@ export function Onboarding() {
               }}
             />
           </div>
+          <a href="/xray" className="mt-4 text-center text-sm font-medium text-[#e0b86a]">
+            Just curious? X-ray any wallet (beta) →
+          </a>
           <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
             You can add the other one later and switch any time.
           </p>

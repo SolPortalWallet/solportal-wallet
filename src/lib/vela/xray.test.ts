@@ -1,0 +1,187 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import {
+  GRADE_TITLES,
+  classifyAccounts,
+  computeStats,
+  gradeFor,
+  gradeWallet,
+  parseTransaction,
+  parseXrayTokenAccounts,
+  spamNameReason,
+  spamReason,
+  truncateAddress,
+  type MintInfo,
+} from "./xray.ts";
+
+describe("gradeWallet", () => {
+  it("starts at 100 with nothing wrong", () => {
+    const r = gradeWallet({ delegates: 0, spam: 0, empty: 0 });
+    assert.equal(r.score, 100);
+    assert.equal(r.grade, "A+");
+    assert.equal(r.title, "Spotless");
+  });
+  it("deducts 15 per delegate, capped at 45", () => {
+    assert.equal(gradeWallet({ delegates: 1, spam: 0, empty: 0 }).score, 85);
+    assert.equal(gradeWallet({ delegates: 3, spam: 0, empty: 0 }).score, 55);
+    assert.equal(gradeWallet({ delegates: 10, spam: 0, empty: 0 }).score, 55);
+    assert.equal(gradeWallet({ delegates: 10, spam: 0, empty: 0 }).deductions.delegates, 45);
+  });
+  it("deducts 2 per spam token, capped at 20", () => {
+    assert.equal(gradeWallet({ delegates: 0, spam: 3, empty: 0 }).score, 94);
+    assert.equal(gradeWallet({ delegates: 0, spam: 50, empty: 0 }).score, 80);
+  });
+  it("deducts 1 per empty account, capped at 10", () => {
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 5 }).score, 95);
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 99 }).score, 90);
+  });
+  it("floors at 25 when every cap is hit", () => {
+    const r = gradeWallet({ delegates: 9, spam: 99, empty: 99 });
+    assert.equal(r.score, 25);
+    assert.equal(r.grade, "F");
+    assert.equal(r.title, "Haunted Wallet");
+  });
+  it("ignores bad counts", () => {
+    assert.equal(gradeWallet({ delegates: -2, spam: Number.NaN, empty: 0 }).score, 100);
+  });
+  it("maps grade boundaries exactly", () => {
+    assert.equal(gradeFor(95), "A+");
+    assert.equal(gradeFor(94), "A");
+    assert.equal(gradeFor(90), "A");
+    assert.equal(gradeFor(89), "B");
+    assert.equal(gradeFor(80), "B");
+    assert.equal(gradeFor(79), "C");
+    assert.equal(gradeFor(70), "C");
+    assert.equal(gradeFor(69), "D");
+    assert.equal(gradeFor(60), "D");
+    assert.equal(gradeFor(59), "F");
+    assert.equal(GRADE_TITLES.B, "Mostly Safe, Kinda Messy");
+  });
+});
+
+function rpcAccounts(rows: Array<{ pubkey: string; mint: string; amount: string; delegate?: string; delegated?: string; lamports?: number }>) {
+  return {
+    result: {
+      context: { slot: 1 },
+      value: rows.map((row) => ({
+        pubkey: row.pubkey,
+        account: {
+          lamports: row.lamports ?? 2_039_280,
+          data: {
+            parsed: {
+              info: {
+                mint: row.mint,
+                state: "initialized",
+                tokenAmount: { amount: row.amount, decimals: 6, uiAmount: Number(row.amount) / 1e6 },
+                ...(row.delegate ? { delegate: row.delegate, delegatedAmount: { amount: row.delegated ?? "0", decimals: 6, uiAmount: Number(row.delegated ?? "0") / 1e6 } } : {}),
+              },
+            },
+          },
+        },
+      })),
+    },
+  };
+}
+
+describe("parse + classify", () => {
+  const accounts = parseXrayTokenAccounts(
+    rpcAccounts([
+      { pubkey: "acc1", mint: "mintGood", amount: "5000000", delegate: "evil", delegated: "1000000" },
+      { pubkey: "acc2", mint: "mintGood2", amount: "5000000", delegate: "zero", delegated: "0" },
+      { pubkey: "acc3", mint: "mintEmpty", amount: "0" },
+      { pubkey: "acc4", mint: "mintSpam", amount: "1000000" },
+      { pubkey: "acc5", mint: "mintUnknown", amount: "1000000" },
+    ]),
+    "token",
+  );
+  const mints = new Map<string, MintInfo>([
+    ["mintGood", { symbol: "GOOD", name: "Good", hasMetadata: true, priced: true, known: false }],
+    ["mintGood2", { symbol: "OK", name: "Okay", hasMetadata: true, priced: false, known: false }],
+    ["mintEmpty", { symbol: "E", name: "Empty", hasMetadata: true, priced: true, known: false }],
+    ["mintSpam", { symbol: "FREE", name: "Claim at solgift.xyz", hasMetadata: true, priced: false, known: false }],
+  ]);
+  it("parses delegate fields", () => {
+    assert.equal(accounts.length, 5);
+    assert.equal(accounts[0]!.delegate, "evil");
+    assert.equal(accounts[0]!.delegatedAmount, 1);
+  });
+  it("only counts delegates with an amount", () => {
+    const { delegates, spam, empty } = classifyAccounts(accounts, mints);
+    assert.deepEqual(delegates.map((d) => d.account), ["acc1"]);
+    assert.deepEqual(empty.map((e) => e.account), ["acc3"]);
+    assert.ok(Math.abs(empty[0]!.rentSol - 0.00203928) < 1e-12);
+    assert.deepEqual(spam.map((s) => s.account).sort(), ["acc4", "acc5"]);
+  });
+});
+
+describe("spam heuristics", () => {
+  it("flags lures", () => {
+    assert.ok(spamNameReason("Visit https://x.y to redeem"));
+    assert.ok(spamNameReason("AIRDROP pass"));
+    assert.ok(spamNameReason("$500 claim"));
+    assert.ok(spamNameReason("jup-rewards.app"));
+  });
+  it("leaves normal names alone", () => {
+    assert.equal(spamNameReason("Bonk"), null);
+    assert.equal(spamNameReason("Jupiter"), null);
+    assert.equal(spamNameReason("dogwifhat"), null);
+  });
+  it("is conservative about metadata", () => {
+    assert.equal(spamReason({ symbol: "NFT", name: "Mad Lad #1", hasMetadata: true, priced: false, known: false }), null);
+    assert.equal(spamReason({ symbol: "X", name: "claim now", hasMetadata: true, priced: true, known: true }), null);
+    assert.equal(spamReason({ symbol: null, name: null, hasMetadata: false, priced: false, known: false }), "no metadata or price");
+  });
+});
+
+describe("stats", () => {
+  it("parses a transaction's fee and token moves", () => {
+    const tx = parseTransaction(
+      {
+        result: {
+          meta: {
+            fee: 5000,
+            preTokenBalances: [{ owner: "me", mint: "m1", uiTokenAmount: { uiAmount: 1, amount: "1", decimals: 0 } }],
+            postTokenBalances: [
+              { owner: "me", mint: "m1", uiTokenAmount: { uiAmount: 3, amount: "3", decimals: 0 } },
+              { owner: "other", mint: "m2", uiTokenAmount: { uiAmount: 3, amount: "3", decimals: 0 } },
+            ],
+          },
+          transaction: { message: { accountKeys: [{ pubkey: "me", signer: true }] } },
+        },
+      },
+      "me",
+    );
+    assert.deepEqual(tx, { feeLamports: 5000, feePayer: "me", mintsTouched: ["m1"] });
+  });
+  it("sums only fees this wallet paid, finds busiest day and most-traded", () => {
+    const day = (iso: string) => Date.parse(iso) / 1000;
+    const stats = computeStats({
+      address: "me",
+      signatureLimit: 1000,
+      signatures: [
+        { signature: "a", blockTime: day("2026-11-02T10:00:00Z") },
+        { signature: "b", blockTime: day("2026-11-02T12:00:00Z") },
+        { signature: "c", blockTime: day("2025-01-05T12:00:00Z") },
+      ],
+      txs: [
+        { feeLamports: 5000, feePayer: "me", mintsTouched: ["m1"] },
+        { feeLamports: 7000, feePayer: "someone", mintsTouched: ["m1", "m2"] },
+        null,
+      ],
+      symbols: new Map([["m1", "BONK"]]),
+    });
+    assert.equal(stats.feesSol, 0.000005);
+    assert.equal(stats.paidTxs, 1);
+    assert.equal(stats.feeTxs, 2);
+    assert.deepEqual(stats.busiestDay, { date: "2026-11-02", count: 2 });
+    assert.deepEqual(stats.mostTraded, { mint: "m1", symbol: "BONK", count: 2 });
+    assert.equal(stats.oldestTxAt, Date.parse("2025-01-05T12:00:00Z"));
+    assert.equal(stats.oldestIsFirst, true);
+  });
+});
+
+describe("truncateAddress", () => {
+  it("keeps first 4 + last 4", () => {
+    assert.equal(truncateAddress("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg"), "vine…KPTg");
+  });
+});
