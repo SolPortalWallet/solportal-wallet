@@ -1,0 +1,396 @@
+/**
+ * Shared rate-limit store (audit L1).
+ *
+ * Counters used to live in per-instance Maps and reset on every cold start.
+ * When a Redis REST URL and token are set, this store is shared across Vercel
+ * instances. The Vercel Marketplace Upstash integration injects
+ * KV_REST_API_URL/KV_REST_API_TOKEN (used first). UPSTASH_REDIS_REST_URL/TOKEN
+ * are accepted as a secondary pair. The client is constructed with
+ * `new Redis({ url, token })` — never Redis.fromEnv(), and never the
+ * read-only token. Otherwise (and when Redis errors or exceeds
+ * RATE_STORE_TIMEOUT_MS) it falls back to in-memory first-hit windows.
+ */
+import { Redis } from "@upstash/redis";
+
+export const RATE_STORE_PREFIX = "rl:";
+export const RATE_STORE_TIMEOUT_MS = 300;
+
+export type RateAlgorithm = "fixed" | "sliding";
+
+export type RateConsume = {
+  key: string;
+  limit: number;
+  windowMs: number;
+  n?: number;
+  algorithm?: RateAlgorithm;
+};
+
+export type RateResult = {
+  ok: boolean;
+  remaining: number;
+  retryAfterSec: number;
+  failedKey?: string;
+};
+
+export interface RateStore {
+  readonly backend: "memory" | "redis";
+  consume(now: number, ops: RateConsume[]): Promise<RateResult>;
+  peek(now: number, ops: RateConsume[]): Promise<RateResult>;
+  reset(prefix?: string): void;
+}
+
+export type RedisExecute = (now: number, ops: RateConsume[], mode: "consume" | "peek") => Promise<RateResult>;
+
+type RedisEvalClient = {
+  eval: (script: string, keys: string[], args: (string | number)[]) => Promise<unknown>;
+};
+
+export type RedisRateStoreOptions = {
+  execute?: RedisExecute;
+  redis?: RedisEvalClient;
+  fallback?: RateStore;
+  timeoutMs?: number;
+  prefix?: string;
+};
+
+type FixedEntry = { n: number; t: number };
+
+function incOf(op: RateConsume): number {
+  return op.n ?? 1;
+}
+
+function retryAfterSec(t: number, windowMs: number, now: number): number {
+  return Math.max(1, Math.ceil((t + windowMs - now) / 1000));
+}
+
+function allowed(remaining: number): RateResult {
+  return { ok: true, remaining, retryAfterSec: 0 };
+}
+
+function denied(failedKey: string, retry: number): RateResult {
+  return { ok: false, remaining: 0, retryAfterSec: retry, failedKey };
+}
+
+type Planned = { op: RateConsume; newn: number; t: number; retry: number; current: number | number[] };
+
+/** In-memory first-hit fixed windows (and optional sliding windows). Per process only. */
+export class MemoryRateStore implements RateStore {
+  readonly backend = "memory" as const;
+  private readonly fixed = new Map<string, FixedEntry>();
+  private readonly sliding = new Map<string, number[]>();
+
+  async consume(now: number, ops: RateConsume[]): Promise<RateResult> {
+    const planned = this.evaluate(now, ops);
+    if (!planned.ok) return planned.result;
+    this.apply(now, planned.steps);
+    return planned.result;
+  }
+
+  async peek(now: number, ops: RateConsume[]): Promise<RateResult> {
+    return this.evaluate(now, ops).result;
+  }
+
+  reset(prefix?: string): void {
+    if (!prefix) {
+      this.fixed.clear();
+      this.sliding.clear();
+      return;
+    }
+    for (const map of [this.fixed, this.sliding]) {
+      for (const key of map.keys()) if (key.startsWith(prefix)) map.delete(key);
+    }
+  }
+
+  private evaluate(now: number, ops: RateConsume[]): { ok: true; result: RateResult; steps: Planned[] } | { ok: false; result: RateResult; steps: Planned[] } {
+    if (this.fixed.size + this.sliding.size > 10_000) this.evict(now);
+    const steps: Planned[] = [];
+    let minRemaining = Number.POSITIVE_INFINITY;
+    let failed: RateResult | null = null;
+    for (const op of ops) {
+      const add = incOf(op);
+      if (op.algorithm === "sliding") {
+        const kept = (this.sliding.get(op.key) ?? []).filter((t) => now - t < op.windowMs);
+        const newn = kept.length + add;
+        const t = kept[0] ?? now;
+        const retry = retryAfterSec(t, op.windowMs, now);
+        steps.push({ op, newn, t, retry, current: kept });
+        if (newn > op.limit) failed ??= denied(op.key, retry);
+        minRemaining = Math.min(minRemaining, Math.max(0, op.limit - newn));
+      } else {
+        const hit = this.fixed.get(op.key);
+        const fresh = !hit || now - hit.t >= op.windowMs;
+        const n = fresh ? 0 : hit.n;
+        const t = fresh ? now : hit.t;
+        const newn = n + add;
+        const retry = retryAfterSec(t, op.windowMs, now);
+        steps.push({ op, newn, t, retry, current: n });
+        if (newn > op.limit) failed ??= denied(op.key, retry);
+        minRemaining = Math.min(minRemaining, Math.max(0, op.limit - newn));
+      }
+    }
+    if (failed) return { ok: false, result: failed, steps };
+    return { ok: true, result: allowed(Number.isFinite(minRemaining) ? minRemaining : 0), steps };
+  }
+
+  private apply(now: number, steps: Planned[]): void {
+    for (const step of steps) {
+      if (step.op.algorithm === "sliding") {
+        const kept = Array.isArray(step.current) ? [...step.current] : [];
+        for (let i = 0; i < incOf(step.op); i++) kept.push(now);
+        this.sliding.set(step.op.key, kept);
+      } else {
+        this.fixed.set(step.op.key, { n: step.newn, t: step.t });
+      }
+    }
+  }
+
+  private evict(now: number): void {
+    for (const [key, hit] of this.fixed) if (now - hit.t >= 60_000 * 60) this.fixed.delete(key);
+    for (const [key, list] of this.sliding) {
+      const kept = list.filter((t) => now - t < 60_000 * 60);
+      if (kept.length === 0) this.sliding.delete(key);
+      else this.sliding.set(key, kept);
+    }
+  }
+}
+
+/** Test double that records calls and delegates to MemoryRateStore. */
+export class FakeRateStore implements RateStore {
+  readonly backend = "memory" as const;
+  readonly calls: { method: "consume" | "peek" | "reset"; now?: number; ops?: RateConsume[]; prefix?: string }[] = [];
+  private readonly inner = new MemoryRateStore();
+
+  async consume(now: number, ops: RateConsume[]): Promise<RateResult> {
+    this.calls.push({ method: "consume", now, ops });
+    return this.inner.consume(now, ops);
+  }
+
+  async peek(now: number, ops: RateConsume[]): Promise<RateResult> {
+    this.calls.push({ method: "peek", now, ops });
+    return this.inner.peek(now, ops);
+  }
+
+  reset(prefix?: string): void {
+    this.calls.push({ method: "reset", prefix });
+    this.inner.reset(prefix);
+  }
+}
+
+const LUA = `
+local now = tonumber(ARGV[1])
+local mode = ARGV[2]
+local nops = #KEYS
+local firstFailed = ""
+local firstRetry = 0
+local minRemaining = nil
+local states = {}
+
+for i = 1, nops do
+  local key = KEYS[i]
+  local base = 2 + (i - 1) * 5
+  local limit = tonumber(ARGV[base + 1])
+  local window = tonumber(ARGV[base + 2])
+  local inc = tonumber(ARGV[base + 3])
+  local algo = ARGV[base + 4]
+  local logical = ARGV[base + 5]
+  local n, t, newn, retry
+  if algo == "sliding" then
+    local minScore = now - window
+    n = tonumber(redis.call("ZCOUNT", key, "(" .. minScore, "+inf"))
+    local first = redis.call("ZRANGEBYSCORE", key, "(" .. minScore, "+inf", "WITHSCORES", "LIMIT", 0, 1)
+    t = now
+    if first[2] then t = tonumber(first[2]) end
+    newn = n + inc
+    retry = math.max(1, math.ceil((t + window - now) / 1000))
+  else
+    n, t = 0, now
+    local raw = redis.call("GET", key)
+    if raw then
+      local colon = string.find(raw, ":", 1, true)
+      if colon then
+        local storedN = tonumber(string.sub(raw, 1, colon - 1))
+        local storedT = tonumber(string.sub(raw, colon + 1))
+        if storedT and now - storedT < window then
+          n, t = storedN, storedT
+        end
+      end
+    end
+    newn = n + inc
+    retry = math.max(1, math.ceil((t + window - now) / 1000))
+  end
+  local rem = limit - newn
+  if rem < 0 then rem = 0 end
+  if minRemaining == nil or rem < minRemaining then minRemaining = rem end
+  if newn > limit and firstFailed == "" then
+    firstFailed = logical
+    firstRetry = retry
+  end
+  states[i] = {key = key, algo = algo, newn = newn, t = t, inc = inc, window = window}
+end
+
+if firstFailed ~= "" then
+  return {0, 0, firstRetry, firstFailed}
+end
+
+if mode == "consume" then
+  for i = 1, nops do
+    local s = states[i]
+    if s.algo == "sliding" then
+      redis.call("ZREMRANGEBYSCORE", s.key, "-inf", now - s.window)
+      for j = 1, s.inc do
+        redis.call("ZADD", s.key, now, now .. "-" .. i .. "-" .. j)
+      end
+      redis.call("PEXPIRE", s.key, s.window)
+    else
+      local ttl = s.t + s.window - now
+      if ttl < 1 then ttl = 1 end
+      redis.call("SET", s.key, tostring(s.newn) .. ":" .. tostring(s.t), "PX", ttl)
+    end
+  end
+end
+
+return {1, minRemaining or 0, 0, ""}
+`;
+
+function parseLua(raw: unknown): RateResult {
+  const row = Array.isArray(raw) ? raw : [];
+  const ok = Number(row[0]) === 1;
+  const remaining = Number(row[1] ?? 0);
+  const retryAfterSec = Number(row[2] ?? 0);
+  const failedKey = typeof row[3] === "string" && row[3] ? row[3] : undefined;
+  return { ok, remaining, retryAfterSec, failedKey };
+}
+
+async function luaExecute(redis: RedisEvalClient, prefix: string, now: number, ops: RateConsume[], mode: "consume" | "peek"): Promise<RateResult> {
+  if (ops.length === 0) return allowed(0);
+  const keys = ops.map((op) => prefix + op.key);
+  const args: (string | number)[] = [now, mode];
+  for (const op of ops) {
+    args.push(op.limit, op.windowMs, incOf(op), op.algorithm ?? "fixed", op.key);
+  }
+  return parseLua(await redis.eval(LUA, keys, args));
+}
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("rate-store timeout")), ms);
+  });
+  try {
+    return await Promise.race([work, timeout]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    void work.catch(() => {});
+  }
+}
+
+/** Redis-backed store. Fails open to an in-memory store on errors or timeout. */
+export class RedisRateStore implements RateStore {
+  readonly backend = "redis" as const;
+  private readonly execute: RedisExecute;
+  private readonly fallback: RateStore;
+  private readonly timeoutMs: number;
+  private readonly blocked = new Map<string, number>();
+
+  constructor(opts: RedisRateStoreOptions = {}) {
+    const prefix = opts.prefix ?? RATE_STORE_PREFIX;
+    if (opts.execute) this.execute = opts.execute;
+    else if (opts.redis) this.execute = (now, ops, mode) => luaExecute(opts.redis!, prefix, now, ops, mode);
+    else throw new Error("RedisRateStore needs a redis client or an execute function");
+    this.fallback = opts.fallback ?? new MemoryRateStore();
+    this.timeoutMs = opts.timeoutMs ?? RATE_STORE_TIMEOUT_MS;
+  }
+
+  async consume(now: number, ops: RateConsume[]): Promise<RateResult> {
+    const cached = this.cachedDeny(now, ops);
+    if (cached) return cached;
+    try {
+      const result = await withTimeout(this.execute(now, ops, "consume"), this.timeoutMs);
+      this.rememberDenied(now, result);
+      return result;
+    } catch {
+      return this.fallback.consume(now, ops);
+    }
+  }
+
+  async peek(now: number, ops: RateConsume[]): Promise<RateResult> {
+    const cached = this.cachedDeny(now, ops);
+    if (cached) return cached;
+    try {
+      const result = await withTimeout(this.execute(now, ops, "peek"), this.timeoutMs);
+      this.rememberDenied(now, result);
+      return result;
+    } catch {
+      return this.fallback.peek(now, ops);
+    }
+  }
+
+  reset(prefix?: string): void {
+    if (!prefix) this.blocked.clear();
+    else for (const key of this.blocked.keys()) if (key.startsWith(prefix)) this.blocked.delete(key);
+    this.fallback.reset(prefix);
+  }
+
+  private cachedDeny(now: number, ops: RateConsume[]): RateResult | null {
+    for (const op of ops) {
+      const resetAt = this.blocked.get(op.key);
+      if (resetAt !== undefined && now < resetAt) {
+        return denied(op.key, Math.max(1, Math.ceil((resetAt - now) / 1000)));
+      }
+      if (resetAt !== undefined && now >= resetAt) this.blocked.delete(op.key);
+    }
+    return null;
+  }
+
+  private rememberDenied(now: number, result: RateResult): void {
+    if (result.ok || !result.failedKey) return;
+    this.blocked.set(result.failedKey, now + result.retryAfterSec * 1000);
+  }
+}
+
+let override: RateStore | null = null;
+let cached: RateStore | null = null;
+
+function trimEnv(env: NodeJS.Dict<string> | NodeJS.ProcessEnv, key: string): string {
+  const value = env[key];
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/** Credentials the Vercel Marketplace Upstash integration may inject. KV_* first; never the read-only token. */
+export function redisCredentials(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): { url: string; token: string } | null {
+  const kvUrl = trimEnv(env, "KV_REST_API_URL");
+  const kvToken = trimEnv(env, "KV_REST_API_TOKEN");
+  if (kvUrl && kvToken) return { url: kvUrl, token: kvToken };
+  const upstashUrl = trimEnv(env, "UPSTASH_REDIS_REST_URL");
+  const upstashToken = trimEnv(env, "UPSTASH_REDIS_REST_TOKEN");
+  if (upstashUrl && upstashToken) return { url: upstashUrl, token: upstashToken };
+  return null;
+}
+
+export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): RateStore {
+  const creds = redisCredentials(env);
+  if (creds) {
+    return new RedisRateStore({
+      redis: new Redis({ url: creds.url, token: creds.token }),
+      timeoutMs: RATE_STORE_TIMEOUT_MS,
+      prefix: RATE_STORE_PREFIX,
+    });
+  }
+  return new MemoryRateStore();
+}
+
+export function getRateStore(): RateStore {
+  if (override) return override;
+  cached ??= createRateStore(process.env);
+  return cached;
+}
+
+/** Test hook: inject a store (pass null to clear). */
+export function setRateStore(store: RateStore | null): void {
+  override = store;
+}
+
+/** Test hook: drop the memoized default store so the next getRateStore() re-reads env. */
+export function resetRateStoreCache(): void {
+  cached = null;
+}

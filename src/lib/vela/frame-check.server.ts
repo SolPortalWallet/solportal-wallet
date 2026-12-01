@@ -5,6 +5,7 @@
  * addresses are refused; bodies are never read; results and per-IP counts are bounded in memory.
  */
 import { lookup } from "node:dns/promises";
+import { getRateStore } from "@/lib/rate-store";
 import { isIP } from "node:net";
 import { frameAllowed, isPublicHost } from "@/lib/vela/frame-policy";
 import { safeHttpUrl } from "@/lib/vela/open-url";
@@ -59,20 +60,17 @@ export async function hostIsSafe(hostname: string, resolve: Resolver = dnsResolv
 }
 
 const cache = new Map<string, { at: number; embeddable: boolean }>();
-const hits = new Map<string, { n: number; t: number }>();
 
 export function resetFrameCheck(): void {
   cache.clear();
-  hits.clear();
+  getRateStore().reset("frame:");
 }
 
-function rateOk(ip: string, now: number): boolean {
-  if (hits.size > 10_000) for (const [k, v] of hits) if (now - v.t >= FRAME_RATE_WINDOW_MS) hits.delete(k);
-  let w = hits.get(ip);
-  if (!w || now - w.t >= FRAME_RATE_WINDOW_MS) hits.set(ip, (w = { n: 0, t: now }));
-  if (w.n >= FRAME_RATE_LIMIT) return false;
-  w.n++;
-  return true;
+async function rateOk(ip: string, now: number): Promise<boolean> {
+  const result = await getRateStore().consume(now, [
+    { key: `frame:${ip}`, limit: FRAME_RATE_LIMIT, windowMs: FRAME_RATE_WINDOW_MS, n: 1 },
+  ]);
+  return result.ok;
 }
 
 export type FrameCheckDeps = { fetch?: typeof fetch; resolve?: Resolver; now?: () => number };
@@ -92,7 +90,7 @@ export async function handleFrameCheck(request: Request, deps: FrameCheckDeps = 
   if (hit && now - hit.at < FRAME_CACHE_TTL_MS) return Response.json({ embeddable: hit.embeddable });
 
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (!rateOk(ip, now)) return Response.json({ embeddable: true, uncertain: true, error: "slow down" }, { status: 429 });
+  if (!(await rateOk(ip, now))) return Response.json({ embeddable: true, uncertain: true, error: "slow down" }, { status: 429 });
 
   try {
     for (let hop = 0; ; hop++) {

@@ -6,6 +6,7 @@
  * read only in `heliusRpcUrl()` and never appears in a response, a log line or an error:
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
+import { getRateStore } from "@/lib/rate-store";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -131,39 +132,27 @@ export function rpcPreflight(request: Request): Response {
   return new Response(null, { status: ok ? 204 : 403, headers: corsHeaders(request) });
 }
 
-// Fixed-window limiters, per serverless instance (best effort: Vercel runs several instances, and
-// a cold start resets them). No free shared store is configured, so the Helius dashboard's usage
-// alerts are the backstop; see README "RPC proxy limits". Each call in a batch counts.
-type Window = { n: number; heavy: number; sends: number; t: number };
-const hits = new Map<string, Window>();
-let global: { n: number; t: number } = { n: 0, t: 0 };
-
+// First-hit fixed-window limiters, shared across instances when Upstash Redis is configured
+// (audit L1). Falls back to in-memory counters otherwise; Helius usage alerts remain a backstop.
+// See README "RPC proxy limits". Each call in a batch counts.
 export function resetRpcRateLimit(): void {
-  hits.clear();
-  global = { n: 0, t: 0 };
+  getRateStore().reset("rpc:");
 }
 
 export type RateVerdict = { ok: true } | { ok: false; message: string };
 
-export function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): RateVerdict {
-  if (now - global.t >= RPC_RATE_WINDOW_MS) global = { n: 0, t: now };
-  if (global.n + calls > RPC_GLOBAL_LIMIT) return { ok: false, message: "RPC is busy, try again in a minute" };
-  if (hits.size > 10_000) {
-    for (const [k, v] of hits) if (now - v.t >= RPC_RATE_WINDOW_MS) hits.delete(k);
-  }
-  let w = hits.get(ip);
-  if (!w || now - w.t >= RPC_RATE_WINDOW_MS) {
-    w = { n: 0, heavy: 0, sends: 0, t: now };
-    hits.set(ip, w);
-  }
-  if (w.n + calls > RPC_RATE_LIMIT) return { ok: false, message: "Too many requests, slow down" };
-  if (w.heavy + heavy > RPC_EXPENSIVE_LIMIT) return { ok: false, message: "Too many heavy requests, slow down" };
-  if (w.sends + sends > RPC_SEND_LIMIT) return { ok: false, message: "Too many transactions sent, slow down" };
-  w.n += calls;
-  w.heavy += heavy;
-  w.sends += sends;
-  global.n += calls;
-  return { ok: true };
+export async function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): Promise<RateVerdict> {
+  const result = await getRateStore().consume(now, [
+    { key: "rpc:global", limit: RPC_GLOBAL_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
+    { key: `rpc:${ip}`, limit: RPC_RATE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
+    { key: `rpc:${ip}:heavy`, limit: RPC_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
+    { key: `rpc:${ip}:sends`, limit: RPC_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
+  ]);
+  if (result.ok) return { ok: true };
+  if (result.failedKey === "rpc:global") return { ok: false, message: "RPC is busy, try again in a minute" };
+  if (result.failedKey?.endsWith(":heavy")) return { ok: false, message: "Too many heavy requests, slow down" };
+  if (result.failedKey?.endsWith(":sends")) return { ok: false, message: "Too many transactions sent, slow down" };
+  return { ok: false, message: "Too many requests, slow down" };
 }
 
 function clientIp(request: Request): string {
@@ -290,7 +279,7 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
 
   const heavy = calls.filter((c) => RPC_EXPENSIVE_METHODS.has(c.method)).length;
   const sends = calls.filter((c) => c.method === "sendTransaction").length;
-  const budget = takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
+  const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
 
   let res: Response;

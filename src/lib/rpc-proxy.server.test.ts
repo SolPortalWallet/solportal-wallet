@@ -309,18 +309,18 @@ describe("rpc-proxy.server", () => {
     assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
   });
 
-  it("H4 r2: a one-minute landing loop (30 sends + 15 status batches) stays inside the limits", () => {
+  it("H4 r2: a one-minute landing loop (30 sends + 15 status batches) stays inside the limits", async () => {
     const t = 13_000_000;
-    for (let i = 0; i < 30; i++) assert.equal(takeRateBudget("9.9.9.9", 1, 0, t + i * 2000, 1).ok, true);
-    for (let i = 0; i < 15; i++) assert.equal(takeRateBudget("9.9.9.9", 2, 0, t + i * 4000).ok, true);
+    for (let i = 0; i < 30; i++) assert.equal((await takeRateBudget("9.9.9.9", 1, 0, t + i * 2000, 1)).ok, true);
+    for (let i = 0; i < 15; i++) assert.equal((await takeRateBudget("9.9.9.9", 2, 0, t + i * 4000)).ok, true);
     // and leaves room for the screen around it
     assert.ok(RPC_RATE_LIMIT - 60 >= 20);
   });
 
-  it("H4 r2: the global per-instance ceiling applies across IPs", () => {
+  it("H4 r2: the global per-instance ceiling applies across IPs", async () => {
     const t = 17_000_000;
     let ok = 0;
-    for (let i = 0; i < RPC_GLOBAL_LIMIT / 5 + 5; i++) if (takeRateBudget(`10.0.${i >> 8}.${i & 255}`, 5, 0, t).ok) ok++;
+    for (let i = 0; i < RPC_GLOBAL_LIMIT / 5 + 5; i++) if ((await takeRateBudget(`10.0.${i >> 8}.${i & 255}`, 5, 0, t)).ok) ok++;
     assert.equal(ok * 5, RPC_GLOBAL_LIMIT);
   });
 });
