@@ -42,7 +42,27 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
     assert.equal(rateLimitIp("1.2.3.4"), "1.2.3.4");
     assert.equal(rateLimitIp("255.255.255.255"), "255.255.255.255");
     assert.equal(rateLimitIp("unknown"), "unknown");
-    assert.equal(rateLimitIp("local"), "local");
+  });
+
+  it("maps unparseable or invalid client IPs to a shared unknown key, not the raw value", () => {
+    const unknown = "unknown";
+    assert.equal(rateLimitIp("local"), unknown);
+    assert.equal(rateLimitIp(""), unknown);
+    assert.equal(rateLimitIp("   "), unknown);
+    assert.equal(rateLimitIp("not-an-ip"), unknown);
+    assert.equal(rateLimitIp("first-party"), unknown);
+    const long = "x".repeat(500);
+    assert.equal(rateLimitIp(long), unknown);
+    assert.ok(rateLimitIp(long).length < 20, "the fallback key must stay short");
+  });
+
+  it("rejects invalid IPv4 octets, including in the ::ffff: mapped dotted form", () => {
+    const unknown = "unknown";
+    assert.equal(rateLimitIp("999.1.1.1"), unknown);
+    assert.equal(rateLimitIp("1.2.3.256"), unknown);
+    assert.equal(rateLimitIp("::ffff:999.1.1.1"), unknown);
+    assert.equal(rateLimitIp("::ffff:1.2.3.256"), unknown);
+    assert.equal(rateLimitIp("::ffff:1.2.3.4"), "1.2.3.4");
   });
 
   it("treats IPv4-mapped IPv6 as IPv4, not as an IPv6 /64", () => {
