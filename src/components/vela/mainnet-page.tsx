@@ -867,7 +867,6 @@ function WalletScreen({
   wallets: MainnetWallet[];
 }) {
   const setToast = useVela((state) => state.setToast);
-  const openExternal = useVela((state) => state.openExternal);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
   const address = keypair.publicKey.toBase58();
@@ -1022,18 +1021,6 @@ function WalletScreen({
 
         <SecuritySection sec={sec} wallets={wallets} />
 
-        <button
-          type="button"
-          onClick={() => openExternal(`${window.location.origin}/bridge-test.html`)}
-          className="mt-4 flex w-full items-center justify-between rounded-control border border-line px-3 py-3 text-left text-sm"
-        >
-          <span>
-            <span className="block font-medium">Test the in-app browser</span>
-            <span className="block text-xs text-muted">Connect, sign a message, send 0.000001 SOL to yourself</span>
-          </span>
-          <ExternalLink className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-        </button>
-
         <div className="mt-8">
           <SectionLabel>Recent activity</SectionLabel>
           {txs === null ? (
@@ -1045,7 +1032,15 @@ function WalletScreen({
               {txs.map((tx) => (
                 <li key={tx.signature}>
                   <a href={solscanTx(tx.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between px-3 py-3 text-sm">
-                    <span className="font-mono text-xs">{shortAddr(tx.signature)}</span>
+                    <span className="flex flex-col">
+                      {tx.ok && tx.deltaLamports !== null && tx.deltaLamports !== 0 ? (
+                        <span className={`text-sm font-medium tabular-nums ${tx.deltaLamports > 0 ? "text-emerald-400" : ""}`}>
+                          {tx.deltaLamports > 0 ? "+" : "−"}
+                          {formatSol(Math.abs(tx.deltaLamports))} SOL
+                        </span>
+                      ) : null}
+                      <span className="font-mono text-xs text-muted">{shortAddr(tx.signature)}</span>
+                    </span>
                     <span className={`flex items-center gap-1 text-xs ${tx.ok ? "text-muted" : "text-danger"}`}>
                       {tx.ok
                         ? tx.at

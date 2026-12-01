@@ -812,9 +812,26 @@ export async function getTokenAccounts(address: string): Promise<MainnetTokenAcc
   return out;
 }
 
-export type MainnetTx = { signature: string; at: number | null; ok: boolean };
+export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };
 
 export async function recentTxs(address: string): Promise<MainnetTx[]> {
-  const list = await conn().getSignaturesForAddress(new PublicKey(address), { limit: 10 }, "confirmed");
-  return list.map((s) => ({ signature: s.signature, at: s.blockTime ? s.blockTime * 1000 : null, ok: !s.err }));
+  const owner = new PublicKey(address);
+  const list = await conn().getSignaturesForAddress(owner, { limit: 10 }, "confirmed");
+  let deltas: Array<number | null> = list.map(() => null);
+  try {
+    const parsed = await conn().getParsedTransactions(
+      list.map((s) => s.signature),
+      { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+    );
+    deltas = parsed.map((tx) => {
+      const meta = tx?.meta;
+      if (!tx || !meta) return null;
+      const i = tx.transaction.message.accountKeys.findIndex((k) => k.pubkey.toBase58() === address);
+      if (i < 0 || meta.preBalances[i] === undefined || meta.postBalances[i] === undefined) return null;
+      return meta.postBalances[i] - meta.preBalances[i];
+    });
+  } catch {
+    /* amounts are best-effort; the list still shows */
+  }
+  return list.map((s, i) => ({ signature: s.signature, at: s.blockTime ? s.blockTime * 1000 : null, ok: !s.err, deltaLamports: deltas[i] ?? null }));
 }
