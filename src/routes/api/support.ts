@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { getRateStore } from "@/lib/rate-store";
 import { looksLikePhrase } from "@/lib/vela/support-kb";
 
 /**
@@ -6,17 +7,8 @@ import { looksLikePhrase } from "@/lib/vela/support-kb";
  * The destination lives only in the SUPPORT_EMAIL server env var; it is never
  * sent to the browser. Delivery uses FormSubmit (free, no API key).
  */
-const recent = new Map<string, number[]>();
-const WINDOW_MS = 10 * 60_000;
-const MAX_PER_WINDOW = 5;
-
-function limited(key: string): boolean {
-  const now = Date.now();
-  const hits = (recent.get(key) ?? []).filter((at) => now - at < WINDOW_MS);
-  hits.push(now);
-  recent.set(key, hits);
-  return hits.length > MAX_PER_WINDOW;
-}
+export const SUPPORT_WINDOW_MS = 10 * 60_000;
+export const SUPPORT_MAX_PER_WINDOW = 5;
 
 function clean(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
@@ -27,7 +19,7 @@ function clean(value: unknown, max: number): string {
   return kept.join("").trim().slice(0, max);
 }
 
-async function handle(request: Request): Promise<Response> {
+export async function handleSupport(request: Request): Promise<Response> {
   const to = process.env.SUPPORT_EMAIL?.trim();
   if (!to) return Response.json({ ok: false, error: "Support inbox is not configured yet." }, { status: 503 });
 
@@ -49,7 +41,10 @@ async function handle(request: Request): Promise<Response> {
     return Response.json({ ok: false, error: "That looks like a recovery phrase. Never share it, not even with support." }, { status: 400 });
   }
   const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
-  if (limited(ip)) return Response.json({ ok: false, error: "Too many messages. Try again in a few minutes." }, { status: 429 });
+  const limited = await getRateStore().consume(Date.now(), [
+    { key: `support:${ip}`, limit: SUPPORT_MAX_PER_WINDOW, windowMs: SUPPORT_WINDOW_MS, n: 1, algorithm: "sliding" },
+  ]);
+  if (!limited.ok) return Response.json({ ok: false, error: "Too many messages. Try again in a few minutes." }, { status: 429 });
 
   const message = [
     `Question: ${question}`,
@@ -100,5 +95,5 @@ async function handle(request: Request): Promise<Response> {
 }
 
 export const Route = createFileRoute("/api/support")({
-  server: { handlers: { POST: async ({ request }) => handle(request) } },
+  server: { handlers: { POST: async ({ request }) => handleSupport(request) } },
 });

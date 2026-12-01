@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { Keypair } from "@solana/web3.js";
 import {
   FakeRateStore,
   MemoryRateStore,
@@ -7,6 +8,7 @@ import {
   RATE_STORE_TIMEOUT_MS,
   RedisRateStore,
   createRateStore,
+  redisCredentials,
   getRateStore,
   resetRateStoreCache,
   setRateStore,
@@ -30,6 +32,11 @@ const originalKey = process.env.HELIUS_API_KEY;
 const originalOrigins = process.env.RPC_ALLOWED_ORIGINS;
 const originalUpstashUrl = process.env.UPSTASH_REDIS_REST_URL;
 const originalUpstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+const originalKvUrl = process.env.KV_REST_API_URL;
+const originalKvToken = process.env.KV_REST_API_TOKEN;
+const originalKvReadOnly = process.env.KV_REST_API_READ_ONLY_TOKEN;
+const originalKvUrlConn = process.env.KV_URL;
+const originalRedisUrl = process.env.REDIS_URL;
 const originalSupport = process.env.SUPPORT_EMAIL;
 const originalFaucet = process.env.DEVNET_FAUCET_SECRET;
 
@@ -48,6 +55,11 @@ afterEach(() => {
   restoreEnv("RPC_ALLOWED_ORIGINS", originalOrigins);
   restoreEnv("UPSTASH_REDIS_REST_URL", originalUpstashUrl);
   restoreEnv("UPSTASH_REDIS_REST_TOKEN", originalUpstashToken);
+  restoreEnv("KV_REST_API_URL", originalKvUrl);
+  restoreEnv("KV_REST_API_TOKEN", originalKvToken);
+  restoreEnv("KV_REST_API_READ_ONLY_TOKEN", originalKvReadOnly);
+  restoreEnv("KV_URL", originalKvUrlConn);
+  restoreEnv("REDIS_URL", originalRedisUrl);
   restoreEnv("SUPPORT_EMAIL", originalSupport);
   restoreEnv("DEVNET_FAUCET_SECRET", originalFaucet);
 });
@@ -131,9 +143,11 @@ describe("FakeRateStore", () => {
 });
 
 describe("createRateStore / getRateStore", () => {
-  it("uses an in-memory store when the Upstash env vars are unset", () => {
+  it("uses an in-memory store when neither Marketplace credential pair is set", () => {
     delete process.env.UPSTASH_REDIS_REST_URL;
     delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
     resetRateStoreCache();
     const store = createRateStore(process.env);
     assert.equal(store.backend, "memory");
@@ -141,15 +155,59 @@ describe("createRateStore / getRateStore", () => {
     assert.equal(getRateStore().backend, "memory");
   });
 
-  it("uses Redis when UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN are set", () => {
-    process.env.UPSTASH_REDIS_REST_URL = "https://example-redis.upstash.io";
-    process.env.UPSTASH_REDIS_REST_TOKEN = "example-token";
+  it("uses Redis when KV_REST_API_URL and KV_REST_API_TOKEN are set", () => {
+    process.env.KV_REST_API_URL = "https://example-kv.upstash.io";
+    process.env.KV_REST_API_TOKEN = "kv-write-token";
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
     resetRateStoreCache();
     const store = createRateStore(process.env);
     assert.equal(store.backend, "redis");
     assert.ok(store instanceof RedisRateStore);
     assert.equal(RATE_STORE_PREFIX, "rl:");
     assert.equal(RATE_STORE_TIMEOUT_MS, 300);
+    assert.deepEqual(redisCredentials(process.env), {
+      url: "https://example-kv.upstash.io",
+      token: "kv-write-token",
+    });
+  });
+
+  it("falls back to UPSTASH_REDIS_REST_URL and TOKEN when the KV pair is unset", () => {
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    process.env.UPSTASH_REDIS_REST_URL = "https://example-redis.upstash.io";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "example-token";
+    resetRateStoreCache();
+    const store = createRateStore(process.env);
+    assert.equal(store.backend, "redis");
+    assert.ok(store instanceof RedisRateStore);
+    assert.deepEqual(redisCredentials(process.env), {
+      url: "https://example-redis.upstash.io",
+      token: "example-token",
+    });
+  });
+
+  it("selects the KV write token over the Upstash pair and never uses the read-only token", () => {
+    process.env.KV_REST_API_URL = "https://example-kv.upstash.io";
+    process.env.KV_REST_API_TOKEN = "kv-write-token";
+    process.env.KV_REST_API_READ_ONLY_TOKEN = "kv-readonly-token";
+    process.env.KV_URL = "rediss://readonly-should-be-ignored";
+    process.env.REDIS_URL = "rediss://also-ignored";
+    process.env.UPSTASH_REDIS_REST_URL = "https://example-redis.upstash.io";
+    process.env.UPSTASH_REDIS_REST_TOKEN = "upstash-token";
+    assert.deepEqual(redisCredentials(process.env), {
+      url: "https://example-kv.upstash.io",
+      token: "kv-write-token",
+    });
+    assert.ok(createRateStore(process.env) instanceof RedisRateStore);
+
+    delete process.env.KV_REST_API_URL;
+    delete process.env.KV_REST_API_TOKEN;
+    delete process.env.UPSTASH_REDIS_REST_URL;
+    delete process.env.UPSTASH_REDIS_REST_TOKEN;
+    // Read-only token, KV_URL and REDIS_URL alone must not enable the Redis store.
+    assert.equal(redisCredentials(process.env), null);
+    assert.ok(createRateStore(process.env) instanceof MemoryRateStore);
   });
 });
 
@@ -231,7 +289,7 @@ describe("routes use the shared store", () => {
     const fake = new FakeRateStore();
     setRateStore(fake);
 
-    const fetch = (async () =>
+    const rpcFetch = (async () =>
       new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: 1 }), {
         status: 200,
         headers: { "content-type": "application/json" },
@@ -241,17 +299,16 @@ describe("routes use the shared store", () => {
       headers: { origin: EXT, "content-type": "application/json", "x-forwarded-for": "2.2.2.2" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBlockHeight" }),
     });
-    assert.equal((await handleRpcProxy(rpcReq, { fetch, now: () => 8_000_000 })).status, 200);
+    assert.equal((await handleRpcProxy(rpcReq, { fetch: rpcFetch, now: () => 8_000_000 })).status, 200);
     assert.ok(fake.calls.some((c) => c.method === "consume" && (c.ops ?? []).some((op) => op.key.includes("2.2.2.2"))));
 
     fake.calls.length = 0;
-    const wallet = "11111111111111111111111111111111";
+    const wallet = Keypair.generate().publicKey.toBase58();
     const xrayReq = new Request(`https://solportal-wallet.vercel.app/api/xray?address=${wallet}`, {
       headers: { "x-forwarded-for": "3.3.3.3" },
     });
-    await handleXrayRequest(xrayReq, {
-      fetch: (async () => new Response(JSON.stringify({ result: { value: { owner: "11111111111111111111111111111111", lamports: 0, data: ["", "base64"], executable: false, rentEpoch: 0 } } }))) as typeof fetch,
-    });
+    // Address validation precedes the limiter; the scan itself can fail — we only assert the store was used.
+    await handleXrayRequest(xrayReq);
     assert.ok(fake.calls.some((c) => c.method === "consume" && (c.ops ?? []).some((op) => /xray/.test(op.key) && op.key.includes("3.3.3.3"))));
 
     fake.calls.length = 0;
@@ -283,20 +340,26 @@ describe("routes use the shared store", () => {
 
     fake.calls.length = 0;
     process.env.SUPPORT_EMAIL = "owner@example.com";
+    const previousFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({ success: true }), { status: 200 })) as typeof fetch;
     const supportReq = new Request("https://solportal-wallet.vercel.app/api/support", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "6.6.6.6" },
       body: JSON.stringify({ question: "How do I back up my wallet phrase safely?" }),
     });
-    await handleSupport(supportReq);
+    try {
+      await handleSupport(supportReq);
+    } finally {
+      globalThis.fetch = previousFetch;
+    }
     const supportCall = fake.calls.find((c) => c.method === "consume" && (c.ops ?? []).some((op) => op.key.includes("6.6.6.6")));
     assert.ok(supportCall, "support should consume from the shared store");
     assert.equal(supportCall?.ops?.[0]?.limit, SUPPORT_MAX_PER_WINDOW);
     assert.equal(supportCall?.ops?.[0]?.algorithm, "sliding");
 
     fake.calls.length = 0;
-    // 64 secret-key bytes for a dummy devnet faucet wallet (never broadcast in this test).
-    process.env.DEVNET_FAUCET_SECRET = JSON.stringify(Array.from({ length: 64 }, (_, i) => i));
+    // A real keypair so faucetKey() accepts it; send() is stubbed and never broadcasts.
+    process.env.DEVNET_FAUCET_SECRET = JSON.stringify(Array.from(Keypair.generate().secretKey));
     const faucetReq = new Request("https://solportal-wallet.vercel.app/api/devnet-faucet", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "7.7.7.7" },

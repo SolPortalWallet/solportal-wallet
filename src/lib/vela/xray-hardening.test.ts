@@ -403,12 +403,12 @@ describe("handleXrayRequest", () => {
   });
 });
 
-it("M2: cold scans have a per-instance global budget per minute", () => {
+it("M2: cold scans have a shared global budget per minute", async () => {
   resetXrayLimits();
   const t = 50_000_000;
-  for (let i = 0; i < XRAY_GLOBAL_COLD_LIMIT; i++) assert.equal(takeColdScan(t + i), true);
-  assert.equal(takeColdScan(t + 1000), false);
-  assert.equal(takeColdScan(t + 60_000), true, "a new window refills it");
+  for (let i = 0; i < XRAY_GLOBAL_COLD_LIMIT; i++) assert.equal(await takeColdScan(t + i), true);
+  assert.equal(await takeColdScan(t + 1000), false);
+  assert.equal(await takeColdScan(t + 60_000), true, "a new window refills it");
   resetXrayLimits();
 });
 
