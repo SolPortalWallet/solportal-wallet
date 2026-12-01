@@ -29,6 +29,8 @@ export const XRAY_RATE_WINDOW_MS = 60_000;
 /** Most cold scans one serverless instance runs at once; more get a 429 "busy". Cache hits don't count. */
 export const XRAY_MAX_CONCURRENT = 6;
 export const XRAY_BUSY_RETRY_AFTER_S = 3;
+/** Cold (uncached) scans one instance starts per window, all callers together (audit M2: caps Helius spend). */
+export const XRAY_GLOBAL_COLD_LIMIT = 120;
 
 export const XRAY_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=600";
 export const XRAY_PARTIAL_CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=60";
@@ -43,6 +45,15 @@ export const XRAY_CORS_HEADERS: Record<string, string> = {
 // Fixed-window per-IP limiter, like /api/rpc and /api/client-error. Per serverless instance, best effort.
 const hits = new Map<string, { n: number; t: number }>();
 let active = 0;
+let cold = { n: 0, t: 0 };
+
+/** Takes one cold-scan slot from the per-instance global budget; false when it's spent for this window. */
+export function takeColdScan(now: number): boolean {
+  if (now - cold.t >= XRAY_RATE_WINDOW_MS) cold = { n: 0, t: now };
+  if (cold.n >= XRAY_GLOBAL_COLD_LIMIT) return false;
+  cold.n += 1;
+  return true;
+}
 
 function overLimit(ip: string, now: number): number | null {
   if (hits.size > 10_000) {
@@ -91,6 +102,9 @@ export async function handleXrayRequest(request: Request, deps?: XrayDeps): Prom
   if (!warm && active >= XRAY_MAX_CONCURRENT) {
     return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
   }
+  if (!warm && !takeColdScan(Date.now())) {
+    return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
+  }
   if (!warm) active += 1;
   try {
     const report = await loadXray(address, deps);
@@ -114,4 +128,5 @@ export async function handleXrayRequest(request: Request, deps?: XrayDeps): Prom
 export function resetXrayLimits(): void {
   hits.clear();
   active = 0;
+  cold = { n: 0, t: 0 };
 }
