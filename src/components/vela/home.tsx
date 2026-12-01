@@ -40,7 +40,7 @@ function PlaygroundEmptyHome({ net }: { net: WalletNetworkState }) {
     <div className="px-5 pt-5 pb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
         <SectionLabel>Playground</SectionLabel>
-        {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <PlaygroundPrompt
         title="No Playground wallet yet"
@@ -103,9 +103,9 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
 
   return (
     <div className="px-5 pt-5 pb-6">
-      {net.vault ? (
+      {net.showPill ? (
         <div className="mb-3 flex items-center justify-between gap-2">
-          <SectionLabel>Sandbox</SectionLabel>
+          <SectionLabel>Practice mode</SectionLabel>
           <NetworkPill network={net.network} onChange={net.setNetwork} />
         </div>
       ) : null}

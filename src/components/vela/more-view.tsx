@@ -4,6 +4,11 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 // After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
+// Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
+const MainnetStakePage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetStakePage })));
+const MainnetActivityPage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetActivityPage })));
+const MainnetSitesPage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetSitesPage })));
+const MainnetSecurityPage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetSecurityPage })));
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -15,6 +20,7 @@ import {
   Copy,
   CreditCard,
   Eye,
+  FlaskConical,
   GraduationCap,
   History,
   Images,
@@ -52,7 +58,7 @@ import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
-import { isPlaygroundOnlyRoute, useWalletNetwork } from "@/lib/vela/network";
+import { isMainnetRoute, isPlaygroundOnlyRoute, playgroundGate, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
@@ -65,10 +71,25 @@ const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 export function MoreView() {
   const more = useVela((state) => state.more);
   const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
-  const { network } = useWalletNetwork();
+  const { network, ready } = useWalletNetwork();
 
-  // A mainnet-only device has no Playground wallet: sandbox pages explain instead of showing demo data.
-  if (!hasPlayground && isPlaygroundOnlyRoute(more, network)) return <PlaygroundOnlyPage route={more} />;
+  // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
+  if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;
+
+  // Playground-only pages explain instead of showing demo data: with no Playground wallet they offer
+  // to make one; on Mainnet with one they offer Practice mode. Stake, Activity, Sites and Security
+  // have Mainnet versions.
+  const gate = playgroundGate(more, { network, hasPlayground });
+  if (gate !== "open") return <PlaygroundOnlyPage route={more} gate={gate} />;
+  if (isMainnetRoute(more, network)) {
+    const title = MAINNET_TITLES[more] ?? "Mainnet";
+    const Page = more === "stake" ? MainnetStakePage : more === "activity" ? MainnetActivityPage : more === "sites" ? MainnetSitesPage : MainnetSecurityPage;
+    return (
+      <Suspense fallback={<PageBar title={title} />}>
+        <Page />
+      </Suspense>
+    );
+  }
 
   if (more === "devnet")
     return (
@@ -100,6 +121,7 @@ export function MoreView() {
 function MoreRoot() {
   const setMore = useVela((state) => state.setMore);
   const setSheet = useVela((state) => state.setSheet);
+  const setToast = useVela((state) => state.setToast);
   const wallet = useVela((state) => state.wallet);
   const revenue = useVela((state) => state.revenue);
   const resetWallet = useVela((state) => state.resetWallet);
@@ -115,7 +137,8 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
-  const { network: buyNetwork, vault: mainnetVault, mainnetName } = useWalletNetwork();
+  const { network: buyNetwork, vault: mainnetVault, mainnetName, practice, setNetwork } = useWalletNetwork();
+  const onMainnet = buyNetwork === "mainnet";
   // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden.
   const mainnetOnly = !wallet && !watchAddress && Boolean(mainnetVault);
 
@@ -189,9 +212,23 @@ function MoreRoot() {
 
 
         <SettingsGroup title="Wallet">
-          <SettingsRow icon={History} tone="gold" title="Activity" subtitle="Swaps, dApps, fiat, stake, and burns" value={activity.length || undefined} onClick={() => setMore("activity")} />
+          <SettingsRow
+            icon={History}
+            tone="gold"
+            title="Activity"
+            subtitle={onMainnet ? "Your Mainnet transactions, on Solscan" : "Swaps, dApps, fiat, stake, and burns"}
+            value={onMainnet ? undefined : activity.length || undefined}
+            onClick={() => setMore("activity")}
+          />
           <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
-          <SettingsRow icon={Link2} tone="blue" title="Connected sites" subtitle="Permissions granted in Explore" value={connected.length || "None"} onClick={() => setMore("sites")} />
+          <SettingsRow
+            icon={Link2}
+            tone="blue"
+            title="Connected sites"
+            subtitle={onMainnet ? "Mainnet connections end when you close a site" : "Permissions granted in Explore"}
+            value={onMainnet ? "None" : connected.length || "None"}
+            onClick={() => setMore("sites")}
+          />
           <SettingsRow icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
           <SettingsRow icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           <SettingsRow icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
@@ -199,7 +236,14 @@ function MoreRoot() {
         </SettingsGroup>
 
         <SettingsGroup title="Earn & Buy">
-          <SettingsRow icon={Layers} tone="sky" title="Stake" subtitle="Liquid or native SOL staking" value={wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined} onClick={() => setMore("stake")} />
+          <SettingsRow
+            icon={Layers}
+            tone="sky"
+            title="Stake"
+            subtitle={onMainnet ? "Liquid staking: JitoSOL or mSOL" : "Liquid or native SOL staking"}
+            value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
+            onClick={() => setMore("stake")}
+          />
           <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card via MoonPay (test mode)"} onClick={() => setMore("buy")} />
         </SettingsGroup>
 
@@ -208,7 +252,7 @@ function MoreRoot() {
             icon={KeyRound}
             tone="amber"
             title="Recovery & security"
-            subtitle={wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
+            subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
             onClick={() => setMore("security")}
           />
         </SettingsGroup>
@@ -218,13 +262,28 @@ function MoreRoot() {
           <SettingsRow icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
           <SettingsRow icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
           <SettingsRow icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
+          {mainnetVault ? (
+            <SettingsRow
+              icon={FlaskConical}
+              tone="lime"
+              title="Practice mode (test SOL)"
+              subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
+              value={practice ? "On" : "Off"}
+              onClick={() => {
+                setNetwork(practice ? "mainnet" : "sandbox");
+                setToast(practice ? "Back on Mainnet" : "Practice mode on · test SOL only");
+              }}
+            />
+          ) : null}
         </SettingsGroup>
 
-        <SettingsGroup title="Owner">
-          <SettingsRow icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
-        </SettingsGroup>
+        {onMainnet ? null : (
+          <SettingsGroup title="Owner">
+            <SettingsRow icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
+          </SettingsGroup>
+        )}
 
-        {wallet ? (
+        {wallet && !onMainnet ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
             <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
@@ -373,10 +432,41 @@ const PLAYGROUND_TITLES: Record<string, string> = {
   buy: "Buy crypto",
 };
 
-function PlaygroundOnlyPage({ route }: { route: string }) {
-  const { vault } = useWalletNetwork();
+const MAINNET_TITLES: Record<string, string> = {
+  stake: "Stake",
+  activity: "Activity",
+  sites: "Connected sites",
+  security: "Security",
+};
+
+const PRACTICE_DETAIL: Record<string, string> = {
+  rewards: "Daily rewards give free trades in the Playground. They aren't on Mainnet.",
+  revenue: "Revenue shows simulated fees from the Playground. Mainnet fees are off.",
+};
+
+function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-playground" | "practice-mode" }) {
+  const { vault, setNetwork } = useWalletNetwork();
+  const title = PLAYGROUND_TITLES[route] ?? "Playground";
+  if (gate === "practice-mode") {
+    return (
+      <SubPage title={title}>
+        <div className="rounded-card border border-line bg-surface p-4">
+          <div className="flex items-start gap-3">
+            <IconTile icon={FlaskConical} tone="lime" />
+            <div className="min-w-0">
+              <p className="font-semibold">Practice mode only</p>
+              <p className="mt-1 text-sm text-pretty text-muted">{PRACTICE_DETAIL[route] ?? "This runs in the Playground with test SOL. Nothing broadcasts."}</p>
+            </div>
+          </div>
+          <div className="mt-4">
+            <PrimaryButton onClick={() => setNetwork("sandbox")}>Open in Practice mode</PrimaryButton>
+          </div>
+        </div>
+      </SubPage>
+    );
+  }
   return (
-    <SubPage title={PLAYGROUND_TITLES[route] ?? "Playground"}>
+    <SubPage title={title}>
       <PlaygroundPrompt mainnet={Boolean(vault)} />
     </SubPage>
   );

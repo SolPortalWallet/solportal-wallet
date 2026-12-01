@@ -14,6 +14,10 @@ import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reloa
 
 export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
 
+/** Wording for the sheet; Stake reuses the swap confirm with its own words. */
+export type SwapConfirmLabels = { title: string; idle: string; busy: string; verb: string };
+const SWAP_LABELS: SwapConfirmLabels = { title: "Confirm swap", idle: "Swipe to swap", busy: "Swapping…", verb: "Swapped" };
+
 /** A quote older than this can't be swiped; the user refreshes it first. */
 export const QUOTE_MAX_AGE_MS = 40_000;
 
@@ -47,7 +51,9 @@ export function MainnetSwapConfirm({
   onClose,
   onRefresh,
   onFinished,
+  labels = SWAP_LABELS,
 }: {
+  labels?: SwapConfirmLabels;
   prepared: PreparedSwap;
   input: SwapSideInfo;
   output: SwapSideInfo;
@@ -101,7 +107,7 @@ export function MainnetSwapConfirm({
       <MainnetSuccessSheet
         amount={`${formatAmt(outUi, 6)} ${output.symbol}`}
         usd={outPrice > 0 ? `≈ ${formatUsd(outUi * outPrice)}` : null}
-        subline={`Swapped ${formatAmt(inUi, 6)} ${input.symbol} → ${formatAmt(outUi, 6)} ${output.symbol}`}
+        subline={`${labels.verb} ${formatAmt(inUi, 6)} ${input.symbol} → ${formatAmt(outUi, 6)} ${output.symbol}`}
         signatures={[stage.sig]}
         onClose={onFinished}
       />
@@ -132,10 +138,10 @@ export function MainnetSwapConfirm({
   }
 
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-end overscroll-contain bg-black/60" role="dialog" aria-modal="true" aria-label="Confirm mainnet swap">
+    <div className="absolute inset-0 z-40 flex flex-col justify-end overscroll-contain bg-black/60" role="dialog" aria-modal="true" aria-label={`${labels.title} (mainnet)`}>
       <div className="max-h-[92%] overflow-y-auto overscroll-contain rounded-t-[28px] border-t border-[#e0b86a]/30 bg-bg px-5 pt-4 pb-8">
         <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">Confirm swap</h2>
+          <h2 className="text-lg font-semibold">{labels.title}</h2>
           {stage.kind === "confirm" || stage.kind === "error" ? (
             <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 place-items-center text-muted">
               <X className="size-5" />
@@ -213,9 +219,9 @@ export function MainnetSwapConfirm({
             ) : stage.kind === "confirm" ? (
               <div className="mt-3">
                 <SwipeToConfirm
-                  label={`Swipe to swap ${formatAmt(inUi, 6)} ${input.symbol} for ${output.symbol}. Press Enter or Space to swap.`}
-                  idleText="Swipe to swap"
-                  busyText="Swapping…"
+                  label={`${labels.idle} ${formatAmt(inUi, 6)} ${input.symbol} for ${output.symbol}. Press Enter or Space to confirm.`}
+                  idleText={labels.idle}
+                  busyText={labels.busy}
                   disabled={!canSwipe}
                   onConfirm={() => void swap()}
                   onDragChange={(d) => {
