@@ -19,7 +19,8 @@ import {
  * so the reserve is small and capped, third parties cannot drain it, and it
  * never grants more than the normal per-IP caps.
  */
-const APP = "https://solportalwallet.com";
+const APP = "https://app.solportalwallet.com";
+const APEX = "https://solportalwallet.com";
 const ALIAS = "https://solportal-wallet.vercel.app";
 
 afterEach(() => {
@@ -40,8 +41,10 @@ describe("M2 reserved first-party X-ray cold budget", () => {
     const url = `${APP}/api/xray?address=x`;
     assert.equal(isXrayFirstParty(new Request(url, { headers: { origin: APP } })), true);
     assert.equal(isXrayFirstParty(new Request(url, { headers: { referer: `${APP}/xray` } })), true);
+    assert.equal(isXrayFirstParty(new Request(url, { headers: { origin: APEX } })), true);
     assert.equal(isXrayFirstParty(new Request(url, { headers: { origin: ALIAS } })), true);
     assert.equal(isXrayFirstParty(new Request(url, { headers: { origin: "https://www.solportalwallet.com" } })), true);
+    assert.equal(isXrayFirstParty(new Request(`${APEX}/api/xray?address=x`, { headers: { origin: APEX } })), true);
     assert.equal(isXrayFirstParty(new Request(`${ALIAS}/api/xray?address=x`, { headers: { origin: ALIAS } })), true);
     assert.equal(isXrayFirstParty(new Request("https://solportal-wallet-git-preview.vercel.app/api/xray", { headers: { origin: "https://solportal-wallet-git-preview.vercel.app" } })), true);
     assert.equal(isXrayFirstParty(new Request(url, { headers: { origin: "https://evil.example" } })), false);
