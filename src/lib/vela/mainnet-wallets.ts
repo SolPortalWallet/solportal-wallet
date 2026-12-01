@@ -107,6 +107,14 @@ export function listWallets(store: KeyValueStore): MainnetWallet[] {
     seen.add(e.address);
     out.push({ ...e, primary: false });
   }
+  // Two wallets with the same name look like one wallet on Home and in the switcher. Tell them apart.
+  const used = new Set<string>();
+  for (const w of out) {
+    let name = w.name;
+    if (used.has(name.toLowerCase())) name = `${w.name.slice(0, MAX_NAME_LENGTH - 7)} ${w.address.slice(0, 4)}…`;
+    used.add(name.toLowerCase());
+    w.name = name;
+  }
   return out;
 }
 
