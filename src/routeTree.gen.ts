@@ -37,6 +37,7 @@ import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -178,6 +179,11 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
+  id: '/api/xray_/og',
+  path: '/api/xray/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -208,6 +214,7 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xray/og': typeof ApiXrayOgRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -238,6 +245,7 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xray/og': typeof ApiXrayOgRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -269,6 +277,7 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xray_/og': typeof ApiXrayOgRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -301,6 +310,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xray/og'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -331,6 +341,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xray/og'
   id:
     | '__root__'
     | '/'
@@ -361,6 +372,7 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xray_/og'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -392,6 +404,7 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  ApiXrayOgRoute: typeof ApiXrayOgRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -592,6 +605,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/xray_/og': {
+      id: '/api/xray_/og'
+      path: '/api/xray/og'
+      fullPath: '/api/xray/og'
+      preLoaderRoute: typeof ApiXrayOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -624,6 +644,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  ApiXrayOgRoute: ApiXrayOgRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

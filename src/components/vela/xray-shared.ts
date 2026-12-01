@@ -28,12 +28,20 @@ export function fmtSol(value: number): string {
 export type CheckSummary = { key: "delegates" | "spam" | "empty"; label: string; count: number; severity: Severity; short: string };
 
 export function checkSummaries(report: XrayReport): CheckSummary[] {
-  const d = report.delegates.length;
-  const s = report.spam.length;
-  const e = report.empty.length;
+  return checkSummariesFromCounts({
+    delegates: report.delegates.length,
+    spam: report.spam.length,
+    empty: report.empty.length,
+    emptyRentSol: report.emptyRentSol,
+  });
+}
+
+/** Same three checks from bare counts (the signed share-link summary has no row details). */
+export function checkSummariesFromCounts(c: { delegates: number; spam: number; empty: number; emptyRentSol: number }): CheckSummary[] {
+  const { delegates: d, spam: s, empty: e } = c;
   return [
     { key: "delegates", label: "Token delegates", count: d, severity: d ? "danger" : "ok", short: d ? `${d} active` : "None" },
     { key: "spam", label: "Likely spam tokens", count: s, severity: s ? "warn" : "ok", short: s ? `${s} found` : "None" },
-    { key: "empty", label: "Empty token accounts", count: e, severity: e ? "info" : "ok", short: e ? `${e} · ~${fmtSol(report.emptyRentSol)}` : "None" },
+    { key: "empty", label: "Empty token accounts", count: e, severity: e ? "info" : "ok", short: e ? `${e} · ~${fmtSol(c.emptyRentSol)}` : "None" },
   ];
 }

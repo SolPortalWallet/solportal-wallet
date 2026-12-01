@@ -11,20 +11,23 @@ import {
   FileCheck2,
   Fuel,
   Gift,
+  ImageDown,
   KeyRound,
+  Link2,
   PenOff,
   Radar,
   RotateCcw,
   ScanLine,
-  Share2,
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, XRAY_SITE_URL, type XrayReport } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport } from "@/lib/vela/xray";
+import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 
-type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; report: XrayReport };
+type ScanResult = XrayReport & { share?: XrayShareParams | null };
+type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; report: ScanResult };
 
 const LOGO_SRC = "/icons/icon-512.png";
 
@@ -136,12 +139,12 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
     setState({ kind: "loading" });
     try {
       const res = await fetch(`/api/xray?address=${encodeURIComponent(address)}`);
-      const body = (await res.json().catch(() => null)) as (XrayReport & { error?: string }) | null;
+      const body = (await res.json().catch(() => null)) as (ScanResult & { error?: string }) | null;
       if (!res.ok || !body || body.error) throw new Error(body?.error ?? "Couldn't scan that wallet. Try again in a moment.");
       setState({ kind: "done", report: body });
-      const url = new URL(window.location.href);
-      url.searchParams.set("address", address);
-      window.history.replaceState(null, "", url.toString());
+      // The address bar becomes the share link (signed summary when available), so copying it shares the card too.
+      const query = body.share ? shareQuery(body.share) : shareQuery({ address });
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}?${query}`);
     } catch (error) {
       setState({ kind: "error", message: error instanceof Error ? error.message : "Scan failed." });
     }
@@ -172,9 +175,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const reset = () => {
     setState({ kind: "idle" });
     setInput("");
-    const url = new URL(window.location.href);
-    url.searchParams.delete("address");
-    window.history.replaceState(null, "", url.toString());
+    window.history.replaceState(window.history.state, "", window.location.pathname);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -395,22 +396,86 @@ function ScanningState() {
 
 // ---------- results ----------
 
-function ScoreRing({ score, color, grade }: { score: number; color: string; grade: string }) {
+const REVEAL_MS = 1750;
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
+}
+
+/** Ease-out with a soft landing, so the sweep decelerates into the final score. */
+function easeOutQuart(t: number): number {
+  return 1 - (1 - t) ** 4;
+}
+
+/**
+ * Animated grade reveal. One rAF loop writes the ring's dashoffset + rotation and the count-up straight to the
+ * DOM (no React re-render per frame, compositor-friendly on iPhone), then flips `landed` once, which CSS turns into
+ * the grade pop, ring glow pulse and the title fade (see .xray-grade / .xray-after-reveal). Reduced motion lands
+ * immediately.
+ */
+function ScoreRing({ score, color, grade, onLanded }: { score: number; color: string; grade: string; onLanded: () => void }) {
   const size = 184;
   const stroke = 14;
   const r = (size - stroke) / 2;
   const c = 2 * Math.PI * r;
-  const [offset, setOffset] = useState(c);
+  const target = Math.max(0, Math.min(100, Math.round(score)));
+  const finalOffset = c * (1 - Math.max(target, 0.5) / 100);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const arcRef = useRef<SVGCircleElement>(null);
+  const bigRef = useRef<HTMLSpanElement>(null);
+  const smallRef = useRef<HTMLSpanElement>(null);
+  const landedRef = useRef(onLanded);
+  landedRef.current = onLanded;
+
   useEffect(() => {
-    const id = window.requestAnimationFrame(() => setOffset(c * (1 - Math.max(0, Math.min(100, score)) / 100)));
-    return () => window.cancelAnimationFrame(id);
-  }, [c, score]);
+    const svg = svgRef.current;
+    const arc = arcRef.current;
+    const big = bigRef.current;
+    const small = smallRef.current;
+    if (!svg || !arc || !big || !small) return;
+    const paint = (t: number) => {
+      const e = easeOutQuart(t);
+      const value = Math.round(target * e);
+      arc.style.strokeDashoffset = String(c - (c - finalOffset) * e);
+      // A short spin that unwinds as the arc lands at 12 o'clock.
+      svg.style.transform = `rotate(${-90 - 200 * (1 - e)}deg)`;
+      big.textContent = String(value);
+      small.textContent = `${value} / 100`;
+    };
+    if (prefersReducedMotion()) {
+      paint(1);
+      landedRef.current();
+      return;
+    }
+    let raf = 0;
+    let start = 0;
+    let done = false;
+    const tick = (now: number) => {
+      if (!start) start = now;
+      const t = Math.min(1, (now - start) / REVEAL_MS);
+      paint(t);
+      if (t < 1) raf = window.requestAnimationFrame(tick);
+      else if (!done) {
+        done = true;
+        landedRef.current();
+      }
+    };
+    paint(0);
+    raf = window.requestAnimationFrame(tick);
+    return () => window.cancelAnimationFrame(raf);
+  }, [c, finalOffset, target]);
+
   return (
-    <div className="relative mx-auto" style={{ width: size, height: size }}>
-      <div className="absolute inset-0 rounded-full" style={{ background: `radial-gradient(circle, ${color}2e 0%, ${color}10 45%, transparent 70%)` }} aria-hidden />
-      <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="relative -rotate-90" aria-hidden>
+    <div className="relative mx-auto" style={{ width: size, height: size }} role="img" aria-label={`Grade ${grade}, ${target} out of 100`}>
+      <div
+        className="xray-ring-glow absolute inset-0 rounded-full"
+        style={{ background: `radial-gradient(circle, ${color}33 0%, ${color}12 45%, transparent 70%)` }}
+        aria-hidden
+      />
+      <svg ref={svgRef} width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="xray-ring-svg relative overflow-visible" aria-hidden>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgb(255 255 255 / 0.07)" strokeWidth={stroke} />
         <circle
+          ref={arcRef}
           cx={size / 2}
           cy={size / 2}
           r={r}
@@ -419,15 +484,25 @@ function ScoreRing({ score, color, grade }: { score: number; color: string; grad
           strokeWidth={stroke}
           strokeLinecap="round"
           strokeDasharray={c}
-          strokeDashoffset={offset}
-          className="xray-ring-draw"
+          strokeDashoffset={c}
+          style={{ filter: `drop-shadow(0 0 6px ${color}66)` }}
         />
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="text-6xl leading-none font-bold tracking-tight" style={{ color }}>
-          {grade}
+      <div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden>
+        <span className="relative grid h-[60px] place-items-center">
+          <span ref={bigRef} className="xray-count col-start-1 row-start-1 text-5xl leading-none font-semibold tracking-tight text-fg/85 tabular-nums">
+            0
+          </span>
+          <span
+            className="xray-grade col-start-1 row-start-1 text-6xl leading-none font-bold tracking-tight"
+            style={{ color, ["--grade-glow" as string]: `${color}99` }}
+          >
+            {grade}
+          </span>
         </span>
-        <span className="mt-2 text-sm font-medium text-muted tabular-nums">{score} / 100</span>
+        <span ref={smallRef} className="mt-2 text-sm font-medium text-muted tabular-nums">
+          0 / 100
+        </span>
       </div>
     </div>
   );
@@ -458,34 +533,76 @@ function CopyAddress({ address }: { address: string }) {
   );
 }
 
-function Report({ report, onReset }: { report: XrayReport; onReset: () => void }) {
+function XLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117l11.966 15.644Z" />
+    </svg>
+  );
+}
+
+/** The link to post: signed (so its preview shows this grade card) when the server could sign it. */
+function shareLinkFor(report: ScanResult): string {
+  const query = report.share ? shareQuery(report.share) : shareQuery({ address: report.address });
+  return `${window.location.origin}/xray?${query}`;
+}
+
+function Report({ report, onReset }: { report: ScanResult; onReset: () => void }) {
   const { score, stats } = report;
   const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
   const summaries = checkSummaries(report);
   const issues = summaries.filter((s) => s.severity !== "ok").length;
-  const [shareUrl, setShareUrl] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [landed, setLanded] = useState(false);
+  const [cardUrl, setCardUrl] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState(false);
+  const [copied, setCopied] = useState(false);
   const fileName = `solportal-xray-${truncateAddress(report.address).replace("…", "-")}.png`;
+  const shareText = `This wallet scored ${score.grade} (${score.score}/100) on SolPortal Wallet X-ray: ${score.title}. X-ray yours 👇`;
+  const onLanded = useCallback(() => setLanded(true), []);
 
   useEffect(
     () => () => {
-      if (shareUrl) URL.revokeObjectURL(shareUrl);
+      if (cardUrl) URL.revokeObjectURL(cardUrl);
     },
-    [shareUrl],
+    [cardUrl],
   );
 
-  const makeCard = async () => {
-    setBusy(true);
+  const shareLink = async () => {
+    const url = shareLinkFor(report);
+    const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
+    const touch = window.matchMedia?.("(pointer: coarse)").matches;
+    if (touch && typeof nav.share === "function") {
+      try {
+        await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, url });
+        return;
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") return;
+        // Share sheet unavailable: fall through to copy.
+      }
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2000);
+    } catch {
+      window.prompt("Copy this link", url);
+    }
+  };
+
+  const postOnX = () => {
+    const intent = new URL("https://x.com/intent/post");
+    intent.searchParams.set("text", shareText);
+    intent.searchParams.set("url", shareLinkFor(report));
+    window.open(intent.toString(), "_blank", "noopener,noreferrer");
+  };
+
+  const saveCard = async () => {
+    setDrawing(true);
     try {
       const blob = await renderShareCard(report);
-      setShareUrl(URL.createObjectURL(blob));
-      const file = new File([blob], fileName, { type: "image/png" });
-      const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-      if (nav.canShare?.({ files: [file] })) {
-        await nav.share({ files: [file], title: "My Wallet X-ray", text: `My wallet got ${score.grade}: ${score.title}. X-ray yours: https://${XRAY_SITE_URL}` }).catch(() => {});
-      }
+      setCardUrl(URL.createObjectURL(blob));
     } finally {
-      setBusy(false);
+      setDrawing(false);
     }
   };
 
@@ -497,15 +614,17 @@ function Report({ report, onReset }: { report: XrayReport; onReset: () => void }
       <div className="grid gap-4 lg:grid-cols-[360px_1fr] lg:items-start">
         {/* Score */}
         <div className="space-y-4 lg:sticky lg:top-20">
-          <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center">
+          <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center" data-landed={landed ? "true" : "false"}>
             <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg, transparent, ${color}aa, transparent)` }} aria-hidden />
             <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">Safety report card</p>
             <div className="mt-5">
-              <ScoreRing score={score.score} color={color} grade={score.grade} />
+              <ScoreRing score={score.score} color={color} grade={score.grade} onLanded={onLanded} />
             </div>
-            <h2 className="mt-5 text-2xl font-semibold tracking-tight text-balance">{score.title}</h2>
-            <p className="mt-1 text-sm text-muted">{issues === 0 ? "All 3 safety checks are clear" : `${issues} of 3 checks need a look`}</p>
-            <div className="mt-4">
+            <h2 className="xray-after-reveal mt-5 text-2xl font-semibold tracking-tight text-balance">{score.title}</h2>
+            <p className="xray-after-reveal mt-1 text-sm text-muted" style={{ ["--reveal-delay" as string]: "380ms" }}>
+              {issues === 0 ? "All 3 safety checks are clear" : `${issues} of 3 checks need a look`}
+            </p>
+            <div className="xray-after-reveal mt-4" style={{ ["--reveal-delay" as string]: "480ms" }}>
               <CopyAddress address={report.address} />
             </div>
             {report.tokenAccounts === 0 && stats.scannedTxs === 0 ? (
@@ -515,30 +634,47 @@ function Report({ report, onReset }: { report: XrayReport; onReset: () => void }
             ) : null}
           </div>
 
-          <div className="grid grid-cols-[auto_1fr] gap-3">
+          <div className="grid grid-cols-2 gap-3">
             <button
               type="button"
-              onClick={() => void makeCard()}
-              disabled={busy}
-              className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-5 text-[15px] font-semibold text-fg transition hover:border-accent/50 disabled:opacity-50"
+              onClick={() => void shareLink()}
+              className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-4 text-[15px] font-semibold text-fg transition hover:border-accent/50"
             >
-              <Share2 className="size-[18px]" aria-hidden />
-              {busy ? "Drawing…" : "Share"}
+              {copied ? <Check className="size-[18px] text-[#14f195]" aria-hidden /> : <Link2 className="size-[18px]" aria-hidden />}
+              {copied ? "Link copied" : "Share link"}
             </button>
-            <a href={fixHref} className="xray-cta flex h-12 items-center justify-center gap-2 rounded-control px-3 text-[15px] font-semibold whitespace-nowrap text-on-accent">
-              <Wrench className="size-[18px]" aria-hidden />
-              Fix it in SolPortal
-            </a>
+            <button
+              type="button"
+              onClick={postOnX}
+              className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-black px-4 text-[15px] font-semibold text-fg transition hover:border-accent/50"
+            >
+              <XLogo className="size-4" />
+              Post on X
+            </button>
           </div>
-          <button type="button" onClick={onReset} className="mx-auto flex items-center gap-1.5 text-sm text-muted hover:text-accent">
-            <RotateCcw className="size-3.5" aria-hidden />
-            Scan another wallet
-          </button>
+          <span className="sr-only" aria-live="polite">
+            {copied ? "Share link copied" : ""}
+          </span>
+          <a href={fixHref} className="xray-cta flex h-12 items-center justify-center gap-2 rounded-control px-3 text-[15px] font-semibold whitespace-nowrap text-on-accent">
+            <Wrench className="size-[18px]" aria-hidden />
+            Fix it in SolPortal
+          </a>
+          <div className="flex items-center justify-center gap-5 text-sm text-muted">
+            <button type="button" onClick={() => void saveCard()} disabled={drawing} className="flex items-center gap-1.5 hover:text-accent disabled:opacity-50">
+              <ImageDown className="size-3.5" aria-hidden />
+              {drawing ? "Drawing…" : "Save card image"}
+            </button>
+            <span className="h-3.5 w-px bg-white/15" aria-hidden />
+            <button type="button" onClick={onReset} className="flex items-center gap-1.5 hover:text-accent">
+              <RotateCcw className="size-3.5" aria-hidden />
+              Scan another
+            </button>
+          </div>
 
-          {shareUrl ? (
+          {cardUrl ? (
             <div className="xray-glass xray-fade-up rounded-card p-3">
-              <img src={shareUrl} alt={`Share card: grade ${score.grade}, ${score.title}`} className="w-full rounded-xl" />
-              <a href={shareUrl} download={fileName} className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm font-medium hover:border-accent/50">
+              <img src={cardUrl} alt={`Share card: grade ${score.grade}, ${score.title}`} className="w-full rounded-xl" />
+              <a href={cardUrl} download={fileName} className="mt-3 flex h-11 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm font-medium hover:border-accent/50">
                 <Download className="size-4" aria-hidden />
                 Download PNG
               </a>

@@ -397,8 +397,81 @@
   animation: xray-fade-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-.xray-ring-draw {
-  transition: stroke-dashoffset 1100ms cubic-bezier(0.2, 0.8, 0.2, 1);
+/* Grade reveal: the ring sweep + count-up run in JS (rAF, transform/dashoffset only); these finish the landing. */
+.xray-ring-svg {
+  transform: rotate(-90deg);
+  will-change: transform;
+}
+
+.xray-count {
+  transition:
+    opacity 220ms ease-out,
+    transform 260ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+[data-landed="true"] .xray-count {
+  opacity: 0;
+  transform: scale(0.6);
+}
+
+.xray-grade {
+  opacity: 0;
+  transform: scale(0.35);
+}
+
+[data-landed="true"] .xray-grade {
+  animation: xray-grade-pop 620ms cubic-bezier(0.18, 1.5, 0.4, 1) forwards;
+}
+
+[data-landed="true"] .xray-ring-glow {
+  animation: xray-ring-pulse 900ms ease-out forwards;
+}
+
+.xray-ring-glow {
+  opacity: 0.55;
+}
+
+.xray-after-reveal {
+  opacity: 0;
+  transform: translateY(8px);
+}
+
+[data-landed="true"] .xray-after-reveal {
+  animation: xray-fade-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  animation-delay: var(--reveal-delay, 260ms);
+}
+
+@keyframes xray-grade-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.35);
+    text-shadow: 0 0 0 transparent;
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.14);
+    text-shadow: 0 0 34px var(--grade-glow);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    text-shadow: 0 0 18px var(--grade-glow);
+  }
+}
+
+@keyframes xray-ring-pulse {
+  0% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  35% {
+    opacity: 1;
+    transform: scale(1.12);
+  }
+  100% {
+    opacity: 0.8;
+    transform: scale(1);
+  }
 }
 
 .xray-progress {
@@ -453,5 +526,21 @@
   .xray-ping,
   .xray-shimmer::after {
     animation: none;
+  }
+
+  [data-landed="true"] .xray-grade,
+  [data-landed="true"] .xray-ring-glow,
+  [data-landed="true"] .xray-after-reveal {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+
+  [data-landed="true"] .xray-grade {
+    text-shadow: 0 0 18px var(--grade-glow);
+  }
+
+  .xray-count {
+    transition: none;
   }
 }

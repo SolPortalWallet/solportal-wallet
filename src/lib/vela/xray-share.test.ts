@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import { afterEach, beforeEach, describe, it } from "node:test";
+import { gradeWallet } from "./xray.ts";
+import {
+  canonicalShareString,
+  parseShareParams,
+  pickShareParams,
+  shareOgDescription,
+  shareOgTitle,
+  shareQuery,
+  summaryToParams,
+  type XrayShareSummary,
+} from "./xray-share.ts";
+import { signShareSummary, signedShareParams, verifyShareParams } from "./xray-share.server.ts";
+import { OG_CACHE_FALLBACK, OG_CACHE_SIGNED, renderXrayOg } from "./xray-og.server.ts";
+import { handleXrayOg } from "../../routes/api/xray_.og.ts";
+
+const ADDR = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
+const MESSY: XrayShareSummary = { address: ADDR, grade: "F", score: 47, delegates: 2, spam: 7, empty: 9, rentLamports: 18_316_080 };
+
+const saved = { secret: process.env.XRAY_SHARE_SECRET, helius: process.env.HELIUS_API_KEY };
+function restore(key: "XRAY_SHARE_SECRET" | "HELIUS_API_KEY", value: string | undefined) {
+  if (value === undefined) delete process.env[key];
+  else process.env[key] = value;
+}
+
+beforeEach(() => {
+  process.env.XRAY_SHARE_SECRET = "test-secret-one";
+  delete process.env.HELIUS_API_KEY;
+});
+afterEach(() => {
+  restore("XRAY_SHARE_SECRET", saved.secret);
+  restore("HELIUS_API_KEY", saved.helius);
+});
+
+function pngSize(bytes: Uint8Array): { width: number; height: number } {
+  assert.deepEqual([...bytes.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "PNG signature");
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+describe("share params", () => {
+  it("round-trips a real summary", () => {
+    assert.equal(gradeWallet({ delegates: 2, spam: 7, empty: 9 }).score, 47);
+    assert.deepEqual(parseShareParams(summaryToParams(MESSY)), MESSY);
+  });
+
+  it("rejects grades or scores that don't follow from the counts", () => {
+    assert.equal(parseShareParams({ ...summaryToParams(MESSY), g: "A+" }), null);
+    assert.equal(parseShareParams({ ...summaryToParams(MESSY), sc: "99" }), null);
+  });
+
+  it("rejects malformed values", () => {
+    for (const bad of [{ address: "nope" }, { d: "-1" }, { s: "1.5" }, { e: "1e3" }, { r: "" }, { sc: "101" }, { g: "Z" }]) {
+      assert.equal(parseShareParams({ ...summaryToParams(MESSY), ...bad }), null, JSON.stringify(bad));
+    }
+  });
+
+  it("picks share keys from router search, stringifying parsed numbers", () => {
+    const picked = pickShareParams({ address: ADDR, g: "F", sc: 47, d: 2, s: 7, e: 9, r: 18316080, sig: "x", other: "y" });
+    assert.deepEqual(picked, { ...summaryToParams(MESSY), sig: "x" });
+  });
+
+  it("builds a stable query and OG copy", () => {
+    assert.equal(shareQuery(summaryToParams(MESSY)), `address=${ADDR}&g=F&sc=47&d=2&s=7&e=9&r=18316080`);
+    assert.equal(shareOgTitle(MESSY), "This wallet scored F (47/100) on SolPortal X-ray");
+    assert.match(shareOgDescription(MESSY), /^Haunted Wallet: 2 risky delegates, 7 spam tokens, 9 empty accounts\./);
+    assert.equal(canonicalShareString(MESSY), `xray1|${ADDR}|F|47|2|7|9|18316080`);
+  });
+});
+
+describe("signing", () => {
+  it("signs and verifies", () => {
+    const params = signedShareParams(MESSY);
+    assert.ok(params?.sig);
+    assert.equal(params.sig.length, 22);
+    assert.deepEqual(verifyShareParams(params), MESSY);
+  });
+
+  it("rejects tampered, forged, missing and foreign-key signatures", () => {
+    const params = signedShareParams(MESSY)!;
+    // A consistent but different summary under the original signature.
+    const clean = { ...summaryToParams({ ...MESSY, grade: "A+", score: 100, delegates: 0, spam: 0, empty: 0, rentLamports: 0 }), sig: params.sig };
+    assert.equal(verifyShareParams(clean), null);
+    assert.equal(verifyShareParams({ ...params, r: "1" }), null);
+    assert.equal(verifyShareParams({ ...params, sig: "A".repeat(22) }), null);
+    assert.equal(verifyShareParams({ ...params, sig: undefined }), null);
+    assert.equal(verifyShareParams({ ...params, sig: `${params.sig}x` }), null);
+    process.env.XRAY_SHARE_SECRET = "test-secret-two";
+    assert.equal(verifyShareParams(params), null);
+  });
+
+  it("falls back to a key derived from HELIUS_API_KEY, and signs nothing with no key", () => {
+    delete process.env.XRAY_SHARE_SECRET;
+    process.env.HELIUS_API_KEY = "helius-test-key";
+    const sig = signShareSummary(MESSY);
+    assert.ok(sig);
+    assert.ok(!sig.includes("helius"));
+    assert.deepEqual(verifyShareParams({ ...summaryToParams(MESSY), sig }), MESSY);
+    delete process.env.HELIUS_API_KEY;
+    assert.equal(signShareSummary(MESSY), null);
+    assert.equal(verifyShareParams({ ...summaryToParams(MESSY), sig }), null);
+  });
+
+  it("uses a different key for the secret than for the Helius fallback", () => {
+    process.env.XRAY_SHARE_SECRET = "same";
+    const a = signShareSummary(MESSY);
+    delete process.env.XRAY_SHARE_SECRET;
+    process.env.HELIUS_API_KEY = "same";
+    assert.notEqual(a, signShareSummary(MESSY));
+  });
+});
+
+describe("og image", () => {
+  it("renders a signed card as a 1200×630 PNG with an immutable cache", async () => {
+    const res = renderXrayOg(MESSY);
+    assert.equal(res.headers.get("content-type"), "image/png");
+    assert.equal(res.headers.get("cache-control"), OG_CACHE_SIGNED);
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    assert.deepEqual(pngSize(bytes), { width: 1200, height: 630 });
+    assert.ok(bytes.length > 20_000);
+  });
+
+  it("route: verified params → grade card; forged → branded fallback with a short cache", async () => {
+    const q = shareQuery(signedShareParams(MESSY)!);
+    const good = await handleXrayOg(new Request(`https://example.test/api/xray/og?${q}`));
+    assert.equal(good.status, 200);
+    assert.equal(good.headers.get("content-type"), "image/png");
+    assert.equal(good.headers.get("cache-control"), OG_CACHE_SIGNED);
+    const goodBytes = new Uint8Array(await good.arrayBuffer());
+    assert.deepEqual(pngSize(goodBytes), { width: 1200, height: 630 });
+
+    const forged = await handleXrayOg(new Request(`https://example.test/api/xray/og?${q.replace("sc=47", "sc=48")}`));
+    assert.equal(forged.status, 200);
+    assert.equal(forged.headers.get("content-type"), "image/png");
+    assert.equal(forged.headers.get("cache-control"), OG_CACHE_FALLBACK);
+    const forgedBytes = new Uint8Array(await forged.arrayBuffer());
+    assert.deepEqual(pngSize(forgedBytes), { width: 1200, height: 630 });
+    assert.notDeepEqual(forgedBytes, goodBytes);
+
+    const bare = await handleXrayOg(new Request("https://example.test/api/xray/og"));
+    assert.equal(bare.headers.get("cache-control"), OG_CACHE_FALLBACK);
+  });
+});

@@ -1,6 +1,8 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { loadXray } from "@/lib/vela/xray.server";
+import { summaryFromReport } from "@/lib/vela/xray-share";
+import { signedShareParams } from "@/lib/vela/xray-share.server";
 
 export const XRAY_RATE_LIMIT = 12;
 export const XRAY_RATE_WINDOW_MS = 60_000;
@@ -34,7 +36,9 @@ export const Route = createFileRoute("/api/xray")({
         }
         try {
           const report = await loadXray(address);
-          return Response.json(report, { headers: { "cache-control": "public, max-age=60, s-maxage=300" } });
+          // Signed summary for the share link's preview card. Null when no signing key is configured.
+          const share = signedShareParams(summaryFromReport(report));
+          return Response.json({ ...report, share }, { headers: { "cache-control": "public, max-age=60, s-maxage=300" } });
         } catch (error) {
           const message = error instanceof Error ? error.message : "";
           if (message === "HELIUS_UNAVAILABLE") {
