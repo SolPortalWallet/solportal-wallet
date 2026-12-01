@@ -8,7 +8,8 @@
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { Buffer } from "buffer";
 import { VersionedTransaction } from "@solana/web3.js";
-import { summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
+import { resolveKeys, summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
+import { checkResimulation, checkSwapFeeTerms, verifySwapTx } from "@/lib/vela/swap-verify";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
 import { mainnetConnection, signAndSendVersioned } from "@/lib/vela/mainnet";
 import {
@@ -81,6 +82,12 @@ export async function fetchSwapBuild(args: SwapRequest): Promise<{ body: SwapBui
     throw new Error("The swap came back for a different pair or amount. Nothing was signed.");
   }
   assertPriorityWithinCap(swapComputeBudget(tx), SWAP_PRIORITY_GUARD_LAMPORTS);
+  // H3: fee terms pinned to this build's config, then every instruction decoded and allowlisted.
+  const feeErr = checkSwapFeeTerms(body);
+  if (feeErr) throw new Error(feeErr);
+  const { keys } = await resolveKeys(mainnetConnection(), tx, "mainnet");
+  const verdict = verifySwapTx(tx, body, args.user, keys);
+  if (!verdict.ok) throw new Error(verdict.reason);
   return { body, tx, bytes };
 }
 
@@ -137,7 +144,20 @@ export class SwapNeedsReviewError extends Error {
 export type SendSwapDeps = {
   build?: (args: SwapRequest) => Promise<{ body: SwapBuildResponse; tx: VersionedTransaction }>;
   signAndSend?: typeof signAndSendVersioned;
+  /** Checks the exact transaction about to be signed (default: allowlist + fee pin + re-simulation). */
+  verify?: (tx: VersionedTransaction, body: SwapBuildResponse, p: PreparedSwap) => Promise<void>;
 };
+
+/** H3: decode/allowlist and re-simulate the exact bytes that will be signed. Throws to stop. */
+export async function verifyBeforeSigning(tx: VersionedTransaction, body: SwapBuildResponse, p: PreparedSwap): Promise<void> {
+  const connection = mainnetConnection();
+  const { keys } = await resolveKeys(connection, tx, "mainnet");
+  const shape = verifySwapTx(tx, body, p.request.user, keys);
+  if (!shape.ok) throw new Error(shape.reason);
+  const sim = await summarizeTx(connection, tx.serialize(), new PublicKey(p.request.user), "mainnet");
+  const resim = checkResimulation(sim, body, p.simulatedOutflowLamports);
+  if (!resim.ok) throw new SwapNeedsReviewError(resim.reason);
+}
 
 /**
  * After the swipe: rebuild the swap now (fresh quote + fresh blockhash), check it against what the
@@ -163,11 +183,14 @@ export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) =
     simulatedOutflowLamports: p.simulatedOutflowLamports,
   });
   if (!cap.ok) throw new SwapNeedsReviewError(cap.reason);
+  await (deps.verify ?? verifyBeforeSigning)(tx, body, p);
+  const signedBytes = Buffer.from(tx.message.serialize());
   return (deps.signAndSend ?? signAndSendVersioned)(
     tx,
     body.lastValidBlockHeight,
     (signing) => {
-      // Last look at the exact bytes being signed.
+      // Last look at the exact bytes being signed: the very message that was verified and re-simulated.
+      if (!Buffer.from(signing.message.serialize()).equals(signedBytes)) throw new Error("The swap changed after its final check. Nothing was signed.");
       assertPriorityWithinCap(swapComputeBudget(signing), SWAP_PRIORITY_GUARD_LAMPORTS);
     },
     onSent,

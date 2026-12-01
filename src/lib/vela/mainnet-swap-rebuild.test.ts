@@ -65,6 +65,8 @@ test("rebuild guard: pair, amount, fee terms, fee account and new setup rent are
   assert.equal(checkRebuiltSwap(build({}, { createsFeeAccount: true }), build()).ok, true);
 });
 
+const noVerify = async () => {};
+
 function v0(priceMicro: number, units = 300_000): VersionedTransaction {
   const msg = new TransactionMessage({
     payerKey: user,
@@ -100,6 +102,8 @@ test("send: rebuilds at swipe time and signs the REBUILT tx with its fresh lastV
   let builds = 0;
   let signed: { tx: VersionedTransaction; lvbh: number } | null = null;
   const sig = await sendPreparedSwap(prepared(), undefined, {
+      // The H3 allowlist/re-simulation has its own tests (swap-verify.test.ts); here it passes.
+      verify: noVerify,
     build: async () => {
       builds++;
       return { body: build({ otherAmountThreshold: "348000" }, { lastValidBlockHeight: 2_000 }), tx: fresh };
@@ -120,6 +124,8 @@ test("send: a rebuilt quote outside slippage never reaches signing", async () =>
   let signedCalls = 0;
   await assert.rejects(
     sendPreparedSwap(prepared(), undefined, {
+      // The H3 allowlist/re-simulation has its own tests (swap-verify.test.ts); here it passes.
+      verify: noVerify,
       build: async () => ({ body: build({ otherAmountThreshold: "300000" }), tx: v0(10_000) }),
       signAndSend: async () => {
         signedCalls++;
@@ -134,6 +140,8 @@ test("send: a rebuilt quote outside slippage never reaches signing", async () =>
 test("send: a rebuilt tx over the priority-fee cap is refused at signing", async () => {
   await assert.rejects(
     sendPreparedSwap(prepared(), undefined, {
+      // The H3 allowlist/re-simulation has its own tests (swap-verify.test.ts); here it passes.
+      verify: noVerify,
       build: async () => ({ body: build(), tx: v0(1_000_000) }), // 300k CU × 1 SOL-µ = 0.0003 SOL
       signAndSend: async (tx, _l, guard) => {
         guard(tx);
@@ -147,6 +155,8 @@ test("send: a rebuilt tx over the priority-fee cap is refused at signing", async
 test("send: a rebuilt swap over the beta cap is refused", async () => {
   await assert.rejects(
     sendPreparedSwap(prepared(), undefined, {
+      // The H3 allowlist/re-simulation has its own tests (swap-verify.test.ts); here it passes.
+      verify: noVerify,
       // 0.05 USDC → 0.6 SOL can't happen, but the cap is re-checked on the rebuilt quote anyway
       build: async () => ({ body: build({ outAmount: "600000000", otherAmountThreshold: "600000000" }), tx: v0(10_000) }),
       signAndSend: async () => "SIG",
