@@ -10,6 +10,7 @@
  * Packages the startup bundle also uses (@solana/web3.js, @noble/hashes, the BIP39 wordlist for the
  * backup quiz) are deliberately not matched: grouping them here would pull this chunk in at startup.
  */
+import { realpathSync } from "node:fs";
 import { dirname, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,9 +37,29 @@ const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
 const KEY_ONLY_PACKAGE =
   /^node_modules\/(?:micro-ed25519-hdkey|@noble\/ed25519|@noble\/hashes|@scure\/bip39(?!\/wordlists))\//;
 
+/** The top-level node_modules, by path and by real path (it may be a symlink, e.g. in a shared worktree). */
+const NODE_MODULES = [resolve(root, "node_modules")];
+try {
+  NODE_MODULES.push(realpathSync(NODE_MODULES[0]));
+} catch {
+  /* no node_modules yet */
+}
+
+/** `id` as "node_modules/<pkg>/..." when it sits in the top-level node_modules, else repo-relative. */
+function packagePath(file) {
+  for (const nm of NODE_MODULES) {
+    if (file.startsWith(nm + sep))
+      return `node_modules/${file
+        .slice(nm.length + 1)
+        .split(sep)
+        .join("/")}`;
+  }
+  return relative(root, file).split(sep).join("/");
+}
+
 /** True when the bundler should place module `id` in the keystore chunk. */
 export function isKeystoreModule(id) {
   const file = resolve(id.replace(/^\0/, "").split("?")[0]);
   if (KEY_FILES.has(file)) return true;
-  return KEY_ONLY_PACKAGE.test(relative(root, file).split(sep).join("/"));
+  return KEY_ONLY_PACKAGE.test(packagePath(file));
 }
