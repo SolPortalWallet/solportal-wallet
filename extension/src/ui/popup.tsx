@@ -28,7 +28,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
 
   async function submit() {
     setError("");
-    if (pw.length < 8) return setError("Password must be at least 8 characters.");
+    if (pw.length < 12) return setError("Password must be at least 12 characters.");
     if (pw !== pw2) return setError("Passwords do not match.");
     setBusy(true);
     try {
@@ -53,7 +53,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       {mode === "create" ? (
         <div className="card">
           <p className="engraved">Your recovery phrase</p>
-          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. SolPortal starts on Devnet (test network). Mainnet is beta software: only use small amounts.</p>
+          <p className="muted">Write these 12 words down in order. They are the only way to restore this wallet. SolPortal starts on Devnet (test network). Mainnet is in beta, so we suggest starting with small amounts.</p>
           <div className="words">
             {phrase.split(" ").map((w, i) => (
               <span key={i}><i>{i + 1}</i>{w}</span>
@@ -79,7 +79,7 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       )}
       <div className="card">
         <p className="engraved">Password</p>
-        <input type="password" placeholder="At least 8 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <input type="password" placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
         <input type="password" placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
         <p className="muted">Encrypts the wallet on this device (AES-GCM, PBKDF2 600k).</p>
       </div>
@@ -126,17 +126,17 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
   return (
     <div className="card warn" role="dialog" aria-label="Switch to Mainnet">
       <p className="engraved">Switch to Mainnet?</p>
-      <p>Mainnet uses <b>real money</b>. Transactions are final and cannot be reversed.</p>
+      <p>Mainnet uses real SOL. Transactions are final once confirmed.</p>
       <ul className="muted" style={{ paddingLeft: 18, margin: "6px 0" }}>
-        <li>SolPortal is <b>beta software</b> and has <b>not yet been audited</b>.</li>
+        <li>SolPortal is in beta. We suggest starting with small amounts.</li>
         <li>Beta limit: at most {MAINNET_BETA_CAP_SOL} SOL out per transaction.</li>
-        <li>Only use an amount you can afford to lose. Back up your recovery phrase.</li>
+        <li>Back up your recovery phrase. SolPortal can't recover it for you.</li>
       </ul>
       <label className="check">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         I agree to the <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>, and I understand that Mainnet uses real funds,
-        SolPortal is unaudited beta software, and I could lose what I put in it.
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I understand that I'm responsible for my
+        recovery phrase and that transactions are final.
       </label>
       <div className="row" style={{ marginTop: 10 }}>
         <button className="ghost" onClick={onCancel}>Cancel</button>

@@ -135,7 +135,8 @@ async function unlock(password: string): Promise<{ address: string }> {
 }
 
 async function createVault(secret: StoredSecret, password: string): Promise<{ address: string }> {
-  if (password.length < 8) throw new Error("Use a password of at least 8 characters");
+  // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
+  if (password.length < 12) throw new Error("Use a password of at least 12 characters");
   const kp = keypairFromStored(secret);
   const vault = await encryptVault(JSON.stringify(secret), password);
   await chrome.storage.session.clear();

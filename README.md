@@ -73,9 +73,10 @@ The sandbox UI runs without API keys and keeps wallet state in the browser (`loc
 ### RPC proxy limits (`/api/rpc`)
 
 - Requests need an `Origin` header: the app's own origin, the request's own origin (previews, local dev), or one listed in `RPC_ALLOWED_ORIGINS` (comma-separated exact origins, e.g. the published extension's `chrome-extension://<id>`). Missing Origin and unlisted extensions get 403.
-- Only allowlisted JSON-RPC methods, max 10 per batch, 100 KB body.
-- Per IP, per minute, per serverless instance: 120 calls (each call in a batch counts) and 40 calls to heavy methods (`getTransaction`, `getSignaturesForAddress`, `getTokenAccountsByOwner`, `getMultipleAccounts`, `simulateTransaction`, `sendTransaction`); 3,000 calls per instance overall.
-- These limits live in memory, so they reset on cold starts and are per instance, and a script can fake an `Origin` header. The durable layer is a Vercel WAF rate-limit rule on `/api/rpc` (or a shared store such as Upstash) plus Helius spend alerts.
+- Only the JSON-RPC methods the app and extension call (see `RPC_ALLOWED_METHODS`), max 5 per batch, 32 KB body.
+- Parameter caps: `getSignaturesForAddress` needs a `limit` of 1-100; `getMultipleAccounts` up to 100 keys; `getSignatureStatuses` up to 256; `getRecentPrioritizationFees` up to 128 accounts; `sendTransaction` / `simulateTransaction` up to one max-size transaction (1,700 chars) and 64 returned accounts.
+- Per IP, per minute, per serverless instance: 90 calls (each call in a batch counts), 30 calls to heavy reads (`getSignaturesForAddress`, `getTokenAccountsByOwner`, `getMultipleAccounts`, `simulateTransaction`) and 40 `sendTransaction` calls (landing rebroadcasts ~30 a minute); 1,500 calls per instance overall.
+- These limits live in memory, so they reset on cold starts and are per instance, and a script can fake an `Origin` header. There's no free shared store configured, so the backstop is the Helius dashboard's usage alerts (free). A Vercel WAF rule or a shared store (e.g. Upstash) can be added later.
 
 ## What this is not
 
