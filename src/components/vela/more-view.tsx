@@ -53,14 +53,14 @@ import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
-import { isPlaygroundOnlyRoute, useWalletNetwork } from "@/lib/vela/network";
+import { isPlaygroundOnlyRoute, SANDBOX_UI_ENABLED, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
-const APP_VERSION = "0.1 sandbox";
+const APP_VERSION = "1.0 beta";
 const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 
 export function MoreView() {
@@ -71,12 +71,14 @@ export function MoreView() {
   // A mainnet-only device has no Playground wallet: sandbox pages explain instead of showing demo data.
   if (!hasPlayground && isPlaygroundOnlyRoute(more, network)) return <PlaygroundOnlyPage route={more} />;
 
-  if (more === "devnet")
+  if (more === "devnet") {
+    if (!SANDBOX_UI_ENABLED) return <MoreRoot />;
     return (
       <Suspense fallback={<PageBar title="Devnet" />}>
         <DevnetPage />
       </Suspense>
     );
+  }
   if (more === "mainnet")
     return (
       <Suspense fallback={<PageBar title="Mainnet Wallet" />}>
@@ -140,7 +142,7 @@ function MoreRoot() {
     { label: "Sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
     { label: "Support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
     { label: "Learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
-    { label: "Devnet", icon: FlaskConical, tone: "emerald", run: () => setMore("devnet") },
+    ...(SANDBOX_UI_ENABLED ? [{ label: "Devnet", icon: FlaskConical, tone: "emerald" as const, run: () => setMore("devnet") }] : []),
   ];
 
   return (
@@ -246,7 +248,7 @@ function MoreRoot() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet sandbox. Prices, quotes, and stake data are live; swaps, stakes, and signatures are simulated and nothing broadcasts.
+            A self-custody Solana wallet live on mainnet. Real swaps, sends, and staking. Your keys never leave this device. Beta limit: 0.5 SOL per transaction.
           </p>
         </Overlay>
       ) : null}

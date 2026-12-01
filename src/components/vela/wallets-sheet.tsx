@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ArrowRight, Check, ChevronDown, Copy, Eye, KeyRound, MoreVertical, Plus, Sparkles } from "lucide-react";
 import { requestMainnetImport } from "@/lib/vela/mainnet-intent";
+import { SANDBOX_UI_ENABLED } from "@/lib/vela/network";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { formatUsd, shortAddr } from "@/lib/vela/format";
@@ -371,8 +372,12 @@ export function AddWalletSheet() {
 
       {step === "menu" ? (
         <div className="mt-4 space-y-2">
-          <Option icon={<Sparkles className="size-5" />} title="Create new wallet" detail="Fresh sandbox wallet with a new recovery phrase" onClick={startCreate} />
-          <Option icon={<KeyRound className="size-5" />} title="Import recovery phrase" detail="12 sandbox words. Never a real phrase." onClick={() => { setText(""); setStep("import"); }} />
+          {SANDBOX_UI_ENABLED ? (
+            <>
+              <Option icon={<Sparkles className="size-5" />} title="Create new wallet" detail="Fresh sandbox wallet with a new recovery phrase" onClick={startCreate} />
+              <Option icon={<KeyRound className="size-5" />} title="Import recovery phrase" detail="12 sandbox words. Never a real phrase." onClick={() => { setText(""); setStep("import"); }} />
+            </>
+          ) : null}
           <Option icon={<Eye className="size-5" />} title="Watch an address" detail="Track any Solana wallet, read-only" onClick={() => { setText(""); setStep("watch"); }} />
         </div>
       ) : null}

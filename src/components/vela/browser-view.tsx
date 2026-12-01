@@ -6,7 +6,7 @@ import { openSafeHttpUrl } from "@/lib/vela/open-url";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import { tokenBySymbol } from "@/lib/vela/tokens";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
-import { useWalletNetwork } from "@/lib/vela/network";
+import { SANDBOX_UI_ENABLED, useWalletNetwork } from "@/lib/vela/network";
 import { MainnetBadge } from "@/components/vela/mainnet-ui";
 import { MainnetBridgeHost } from "@/components/vela/mainnet-bridge";
 import { originOf } from "@/lib/vela/bridge";
@@ -70,12 +70,12 @@ export function BrowserView() {
           <ShieldAlert className="size-8 text-danger" />
           <h2 className="mt-4 text-3xl font-semibold tracking-tight text-balance">Unverified site</h2>
           <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
-            {dapp?.host ?? browser.url} is not a verified SolPortal listing. You can open the real site in a new tab, or continue into a clearly labeled sandbox preview. The sandbox wallet cannot connect to real sites.
+            {dapp?.host ?? browser.url} is not a verified SolPortal listing. You can open the real site in a new tab{SANDBOX_UI_ENABLED ? ", or continue into a clearly labeled sandbox preview. The sandbox wallet cannot connect to real sites." : "."}
           </p>
           <RealSiteNote />
           <div className="mt-auto flex flex-col gap-3 pb-6">
             <PrimaryButton onClick={goLive}>Open site anyway</PrimaryButton>
-            <GhostButton onClick={acceptGate}>Continue to sandbox preview</GhostButton>
+            {SANDBOX_UI_ENABLED ? <GhostButton onClick={acceptGate}>Continue to sandbox preview</GhostButton> : null}
             <GhostButton onClick={closeBrowser}>Go back</GhostButton>
           </div>
         </div>
@@ -335,7 +335,7 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
               <ExternalLink className="mr-2 size-4" />
               Open in Safari
             </PrimaryButton>
-            {dapp ? (
+            {dapp && SANDBOX_UI_ENABLED ? (
               <GhostButton onClick={acceptGate}>
                 <FlaskConical className="mr-2 size-4" />
                 Try the sandbox demo

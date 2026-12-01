@@ -72,7 +72,7 @@ export function Blueprint({ embedded = false }: { embedded?: boolean }) {
       {embedded ? null : <p className="font-mono text-xs tracking-widest text-accent uppercase">Flight manual</p>}
       <h1 className="text-4xl font-semibold tracking-tight text-balance">SolPortal, built as a wallet that can actually charge.</h1>
       <p className="mt-4 text-base leading-relaxed text-pretty text-muted">
-        Non-custodial Solana wallet. The phone holds the keys. Jupiter collects the swap fee. Explore sells attention. The sandbox on the left is the MVP surface — it does not broadcast.
+        Non-custodial Solana wallet, live on mainnet. Keys stay on this device. Real Jupiter swaps, sends, and staking, with a 0.5 SOL limit per transaction during the beta. Jupiter collects the swap fee. Explore sells attention.
       </p>
 
       <section className="mt-8">
@@ -111,7 +111,7 @@ export function Blueprint({ embedded = false }: { embedded?: boolean }) {
           </li>
         </ol>
         <p className="mt-3 text-sm text-muted">
-          This sandbox session has booked {revenue.swapFeesUsd.toFixed(2)} USD in swap fees, {revenue.stakeRevUsd.toFixed(2)} in staking rebate, and {revenue.onrampRevUsd.toFixed(2)} in on-ramp affiliate. Illustrative, not settled.
+          Fee sketch on this device: {revenue.swapFeesUsd.toFixed(2)} USD in swap fees, {revenue.stakeRevUsd.toFixed(2)} in staking rebate, and {revenue.onrampRevUsd.toFixed(2)} in on-ramp affiliate. Illustrative, not settled on-chain.
         </p>
       </section>
 
