@@ -67,7 +67,7 @@ let active = 0;
 
 function ipColdOps(ip: string | undefined) {
   if (!ip) return [];
-  return [{ key: `xray:cold:${ip}`, limit: XRAY_IP_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 }];
+  return [{ key: `xray:coldip:${ip}`, limit: XRAY_IP_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 }];
 }
 
 /**
