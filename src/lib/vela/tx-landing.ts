@@ -6,14 +6,15 @@
  * confirmed, fails on-chain, or the block height passes lastValidBlockHeight (then it can never
  * land: a genuine expiry). Re-sending identical bytes is safe: one signature lands at most once.
  *
- * /api/rpc allows 60 requests a minute per IP. Each ~2 s tick rebroadcasts; status is polled every
- * other tick (status + block height batched in one request), so steady state is ~45 a minute.
+ * /api/rpc allows 90 calls a minute per IP (40 of them sendTransaction). Each ~2 s tick rebroadcasts;
+ * status is polled every other tick (status + block height batched in one request, 2 calls), so steady
+ * state is ~45 requests (~60 calls, ~30 sends) a minute.
  * A hard LANDING_REQUEST_BUDGET per rolling minute backs that up, always keeping room for polls,
  * and leaves the rest of the limit to the screen around it.
  */
 
 export const REBROADCAST_INTERVAL_MS = 2_000;
-/** Requests the loop may make per rolling minute (proxy limit is 60/min/IP). */
+/** Requests the loop may make per rolling minute (proxy limit is 90 calls/min/IP). */
 export const LANDING_REQUEST_BUDGET = 45;
 /** Status is polled on the first tick and then every this many ticks (2 → every ~4 s). */
 export const POLL_EVERY_TICKS = 2;
