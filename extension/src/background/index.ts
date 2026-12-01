@@ -49,7 +49,7 @@ import {
   friendlyRpcError,
   NETWORKS,
   OVER_CAP_MESSAGE,
-  parseNetwork,
+  resolveStoredNetwork,
   sendOverCap,
   type Network,
   TERMS_VERSION,
@@ -85,6 +85,8 @@ type LocalState = {
   address?: string;
   connected?: string[];
   network?: Network;
+  /** Hidden developer mode: the Devnet switch stays available. */
+  developerMode?: boolean;
   /** Terms version the user agreed to (true = old risk-only ack, which no longer counts). */
   mainnetAck?: boolean | string;
   mainnetAckAt?: string;
@@ -98,14 +100,20 @@ async function local(): Promise<LocalState> {
     "address",
     "connected",
     "network",
+    "developerMode",
     "mainnetAck",
     "mainnetAckAt",
   ])) as LocalState;
 }
 
 async function currentNetwork(): Promise<Network> {
-  const { network } = (await chrome.storage.local.get("network")) as { network?: unknown };
-  return parseNetwork(network);
+  const { network, developerMode } = (await chrome.storage.local.get(["network", "developerMode"])) as {
+    network?: unknown;
+    developerMode?: unknown;
+  };
+  const resolved = resolveStoredNetwork(network, developerMode === true);
+  if (network === "devnet" && developerMode !== true) await chrome.storage.local.set({ network: "mainnet" });
+  return resolved;
 }
 
 async function sessionKeypair(): Promise<Keypair | null> {
@@ -221,7 +229,7 @@ async function handleDappRequest(
   const origin = originOf(sender);
   if (!origin || sender.tab?.id === undefined) return { done: true, ok: false, error: ERR.INVALID };
   const state = await local();
-  const network = parseNetwork(state.network);
+  const network = await currentNetwork();
   // The chain must match the selected network: never sign for the other one.
   const chainErr = "chain" in params ? checkChain(params.chain, network) : null;
   if (chainErr) return { done: true, ok: false, error: chainErr };
@@ -376,6 +384,7 @@ type UiMsg =
   | { type: "ui:lock" }
   | { type: "ui:balance" }
   | { type: "ui:setNetwork"; network: Network; acceptMainnetRisk?: boolean }
+  | { type: "ui:setDeveloperMode"; enabled: boolean }
   | { type: "ui:send"; to: string; sol: number }
   | { type: "ui:revoke"; origin: string }
   | { type: "ui:reset" }
@@ -389,17 +398,32 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const s = await local();
       const kp = await sessionKeypair();
       if (kp) await touch();
+      const developerMode = s.developerMode === true;
+      const network = resolveStoredNetwork(s.network, developerMode);
+      if (s.network === "devnet" && !developerMode) await chrome.storage.local.set({ network: "mainnet" });
       return {
         hasVault: !!s.vault,
         unlocked: !!kp,
         address: s.address ?? null,
         connected: s.connected ?? [],
-        network: parseNetwork(s.network),
+        network,
+        developerMode,
         mainnetAck: s.mainnetAck === TERMS_VERSION,
       };
     }
+    case "ui:setDeveloperMode": {
+      const enabled = Boolean(msg.enabled);
+      await chrome.storage.local.set({ developerMode: enabled });
+      if (!enabled) {
+        const { network } = await local();
+        if (network === "devnet") await chrome.storage.local.set({ network: "mainnet" });
+      }
+      return { developerMode: enabled };
+    }
     case "ui:setNetwork": {
-      const network = parseNetwork(msg.network);
+      const developerMode = (await local()).developerMode === true;
+      const network = resolveStoredNetwork(msg.network, developerMode);
+      if (msg.network === "devnet" && !developerMode) throw new Error("Developer mode is required to use Devnet");
       if (network === "mainnet") {
         const { mainnetAck } = await local();
         const agreed = mainnetAck === TERMS_VERSION;
@@ -500,7 +524,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         pending,
         unlocked: !!(await sessionKeypair()),
         address: s.address ?? null,
-        currentNetwork: parseNetwork(s.network),
+        currentNetwork: await currentNetwork(),
         domainRisk: await domainRiskOf(p),
         message:
           p.params.method === "solana:signMessage" ? checkMessageToSign(fromB64(p.params.message)) : null,

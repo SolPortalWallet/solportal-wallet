@@ -10,6 +10,7 @@ import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { passwordUpgradeDue, requestChangePassword, snoozePasswordUpgrade } from "@/lib/vela/password-upgrade";
 import { MIN_NEW_PASSWORD } from "../../../extension/src/shared/password-strength.ts";
+import { useDeveloperMode } from "@/lib/vela/developer";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -104,8 +105,10 @@ export function Engraved({ children, className }: { children: ReactNode; classNa
   );
 }
 
-/** Mainnet / Sandbox switch. Only shown when a Mainnet Wallet exists on this device. */
+/** Mainnet / Sandbox switch. Hidden from regular users; only shown in developer mode when a Mainnet Wallet exists. */
 export function NetworkPill({ network, onChange }: { network: WalletNetwork; onChange: (n: WalletNetwork) => void }) {
+  const { enabled: developerMode } = useDeveloperMode();
+  if (!developerMode) return null;
   return (
     <div role="radiogroup" aria-label="Network" className="inline-flex shrink-0 rounded-full border border-line bg-surface p-0.5 text-[11px] font-semibold">
       {(["mainnet", "sandbox"] as const).map((n) => (

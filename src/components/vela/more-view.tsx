@@ -54,24 +54,28 @@ import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
 import { isPlaygroundOnlyRoute, useWalletNetwork } from "@/lib/vela/network";
+import { useDeveloperMode, useLongPress } from "@/lib/vela/developer";
+import { MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
+import { DEFAULT_INCINERATOR_FEE_BPS } from "@/lib/vela/incinerator";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
-const APP_VERSION = "0.1 sandbox";
+const APP_VERSION = "1.0 beta";
 const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 
 export function MoreView() {
   const more = useVela((state) => state.more);
   const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
-  const { network } = useWalletNetwork();
+  const { network, developerMode } = useWalletNetwork();
 
   // A mainnet-only device has no Playground wallet: sandbox pages explain instead of showing demo data.
   if (!hasPlayground && isPlaygroundOnlyRoute(more, network)) return <PlaygroundOnlyPage route={more} />;
 
-  if (more === "devnet")
+  if (more === "devnet" && developerMode)
     return (
       <Suspense fallback={<PageBar title="Devnet" />}>
         <DevnetPage />
@@ -116,9 +120,16 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
-  const { network: buyNetwork, vault: mainnetVault, mainnetName } = useWalletNetwork();
-  // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden.
-  const mainnetOnly = !wallet && !watchAddress && Boolean(mainnetVault);
+  const { network: buyNetwork, vault: mainnetVault, mainnetName, developerMode } = useWalletNetwork();
+  const { setEnabled: setDeveloperMode } = useDeveloperMode();
+  const setToast = useVela((state) => state.setToast);
+  const versionPress = useLongPress(() => {
+    const next = !developerMode;
+    setDeveloperMode(next);
+    setToast(next ? "Developer mode on" : "Developer mode off");
+  });
+  // Regular users always see the Mainnet Wallet profile when one exists.
+  const mainnetOnly = Boolean(mainnetVault) && (buyNetwork === "mainnet" || !developerMode) && !watchAddress;
 
   const watching = activeAccount?.kind === "watch" || (!activeAccount && Boolean(watchAddress));
   const stakedUsd = useMemo(() => {
@@ -140,7 +151,7 @@ function MoreRoot() {
     { label: "Sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
     { label: "Support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
     { label: "Learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
-    { label: "Devnet", icon: FlaskConical, tone: "emerald", run: () => setMore("devnet") },
+    ...(developerMode ? [{ label: "Devnet" as const, icon: FlaskConical, tone: "emerald" as const, run: () => setMore("devnet") }] : []),
   ];
 
   return (
@@ -227,12 +238,14 @@ function MoreRoot() {
           <SettingsRow icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
         </SettingsGroup>
 
-        {wallet ? (
+        {developerMode && wallet ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
             <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
         ) : null}
-        <p className="mt-4 text-center font-mono text-[10px] tracking-widest text-muted/70 uppercase">SolPortal · {APP_VERSION}</p>
+        <p className="mt-4 cursor-default text-center font-mono text-[10px] tracking-widest text-muted/70 uppercase select-none" {...versionPress}>
+          SolPortal · {APP_VERSION}
+        </p>
       </div>
 
       {learn ? <LearnGuide onClose={() => setLearn(false)} /> : null}
@@ -242,11 +255,11 @@ function MoreRoot() {
             <Mark className="size-12" />
             <div>
               <h2 className="text-xl font-semibold tracking-tight">SolPortal</h2>
-              <p className="font-mono text-xs text-muted">Version {APP_VERSION}</p>
+              <p className="font-mono text-xs text-muted cursor-default select-none" {...versionPress}>Version {APP_VERSION}</p>
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet sandbox. Prices, quotes, and stake data are live; swaps, stakes, and signatures are simulated and nothing broadcasts.
+            A self-custody Solana wallet, live on mainnet in beta. Your keys never leave this device. Swaps (Jupiter) take {PLATFORM_FEE_BPS / 100}%, the Incinerator takes {DEFAULT_INCINERATOR_FEE_BPS / 100}% of reclaimed rent, and sends are free. During beta, outgoing transactions are capped at {MAINNET_BETA_CAP_SOL} SOL.
           </p>
         </Overlay>
       ) : null}
