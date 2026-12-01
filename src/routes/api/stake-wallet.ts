@@ -39,7 +39,7 @@ export const Route = createFileRoute("/api/stake-wallet")({
           const message = error instanceof Error ? error.message : "";
           if (message === "HELIUS_UNAVAILABLE") {
             return Response.json(
-              { error: "Live staking data is unavailable. HELIUS_API_KEY is not configured on the server." },
+              { error: "Live staking data is unavailable right now. Try again later." },
               { status: 503 },
             );
           }

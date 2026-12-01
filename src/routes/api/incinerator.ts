@@ -43,7 +43,7 @@ async function handle(request: Request): Promise<Response> {
     const message = error instanceof Error ? error.message : "";
     if (message === "HELIUS_UNAVAILABLE") {
       return Response.json(
-        { error: "Live wallet data is unavailable. HELIUS_API_KEY is not configured on the server." },
+        { error: "Live wallet data is unavailable right now. Try again later." },
         { status: 503 },
       );
     }
