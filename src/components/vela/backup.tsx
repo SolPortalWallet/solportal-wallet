@@ -34,7 +34,7 @@ export function BackupPrompt({ onBackup, onSkip, busy }: { onBackup: () => void;
       </div>
       <h1 className="text-center text-2xl font-semibold tracking-tight">Keep your funds safe</h1>
       <p className="mx-auto mt-2 max-w-sm text-center text-sm leading-relaxed text-pretty text-muted">
-        If you get logged out, only your recovery phrase can restore your wallet. Write it down now and don't risk losing everything.
+        If you get logged out, only your recovery phrase can restore your wallet. Write it down and keep it somewhere safe.
       </p>
       <div className="mt-6 flex flex-col gap-3">
         <PrimaryButton onClick={onBackup} disabled={busy}>
@@ -199,7 +199,7 @@ export function BackupNudge() {
       <img src="/coin-face.webp" alt="" className="size-10 shrink-0" />
       <span className="min-w-0 flex-1">
         <span className="block text-sm font-semibold">Back up your wallet</span>
-        <span className="block truncate text-xs text-muted">Without your phrase, a logout means losing it all.</span>
+        <span className="block truncate text-xs text-muted">Your phrase is the only way to restore this wallet.</span>
       </span>
       <span className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent">Back up</span>
     </button>
