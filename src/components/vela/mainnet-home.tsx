@@ -76,10 +76,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
 
   return (
     <div className="px-5 pt-5 pb-6">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <SectionLabel>Mainnet</SectionLabel>
-        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
-      </div>
+      {net.showPill ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <SectionLabel>Mainnet</SectionLabel>
+          <NetworkPill network={net.network} onChange={net.setNetwork} />
+        </div>
+      ) : null}
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
 
       <BalanceCard
