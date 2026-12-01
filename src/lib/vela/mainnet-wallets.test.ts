@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { base58Encode } from "@/lib/vela/crypto";
-import { MAINNET_VAULT_KEY, createVaultRecord, importAddress, parseImportAs, unlockVaultRecord, WrongPasswordError } from "@/lib/vela/mainnet-core";
+import { MAINNET_VAULT_KEY, WrongPasswordError } from "@/lib/vela/mainnet-core";
+import { createVaultRecord, importAddress, parseImportAs, unlockVaultRecord } from "@/lib/vela/mainnet-vault";
 import {
   MAINNET_ACTIVE_KEY,
   MAINNET_VAULTS_KEY,

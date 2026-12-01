@@ -15,9 +15,6 @@ import {
   checkSend,
   formatSol,
   lamportsToInput,
-  newMnemonic,
-  importAddress,
-  parseImportAs,
   parseSolToLamports,
   quizPickCorrect,
   quizWrongMessage,
@@ -27,11 +24,11 @@ import {
   percentSendLamports,
   sendAllLamports,
   validateRecipient,
-  type ImportMode,
   type QuizQuestion,
   type StoredSecret,
 } from "@/lib/vela/mainnet-core";
-import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-keyring";
+import { importAddress, newMnemonic, parseImportAs, type ImportMode } from "@/lib/vela/mainnet-vault";
+import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { MAINNET_IMPORT_EVENT, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
 import {

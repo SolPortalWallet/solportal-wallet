@@ -61,6 +61,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/mainnet-core.ts",
   "src/lib/vela/mainnet-faceid.ts",
   "extension/src/shared/networks.ts",
+  "extension/src/shared/phrase.ts",
+  "extension/src/shared/vault-error.ts",
   "extension/src/shared/summary.ts",
   "extension/src/shared/tx-risk.ts",
 ]);
@@ -216,25 +218,31 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
   assert.equal(KEYSTORE_CHUNK, "keystore");
   for (const m of KEY_MODULES)
     assert.ok(isKeystoreModule(join(root, m)), `${m} is not in the keystore chunk`);
-  for (const id of [
-    "node_modules/micro-ed25519-hdkey/index.js",
+  const KEY_ONLY = [
+    "node_modules/micro-ed25519-hdkey/esm/index.js",
+    "node_modules/micro-ed25519-hdkey/node_modules/@noble/hashes/esm/sha512.js",
+    "node_modules/@noble/ed25519/lib/esm/index.js",
     "node_modules/@scure/bip39/index.js",
-    "node_modules/@noble/ed25519/index.js",
-  ]) {
+    // Top-level @noble/hashes (2.x): only @scure/bip39 imports it.
+    "node_modules/@noble/hashes/pbkdf2.js",
+  ];
+  for (const id of KEY_ONLY)
     assert.ok(isKeystoreModule(join(root, id)), `${id} is not in the keystore chunk`);
-  }
-  // Shared with startup code (web3.js, the BIP39 wordlist for the backup quiz): grouping them would drag the chunk in.
-  for (const id of [
+  // Shared with startup code (web3.js and its own @noble copies, the BIP39 wordlist for the backup quiz):
+  // grouping them would drag the keystore chunk in at startup.
+  const SHARED = [
     "node_modules/@solana/web3.js/lib/index.browser.esm.js",
-    "node_modules/@noble/hashes/sha2.js",
+    "node_modules/@solana/web3.js/node_modules/@noble/hashes/esm/sha256.js",
+    "node_modules/@noble/curves/esm/ed25519.js",
+    "node_modules/@noble/curves/node_modules/@noble/hashes/esm/sha2.js",
     "node_modules/@scure/bip39/wordlists/english.js",
-  ]) {
+  ];
+  for (const id of SHARED)
     assert.equal(
       isKeystoreModule(join(root, id)),
       false,
       `${id} must stay out of the keystore chunk`,
     );
-  }
   const { files } = staticClosure(APP_STARTUP_ROOTS);
   const pulled = [...files.keys()].filter((f) => isKeystoreModule(join(root, f)));
   assert.deepEqual(pulled, [], "startup modules matched by the keystore chunk");
@@ -254,4 +262,20 @@ test("import graph walker sees the keystore's crypto imports", () => {
     .filter(Boolean);
   assert.ok(e.includes("@scure/bip39") && e.includes("micro-ed25519-hdkey"), e.join(","));
   assert.ok(readdirSync(join(root, "src/routes")).length > 0);
+});
+
+/**
+ * Security round 3 adds two modules that load at startup by design: the sandbox-phrase seal (store.ts hydrates
+ * through it) and the password-upgrade prompt (mainnet-ui.tsx). They must stay free of key-handling code, or
+ * they would drag the keystore chunk back into startup. Checked once they exist on main.
+ */
+const STARTUP_KEYFREE = ["src/lib/vela/sandbox-phrase-seal.ts", "src/lib/vela/password-upgrade.ts"];
+test("round-3 startup modules (sandbox phrase seal, password upgrade) stay free of key-handling code", (t) => {
+  const present = STARTUP_KEYFREE.filter((m) => existsSync(join(root, m)));
+  if (present.length === 0) return t.skip("not on this branch yet");
+  const { files } = staticClosure(present);
+  const leaks = [...KEY_MODULES, SESSION_MODULE]
+    .filter((m) => files.has(m))
+    .map((m) => files.get(m).join(" -> "));
+  assert.deepEqual(leaks, [], leaks.join("\n"));
 });

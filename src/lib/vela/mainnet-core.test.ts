@@ -17,7 +17,6 @@ import {
   buildPhraseQuiz,
   checkPassword,
   checkSend,
-  createVaultRecord,
   lamportsToInput,
   leavesDust,
   remainingAfterSend,
@@ -25,7 +24,6 @@ import {
   swipeConfirms,
   swipeProgress,
   overCap,
-  parseImport,
   parseSolToLamports,
   parseVaultRecord,
   quizPickCorrect,
@@ -33,9 +31,9 @@ import {
   secureRandomInt,
   removeConfirmed,
   sendAllLamports,
-  unlockVaultRecord,
   validateRecipient,
 } from "@/lib/vela/mainnet-core";
+import { createVaultRecord, parseImport, unlockVaultRecord } from "@/lib/vela/mainnet-vault";
 
 // Standard BIP39 test vector; m/44'/501'/0'/0' address cross-checked in extension/test/keys.test.ts.
 const PHRASE = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";

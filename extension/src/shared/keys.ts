@@ -8,14 +8,13 @@ import { wordlist } from "@scure/bip39/wordlists/english.js";
 import { HDKey } from "micro-ed25519-hdkey";
 import { Keypair } from "@solana/web3.js";
 import { base58Decode, base58Encode } from "../../../src/lib/vela/crypto.ts";
+import { normalizePhrase } from "./phrase.ts";
 
 export const SOLANA_PATH = "m/44'/501'/0'/0'";
 
 export type StoredSecret = { kind: "mnemonic"; phrase: string } | { kind: "secretKey"; secretKey: string };
 
-export function normalizePhrase(phrase: string): string {
-  return phrase.trim().toLowerCase().split(/\s+/).join(" ");
-}
+export { normalizePhrase };
 
 export function newMnemonic(): string {
   return generateMnemonic(wordlist, 128); // 12 words

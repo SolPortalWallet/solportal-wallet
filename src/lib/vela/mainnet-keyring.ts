@@ -18,7 +18,25 @@
 import type { Keypair } from "@solana/web3.js";
 import { keypairFromStored, type StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
-import { LEGACY_MIN_PASSWORD, MIN_PASSWORD, unlockVaultRecord } from "@/lib/vela/mainnet-core";
+import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
+import { unlockVaultRecord } from "@/lib/vela/mainnet-vault";
+import {
+  errName,
+  FACE_ID_NO_PRF_MESSAGE,
+  FACE_ID_UNSUPPORTED_KEY,
+  FaceIdUnsupportedError,
+} from "@/lib/vela/mainnet-faceid";
+// Face ID support checks and messages live in mainnet-faceid.ts (no key code), so UI can load them up front.
+export {
+  FACE_ID_IOS_MESSAGE,
+  FACE_ID_NO_PRF_MESSAGE,
+  FACE_ID_UNSUPPORTED_KEY,
+  FaceIdUnsupportedError,
+  faceIdErrText,
+  faceIdSupport,
+  iosMajor,
+  type FaceIdSupport,
+} from "@/lib/vela/mainnet-faceid";
 import type { KeyValueStore, MainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 /** Never change these values. */
@@ -28,7 +46,6 @@ export const MAINNET_WALLETS_V2_KEY = "solportal.mainnet.wallets.v2";
 export const FACE_ID_OFFER_KEY = "solportal.mainnet.faceid-offer.v1";
 
 const FACE_ID_INFO = "solportal.mainnet.faceid.v1";
-export const FACE_ID_IOS_MESSAGE = "Face ID unlock needs iOS 18 or later. Your password still works.";
 
 export type FaceIdWrap = {
   v: 1;
@@ -346,20 +363,10 @@ export type PrfAuthenticator = {
   rpId(): string;
 };
 
-export const FACE_ID_NO_PRF_MESSAGE = "This iPhone's passkeys don't support Face ID unlock for web apps. Your password still works.";
 /** A passkey was made but its PRF output still needs a Face ID prompt (a second tap on iOS). */
 export const FACE_ID_PENDING_KEY = "solportal.mainnet.faceid-pending.v1";
-/** Set when this device's passkeys reported no PRF support: the Face ID option stays hidden. */
-export const FACE_ID_UNSUPPORTED_KEY = "solportal.mainnet.faceid-unsupported.v1";
 
 type FaceIdPending = { v: 1; credentialId: string | null; prfSalt: string; rpId: string; createdAt: number };
-
-export class FaceIdUnsupportedError extends Error {
-  constructor(message = FACE_ID_IOS_MESSAGE) {
-    super(message);
-    this.name = "FaceIdUnsupportedError";
-  }
-}
 
 async function prfKey(prf: Uint8Array, salt: Uint8Array): Promise<CryptoKey> {
   if (prf.length < 32) throw new FaceIdUnsupportedError();
@@ -493,10 +500,6 @@ export function cancelFaceIdSetup(store: KeyValueStore): void {
   store.removeItem(FACE_ID_PENDING_KEY);
 }
 
-function errName(error: unknown): string {
-  return error && typeof error === "object" && "name" in error ? String((error as { name: unknown }).name) : "";
-}
-
 /** MK from Face ID. Throws when Face ID is off, cancelled, or the passkey gives no PRF output. */
 export async function unlockWithFaceId(store: KeyValueStore, auth: PrfAuthenticator): Promise<Uint8Array> {
   const wrap = readKeyring(store)?.faceId;
@@ -522,45 +525,6 @@ export function disableFaceId(store: KeyValueStore): void {
 
 /* ---------------- WebAuthn in the browser ---------------- */
 
-export type FaceIdSupport = { ok: true } | { ok: false; reason: string };
-
-/** iOS major version from the user agent, or null off iOS. */
-export function iosMajor(ua: string): number | null {
-  if (!/iPhone|iPad|iPod/.test(ua)) return null;
-  const m = /OS (\d+)[_.]\d/.exec(ua);
-  return m ? Number(m[1]) : null;
-}
-
-type ClientCaps = Record<string, boolean>;
-type PKC = typeof PublicKeyCredential & {
-  getClientCapabilities?: () => Promise<ClientCaps>;
-};
-
-/** Feature check before showing "Turn on Face ID". Never throws. */
-export async function faceIdSupport(): Promise<FaceIdSupport> {
-  try {
-    if (typeof window === "undefined" || !window.isSecureContext || !("PublicKeyCredential" in window) || !navigator.credentials) {
-      return { ok: false, reason: "Face ID unlock isn't available in this browser. Your password still works." };
-    }
-    try {
-      if (window.localStorage?.getItem(FACE_ID_UNSUPPORTED_KEY) === "1") return { ok: false, reason: FACE_ID_NO_PRF_MESSAGE };
-    } catch {
-      /* storage blocked: keep checking */
-    }
-    const ios = iosMajor(navigator.userAgent);
-    if (ios !== null && ios < 18) return { ok: false, reason: FACE_ID_IOS_MESSAGE };
-    const pkc = window.PublicKeyCredential as PKC;
-    if (typeof pkc.getClientCapabilities === "function") {
-      const caps = await pkc.getClientCapabilities().catch(() => ({}) as ClientCaps);
-      if (caps["extension:prf"] === false) return { ok: false, reason: FACE_ID_IOS_MESSAGE };
-    }
-    const uv = await pkc.isUserVerifyingPlatformAuthenticatorAvailable().catch(() => false);
-    if (!uv) return { ok: false, reason: "Set up Face ID and a passcode on this iPhone first. Your password still works." };
-    return { ok: true };
-  } catch {
-    return { ok: false, reason: "Face ID unlock isn't available here. Your password still works." };
-  }
-}
 
 type PrfResults = { prf?: { enabled?: boolean; results?: { first?: ArrayBuffer | ArrayBufferView } } };
 
@@ -638,18 +602,5 @@ function namedError(name: string, message: string): Error {
   return e;
 }
 
-/** Readable line for a Face ID failure (cancel, timeout, unsupported). */
-export function faceIdErrText(error: unknown): string {
-  const name = errName(error);
-  const env = (import.meta as { env?: { DEV?: boolean } }).env;
-  if (env?.DEV) console.warn("[faceid]", name || "error"); // dev only: the error name, never key material
-  if (error instanceof FaceIdUnsupportedError) return error.message;
-  if (name === "NotAllowedError" || name === "AbortError") return "Face ID was cancelled or timed out. Use your password, or try again.";
-  if (name === "InvalidStateError") return "A SolPortal passkey is already on this iPhone. Tap again to use it.";
-  if (name === "SecurityError") return "Face ID can't be used on this web address (passkey domain mismatch). Use your password.";
-  if (name === "NotSupportedError") return FACE_ID_NO_PRF_MESSAGE;
-  const msg = error instanceof Error ? error.message : String(error);
-  return msg.length > 160 ? `${msg.slice(0, 160)}…` : msg;
-}
 
 export { WrongPasswordError };

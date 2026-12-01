@@ -1,0 +1,44 @@
+/**
+ * Audit M6: key-handling code ships in its own, separately loaded `keystore` chunk.
+ *
+ * The web app (vite.config.ts) and the extension pages (extension/build.mjs) both pass
+ * `isKeystoreModule` to the bundler, which groups the matched modules into one chunk. The app
+ * reaches that chunk only through import() (see scripts/key-bundle.test.mjs), so the keystore,
+ * vault, signer and keyring load on their own, after the rest of the app, together with only the
+ * crypto packages they need.
+ *
+ * Packages the startup bundle also uses (@solana/web3.js, @noble/hashes, the BIP39 wordlist for the
+ * backup quiz) are deliberately not matched: grouping them here would pull this chunk in at startup.
+ */
+import { dirname, relative, resolve, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+export const KEYSTORE_CHUNK = "keystore";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/** Key-handling app modules (repo-relative). */
+export const KEY_MODULE_PATHS = [
+  "extension/src/shared/keys.ts",
+  "extension/src/shared/vault.ts",
+  "extension/src/shared/sign.ts",
+  "src/lib/vela/mainnet-keyring.ts",
+  "src/lib/vela/mainnet-vault.ts",
+];
+const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
+
+/**
+ * Crypto packages only key-handling code uses: SLIP-0010 HD derivation (micro-ed25519-hdkey and its own
+ * nested @noble copies), BIP39 (not its wordlists), and the top-level @noble/hashes 2.x that only
+ * @scure/bip39 imports. web3.js and @noble/curves carry their own nested @noble/hashes 1.x, which is
+ * not matched (anchored at the repo's top-level node_modules).
+ */
+const KEY_ONLY_PACKAGE =
+  /^node_modules\/(?:micro-ed25519-hdkey|@noble\/ed25519|@noble\/hashes|@scure\/bip39(?!\/wordlists))\//;
+
+/** True when the bundler should place module `id` in the keystore chunk. */
+export function isKeystoreModule(id) {
+  const file = resolve(id.replace(/^\0/, "").split("?")[0]);
+  if (KEY_FILES.has(file)) return true;
+  return KEY_ONLY_PACKAGE.test(relative(root, file).split(sep).join("/"));
+}
