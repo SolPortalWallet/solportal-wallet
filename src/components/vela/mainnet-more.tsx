@@ -23,7 +23,7 @@ import {
   type StakeDirection,
 } from "@/lib/vela/mainnet-stake";
 import { ACTIVITY_FILTERS, matchesActivityFilter, type MainnetActivityItem, type MainnetActivityResponse } from "@/lib/vela/mainnet-activity";
-import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { showPracticeLink, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { rawToUi, uiToRaw } from "@/lib/vela/swap-quote";
 import { useMarket } from "@/lib/vela/use-market";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
@@ -36,6 +36,7 @@ import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
+import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -49,6 +50,9 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
 /** Small link to the Playground version of a page, for a user who wants to practice. */
 function PracticeLink({ text }: { text: string }) {
   const { setNetwork } = useWalletNetwork();
+  const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
+  // With no Playground wallet the link only led to the "Playground only" prompt (and left the device on it).
+  if (!showPracticeLink({ hasPlayground })) return null;
   return (
     <button
       type="button"
@@ -521,6 +525,9 @@ export function MainnetSecurityPage() {
   const setMore = useVela((state) => state.setMore);
   const [sec, setSec] = useState<SecurityState | null>(null);
   const [kind, setKind] = useState<"mnemonic" | "secretKey" | string | null>(null);
+  // Read from the session itself, not net.unlocked (which is false whenever the stored network pick is
+  // "sandbox", and this page also shows for a Mainnet-only device in that state).
+  const [unlocked, setUnlocked] = useState(false);
 
   useEffect(() => {
     let live = true;
@@ -528,8 +535,10 @@ export function MainnetSecurityPage() {
     void loadMainnet().then((m) => {
       if (!live) return;
       const sync = () => {
-        setSec(m.securityState());
+        const state = m.securityState();
+        setSec(state);
         setKind(m.readActiveWallet()?.kind ?? null);
+        setUnlocked(state.appUnlocked || m.getSession() !== null);
       };
       sync();
       off = m.onSessionChange(sync);
@@ -560,24 +569,27 @@ export function MainnetSecurityPage() {
         <SecRow
           icon={<Lock className="size-4" aria-hidden />}
           k="Session"
-          v={net.unlocked ? "Unlocked" : "Locked"}
+          v={unlocked ? "Unlocked" : "Locked"}
           sub={`Locks itself after ${IDLE_LOCK_MIN} minutes idle`}
         />
       </ul>
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <GhostButton disabled={!net.unlocked} onClick={() => void lockNow()}>
+        <GhostButton disabled={!unlocked} onClick={() => void lockNow()}>
           <Lock className="mr-1.5 size-4" aria-hidden /> Lock now
         </GhostButton>
-        <GhostButton onClick={() => setMore("mainnet")}>Password &amp; Face ID</GhostButton>
+        <GhostButton onClick={() => setMore("mainnet")}>Face ID</GhostButton>
       </div>
+      <ChangePasswordCard keyring={Boolean(sec?.keyring)} />
 
       <div className="mt-5 rounded-card border border-danger/40 bg-surface p-4">
         <SectionLabel>Your backup</SectionLabel>
         <p className="mt-2 text-sm text-pretty text-muted">
-          SolPortal never sees your key and can&apos;t recover it. The {kind === "mnemonic" ? "recovery phrase" : "key"} you saved when you created or imported this wallet is your only backup.
-          Deleting the Home Screen app or clearing Safari data removes the wallet from this device. The phrase is never shown again in the app, and nobody from SolPortal will ever ask for it.
+          SolPortal never sees your key and can&apos;t recover it. Keep a copy of your {kind === "mnemonic" ? "recovery phrase" : "private key"} somewhere safe and offline: it is your only backup.
+          Deleting the Home Screen app or clearing Safari data removes the wallet from this device. Nobody from SolPortal will ever ask for it.
         </p>
       </div>
+
+      {kind ? <RevealSecretCard hasPhrase={kind === "mnemonic"} address={net.mainnetAddress} /> : null}
 
       <div className="mt-4 rounded-card border border-line bg-surface p-4">
         <div className="flex items-center gap-2">

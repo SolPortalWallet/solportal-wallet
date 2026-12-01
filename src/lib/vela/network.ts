@@ -89,6 +89,33 @@ export function playgroundGate(route: string, input: { network: WalletNetwork; h
   return input.network === "mainnet" ? "practice-mode" : "open";
 }
 
+export type MoreRouteView = "mainnet" | PlaygroundGate;
+
+/**
+ * Pure rule for which version of a More page to render (MoreView uses this, not playgroundGate):
+ * - "mainnet": the Mainnet version of Stake, Activity, Connected sites or Recovery & security;
+ * - otherwise the playgroundGate result for the Playground version.
+ *
+ * A device with a Mainnet Wallet and NO Playground wallet always gets the Mainnet version of those
+ * pages, even when the stored network preference says "sandbox". That preference is device-wide and
+ * sticky (localStorage): the Practice link on the Mainnet Security and Stake pages, or a cancelled
+ * "Create a Playground wallet", leaves it on, and the Playground version of the page then had
+ * nothing to show but the "Playground only" prompt. With a Playground wallet on the device, Practice
+ * mode still opens the Playground versions as before.
+ */
+export function moreRouteView(route: string, input: { network: WalletNetwork; hasPlayground: boolean; vaultExists: boolean }): MoreRouteView {
+  if (input.vaultExists && DUAL_ROUTES.has(route) && (input.network === "mainnet" || !input.hasPlayground)) return "mainnet";
+  return playgroundGate(route, input);
+}
+
+/**
+ * Pure rule: the "Practice" link on a Mainnet page switches the device to the Playground. Only offer it
+ * when there is a Playground wallet to land on; otherwise it led to a dead-end "Playground only" prompt.
+ */
+export function showPracticeLink(input: { hasPlayground: boolean }): boolean {
+  return input.hasPlayground;
+}
+
 /**
  * Practice mode: on a device with a Mainnet Wallet the Playground is tucked away. The Mainnet /
  * Sandbox pill is hidden while Mainnet is active and only shows in Practice mode (Playground side),

@@ -58,7 +58,7 @@ import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
-import { isMainnetRoute, isPlaygroundOnlyRoute, playgroundGate, useWalletNetwork } from "@/lib/vela/network";
+import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
 
@@ -71,17 +71,23 @@ const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
 export function MoreView() {
   const more = useVela((state) => state.more);
   const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
-  const { network, ready } = useWalletNetwork();
+  const { network, ready, vault, setNetwork } = useWalletNetwork();
+  // Playground-only pages explain instead of showing demo data: with no Playground wallet they offer
+  // to make one; on Mainnet with one they offer Practice mode. Stake, Activity, Sites and Security
+  // have Mainnet versions, which a Mainnet-only device always gets (see moreRouteView).
+  const view = moreRouteView(more, { network, hasPlayground, vaultExists: Boolean(vault) });
+  // A Mainnet-only device left on a stale "sandbox" pick: put it back on Mainnet, so the Mainnet page
+  // (and its unlock state, which follows the network) is consistent with the rest of the app.
+  const staleSandbox = ready && view === "mainnet" && network === "sandbox";
+  useEffect(() => {
+    if (staleSandbox) setNetwork("mainnet");
+  }, [staleSandbox, setNetwork]);
 
   // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
   if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;
 
-  // Playground-only pages explain instead of showing demo data: with no Playground wallet they offer
-  // to make one; on Mainnet with one they offer Practice mode. Stake, Activity, Sites and Security
-  // have Mainnet versions.
-  const gate = playgroundGate(more, { network, hasPlayground });
-  if (gate !== "open") return <PlaygroundOnlyPage route={more} gate={gate} />;
-  if (isMainnetRoute(more, network)) {
+  if (view === "create-playground" || view === "practice-mode") return <PlaygroundOnlyPage route={more} gate={view} />;
+  if (view === "mainnet") {
     const title = MAINNET_TITLES[more] ?? "Mainnet";
     const Page = more === "stake" ? MainnetStakePage : more === "activity" ? MainnetActivityPage : more === "sites" ? MainnetSitesPage : MainnetSecurityPage;
     return (
