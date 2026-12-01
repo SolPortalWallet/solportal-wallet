@@ -14,11 +14,20 @@ import {
   type MessageAccountKeys,
 } from "@solana/web3.js";
 import { friendlyRpcError, NETWORKS, type Network } from "./networks.ts";
+import { decodeTxRisks, mergeRisks, parseTokenAccountState, stateChangeRisks, type TokenAccountState, type TxRisk } from "./tx-risk.ts";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 
-export type TokenChange = { mint: string; account: string; before: string; after: string; delta: string };
+export type TokenChange = {
+  mint: string;
+  account: string;
+  before: string;
+  after: string;
+  delta: string;
+  /** Mint decimals when known (read for outflows so the beta cap can value them). */
+  decimals?: number;
+};
 export type TxSummary = {
   version: "legacy" | 0;
   feePayer: string;
@@ -32,6 +41,12 @@ export type TxSummary = {
     | { ok: true; solDelta: number; feeSol: number; tokenChanges: TokenChange[]; logs: string[]; unitsConsumed?: number }
     | { ok: false; error: string; logs: string[]; unavailable?: boolean };
   warnings: string[];
+  /**
+   * What the signer authorises that can hand over funds or control: decoded from the instructions
+   * (works without simulation) plus owner / delegate changes seen in the simulated post-state.
+   * Any `danger` entry blocks approval on mainnet.
+   */
+  risks: TxRisk[];
 };
 
 export function decodeTx(bytes: Uint8Array): VersionedTransaction {
@@ -82,6 +97,7 @@ export async function summarizeTx(
   const msg = tx.message;
   const all = keys.staticAccountKeys.concat(keys.accountKeysFromLookups?.writable ?? [], keys.accountKeysFromLookups?.readonly ?? []);
   const feePayer = all[0]!.toBase58();
+  const decodedRisks = decodeTxRisks(tx, signer, keys);
   const signerB58 = signer.toBase58();
   const signerIsFeePayer = feePayer === signerB58;
   const signerIndex = all.findIndex((k) => k.equals(signer));
@@ -135,6 +151,7 @@ export async function summarizeTx(
       lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
       simulation: { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] },
       warnings,
+      risks: mergeRisks(decodedRisks),
     };
   }
 
@@ -147,6 +164,7 @@ export async function summarizeTx(
   }
 
   let simulation: TxSummary["simulation"];
+  const simRisks: TxRisk[] = [];
   try {
     const sim = await connection.simulateTransaction(tx, {
       sigVerify: false,
@@ -163,24 +181,29 @@ export async function summarizeTx(
       const preLamports = pre[0]?.lamports ?? 0;
       const postLamports = postAccounts[0]?.lamports ?? preLamports;
       const tokenChanges: TokenChange[] = [];
+      const ownerPrograms = [TOKEN_PROGRAM, TOKEN_2022_PROGRAM];
       watch.forEach((key, i) => {
         if (i === 0) return;
         const before = pre[i];
         const after = postAccounts[i];
-        const ownerPrograms = [TOKEN_PROGRAM, TOKEN_2022_PROGRAM];
-        const beforeTok =
-          before && ownerPrograms.includes(before.owner.toBase58()) ? parseTokenAccount(new Uint8Array(before.data)) : null;
-        const afterTok =
+        const beforeTok: TokenAccountState | null =
+          before && ownerPrograms.includes(before.owner.toBase58()) ? parseTokenAccountState(new Uint8Array(before.data)) : null;
+        const afterTok: TokenAccountState | null =
           after && ownerPrograms.includes(after.owner) && Array.isArray(after.data)
-            ? parseTokenAccount(Uint8Array.from(atob(after.data[0] as string), (c) => c.charCodeAt(0)))
+            ? parseTokenAccountState(Uint8Array.from(atob(after.data[0] as string), (c) => c.charCodeAt(0)))
             : null;
-        const tok = afterTok ?? beforeTok;
-        if (!tok || tok.owner !== signerB58) return;
-        const b = beforeTok?.amount ?? 0n;
-        const a = afterTok?.amount ?? 0n;
+        // An account that was ours before counts even if the transaction hands it to someone else.
+        const mine = beforeTok?.owner === signerB58 || afterTok?.owner === signerB58;
+        const tok = beforeTok ?? afterTok;
+        if (!tok || !mine) return;
+        simRisks.push(...stateChangeRisks(key.toBase58(), beforeTok, afterTok, signerB58));
+        const b = beforeTok?.owner === signerB58 ? beforeTok.amount : 0n;
+        // Tokens that end up in an account someone else now owns have left the wallet.
+        const a = afterTok && afterTok.owner === signerB58 ? afterTok.amount : 0n;
         if (a !== b)
           tokenChanges.push({ mint: tok.mint, account: key.toBase58(), before: b.toString(), after: a.toString(), delta: (a - b).toString() });
       });
+      await addDecimals(connection, tokenChanges);
       // The simulated post-state already has the network fee deducted (verified on devnet).
       const solDelta = (postLamports - preLamports) / 1e9;
       simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed };
@@ -200,5 +223,26 @@ export async function summarizeTx(
     lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
     simulation,
     warnings,
+    risks: mergeRisks(decodedRisks, simRisks),
   };
+}
+
+/** Reads mint decimals for tokens leaving the wallet (one batched RPC call; best effort). */
+async function addDecimals(connection: Connection, changes: TokenChange[]): Promise<void> {
+  const mints = [...new Set(changes.filter((c) => c.delta.startsWith("-")).map((c) => c.mint))];
+  if (!mints.length) return;
+  try {
+    const infos = await connection.getMultipleAccountsInfo(mints.map((m) => new PublicKey(m)));
+    const decimals = new Map<string, number>();
+    infos.forEach((info, i) => {
+      const data = info?.data;
+      if (data && data.length >= 45) decimals.set(mints[i]!, data[44]!);
+    });
+    for (const c of changes) {
+      const d = decimals.get(c.mint);
+      if (d !== undefined) c.decimals = d;
+    }
+  } catch {
+    /* unknown decimals: the cap treats these outflows as unpriced */
+  }
 }
