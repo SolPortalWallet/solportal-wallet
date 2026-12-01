@@ -555,3 +555,13 @@ test("vite plugin bakes og identity as a virtual module", () => {
   assert.match(plugin, /snapshotOgIdentity/);
 });
 
+
+test("a route-level share card (share-card=route) keeps its own og/twitter tags", () => {
+  const html =
+    '<html><head><title>X</title><meta name="share-card" content="route"><meta property="og:title" content="Route Title"><meta property="og:image" content="https://example.com/og/xray.png"><meta name="twitter:card" content="summary_large_image"></head></html>';
+  const out = injectGrokPwaHead(html, { appName: "Demo" });
+  assert.match(out, /property="og:title" content="Route Title"/);
+  assert.match(out, /property="og:image" content="https:\/\/example\.com\/og\/xray\.png"/);
+  assert.equal(out.split('property="og:title"').length - 1, 1);
+  assert.equal(out.split('name="twitter:card"').length - 1, 1);
+});

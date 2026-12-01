@@ -31,10 +31,8 @@ export const Route = createRootRoute({
       { rel: "stylesheet", href: appCss },
       // Default Home balance-card skin; the card itself loads eagerly with high fetch priority.
       { rel: "preload", as: "image", type: "image/webp", href: DEFAULT_CARD_SKIN_SRC, fetchPriority: "high" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Outfit:wght@400;500;600;700&display=swap",
-      },
+      // Brand fonts are self-hosted (see @font-face in styles.css); preload the body face.
+      { rel: "preload", as: "font", type: "font/woff2", href: "/fonts/outfit-latin-var.woff2", crossOrigin: "anonymous" },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
     ],

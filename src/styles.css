@@ -1,5 +1,30 @@
 @import "tailwindcss";
 
+/* Self-hosted fonts (latin subset) so the brand type renders offline and never falls back. */
+@font-face {
+  font-family: "Outfit";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("/fonts/outfit-latin-var.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-400.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "IBM Plex Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/fonts/ibm-plex-mono-latin-500.woff2") format("woff2");
+}
+
 @theme {
   --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, monospace;
@@ -311,5 +336,122 @@
   }
   .banner-sheen::before {
     display: none;
+  }
+}
+
+/* ---------- Wallet X-ray ---------- */
+.xray-glass {
+  background: linear-gradient(180deg, rgb(255 255 255 / 0.045), rgb(255 255 255 / 0.015)), rgb(14 13 12 / 0.72);
+  border: 1px solid rgb(224 184 106 / 0.16);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.04) inset, 0 20px 60px -30px rgb(0 0 0 / 0.8);
+  backdrop-filter: blur(18px) saturate(1.15);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+}
+
+.xray-gold-text {
+  background: linear-gradient(100deg, #f6dea2 0%, #e0b86a 45%, #b8893a 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.xray-cta {
+  background: linear-gradient(180deg, #f0cd84 0%, #e0b86a 55%, #c99a48 100%);
+  box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset, 0 10px 30px -10px rgb(224 184 106 / 0.55);
+}
+
+.xray-grid-bg {
+  background-image:
+    linear-gradient(rgb(224 184 106 / 0.05) 1px, transparent 1px),
+    linear-gradient(90deg, rgb(224 184 106 / 0.05) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 30%, transparent 75%);
+  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 30%, transparent 75%);
+}
+
+.xray-radar-sweep {
+  background: conic-gradient(from 0deg, rgb(224 184 106 / 0) 0deg, rgb(224 184 106 / 0) 270deg, rgb(224 184 106 / 0.55) 360deg);
+  animation: xray-spin 2.4s linear infinite;
+}
+
+.xray-ping {
+  animation: xray-ping 2.4s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+.xray-shimmer {
+  position: relative;
+  overflow: hidden;
+  background: rgb(255 255 255 / 0.05);
+}
+
+.xray-shimmer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, rgb(224 184 106 / 0.14), transparent);
+  animation: xray-shimmer 1.6s ease-in-out infinite;
+}
+
+.xray-fade-up {
+  animation: xray-fade-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.xray-ring-draw {
+  transition: stroke-dashoffset 1100ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.xray-progress {
+  animation: xray-progress 22s cubic-bezier(0.1, 0.6, 0.2, 1) forwards;
+}
+
+@keyframes xray-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes xray-ping {
+  0% {
+    transform: scale(0.55);
+    opacity: 0.7;
+  }
+  100% {
+    transform: scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes xray-shimmer {
+  to {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes xray-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes xray-progress {
+  from {
+    width: 4%;
+  }
+  to {
+    width: 92%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xray-radar-sweep,
+  .xray-ping,
+  .xray-shimmer::after {
+    animation: none;
   }
 }
