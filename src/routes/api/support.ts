@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore } from "@/lib/rate-store";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { looksLikePhrase } from "@/lib/vela/support-kb";
 
 /**
@@ -40,7 +40,7 @@ export async function handleSupport(request: Request): Promise<Response> {
   if (looksLikePhrase(question)) {
     return Response.json({ ok: false, error: "That looks like a recovery phrase. Never share it, not even with support." }, { status: 400 });
   }
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
   const limited = await getRateStore().consume(Date.now(), [
     { key: `support:${ip}`, limit: SUPPORT_MAX_PER_WINDOW, windowMs: SUPPORT_WINDOW_MS, n: 1, algorithm: "sliding" },
   ]);

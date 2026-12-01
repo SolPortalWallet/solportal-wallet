@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore } from "@/lib/rate-store";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { parseSwapBuildBody } from "@/lib/vela/mainnet-swap";
 import { buildMainnetSwap, SwapBuildError } from "@/lib/vela/swap-build.server";
@@ -14,7 +14,7 @@ export const SWAP_BUILD_LIMIT = 20;
  * Wallet (beta) to simulate, show and sign on the device. This route never signs or sends.
  */
 export async function handleSwapBuild(request: Request): Promise<Response> {
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local";
+  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local");
   const limited = await getRateStore().consume(Date.now(), [
     { key: `swap:${ip}`, limit: SWAP_BUILD_LIMIT, windowMs: SWAP_BUILD_WINDOW_MS, n: 1, algorithm: "sliding" },
   ]);

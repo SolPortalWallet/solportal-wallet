@@ -6,7 +6,7 @@
  * read only in `heliusRpcUrl()` and never appears in a response, a log line or an error:
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
-import { getRateStore } from "@/lib/rate-store";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -156,10 +156,10 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
 }
 
 function clientIp(request: Request): string {
-  return (
+  return rateLimitIp(
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
-    "unknown"
+      request.headers.get("x-real-ip")?.trim() ||
+      "unknown",
   );
 }
 

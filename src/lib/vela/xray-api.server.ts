@@ -22,7 +22,8 @@
  *   400 invalid_address · 422 not_a_wallet (+ accountType) · 429 rate_limited | busy (+ Retry-After header,
  *   retryAfter seconds) · 502 scan_failed · 503 unavailable.
  */
-import { getRateStore } from "@/lib/rate-store";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { APP_ORIGIN } from "@/lib/rpc-proxy.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XrayNotWalletError, isXrayWarm, loadXray, type XrayDeps } from "@/lib/vela/xray.server";
 import { summaryFromReport } from "@/lib/vela/xray-share";
@@ -33,8 +34,17 @@ export const XRAY_RATE_WINDOW_MS = 60_000;
 /** Most cold scans one serverless instance runs at once; more get a 429 "busy". Cache hits don't count. */
 export const XRAY_MAX_CONCURRENT = 6;
 export const XRAY_BUSY_RETRY_AFTER_S = 3;
-/** Cold (uncached) scans one instance starts per window, all callers together (audit M2: caps Helius spend). */
+/** Total cold scans per minute across instances (public + first-party reserved). */
 export const XRAY_GLOBAL_COLD_LIMIT = 120;
+/** Public (anonymous / third-party) cold scans per minute; third parties cannot use the reserve. */
+export const XRAY_PUBLIC_COLD_LIMIT = 100;
+/** Reserved cold scans per minute for first-party pages (Origin or Referer). Soft/spoofable; small on purpose. */
+export const XRAY_FIRST_PARTY_COLD_LIMIT = 20;
+/** Cold (uncached) scans one IP may start per minute. Sits under the 12/min all-scan cap. */
+export const XRAY_IP_COLD_LIMIT = 6;
+/** All scans (including cache hits) one IP may make per hour. 12/min × 5 min fills it. */
+export const XRAY_IP_HOURLY_LIMIT = 60;
+export const XRAY_HOURLY_WINDOW_MS = 60 * 60_000;
 
 export const XRAY_CACHE_CONTROL = "public, s-maxage=300, stale-while-revalidate=600";
 export const XRAY_PARTIAL_CACHE_CONTROL = "public, s-maxage=60, stale-while-revalidate=60";
@@ -51,27 +61,71 @@ export const XRAY_CORS_HEADERS: Record<string, string> = {
   "access-control-expose-headers": "Retry-After",
 };
 
-// First-hit fixed-window per-IP limiter and a shared cold-scan budget (audit L1).
+// First-hit fixed-window per-IP limiter and a shared cold-scan budget (audit L1, M2 extras).
 // Concurrent in-flight scans stay per instance: that is local capacity, not a counter to share.
 let active = 0;
 
-/** Takes one cold-scan slot from the shared global budget; false when it's spent for this window. */
-export async function takeColdScan(now: number): Promise<boolean> {
-  const result = await getRateStore().consume(now, [
-    { key: "xray:cold", limit: XRAY_GLOBAL_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 },
-  ]);
-  return result.ok;
+function ipColdOps(ip: string | undefined) {
+  if (!ip) return [];
+  return [{ key: `xray:cold:${ip}`, limit: XRAY_IP_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 }];
 }
 
-async function overLimit(ip: string, now: number): Promise<number | null> {
+/**
+ * Takes one cold-scan slot. Without opts, only the public 100/min pool is used.
+ * With `ip`, the per-IP cold cap (6/min) is applied too. First-party callers may
+ * use the reserved 20/min after the public pool is exhausted; a failed consume
+ * does not increment. The reserve never raises the per-IP caps.
+ */
+export async function takeColdScan(now: number, opts?: { ip?: string; firstParty?: boolean }): Promise<boolean> {
+  const store = getRateStore();
+  const ipOps = ipColdOps(opts?.ip);
+  const publicResult = await store.consume(now, [
+    ...ipOps,
+    { key: "xray:cold", limit: XRAY_PUBLIC_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 },
+  ]);
+  if (publicResult.ok) return true;
+  if (!opts?.firstParty) return false;
+  const reserved = await store.consume(now, [
+    ...ipOps,
+    { key: "xray:cold:first-party", limit: XRAY_FIRST_PARTY_COLD_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 },
+  ]);
+  return reserved.ok;
+}
+
+/** All-or-nothing 12/min + 60/hour per-IP caps (every scan, including cache hits). */
+export async function takeXrayIpScan(ip: string, now: number): Promise<{ ok: boolean; retryAfterSec: number }> {
   const result = await getRateStore().consume(now, [
     { key: `xray:${ip}`, limit: XRAY_RATE_LIMIT, windowMs: XRAY_RATE_WINDOW_MS, n: 1 },
+    { key: `xray:hour:${ip}`, limit: XRAY_IP_HOURLY_LIMIT, windowMs: XRAY_HOURLY_WINDOW_MS, n: 1 },
   ]);
-  return result.ok ? null : result.retryAfterSec;
+  return { ok: result.ok, retryAfterSec: result.retryAfterSec };
+}
+
+/** Soft first-party signal: Origin or Referer origin is the app or this request's host. Spoofable. */
+export function isXrayFirstParty(request: Request): boolean {
+  const allowed = new Set<string>([APP_ORIGIN]);
+  try {
+    allowed.add(new URL(request.url).origin);
+  } catch {
+    /* ignore invalid request URLs */
+  }
+  const origin = request.headers.get("origin")?.trim();
+  if (origin && allowed.has(origin)) return true;
+  const referer = request.headers.get("referer")?.trim();
+  if (referer) {
+    try {
+      if (allowed.has(new URL(referer).origin)) return true;
+    } catch {
+      /* ignore invalid Referer */
+    }
+  }
+  return false;
 }
 
 function clientIp(request: Request): string {
-  return request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown";
+  return rateLimitIp(
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
+  );
 }
 
 function json(body: unknown, status: number, extra: Record<string, string> = {}): Response {
@@ -112,14 +166,17 @@ export async function handleXrayRequest(request: Request, deps?: XrayDeps): Prom
   if (!isSolanaAddress(address)) {
     return badInput("That isn't a valid Solana address. Paste a public wallet address (32–44 characters).");
   }
-  const retryAfter = await overLimit(clientIp(request), Date.now());
-  if (retryAfter !== null) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", retryAfter);
+  const ip = clientIp(request);
+  const ipScan = await takeXrayIpScan(ip, Date.now());
+  if (!ipScan.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipScan.retryAfterSec);
 
   const warm = isXrayWarm(address);
   if (!warm && active >= XRAY_MAX_CONCURRENT) {
     return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
   }
-  if (!warm && !(await takeColdScan(Date.now()))) {
+  if (!warm && !(await takeColdScan(Date.now(), { ip, firstParty: isXrayFirstParty(request) }))) {
+    const ipCold = await getRateStore().peek(Date.now(), ipColdOps(ip));
+    if (!ipCold.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipCold.retryAfterSec);
     return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
   }
   if (!warm) active += 1;

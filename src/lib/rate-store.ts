@@ -394,3 +394,108 @@ export function setRateStore(store: RateStore | null): void {
 export function resetRateStoreCache(): void {
   cached = null;
 }
+
+
+/**
+ * Normalize a client IP for RateStore keys (audit M2 limiter extras).
+ * IPv4 is unchanged. IPv4-mapped IPv6 (`::ffff:a.b.c.d` or the hex form) is
+ * treated as that IPv4 address. Other IPv6 addresses are grouped by /64 so one
+ * allocated prefix cannot spread across 2^64 interface identifiers. Zone IDs
+ * are stripped. Unparseable values are returned as given.
+ */
+export function rateLimitIp(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return raw;
+  const ip = stripIpv6Zone(trimmed);
+  const v4 = ipv4FromClientIp(ip);
+  if (v4) return v4;
+  const groups = parseIpv6(ip);
+  if (!groups) return trimmed;
+  return `${compressIpv6([...groups.slice(0, 4), 0, 0, 0, 0])}/64`;
+}
+
+function stripIpv6Zone(ip: string): string {
+  const pct = ip.lastIndexOf("%");
+  return pct === -1 ? ip : ip.slice(0, pct);
+}
+
+function ipv4FromClientIp(ip: string): string | null {
+  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return ip;
+  const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
+  if (dotted) return dotted[1]!;
+  const groups = parseIpv6(ip);
+  if (!groups) return null;
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
+    const a = (groups[6]! >> 8) & 0xff;
+    const b = groups[6]! & 0xff;
+    const c = (groups[7]! >> 8) & 0xff;
+    const d = groups[7]! & 0xff;
+    return `${a}.${b}.${c}.${d}`;
+  }
+  return null;
+}
+
+function parseHexGroup(part: string): number | null {
+  if (!part || part.length > 4 || /[^0-9a-fA-F]/.test(part)) return null;
+  return Number.parseInt(part, 16);
+}
+
+function parseIpv6(ip: string): number[] | null {
+  let input = ip;
+  const dotted = ip.match(/^(.*:)(\d{1,3}(?:\.\d{1,3}){3})$/);
+  if (dotted) {
+    const oct = dotted[2]!.split(".").map(Number);
+    if (oct.some((n) => n > 255)) return null;
+    const hi = ((oct[0]! << 8) | oct[1]!).toString(16);
+    const lo = ((oct[2]! << 8) | oct[3]!).toString(16);
+    input = `${dotted[1]}${hi}:${lo}`;
+  }
+  if (input.includes(".")) return null;
+  const sides = input.split("::");
+  if (sides.length > 2) return null;
+  const parseSide = (side: string): number[] | null => {
+    if (side === "") return [];
+    const out: number[] = [];
+    for (const part of side.split(":")) {
+      const n = parseHexGroup(part);
+      if (n === null) return null;
+      out.push(n);
+    }
+    return out;
+  };
+  if (sides.length === 1) {
+    const groups = parseSide(sides[0]!);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = parseSide(sides[0]!);
+  const right = parseSide(sides[1]!);
+  if (!left || !right) return null;
+  const missing = 8 - left.length - right.length;
+  if (missing < 1) return null;
+  return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function compressIpv6(groups: number[]): string {
+  let bestStart = -1;
+  let bestLen = 0;
+  let i = 0;
+  while (i < 8) {
+    if (groups[i] === 0) {
+      let j = i;
+      while (j < 8 && groups[j] === 0) j += 1;
+      const len = j - i;
+      if (len > bestLen) {
+        bestStart = i;
+        bestLen = len;
+      }
+      i = j;
+    } else {
+      i += 1;
+    }
+  }
+  const hex = groups.map((g) => g.toString(16));
+  if (bestLen < 2) return hex.join(":");
+  const head = hex.slice(0, bestStart).join(":");
+  const tail = hex.slice(bestStart + bestLen).join(":");
+  return `${head}::${tail}`;
+}
