@@ -1,0 +1,264 @@
+/**
+ * Domain risk for dApp connect and signing (extension + in-app browser).
+ *
+ * Local, instant checks: a built-in blocklist, lookalikes of well-known Solana brands (homoglyph
+ * folding, edit distance, brand name used on a domain that isn't the brand's), punycode, raw IPs,
+ * plain http and bait words. The web app adds Phantom's public blocklist (2,000+ reported phishing
+ * domains) through /api/domain-risk; `mergeDomainRisk` combines both.
+ *
+ * "danger" blocks connect and signing on mainnet. "warning" is shown prominently but allowed.
+ */
+
+export type DomainRiskLevel = "trusted" | "unknown" | "warning" | "danger";
+export type DomainRisk = { host: string; level: DomainRiskLevel; reasons: string[]; lookalikeOf?: string };
+
+/** Official domains of well-known Solana apps (registrable domain, lower case). */
+/**
+ * `generic`: the name is also an everyday word (drift, orca, phoenix…). Those only escalate to
+ * "danger" together with a bait word; alone they are a warning.
+ */
+export const BRANDS: Array<{ name: string; labels: string[]; domains: string[]; generic?: boolean }> = [
+  { name: "Jupiter", labels: ["jupiter", "jup", "jupag"], domains: ["jup.ag", "jupiter.ag"] },
+  { name: "Raydium", labels: ["raydium"], domains: ["raydium.io"] },
+  { name: "Phantom", labels: ["phantom"], domains: ["phantom.app", "phantom.com"] },
+  { name: "Solflare", labels: ["solflare"], domains: ["solflare.com"] },
+  { name: "Backpack", labels: ["backpack"], domains: ["backpack.app", "backpack.exchange"], generic: true },
+  { name: "Magic Eden", labels: ["magiceden"], domains: ["magiceden.io", "magiceden.us"] },
+  { name: "Tensor", labels: ["tensor"], domains: ["tensor.trade"], generic: true },
+  { name: "Drift", labels: ["drift"], domains: ["drift.trade"], generic: true },
+  { name: "Marinade", labels: ["marinade"], domains: ["marinade.finance"] },
+  { name: "Jito", labels: ["jito"], domains: ["jito.network", "jito.wtf"], generic: true },
+  { name: "Kamino", labels: ["kamino"], domains: ["kamino.finance"], generic: true },
+  { name: "Orca", labels: ["orca"], domains: ["orca.so"], generic: true },
+  { name: "Meteora", labels: ["meteora"], domains: ["meteora.ag"] },
+  { name: "Pump.fun", labels: ["pumpfun", "pump"], domains: ["pump.fun"], generic: true },
+  { name: "Solscan", labels: ["solscan"], domains: ["solscan.io"] },
+  { name: "Solana", labels: ["solana"], domains: ["solana.com", "solana.org", "solana.fm", "solanabeach.io"] },
+  { name: "marginfi", labels: ["marginfi"], domains: ["marginfi.com"] },
+  { name: "Sanctum", labels: ["sanctum"], domains: ["sanctum.so"], generic: true },
+  { name: "Phoenix", labels: ["phoenix"], domains: ["phoenix.trade"], generic: true },
+  { name: "Flash Trade", labels: ["flashtrade"], domains: ["flash.trade"] },
+  { name: "SolBlaze", labels: ["solblaze"], domains: ["solblaze.org"] },
+  { name: "Star Atlas", labels: ["staratlas"], domains: ["staratlas.com"] },
+  { name: "DexScreener", labels: ["dexscreener"], domains: ["dexscreener.com"] },
+  { name: "Birdeye", labels: ["birdeye"], domains: ["birdeye.so"], generic: true },
+  { name: "Squads", labels: ["squads"], domains: ["squads.so"], generic: true },
+  { name: "Tiplink", labels: ["tiplink"], domains: ["tiplink.io"] },
+  { name: "Bonk", labels: ["bonk"], domains: ["bonkcoin.com"], generic: true },
+  { name: "SolPortal", labels: ["solportal"], domains: ["solportal-wallet.vercel.app"] },
+];
+
+/** Seed blocklist (kept small; the full list comes from /api/domain-risk). */
+export const BUILTIN_BLOCKLIST = [
+  "sol-rewards.gift",
+  "raydium.network",
+  "raydlum.io",
+  "phantomweb.app",
+  "solletweb.io",
+  "webjup.cc",
+  "jup-ag.claims",
+  "jupiter-airdrop.io",
+  "solana-airdrop.org",
+  "magiceden.live",
+];
+
+/** Hosts under these suffixes belong to whoever registered the first label (Vercel, Netlify, …). */
+const SHARED_SUFFIXES = [
+  "vercel.app", "netlify.app", "pages.dev", "workers.dev", "github.io", "web.app", "firebaseapp.com",
+  "webflow.io", "on.fleek.co", "ipfs.dweb.link", "glitch.me", "herokuapp.com", "onrender.com", "replit.app",
+];
+const TWO_PART_TLDS = new Set(["co.uk", "com.au", "co.jp", "com.br", "co.in", "com.tr", "co.kr"]);
+
+const BAIT_WORDS = ["airdrop", "claim", "giveaway", "free", "bonus", "reward", "rewards", "drop", "mint-now", "validate", "rectify", "sync", "restore", "migrate", "whitelist", "eligib", "unlock"];
+
+const HOMOGLYPHS: Record<string, string> = {
+  "0": "o", "1": "l", "3": "e", "4": "a", "5": "s", "7": "t", "8": "b", "9": "g", "@": "a", $: "s",
+  "а": "a", "е": "e", "о": "o", "р": "p", "с": "c", "у": "y", "х": "x", "і": "i", "ј": "j", "ԁ": "d", "ӏ": "l", "ı": "i",
+};
+
+export function hostOf(input: string): string {
+  const s = input.trim().toLowerCase();
+  try {
+    return new URL(/^[a-z][a-z0-9+.-]*:\/\//.test(s) ? s : `https://${s}`).hostname.replace(/\.$/, "");
+  } catch {
+    return s.replace(/^[a-z]+:\/\//, "").split(/[/:?#]/)[0] ?? "";
+  }
+}
+
+/** The part of the host one owner controls (example.com, app.vercel.app → app.vercel.app). */
+export function registrableDomain(host: string): string {
+  const h = host.toLowerCase();
+  for (const suffix of SHARED_SUFFIXES) {
+    if (h === suffix) return h;
+    if (h.endsWith(`.${suffix}`)) {
+      const head = h.slice(0, -suffix.length - 1).split(".");
+      return `${head[head.length - 1]}.${suffix}`;
+    }
+  }
+  const parts = h.split(".");
+  if (parts.length <= 2) return h;
+  const lastTwo = parts.slice(-2).join(".");
+  return TWO_PART_TLDS.has(lastTwo) ? parts.slice(-3).join(".") : lastTwo;
+}
+
+function fold(s: string): string {
+  let out = "";
+  for (const ch of s.normalize("NFKC").toLowerCase()) out += HOMOGLYPHS[ch] ?? ch;
+  return out.replace(/rn/g, "m").replace(/vv/g, "w").replace(/[^a-z0-9]/g, "");
+}
+
+export function editDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const dp = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) {
+    let prev = dp[0]!;
+    dp[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const tmp = dp[j]!;
+      dp[j] = Math.min(dp[j]! + 1, dp[j - 1]! + 1, prev + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = tmp;
+    }
+  }
+  return dp[b.length]!;
+}
+
+function isOfficial(host: string): { brand: string } | null {
+  for (const b of BRANDS) for (const d of b.domains) if (host === d || host.endsWith(`.${d}`)) return { brand: b.name };
+  return null;
+}
+
+/** Exact host or any parent domain is on the list. */
+export function onBlocklist(host: string, list: Iterable<string>): string | null {
+  const set = list instanceof Set ? (list as Set<string>) : new Set(list);
+  const parts = host.split(".");
+  for (let i = 0; i < parts.length - 1; i++) {
+    const candidate = parts.slice(i).join(".");
+    if (set.has(candidate)) return candidate;
+  }
+  return null;
+}
+
+/** Instant local assessment of a site origin or host. */
+export function assessDomain(input: string, extraBlocklist: Iterable<string> = []): DomainRisk {
+  const raw = input.trim().toLowerCase();
+  const host = hostOf(raw);
+  const reasons: string[] = [];
+  if (!host) return { host: input, level: "danger", reasons: ["This site has no valid address."] };
+  if (host === "localhost" || host === "127.0.0.1") return { host, level: "unknown", reasons: ["Local development site."] };
+
+  const blocked = onBlocklist(host, [...BUILTIN_BLOCKLIST, ...extraBlocklist]);
+  if (blocked) return { host, level: "danger", reasons: [`${blocked} is on a list of reported phishing sites.`] };
+
+  const official = isOfficial(host);
+  if (official) {
+    const insecure = raw.startsWith("http://");
+    return insecure
+      ? { host, level: "warning", reasons: [`Official ${official.brand} domain, but the connection is not HTTPS.`] }
+      : { host, level: "trusted", reasons: [`Official ${official.brand} site.`] };
+  }
+
+  let level: DomainRiskLevel = "unknown";
+  let lookalikeOf: string | undefined;
+  const reg = registrableDomain(host);
+  const regLabel = reg.split(".")[0] ?? reg;
+  const folded = fold(regLabel);
+  const tokens = host.split(/[.-]/).filter(Boolean).map(fold);
+  const joinedHead = fold(host.slice(0, Math.max(0, host.length - reg.length)) + regLabel);
+
+  const bait = BAIT_WORDS.find((w) => host.includes(w));
+  for (const b of BRANDS) {
+    for (const label of b.labels) {
+      const exact = folded === label || joinedHead === label || tokens.includes(label);
+      const near = !b.generic && label.length >= 5 && editDistance(folded, label) <= (label.length >= 8 ? 2 : 1);
+      const contains = label.length >= 5 && folded.includes(label);
+      if (!exact && !near && !contains) continue;
+      const strong = b.generic ? Boolean(bait) && (exact || contains) : exact || near;
+      lookalikeOf = b.name;
+      if (strong) {
+        level = "danger";
+        reasons.push(`Looks like ${b.name} but isn't: ${b.name}'s real site is ${b.domains[0]}. Lookalike domains are a common way to steal wallets.`);
+      } else {
+        level = "warning";
+        reasons.push(`Uses the ${b.name} name, but ${b.name}'s real site is ${b.domains[0]}.`);
+      }
+      break;
+    }
+    if (lookalikeOf) break;
+  }
+
+  if (host.split(".").some((p) => p.startsWith("xn--"))) {
+    reasons.push("The address uses look-alike international characters (punycode).");
+    if (level !== "danger") level = "warning";
+  }
+  if (/^[\d.]+$/.test(host) || host.includes(":")) {
+    reasons.push("The site is a raw IP address, not a named site.");
+    if (level !== "danger") level = "warning";
+  }
+  if (raw.startsWith("http://")) {
+    reasons.push("The connection is not HTTPS.");
+    if (level !== "danger") level = "warning";
+  }
+  if (bait) {
+    reasons.push(`The address contains "${bait}", a word phishing sites use to lure wallets.`);
+    if (level !== "danger") level = "warning";
+  }
+  if (level === "unknown") reasons.push("SolPortal doesn't know this site. Check the address carefully.");
+  return { host, level, reasons, ...(lookalikeOf ? { lookalikeOf } : {}) };
+}
+
+const RANK: Record<DomainRiskLevel, number> = { trusted: 0, unknown: 1, warning: 2, danger: 3 };
+
+/** Combines the local check with a server verdict: the stricter level wins, reasons are joined. */
+export function mergeDomainRisk(local: DomainRisk, remote: Partial<DomainRisk> | null | undefined): DomainRisk {
+  if (!remote?.level || !(remote.level in RANK)) return local;
+  const level = RANK[remote.level] > RANK[local.level] ? remote.level : local.level;
+  const remoteReasons = RANK[remote.level] >= RANK[local.level] ? (remote.reasons ?? []) : [];
+  const reasons = [...new Set([...remoteReasons, ...local.reasons])];
+  return { ...local, level, reasons };
+}
+
+/** Parses Phantom's blocklist.yaml ("  - url: host" lines). */
+export function parseBlocklistYaml(text: string): Set<string> {
+  const out = new Set<string>();
+  let section = "";
+  for (const line of text.split(/\r?\n/)) {
+    const key = /^([A-Za-z_][\w-]*):\s*$/.exec(line);
+    if (key) {
+      section = key[1]!.toLowerCase();
+      continue;
+    }
+    // Entries under an allow/white list are the opposite of blocked.
+    if (section === "whitelist" || section === "allowlist") continue;
+    const m = /^\s*-\s*url:\s*["']?([^\s"'#]+)/.exec(line);
+    if (!m) continue;
+    const host = hostOf(m[1]!);
+    if (host && host.includes(".")) out.add(host);
+  }
+  return out;
+}
+
+export type DomainRiskFetch = (host: string) => Promise<Partial<DomainRisk> | null>;
+
+/** GET {origin}/api/domain-risk?host=… with a short timeout; null on any failure. */
+export function domainRiskFetcher(origin = "", fetchImpl: typeof fetch = (...a) => fetch(...a), timeoutMs = 2500): DomainRiskFetch {
+  return async (host) => {
+    try {
+      const res = await fetchImpl(`${origin}/api/domain-risk?host=${encodeURIComponent(host)}`, { signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return null;
+      return (await res.json()) as Partial<DomainRisk>;
+    } catch {
+      return null;
+    }
+  };
+}
+
+/** Local check, upgraded by the server's blocklist when it answers in time. */
+export async function checkDomainRisk(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
+  const local = assessDomain(origin);
+  if (!remote || local.level === "danger") return local;
+  return mergeDomainRisk(local, await remote(local.host));
+}
+
+export function domainBlocksOnMainnet(risk: DomainRisk): boolean {
+  return risk.level === "danger";
+}
