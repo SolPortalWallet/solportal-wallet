@@ -518,7 +518,7 @@ function IncineratorSection({
                   <div className="mt-3">
                     <p className="text-xs text-muted">
                       Closes {targets.length} account{targets.length === 1 ? "" : "s"} on devnet
-                      {chosenNfts.length ? `, including ${chosenNfts.length} NFT${chosenNfts.length === 1 ? "" : "s"} gone for good` : ""}. This is final.
+                      {chosenNfts.length ? `, including ${chosenNfts.length} NFT${chosenNfts.length === 1 ? "" : "s"}` : ""}. This is final.
                     </p>
                     <div className="mt-2 grid grid-cols-2 gap-2">
                       <GhostButton disabled={busy !== null} onClick={() => onAsk(false)}>Cancel</GhostButton>
