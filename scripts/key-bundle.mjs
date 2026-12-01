@@ -30,12 +30,15 @@ const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
 
 /**
  * Crypto packages only key-handling code uses: SLIP-0010 HD derivation (micro-ed25519-hdkey and its own
- * nested @noble copies), BIP39 (not its wordlists), and the top-level @noble/hashes 2.x that only
- * @scure/bip39 imports. web3.js and @noble/curves carry their own nested @noble/hashes 1.x, which is
- * not matched (anchored at the repo's top-level node_modules).
+ * nested @noble copies), BIP39 (not its wordlists), the top-level @noble/hashes 2.x (imported only by
+ * @scure/bip39 and @noble/curves 2.x), and the top-level @noble/curves 2.x that only the message signer
+ * imports. web3.js carries its own nested @noble/curves 1.x and @noble/hashes 1.x, which are not matched
+ * (anchored at the repo's top-level node_modules). Leaving a key-only package out of this list gives it
+ * a chunk of its own that imports back from the keystore chunk: a cycle that throws at load
+ * (scripts/keystore-chunk.test.mjs).
  */
 const KEY_ONLY_PACKAGE =
-  /^node_modules\/(?:micro-ed25519-hdkey|@noble\/ed25519|@noble\/hashes|@scure\/bip39(?!\/wordlists))\//;
+  /^node_modules\/(?:micro-ed25519-hdkey|@noble\/ed25519|@noble\/hashes|@noble\/curves|@scure\/bip39(?!\/wordlists))\//;
 
 /** The top-level node_modules, by path and by real path (it may be a symlink, e.g. in a shared worktree). */
 const NODE_MODULES = [resolve(root, "node_modules")];

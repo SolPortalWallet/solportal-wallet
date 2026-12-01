@@ -225,8 +225,10 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
     "node_modules/micro-ed25519-hdkey/node_modules/@noble/hashes/esm/sha512.js",
     "node_modules/@noble/ed25519/lib/esm/index.js",
     "node_modules/@scure/bip39/index.js",
-    // Top-level @noble/hashes (2.x): only @scure/bip39 imports it.
+    // Top-level @noble/hashes (2.x): only @scure/bip39 and the top-level @noble/curves import it.
     "node_modules/@noble/hashes/pbkdf2.js",
+    // Top-level @noble/curves (2.x): only the message signer (extension/src/shared/sign.ts) imports it.
+    "node_modules/@noble/curves/ed25519.js",
   ];
   for (const id of KEY_ONLY)
     assert.ok(isKeystoreModule(join(root, id)), `${id} is not in the keystore chunk`);
@@ -235,8 +237,7 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
   const SHARED = [
     "node_modules/@solana/web3.js/lib/index.browser.esm.js",
     "node_modules/@solana/web3.js/node_modules/@noble/hashes/esm/sha256.js",
-    "node_modules/@noble/curves/esm/ed25519.js",
-    "node_modules/@noble/curves/node_modules/@noble/hashes/esm/sha2.js",
+    "node_modules/@solana/web3.js/node_modules/@noble/curves/esm/ed25519.js",
     "node_modules/@scure/bip39/wordlists/english.js",
   ];
   for (const id of SHARED)
