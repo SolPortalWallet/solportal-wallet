@@ -84,8 +84,10 @@ function useBanners(): Banner[] {
   ];
 }
 
-export function HomeBanners() {
-  const banners = useHomeBanners();
+/** `mainnet`: the Mainnet Home leaves out Daily rewards (sandbox free trades live in Practice mode). */
+export function HomeBanners({ mainnet = false }: { mainnet?: boolean } = {}) {
+  const all = useHomeBanners();
+  const banners = mainnet ? all.filter((banner) => banner.id !== "rewards") : all;
   return <BannerCarousel banners={banners} storageKey="solportal-home-banners-dismissed" className="-mx-5 mt-6" autoAdvance compact />;
 }
 

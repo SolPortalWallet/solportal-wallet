@@ -85,7 +85,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
           <SectionLabel>Incinerator</SectionLabel>
           <MainnetBadge label="Mainnet" />
         </span>
-        <NetworkPill network={net.network} onChange={net.setNetwork} />
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
         <p className="font-medium">Close token accounts, reclaim rent</p>

@@ -355,7 +355,7 @@ export function SwapView() {
         <SectionLabel>Jupiter</SectionLabel>
         <div className="mt-1 mb-4 flex items-center justify-between gap-3">
           <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
-          {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+          {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
         </div>
         <PlaygroundPrompt detail="Playground swaps use simulated balances. Create a Playground wallet, or switch back to Mainnet to swap real tokens." mainnet={Boolean(net.vault)} />
       </div>
@@ -381,7 +381,7 @@ export function SwapView() {
       </div>
       <div className="mt-1 flex items-center justify-between gap-3">
         <h1 className="text-3xl font-semibold tracking-tight">Swap</h1>
-        {net.vault ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       {net.vault && !onMainnet ? (
         <button

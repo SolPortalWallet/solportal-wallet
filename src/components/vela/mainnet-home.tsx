@@ -24,7 +24,7 @@ const GOLD = "#e0b86a";
  * Home while the Mainnet Wallet is active, laid out like the Playground Home: balance card in USD
  * (real SOL + priced tokens), the chart replaying real price history for what the wallet holds now,
  * the same quick actions and the asset list with logos. Read-only from the address; signing happens
- * only inside the Mainnet Wallet, Swap and Incinerator screens. The pill switches to the Playground.
+ * only inside the Mainnet Wallet, Swap and Incinerator screens. The Playground is behind Practice mode (More > Help).
  */
 export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
@@ -78,7 +78,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     <div className="px-5 pt-5 pb-6">
       <div className="mb-3 flex items-center justify-between gap-2">
         <SectionLabel>Mainnet</SectionLabel>
-        <NetworkPill network={net.network} onChange={net.setNetwork} />
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
 
@@ -134,7 +134,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
       </div>
 
-      <HomeBanners />
+      <HomeBanners mainnet />
 
       <div className="mt-6 flex items-end justify-between">
         <SectionLabel>Assets</SectionLabel>

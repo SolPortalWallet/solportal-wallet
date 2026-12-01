@@ -94,7 +94,7 @@ function SandboxIncineratorCard({
     <div className="mt-8">
       <div className="flex items-center justify-between gap-2">
         <SectionLabel>Incinerator</SectionLabel>
-        {net.vault && !viewOnly ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+        {net.showPill && !viewOnly ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <div className="mt-3 rounded-card border border-line bg-surface p-4">
         <p className="font-medium">One-click dead coins</p>
