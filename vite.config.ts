@@ -183,6 +183,9 @@ export default defineConfig(({ command, isPreview }) => ({
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            // /api/xray works inside an 8s budget (XRAY_BUDGET_MS); give its function headroom over the 10s
+            // default for cold starts. Other routes keep the project default.
+            vercel: { functionRules: { "/api/xray": { maxDuration: 20 } } },
           }),
         ]
       : []),

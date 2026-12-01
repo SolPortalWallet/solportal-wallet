@@ -67,32 +67,42 @@ async function getJson(url: string, timeoutMs = 8_000): Promise<unknown> {
   }
 }
 
-async function heliusCall(key: string, method: string, params: unknown): Promise<unknown> {
-  return postJson(heliusEndpoint(key), { jsonrpc: "2.0", id: "solportal", method, params });
+async function heliusCall(key: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
+  return postJson(heliusEndpoint(key), { jsonrpc: "2.0", id: "solportal", method, params }, timeoutMs);
 }
 
-export async function heliusRpc(method: string, params: unknown): Promise<unknown> {
+/** `timeoutMs` (default 8s) aborts the request; callers with a time budget pass what is left of it. */
+export async function heliusRpc(method: string, params: unknown, timeoutMs?: number): Promise<unknown> {
   const key = heliusApiKey();
   if (!key) throw new Error("HELIUS_UNAVAILABLE");
-  return heliusCall(key, method, params);
+  return heliusCall(key, method, params, timeoutMs);
 }
 
 
-export async function fetchJupiterPrices(mints: string[]): Promise<JupiterPriceQuote[]> {
+export async function fetchJupiterPrices(mints: string[], timeoutMs?: number): Promise<JupiterPriceQuote[]> {
   const ids = mints.join(",");
   try {
-    const v3 = await getJson(`${JUPITER_PRICE_V3}?ids=${encodeURIComponent(ids)}`);
+    const v3 = await getJson(`${JUPITER_PRICE_V3}?ids=${encodeURIComponent(ids)}`, timeoutMs);
     const parsed = parseJupiterPrices(v3);
     if (parsed.length) return parsed;
   } catch {
     // Fall through to v2.
   }
   try {
-    const v2 = await getJson(`${JUPITER_PRICE_V2}?ids=${encodeURIComponent(ids)}&showExtraInfo=true`);
+    const v2 = await getJson(`${JUPITER_PRICE_V2}?ids=${encodeURIComponent(ids)}&showExtraInfo=true`, timeoutMs);
     return parseJupiterPrices(v2);
   } catch {
     return [];
   }
+}
+
+/**
+ * Jupiter price v3 only, and it throws when the request fails (rate limit, timeout) instead of returning [].
+ * For callers where "no price" means something (X-ray spam checks), so a failed lookup is never read as unpriced.
+ */
+export async function fetchJupiterPricesStrict(mints: string[], timeoutMs?: number): Promise<JupiterPriceQuote[]> {
+  const v3 = await getJson(`${JUPITER_PRICE_V3}?ids=${encodeURIComponent(mints.join(","))}`, timeoutMs);
+  return parseJupiterPrices(v3);
 }
 
 async function fetchJupiterLogo(mint: string): Promise<string | null> {

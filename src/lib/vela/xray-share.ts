@@ -25,7 +25,9 @@ const GRADES = Object.keys(GRADE_TITLES) as XrayGrade[];
 const MAX_COUNT = 100_000;
 const MAX_RENT_LAMPORTS = 1_000_000_000_000;
 
-export function summaryFromReport(report: XrayReport): XrayShareSummary {
+/** Null when the report has no grade (a never-used address, or a scan that couldn't finish): no share card. */
+export function summaryFromReport(report: XrayReport): XrayShareSummary | null {
+  if (!report.score || report.kind !== "wallet") return null;
   return {
     address: report.address,
     grade: report.score.grade,

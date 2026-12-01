@@ -21,13 +21,24 @@ import {
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 
 type ScanResult = XrayReport & { share?: XrayShareParams | null };
-type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; report: ScanResult };
+type GradedResult = ScanResult & { score: XrayScore };
+/** Error codes from /api/xray (see xray-api.server.ts), plus "network" for a failed fetch. */
+type ScanErrorCode = "invalid_address" | "not_a_wallet" | "rate_limited" | "busy" | "scan_failed" | "unavailable" | "network";
+type State =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "error"; message: string; code: ScanErrorCode; address?: string }
+  | { kind: "done"; report: ScanResult };
+
+function isGraded(report: ScanResult): report is GradedResult {
+  return report.kind === "wallet" && report.score !== null;
+}
 
 const LOGO_SRC = "/icons/icon-512.png";
 
@@ -133,21 +144,28 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const scan = useCallback(async (raw: string) => {
     const address = raw.trim();
     if (!isSolanaAddress(address)) {
-      setState({ kind: "error", message: "That isn't a valid Solana address. Paste a public wallet address (32–44 characters)." });
+      setState({ kind: "error", code: "invalid_address", message: "That isn't a valid Solana address. Paste a public wallet address (32–44 characters)." });
       return;
     }
     setState({ kind: "loading" });
+    let res: Response;
     try {
-      const res = await fetch(`/api/xray?address=${encodeURIComponent(address)}`);
-      const body = (await res.json().catch(() => null)) as (ScanResult & { error?: string }) | null;
-      if (!res.ok || !body || body.error) throw new Error(body?.error ?? "Couldn't scan that wallet. Try again in a moment.");
-      setState({ kind: "done", report: body });
-      // The address bar becomes the share link (signed summary when available), so copying it shares the card too.
-      const query = body.share ? shareQuery(body.share) : shareQuery({ address });
-      window.history.replaceState(window.history.state, "", `${window.location.pathname}?${query}`);
-    } catch (error) {
-      setState({ kind: "error", message: error instanceof Error ? error.message : "Scan failed." });
+      res = await fetch(`/api/xray?address=${encodeURIComponent(address)}`);
+    } catch {
+      setState({ kind: "error", code: "network", address, message: "Couldn't reach the scanner. Check your connection and try again." });
+      return;
     }
+    const body = (await res.json().catch(() => null)) as (ScanResult & { error?: string; code?: ScanErrorCode }) | null;
+    if (!res.ok || !body || body.error) {
+      const code: ScanErrorCode = body?.code ?? (res.status === 429 ? "busy" : "scan_failed");
+      const message = code === "busy" ? "Busy, try again in a few seconds." : (body?.error ?? "Couldn't scan that wallet. Try again in a moment.");
+      setState({ kind: "error", code, address, message });
+      return;
+    }
+    setState({ kind: "done", report: body });
+    // The address bar becomes the share link (signed summary when available), so copying it shares the card too.
+    const query = body.share ? shareQuery(body.share) : shareQuery({ address });
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}?${query}`);
   }, []);
 
   useEffect(() => {
@@ -242,9 +260,11 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
               </button>
             </form>
             {state.kind === "error" ? (
-              <p role="alert" className="mx-auto mt-3 max-w-md text-sm text-danger">
-                {state.message}
-              </p>
+              <ScanError
+                code={state.code}
+                message={state.message}
+                onRetry={state.address && RETRYABLE.has(state.code) ? () => void scan(state.address!) : undefined}
+              />
             ) : null}
 
             <ul className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm text-muted">
@@ -257,7 +277,9 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
 
         <div ref={resultsRef} className="scroll-mt-20" />
         {state.kind === "loading" ? <ScanningState /> : null}
-        {state.kind === "done" ? <Report report={state.report} onReset={reset} /> : null}
+        {state.kind === "done" ? (
+          isGraded(state.report) ? <Report report={state.report} onReset={reset} /> : <NoGradeReport report={state.report} onReset={reset} />
+        ) : null}
         {state.kind === "idle" || state.kind === "error" ? <Explainer /> : null}
       </main>
 
@@ -289,7 +311,7 @@ function SectionHeading({ eyebrow, title, sub }: { eyebrow: string; title: strin
 
 const STEPS = [
   { icon: ClipboardPaste, title: "Paste an address", body: "Any public Solana wallet. Yours, a friend's, or one you're about to trust." },
-  { icon: Radar, title: "We scan it on-chain", body: "Token accounts, approvals, metadata and recent transactions. 15–25 seconds." },
+  { icon: Radar, title: "We scan it on-chain", body: "Token accounts, approvals, metadata and recent transactions. Usually a few seconds." },
   { icon: FileCheck2, title: "Get a report card", body: "A 0–100 score, a grade, and exactly what to clean up." },
 ];
 
@@ -542,12 +564,89 @@ function XLogo({ className }: { className?: string }) {
 }
 
 /** The link to post: signed (so its preview shows this grade card) when the server could sign it. */
-function shareLinkFor(report: ScanResult): string {
+function shareLinkFor(report: GradedResult): string {
   const query = report.share ? shareQuery(report.share) : shareQuery({ address: report.address });
   return `${window.location.origin}/xray?${query}`;
 }
 
-function Report({ report, onReset }: { report: ScanResult; onReset: () => void }) {
+const RETRYABLE = new Set<ScanErrorCode>(["busy", "rate_limited", "scan_failed", "unavailable", "network"]);
+
+const ERROR_TITLES: Record<ScanErrorCode, string> = {
+  invalid_address: "Not a Solana address",
+  not_a_wallet: "That's not a wallet",
+  rate_limited: "Slow down a little",
+  busy: "Scanner is busy",
+  scan_failed: "Scan didn't finish",
+  unavailable: "Live data is offline",
+  network: "Connection problem",
+};
+
+function ScanError({ code, message, onRetry }: { code: ScanErrorCode; message: string; onRetry?: () => void }) {
+  const warn = code === "busy" || code === "rate_limited";
+  return (
+    <div
+      role="alert"
+      className={`mx-auto mt-3 flex max-w-md items-start gap-3 rounded-2xl border px-4 py-3 text-left text-sm ${
+        warn ? "border-accent/35 bg-accent/[0.07]" : "border-danger/35 bg-danger/[0.07]"
+      }`}
+    >
+      <BadgeAlert className={`mt-0.5 size-4 shrink-0 ${warn ? "text-accent" : "text-danger"}`} aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="font-semibold text-fg">{ERROR_TITLES[code]}</p>
+        <p className="mt-0.5 text-muted">{message}</p>
+      </div>
+      {onRetry ? (
+        <button type="button" onClick={onRetry} className="shrink-0 rounded-lg border border-white/12 px-2.5 py-1 text-xs font-medium text-fg hover:border-accent/50">
+          Try again
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function PartialNotice({ notes }: { notes: string[] }) {
+  if (!notes.length) return null;
+  return (
+    <div className="rounded-xl border border-accent/25 bg-accent/[0.06] px-3 py-2 text-left text-xs leading-relaxed text-muted">
+      <p className="font-semibold text-accent">Partial scan</p>
+      <ul className="mt-1 list-disc space-y-0.5 pl-4">
+        {notes.map((note) => (
+          <li key={note}>{note}</li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Never-used addresses and scans that couldn't read token accounts: no grade, no share card. */
+function NoGradeReport({ report, onReset }: { report: ScanResult; onReset: () => void }) {
+  const inactive = report.kind === "inactive";
+  return (
+    <section className="xray-fade-up mx-auto mt-12 w-full max-w-md px-5" aria-label="X-ray result">
+      <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center">
+        <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">{inactive ? "No activity" : "No grade"}</p>
+        <div className="mx-auto mt-5 flex size-24 items-center justify-center rounded-full border border-white/10 bg-black/30">
+          <Radar className="size-10 text-muted" aria-hidden />
+        </div>
+        <h2 className="mt-5 text-2xl font-semibold tracking-tight text-balance">{inactive ? "No activity yet" : "Couldn't finish this scan"}</h2>
+        <p className="mt-2 text-sm text-muted text-pretty">
+          {inactive
+            ? "This address has never been used on Solana mainnet: no SOL, no tokens, no transactions. There's nothing to grade yet."
+            : (report.notes[0] ?? "Try again in a minute.")}
+        </p>
+        <div className="mt-4">
+          <CopyAddress address={report.address} />
+        </div>
+        <button type="button" onClick={onReset} className="mx-auto mt-5 flex items-center gap-1.5 text-sm text-muted hover:text-accent">
+          <RotateCcw className="size-3.5" aria-hidden />
+          Scan another
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function Report({ report, onReset }: { report: GradedResult; onReset: () => void }) {
   const { score, stats } = report;
   const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
   const summaries = checkSummaries(report);
@@ -627,10 +726,10 @@ function Report({ report, onReset }: { report: ScanResult; onReset: () => void }
             <div className="xray-after-reveal mt-4" style={{ ["--reveal-delay" as string]: "480ms" }}>
               <CopyAddress address={report.address} />
             </div>
-            {report.tokenAccounts === 0 && stats.scannedTxs === 0 ? (
-              <p className="mt-4 rounded-xl border border-white/[0.06] bg-black/20 px-3 py-2 text-xs leading-relaxed text-muted">
-                No on-chain activity found for this address yet, so there was nothing risky to flag.
-              </p>
+            {report.partial ? (
+              <div className="mt-4">
+                <PartialNotice notes={report.notes} />
+              </div>
             ) : null}
           </div>
 

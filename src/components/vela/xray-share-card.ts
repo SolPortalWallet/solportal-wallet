@@ -2,7 +2,7 @@
  * Wallet X-ray share card: a 1200×630 PNG drawn on canvas. Shows the truncated address only.
  * Everything is drawn as shapes or plain text (no emoji glyphs) so it renders the same on every device.
  */
-import { XRAY_DISCLAIMER, XRAY_SITE_URL, truncateAddress, type XrayReport } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_SITE_URL, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { GRADE_COLOR, checkSummaries, type Severity, SEVERITY_COLOR } from "@/components/vela/xray-shared";
 
 const W = 1200;
@@ -31,7 +31,8 @@ async function ensureFonts() {
   await fonts.ready.catch(() => undefined);
 }
 
-export async function renderShareCard(report: XrayReport): Promise<Blob> {
+/** Only graded reports get a card (never-used and incomplete scans have no score). */
+export async function renderShareCard(report: XrayReport & { score: XrayScore }): Promise<Blob> {
   const [logo] = await Promise.all([loadImage("/icons/icon-512.png"), ensureFonts()]);
   const canvas = document.createElement("canvas");
   canvas.width = W;

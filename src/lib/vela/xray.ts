@@ -4,6 +4,8 @@
  */
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { TOKEN_ACCOUNT_RENT_SOL } from "@/lib/vela/incinerator";
+import { base58Decode } from "@/lib/vela/crypto";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
 
 export const XRAY_DISCLAIMER = "A guide, not a security guarantee. Currently in beta.";
 export const XRAY_FEE_TX_LIMIT = 100;
@@ -57,10 +59,21 @@ export type XrayStats = {
   mostTraded: { mint: string; symbol: string | null; count: number } | null;
 };
 
+/**
+ * wallet: graded normally. inactive: a never-used address (no account, no token accounts, no history), shown as
+ * "No activity" with no grade. incomplete: the token-account lists could not be read in time, so no grade.
+ */
+export type XrayReportKind = "wallet" | "inactive" | "incomplete";
+
 export type XrayReport = {
   address: string;
   generatedAt: number;
-  score: XrayScore;
+  kind: XrayReportKind;
+  /** Null for inactive and incomplete reports: there is nothing to grade, and no share card is made. */
+  score: XrayScore | null;
+  /** True when a time budget or cap cut part of the scan short; `notes` says what was skipped. */
+  partial: boolean;
+  notes: string[];
   tokenAccounts: number;
   delegates: XrayDelegate[];
   spam: XraySpam[];
@@ -316,6 +329,68 @@ export function computeStats(input: {
     busiestDay,
     mostTraded,
   };
+}
+
+// ---------- is this a wallet? ----------
+
+export const SYSTEM_PROGRAM_ID = "11111111111111111111111111111111";
+
+export type NotWalletKind = "program" | "mint" | "token-account" | "token-program-account" | "pda" | "program-owned";
+
+export type AddressVerdict = { kind: "wallet"; exists: boolean } | { kind: "not-wallet"; type: NotWalletKind; message: string };
+
+export const NOT_WALLET_MESSAGES: Record<NotWalletKind, string> = {
+  program: "That's a program, not a wallet. Paste a wallet address.",
+  mint: "That's a token mint, not a wallet. Paste a wallet address.",
+  "token-account": "That's a token account, not a wallet. Paste the wallet address that owns it.",
+  "token-program-account": "That's a token mint/program/token account, not a wallet. Paste a wallet address.",
+  pda: "That's a program-derived address, not a wallet. Paste a wallet address.",
+  "program-owned": "That's an account owned by a program, not a wallet. Paste a wallet address.",
+};
+
+function notWallet(type: NotWalletKind): AddressVerdict {
+  return { kind: "not-wallet", type, message: NOT_WALLET_MESSAGES[type] };
+}
+
+/** True when the address is an Ed25519 public key (a keypair could sign for it), false for PDAs. */
+export function isOnCurveAddress(address: string): boolean {
+  try {
+    return isOnCurve(base58Decode(address));
+  } catch {
+    return false;
+  }
+}
+
+const MINT_SIZE = 82;
+const TOKEN_ACCOUNT_SIZE = 165;
+
+/**
+ * Decides from getAccountInfo (base64, dataSlice {offset: 165, length: 1}) whether an address is a wallet.
+ * Wallets are on-curve and either System-owned or not created yet. Executable accounts are programs; accounts
+ * owned by SPL Token / Token-2022 are mints or token accounts; any other owner means a program data account.
+ */
+export function classifyAddressAccount(rpc: unknown, address: string): AddressVerdict {
+  const value = asRecord(asRecord(asRecord(rpc)?.result)?.value);
+  if (!value) return isOnCurveAddress(address) ? { kind: "wallet", exists: false } : notWallet("pda");
+  if (value.executable === true) return notWallet("program");
+  const owner = asString(value.owner);
+  if (owner === TOKEN_PROGRAM_ID || owner === TOKEN_2022_PROGRAM_ID) {
+    const space = asNumber(value.space);
+    if (space === MINT_SIZE) return notWallet("mint");
+    if (space === TOKEN_ACCOUNT_SIZE) return notWallet("token-account");
+    if (owner === TOKEN_2022_PROGRAM_ID && space !== null && space > TOKEN_ACCOUNT_SIZE) {
+      // Token-2022 extended layouts store the account type (1 mint, 2 token account) at byte 165.
+      const data = asArray(value.data);
+      const b64 = asString(data[0]);
+      const type = b64 ? atob(b64).charCodeAt(0) : undefined;
+      if (type === 1) return notWallet("mint");
+      if (type === 2) return notWallet("token-account");
+    }
+    return notWallet("token-program-account");
+  }
+  if (owner && owner !== SYSTEM_PROGRAM_ID) return notWallet("program-owned");
+  if (!isOnCurveAddress(address)) return notWallet("pda");
+  return { kind: "wallet", exists: true };
 }
 
 /** First 4 + last 4, for the share card. */

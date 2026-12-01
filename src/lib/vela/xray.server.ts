@@ -1,6 +1,19 @@
-/** Wallet X-ray loader: read-only mainnet reads through the server-side Helius RPC (key never leaves the server). */
-import { fetchJupiterPrices, heliusApiKey, heliusRpc } from "@/lib/vela/helius.server";
-import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
+/**
+ * Wallet X-ray loader: read-only mainnet reads through the server-side Helius RPC (key never leaves the server).
+ *
+ * Shape of a scan (all bounded by one time budget, XRAY_BUDGET_MS):
+ *   1. getAccountInfo: refuse programs, mints, token accounts, PDAs and other program-owned accounts.
+ *   2. In parallel: getTokenAccountsByOwner (Token + Token-2022), getSignaturesForAddress (one page of 1000,
+ *      for age / busiest day), and Helius getTransactionsForAddress (the newest 100 full transactions in ONE
+ *      call, for fees / most traded). If that Helius method is unavailable we fall back to per-signature
+ *      getTransaction calls, bounded by the same budget.
+ *   3. In parallel: DAS getAssetBatch in chunks of 500 (capped at XRAY_METADATA_MINT_CAP mints, known tokens
+ *      skipped) and Jupiter prices.
+ * Anything optional that misses the budget is skipped and the report is flagged `partial` with a note; the
+ * grade inputs that matter most (delegates, empty accounts) always come from the full token-account list.
+ */
+import { fetchJupiterPricesStrict, heliusApiKey, heliusRpc } from "@/lib/vela/helius.server";
+import { asArray, asNumber, asRecord, asString, type JupiterPriceQuote } from "@/lib/vela/helius-parse";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { tokenByMint } from "@/lib/vela/tokens";
 import {
@@ -8,23 +21,85 @@ import {
   XRAY_FEE_TX_LIMIT,
   XRAY_SIGNATURE_LIMIT,
   classifyAccounts,
+  classifyAddressAccount,
   computeStats,
   gradeWallet,
   parseSignatures,
   parseTransaction,
   parseXrayTokenAccounts,
+  type AddressVerdict,
   type MintInfo,
+  type NotWalletKind,
+  type SignatureRow,
   type TxSummary,
   type XrayReport,
+  type XrayTokenAccount,
 } from "@/lib/vela/xray";
 
 export const XRAY_TTL_MS = 5 * 60_000;
-const TX_CONCURRENCY = 4;
-const ASSET_CHUNK = 100;
-const PRICE_CHUNK = 80;
+/** Partial / incomplete reports are cached briefly so a retry a minute later can get the full picture. */
+export const XRAY_PARTIAL_TTL_MS = 60_000;
+/** Whole-scan server time budget. Kept under Vercel's 10s default so it fits even without a maxDuration. */
+export const XRAY_BUDGET_MS = 8_000;
+/** Most mints we look up metadata/prices for. Counts (accounts, empty, delegates) still use the full list. */
+export const XRAY_METADATA_MINT_CAP = 2_000;
 
-const cache = new Map<string, { at: number; value: XrayReport }>();
-const inflight = new Map<string, Promise<XrayReport>>();
+const ACCOUNT_INFO_TIMEOUT_MS = 2_500;
+const TOKEN_LIST_TIMEOUT_MS = 6_000;
+const SIGNATURES_TIMEOUT_MS = 4_000;
+const TX_BATCH_TIMEOUT_MS = 5_000;
+const TX_SINGLE_TIMEOUT_MS = 2_500;
+const ASSET_TIMEOUT_MS = 3_000;
+const PRICE_TIMEOUT_MS = 2_500;
+/** Below this much time left a call is not worth starting. */
+const MIN_CALL_MS = 150;
+
+const TX_FALLBACK_CONCURRENCY = 4;
+const ASSET_CHUNK = 500;
+const ASSET_CONCURRENCY = 4;
+/** Jupiter price v3 silently ignores ids past the 50th, so chunks must stay at 50. */
+const PRICE_CHUNK = 50;
+/** Jupiter allows ~0.5 req/s per IP without an API key; keep bursts small and retry once on failure. */
+const PRICE_CONCURRENCY = 2;
+const PRICE_RETRY_DELAY_MS = 2_000;
+
+export class XrayNotWalletError extends Error {
+  readonly type: NotWalletKind;
+  constructor(type: NotWalletKind, message: string) {
+    super(message);
+    this.name = "XrayNotWalletError";
+    this.type = type;
+  }
+}
+
+class BudgetError extends Error {
+  constructor() {
+    super("XRAY_BUDGET");
+  }
+}
+
+export type XrayDeps = {
+  rpc: (method: string, params: unknown, timeoutMs: number) => Promise<unknown>;
+  prices: (mints: string[], timeoutMs: number) => Promise<JupiterPriceQuote[]>;
+  now: () => number;
+};
+
+export type XrayOptions = { budgetMs?: number };
+
+const defaultDeps: XrayDeps = {
+  rpc: (method, params, timeoutMs) => heliusRpc(method, params, timeoutMs),
+  prices: (mints, timeoutMs) => fetchJupiterPricesStrict(mints, timeoutMs),
+  now: () => Date.now(),
+};
+
+type Outcome = { kind: "report"; value: XrayReport } | { kind: "not-wallet"; type: NotWalletKind; message: string };
+
+const cache = new Map<string, { at: number; ttl: number; value: Outcome }>();
+const inflight = new Map<string, Promise<Outcome>>();
+
+function rpcError(rpc: unknown): boolean {
+  return Boolean(asRecord(rpc)?.error);
+}
 
 async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
   const out: R[] = new Array(items.length);
@@ -40,130 +115,381 @@ async function mapPool<T, R>(items: T[], limit: number, fn: (item: T) => Promise
   return out;
 }
 
-async function mintInfo(mints: string[], pricedCandidates: string[]): Promise<Map<string, MintInfo>> {
-  const map = new Map<string, MintInfo>();
-  for (const mint of mints) {
-    const known = tokenByMint(mint);
-    map.set(mint, { symbol: known?.symbol ?? null, name: known?.name ?? null, hasMetadata: Boolean(known), priced: false, known: Boolean(known) });
-  }
-  for (let i = 0; i < mints.length; i += ASSET_CHUNK) {
-    const ids = mints.slice(i, i + ASSET_CHUNK);
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+/** One deadline for the whole scan. `call` gives each request min(cap, time left) and races it against that. */
+function makeBudget(deps: XrayDeps, budgetMs: number) {
+  const deadline = deps.now() + budgetMs;
+  const left = () => deadline - deps.now();
+  async function call<T>(cap: number, run: (timeoutMs: number) => Promise<T>): Promise<T> {
+    const ms = Math.min(cap, left() - 50);
+    if (ms < MIN_CALL_MS) throw new BudgetError();
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      const rpc = await heliusRpc("getAssetBatch", { ids, displayOptions: { showFungible: true } });
-      for (const raw of asArray(asRecord(rpc)?.result)) {
-        const asset = asRecord(raw);
-        const id = asString(asset?.id);
-        const row = id ? map.get(id) : undefined;
-        if (!asset || !row) continue;
-        const meta = asRecord(asRecord(asset.content)?.metadata);
-        const tokenInfo = asRecord(asset.token_info);
-        const name = asString(meta?.name);
-        const symbol = asString(meta?.symbol) ?? asString(tokenInfo?.symbol);
-        row.name = row.name ?? name;
-        row.symbol = row.symbol ?? symbol;
-        // Keep the on-chain name for spam checks even when it is a known token (known short-circuits anyway).
-        if (!row.known && name) row.name = name;
-        row.hasMetadata = row.hasMetadata || Boolean(name || symbol);
-        const price = asNumber(asRecord(tokenInfo?.price_info)?.price_per_token);
-        if (price && price > 0) row.priced = true;
+      return await Promise.race([
+        run(ms),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new BudgetError()), ms);
+        }),
+      ]);
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return { left, call };
+}
+
+type Budget = ReturnType<typeof makeBudget>;
+
+async function checkAddress(address: string, deps: XrayDeps, budget: Budget): Promise<AddressVerdict> {
+  // dataSlice at 165 returns the Token-2022 account-type byte when present, and nothing for big accounts.
+  const params = [address, { encoding: "base64", dataSlice: { offset: 165, length: 1 }, commitment: "confirmed" }];
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const rpc = await budget.call(ACCOUNT_INFO_TIMEOUT_MS, (ms) => deps.rpc("getAccountInfo", params, ms));
+      if (rpcError(rpc)) throw new Error("rpc error");
+      return classifyAddressAccount(rpc, address);
+    } catch (error) {
+      lastError = error;
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("ACCOUNT_INFO_FAILED");
+}
+
+async function tokenAccounts(address: string, programId: string, program: "token" | "token-2022", deps: XrayDeps, budget: Budget) {
+  const params = [address, { programId }, { encoding: "jsonParsed", commitment: "confirmed" }];
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const rpc = await budget.call(TOKEN_LIST_TIMEOUT_MS, (ms) => deps.rpc("getTokenAccountsByOwner", params, ms));
+      if (rpcError(rpc)) throw new Error("rpc error");
+      return parseXrayTokenAccounts(rpc, program);
+    } catch (error) {
+      if (error instanceof BudgetError) break;
+    }
+  }
+  return null;
+}
+
+async function signaturesFor(address: string, deps: XrayDeps, budget: Budget): Promise<SignatureRow[] | null> {
+  try {
+    const rpc = await budget.call(SIGNATURES_TIMEOUT_MS, (ms) =>
+      deps.rpc("getSignaturesForAddress", [address, { limit: XRAY_SIGNATURE_LIMIT }], ms),
+    );
+    if (rpcError(rpc)) return null;
+    return parseSignatures(rpc);
+  } catch {
+    return null;
+  }
+}
+
+/** Newest XRAY_FEE_TX_LIMIT transactions in one Helius call. Null when the method is unavailable or failed. */
+async function recentTxsBatch(address: string, deps: XrayDeps, budget: Budget): Promise<Array<TxSummary | null> | null> {
+  try {
+    const rpc = await budget.call(TX_BATCH_TIMEOUT_MS, (ms) =>
+      deps.rpc(
+        "getTransactionsForAddress",
+        [
+          address,
+          {
+            transactionDetails: "full",
+            limit: XRAY_FEE_TX_LIMIT,
+            sortOrder: "desc",
+            encoding: "jsonParsed",
+            // Version 1 transactions exist on mainnet; a lower cap makes the RPC refuse them.
+            maxSupportedTransactionVersion: 1,
+            commitment: "confirmed",
+          },
+        ],
+        ms,
+      ),
+    );
+    if (rpcError(rpc)) return null;
+    const data = asArray(asRecord(asRecord(rpc)?.result)?.data);
+    return data.slice(0, XRAY_FEE_TX_LIMIT).map((tx) => parseTransaction({ result: tx }, address));
+  } catch {
+    return null;
+  }
+}
+
+/** Fallback: one getTransaction per signature, 4 at a time, one retry, all inside the budget. */
+async function recentTxsSingly(address: string, signatures: SignatureRow[], deps: XrayDeps, budget: Budget) {
+  let cut = false;
+  const txs = await mapPool(signatures.slice(0, XRAY_FEE_TX_LIMIT), TX_FALLBACK_CONCURRENCY, async (row) => {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const rpc = await budget.call(TX_SINGLE_TIMEOUT_MS, (ms) =>
+          deps.rpc(
+            "getTransaction",
+            [row.signature, { encoding: "jsonParsed", maxSupportedTransactionVersion: 1, commitment: "confirmed" }],
+            ms,
+          ),
+        );
+        const parsed = parseTransaction(rpc, address);
+        if (parsed) return parsed;
+      } catch (error) {
+        if (error instanceof BudgetError) {
+          cut = true;
+          return null;
+        }
       }
-    } catch {
-      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default below.
+    }
+    return null;
+  });
+  return { txs, cut };
+}
+
+function baseMintInfo(mint: string): MintInfo {
+  const known = tokenByMint(mint);
+  return { symbol: known?.symbol ?? null, name: known?.name ?? null, hasMetadata: Boolean(known), priced: false, known: Boolean(known) };
+}
+
+function applyAssets(rpc: unknown, map: Map<string, MintInfo>): void {
+  for (const raw of asArray(asRecord(rpc)?.result)) {
+    const asset = asRecord(raw);
+    const id = asString(asset?.id);
+    const row = id ? map.get(id) : undefined;
+    if (!asset || !row) continue;
+    const meta = asRecord(asRecord(asset.content)?.metadata);
+    const tokenInfo = asRecord(asset.token_info);
+    const name = asString(meta?.name);
+    const symbol = asString(meta?.symbol) ?? asString(tokenInfo?.symbol);
+    row.name = row.name ?? name;
+    row.symbol = row.symbol ?? symbol;
+    if (!row.known && name) row.name = name;
+    row.hasMetadata = row.hasMetadata || Boolean(name || symbol);
+    const price = asNumber(asRecord(tokenInfo?.price_info)?.price_per_token);
+    if (price && price > 0) row.priced = true;
+  }
+}
+
+/**
+ * Metadata + prices. Same outcome as looking every mint up one chunk at a time, but chunks run in parallel,
+ * known tokens are skipped (their spam verdict never depends on metadata), and work stops at the cap/budget.
+ * Unchecked mints stay conservative: never spam-by-default.
+ */
+async function mintInfo(
+  accounts: XrayTokenAccount[],
+  tradedMints: string[],
+  deps: XrayDeps,
+  budget: Budget,
+): Promise<{ map: Map<string, MintInfo>; notes: string[] }> {
+  const notes: string[] = [];
+  const nonEmpty = [...new Set(accounts.filter((a) => a.rawAmount !== "0").map((a) => a.mint))];
+  // Traded mints first (at most ~100 txs' worth, for the most-traded symbol), then held (spam checks), then empty.
+  const all = [...new Set([...tradedMints, ...nonEmpty, ...accounts.map((a) => a.mint)])];
+  const map = new Map<string, MintInfo>(all.map((mint) => [mint, baseMintInfo(mint)]));
+
+  const lookup = all.filter((mint) => !map.get(mint)!.known);
+  const analyzed = lookup.slice(0, XRAY_METADATA_MINT_CAP);
+  const analyzedSet = new Set(analyzed);
+  const skipped = lookup.slice(XRAY_METADATA_MINT_CAP);
+  if (skipped.length) {
+    for (const mint of skipped) map.get(mint)!.hasMetadata = true;
+    notes.push(`Very large wallet: checked metadata for ${analyzed.length.toLocaleString("en-US")} of ${lookup.length.toLocaleString("en-US")} token mints. The rest weren't checked for spam.`);
+  }
+
+  const priceCandidates = nonEmpty.filter((mint) => analyzedSet.has(mint));
+  let metaCut = false;
+  let priceCut = false;
+  let priceFailed = 0;
+
+  const priceLookup = async (mints: string[]): Promise<Set<string>> => {
+    const priced = new Set<string>();
+    await mapPool(chunks(mints, PRICE_CHUNK), PRICE_CONCURRENCY, async (part) => {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const quotes = await budget.call(PRICE_TIMEOUT_MS, (ms) => deps.prices(part, ms));
+          for (const quote of quotes) if (quote.priceUsd > 0) priced.add(quote.mint);
+          return;
+        } catch (error) {
+          if (error instanceof BudgetError) {
+            priceCut = true;
+            break;
+          }
+          if (attempt === 0 && budget.left() > PRICE_RETRY_DELAY_MS + 1_000) await sleep(PRICE_RETRY_DELAY_MS);
+          else break;
+        }
+      }
+      // Price lookups failing must not flag tokens as spam: count them as priced and say so in the notes.
+      priceFailed += part.length;
+      for (const mint of part) priced.add(mint);
+    });
+    return priced;
+  };
+
+  await mapPool(chunks(analyzed, ASSET_CHUNK), ASSET_CONCURRENCY, async (ids) => {
+    try {
+      const rpc = await budget.call(ASSET_TIMEOUT_MS, (ms) =>
+        deps.rpc("getAssetBatch", { ids, displayOptions: { showFungible: true } }, ms),
+      );
+      if (rpcError(rpc)) throw new Error("rpc error");
+      applyAssets(rpc, map);
+    } catch (error) {
+      if (error instanceof BudgetError) metaCut = true;
+      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default.
       for (const id of ids) {
         const row = map.get(id);
         if (row && !row.known) row.hasMetadata = true;
       }
     }
-  }
-  const unpriced = pricedCandidates.filter((mint) => !map.get(mint)?.priced);
-  for (let i = 0; i < unpriced.length; i += PRICE_CHUNK) {
-    try {
-      const quotes = await fetchJupiterPrices(unpriced.slice(i, i + PRICE_CHUNK));
-      for (const quote of quotes) {
-        const row = map.get(quote.mint);
-        if (row && quote.priceUsd > 0) row.priced = true;
-      }
-    } catch {
-      // Price lookups failing must not flag tokens as spam.
-      for (const mint of unpriced.slice(i, i + PRICE_CHUNK)) {
-        const row = map.get(mint);
-        if (row) row.priced = true;
-      }
-    }
-  }
-  return map;
-}
-
-async function build(address: string): Promise<XrayReport> {
-  const [tokenRpc, token2022Rpc, sigRpc] = await Promise.all([
-    heliusRpc("getTokenAccountsByOwner", [address, { programId: TOKEN_PROGRAM_ID }, { encoding: "jsonParsed" }]),
-    heliusRpc("getTokenAccountsByOwner", [address, { programId: TOKEN_2022_PROGRAM_ID }, { encoding: "jsonParsed" }]),
-    heliusRpc("getSignaturesForAddress", [address, { limit: XRAY_SIGNATURE_LIMIT }]).catch(() => null),
-  ]);
-  const accounts = [...parseXrayTokenAccounts(tokenRpc, "token"), ...parseXrayTokenAccounts(token2022Rpc, "token-2022")];
-  const signatures = parseSignatures(sigRpc);
-
-  const recent = signatures.slice(0, XRAY_FEE_TX_LIMIT);
-  const txs = await mapPool(recent, TX_CONCURRENCY, async (row): Promise<TxSummary | null> => {
-    // Free-tier RPC plans rate-limit bursts; retry a couple of times with a short backoff.
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      try {
-        const rpc = await heliusRpc("getTransaction", [
-          row.signature,
-          { encoding: "jsonParsed", maxSupportedTransactionVersion: 0, commitment: "confirmed" },
-        ]);
-        const parsed = parseTransaction(rpc, address);
-        if (parsed) return parsed;
-      } catch {
-        // fall through to retry
-      }
-      await new Promise((resolve) => setTimeout(resolve, 350 * (attempt + 1)));
-    }
-    return null;
   });
 
+  // A price only changes the verdict for a held mint DAS found no metadata and no price for (spamReason), so
+  // Jupiter is asked about just those: usually none, and never thousands, which keeps it under its rate limit.
+  const priced = await priceLookup(
+    priceCandidates.filter((mint) => {
+      const row = map.get(mint);
+      return row && !row.priced && !row.hasMetadata;
+    }),
+  );
+  for (const mint of priced) {
+    const row = map.get(mint);
+    if (row) row.priced = true;
+  }
+  if (metaCut || priceCut) notes.push("Ran out of time looking up some token metadata or prices, so those tokens weren't checked for spam.");
+  else if (priceFailed) notes.push(`Couldn't reach the price service, so ${priceFailed.toLocaleString("en-US")} unlisted token${priceFailed === 1 ? " wasn't" : "s weren't"} checked for spam.`);
+  return { map, notes };
+}
+
+function emptyStats() {
+  return computeStats({ address: "", signatures: [], signatureLimit: XRAY_SIGNATURE_LIMIT, txs: [] });
+}
+
+/** Builds one report. Exported for tests (inject a mocked RPC); production goes through loadXray. */
+export async function buildXray(address: string, deps: XrayDeps = defaultDeps, options: XrayOptions = {}): Promise<Outcome> {
+  const budget = makeBudget(deps, options.budgetMs ?? XRAY_BUDGET_MS);
+  const verdict = await checkAddress(address, deps, budget);
+  if (verdict.kind === "not-wallet") return { kind: "not-wallet", type: verdict.type, message: verdict.message };
+
+  const notes: string[] = [];
+  const [legacy, t22, signatures, batchTxs] = await Promise.all([
+    tokenAccounts(address, TOKEN_PROGRAM_ID, "token", deps, budget),
+    tokenAccounts(address, TOKEN_2022_PROGRAM_ID, "token-2022", deps, budget),
+    signaturesFor(address, deps, budget),
+    recentTxsBatch(address, deps, budget),
+  ]);
+
+  const base = { address, generatedAt: Date.now(), disclaimer: XRAY_DISCLAIMER };
+
+  if (!legacy || !t22) {
+    return {
+      kind: "report",
+      value: {
+        ...base,
+        kind: "incomplete",
+        score: null,
+        partial: true,
+        notes: ["Couldn't read this wallet's token accounts in time, so there's no grade. Try again in a minute."],
+        tokenAccounts: (legacy ?? t22 ?? []).length,
+        delegates: [],
+        spam: [],
+        empty: [],
+        emptyRentSol: 0,
+        stats: emptyStats(),
+      },
+    };
+  }
+  const accounts = [...legacy, ...t22];
+  const sigs = signatures ?? [];
+  if (!signatures) notes.push("Couldn't read transaction history in time; age and activity stats are missing.");
+
+  if (!verdict.exists && accounts.length === 0 && signatures && signatures.length === 0) {
+    return {
+      kind: "report",
+      value: {
+        ...base,
+        kind: "inactive",
+        score: null,
+        partial: false,
+        notes: [],
+        tokenAccounts: 0,
+        delegates: [],
+        spam: [],
+        empty: [],
+        emptyRentSol: 0,
+        stats: emptyStats(),
+      },
+    };
+  }
+
+  let txs: Array<TxSummary | null> = batchTxs ?? [];
+  if (!batchTxs && sigs.length) {
+    const fallback = await recentTxsSingly(address, sigs, deps, budget);
+    txs = fallback.txs;
+    if (fallback.cut) notes.push("Ran out of time reading recent transactions; fee and most-traded stats cover fewer of them.");
+  }
+
   const tradedMints = txs.flatMap((tx) => tx?.mintsTouched ?? []);
-  const allMints = [...new Set([...accounts.map((a) => a.mint), ...tradedMints])];
-  const nonEmpty = [...new Set(accounts.filter((a) => a.rawAmount !== "0").map((a) => a.mint))];
-  const mints = await mintInfo(allMints, nonEmpty);
+  const { map: mints, notes: mintNotes } = await mintInfo(accounts, tradedMints, deps, budget);
+  notes.push(...mintNotes);
 
   const { delegates, spam, empty } = classifyAccounts(accounts, mints);
   const symbols = new Map([...mints].map(([mint, info]) => [mint, info.symbol]));
-  const stats = computeStats({ address, signatures, signatureLimit: XRAY_SIGNATURE_LIMIT, txs, symbols });
+  const stats = computeStats({ address, signatures: sigs, signatureLimit: XRAY_SIGNATURE_LIMIT, txs, symbols });
   const score = gradeWallet({ delegates: delegates.length, spam: spam.length, empty: empty.length });
 
   return {
-    address,
-    generatedAt: Date.now(),
-    score,
-    tokenAccounts: accounts.length,
-    delegates,
-    spam,
-    empty,
-    emptyRentSol: empty.reduce((sum, row) => sum + row.rentSol, 0),
-    stats,
-    disclaimer: XRAY_DISCLAIMER,
+    kind: "report",
+    value: {
+      ...base,
+      kind: "wallet",
+      score,
+      partial: notes.length > 0,
+      notes,
+      tokenAccounts: accounts.length,
+      delegates,
+      spam,
+      empty,
+      emptyRentSol: empty.reduce((sum, row) => sum + row.rentSol, 0),
+      stats,
+    },
   };
 }
 
-export async function loadXray(address: string): Promise<XrayReport> {
+function ttlFor(outcome: Outcome): number {
+  return outcome.kind === "report" && outcome.value.partial ? XRAY_PARTIAL_TTL_MS : XRAY_TTL_MS;
+}
+
+/** True when a scan of this address would be answered from cache or by joining one already running. */
+export function isXrayWarm(address: string, now = Date.now()): boolean {
+  const cached = cache.get(address);
+  return Boolean((cached && now - cached.at < cached.ttl) || inflight.has(address));
+}
+
+async function loadOutcome(address: string, deps: XrayDeps, options: XrayOptions): Promise<Outcome> {
   const now = Date.now();
   const cached = cache.get(address);
-  if (cached && now - cached.at < XRAY_TTL_MS) return cached.value;
-  if (!heliusApiKey()) throw new Error("HELIUS_UNAVAILABLE");
+  if (cached && now - cached.at < cached.ttl) return cached.value;
+  if (deps === defaultDeps && !heliusApiKey()) throw new Error("HELIUS_UNAVAILABLE");
   const pending = inflight.get(address);
   if (pending) return pending;
-  const job = build(address)
-    .then((report) => {
+  const job = buildXray(address, deps, options)
+    .then((outcome) => {
       if (cache.size > 500) {
-        for (const [key, entry] of cache) if (now - entry.at >= XRAY_TTL_MS) cache.delete(key);
+        for (const [key, entry] of cache) if (now - entry.at >= entry.ttl) cache.delete(key);
       }
-      cache.set(address, { at: Date.now(), value: report });
-      return report;
+      cache.set(address, { at: Date.now(), ttl: ttlFor(outcome), value: outcome });
+      return outcome;
     })
     .finally(() => inflight.delete(address));
   inflight.set(address, job);
   return job;
+}
+
+/** Throws XrayNotWalletError for programs, mints, token accounts and PDAs; HELIUS_UNAVAILABLE without a key. */
+export async function loadXray(address: string, deps: XrayDeps = defaultDeps, options: XrayOptions = {}): Promise<XrayReport> {
+  const outcome = await loadOutcome(address, deps, options);
+  if (outcome.kind === "not-wallet") throw new XrayNotWalletError(outcome.type, outcome.message);
+  return outcome.value;
 }
 
 export function clearXrayCache(): void {
