@@ -10,6 +10,7 @@
  * read-only token. Otherwise (and when Redis errors or exceeds
  * RATE_STORE_TIMEOUT_MS) it falls back to in-memory first-hit windows.
  */
+import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 
 export const RATE_STORE_PREFIX = "rl:";
@@ -401,16 +402,20 @@ export function resetRateStoreCache(): void {
  * IPv4 is unchanged. IPv4-mapped IPv6 (`::ffff:a.b.c.d` or the hex form) is
  * treated as that IPv4 address. Other IPv6 addresses are grouped by /64 so one
  * allocated prefix cannot spread across 2^64 interface identifiers. Zone IDs
- * are stripped. Unparseable values are returned as given.
+ * are stripped. Unparseable or invalid values share RATE_LIMIT_UNKNOWN_IP so
+ * keys stay short and garbage X-Forwarded-For values cannot fan out.
  */
+export const RATE_LIMIT_UNKNOWN_IP = "unknown";
+
 export function rateLimitIp(raw: string): string {
   const trimmed = raw.trim();
-  if (!trimmed) return raw;
+  if (!trimmed) return RATE_LIMIT_UNKNOWN_IP;
   const ip = stripIpv6Zone(trimmed);
   const v4 = ipv4FromClientIp(ip);
   if (v4) return v4;
+  if (isIP(ip) !== 6) return RATE_LIMIT_UNKNOWN_IP;
   const groups = parseIpv6(ip);
-  if (!groups) return trimmed;
+  if (!groups) return RATE_LIMIT_UNKNOWN_IP;
   return `${compressIpv6([...groups.slice(0, 4), 0, 0, 0, 0])}/64`;
 }
 
@@ -420,9 +425,9 @@ function stripIpv6Zone(ip: string): string {
 }
 
 function ipv4FromClientIp(ip: string): string | null {
-  if (/^\d{1,3}(?:\.\d{1,3}){3}$/.test(ip)) return ip;
+  if (isIP(ip) === 4) return ip;
   const dotted = ip.match(/^::ffff:(\d{1,3}(?:\.\d{1,3}){3})$/i);
-  if (dotted) return dotted[1]!;
+  if (dotted) return isIP(dotted[1]!) === 4 ? dotted[1]! : null;
   const groups = parseIpv6(ip);
   if (!groups) return null;
   if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 && groups[4] === 0 && groups[5] === 0xffff) {
@@ -430,7 +435,8 @@ function ipv4FromClientIp(ip: string): string | null {
     const b = groups[6]! & 0xff;
     const c = (groups[7]! >> 8) & 0xff;
     const d = groups[7]! & 0xff;
-    return `${a}.${b}.${c}.${d}`;
+    const mapped = `${a}.${b}.${c}.${d}`;
+    return isIP(mapped) === 4 ? mapped : null;
   }
   return null;
 }

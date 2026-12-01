@@ -1,6 +1,7 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
+import { FakeRateStore, setRateStore, resetRateStoreCache } from "../rate-store.ts";
 import {
   XRAY_FIRST_PARTY_COLD_LIMIT,
   XRAY_GLOBAL_COLD_LIMIT,
@@ -20,7 +21,11 @@ import {
  */
 const APP = "https://solportal-wallet.vercel.app";
 
-afterEach(() => resetXrayLimits());
+afterEach(() => {
+  setRateStore(null);
+  resetRateStoreCache();
+  resetXrayLimits();
+});
 
 describe("M2 reserved first-party X-ray cold budget", () => {
   it("documents a 100 public + 20 reserved split that still totals the existing 120 global cap", () => {
@@ -97,5 +102,27 @@ describe("M2 reserved first-party X-ray cold budget", () => {
 
     const viaReferer = await handleXrayRequest(page("203.0.113.12", { referer: `${APP}/xray` }), deps);
     assert.notEqual(viaReferer.status, 429);
+  });
+
+  it("uses xray:coldip:${ip} for the per-IP cold cap so it cannot collide with xray:cold:first-party", async () => {
+    const fake = new FakeRateStore();
+    setRateStore(fake);
+    assert.equal(await takeColdScan(1_000_000, { ip: "1.2.3.4" }), true);
+    const keys = fake.calls.flatMap((c) => (c.ops ?? []).map((op) => op.key));
+    assert.ok(keys.includes("xray:coldip:1.2.3.4"), `per-IP cold key missing in ${keys.join(",")}`);
+    assert.equal(keys.includes("xray:cold:1.2.3.4"), false);
+    assert.ok(keys.includes("xray:cold"));
+    assert.notEqual("xray:coldip:1.2.3.4", "xray:cold:first-party");
+
+    const reservedFake = new FakeRateStore();
+    setRateStore(reservedFake);
+    for (let i = 0; i < XRAY_PUBLIC_COLD_LIMIT; i++) {
+      assert.equal(await takeColdScan(2_000_000, { ip: `203.0.113.${i % 200}`, firstParty: false }), true);
+    }
+    assert.equal(await takeColdScan(2_000_000, { ip: "198.51.100.1", firstParty: true }), true);
+    const reservedKeys = reservedFake.calls.flatMap((c) => (c.ops ?? []).map((op) => op.key));
+    assert.ok(reservedKeys.includes("xray:cold:first-party"));
+    assert.ok(reservedKeys.includes("xray:coldip:198.51.100.1"));
+    assert.equal(reservedKeys.includes("xray:cold:198.51.100.1"), false);
   });
 });
