@@ -61,6 +61,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/mainnet-core.ts",
   "src/lib/vela/mainnet-faceid.ts",
   "extension/src/shared/networks.ts",
+  // Round 3: dependency-free password rules that mainnet-core.ts uses for checkPassword.
+  "extension/src/shared/password-strength.ts",
   "extension/src/shared/phrase.ts",
   "extension/src/shared/vault-error.ts",
   "extension/src/shared/summary.ts",
