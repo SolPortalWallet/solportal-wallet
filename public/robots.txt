@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://solportalwallet.com/sitemap.xml
+Sitemap: https://app.solportalwallet.com/sitemap.xml

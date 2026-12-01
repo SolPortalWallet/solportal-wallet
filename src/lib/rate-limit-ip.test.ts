@@ -102,7 +102,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
         headers: { "content-type": "application/json" },
       })) as typeof fetch;
     await handleRpcProxy(
-      new Request("https://solportalwallet.com/api/rpc", {
+      new Request("https://app.solportalwallet.com/api/rpc", {
         method: "POST",
         headers: { origin: EXT, "content-type": "application/json", "x-forwarded-for": ip },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getBlockHeight" }),
@@ -113,7 +113,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
 
     fake.calls.length = 0;
     await handleXrayRequest(
-      new Request(`https://solportalwallet.com/api/xray?address=${Keypair.generate().publicKey.toBase58()}`, {
+      new Request(`https://app.solportalwallet.com/api/xray?address=${Keypair.generate().publicKey.toBase58()}`, {
         headers: { "x-forwarded-for": ip },
       }),
     );
@@ -121,7 +121,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
 
     fake.calls.length = 0;
     await handleFrameCheck(
-      new Request("https://solportalwallet.com/api/frame-check?url=https://example.com/", {
+      new Request("https://app.solportalwallet.com/api/frame-check?url=https://example.com/", {
         headers: { "x-forwarded-for": ip },
       }),
       { fetch: (async () => new Response(null, { status: 204 })) as typeof fetch, resolve: async () => ["93.184.215.14"], now: () => 3_000_000 },
@@ -130,7 +130,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
 
     fake.calls.length = 0;
     await handleSwapBuild(
-      new Request("https://solportalwallet.com/api/swap-build", {
+      new Request("https://app.solportalwallet.com/api/swap-build", {
         method: "POST",
         headers: { "content-type": "application/json", "x-forwarded-for": ip },
         body: "{}",
@@ -144,7 +144,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
     globalThis.fetch = (async () => new Response(JSON.stringify({ success: true }), { status: 200 })) as typeof fetch;
     try {
       await handleSupport(
-        new Request("https://solportalwallet.com/api/support", {
+        new Request("https://app.solportalwallet.com/api/support", {
           method: "POST",
           headers: { "content-type": "application/json", "x-forwarded-for": ip },
           body: JSON.stringify({ question: "How do I back up my wallet safely?" }),
@@ -158,7 +158,7 @@ describe("rateLimitIp (M2 IPv6 /64 grouping)", () => {
     fake.calls.length = 0;
     process.env.DEVNET_FAUCET_SECRET = JSON.stringify(Array.from(Keypair.generate().secretKey));
     await handleDevnetFaucet(
-      new Request("https://solportalwallet.com/api/devnet-faucet", {
+      new Request("https://app.solportalwallet.com/api/devnet-faucet", {
         method: "POST",
         headers: { "content-type": "application/json", "x-forwarded-for": ip },
         body: JSON.stringify({ address: Keypair.generate().publicKey.toBase58() }),

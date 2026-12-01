@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, editDistance, hostOf, parseBlocklistYaml, registrableDomain } from "../src/shared/domain-risk.ts";
 
 test("H5: official dApp domains are trusted, subdomains included", () => {
-  for (const o of ["https://jup.ag", "https://station.jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://www.solportalwallet.com", "https://solportal-wallet.vercel.app", "https://app.drift.trade"]) {
+  for (const o of ["https://jup.ag", "https://station.jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://www.solportalwallet.com", "https://app.solportalwallet.com", "https://solportal-wallet.vercel.app", "https://app.drift.trade"]) {
     assert.equal(assessDomain(o).level, "trusted", o);
   }
 });

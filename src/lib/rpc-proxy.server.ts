@@ -61,11 +61,12 @@ export const RPC_MAX_FEE_ACCOUNTS = 128;
 export const RPC_MAX_SIM_ACCOUNTS = 64;
 /** A serialized transaction is at most 1232 bytes: ~1644 chars base64, ~1700 base58. */
 export const RPC_MAX_TX_CHARS = 1_700;
-/** Canonical public origin (apex). */
-export const APP_ORIGIN = "https://solportalwallet.com";
-/** Canonical origin plus the www host and the Vercel alias, so older clients and the alias still work. */
+/** Canonical public origin (app subdomain). */
+export const APP_ORIGIN = "https://app.solportalwallet.com";
+/** Canonical origin plus the apex, www host and the Vercel alias, so the landing domain and older clients still work. */
 export const APP_ORIGINS = [
   APP_ORIGIN,
+  "https://solportalwallet.com",
   "https://www.solportalwallet.com",
   "https://solportal-wallet.vercel.app",
 ] as const;

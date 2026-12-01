@@ -24,7 +24,7 @@
     "service_worker": "background.js"
   },
   "permissions": ["storage", "alarms"],
-  "host_permissions": ["https://api.devnet.solana.com/*", "https://solportalwallet.com/*", "https://solportal-wallet.vercel.app/*"],
+  "host_permissions": ["https://api.devnet.solana.com/*", "https://app.solportalwallet.com/*", "https://solportalwallet.com/*", "https://solportal-wallet.vercel.app/*"],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
