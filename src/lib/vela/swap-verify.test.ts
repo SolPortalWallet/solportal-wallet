@@ -1,0 +1,184 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { Buffer } from "buffer";
+import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { checkResimulation, checkSwapFeeTerms, JUPITER_V6_PROGRAM_ID, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
+import { USDC_MINT, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
+import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
+import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import type { TxSummary } from "../../../extension/src/shared/summary.ts";
+
+const user = Keypair.generate().publicKey;
+const U = user.toBase58();
+const attacker = Keypair.generate().publicKey;
+const TOKEN = new PublicKey(TOKEN_PROGRAM_ID);
+const ATA = new PublicKey(ASSOCIATED_TOKEN_PROGRAM_ID);
+const JUP = new PublicKey(JUPITER_V6_PROGRAM_ID);
+const userWsol = new PublicKey(findAssociatedTokenAddress(U, WSOL_MINT));
+const userUsdc = new PublicKey(findAssociatedTokenAddress(U, USDC_MINT));
+const FEES_OFF: FeePin = { feesEnabled: false, feeBps: 0, feeWallet: DEFAULT_FEE_WALLET };
+const FEES_ON: FeePin = { feesEnabled: true, feeBps: 85, feeWallet: DEFAULT_FEE_WALLET };
+const feeAta = findAssociatedTokenAddress(DEFAULT_FEE_WALLET, WSOL_MINT);
+
+const k = (pubkey: PublicKey, isSigner = false, isWritable = true) => ({ pubkey, isSigner, isWritable });
+const ataCreate = (ata: PublicKey, owner: PublicKey, mint: string, payer = user) =>
+  new TransactionInstruction({ programId: ATA, keys: [k(payer, true), k(ata), k(owner, false, false), k(new PublicKey(mint), false, false), k(SystemProgram.programId, false, false), k(TOKEN, false, false)], data: Buffer.from([1]) });
+const syncNative = new TransactionInstruction({ programId: TOKEN, keys: [k(userWsol)], data: Buffer.from([17]) });
+const closeWsol = new TransactionInstruction({ programId: TOKEN, keys: [k(userWsol), k(user), k(user, true)], data: Buffer.from([9]) });
+const jupiter = (extra: PublicKey[] = []) => new TransactionInstruction({ programId: JUP, keys: [k(user, true), k(userWsol), k(userUsdc), ...extra.map((p) => k(p))], data: Buffer.from([229, 1, 2, 3]) });
+
+function body(over: Partial<SwapBuildResponse> = {}): SwapBuildResponse {
+  return {
+    transaction: "",
+    lastValidBlockHeight: 1,
+    quote: { inputMint: WSOL_MINT, outputMint: USDC_MINT, inAmount: "10000000", outAmount: "1400000", otherAmountThreshold: "1393000", priceImpactPct: "0", slippageBps: 50, route: "x", swapUsdValue: 1.4, platformFeeAmount: null },
+    feeBps: 0,
+    fee: null,
+    feeAccount: null,
+    createsFeeAccount: false,
+    ...over,
+  };
+}
+
+function swapTx(...middle: TransactionInstruction[]): VersionedTransaction {
+  const instructions = [
+    ComputeBudgetProgram.setComputeUnitLimit({ units: 300_000 }),
+    ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 20_000 }),
+    ataCreate(userWsol, user, WSOL_MINT),
+    SystemProgram.transfer({ fromPubkey: user, toPubkey: userWsol, lamports: 10_000_000 }),
+    syncNative,
+    ataCreate(userUsdc, user, USDC_MINT),
+    ...middle,
+  ];
+  if (!middle.some((ix) => ix.programId.equals(JUP))) instructions.push(jupiter());
+  instructions.push(closeWsol);
+  return new VersionedTransaction(new TransactionMessage({ payerKey: user, recentBlockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", instructions }).compileToV0Message());
+}
+
+test("H3: a normal Jupiter SOL→USDC swap passes the allowlist (shape seen on live /api/swap-build)", () => {
+  assert.deepEqual(verifySwapTx(swapTx(), body(), U, undefined, FEES_OFF), { ok: true });
+});
+
+test("H3: anything a swap doesn't need is refused", () => {
+  const cases: Array<[TransactionInstruction, RegExp]> = [
+    [new TransactionInstruction({ programId: TOKEN, keys: [k(userUsdc), k(attacker), k(user, true)], data: Buffer.from([3, 1, 0, 0, 0, 0, 0, 0, 0]) }), /Unexpected token instruction/],
+    [new TransactionInstruction({ programId: TOKEN, keys: [k(userUsdc), k(attacker), k(user, true)], data: Buffer.from([4, 1, 0, 0, 0, 0, 0, 0, 0]) }), /spend up to/],
+    [new TransactionInstruction({ programId: TOKEN, keys: [k(userUsdc), k(attacker), k(user, true)], data: Buffer.from([9]) }), /Closes your token account/],
+    [SystemProgram.transfer({ fromPubkey: user, toPubkey: attacker, lamports: 1 }), /Unexpected System Program/],
+    [SystemProgram.transfer({ fromPubkey: user, toPubkey: userWsol, lamports: 20_000_000 }), /wraps more SOL/],
+    [ataCreate(new PublicKey(findAssociatedTokenAddress(attacker.toBase58(), USDC_MINT)), attacker, USDC_MINT), /for someone else/],
+    [new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [k(user, true)], data: Buffer.from([0]) }), /program SolPortal doesn't allow/],
+    [ComputeBudgetProgram.requestHeapFrame({ bytes: 256 * 1024 }), /compute-budget/],
+    [jupiter(), /single Jupiter swap/], // plus the default one = two swaps
+  ];
+  for (const [ix, re] of cases) {
+    const extra = ix.programId.equals(JUP) ? [ix, jupiter()] : [ix];
+    const r = verifySwapTx(swapTx(...extra), body(), U, undefined, FEES_OFF);
+    assert.ok(!r.ok && re.test(r.reason), `${re}: ${JSON.stringify(r)}`);
+  }
+});
+
+test("H3: wrong fee payer or an extra signer is refused", () => {
+  const other = Keypair.generate().publicKey;
+  const t = new VersionedTransaction(new TransactionMessage({ payerKey: other, recentBlockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", instructions: [jupiter()] }).compileToV0Message());
+  const r = verifySwapTx(t, body(), U, undefined, FEES_OFF);
+  assert.ok(!r.ok && /fee payer/.test(r.reason));
+});
+
+test("H3: fee terms are pinned to the client's build config", () => {
+  // fees off in this build: any fee from the server is refused
+  assert.match(checkSwapFeeTerms(body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta }), FEES_OFF)!, /doesn't charge/);
+  assert.equal(checkSwapFeeTerms(body(), FEES_OFF), null);
+  // fees on: exactly 85 bps, the treasury mint, and the ATA of the pinned fee wallet
+  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  assert.equal(checkSwapFeeTerms(good, FEES_ON), null);
+  assert.match(checkSwapFeeTerms({ ...good, feeBps: 100 }, FEES_ON)!, /isn't SolPortal's 85 bps/);
+  assert.match(checkSwapFeeTerms({ ...good, fee: { mint: USDC_MINT, side: "output" } }, FEES_ON)!, /fee token/);
+  const stolen = findAssociatedTokenAddress(attacker.toBase58(), WSOL_MINT);
+  assert.match(checkSwapFeeTerms({ ...good, feeAccount: stolen }, FEES_ON)!, /isn't SolPortal's fee wallet/);
+  assert.match(checkSwapFeeTerms(good, { ...FEES_ON, feeWallet: attacker.toBase58() })!, /isn't SolPortal's fee wallet/);
+});
+
+test("H3: with fees on, the Jupiter swap must pay the pinned fee account; its creation must be declared", () => {
+  const fee = new PublicKey(feeAta);
+  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  assert.deepEqual(verifySwapTx(swapTx(jupiter([fee])), good, U, undefined, FEES_ON), { ok: true });
+  const noFee = verifySwapTx(swapTx(jupiter()), good, U, undefined, FEES_ON);
+  assert.ok(!noFee.ok && /doesn't pay the fee/.test(noFee.reason));
+  const create = ataCreate(fee, new PublicKey(DEFAULT_FEE_WALLET), WSOL_MINT);
+  const undeclared = verifySwapTx(swapTx(create, jupiter([fee])), good, U, undefined, FEES_ON);
+  assert.ok(!undeclared.ok && /without saying so/.test(undeclared.reason));
+  assert.deepEqual(verifySwapTx(swapTx(create, jupiter([fee])), { ...good, createsFeeAccount: true }, U, undefined, FEES_ON), { ok: true });
+});
+
+function sim(over: Partial<Extract<TxSummary["simulation"], { ok: true }>> = {}, risks: TxSummary["risks"] = []): TxSummary {
+  return { risks, simulation: { ok: true, solDelta: -0.010005, feeSol: 0.000005, tokenChanges: [], logs: [], unitsConsumed: 1, ...over } } as unknown as TxSummary;
+}
+
+test("H3: the re-simulation of the exact bytes must match what was reviewed", () => {
+  const b = body();
+  assert.deepEqual(checkResimulation(sim(), b, 10_000_000), { ok: true });
+  assert.ok(!checkResimulation({ ...sim(), simulation: { ok: false, error: "boom", logs: [] } } as unknown as TxSummary, b, 10_000_000).ok);
+  const more = checkResimulation(sim({ solDelta: -0.5 }), b, 10_000_000);
+  assert.ok(!more.ok && /more SOL/.test(more.reason));
+  const otherToken = checkResimulation(sim({ tokenChanges: [{ account: "a", before: "0", after: "0", mint: "Other1111111111111111111111111111111111111", delta: "-5" }] }), b, 10_000_000);
+  assert.ok(!otherToken.ok && /didn't choose/.test(otherToken.reason));
+  const usdcIn = body({ quote: { ...b.quote, inputMint: USDC_MINT, outputMint: WSOL_MINT, inAmount: "1000000" } });
+  assert.ok(checkResimulation(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000000" }] }), usdcIn, 0).ok);
+  assert.ok(!checkResimulation(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000001" }] }), usdcIn, 0).ok);
+  const danger = checkResimulation(sim({}, [{ level: "danger", kind: "owner-change", message: "now belongs to someone else" }]), b, 10_000_000);
+  assert.ok(!danger.ok && /belongs to someone else/.test(danger.reason));
+  assert.ok(!checkResimulation(sim(), b, null).ok);
+});
+
+test("H3: sendPreparedSwap verifies before signing, and refuses if the signed bytes differ from the verified ones", async () => {
+  const t = swapTx();
+  const b = body();
+  const p = {
+    request: { inputMint: WSOL_MINT, outputMint: USDC_MINT, amountRaw: "10000000", slippageBps: 50, user: U, solPriceUsd: 140 },
+    build: b,
+    tx: t,
+    summary: sim(),
+    cap: { ok: true, spendLamports: 10_000_000, basis: "x" },
+    feeRaw: 0n,
+    networkFeeLamports: 5_000,
+    networkFeeEstimated: false,
+    setupRentLamports: 0,
+    simulatedOutflowLamports: 10_000_000,
+    preparedAt: 0,
+  } as unknown as PreparedSwap;
+  let verified = 0;
+  await assert.rejects(
+    sendPreparedSwap(p, undefined, {
+      build: async () => ({ body: b, tx: t }),
+      verify: async () => {
+        verified++;
+        throw new Error("refused by verify");
+      },
+      signAndSend: async () => "SIG",
+    }),
+    /refused by verify/,
+  );
+  assert.equal(verified, 1);
+  await assert.rejects(
+    sendPreparedSwap(p, undefined, {
+      build: async () => ({ body: b, tx: t }),
+      verify: async () => {},
+      signAndSend: async (_tx, _l, guard) => {
+        guard(swapTx(SystemProgram.transfer({ fromPubkey: user, toPubkey: userWsol, lamports: 1 })));
+        return "SIG";
+      },
+    }),
+    /changed after its final check/,
+  );
+  const ok = await sendPreparedSwap(p, undefined, {
+    build: async () => ({ body: b, tx: t }),
+    verify: async () => {},
+    signAndSend: async (tx, _l, guard) => {
+      guard(tx);
+      return "SIG";
+    },
+  });
+  assert.equal(ok, "SIG");
+});

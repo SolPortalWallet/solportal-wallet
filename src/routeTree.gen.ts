@@ -14,6 +14,7 @@ import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
+import { Route as ApiDomainRiskRouteImport } from './routes/api/domain-risk'
 import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
@@ -62,6 +63,11 @@ const ApiDevnetRoute = ApiDevnetRouteImport.update({
 const ApiDevnetFaucetRoute = ApiDevnetFaucetRouteImport.update({
   id: '/api/devnet-faucet',
   path: '/api/devnet-faucet',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDomainRiskRoute = ApiDomainRiskRouteImport.update({
+  id: '/api/domain-risk',
+  path: '/api/domain-risk',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExploreRoute = ApiExploreRouteImport.update({
@@ -191,6 +197,7 @@ export interface FileRoutesByFullPath {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -222,6 +229,7 @@ export interface FileRoutesByTo {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -254,6 +262,7 @@ export interface FileRoutesById {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
@@ -287,6 +296,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -318,6 +328,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -349,6 +360,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
@@ -381,6 +393,7 @@ export interface RootRouteChildren {
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
+  ApiDomainRiskRoute: typeof ApiDomainRiskRoute
   ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
@@ -442,6 +455,13 @@ declare module '@tanstack/react-router' {
       path: '/api/devnet-faucet'
       fullPath: '/api/devnet-faucet'
       preLoaderRoute: typeof ApiDevnetFaucetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/domain-risk': {
+      id: '/api/domain-risk'
+      path: '/api/domain-risk'
+      fullPath: '/api/domain-risk'
+      preLoaderRoute: typeof ApiDomainRiskRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/explore': {
@@ -621,6 +641,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
+  ApiDomainRiskRoute: ApiDomainRiskRoute,
   ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
