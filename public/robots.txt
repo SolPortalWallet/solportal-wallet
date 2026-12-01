@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://solportal-wallet.vercel.app/sitemap.xml
+Sitemap: https://solportalwallet.com/sitemap.xml

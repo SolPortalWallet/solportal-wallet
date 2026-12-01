@@ -61,7 +61,14 @@ export const RPC_MAX_FEE_ACCOUNTS = 128;
 export const RPC_MAX_SIM_ACCOUNTS = 64;
 /** A serialized transaction is at most 1232 bytes: ~1644 chars base64, ~1700 base58. */
 export const RPC_MAX_TX_CHARS = 1_700;
-export const APP_ORIGIN = "https://solportal-wallet.vercel.app";
+/** Canonical public origin (apex). */
+export const APP_ORIGIN = "https://solportalwallet.com";
+/** Canonical origin plus the www host and the Vercel alias, so older clients and the alias still work. */
+export const APP_ORIGINS = [
+  APP_ORIGIN,
+  "https://www.solportalwallet.com",
+  "https://solportal-wallet.vercel.app",
+] as const;
 
 const HELIUS_MAINNET = "https://mainnet.helius-rpc.com/";
 
@@ -97,7 +104,7 @@ export function extraAllowedOrigins(): string[] {
  */
 export function isAllowedOrigin(origin: string, requestUrl: string, extra: string[] = extraAllowedOrigins()): boolean {
   if (!origin || origin === "null") return false;
-  if (origin === APP_ORIGIN) return true;
+  if ((APP_ORIGINS as readonly string[]).includes(origin)) return true;
   if (extra.includes(origin)) return true;
   try {
     return origin === new URL(requestUrl).origin;

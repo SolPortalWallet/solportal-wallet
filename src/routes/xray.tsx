@@ -11,7 +11,7 @@ import {
   type XrayShareSummary,
 } from "@/lib/vela/xray-share";
 
-const SITE = "https://solportal-wallet.vercel.app";
+const SITE = "https://solportalwallet.com";
 const TITLE = "Wallet X-ray · SolPortal";
 const DESCRIPTION = "X-ray any Solana wallet. Spot risky delegates, spam tokens and wasted rent in seconds. Read-only. No wallet connect. Free.";
 const OG_IMAGE = `${SITE}/og/xray.png`;

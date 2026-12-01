@@ -75,7 +75,7 @@ export async function handleSupport(request: Request): Promise<Response> {
     }
     const res = await fetch(`https://formsubmit.co/ajax/${encodeURIComponent(to)}`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json", Referer: "https://solportal-wallet.vercel.app/" },
+      headers: { "Content-Type": "application/json", Accept: "application/json", Referer: "https://solportalwallet.com/" },
       body: JSON.stringify({
         _subject: `SolPortal support: ${topic}`,
         _template: "box",

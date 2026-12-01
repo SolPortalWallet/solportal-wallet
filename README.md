@@ -2,7 +2,7 @@
 
 A Solana wallet with cleanup built in. The **Incinerator** finds dust, dead tokens and spam NFTs, burns them, closes the empty token accounts and hands the locked SOL rent back to you in one tap, with no third-party site to connect.
 
-Live: https://solportal-wallet.vercel.app (installable PWA, add it to your home screen)
+Live: https://solportalwallet.com (installable PWA, add it to your home screen). The Vercel alias https://solportal-wallet.vercel.app still works.
 
 ## What's real and what's simulated
 
@@ -79,7 +79,7 @@ The sandbox UI runs without API keys and keeps wallet state in the browser (`loc
 - Per IP, per minute, per serverless instance: 90 calls (each call in a batch counts), 30 calls to heavy reads (`getSignaturesForAddress`, `getTokenAccountsByOwner`, `getMultipleAccounts`, `simulateTransaction`) and 40 `sendTransaction` calls (landing rebroadcasts ~30 a minute); 1,500 calls per instance overall.
 - These limits use the shared RateStore (`src/lib/rate-store.ts`). With the Marketplace write credentials set (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_URL`/`TOKEN` if the KV pair is unset) they persist across instances and cold starts; otherwise they stay in memory on each instance. If Redis is unreachable, errors, or takes longer than 300ms, each instance falls back to its own in-memory limits, so during an outage the limits fail open per instance rather than staying shared. A script can still fake an `Origin` header. The Helius dashboard's usage alerts (free) remain a backstop. An optional Vercel WAF rate-limit rule (one per Hobby project) can be added in the dashboard as a coarse edge cap; it is not a substitute for these budgets.
 - IPv6 client IPs are grouped by `/64` on every RateStore key so one allocated prefix cannot spread across 2^64 addresses. IPv4 and IPv4-mapped IPv6 (`::ffff:a.b.c.d`) stay a single address. `/api/client-error` is still in-memory and is not grouped this way (audit M2).
-- `/api/xray` per IP, through the RateStore: 12 scans per minute and 60 scans per hour (all scans, including cache hits). Cold (uncached) scans: 6 per IP per minute, plus a shared public budget of 100 cold scans per minute and a reserved 20 per minute for first-party pages (`Origin` or `Referer` on `https://solportal-wallet.vercel.app` or the request's own origin). The first-party signal is spoofable, so the reserve is small and never raises the per-IP caps; third parties cannot use it. In-flight concurrency (6 per instance) stays local. The 120/min global cold cap is 100 + 20.
+- `/api/xray` per IP, through the RateStore: 12 scans per minute and 60 scans per hour (all scans, including cache hits). Cold (uncached) scans: 6 per IP per minute, plus a shared public budget of 100 cold scans per minute and a reserved 20 per minute for first-party pages (`Origin` or `Referer` on `https://solportalwallet.com`, `https://www.solportalwallet.com`, `https://solportal-wallet.vercel.app`, or the request's own origin). The first-party signal is spoofable, so the reserve is small and never raises the per-IP caps; third parties cannot use it. In-flight concurrency (6 per instance) stays local. The 120/min global cold cap is 100 + 20.
 
 
 ## What this is not

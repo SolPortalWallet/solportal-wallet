@@ -26,7 +26,7 @@ test("network constants: devnet default, public RPCs, both chains advertised", (
   assert.equal(parseNetwork(undefined), "devnet");
   assert.equal(parseNetwork("garbage"), "devnet");
   assert.equal(parseNetwork("mainnet"), "mainnet");
-  assert.equal(MAINNET_RPC, "https://solportal-wallet.vercel.app/api/rpc");
+  assert.equal(MAINNET_RPC, "https://solportalwallet.com/api/rpc");
   assert.equal(DEVNET_RPC, "https://api.devnet.solana.com");
   assert.deepEqual([...SUPPORTED_CHAINS], ["solana:mainnet", "solana:devnet"]);
   assert.equal(NETWORKS.mainnet.faucet, false);

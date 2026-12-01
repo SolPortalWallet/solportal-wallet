@@ -26,7 +26,7 @@ const fixed: RateConsume = { key: "ip:1.2.3.4", limit: 2, windowMs: 60_000 };
 const other: RateConsume = { key: "ip:5.6.7.8", limit: 2, windowMs: 60_000 };
 
 const KEY = "test-secret-helius-key";
-const RPC_URL = "https://solportal-wallet.vercel.app/api/rpc";
+const RPC_URL = "https://solportalwallet.com/api/rpc";
 const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const originalKey = process.env.HELIUS_API_KEY;
 const originalOrigins = process.env.RPC_ALLOWED_ORIGINS;
@@ -304,7 +304,7 @@ describe("routes use the shared store", () => {
 
     fake.calls.length = 0;
     const wallet = Keypair.generate().publicKey.toBase58();
-    const xrayReq = new Request(`https://solportal-wallet.vercel.app/api/xray?address=${wallet}`, {
+    const xrayReq = new Request(`https://solportalwallet.com/api/xray?address=${wallet}`, {
       headers: { "x-forwarded-for": "3.3.3.3" },
     });
     // Address validation precedes the limiter; the scan itself can fail — we only assert the store was used.
@@ -312,7 +312,7 @@ describe("routes use the shared store", () => {
     assert.ok(fake.calls.some((c) => c.method === "consume" && (c.ops ?? []).some((op) => /xray/.test(op.key) && op.key.includes("3.3.3.3"))));
 
     fake.calls.length = 0;
-    const frameReq = new Request("https://solportal-wallet.vercel.app/api/frame-check?url=https://example.com/", {
+    const frameReq = new Request("https://solportalwallet.com/api/frame-check?url=https://example.com/", {
       headers: { "x-forwarded-for": "4.4.4.4" },
     });
     await handleFrameCheck(frameReq, {
@@ -327,7 +327,7 @@ describe("routes use the shared store", () => {
     const fake = new FakeRateStore();
     setRateStore(fake);
 
-    const swapReq = new Request("https://solportal-wallet.vercel.app/api/swap-build", {
+    const swapReq = new Request("https://solportalwallet.com/api/swap-build", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "5.5.5.5" },
       body: "{}",
@@ -342,7 +342,7 @@ describe("routes use the shared store", () => {
     process.env.SUPPORT_EMAIL = "owner@example.com";
     const previousFetch = globalThis.fetch;
     globalThis.fetch = (async () => new Response(JSON.stringify({ success: true }), { status: 200 })) as typeof fetch;
-    const supportReq = new Request("https://solportal-wallet.vercel.app/api/support", {
+    const supportReq = new Request("https://solportalwallet.com/api/support", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "6.6.6.6" },
       body: JSON.stringify({ question: "How do I back up my wallet phrase safely?" }),
@@ -360,7 +360,7 @@ describe("routes use the shared store", () => {
     fake.calls.length = 0;
     // A real keypair so faucetKey() accepts it; send() is stubbed and never broadcasts.
     process.env.DEVNET_FAUCET_SECRET = JSON.stringify(Array.from(Keypair.generate().secretKey));
-    const faucetReq = new Request("https://solportal-wallet.vercel.app/api/devnet-faucet", {
+    const faucetReq = new Request("https://solportalwallet.com/api/devnet-faucet", {
       method: "POST",
       headers: { "content-type": "application/json", "x-forwarded-for": "7.7.7.7" },
       body: JSON.stringify({ address: "11111111111111111111111111111111" }),

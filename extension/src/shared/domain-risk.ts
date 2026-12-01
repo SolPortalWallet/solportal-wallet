@@ -45,7 +45,7 @@ export const BRANDS: Array<{ name: string; labels: string[]; domains: string[]; 
   { name: "Squads", labels: ["squads"], domains: ["squads.so"], generic: true },
   { name: "Tiplink", labels: ["tiplink"], domains: ["tiplink.io"] },
   { name: "Bonk", labels: ["bonk"], domains: ["bonkcoin.com"], generic: true },
-  { name: "SolPortal", labels: ["solportal"], domains: ["solportal-wallet.vercel.app"] },
+  { name: "SolPortal", labels: ["solportal"], domains: ["solportalwallet.com", "solportal-wallet.vercel.app"] },
 ];
 
 /** Seed blocklist (kept small; the full list comes from /api/domain-risk). */

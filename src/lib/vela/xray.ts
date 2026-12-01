@@ -399,4 +399,4 @@ export function truncateAddress(address: string): string {
 }
 
 /** Public site link printed on the share card. */
-export const XRAY_SITE_URL = "solportal-wallet.vercel.app/xray";
+export const XRAY_SITE_URL = "solportalwallet.com/xray";
