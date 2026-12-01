@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type P
 import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace } from "lucide-react";
 import { WrongPasswordError } from "@/lib/vela/mainnet-core";
 import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
-import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-keyring";
+import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { useVela } from "@/lib/vela/store";
 import type { WalletNetwork } from "@/lib/vela/network";
 import { shortAddr } from "@/lib/vela/format";

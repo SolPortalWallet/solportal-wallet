@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Keypair } from "@solana/web3.js";
 import { base58Encode } from "@/lib/vela/crypto";
-import { MAINNET_VAULT_KEY, WrongPasswordError, createVaultRecord, parseImportAs } from "@/lib/vela/mainnet-core";
+import { MAINNET_VAULT_KEY, WrongPasswordError } from "@/lib/vela/mainnet-core";
+import { createVaultRecord, parseImportAs } from "@/lib/vela/mainnet-vault";
 import { MAINNET_VAULTS_KEY, addWallet, listWallets } from "@/lib/vela/mainnet-wallets";
 import {
   FACE_ID_NO_PRF_MESSAGE,

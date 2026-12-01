@@ -3,14 +3,14 @@ import { ExternalLink, RefreshCw, X } from "lucide-react";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { formatSol, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
 import { feeLine, readableSwapError } from "@/lib/vela/mainnet-swap";
-import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import type { PreparedSwap } from "@/lib/vela/mainnet-swap-client";
 import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { useMarket } from "@/lib/vela/use-market";
-import { chunkErrorText, runCritical } from "@/lib/vela/chunk-reload";
+import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
 
 export type SwapSideInfo = { symbol: string; mint: string; decimals: number };
 
@@ -114,6 +114,9 @@ export function MainnetSwapConfirm({
     setStage({ kind: "sending", sig: null });
     let sig: string | null = null;
     try {
+      // Lazy (audit M6): the swap client pulls in the mainnet session and keystore, which stay out of the startup
+      // bundle. swap-view already loaded it to prepare this quote, so this resolves from the module cache.
+      const { sendPreparedSwap } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
       // Rebuilds with a fresh quote + blockhash, re-checks it against this review, then lands it.
       const done = await runCritical(() =>
         sendPreparedSwap(prepared, (s) => {

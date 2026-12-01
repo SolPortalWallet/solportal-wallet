@@ -6,6 +6,7 @@ import react from "@vitejs/plugin-react";
 import { copyFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isKeystoreModule, KEYSTORE_CHUNK } from "../scripts/key-bundle.mjs";
 
 const root = dirname(fileURLToPath(import.meta.url));
 const outDir = resolve(root, "dist");
@@ -36,6 +37,16 @@ await build({
     modulePreload: { polyfill: false },
     rollupOptions: {
       input: { popup: resolve(root, "popup.html"), approve: resolve(root, "approve.html") },
+      // Audit M6: key code (only the popup's "Create" tab needs it, for a fresh recovery phrase) builds into its own
+      // keystore chunk, so the approval window never loads it. Unlike the web app, the chunk keeps its dependencies
+      // (web3.js's Keypair): the popup uses them only through the keystore, and leaving them in the popup chunk would
+      // make the two chunks import each other. The service worker below is one IIFE file by necessity (MV3 workers
+      // can't import() chunks), so its keys/vault/signer stay inline there.
+      output: {
+        codeSplitting: {
+          groups: [{ name: KEYSTORE_CHUNK, test: isKeystoreModule, priority: 100 }],
+        },
+      },
     },
   },
 });

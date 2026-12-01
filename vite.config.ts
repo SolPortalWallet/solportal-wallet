@@ -12,6 +12,7 @@ import { grokPwaPlugin } from "./scripts/grok-pwa-plugin.mjs";
 import { appEnvPlugin } from "./scripts/app-env-plugin.mjs";
 import { isMigrationFile } from "./scripts/migration-plan.mjs";
 import { securityVercelRoutes } from "./scripts/security-headers.mjs";
+import { isKeystoreModule, KEYSTORE_CHUNK } from "./scripts/key-bundle.mjs";
 
 /** The files `src/lib/db.ts` globs — same directory, same non-recursive scope. */
 function hasGlobbedMigrations(root: string): boolean {
@@ -82,7 +83,24 @@ export default defineConfig(({ command, isPreview }) => ({
   // binary (the optimizer can't bundle it) and satori pulls in harfbuzzjs, which needs its own __dirname to find
   // hb.wasm. On the server, Node loads both straight from node_modules instead.
   optimizeDeps: { exclude: OG_RENDERER_DEPS },
-  environments: { ssr: { optimizeDeps: { exclude: OG_RENDERER_DEPS } } },
+  environments: {
+    ssr: { optimizeDeps: { exclude: OG_RENDERER_DEPS } },
+    // Audit M6: the keystore, vault, signer and keyring (plus the crypto packages only they use) build into their
+    // own `keystore` chunk in the browser bundle. The app reaches it only through import() (scripts/key-bundle.test.mjs),
+    // so it loads on its own, after startup. includeDependenciesRecursively is off so packages the rest of the app
+    // shares (web3.js and its own @noble copies) stay where startup already loads them instead of being dragged in here.
+    client: {
+      build: {
+        rolldownOptions: {
+          output: {
+            codeSplitting: {
+              groups: [{ name: KEYSTORE_CHUNK, test: isKeystoreModule, priority: 100, includeDependenciesRecursively: false }],
+            },
+          },
+        },
+      },
+    },
+  },
   define: { __SP_BUILD_ID__: JSON.stringify(command === "build" ? BUILD_ID : "dev") },
   plugins: [
     pgliteBootstrapPlugin(),

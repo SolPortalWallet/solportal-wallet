@@ -21,10 +21,10 @@ import {
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_CAP_MESSAGE,
-  unlockVaultRecord,
   WrongPasswordError,
   type StoredSecret,
 } from "@/lib/vela/mainnet-core";
+import { unlockVaultRecord } from "@/lib/vela/mainnet-vault";
 import {
   FACE_ID_OFFER_KEY,
   MAINNET_WALLETS_V2_KEY,

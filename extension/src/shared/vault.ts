@@ -4,6 +4,8 @@
  * (chrome.storage.local). Plain WebCrypto, so it runs the same in the extension and
  * in Node tests.
  */
+import { WrongPasswordError } from "./vault-error.ts";
+
 export const PBKDF2_ITERATIONS = 600_000;
 
 export type VaultBlob = {
@@ -15,12 +17,7 @@ export type VaultBlob = {
   ct: string; // base64 (AES-GCM ciphertext + tag)
 };
 
-export class WrongPasswordError extends Error {
-  constructor() {
-    super("Wrong password");
-    this.name = "WrongPasswordError";
-  }
-}
+export { WrongPasswordError };
 
 export function toB64(bytes: Uint8Array): string {
   let s = "";
