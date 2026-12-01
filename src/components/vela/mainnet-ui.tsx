@@ -8,8 +8,66 @@ import type { WalletNetwork } from "@/lib/vela/network";
 import { shortAddr } from "@/lib/vela/format";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import { passwordUpgradeDue, requestChangePassword, snoozePasswordUpgrade } from "@/lib/vela/password-upgrade";
+import { MIN_NEW_PASSWORD } from "../../../extension/src/shared/password-strength.ts";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
+
+function sessionStore(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Audit M4: after a password unlock, if the SolPortal password is under 12 characters or easy to
+ * guess, suggest changing it. Non-blocking (everything keeps working). "Later" hides it for this
+ * browser session; it comes back until the password is changed. Reads only a flag, no crypto.
+ */
+export function PasswordUpgradeNotice({ unlocked, onChange }: { unlocked: boolean; onChange?: () => void }) {
+  const [, setTick] = useState(0);
+  let due = false;
+  try {
+    due = unlocked && passwordUpgradeDue(localStorage, sessionStore());
+  } catch {
+    due = false;
+  }
+  if (!due) return null;
+  return (
+    <div data-testid="password-upgrade" className="mt-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 p-3">
+      <p className="flex items-center gap-2 text-sm font-semibold">
+        <KeyRound className="size-4 text-[#e0b86a]" aria-hidden /> Strengthen your SolPortal password
+      </p>
+      <p className="mt-1 text-xs text-pretty text-muted">
+        Your password is shorter than {MIN_NEW_PASSWORD} characters or easy to guess. Everything keeps working, but a stronger password better protects the encrypted copy of your keys on this device.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={() => {
+            snoozePasswordUpgrade(sessionStore());
+            setTick((n) => n + 1);
+          }}
+          className="h-10 rounded-control border border-line text-sm"
+        >
+          Later
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            requestChangePassword();
+            onChange?.();
+          }}
+          className="h-10 rounded-control bg-[#e0b86a] text-sm font-semibold text-[#15130f]"
+        >
+          Change password
+        </button>
+      </div>
+    </div>
+  );
+}
 
 export function MainnetBadge({ label = "Mainnet · beta" }: { label?: string }) {
   return (

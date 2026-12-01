@@ -11,7 +11,7 @@ import { mainnetPortfolio, MAINNET_PINNED } from "@/lib/vela/mainnet-portfolio";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { SectionLabel } from "@/components/vela/ui";
-import { NetworkPill } from "@/components/vela/mainnet-ui";
+import { NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -80,6 +80,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <SectionLabel>Mainnet</SectionLabel>
         <NetworkPill network={net.network} onChange={net.setNetwork} />
       </div>
+      <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
 
       <BalanceCard
         label="Mainnet · real SOL · sends are final"

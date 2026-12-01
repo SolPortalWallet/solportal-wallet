@@ -74,6 +74,7 @@ import {
   type MainnetWallet,
 } from "@/lib/vela/mainnet-wallets";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
+import { clearPasswordUpgrade, notePasswordUnlock } from "@/lib/vela/password-upgrade";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -135,6 +136,14 @@ export type SecurityState = {
   waiting: string[];
 };
 
+function sessionStore(): Storage | null {
+  try {
+    return sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 export function securityState(): SecurityState {
   try {
     const ring = readKeyring(localStorage);
@@ -193,6 +202,7 @@ export async function unlockWithPassword(password: string): Promise<UnlockOutcom
     try {
       const started = await startKeyring(store, listWallets(store), active, password);
       setMasterKey(started.mk);
+      notePasswordUnlock(store, password);
       setSessionKey(started.keypair);
       persist();
       return { kind: "unlocked", started: { migrated: started.migrated, waiting: started.waiting } };
@@ -214,6 +224,8 @@ export async function unlockWithPassword(password: string): Promise<UnlockOutcom
     return { kind: "legacy-only" };
   }
   setMasterKey(mk);
+  // The SolPortal password itself opened the keyring: remember (flag only) whether to suggest an upgrade.
+  notePasswordUnlock(store, password);
   return openActiveWithMk();
 }
 
@@ -246,7 +258,10 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
   if (!mk) throw new Error("Unlock SolPortal first.");
   const sealed = await sealSecret(mk, secret);
   writeSealed(store, sealed);
-  if (fresh) await createKeyring(store, mk, password);
+  if (fresh) {
+    await createKeyring(store, mk, password);
+    clearPasswordUpgrade(store, sessionStore());
+  }
   const w = addWallet(store, { name: DEFAULT_PRIMARY_NAME, address: sealed.address, kind: sealed.kind });
   setMasterKey(mk);
   setSessionKey(await openSealed(mk, sealed));
@@ -299,6 +314,7 @@ export async function switchWallet(id: string): Promise<void> {
 
 export async function changeAppPassword(current: string, next: string): Promise<void> {
   await changeKeyringPassword(localStorage, current, next);
+  clearPasswordUpgrade(localStorage, sessionStore());
   notify();
 }
 
@@ -346,6 +362,7 @@ export function removeWalletFromDevice(id: string): void {
   if (target) removeSealed(store, target.address);
   if (listWallets(store).length === 0) {
     deleteKeyring(store);
+    clearPasswordUpgrade(store, sessionStore());
     try {
       store.removeItem(MAINNET_WALLETS_V2_KEY);
     } catch {

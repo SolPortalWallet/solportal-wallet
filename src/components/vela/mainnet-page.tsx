@@ -80,7 +80,9 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Engraved, MainnetBadge, MainnetUnlock, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { PasswordMeter } from "@/components/vela/password-meter";
+import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 
 const GOLD = "#e0b86a";
 const TITLE = "Mainnet Wallet";
@@ -525,6 +527,7 @@ function Setup({
         <Field label={`SolPortal password (at least ${MIN_PASSWORD} characters)`}>
           <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
         </Field>
+        <PasswordMeter password={password} />
         <Field label="Confirm password">
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
         </Field>
@@ -932,6 +935,7 @@ function WalletScreen({
       />
       <div className="px-5 pt-4 pb-10">
         {switcher}
+        <PasswordUpgradeNotice unlocked={sec.keyring && sec.appUnlocked} />
         <FaceIdOffer sec={sec} />
         <Engraved className="mt-3">
           <div className="flex items-center justify-between">
@@ -1154,6 +1158,17 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
   const [confirm, setConfirm] = useState("");
   const [pwError, setPwError] = useState<string | null>(null);
   const [pwBusy, setPwBusy] = useState(false);
+  const sectionRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const open = () => {
+      if (!takeChangePasswordRequest()) return;
+      setChanging(true);
+      sectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    };
+    open(); // asked from Home before this page mounted
+    window.addEventListener(CHANGE_PASSWORD_EVENT, open);
+    return () => window.removeEventListener(CHANGE_PASSWORD_EVENT, open);
+  }, []);
   if (!sec.keyring) return null;
   const waiting = wallets.filter((w) => sec.waiting.includes(w.address));
 
@@ -1178,7 +1193,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
   }
 
   return (
-    <div className="mt-8" data-testid="security-section">
+    <div ref={sectionRef} className="mt-8 scroll-mt-4" data-testid="security-section">
       <SectionLabel>Security</SectionLabel>
       <div className="mt-3 divide-y divide-line rounded-control border border-line">
         <div className="px-3 py-3">
@@ -1236,6 +1251,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
               <Field label={`New password (at least ${MIN_PASSWORD} characters)`}>
                 <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
               </Field>
+              <PasswordMeter password={next} />
               <Field label="Confirm new password">
                 <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
               </Field>
