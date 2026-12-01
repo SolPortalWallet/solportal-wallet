@@ -1,17 +1,18 @@
 /**
  * Which wallet a feature (Swap, Incinerator, in-app Browser, Buy) acts on.
  *
- * - No Mainnet Wallet on this device: everything stays in the sandbox / devnet, exactly as before.
- * - A Mainnet Wallet exists: features use it by default ("mainnet"), unless the user switched
- *   this device back to the sandbox with the network pill. The choice is a plain preference in
- *   localStorage; it never touches the vault.
- * - Mainnet but locked: the feature shows the inline password unlock (MainnetUnlock). The key
- *   only ever lives in mainnet.ts memory, never here.
+ * Regular users always stay on mainnet. A leftover sandbox / devnet preference is migrated
+ * to mainnet unless hidden developer mode is on (`?dev=1` or a long-press on the version label).
+ * In developer mode the old rules apply: no Mainnet Wallet means sandbox, and the network pill
+ * can switch this device back to the Playground. The preference never touches the vault.
+ * Mainnet but locked: the feature shows the inline password unlock (MainnetUnlock). The key
+ * only ever lives in mainnet.ts memory, never here.
  */
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
 import type { MainnetWalletRef } from "@/lib/vela/mainnet";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import { ensureDeveloperModeSynced, readDeveloperMode } from "@/lib/vela/developer";
 
 export type WalletNetwork = "mainnet" | "sandbox";
 export type NetworkPreference = WalletNetwork | null;
@@ -20,19 +21,26 @@ export type NetworkPreference = WalletNetwork | null;
 export const NETWORK_PREF_KEY = "solportal.network.pref.v1";
 const PREF_EVENT = "solportal:network-pref";
 
-/** Pure rule: mainnet whenever a Mainnet Wallet exists, unless the user picked the sandbox. */
-export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference }): WalletNetwork {
-  if (!input.vaultExists) return "sandbox";
-  return input.preference === "sandbox" ? "sandbox" : "mainnet";
+/**
+ * Pure rule: regular users are always on mainnet. Sandbox is only used in developer mode
+ * (no Mainnet Wallet, or an explicit sandbox preference).
+ */
+export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference; developerMode?: boolean }): WalletNetwork {
+  if (input.developerMode) {
+    if (!input.vaultExists) return "sandbox";
+    return input.preference === "sandbox" ? "sandbox" : "mainnet";
+  }
+  return "mainnet";
 }
 
 /**
- * Pure rule for the app gate: the tabbed app opens when there is anything to show, a Playground
- * (sandbox) wallet, a watched address, or a Mainnet Wallet. Only a device with none of them sees
- * onboarding, so a mainnet-only user never has to make a Playground wallet first.
+ * Pure rule for the app gate: the tabbed app opens when there is a watched address or a Mainnet
+ * Wallet. A leftover Playground wallet only opens the tabs in developer mode, so regular users
+ * with only a sandbox wallet still see mainnet onboarding.
  */
-export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean }): boolean {
-  return input.sandboxWallet || input.watching || input.mainnetVault;
+export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean; developerMode?: boolean }): boolean {
+  if (input.watching || input.mainnetVault) return true;
+  return Boolean(input.developerMode && input.sandboxWallet);
 }
 
 /**
@@ -70,22 +78,26 @@ export function parsePreference(raw: string | null): NetworkPreference {
 }
 
 /**
- * One-time reset (Nov 2026): a "sandbox" pick left over from earlier testing kept Swap and the
- * Incinerator on the sandbox after the Mainnet Wallet existed. Drop that stale pick once per device;
- * a later pick of "sandbox" with the pill sticks as before.
+ * Regular users never keep a sandbox / devnet preference: it is cleared whenever we see one,
+ * unless hidden developer mode is on (then a sandbox pick with the pill sticks).
  */
 export const PREF_RESET_KEY = "solportal.network.pref.reset.v2";
 
 /** Pure rule for the reset: returns the preference to keep, and whether the stored one is cleared. */
-export function migratePreference(input: { preference: NetworkPreference; resetDone: boolean }): { preference: NetworkPreference; clear: boolean } {
-  if (input.resetDone) return { preference: input.preference, clear: false };
-  return input.preference === "sandbox" ? { preference: null, clear: true } : { preference: input.preference, clear: false };
+export function migratePreference(input: { preference: NetworkPreference; resetDone: boolean; developerMode?: boolean }): { preference: NetworkPreference; clear: boolean } {
+  if (input.developerMode) return { preference: input.preference, clear: false };
+  if (input.preference === "sandbox") return { preference: null, clear: true };
+  return { preference: input.preference, clear: false };
 }
 
 function runPreferenceReset(): void {
   try {
     const done = localStorage.getItem(PREF_RESET_KEY) === "1";
-    const next = migratePreference({ preference: parsePreference(localStorage.getItem(NETWORK_PREF_KEY)), resetDone: done });
+    const next = migratePreference({
+      preference: parsePreference(localStorage.getItem(NETWORK_PREF_KEY)),
+      resetDone: done,
+      developerMode: readDeveloperMode(),
+    });
     if (next.clear) localStorage.removeItem(NETWORK_PREF_KEY);
     if (!done) localStorage.setItem(PREF_RESET_KEY, "1");
   } catch {
@@ -125,6 +137,8 @@ export type WalletNetworkState = {
   /** The unlocked key for `mainnetAddress`, or null while locked. Never persist or log it. */
   keypair: Keypair | null;
   unlocked: boolean;
+  /** Hidden developer mode: sandbox / devnet UI and preferences are available. */
+  developerMode: boolean;
   setNetwork: (network: WalletNetwork) => void;
 };
 
@@ -140,12 +154,19 @@ export function useWalletNetwork(): WalletNetworkState {
   const [pref, setPref] = useState<NetworkPreference>(null);
   const [ready, setReady] = useState(false);
 
+  const [developerMode, setDeveloperMode] = useState(false);
+
   useEffect(() => {
     let live = true;
     let off: (() => void) | undefined;
     const readPref = () => setPref(readPreference());
-    runPreferenceReset();
-    readPref();
+    const syncDev = () => {
+      setDeveloperMode(ensureDeveloperModeSynced());
+      runPreferenceReset();
+      readPref();
+    };
+    syncDev();
+    window.addEventListener("solportal:developer-mode", syncDev);
     void loadMainnet().then((m) => {
       if (!live) return;
       const sync = () => {
@@ -175,15 +196,17 @@ export function useWalletNetwork(): WalletNetworkState {
     return () => {
       live = false;
       off?.();
+      window.removeEventListener("solportal:developer-mode", syncDev);
     };
   }, []);
 
   const setNetwork = useCallback((network: WalletNetwork) => {
+    if (network === "sandbox" && !readDeveloperMode()) return;
     writePreference(network);
     setPref(network);
   }, []);
 
-  const network = resolveNetwork({ vaultExists: Boolean(vault), preference: pref });
+  const network = resolveNetwork({ vaultExists: Boolean(vault), preference: pref, developerMode });
   return {
     ready,
     network,
@@ -193,6 +216,7 @@ export function useWalletNetwork(): WalletNetworkState {
     mainnetAddress: vault?.address ?? null,
     keypair: network === "mainnet" ? keypair : null,
     unlocked: network === "mainnet" && keypair !== null,
+    developerMode,
     setNetwork,
   };
 }

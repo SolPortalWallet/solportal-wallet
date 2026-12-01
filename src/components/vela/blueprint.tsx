@@ -72,7 +72,7 @@ export function Blueprint({ embedded = false }: { embedded?: boolean }) {
       {embedded ? null : <p className="font-mono text-xs tracking-widest text-accent uppercase">Flight manual</p>}
       <h1 className="text-4xl font-semibold tracking-tight text-balance">SolPortal, built as a wallet that can actually charge.</h1>
       <p className="mt-4 text-base leading-relaxed text-pretty text-muted">
-        Non-custodial Solana wallet. The phone holds the keys. Jupiter collects the swap fee. Explore sells attention. The sandbox on the left is the MVP surface — it does not broadcast.
+        Non-custodial Solana wallet, live on mainnet in beta. Keys stay on your device. Jupiter swaps, sends, the Incinerator, and Wallet X-ray are live. Swap fee 0.85%; the Incinerator takes 5% of reclaimed rent; sends are free. Outgoing transactions are capped at 0.5 SOL during beta.
       </p>
 
       <section className="mt-8">
@@ -111,7 +111,7 @@ export function Blueprint({ embedded = false }: { embedded?: boolean }) {
           </li>
         </ol>
         <p className="mt-3 text-sm text-muted">
-          This sandbox session has booked {revenue.swapFeesUsd.toFixed(2)} USD in swap fees, {revenue.stakeRevUsd.toFixed(2)} in staking rebate, and {revenue.onrampRevUsd.toFixed(2)} in on-ramp affiliate. Illustrative, not settled.
+          A Playground session on this device has booked {revenue.swapFeesUsd.toFixed(2)} USD in swap fees, {revenue.stakeRevUsd.toFixed(2)} in staking rebate, and {revenue.onrampRevUsd.toFixed(2)} in on-ramp affiliate. Illustrative, not settled. Live mainnet fees go to the fee wallet.
         </p>
       </section>
 

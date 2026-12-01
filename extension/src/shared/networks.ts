@@ -24,8 +24,8 @@ export const NETWORKS: Record<
   mainnet: { chain: "solana:mainnet", rpc: MAINNET_RPC, label: "Mainnet", badge: "MAINNET", explorerSuffix: "", faucet: false },
 };
 
-/** New installs start on devnet. */
-export const DEFAULT_NETWORK: Network = "devnet";
+/** New installs start on mainnet. */
+export const DEFAULT_NETWORK: Network = "mainnet";
 
 /** Chains advertised to dApps through the Wallet Standard. */
 export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
@@ -42,7 +42,14 @@ export const PRIVACY_URL = "https://app.solportalwallet.com/privacy.html";
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {
-  return value === "mainnet" ? "mainnet" : DEFAULT_NETWORK;
+  return value === "devnet" || value === "mainnet" ? value : DEFAULT_NETWORK;
+}
+
+/** Leftover devnet is migrated to mainnet unless hidden developer mode is on. */
+export function resolveStoredNetwork(value: unknown, developerMode = false): Network {
+  const parsed = parseNetwork(value);
+  if (parsed === "devnet" && !developerMode) return "mainnet";
+  return parsed;
 }
 
 export function networkForChain(chain: string): Network | null {
