@@ -62,6 +62,21 @@ The sandbox UI runs without API keys and keeps wallet state in the browser (`loc
 - `VITE_AUTH_ENABLED` — shipped as `"false"` in `.grok/app-env.json`. The wallet UI does not require sign-in.
 - `GROK_PREVIEW_CLIENT_SECRET` / `GROK_PREVIEW_CLIENT_ID` — only needed if you turn federated sign-in on in a Grok live preview. Do not commit real secrets. A previous preview client secret was hardcoded in this repo and is still in git history; treat it as exposed and rotate it on the auth broker if it is still valid.
 
+## Security controls
+
+- **Message signing** refuses bytes that parse as a Solana transaction or message (a message signature is a valid transaction signature), shows text as text, and warns on non-UTF-8 bytes (`extension/src/shared/tx-risk.ts`, enforced in `sign.ts`).
+- **Transaction preview** decodes SetAuthority, Approve/ApproveChecked, CloseAccount to someone else, durable-nonce transactions and wallet reassignment, plus owner/delegate/close-authority changes in the simulated state. On Mainnet these block approval. The beta cap counts the SOL value of tokens leaving the wallet, not only SOL.
+- **Swaps** are decoded and allowlisted (compute budget, wrapping into your own wSOL account, your own / the pinned fee token account, Jupiter v6), the fee bps and fee account are pinned to the client build (`VITE_MAINNET_FEES_ENABLED`, `VITE_FEE_WALLET_ADDRESS`), and the exact bytes are re-simulated before signing (`src/lib/vela/swap-verify.ts`).
+- **dApp domains** are checked on connect and on every signature request: official domains, a built-in list, Phantom's public blocklist (`/api/domain-risk`) and lookalike/homoglyph rules. Lookalikes and listed sites are blocked on Mainnet.
+- **Security headers** (CSP, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy) are set at Vercel's edge from `scripts/security-headers.mjs`.
+
+### RPC proxy limits (`/api/rpc`)
+
+- Requests need an `Origin` header: the app's own origin, the request's own origin (previews, local dev), or one listed in `RPC_ALLOWED_ORIGINS` (comma-separated exact origins, e.g. the published extension's `chrome-extension://<id>`). Missing Origin and unlisted extensions get 403.
+- Only allowlisted JSON-RPC methods, max 10 per batch, 100 KB body.
+- Per IP, per minute, per serverless instance: 120 calls (each call in a batch counts) and 40 calls to heavy methods (`getTransaction`, `getSignaturesForAddress`, `getTokenAccountsByOwner`, `getMultipleAccounts`, `simulateTransaction`, `sendTransaction`); 3,000 calls per instance overall.
+- These limits live in memory, so they reset on cold starts and are per instance, and a script can fake an `Origin` header. The durable layer is a Vercel WAF rate-limit rule on `/api/rpc` (or a shared store such as Upstash) plus Helius spend alerts.
+
 ## What this is not
 
 Not a production wallet yet, and not financial advice. The devnet key lives in browser localStorage, which is fine for play money only. Mainnet will use a proper keystore after a security review.

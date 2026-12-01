@@ -32,9 +32,24 @@ export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "sendTransaction", // Connection.sendRawTransaction
 ]);
 
+/** Reads that scan history or many accounts: a tighter per-IP budget so the Helius plan can't be drained. */
+export const RPC_EXPENSIVE_METHODS: ReadonlySet<string> = new Set([
+  "getTransaction",
+  "getSignaturesForAddress",
+  "getTokenAccountsByOwner",
+  "getMultipleAccounts",
+  "simulateTransaction",
+  "sendTransaction",
+]);
+
 export const RPC_MAX_BATCH = 10;
 export const RPC_MAX_BODY_BYTES = 100 * 1024;
-export const RPC_RATE_LIMIT = 60;
+/** Per IP, per window, per serverless instance: JSON-RPC calls (each call in a batch counts). */
+export const RPC_RATE_LIMIT = 120;
+/** Per IP, per window, per instance: calls to RPC_EXPENSIVE_METHODS. */
+export const RPC_EXPENSIVE_LIMIT = 40;
+/** All callers together, per window, per instance: a ceiling on what one instance forwards to Helius. */
+export const RPC_GLOBAL_LIMIT = 3_000;
 export const RPC_RATE_WINDOW_MS = 60_000;
 export const APP_ORIGIN = "https://solportal-wallet.vercel.app";
 
@@ -54,10 +69,26 @@ function rpcError(id: Id, code: number, message: string): RpcError {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
-/** Is this Origin allowed to call the proxy from a browser? */
-export function isAllowedOrigin(origin: string, requestUrl: string): boolean {
-  if (/^(chrome|moz)-extension:\/\/[a-z0-9-]+$/i.test(origin)) return true;
+/**
+ * Extra origins allowed to call the proxy, from RPC_ALLOWED_ORIGINS (comma-separated exact origins,
+ * e.g. the published extension's `chrome-extension://<id>`). Nothing else outside the app itself.
+ */
+export function extraAllowedOrigins(): string[] {
+  return (process.env.RPC_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((o) => o.trim().replace(/\/$/, ""))
+    .filter((o) => /^(https:\/\/[a-z0-9.-]+(:\d+)?|(chrome|moz)-extension:\/\/[a-z0-9-]+)$/i.test(o));
+}
+
+/**
+ * Is this Origin allowed to call the proxy? The app's own origin, the request's own origin
+ * (preview deployments, local dev) and explicitly listed origins only. Extension origins are
+ * refused unless listed: any installed extension could otherwise spend the Helius plan.
+ */
+export function isAllowedOrigin(origin: string, requestUrl: string, extra: string[] = extraAllowedOrigins()): boolean {
+  if (!origin || origin === "null") return false;
   if (origin === APP_ORIGIN) return true;
+  if (extra.includes(origin)) return true;
   try {
     return origin === new URL(requestUrl).origin;
   } catch {
@@ -87,25 +118,41 @@ function json(request: Request, body: unknown, status = 200): Response {
 /** CORS preflight. Allowed origins get 204 with the CORS headers; others get 403. */
 export function rpcPreflight(request: Request): Response {
   const origin = request.headers.get("origin");
-  const ok = !origin || isAllowedOrigin(origin, request.url);
+  const ok = !!origin && isAllowedOrigin(origin, request.url);
   return new Response(null, { status: ok ? 204 : 403, headers: corsHeaders(request) });
 }
 
-// Fixed-window per-IP limiter, like /api/client-error. Per serverless instance, best effort.
-const hits = new Map<string, { n: number; t: number }>();
+// Fixed-window limiters, per serverless instance (best effort: Vercel runs several instances, and
+// a cold start resets them). A shared store or a Vercel WAF rate-limit rule is the durable layer
+// on top; see docs in README "RPC proxy limits". Each call in a batch counts.
+type Window = { n: number; heavy: number; t: number };
+const hits = new Map<string, Window>();
+let global: { n: number; t: number } = { n: 0, t: 0 };
 
 export function resetRpcRateLimit(): void {
   hits.clear();
+  global = { n: 0, t: 0 };
 }
 
-function overLimit(ip: string, now: number): boolean {
+export type RateVerdict = { ok: true } | { ok: false; message: string };
+
+export function takeRateBudget(ip: string, calls: number, heavy: number, now: number): RateVerdict {
+  if (now - global.t >= RPC_RATE_WINDOW_MS) global = { n: 0, t: now };
+  if (global.n + calls > RPC_GLOBAL_LIMIT) return { ok: false, message: "RPC is busy, try again in a minute" };
   if (hits.size > 10_000) {
     for (const [k, v] of hits) if (now - v.t >= RPC_RATE_WINDOW_MS) hits.delete(k);
   }
-  const hit = hits.get(ip);
-  if (hit && now - hit.t < RPC_RATE_WINDOW_MS) return ++hit.n > RPC_RATE_LIMIT;
-  hits.set(ip, { n: 1, t: now });
-  return false;
+  let w = hits.get(ip);
+  if (!w || now - w.t >= RPC_RATE_WINDOW_MS) {
+    w = { n: 0, heavy: 0, t: now };
+    hits.set(ip, w);
+  }
+  if (w.n + calls > RPC_RATE_LIMIT) return { ok: false, message: "Too many requests, slow down" };
+  if (w.heavy + heavy > RPC_EXPENSIVE_LIMIT) return { ok: false, message: "Too many heavy requests, slow down" };
+  w.n += calls;
+  w.heavy += heavy;
+  global.n += calls;
+  return { ok: true };
 }
 
 function clientIp(request: Request): string {
@@ -151,11 +198,10 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   const now = (deps.now ?? Date.now)();
 
   const origin = request.headers.get("origin");
-  if (origin && !isAllowedOrigin(origin, request.url)) {
+  // Browsers always send Origin on POST. No Origin means a script or server: refused.
+  if (!origin) return json(request, rpcError(null, -32600, "Origin required"), 403);
+  if (!isAllowedOrigin(origin, request.url)) {
     return json(request, rpcError(null, -32600, "Origin not allowed"), 403);
-  }
-  if (overLimit(clientIp(request), now)) {
-    return json(request, rpcError(null, -32005, "Too many requests, slow down"), 429);
   }
   const upstream = heliusRpcUrl();
   if (!upstream) return json(request, rpcError(null, -32603, "RPC not configured"), 503);
@@ -193,6 +239,10 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
     if (!batch) return json(request, errors[0], 400);
     return json(request, errors);
   }
+
+  const heavy = calls.filter((c) => RPC_EXPENSIVE_METHODS.has(c.method)).length;
+  const budget = takeRateBudget(clientIp(request), calls.length, heavy, now);
+  if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
 
   let res: Response;
   try {

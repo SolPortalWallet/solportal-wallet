@@ -2,14 +2,16 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Buffer } from "buffer";
 import { ShieldAlert, X } from "lucide-react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { capStatus, MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { betaCheck, MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
+import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
+import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
+import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
 import {
   advertisedChains,
   checkBridgeChain,
   ERR_BUSY,
   ERR_UNAUTHORIZED,
-  messagePreview,
   okMessage,
   originOf,
   parseBridgeRequest,
@@ -103,7 +105,7 @@ export function MainnetBridgeHost({ iframeRef, url, net, loadTick }: { iframeRef
   );
 }
 
-type Analysis = { loading: true } | { loading: false; summaries: TxSummary[]; error: string | null };
+type Analysis = { loading: true } | { loading: false; summaries: TxSummary[]; tokens: TokenOutflow[]; error: string | null };
 
 function txList(req: BridgeRequest): string[] {
   if (req.method === "solana:signAndSendTransaction") return [req.payload!.transaction!];
@@ -116,7 +118,20 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const host = origin.replace(/^https?:\/\//, "");
   const txs = txList(req);
   const isTx = txs.length > 0;
-  const [analysis, setAnalysis] = useState<Analysis>(isTx ? { loading: true } : { loading: false, summaries: [], error: null });
+  const [analysis, setAnalysis] = useState<Analysis>(isTx ? { loading: true } : { loading: false, summaries: [], tokens: [], error: null });
+  // H5: phishing/lookalike check of the requesting site (local rules at once, the blocklist when it answers).
+  const [domain, setDomain] = useState<DomainRisk>(() => assessDomain(origin));
+  const [domainChecked, setDomainChecked] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void checkDomainRisk(origin, domainRiskFetcher(""))
+      .then((r) => live && setDomain(r))
+      .finally(() => live && setDomainChecked(true));
+    return () => {
+      live = false;
+    };
+  }, [origin]);
+  const domainBlocked = domainBlocksOnMainnet(domain);
   const [ack, setAck] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -132,9 +147,10 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
         const [{ summarizeTx }, m, { PublicKey }] = await importFresh(() => Promise.all([import("../../../extension/src/shared/summary.ts"), import("@/lib/vela/mainnet"), import("@solana/web3.js")]));
         const summaries: TxSummary[] = [];
         for (const t of txs) summaries.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner), "mainnet"));
-        if (live) setAnalysis({ loading: false, summaries, error: null });
+        const tokens = await valueSummaries(summaries, pricesFetcher(""));
+        if (live) setAnalysis({ loading: false, summaries, tokens, error: null });
       } catch (e) {
-        if (live) setAnalysis({ loading: false, summaries: [], error: chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't read this transaction.") });
+        if (live) setAnalysis({ loading: false, summaries: [], tokens: [], error: chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't read this transaction.") });
       }
     })();
     return () => {
@@ -144,13 +160,25 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   }, [req.id, owner]);
 
   const summaries = !analysis.loading ? analysis.summaries : [];
-  const caps = summaries.map((s) => capStatus({ signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } }, "mainnet"));
-  const outSol = caps.reduce((n, c) => n + c.outSol, 0);
+  const tokenValues = !analysis.loading ? analysis.tokens : [];
+  // H1: SOL + token value against the cap; SetAuthority/Approve/foreign close/nonce etc. block.
+  const caps = summaries.map((s, i) =>
+    betaCheck(
+      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
+      "mainnet",
+      tokenValues[i],
+    ),
+  );
+  const outSol = caps.reduce((n, c) => n + c.totalOutSol, 0);
   const overCap = outSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  const blockedReason = caps.find((c) => c.blocked.length)?.reason ?? null;
   const needsAck = caps.some((c) => c.needsSimAck);
+  const simFailed = summaries.some((s) => !s.simulation.ok);
   const notSigner = summaries.some((s) => s.warnings.some((w) => /does not ask your wallet/.test(w)));
   const analysisError = !analysis.loading ? analysis.error : null;
-  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !notSigner && (!needsAck || ack);
+  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && !domainBlocked && (!needsAck || ack);
+  // C1: a "message" that parses as a transaction is refused; non-UTF8 gets a warning.
+  const msgCheck = req.method === "solana:signMessage" ? checkMessageToSign(new Uint8Array(Buffer.from(req.payload!.message!, "base64"))) : null;
 
   async function approve() {
     if (busy) return;
@@ -165,6 +193,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       const m = await loadMainnet();
       const kp = m.getSession();
       if (!kp || kp.publicKey.toBase58() !== owner) throw new Error("Wallet locked. Unlock and try again.");
+      if (domainBlocked) throw new Error(`Blocked: ${host} looks like a phishing site.`);
       if (req.method === "standard:connect") {
         onDone(okMessage(req.id, { accounts: [{ address: owner, publicKey: Buffer.from(kp.publicKey.toBytes()).toString("base64"), chains: advertisedChains("mainnet") }] }), true);
         return;
@@ -172,6 +201,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       if (req.method === "solana:signMessage") {
         const { signMessage } = await importFresh(() => import("../../../extension/src/shared/sign.ts"));
         const msg = Buffer.from(req.payload!.message!, "base64");
+        // signMessage itself also refuses transaction-shaped bytes (C1), whatever the UI shows.
         const sig = signMessage(new Uint8Array(msg), kp);
         m.touch();
         onDone(okMessage(req.id, { signature: Buffer.from(sig).toString("base64"), signedMessage: req.payload!.message, publicKey: owner }));
@@ -179,6 +209,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       }
       // Transactions: the cap is re-checked right before signing.
       const guard = () => {
+        if (blockedReason) throw new Error(blockedReason);
         if (overCap) throw new Error(OVER_CAP_MESSAGE);
       };
       const signed = txs.map((t) => m.signVersionedOnly(VersionedTransaction.deserialize(Buffer.from(t, "base64")), guard));
@@ -206,7 +237,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
           : txs.length > 1
             ? `Sign ${txs.length} transactions`
             : "Sign transaction";
-  const preview = req.method === "solana:signMessage" ? messagePreview(new Uint8Array(Buffer.from(req.payload!.message!, "base64"))) : null;
+  const preview = msgCheck?.ok ? msgCheck : null;
 
   return (
     <div className="absolute inset-0 z-40 flex flex-col justify-end bg-black/60" role="dialog" aria-modal="true" aria-label="Approve request">
@@ -224,6 +255,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
           <ShieldAlert className="size-3.5 shrink-0 text-amber-300" /> {host}
         </p>
         <p className="mt-1 text-xs text-muted">Check every character of the site before you approve.</p>
+        <DomainRiskNotice risk={domain} checked={domainChecked} />
 
         {!net.unlocked && net.vault ? <MainnetUnlock purpose={`answer ${host}`} /> : null}
 
@@ -233,10 +265,12 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
           </p>
         ) : null}
 
+        {msgCheck && !msgCheck.ok ? <p className="mt-3 rounded-control border border-danger px-3 py-3 text-sm font-semibold text-danger">{msgCheck.error}</p> : null}
         {preview ? (
           <div className="mt-3 rounded-control bg-surface px-3 py-3">
             <p className="text-xs text-muted">{preview.utf8 ? "Message" : "Message (hex, not readable text)"}</p>
             <p className="mt-1 max-h-48 overflow-y-auto font-mono text-xs break-all whitespace-pre-wrap">{preview.text}</p>
+            {preview.warning ? <p className="mt-2 text-xs font-semibold text-amber-300">{preview.warning}</p> : null}
             <p className="mt-2 text-[11px] text-muted">Signing a message costs nothing and moves no funds.</p>
           </div>
         ) : null}
@@ -261,6 +295,12 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
                 ) : (
                   <p className="text-xs text-danger">Simulation failed: {s.simulation.error.slice(0, 140)}</p>
                 )}
+                {s.risks.map((r) => (
+                  <p key={`${r.kind}${r.account ?? ""}${r.to ?? ""}`} className={`mt-1 text-xs ${r.level === "danger" ? "font-semibold text-danger" : "text-amber-300"}`}>
+                    {r.level === "danger" ? "⚠ " : ""}
+                    {r.message}
+                  </p>
+                ))}
                 {s.warnings.map((w) => (
                   <p key={w} className="mt-1 text-xs text-amber-300">
                     {w}
@@ -269,14 +309,14 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
               </div>
             ))}
             {!analysis.loading && !analysisError ? (
-              <p className={`mt-2 text-xs ${overCap ? "font-semibold text-danger" : "text-muted"}`}>
-                {overCap ? `${OVER_CAP_MESSAGE}: this sends ${sol(outSol)} SOL out.` : `SOL leaving your wallet: ${sol(outSol)} of ${MAINNET_BETA_CAP_SOL} SOL beta limit.`}
+              <p className={`mt-2 text-xs ${overCap || blockedReason ? "font-semibold text-danger" : "text-muted"}`}>
+                {blockedReason ?? (overCap ? `${OVER_CAP_MESSAGE}: this sends about ${sol(outSol)} SOL of value out (SOL and tokens).` : `Value leaving your wallet: about ${sol(outSol)} SOL (SOL and tokens) of ${MAINNET_BETA_CAP_SOL} SOL beta limit.`)}
               </p>
             ) : null}
-            {needsAck && !overCap ? (
+            {needsAck && !overCap && !blockedReason ? (
               <label className="mt-2 flex items-start gap-2 text-xs text-amber-300">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[#e0b86a]" />
-                The simulation failed, so I can't see what this does. Sign anyway.
+                {simFailed ? "The simulation failed, so I can't see what this does. Sign anyway." : "Some tokens leaving your wallet have no price, so the beta limit can't be checked. Sign anyway."}
               </label>
             ) : null}
           </div>
@@ -295,7 +335,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
               onConfirm={() => void approve()}
             />
           ) : (
-            <PrimaryButton disabled={!net.unlocked || busy} onClick={() => void approve()}>
+            <PrimaryButton disabled={!net.unlocked || busy || domainBlocked || (msgCheck !== null && !msgCheck.ok)} onClick={() => void approve()}>
               {req.method === "standard:connect" ? "Connect" : "Sign"}
             </PrimaryButton>
           )}
@@ -318,5 +358,22 @@ function Change({ label, value, raw }: { label: string; value: number; raw?: boo
         {raw ? " (raw)" : ""}
       </span>
     </p>
+  );
+}
+
+function DomainRiskNotice({ risk, checked }: { risk: DomainRisk; checked: boolean }) {
+  if (risk.level === "trusted") return null;
+  if (risk.level === "unknown") return checked ? null : <p className="mt-1 text-[11px] text-muted">Checking this site against known scams…</p>;
+  const danger = risk.level === "danger";
+  return (
+    <div role="alert" className={`mt-3 rounded-control border px-3 py-3 text-sm ${danger ? "border-danger text-danger" : "border-amber-300/60 text-amber-300"}`}>
+      <p className="font-semibold">{danger ? "Blocked: this looks like a scam site" : "Be careful with this site"}</p>
+      {risk.reasons.map((r) => (
+        <p key={r} className="mt-1 text-xs">
+          {r}
+        </p>
+      ))}
+      {danger ? <p className="mt-1 text-xs">SolPortal won't connect or sign for it on Mainnet.</p> : null}
+    </div>
   );
 }

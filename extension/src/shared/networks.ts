@@ -9,6 +9,8 @@
  * The proxy is HTTP POST only (no websocket), so the extension polls instead of subscribing.
  */
 
+import type { TxRisk } from "./tx-risk.ts";
+
 export type Network = "devnet" | "mainnet";
 
 export const MAINNET_RPC = "https://solportal-wallet.vercel.app/api/rpc";
@@ -136,4 +138,42 @@ export function explorerTx(sig: string, network: Network): string {
 }
 export function explorerAddress(addr: string, network: Network): string {
   return `https://explorer.solana.com/address/${addr}${NETWORKS[network].explorerSuffix}`;
+}
+
+export type BetaCheckInput = CapInput & { risks?: TxRisk[] };
+export type BetaCheck = CapStatus & {
+  /** SOL value of SPL tokens leaving the wallet (priced outflows only). */
+  tokenOutSol: number;
+  /** Native SOL plus token value, compared against the beta cap on mainnet. */
+  totalOutSol: number;
+  /** Tokens leaving the wallet that couldn't be priced: they need the explicit confirm. */
+  unpricedMints: string[];
+  /** Instructions that hand over funds or control. On mainnet these block approval outright. */
+  blocked: TxRisk[];
+  /** First reason approval is refused, or null. */
+  reason: string | null;
+};
+
+/**
+ * The full mainnet beta check for one transaction: native SOL (capStatus) + the SOL value of
+ * token outflows against the cap, unpriced outflows need a confirm, and dangerous instructions
+ * (SetAuthority, Approve, closing to someone else, durable nonce, owner/delegate changes) block.
+ * On devnet nothing blocks; the risks are still shown as warnings.
+ */
+export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol: number; unpriced: string[] } = { outSol: 0, unpriced: [] }): BetaCheck {
+  const base = capStatus(s, network);
+  const risks = s.risks ?? [];
+  const totalOutSol = base.outSol + tokens.outSol;
+  if (network !== "mainnet") {
+    return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null };
+  }
+  const blocked = risks.filter((r) => r.level === "danger");
+  const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  const needsSimAck = base.needsSimAck || tokens.unpriced.length > 0;
+  const reason = blocked.length
+    ? `Blocked for your safety: ${blocked[0]!.message}`
+    : overCap
+      ? `${OVER_CAP_MESSAGE}: this sends about ${totalOutSol.toFixed(4)} SOL of value out (SOL and tokens).`
+      : null;
+  return { outSol: base.outSol, overCap, needsSimAck, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked, reason };
 }

@@ -38,8 +38,12 @@ import {
 } from "../shared/keys.ts";
 import { summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
+import { checkMessageToSign } from "../shared/tx-risk.ts";
+import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
+import { checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../shared/domain-risk.ts";
 import {
-  capStatus,
+  betaCheck,
+  type BetaCheck,
   checkChain,
   friendlyRpcError,
   NETWORKS,
@@ -273,6 +277,17 @@ async function summarize(p: Pending): Promise<TxSummary[] | null> {
   return summaries;
 }
 
+/** Beta checks per transaction: SOL + token value vs the cap, and blocking instruction risks (H1). */
+async function betaChecks(p: Pending, summaries: TxSummary[]): Promise<BetaCheck[]> {
+  const tokens = p.network === "mainnet" ? await valueSummaries(summaries, pricesFetcher(PRICES_ORIGIN)) : [];
+  return summaries.map((s, i) => betaCheck(s, p.network, tokens[i]));
+}
+
+/** Phishing / lookalike check for the requesting site (H5): local rules + the server blocklist. */
+function domainRiskOf(p: Pending): Promise<DomainRisk> {
+  return checkDomainRisk(p.origin, domainRiskFetcher(PRICES_ORIGIN));
+}
+
 /** Mainnet beta checks, enforced here as well as in the approval window. */
 async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise<void> {
   if (p.network !== "mainnet") return;
@@ -293,11 +308,11 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
       );
     }
   }
-  for (const s of summaries) {
-    const st = capStatus(s, "mainnet");
-    if (st.overCap) throw new Error(OVER_CAP_MESSAGE);
+  for (const st of await betaChecks(p, summaries)) {
+    if (st.blocked.length) throw new Error(st.reason ?? "Blocked for your safety.");
+    if (st.overCap) throw new Error(st.reason ?? OVER_CAP_MESSAGE);
     if (st.needsSimAck && !ackSimFailure)
-      throw new Error("Simulation failed: tick the confirm box to approve anyway.");
+      throw new Error("This transaction couldn't be fully checked: tick the confirm box to approve anyway.");
   }
 }
 
@@ -309,6 +324,9 @@ async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
     throw new Error(
       `SolPortal is now on ${NETWORKS[now].label}, but this request was for ${NETWORKS[p.network].label}. Ask the site to send it again.`,
     );
+  }
+  if (p.network === "mainnet" && domainBlocksOnMainnet(await domainRiskOf(p))) {
+    throw new Error(`Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`);
   }
   await enforceMainnetLimits(p, ackSimFailure);
   const connection = connectionFor(p.network);
@@ -322,6 +340,7 @@ async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
     }
     case "solana:signMessage": {
       const message = fromB64(params.message);
+      // Refuses transaction-shaped bytes (C1): a signature over a message is a valid tx signature.
       const signature = signMessage(message, kp);
       return { signedMessage: params.message, signature: toB64(signature) };
     }
@@ -479,12 +498,16 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         unlocked: !!(await sessionKeypair()),
         address: s.address ?? null,
         currentNetwork: parseNetwork(s.network),
+        domainRisk: await domainRiskOf(p),
+        message:
+          p.params.method === "solana:signMessage" ? checkMessageToSign(fromB64(p.params.message)) : null,
       };
     }
     case "approval:summary": {
       const p = await getPending(msg.id);
       if (!p) return { missing: true };
-      return { summaries: await summarize(p) };
+      const summaries = await summarize(p);
+      return { summaries, checks: summaries ? await betaChecks(p, summaries) : null };
     }
     case "approval:decide": {
       const p = await getPending(msg.id);
