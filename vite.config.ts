@@ -52,6 +52,9 @@ function pgliteBootstrapPlugin(): Plugin {
   };
 }
 
+/** Server-only packages behind the X-ray share card (src/lib/vela/xray-og.server.ts). */
+const OG_RENDERER_DEPS = ["@resvg/resvg-js", "satori"];
+
 /**
  * Build identity, baked into both the client and the server bundles. The client compares its own
  * value with /api/version to notice a newer deploy ("Update available. Tap to reload").
@@ -74,6 +77,12 @@ export default defineConfig(({ command, isPreview }) => ({
     strictPort: true,
   },
   resolve: { tsconfigPaths: true },
+  // Dev only: keep the X-ray share card renderer (server-only) out of the dep pre-bundler. The client scanner
+  // crawls route files, so it reaches the /api/xray/og handler's imports too. @resvg/resvg-js loads a native .node
+  // binary (the optimizer can't bundle it) and satori pulls in harfbuzzjs, which needs its own __dirname to find
+  // hb.wasm. On the server, Node loads both straight from node_modules instead.
+  optimizeDeps: { exclude: OG_RENDERER_DEPS },
+  environments: { ssr: { optimizeDeps: { exclude: OG_RENDERER_DEPS } } },
   define: { __SP_BUILD_ID__: JSON.stringify(command === "build" ? BUILD_ID : "dev") },
   plugins: [
     pgliteBootstrapPlugin(),
@@ -91,6 +100,12 @@ export default defineConfig(({ command, isPreview }) => ({
             // manifest + head-tag middleware). Nitro v3 defaults serverDir to
             // false, so removing this silently unwires /?install=1 on deploys.
             serverDir: "./server",
+            // The X-ray share card (src/lib/vela/xray-og.server.ts) renders with satori, which shapes text with
+            // harfbuzzjs: an Emscripten CJS build that loads hb.wasm from its own __dirname. Bundled into an ESM
+            // chunk it throws "__dirname is not defined" at import and takes the whole server function down, so
+            // ship it as an external package with every file (the trailing * = full trace, including hb.wasm).
+            // @resvg/resvg-js is on Nitro's built-in native list and is traced automatically.
+            traceDeps: ["harfbuzzjs*"],
             // /api/xray works inside an 8s budget (XRAY_BUDGET_MS); give its function headroom over the 10s
             // default for cold starts. Other routes keep the project default.
             // CSP, anti-framing and other security headers on every response, at the edge

@@ -11,7 +11,8 @@ import { renderXrayOg } from "@/lib/vela/xray-og.server";
 export async function handleXrayOg(request: Request): Promise<Response> {
   const params = pickShareParams(Object.fromEntries(new URL(request.url).searchParams));
   try {
-    return renderXrayOg(verifyShareParams(params));
+    // Awaited inside the try so a render failure also falls back to the static card.
+    return await renderXrayOg(verifyShareParams(params));
   } catch {
     return Response.redirect(new URL("/og/xray.png", request.url).toString(), 302);
   }

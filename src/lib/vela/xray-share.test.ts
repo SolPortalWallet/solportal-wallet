@@ -127,7 +127,7 @@ describe("signing", () => {
 
 describe("og image", () => {
   it("renders a signed card as a 1200×630 PNG with an immutable cache", async () => {
-    const res = renderXrayOg(MESSY);
+    const res = await renderXrayOg(MESSY);
     assert.equal(res.headers.get("content-type"), "image/png");
     assert.equal(res.headers.get("cache-control"), OG_CACHE_SIGNED);
     const bytes = new Uint8Array(await res.arrayBuffer());
