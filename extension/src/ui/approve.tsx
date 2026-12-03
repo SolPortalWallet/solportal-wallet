@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { batchCap, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { batchCap, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import type { DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
@@ -76,6 +76,7 @@ function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: 
           {r.message}
         </p>
       ))}
+      {cap.blocked.some((r) => r.kind === "unverifiable") && <p className="err" data-testid="sim-blind">{SIM_BLIND_MESSAGE}.</p>}
       {cap.blocked.length > 0 && <p className="limit">Approve is disabled on Mainnet for this transaction.</p>}
       {cap.overCap && (
         <p className="limit">

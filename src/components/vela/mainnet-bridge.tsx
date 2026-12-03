@@ -175,7 +175,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   // H1: SOL + token value against the cap; SetAuthority/Approve/foreign close/nonce etc. block.
   const caps = summaries.map((s, i) =>
     betaCheck(
-      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
+      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, onlyDecodedTransfers: s.onlyDecodedTransfers, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
       "mainnet",
       tokenValues[i],
     ),

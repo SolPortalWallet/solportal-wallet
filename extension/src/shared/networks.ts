@@ -82,8 +82,13 @@ export type CapInput = {
   signerIsFeePayer: boolean;
   /** Native SOL sent out of the wallet by decoded System transfers (offline decode). */
   decodedOutSol: number;
+  /** Every instruction is a decoded System Transfer, Compute Budget or Memo (see TxSummary). */
+  onlyDecodedTransfers?: boolean;
   simulation: { ok: true; solDelta: number; feeSol: number } | { ok: false };
 };
+
+export const SIM_BLIND_MESSAGE =
+  "The simulation failed and this transaction calls programs SolPortal can't read, so it can't check what leaves your wallet. Mainnet beta won't sign it";
 
 export type CapStatus = {
   /** Native SOL leaving the wallet, excluding the network fee (the larger of the simulation and the decoded transfers). */
@@ -193,6 +198,11 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
     return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null };
   }
   const blocked = risks.filter((r) => r.level === "danger");
+  // Audit M2: with no simulation, only decoded System transfers are counted against the cap, so a
+  // site could fail simulation on purpose and move funds through its own program. Refuse that.
+  if (!s.simulation.ok && !s.onlyDecodedTransfers) {
+    blocked.push({ level: "danger", kind: "unverifiable", message: SIM_BLIND_MESSAGE });
+  }
   const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
   const needsSimAck = base.needsSimAck || tokens.unpriced.length > 0;
   const reason = blocked.length

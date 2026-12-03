@@ -95,7 +95,8 @@ export type RiskKind =
   | "close-authority-change"
   | "system-assign"
   | "durable-nonce"
-  | "nonce-authority";
+  | "nonce-authority"
+  | "unverifiable";
 
 export type TxRisk = {
   level: RiskLevel;
