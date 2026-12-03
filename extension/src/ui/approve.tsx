@@ -4,7 +4,7 @@ import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
 import { batchCap, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
-import type { DomainRisk } from "../shared/domain-risk.ts";
+import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -175,7 +175,7 @@ function App() {
   const simFailed = Array.isArray(summaries) && summaries.some((s) => !s.simulation.ok);
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
-  const domainBlocked = isMainnet && data.domainRisk?.level === "danger";
+  const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
   const networkChanged = !!data.currentNetwork && data.currentNetwork !== network;
   // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
   const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
