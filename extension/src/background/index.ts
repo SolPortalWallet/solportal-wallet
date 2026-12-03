@@ -41,7 +41,7 @@ import { summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
 import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
-import { checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../shared/domain-risk.ts";
+import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk, type DomainRisk } from "../shared/domain-risk.ts";
 import {
   betaCheck,
   type BetaCheck,
@@ -286,9 +286,33 @@ async function betaChecks(p: Pending, summaries: TxSummary[]): Promise<BetaCheck
   return summaries.map((s, i) => betaCheck(s, p.network, tokens[i]));
 }
 
-/** Phishing / lookalike check for the requesting site (H5): local rules + the server blocklist. */
+const BLOCKLIST_TTL_MS = 6 * 60 * 60_000;
+const downloadBlocklist = blocklistDownloader(PRICES_ORIGIN);
+
+/**
+ * The public phishing blocklist, kept in extension storage and refreshed at most every 6 hours.
+ * The download is the same for every user and carries no site data; when it fails the last
+ * stored copy (or only the built-in list) is used.
+ */
+async function phishingBlocklist(): Promise<string[] | null> {
+  const { blocklist, blocklistAt } = (await chrome.storage.local.get(["blocklist", "blocklistAt"])) as {
+    blocklist?: unknown;
+    blocklistAt?: unknown;
+  };
+  const cached = Array.isArray(blocklist) ? (blocklist as string[]) : null;
+  if (cached && typeof blocklistAt === "number" && Date.now() - blocklistAt < BLOCKLIST_TTL_MS) return cached;
+  const fresh = await downloadBlocklist();
+  if (!fresh) return cached;
+  await chrome.storage.local.set({ blocklist: fresh, blocklistAt: Date.now() });
+  return fresh;
+}
+
+/**
+ * Phishing / lookalike check for the requesting site (H5): local rules plus the downloaded
+ * blocklist, both evaluated here on the device. The site's address is never sent anywhere.
+ */
 function domainRiskOf(p: Pending): Promise<DomainRisk> {
-  return checkDomainRisk(p.origin, domainRiskFetcher(PRICES_ORIGIN));
+  return checkDomainRisk(p.origin, localBlocklistRisk(phishingBlocklist));
 }
 
 /** Mainnet beta checks, enforced here as well as in the approval window. */

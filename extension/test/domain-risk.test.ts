@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, editDistance, hostOf, parseBlocklistYaml, registrableDomain } from "../src/shared/domain-risk.ts";
+import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlocksOnMainnet, editDistance, hostOf, parseBlocklistYaml, registrableDomain } from "../src/shared/domain-risk.ts";
 
 test("H5: official dApp domains are trusted, subdomains included", () => {
   for (const o of ["https://jup.ag", "https://station.jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://www.solportalwallet.com", "https://app.solportalwallet.com", "https://solportal-wallet.vercel.app", "https://app.drift.trade"]) {
@@ -58,4 +58,26 @@ test("H5: the remote blocklist answer escalates an unknown site; a remote outage
   // a remote "trusted" can't downgrade a local lookalike verdict
   const noDowngrade = await checkDomainRisk("https://raydiurn.io", async () => ({ level: "trusted", reasons: [] }));
   assert.equal(noDowngrade.level, "danger");
+});
+
+test("Privacy: the blocklist download carries no site data, and the check runs on the device", async () => {
+  const urls: string[] = [];
+  const fakeFetch = (async (url: string) => {
+    urls.push(String(url));
+    return new Response(JSON.stringify({ hosts: ["Fresh-Drainer.example", 42, ""] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  const download = blocklistDownloader("https://app.solportalwallet.com", fakeFetch);
+  const r = await checkDomainRisk("https://claim.fresh-drainer.example/mint", localBlocklistRisk(download));
+  assert.equal(r.level, "danger");
+  assert.deepEqual(urls, ["https://app.solportalwallet.com/api/domain-blocklist"]);
+  assert.ok(!urls[0]!.includes("fresh-drainer"), "the visited site must never be in the request");
+});
+
+test("Privacy: a failed or oversized blocklist download falls back to local rules", async () => {
+  const down = blocklistDownloader("", (async () => new Response("nope", { status: 500 })) as unknown as typeof fetch);
+  assert.equal(await down(), null);
+  const huge = blocklistDownloader("", (async () => new Response(JSON.stringify({ hosts: new Array(50_001).fill("x.example") }))) as unknown as typeof fetch);
+  assert.equal(await huge(), null);
+  assert.equal((await checkDomainRisk("https://jup-ag.claims", localBlocklistRisk(down))).level, "danger");
+  assert.equal((await checkDomainRisk("https://example.com", localBlocklistRisk(down))).level, "unknown");
 });

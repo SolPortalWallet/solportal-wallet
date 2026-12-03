@@ -239,16 +239,38 @@ export function parseBlocklistYaml(text: string): Set<string> {
 
 export type DomainRiskFetch = (host: string) => Promise<Partial<DomainRisk> | null>;
 
-/** GET {origin}/api/domain-risk?host=… with a short timeout; null on any failure. */
-export function domainRiskFetcher(origin = "", fetchImpl: typeof fetch = (...a) => fetch(...a), timeoutMs = 2500): DomainRiskFetch {
-  return async (host) => {
+/** Most hosts a downloaded blocklist may hold; anything bigger is treated as a bad download. */
+export const MAX_BLOCKLIST_HOSTS = 50_000;
+
+/**
+ * Downloads the whole public phishing blocklist from GET {origin}/api/domain-blocklist.
+ * The request carries no site, address or wallet data: every user gets the same list and the
+ * check happens on the device, so the server never learns which sites the user visits.
+ * Resolves null on any failure.
+ */
+export function blocklistDownloader(origin = "", fetchImpl: typeof fetch = (...a) => fetch(...a), timeoutMs = 2500): () => Promise<string[] | null> {
+  return async () => {
     try {
-      const res = await fetchImpl(`${origin}/api/domain-risk?host=${encodeURIComponent(host)}`, { signal: AbortSignal.timeout(timeoutMs) });
+      const res = await fetchImpl(`${origin}/api/domain-blocklist`, { signal: AbortSignal.timeout(timeoutMs), credentials: "omit" });
       if (!res.ok) return null;
-      return (await res.json()) as Partial<DomainRisk>;
+      const body = (await res.json()) as { hosts?: unknown };
+      const hosts = body?.hosts;
+      if (!Array.isArray(hosts) || hosts.length > MAX_BLOCKLIST_HOSTS) return null;
+      return hosts.filter((h): h is string => typeof h === "string" && h.length > 0 && h.length <= 253).map((h) => h.toLowerCase());
     } catch {
       return null;
     }
+  };
+}
+
+/**
+ * A DomainRiskFetch that checks the site on the device against a downloaded blocklist.
+ * Nothing about the site leaves the device. Null (local rules only) when no list is available.
+ */
+export function localBlocklistRisk(getList: () => Promise<Iterable<string> | null>): DomainRiskFetch {
+  return async (host) => {
+    const list = await getList().catch(() => null);
+    return list ? assessDomain(host, list) : null;
   };
 }
 
