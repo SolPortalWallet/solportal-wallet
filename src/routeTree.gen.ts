@@ -14,6 +14,7 @@ import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
+import { Route as ApiDomainBlocklistRouteImport } from './routes/api/domain-blocklist'
 import { Route as ApiDomainRiskRouteImport } from './routes/api/domain-risk'
 import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
@@ -64,6 +65,11 @@ const ApiDevnetRoute = ApiDevnetRouteImport.update({
 const ApiDevnetFaucetRoute = ApiDevnetFaucetRouteImport.update({
   id: '/api/devnet-faucet',
   path: '/api/devnet-faucet',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDomainBlocklistRoute = ApiDomainBlocklistRouteImport.update({
+  id: '/api/domain-blocklist',
+  path: '/api/domain-blocklist',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDomainRiskRoute = ApiDomainRiskRouteImport.update({
@@ -203,6 +209,7 @@ export interface FileRoutesByFullPath {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
@@ -236,6 +243,7 @@ export interface FileRoutesByTo {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
@@ -270,6 +278,7 @@ export interface FileRoutesById {
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
+  '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
   '/api/domain-risk': typeof ApiDomainRiskRoute
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
@@ -305,6 +314,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-blocklist'
     | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
@@ -338,6 +348,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-blocklist'
     | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
@@ -371,6 +382,7 @@ export interface FileRouteTypes {
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
+    | '/api/domain-blocklist'
     | '/api/domain-risk'
     | '/api/explore'
     | '/api/frame-check'
@@ -405,6 +417,7 @@ export interface RootRouteChildren {
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
+  ApiDomainBlocklistRoute: typeof ApiDomainBlocklistRoute
   ApiDomainRiskRoute: typeof ApiDomainRiskRoute
   ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
@@ -468,6 +481,13 @@ declare module '@tanstack/react-router' {
       path: '/api/devnet-faucet'
       fullPath: '/api/devnet-faucet'
       preLoaderRoute: typeof ApiDevnetFaucetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/domain-blocklist': {
+      id: '/api/domain-blocklist'
+      path: '/api/domain-blocklist'
+      fullPath: '/api/domain-blocklist'
+      preLoaderRoute: typeof ApiDomainBlocklistRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/domain-risk': {
@@ -661,6 +681,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
+  ApiDomainBlocklistRoute: ApiDomainBlocklistRoute,
   ApiDomainRiskRoute: ApiDomainRiskRoute,
   ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
