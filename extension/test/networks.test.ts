@@ -1,7 +1,8 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import {
+  batchCap,
   capStatus,
   checkChain,
   DEFAULT_NETWORK,
@@ -136,4 +137,26 @@ test("summary with an unreachable RPC: decoded transfers, simulation unavailable
   assert.equal(st.overCap, true);
   assert.equal(st.needsSimAck, true);
   void PublicKey;
+});
+
+describe("batchCap (audit M1: the cap covers one approval, not each transaction)", () => {
+  it("blocks 50 transactions of 0.49 SOL each on mainnet", () => {
+    const checks = Array.from({ length: 50 }, () => ({ totalOutSol: 0.49 }));
+    const b = batchCap(checks, "mainnet");
+    assert.equal(b.overCap, true);
+    assert.ok(Math.abs(b.totalOutSol - 24.5) < 1e-9);
+    assert.match(b.reason ?? "", /50 transactions together/);
+  });
+  it("allows a batch whose total stays within the cap", () => {
+    assert.equal(batchCap([{ totalOutSol: 0.2 }, { totalOutSol: 0.3 }], "mainnet").overCap, false);
+    assert.equal(batchCap([{ totalOutSol: 0.3 }, { totalOutSol: 0.2000001 }], "mainnet").overCap, true);
+  });
+  it("leaves single transactions to the per-transaction check, and devnet uncapped", () => {
+    assert.equal(batchCap([{ totalOutSol: 5 }], "mainnet").overCap, false);
+    assert.equal(batchCap([{ totalOutSol: 5 }, { totalOutSol: 5 }], "devnet").overCap, false);
+  });
+  it("ignores bad values instead of letting them cancel out a real outflow", () => {
+    assert.equal(batchCap([{ totalOutSol: 0.4 }, { totalOutSol: -10 }, { totalOutSol: 0.4 }], "mainnet").overCap, true);
+    assert.equal(batchCap([{ totalOutSol: 0.4 }, { totalOutSol: Number.NaN }, { totalOutSol: 0.2 }], "mainnet").overCap, true);
+  });
 });
