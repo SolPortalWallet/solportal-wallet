@@ -3,7 +3,7 @@
 Package: `solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root), version 0.2.1 (Mainnet RPC now goes through SolPortal's own `/api/rpc` proxy). The earlier devnet-only package (`solportal-extension-devnet.zip`, v0.1.0) is kept unchanged.
 Source: `extension/` in the solportal-wallet repo. Build with `npm run build:ext`, check and zip with `npm run package:ext`.
 
-> This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 0.5 SOL out per transaction; an extra confirm when a transaction can't be simulated). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
+> This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 0.5 SOL out per approval; an extra confirm when a transaction can't be simulated). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
 >
 > **Before release:** Mainnet now uses SolPortal's own RPC proxy (`https://app.solportalwallet.com/api/rpc`), because the public mainnet RPC answers HTTP 403 to requests from a `chrome-extension://` origin (seen in testing, Nov 2026). The proxy must be deployed with `HELIUS_API_KEY` set on Vercel before release; until then it answers 503 "RPC not configured" and Mainnet shows the readable "RPC unavailable" state. See the README "RPC" section.
 
@@ -49,8 +49,8 @@ Use these answers on the "Privacy practices" tab:
 - A 440×280 small promo tile.
 - A 128×128 icon. It is already in the package (`icons/icon-128.png`).
 - Category: Developer Tools (or Productivity). Language: English.
-- Start the description with: "Beta. Supports Solana Mainnet and Devnet (default). Not yet audited. Mainnet is limited to 0.5 SOL out per transaction." so reviewers and users know the limits.
-- Suggested description body: create or import a wallet (12-word recovery phrase, encrypted on the device); switch between Devnet and Mainnet; see your balance and send SOL; connect to Solana dApps through the Wallet Standard; every request opens an approval window that shows the network, the site, and a simulated preview of SOL and token changes. Beta safety limits on Mainnet: at most 0.5 SOL out per transaction, and an extra confirmation when a transaction can't be simulated.
+- Start the description with: "Beta. Supports Solana Mainnet and Devnet (default). Not yet audited. Mainnet is limited to 0.5 SOL out per approval." so reviewers and users know the limits.
+- Suggested description body: create or import a wallet (12-word recovery phrase, encrypted on the device); switch between Devnet and Mainnet; see your balance and send SOL; connect to Solana dApps through the Wallet Standard; every request opens an approval window that shows the network, the site, and a simulated preview of SOL and token changes. Beta safety limits on Mainnet: at most 0.5 SOL out per approval, and an extra confirmation when a transaction can't be simulated.
 
 ---
 

@@ -43,6 +43,7 @@ import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../shared/domain-risk.ts";
 import {
+  batchCap,
   betaCheck,
   type BetaCheck,
   checkChain,
@@ -311,7 +312,10 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
       );
     }
   }
-  for (const st of await betaChecks(p, summaries)) {
+  const checks = await betaChecks(p, summaries);
+  const batch = batchCap(checks, p.network);
+  if (batch.overCap) throw new Error(batch.reason ?? OVER_CAP_MESSAGE);
+  for (const st of checks) {
     if (st.blocked.length) throw new Error(st.reason ?? "Blocked for your safety.");
     if (st.overCap) throw new Error(st.reason ?? OVER_CAP_MESSAGE);
     if (st.needsSimAck && !ackSimFailure)

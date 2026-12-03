@@ -154,6 +154,31 @@ export type BetaCheck = CapStatus & {
   reason: string | null;
 };
 
+export type BatchCap = {
+  /** SOL value (SOL and priced tokens) all transactions in one approval send out, summed. */
+  totalOutSol: number;
+  overCap: boolean;
+  reason: string | null;
+};
+
+/**
+ * The beta cap applies to one approval as a whole, not to each transaction in it (audit M1):
+ * signAllTransactions with 50 transactions of 0.49 SOL each would otherwise move ~24.5 SOL.
+ * Each transaction is simulated against the same starting state, so their outflows add up.
+ */
+export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, network: Network): BatchCap {
+  const totalOutSol = checks.reduce((sum, c) => sum + (Number.isFinite(c.totalOutSol) ? Math.max(0, c.totalOutSol) : 0), 0);
+  if (network !== "mainnet" || checks.length < 2) return { totalOutSol, overCap: false, reason: null };
+  const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  return {
+    totalOutSol,
+    overCap,
+    reason: overCap
+      ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL and tokens).`
+      : null,
+  };
+}
+
 /**
  * The full mainnet beta check for one transaction: native SOL (capStatus) + the SOL value of
  * token outflows against the cap, unpriced outflows need a confirm, and dangerous instructions
