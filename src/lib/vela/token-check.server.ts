@@ -1,0 +1,350 @@
+/**
+ * Token Check data loader: CoinGecko on-chain API, network `solana`.
+ *
+ * Endpoints (https://docs.coingecko.com/reference/endpoint-overview, Onchain API):
+ *   GET /onchain/networks/solana/tokens/{mint}/info          security + holders (all plans)
+ *   GET /onchain/networks/solana/tokens/{mint}/pools         top pools: liquidity, age, 24h volume, buys/sells (all plans)
+ *   GET /onchain/networks/solana/tokens/{mint}/top_holders   largest holders (Analyst plan and above)
+ *   GET /onchain/networks/solana/tokens/{mint}/trades        trades across all pools (Analyst plan and above)
+ *   GET /onchain/networks/solana/pools/{pool}/trades         trades in the top pool (all plans; used when token trades aren't available)
+ *
+ * Auth (server-only; never exposed to the client):
+ *   COINGECKO_API_PLAN=pro → https://pro-api.coingecko.com/api/v3 with x-cg-pro-api-key
+ *   otherwise              → https://api.coingecko.com/api/v3 with x-cg-demo-api-key (or keyless when no key)
+ *   COINGECKO_API_BASE_URL overrides the base URL (local testing only).
+ * Every endpoint degrades on its own: a plan-gated or failing call is noted and skipped.
+ */
+import { env } from "@/lib/env.server";
+import {
+  COINGECKO_ATTRIBUTION,
+  TOKEN_CHECK_DISCLAIMER,
+  buildVerdict,
+  type AuthorityFlag,
+  type TokenCheckData,
+  type TokenCheckHolder,
+  type TokenCheckPool,
+  type TokenCheckResponse,
+  type TokenCheckSources,
+  type TokenCheckTrades,
+} from "@/lib/vela/token-check";
+
+export const TOKEN_CHECK_CACHE_MS = 120_000;
+export const TOKEN_CHECK_CACHE_MAX = 500;
+export const TOKEN_CHECK_UPSTREAM_TIMEOUT_MS = 7_000;
+const MAX_POOLS = 5;
+
+export type CoinGeckoPlan = "pro" | "demo" | "keyless";
+
+export type CoinGeckoConfig = { plan: CoinGeckoPlan; baseUrl: string; headers: Record<string, string> };
+
+export function coingeckoConfig(read: (key: string) => string | undefined = env): CoinGeckoConfig {
+  const key = read("COINGECKO_API_KEY");
+  const pro = read("COINGECKO_API_PLAN")?.toLowerCase() === "pro" && Boolean(key);
+  const override = read("COINGECKO_API_BASE_URL")?.replace(/\/+$/, "");
+  const headers: Record<string, string> = { accept: "application/json" };
+  if (key) headers[pro ? "x-cg-pro-api-key" : "x-cg-demo-api-key"] = key;
+  return {
+    plan: pro ? "pro" : key ? "demo" : "keyless",
+    baseUrl: override || (pro ? "https://pro-api.coingecko.com/api/v3" : "https://api.coingecko.com/api/v3"),
+    headers,
+  };
+}
+
+export class CoinGeckoError extends Error {
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type FetchJson = (url: string, headers: Record<string, string>) => Promise<unknown>;
+
+const defaultFetchJson: FetchJson = async (url, headers) => {
+  const res = await fetch(url, { headers, signal: AbortSignal.timeout(TOKEN_CHECK_UPSTREAM_TIMEOUT_MS) });
+  if (!res.ok) throw new CoinGeckoError(res.status, `CoinGecko ${res.status}`);
+  return res.json();
+};
+
+// ---------- parsing helpers ----------
+
+type Obj = Record<string, unknown>;
+const obj = (v: unknown): Obj => (v && typeof v === "object" && !Array.isArray(v) ? (v as Obj) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const str = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
+
+export function num(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim()) {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function flag(v: unknown): AuthorityFlag {
+  const s = typeof v === "string" ? v.toLowerCase() : v;
+  if (s === "yes" || s === true) return "yes";
+  if (s === "no" || s === false) return "no";
+  return null;
+}
+
+/** ISO timestamps, plus the "Thu 2026-05-28 12:04 AM EDT (UTC-04:00)" form some responses use. */
+export function parseTime(v: unknown): number | null {
+  if (typeof v === "number") return v > 1e12 ? v : v * 1000;
+  const s = str(v);
+  if (!s) return null;
+  const direct = Date.parse(s);
+  if (Number.isFinite(direct)) return direct;
+  const m = /(\d{4}-\d{2}-\d{2})\s+(\d{1,2}):(\d{2})\s*(AM|PM).*?UTC([+-]\d{2}):(\d{2})/i.exec(s);
+  if (!m) return null;
+  let hour = Number(m[2]) % 12;
+  if (m[4].toUpperCase() === "PM") hour += 12;
+  const iso = `${m[1]}T${String(hour).padStart(2, "0")}:${m[3]}:00${m[5]}:${m[6]}`;
+  const t = Date.parse(iso);
+  return Number.isFinite(t) ? t : null;
+}
+
+export function parseInfo(body: unknown) {
+  const a = obj(obj(obj(body).data).attributes);
+  const holders = obj(a.holders);
+  const dist = obj(holders.distribution_percentage);
+  return {
+    name: str(a.name),
+    symbol: str(a.symbol),
+    imageUrl: str(a.image_url) ?? str(obj(a.image).small),
+    coingeckoCoinId: str(a.coingecko_coin_id),
+    gtScore: num(a.gt_score),
+    mintAuthority: flag(a.mint_authority),
+    freezeAuthority: flag(a.freeze_authority),
+    isHoneypot: (["yes", "no", "unknown"].includes(String(a.is_honeypot)) ? a.is_honeypot : null) as TokenCheckData["isHoneypot"],
+    holderCount: num(holders.count),
+    top10Pct: num(dist.top_10),
+  };
+}
+
+export function parsePools(body: unknown, mint: string) {
+  const root = obj(body);
+  const dexNames = new Map<string, string>();
+  for (const inc of arr(root.included)) {
+    const i = obj(inc);
+    if (i.type === "dex") dexNames.set(String(i.id), str(obj(i.attributes).name) ?? String(i.id));
+  }
+  const pools: TokenCheckPool[] = [];
+  let priceUsd: number | null = null;
+  let fdvUsd: number | null = null;
+  let marketCapUsd: number | null = null;
+  for (const item of arr(root.data).slice(0, MAX_POOLS)) {
+    const p = obj(item);
+    const a = obj(p.attributes);
+    const tx = obj(obj(a.transactions).h24);
+    const dexId = str(obj(obj(obj(p.relationships).dex).data).id);
+    const baseId = str(obj(obj(obj(p.relationships).base_token).data).id);
+    const weAreBase = !baseId || baseId.endsWith(`_${mint}`);
+    if (priceUsd === null) {
+      priceUsd = num(a.token_price_usd) ?? num(weAreBase ? a.base_token_price_usd : a.quote_token_price_usd);
+      if (weAreBase) {
+        fdvUsd = num(a.fdv_usd);
+        marketCapUsd = num(a.market_cap_usd);
+      }
+    }
+    // A pool's buys/sells count trades of its base token; flip them when our token is the quote side.
+    const buys = num(tx.buys);
+    const sells = num(tx.sells);
+    pools.push({
+      address: str(a.address) ?? "",
+      name: str(a.name) ?? "Pool",
+      dex: dexId ? (dexNames.get(dexId) ?? dexId) : null,
+      liquidityUsd: num(a.reserve_in_usd),
+      createdAt: parseTime(a.pool_created_at),
+      volume24hUsd: num(obj(a.volume_usd).h24),
+      buys24h: weAreBase ? buys : sells,
+      sells24h: weAreBase ? sells : buys,
+      priceChange24hPct: weAreBase ? num(obj(a.price_change_percentage).h24) : null,
+    });
+  }
+  return { pools, priceUsd, fdvUsd, marketCapUsd };
+}
+
+export function parseTopHolders(body: unknown): TokenCheckHolder[] {
+  const holders = arr(obj(obj(obj(body).data).attributes).holders);
+  return holders
+    .map((h) => {
+      const o = obj(h);
+      return { address: str(o.address) ?? "", label: str(o.label), pct: num(o.percentage) ?? 0 };
+    })
+    .filter((h) => h.address)
+    .slice(0, 10);
+}
+
+/** Buy/sell split by which side of each trade our mint is on (works for pool and token trade feeds). */
+export function parseTrades(body: unknown, mint: string, source: TokenCheckTrades["source"]): TokenCheckTrades | null {
+  const items = arr(obj(body).data);
+  if (!items.length) return null;
+  let buys = 0;
+  let sells = 0;
+  let buyUsd = 0;
+  let sellUsd = 0;
+  let fromMs: number | null = null;
+  let toMs: number | null = null;
+  for (const item of items) {
+    const a = obj(obj(item).attributes);
+    if (a.is_anomalous === true) continue;
+    const usd = num(a.volume_in_usd) ?? 0;
+    const isBuy = a.to_token_address === mint ? true : a.from_token_address === mint ? false : a.kind === "buy";
+    if (isBuy) {
+      buys += 1;
+      buyUsd += usd;
+    } else {
+      sells += 1;
+      sellUsd += usd;
+    }
+    const t = parseTime(a.block_timestamp);
+    if (t !== null) {
+      fromMs = fromMs === null ? t : Math.min(fromMs, t);
+      toMs = toMs === null ? t : Math.max(toMs, t);
+    }
+  }
+  return { source, count: buys + sells, buys, sells, buyUsd, sellUsd, fromMs, toMs };
+}
+
+// ---------- loader ----------
+
+type Settled<T> = { ok: true; value: T } | { ok: false; status: number };
+
+async function settle<T>(p: Promise<T>): Promise<Settled<T>> {
+  try {
+    return { ok: true, value: await p };
+  } catch (e) {
+    return { ok: false, status: e instanceof CoinGeckoError ? e.status : 0 };
+  }
+}
+
+/** True when the failure means "CoinGecko didn't answer" rather than "nothing to show". */
+function isOutage(s: Settled<unknown>): boolean {
+  return !s.ok && s.status !== 404;
+}
+
+function gatedNote(what: string, status: number, plan: CoinGeckoPlan): string {
+  if (status === 401 || status === 403) return `${what} needs a paid CoinGecko API plan${plan === "pro" ? "" : " (Analyst or above)"}.`;
+  if (status === 429) return `${what} skipped: CoinGecko rate limit reached.`;
+  if (status === 404) return `${what}: CoinGecko has no data for this token.`;
+  return `${what} unavailable right now.`;
+}
+
+export class TokenCheckUnavailableError extends Error {
+  readonly rateLimited: boolean;
+  constructor(rateLimited: boolean) {
+    super(rateLimited ? "COINGECKO_RATE_LIMITED" : "COINGECKO_UNAVAILABLE");
+    this.rateLimited = rateLimited;
+  }
+}
+
+export type TokenCheckDeps = { fetchJson?: FetchJson; config?: CoinGeckoConfig; now?: () => number };
+
+const cache = new Map<string, { at: number; value: TokenCheckResponse }>();
+const inflight = new Map<string, Promise<TokenCheckResponse>>();
+
+export function isTokenCheckWarm(mint: string, now = Date.now()): boolean {
+  const hit = cache.get(mint);
+  return Boolean(hit && now - hit.at < TOKEN_CHECK_CACHE_MS) || inflight.has(mint);
+}
+
+export function resetTokenCheckCache(): void {
+  cache.clear();
+  inflight.clear();
+}
+
+export async function loadTokenCheck(mint: string, deps: TokenCheckDeps = {}): Promise<TokenCheckResponse> {
+  const now = deps.now ?? Date.now;
+  const hit = cache.get(mint);
+  if (hit && now() - hit.at < TOKEN_CHECK_CACHE_MS) return hit.value;
+  const running = inflight.get(mint);
+  if (running) return running;
+  const job = fetchTokenCheck(mint, deps, now).then((value) => {
+    if (cache.size >= TOKEN_CHECK_CACHE_MAX) cache.delete(cache.keys().next().value as string);
+    cache.set(mint, { at: now(), value });
+    return value;
+  });
+  inflight.set(mint, job);
+  try {
+    return await job;
+  } finally {
+    inflight.delete(mint);
+  }
+}
+
+async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => number): Promise<TokenCheckResponse> {
+  const cfg = deps.config ?? coingeckoConfig();
+  const get = deps.fetchJson ?? defaultFetchJson;
+  const base = `${cfg.baseUrl}/onchain/networks/solana`;
+  const token = `${base}/tokens/${encodeURIComponent(mint)}`;
+  const paid = cfg.plan === "pro";
+
+  const [info, pools, holders, tokenTrades] = await Promise.all([
+    settle(get(`${token}/info`, cfg.headers)),
+    settle(get(`${token}/pools?page=1&include=dex`, cfg.headers)),
+    // Analyst-plan endpoints: only asked for on the pro base so demo keys don't spend calls on 401s.
+    paid ? settle(get(`${token}/top_holders?holders=10`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
+    paid ? settle(get(`${token}/trades`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
+  ]);
+
+  if (isOutage(info) && isOutage(pools)) {
+    const status = (!info.ok && info.status) || (!pools.ok && pools.status);
+    throw new TokenCheckUnavailableError(status === 429);
+  }
+
+  const notes: string[] = [];
+  const parsedInfo = info.ok ? parseInfo(info.value) : null;
+  if (!info.ok) notes.push(gatedNote("Token security info", info.status, cfg.plan));
+  const parsedPools = pools.ok ? parsePools(pools.value, mint) : { pools: [], priceUsd: null, fdvUsd: null, marketCapUsd: null };
+  if (!pools.ok && pools.status !== 404) notes.push(gatedNote("Pools", pools.status, cfg.plan));
+
+  let topHolders: TokenCheckHolder[] | null = null;
+  if (holders.ok) topHolders = parseTopHolders(holders.value);
+  else if (paid) notes.push(gatedNote("Top holders list", holders.status, cfg.plan));
+
+  let trades: TokenCheckTrades | null = null;
+  if (tokenTrades.ok) trades = parseTrades(tokenTrades.value, mint, "token");
+  else if (parsedPools.pools[0]?.address) {
+    // All plans: the latest trades in the token's top pool.
+    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(parsedPools.pools[0].address)}/trades`, cfg.headers));
+    if (poolTrades.ok) trades = parseTrades(poolTrades.value, mint, "pool");
+    else notes.push(gatedNote("Recent trades", poolTrades.status, cfg.plan));
+  }
+
+  const holderTop10 = topHolders?.length ? topHolders.reduce((s, h) => s + h.pct, 0) : null;
+  const data: TokenCheckData = {
+    address: mint,
+    name: parsedInfo?.name ?? null,
+    symbol: parsedInfo?.symbol ?? null,
+    imageUrl: parsedInfo?.imageUrl ?? null,
+    coingeckoCoinId: parsedInfo?.coingeckoCoinId ?? null,
+    priceUsd: parsedPools.priceUsd,
+    fdvUsd: parsedPools.fdvUsd,
+    marketCapUsd: parsedPools.marketCapUsd,
+    gtScore: parsedInfo?.gtScore ?? null,
+    mintAuthority: parsedInfo?.mintAuthority ?? null,
+    freezeAuthority: parsedInfo?.freezeAuthority ?? null,
+    isHoneypot: parsedInfo?.isHoneypot ?? null,
+    holderCount: parsedInfo?.holderCount ?? null,
+    top10Pct: holderTop10 ?? parsedInfo?.top10Pct ?? null,
+    top10Source: holderTop10 !== null ? "top_holders" : parsedInfo?.top10Pct != null ? "info" : null,
+    topHolders,
+    pools: parsedPools.pools,
+    trades,
+  };
+  const sources: TokenCheckSources = { info: info.ok, pools: pools.ok, topHolders: holders.ok, trades: trades !== null };
+  return {
+    address: mint,
+    network: "solana",
+    generatedAt: now(),
+    plan: cfg.plan,
+    data,
+    verdict: buildVerdict(data, now()),
+    sources,
+    notes,
+    attribution: COINGECKO_ATTRIBUTION,
+    disclaimer: TOKEN_CHECK_DISCLAIMER,
+  };
+}

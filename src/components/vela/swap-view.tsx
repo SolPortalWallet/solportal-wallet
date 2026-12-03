@@ -43,6 +43,7 @@ import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/main
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
+import { HighRiskConfirm, TokenCheckCard, TokenCheckSheet, useTokenCheck } from "@/components/vela/token-check-ui";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -81,6 +82,12 @@ export function SwapView() {
   // If the account check can't be read, review stays possible: the simulation still catches a shortfall.
   const [accountStateFailed, setAccountStateFailed] = useState(false);
   const mainnetAddress = onMainnet ? net.mainnetAddress : null;
+  // Token Check (Long Tail hackathon): CoinGecko on-chain safety check of the token being received.
+  const tokenCheck = useTokenCheck(outTok.mint);
+  const [checkOpen, setCheckOpen] = useState(false);
+  const [riskPrompt, setRiskPrompt] = useState(false);
+  const [riskAckMint, setRiskAckMint] = useState<string | null>(null);
+  const highRisk = tokenCheck.kind === "done" && tokenCheck.result.verdict.level === "high" ? tokenCheck.result : null;
   const accountsKey = mainnetHoldings.tokens.length;
 
   // Which token accounts this pair would have to open (fee account, output account, wSOL wrap), read before review.
@@ -310,6 +317,15 @@ export function SwapView() {
     setSheet({ kind: "sign", intent });
   }
 
+  /** High-risk receive tokens need one extra, explicit confirm per token before the normal review. */
+  function startReview() {
+    if (highRisk && riskAckMint !== outTok.mint) {
+      setRiskPrompt(true);
+      return;
+    }
+    review();
+  }
+
   function pick(row: PickerRow) {
     const token = pickerRowToToken(row, tokenLookup);
     if (picking === "in") {
@@ -489,6 +505,8 @@ export function SwapView() {
         </p>
       ) : null}
 
+      <TokenCheckCard state={tokenCheck} symbol={outTok.symbol} onDetails={() => setCheckOpen(true)} onRetry={tokenCheck.retry} />
+
       <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
         <span className="inline-flex min-w-0 items-center gap-2">
           <span
@@ -545,7 +563,7 @@ export function SwapView() {
       ) : null}
       {mainnetError ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">{mainnetError}</p> : null}
       <div className="mt-4">
-        <PrimaryButton disabled={blocked} onClick={review}>
+        <PrimaryButton disabled={blocked} onClick={startReview}>
           {onMainnet
             ? mainnetLocked
               ? "Unlock to swap"
@@ -597,6 +615,18 @@ export function SwapView() {
         />
       ) : null}
 
+      {checkOpen && tokenCheck.kind === "done" ? <TokenCheckSheet result={tokenCheck.result} onClose={() => setCheckOpen(false)} /> : null}
+      {riskPrompt && highRisk ? (
+        <HighRiskConfirm
+          result={highRisk}
+          onCancel={() => setRiskPrompt(false)}
+          onConfirm={() => {
+            setRiskAckMint(outTok.mint);
+            setRiskPrompt(false);
+            review();
+          }}
+        />
+      ) : null}
       {picking ? <TokenPicker side={picking} onSelect={pick} onClose={() => setPicking(null)} /> : null}
     </div>
   );

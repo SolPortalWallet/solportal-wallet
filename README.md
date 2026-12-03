@@ -17,6 +17,68 @@ On a device with a Mainnet wallet, the Playground is tucked behind Practice mode
 
 **Template leftovers:** the project started from an app-builder template. Database helpers and multiplayer/OG helpers are unused by the wallet. The Better Auth sign-in scaffold and its unused auth migration were removed (audit finding M7).
 
+## Long Tail hackathon: Token Check (built from Dec 1 2026)
+
+**"Check before you swap."** A new, separate feature for the CoinGecko x Superteam *Long Tail* hackathon (Consumer Apps track). Everything below was built on the `longtail-token-check` branch from Dec 1 2026; the rest of SolPortal existed before.
+
+Newcomers on Solana usually find out a token was a trap *after* they buy it. Token Check reads CoinGecko's on-chain data for the token you're about to receive and answers in plain English: **Looks OK**, **Be careful** or **High risk**, with 3–6 short reasons ("Only $2,368 of liquidity — a $500 buy could move the price about 102%", "Pool is 1 hour old", "Top 10 holders own 78%", "Mint authority still on", "More sells than buys in the last 24h"). Every term is explained in the same sentence.
+
+### What was built
+
+| Piece | Where |
+| --- | --- |
+| Server route `GET /api/token-check?address=<mint>` (Vercel serverless, same TanStack Start file-route style as `/api/rpc`) | `src/routes/api/token-check.ts`, `src/lib/vela/token-check-api.server.ts` |
+| CoinGecko on-chain client: info, pools, top holders, trades; per-endpoint graceful degradation; 2-minute cache with in-flight de-duplication | `src/lib/vela/token-check.server.ts` |
+| Plain-English verdict engine (pure, unit-tested) | `src/lib/vela/token-check.ts`, `src/lib/vela/token-check.test.ts` |
+| Swap integration: compact Token Check card under "You receive", a "See details" sheet, and an extra "I understand" confirm before any **High risk** swap | `src/components/vela/token-check-ui.tsx`, `src/components/vela/swap-view.tsx` |
+| Standalone page **/token-check**: paste any mint, no wallet needed (also linked from More → Wallet → Token Check) | `src/routes/token-check.tsx`, `src/components/vela/token-check-view.tsx` |
+
+Every screen that shows the data carries the **Data by CoinGecko API** attribution linking to https://www.coingecko.com/en/api.
+
+### Setup
+
+1. Get a CoinGecko API key at https://www.coingecko.com/en/api/pricing (a free Demo key works; an Analyst/Pro key also unlocks top holders and cross-pool trades).
+2. Copy `.env.example` to `.env` and fill in:
+   ```bash
+   COINGECKO_API_PLAN=pro    # "pro" for paid plans (pro-api.coingecko.com); leave empty for a Demo key
+   # your key goes here (server-only, never prefix with VITE_):
+   COINGECKO_API_KEY=
+   ```
+3. `npm install && npm run dev`, then open http://localhost:8080/token-check and tap **BONK**, **USDC** or **JUP**, or paste any Solana mint. In the wallet, open **Swap** and pick any token on the receive side.
+4. API only: `curl "http://localhost:8080/api/token-check?address=DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263"`
+
+On Vercel, set the same two variables (`COINGECKO_API_KEY`, `COINGECKO_API_PLAN`) in Project → Settings → Environment Variables.
+
+### How CoinGecko API is used
+
+All calls are server-side to CoinGecko's **Onchain API** for network `solana` (key sent as `x-cg-pro-api-key` on `pro-api.coingecko.com` when `COINGECKO_API_PLAN=pro`, otherwise `x-cg-demo-api-key` on `api.coingecko.com`):
+
+| Endpoint | Used for |
+| --- | --- |
+| `/onchain/networks/solana/tokens/{mint}/info` | name, logo, mint authority, freeze authority, honeypot flag, GeckoTerminal trust score, holder count, top-10 share |
+| `/onchain/networks/solana/tokens/{mint}/pools` | liquidity (`reserve_in_usd`), pool age (`pool_created_at`), 24h volume, 24h buys vs sells, price, 24h change |
+| `/onchain/networks/solana/tokens/{mint}/top_holders` | largest holders and exact top-10 share (paid plans) |
+| `/onchain/networks/solana/tokens/{mint}/trades` | latest trades across all pools, for sell pressure (paid plans) |
+| `/onchain/networks/solana/pools/{pool}/trades` | latest trades in the top pool (Demo fallback) |
+
+Each endpoint degrades on its own: if one is plan-gated or fails, the verdict uses what came back and the details sheet says what was missing. If CoinGecko can't be reached at all, the route answers `503` and the UI says "Token Check unavailable" (it never invents data). Limits protect the quota: 20 checks/min and 200/hour per IP, plus a shared budget of uncached checks per minute (8 on Demo, 100 on Pro), shared across instances when Upstash is configured. Responses are cached for 2 minutes (and at the CDN).
+
+### How Solana is used
+
+- Every check is for a Solana SPL / Token-2022 **mint address** (validated as a 32-byte base58 public key) on Solana mainnet, using CoinGecko's `solana` network.
+- The verdict reads Solana-specific risks: the SPL **mint authority** (can more tokens be created?) and **freeze authority** (can your balance be frozen?), and the age, depth and flow of the token's Solana DEX pools (Raydium, Orca, Meteora, Pump.fun and others).
+- It sits inside SolPortal's real mainnet swap flow (Jupiter routes, signed on-device), so the warning lands at the exact moment a newcomer is about to buy.
+
+### Screenshots
+
+Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3 2026. Nothing is mocked. The swap screens use a Playground (simulated) wallet, so no real funds were involved.
+
+| | |
+| --- | --- |
+| ![Token Check page](docs/longtail/01-token-check-page.png) | ![High risk result for a 1-hour-old memecoin](docs/longtail/02-token-check-high-risk.png) |
+| ![BONK looks OK](docs/longtail/03-token-check-bonk-looks-ok.png) | ![Token Check card in Swap](docs/longtail/04-swap-token-check-card.png) |
+| ![Extra confirm before a High risk swap](docs/longtail/05-swap-high-risk-confirm.png) | |
+
 ## Requirements
 
 - [Node.js](https://nodejs.org) 22 or newer
