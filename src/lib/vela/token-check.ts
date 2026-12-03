@@ -9,7 +9,7 @@
  * Pure: no fetches, no env, safe to import on the client and in tests.
  */
 
-export const COINGECKO_ATTRIBUTION = { text: "Data by CoinGecko API", url: "https://www.coingecko.com/en/api" } as const;
+export const COINGECKO_ATTRIBUTION = { text: "Data provided by CoinGecko", url: "https://www.coingecko.com/en/api?utm_source=solportal&utm_medium=referral" } as const;
 
 export type TokenCheckLevel = "ok" | "careful" | "high" | "unknown";
 export type ReasonSeverity = "good" | "info" | "warn" | "danger";
