@@ -1,8 +1,11 @@
-import { test } from "node:test";
+import { describe, it, test } from "node:test";
 import assert from "node:assert/strict";
-import { Keypair, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
+import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
+import { Buffer } from "buffer";
 import {
+  betaCheck,
   capStatus,
+  SIM_BLIND_MESSAGE,
   checkChain,
   DEFAULT_NETWORK,
   DEVNET_RPC,
@@ -136,4 +139,54 @@ test("summary with an unreachable RPC: decoded transfers, simulation unavailable
   assert.equal(st.overCap, true);
   assert.equal(st.needsSimAck, true);
   void PublicKey;
+});
+
+describe("failed simulation on mainnet (audit M2: no blind 'Sign anyway')", () => {
+  const rateLimited = {
+    getMultipleAccountsInfo: async () => {
+      throw new Error("429 Too Many Requests");
+    },
+  } as unknown as Parameters<typeof summarizeTx>[0];
+
+  it("plain System transfers stay signable with the extra confirm", async () => {
+    const kp = Keypair.generate();
+    const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: BH }).add(
+      SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: Keypair.generate().publicKey, lamports: 100_000_000 }),
+    );
+    const s = await summarizeTx(rateLimited, tx.serialize({ requireAllSignatures: false, verifySignatures: false }), kp.publicKey, "mainnet");
+    assert.equal(s.onlyDecodedTransfers, true);
+    const b = betaCheck(s, "mainnet");
+    assert.equal(b.blocked.length, 0);
+    assert.equal(b.needsSimAck, true);
+  });
+
+  it("a transaction calling any other program is blocked, not offered 'Sign anyway'", async () => {
+    const kp = Keypair.generate();
+    const program = Keypair.generate().publicKey;
+    const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: BH })
+      .add(SystemProgram.transfer({ fromPubkey: kp.publicKey, toPubkey: Keypair.generate().publicKey, lamports: 1 }))
+      .add(new TransactionInstruction({ programId: program, keys: [{ pubkey: kp.publicKey, isSigner: true, isWritable: true }], data: Buffer.from([1]) }));
+    const s = await summarizeTx(rateLimited, tx.serialize({ requireAllSignatures: false, verifySignatures: false }), kp.publicKey, "mainnet");
+    assert.equal(s.onlyDecodedTransfers, false);
+    const b = betaCheck(s, "mainnet");
+    assert.equal(b.blocked[0]?.kind, "unverifiable");
+    assert.equal(b.reason, `Blocked for your safety: ${SIM_BLIND_MESSAGE}`);
+    // devnet only warns
+    assert.equal(betaCheck(s, "devnet").blocked.length, 0);
+  });
+
+  it("System instructions other than Transfer (CreateAccount) count as unreadable", async () => {
+    const kp = Keypair.generate();
+    const tx = new Transaction({ feePayer: kp.publicKey, recentBlockhash: BH }).add(
+      SystemProgram.createAccount({ fromPubkey: kp.publicKey, newAccountPubkey: Keypair.generate().publicKey, lamports: 5_000_000_000, space: 0, programId: SystemProgram.programId }),
+    );
+    const s = await summarizeTx(rateLimited, tx.serialize({ requireAllSignatures: false, verifySignatures: false }), kp.publicKey, "mainnet");
+    assert.equal(s.onlyDecodedTransfers, false);
+    assert.equal(betaCheck(s, "mainnet").blocked.length, 1);
+  });
+
+  it("an older summary without the flag is treated as unreadable", () => {
+    const b = betaCheck({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: false } }, "mainnet");
+    assert.equal(b.blocked.length, 1);
+  });
 });
