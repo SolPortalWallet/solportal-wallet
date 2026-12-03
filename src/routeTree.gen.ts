@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
@@ -35,6 +36,7 @@ import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
+import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
@@ -45,6 +47,11 @@ import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TokenCheckRoute = TokenCheckRouteImport.update({
+  id: '/token-check',
+  path: '/token-check',
   getParentRoute: () => rootRouteImport,
 } as any)
 const XrayRoute = XrayRouteImport.update({
@@ -172,6 +179,11 @@ const ApiTokenRoute = ApiTokenRouteImport.update({
   path: '/api/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTokenCheckRoute = ApiTokenCheckRouteImport.update({
+  id: '/api/token-check',
+  path: '/api/token-check',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTokenLinksRoute = ApiTokenLinksRouteImport.update({
   id: '/api/token-links',
   path: '/api/token-links',
@@ -205,6 +217,7 @@ const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -230,6 +243,7 @@ export interface FileRoutesByFullPath {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
+  '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
@@ -239,6 +253,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -264,6 +279,7 @@ export interface FileRoutesByTo {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
+  '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
@@ -274,6 +290,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -299,6 +316,7 @@ export interface FileRoutesById {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/token': typeof ApiTokenRoute
+  '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/version': typeof ApiVersionRoute
@@ -310,6 +328,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/token-check'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -335,6 +354,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/token'
+    | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/version'
@@ -344,6 +364,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/token-check'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -369,6 +390,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/token'
+    | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/version'
@@ -378,6 +400,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/token-check'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -403,6 +426,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/token'
+    | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
     | '/api/version'
@@ -413,6 +437,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  TokenCheckRoute: typeof TokenCheckRoute
   XrayRoute: typeof XrayRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
@@ -438,6 +463,7 @@ export interface RootRouteChildren {
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTokenRoute: typeof ApiTokenRoute
+  ApiTokenCheckRoute: typeof ApiTokenCheckRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiVersionRoute: typeof ApiVersionRoute
@@ -453,6 +479,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/token-check': {
+      id: '/token-check'
+      path: '/token-check'
+      fullPath: '/token-check'
+      preLoaderRoute: typeof TokenCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/xray': {
@@ -630,6 +663,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/token-check': {
+      id: '/api/token-check'
+      path: '/api/token-check'
+      fullPath: '/api/token-check'
+      preLoaderRoute: typeof ApiTokenCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/token-links': {
       id: '/api/token-links'
       path: '/api/token-links'
@@ -677,6 +717,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  TokenCheckRoute: TokenCheckRoute,
   XrayRoute: XrayRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
@@ -702,6 +743,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSupportRoute: ApiSupportRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTokenRoute: ApiTokenRoute,
+  ApiTokenCheckRoute: ApiTokenCheckRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiVersionRoute: ApiVersionRoute,
