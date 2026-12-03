@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { Buffer } from "buffer";
 import {
+  batchCap,
   betaCheck,
   capStatus,
   SIM_BLIND_MESSAGE,
@@ -188,5 +189,27 @@ describe("failed simulation on mainnet (audit M2: no blind 'Sign anyway')", () =
   it("an older summary without the flag is treated as unreadable", () => {
     const b = betaCheck({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: false } }, "mainnet");
     assert.equal(b.blocked.length, 1);
+  });
+});
+
+describe("batchCap (audit M1: the cap covers one approval, not each transaction)", () => {
+  it("blocks 50 transactions of 0.49 SOL each on mainnet", () => {
+    const checks = Array.from({ length: 50 }, () => ({ totalOutSol: 0.49 }));
+    const b = batchCap(checks, "mainnet");
+    assert.equal(b.overCap, true);
+    assert.ok(Math.abs(b.totalOutSol - 24.5) < 1e-9);
+    assert.match(b.reason ?? "", /50 transactions together/);
+  });
+  it("allows a batch whose total stays within the cap", () => {
+    assert.equal(batchCap([{ totalOutSol: 0.2 }, { totalOutSol: 0.3 }], "mainnet").overCap, false);
+    assert.equal(batchCap([{ totalOutSol: 0.3 }, { totalOutSol: 0.2000001 }], "mainnet").overCap, true);
+  });
+  it("leaves single transactions to the per-transaction check, and devnet uncapped", () => {
+    assert.equal(batchCap([{ totalOutSol: 5 }], "mainnet").overCap, false);
+    assert.equal(batchCap([{ totalOutSol: 5 }, { totalOutSol: 5 }], "devnet").overCap, false);
+  });
+  it("ignores bad values instead of letting them cancel out a real outflow", () => {
+    assert.equal(batchCap([{ totalOutSol: 0.4 }, { totalOutSol: -10 }, { totalOutSol: 0.4 }], "mainnet").overCap, true);
+    assert.equal(batchCap([{ totalOutSol: 0.4 }, { totalOutSol: Number.NaN }, { totalOutSol: 0.2 }], "mainnet").overCap, true);
   });
 });

@@ -10,7 +10,7 @@ li{margin:4px 0}
 </style></head>
 <body><main>
 <h1>Privacy Policy</h1>
-<p class="small">Version 2026-11-30 · Effective November 30, 2026</p>
+<p class="small">Version 2026-12-03 · Effective December 3, 2026</p>
 <div class="box"><b>In short:</b> SolPortal has no accounts and no ads, and it never sees your recovery phrase, private keys or password.</div>
 <h2>What stays on your device</h2>
 <p>Your recovery phrase and private keys are created on your device, encrypted with your password, and stored only there. Your settings and the list of sites you connected are stored on your device too.</p>
@@ -18,6 +18,8 @@ li{margin:4px 0}
 <ul>
 <li><b>Blockchain requests.</b> To show balances and send transactions you approve, SolPortal sends public wallet addresses and signed transactions to Solana RPC services: SolPortal's RPC proxy (which forwards to our provider, Helius) or the public Solana Devnet RPC. These are public blockchain data. Providers may log IP addresses under their own policies.</li>
 <li><b>Market and swap data.</b> The app requests prices and swap quotes from third-party services such as Jupiter and Coinbase. Swap quotes include the tokens and amounts you enter.</li>
+<li><b>Phishing protection.</b> SolPortal downloads a public list of known scam sites (Phantom's open-source blocklist) from our server, the same list for everyone, and checks the sites you open against it on your device. The sites you visit are not sent to us.</li>
+<li><b>Token values for the Mainnet limit.</b> When a site asks you to approve a Mainnet transaction that sends tokens, SolPortal sends those token mint addresses (public token IDs from the transaction) to our price service, which asks Jupiter for prices, so it can value the transaction against the beta limit. No site address, wallet address or key is included.</li>
 <li><b>Connected websites.</b> A site you approve sees your public address and only the signatures you approve.</li>
 <li><b>Site analytics.</b> The web app uses Vercel Web Analytics, which counts page views without cookies. The browser extension has no analytics.</li>
 </ul>
