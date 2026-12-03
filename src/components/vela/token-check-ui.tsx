@@ -111,10 +111,18 @@ export function LevelIcon({ level, className }: { level: TokenCheckLevel; classN
 }
 
 export function CoinGeckoAttribution({ className }: { className?: string }) {
+  // Official CoinGecko lockup from their Brand Kit (unaltered), per brand.coingecko.com/resources/attribution-guide.
   return (
     <p className={`text-[11px] text-muted ${className ?? ""}`}>
-      <a href={COINGECKO_ATTRIBUTION.url} target="_blank" rel="noopener noreferrer" className="underline decoration-muted/40 underline-offset-2 hover:text-accent">
-        {COINGECKO_ATTRIBUTION.text}
+      <a
+        href={COINGECKO_ATTRIBUTION.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={COINGECKO_ATTRIBUTION.text}
+        className="inline-flex items-center gap-1.5 align-middle hover:text-accent"
+      >
+        <span>Data provided by</span>
+        <img src="/brand/coingecko-lockup-dark-bg.svg" alt="CoinGecko" width={73} height={16} className="h-4 w-auto" loading="lazy" decoding="async" />
       </a>
     </p>
   );

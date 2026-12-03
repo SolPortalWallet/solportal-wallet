@@ -173,7 +173,7 @@ test("loader degrades when plan-gated endpoints refuse, and demo skips paid endp
   assert.ok(asked.some((u) => u.includes("/pools/P1/trades")));
   assert.equal(result.verdict.level, "high");
   assert.equal(result.sources.trades, false);
-  assert.equal(result.attribution.text, "Data by CoinGecko API");
+  assert.equal(result.attribution.text, "Data provided by CoinGecko");
 });
 
 test("API validates the address and returns 503 when CoinGecko is down", async () => {
