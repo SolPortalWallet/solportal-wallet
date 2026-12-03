@@ -87,6 +87,8 @@ function rpcError(id: Id, code: number, message: string): RpcError {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
 
+const MOZ_EXTENSION_ORIGIN = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Extra origins allowed to call the proxy, from RPC_ALLOWED_ORIGINS (comma-separated exact origins,
  * e.g. the published extension's `chrome-extension://<id>`). Nothing else outside the app itself.
@@ -107,6 +109,9 @@ export function isAllowedOrigin(origin: string, requestUrl: string, extra: strin
   if (!origin || origin === "null") return false;
   if ((APP_ORIGINS as readonly string[]).includes(origin)) return true;
   if (extra.includes(origin)) return true;
+  // Firefox gives every install its own random moz-extension://<uuid> origin, so it can't be listed.
+  // Allow that exact shape; the method allowlist, param caps and per-IP/global rate limits still apply.
+  if (MOZ_EXTENSION_ORIGIN.test(origin)) return true;
   try {
     return origin === new URL(requestUrl).origin;
   } catch {

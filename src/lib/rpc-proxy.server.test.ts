@@ -164,8 +164,11 @@ describe("rpc-proxy.server", () => {
 
   it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
     assert.ok(isAllowedOrigin(EXT, URL_));
-    // Extensions that are not listed in RPC_ALLOWED_ORIGINS are refused (H4).
-    assert.ok(!isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    // Firefox install origins are random per install, so any well-formed moz-extension UUID is allowed.
+    assert.ok(isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    assert.ok(!isAllowedOrigin("moz-extension://not-a-uuid", URL_));
+    assert.ok(!isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666.evil", URL_));
+    // Chrome extensions that are not listed in RPC_ALLOWED_ORIGINS are refused (H4).
     assert.ok(!isAllowedOrigin("chrome-extension://otherextensionidotherextensionid", URL_));
     assert.ok(isAllowedOrigin("https://app.solportalwallet.com", URL_));
     assert.ok(isAllowedOrigin("https://solportalwallet.com", URL_));
