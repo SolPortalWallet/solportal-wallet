@@ -144,7 +144,8 @@ export function assessDomain(input: string, extraBlocklist: Iterable<string> = [
   const host = hostOf(raw);
   const reasons: string[] = [];
   if (!host) return { host: input, level: "danger", reasons: ["This site has no valid address."] };
-  if (host === "localhost" || host === "127.0.0.1") return { host, level: "unknown", reasons: ["Local development site."] };
+  if (isLocalDevHost(host))
+    return { host, level: "warning", reasons: [LOCAL_MAINNET_MESSAGE] };
 
   const blocked = onBlocklist(host, [...BUILTIN_BLOCKLIST, ...extraBlocklist]);
   if (blocked) return { host, level: "danger", reasons: [`${blocked} is on a list of reported phishing sites.`] };
@@ -281,6 +282,25 @@ export async function checkDomainRisk(origin: string, remote?: DomainRiskFetch):
   return mergeDomainRisk(local, await remote(local.host));
 }
 
+/** localhost / 127.0.0.1: any local process can serve these pages, so they never sign on Mainnet. */
+export function isLocalDevHost(host: string): boolean {
+  return host === "localhost" || host === "127.0.0.1";
+}
+
+export const LOCAL_MAINNET_MESSAGE =
+  "Local development site. SolPortal only works with local sites on Devnet: any program on this computer can serve a localhost page.";
+
 export function domainBlocksOnMainnet(risk: DomainRisk): boolean {
-  return risk.level === "danger";
+  return risk.level === "danger" || isLocalDevHost(risk.host);
+}
+
+/**
+ * Blocklist to check against: the snapshot shipped inside the extension, plus a fresh download or,
+ * when that fails, the last one saved (even if stale). Never empty, so the check never falls back to
+ * local rules alone when SolPortal's server is down or the extension was just installed offline, and
+ * a short or empty download can't shrink the list below the snapshot.
+ */
+export function pickBlocklist(fresh: string[] | null, cached: string[] | null, snapshot: readonly string[]): string[] {
+  const live = fresh && fresh.length ? fresh : cached ?? [];
+  return [...new Set([...snapshot, ...live])];
 }

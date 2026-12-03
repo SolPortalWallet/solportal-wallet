@@ -29,7 +29,7 @@ const allowed = ["storage", "alarms"];
 expect(perms.every((p) => allowed.includes(p)), `permissions = ${JSON.stringify(perms)}`, `unexpected permissions ${JSON.stringify(perms)}`);
 expect(
   JSON.stringify([...(m.host_permissions ?? [])].sort()) ===
-    JSON.stringify(["https://api.devnet.solana.com/*", "https://app.solportalwallet.com/*", "https://solportal-wallet.vercel.app/*", "https://solportalwallet.com/*"]),
+    JSON.stringify(["https://api.devnet.solana.com/*", "https://app.solportalwallet.com/*"]),
   `host_permissions = ${JSON.stringify(m.host_permissions)}`,
   `host_permissions ${JSON.stringify(m.host_permissions)}`,
 );

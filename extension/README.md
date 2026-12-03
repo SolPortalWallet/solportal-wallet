@@ -34,7 +34,7 @@ All in `src/shared/networks.ts`:
 
 The proxy is HTTP POST only; websocket subscriptions are not proxied. The extension never subscribes: it polls `getSignatureStatuses` and does not call `confirmTransaction`, so `@solana/web3.js` never opens a websocket.
 
-To change an RPC, edit the URL there **and** the matching `host_permissions` entries in `manifest.json` (and the host check in `scripts/package.mjs`). Mainnet host permissions include `https://app.solportalwallet.com/*`, the apex `https://solportalwallet.com/*`, and the Vercel alias `https://solportal-wallet.vercel.app/*` so older installed builds still work. Never embed an API key in the extension: anyone can unzip it.
+To change an RPC, edit the URL there **and** the matching `host_permissions` entries in `manifest.json` (and the host check in `scripts/package.mjs`). The only Mainnet host permission is `https://app.solportalwallet.com/*`, which serves the RPC proxy, the phishing blocklist and prices. Never embed an API key in the extension: anyone can unzip it.
 
 Why a proxy: the public mainnet RPC rate-limits heavily (HTTP 429), and in testing (Nov 2026) it answered **HTTP 403 "Access forbidden" to every request carrying a `chrome-extension://` Origin header**, which is what an extension's service worker sends. Errors from any RPC are still handled gracefully: rate-limit retries are off, and 403/429/5xx/network errors become a readable message with no crash.
 

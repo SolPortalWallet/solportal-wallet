@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlocksOnMainnet, editDistance, hostOf, parseBlocklistYaml, registrableDomain } from "../src/shared/domain-risk.ts";
+import { readFileSync } from "node:fs";
+import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlocksOnMainnet, editDistance, hostOf, isLocalDevHost, parseBlocklistYaml, pickBlocklist, registrableDomain } from "../src/shared/domain-risk.ts";
+import { BLOCKLIST_SNAPSHOT } from "../src/shared/blocklist-snapshot.ts";
 
 test("H5: official dApp domains are trusted, subdomains included", () => {
   for (const o of ["https://jup.ag", "https://station.jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://www.solportalwallet.com", "https://app.solportalwallet.com", "https://solportal-wallet.vercel.app", "https://app.drift.trade"]) {
@@ -80,4 +82,36 @@ test("Privacy: a failed or oversized blocklist download falls back to local rule
   assert.equal(await huge(), null);
   assert.equal((await checkDomainRisk("https://jup-ag.claims", localBlocklistRisk(down))).level, "danger");
   assert.equal((await checkDomainRisk("https://example.com", localBlocklistRisk(down))).level, "unknown");
+});
+
+test("Local sites never connect or sign on Mainnet", () => {
+  for (const o of ["http://localhost:3000", "http://127.0.0.1:8080/app", "http://localhost"]) {
+    const r = assessDomain(o);
+    assert.equal(r.level, "warning", o);
+    assert.ok(isLocalDevHost(r.host), o);
+    assert.ok(domainBlocksOnMainnet(r), o);
+  }
+  assert.ok(!domainBlocksOnMainnet(assessDomain("https://localhost.example.com")));
+  assert.ok(!domainBlocksOnMainnet(assessDomain("https://example.com")));
+});
+
+test("Fail closed: the shipped snapshot stays in force when the blocklist server is down", async () => {
+  assert.ok(BLOCKLIST_SNAPSHOT.length >= 1000, "snapshot is populated");
+  const listed = BLOCKLIST_SNAPSHOT.find((h) => !assessDomain(`https://${h}`).reasons.some((x) => x.includes("reported phishing"))) ?? BLOCKLIST_SNAPSHOT[0]!;
+  // server down, nothing cached (fresh install): snapshot alone
+  const offline = pickBlocklist(null, null, BLOCKLIST_SNAPSHOT);
+  assert.equal(offline.length, new Set(BLOCKLIST_SNAPSHOT).size);
+  assert.equal((await checkDomainRisk(`https://${listed}`, localBlocklistRisk(async () => offline))).level, "danger");
+  // a short or empty download can't shrink the list below the snapshot
+  const shrunk = pickBlocklist([], null, BLOCKLIST_SNAPSHOT);
+  assert.ok(shrunk.includes(listed));
+  // fresh and stale copies are added on top
+  assert.ok(pickBlocklist(["new-drainer.example"], null, BLOCKLIST_SNAPSHOT).includes("new-drainer.example"));
+  assert.ok(pickBlocklist(null, ["stale-drainer.example"], BLOCKLIST_SNAPSHOT).includes("stale-drainer.example"));
+  assert.ok(pickBlocklist(null, ["stale-drainer.example"], BLOCKLIST_SNAPSHOT).includes(listed));
+});
+
+test("Manifest asks only for the hosts the extension calls", () => {
+  const m = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
+  assert.deepEqual([...m.host_permissions].sort(), ["https://api.devnet.solana.com/*", "https://app.solportalwallet.com/*"]);
 });

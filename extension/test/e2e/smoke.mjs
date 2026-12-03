@@ -1,6 +1,6 @@
 /* global chrome */
 // Headless smoke test: loads extension/dist into Chromium and drives popup, approval
-// window and a local Wallet Standard dApp, on devnet and on mainnet. No transaction is
+// window and a Wallet Standard test dApp (served at an https test origin, plus a localhost copy), on devnet and on mainnet. No transaction is
 // ever broadcast and nothing signed is sent: every transaction preview is rejected. Run: node extension/test/e2e/smoke.mjs
 import { chromium } from "playwright";
 import { build } from "vite";
@@ -27,7 +27,11 @@ const server = http.createServer((req, res) => {
   res.writeHead(200, { "content-type": "text/html" }).end('<!doctype html><title>dapp</title><script src="/dapp.js"></script><body>test dapp</body>');
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
-const DAPP = `http://localhost:${server.address().port}/`;
+// Local sites only work on Devnet, so the main test dApp is served at an https origin through
+// Playwright routing; the localhost copy checks that Mainnet refuses local sites.
+const DAPP = "https://smoke-dapp.test/";
+const LOCAL_DAPP = `http://localhost:${server.address().port}/`;
+const DAPP_HTML = '<!doctype html><title>dapp</title><script src="/dapp.js"></script><body>test dapp</body>';
 
 const results = [];
 const check = (name, cond, detail = "") => {
@@ -43,13 +47,20 @@ if (proxyEnv) {
   const u = new URL(proxyEnv);
   proxy = { server: `${u.protocol}//${u.host}`, bypass: "localhost,127.0.0.1", ...(u.username ? { username: decodeURIComponent(u.username), password: decodeURIComponent(u.password) } : {}) };
 }
-const launch = () =>
-  chromium.launchPersistentContext(userDataDir, {
+const launch = async () => {
+  const c = await chromium.launchPersistentContext(userDataDir, {
     channel: "chromium",
     headless: true,
     ...(proxy ? { proxy } : {}),
     args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--no-sandbox"],
   });
+  await c.route(`${DAPP}**`, (route) =>
+    new URL(route.request().url()).pathname === "/dapp.js"
+      ? route.fulfill({ status: 200, contentType: "text/javascript", body: dappJs })
+      : route.fulfill({ status: 200, contentType: "text/html", body: DAPP_HTML }),
+  );
+  return c;
+};
 
 const consoleErrors = [];
 const watchPage = (pg) => {
@@ -80,8 +91,8 @@ try {
   check("create screen shows 12-word phrase", words === 12, `${words} words`);
   phrase = (await popup.locator(".words span").allTextContents()).map((w) => w.trim().replace(/^\d+[.)]?\s*/, "")).join(" ");
   await popup.getByLabel("I saved my recovery phrase").check();
-  await popup.getByPlaceholder("At least 8 characters").fill("test-password-123");
-  await popup.getByPlaceholder("Confirm password").fill("test-password-123");
+  await popup.getByPlaceholder("At least 12 characters").fill("Smoke-Quartz-Lantern-91");
+  await popup.getByPlaceholder("Confirm password").fill("Smoke-Quartz-Lantern-91");
   await popup.getByRole("button", { name: "Create wallet" }).click();
   await popup.getByText("Devnet balance").waitFor({ timeout: 20000 });
   address = (await popup.locator(".mono").first().textContent())?.trim();
@@ -185,8 +196,8 @@ try {
   await warnDlg.waitFor({ timeout: 5000 });
   const warnText = await warnDlg.innerText();
   const confirmBtn = warnDlg.getByRole("button", { name: "Agree and switch" });
-  check("first switch to Mainnet shows the warning (real money, beta, not audited) with confirm disabled",
-    /real money/i.test(warnText) && /beta/i.test(warnText) && /not yet been audited/i.test(warnText) && (await confirmBtn.isDisabled()), warnText.replace(/\s+/g, " ").slice(0, 160));
+  check("first switch to Mainnet shows the warning (real SOL, beta, Terms agreement) with confirm disabled",
+    /real SOL/i.test(warnText) && /beta/i.test(warnText) && /Terms of Service/i.test(warnText) && (await confirmBtn.isDisabled()), warnText.replace(/\s+/g, " ").slice(0, 160));
   await warnDlg.getByRole("checkbox").check();
   await confirmBtn.click();
   await popup.getByText("Mainnet balance").waitFor({ timeout: 10000 });
@@ -212,6 +223,21 @@ try {
   // ---- MAINNET: dApp requests
   r = await dapp.evaluate(() => window.__signTx("AA==", "solana:devnet"));
   check("on Mainnet, a solana:devnet request is refused (4901, switch hint)", r.error?.code === 4901 && /SolPortal is on Mainnet, switch to Devnet/.test(r.error.message), JSON.stringify(r));
+
+  // Local sites: Mainnet connect is shown as blocked, Approve stays disabled.
+  const local = await ctx.newPage();
+  await local.goto(LOCAL_DAPP);
+  await local.waitForFunction(() => typeof window.__connect === "function");
+  ap = nextApproval();
+  call = local.evaluate(() => window.__connect());
+  win = await ap;
+  await win.getByText("Connect to this site").waitFor();
+  const localBody = (await win.locator("body").innerText()).replace(/\s+/g, " ");
+  check("on Mainnet, a localhost site is blocked: 'only works with local sites on Devnet', Approve disabled",
+    /local sites on Devnet/.test(localBody) && (await win.getByRole("button", { name: "Approve" }).isDisabled()), localBody.slice(0, 200));
+  await win.getByRole("button", { name: "Reject" }).click();
+  await call;
+  await local.close();
 
   // Mainnet txs use a dummy blockhash: the preview simulates with replaceRecentBlockhash, and nothing is ever sent.
   const DUMMY_BH = "EETubP5AKHgjPAhzPAFcb8BAY1hMH639CWCFTqi3hq1k";
@@ -305,7 +331,7 @@ try {
   call = dapp.evaluate(() => window.__signMessage("locked test"));
   win = await ap;
   await win.getByText("Unlock to continue").waitFor().then(() => check("approval while locked asks for the password", true), () => check("approval while locked asks for the password", false));
-  await win.getByPlaceholder("Password").fill("test-password-123");
+  await win.getByPlaceholder("Password").fill("Smoke-Quartz-Lantern-91");
   await win.getByRole("button", { name: "Unlock" }).click();
   await win.getByRole("button", { name: "Approve" }).click();
   r = await call;
@@ -329,7 +355,7 @@ try {
   await p2.reload();
   await p2.getByRole("button", { name: "Import phrase" }).click();
   await p2.getByPlaceholder("12 or 24 words separated by spaces").fill(phrase);
-  await p2.getByPlaceholder("At least 8 characters").fill("restore-pass-456");
+  await p2.getByPlaceholder("At least 12 characters").fill("restore-pass-456");
   await p2.getByPlaceholder("Confirm password").fill("restore-pass-456");
   await p2.getByRole("button", { name: "Import wallet" }).click();
   await p2.getByText("Devnet balance").waitFor({ timeout: 20000 });
