@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { guardPaidRoute } from "@/lib/api-guard.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { lookupToken } from "@/lib/vela/helius.server";
 
@@ -6,6 +7,8 @@ export const Route = createFileRoute("/api/token")({
   server: {
     handlers: {
       GET: async ({ request }) => {
+        const refused = await guardPaidRoute(request, "token");
+        if (refused) return refused;
         const mint = new URL(request.url).searchParams.get("mint")?.trim() ?? "";
         if (!mint) {
           return Response.json({ error: "mint is required" }, { status: 400 });

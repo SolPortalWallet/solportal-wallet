@@ -1,4 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { guardPaidRoute } from "@/lib/api-guard.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { loadWatchedWallet } from "@/lib/vela/helius.server";
 
@@ -6,6 +7,8 @@ export const Route = createFileRoute("/api/wallet")({
   server: {
     handlers: {
       GET: async ({ request }) => {
+        const refused = await guardPaidRoute(request, "wallet");
+        if (refused) return refused;
         const address = new URL(request.url).searchParams.get("address")?.trim() ?? "";
         if (!address) {
           return Response.json({ error: "address is required" }, { status: 400 });
