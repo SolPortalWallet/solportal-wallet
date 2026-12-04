@@ -8,6 +8,18 @@ export function Mark({ className }: { className?: string }) {
   );
 }
 
+/** Round SolPortal logo badge laid over wallet artwork (balance card, card styles, Explore banners). */
+export function BrandBadge({ className, logoClassName = "size-8", label = false }: { className?: string; logoClassName?: string; label?: boolean }) {
+  return (
+    <span className={`pointer-events-none inline-flex items-center gap-1.5 ${className ?? ""}`} aria-hidden>
+      <span className={`relative block shrink-0 overflow-hidden rounded-full ${logoClassName} bg-black shadow-[0_2px_10px_rgb(0_0_0/0.55)] ring-1 ring-[#e0b86a]/60`}>
+        <img src="/icons/icon-512.png" alt="" width={512} height={512} draggable={false} className="size-full scale-[1.3] object-cover" />
+      </span>
+      {label ? <span className="text-[12px] font-bold tracking-wide whitespace-nowrap text-white [text-shadow:0_1px_6px_rgb(0_0_0/0.8)]">SolPortal</span> : null}
+    </span>
+  );
+}
+
 export function TokenMark({ symbol, src, small }: { symbol: string; src?: string | null; small?: boolean }) {
   const box = small ? "size-7 text-[10px]" : "size-10 text-xs";
   const market = useMarket();

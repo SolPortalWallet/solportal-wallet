@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
+import { BrandBadge } from "@/components/vela/ui";
 import { EMPTY_REWARDS, REWARD_LADDER, rewardStatus } from "@/lib/vela/rewards";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
@@ -282,6 +283,7 @@ function BannerCarousel({
                 aria-hidden
                 className="pointer-events-none absolute inset-x-8 top-0 h-px bg-gradient-to-r from-transparent via-[#f1d08e]/70 to-transparent"
               />
+              <BrandBadge className="absolute top-3 right-3 z-10 rounded-full bg-black/55 py-1 pr-2.5 pl-1 backdrop-blur-sm" logoClassName="size-7" label />
               <span className="relative z-10 flex h-full w-[60%] flex-col justify-center gap-1 py-4 pr-1 pl-5">
                 <span className="font-mono text-[11px] leading-none font-bold tracking-[0.18em] text-[#e9c47c] uppercase">
                   {banner.kicker}
