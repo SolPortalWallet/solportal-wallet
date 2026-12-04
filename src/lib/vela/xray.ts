@@ -57,7 +57,42 @@ export type XrayStats = {
   oldestIsFirst: boolean;
   busiestDay: { date: string; count: number } | null;
   mostTraded: { mint: string; symbol: string | null; count: number } | null;
+  /** This calendar year (UTC) from the signature scan, for Wallet Wrapped. `capped`: the scan hit its limit inside the year. */
+  year?: XrayYearStats;
 };
+
+export type XrayYearStats = {
+  year: number;
+  txs: number;
+  activeDays: number;
+  busiestMonth: { month: string; count: number } | null;
+  capped: boolean;
+};
+
+export function computeYearStats(signatures: SignatureRow[], signatureLimit: number, now = Date.now()): XrayYearStats {
+  const year = new Date(now).getUTCFullYear();
+  const start = Date.UTC(year, 0, 1) / 1000;
+  const end = Date.UTC(year + 1, 0, 1) / 1000;
+  const days = new Set<string>();
+  const months = new Map<string, number>();
+  let txs = 0;
+  let oldestSeen: number | null = null;
+  for (const row of signatures) {
+    const t = row.blockTime;
+    if (t === null || t <= 0) continue;
+    if (oldestSeen === null || t < oldestSeen) oldestSeen = t;
+    if (t < start || t >= end) continue;
+    txs += 1;
+    const iso = new Date(t * 1000).toISOString();
+    days.add(iso.slice(0, 10));
+    const month = iso.slice(0, 7);
+    months.set(month, (months.get(month) ?? 0) + 1);
+  }
+  let busiestMonth: XrayYearStats["busiestMonth"] = null;
+  for (const [month, count] of months) if (!busiestMonth || count > busiestMonth.count) busiestMonth = { month, count };
+  const capped = signatures.length >= signatureLimit && oldestSeen !== null && oldestSeen >= start;
+  return { year, txs, activeDays: days.size, busiestMonth, capped };
+}
 
 /**
  * wallet: graded normally. inactive: a never-used address (no account, no token accounts, no history), shown as
@@ -328,6 +363,7 @@ export function computeStats(input: {
     oldestIsFirst: input.signatures.length < input.signatureLimit,
     busiestDay,
     mostTraded,
+    year: computeYearStats(input.signatures, input.signatureLimit),
   };
 }
 
