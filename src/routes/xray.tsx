@@ -20,7 +20,7 @@ type ShareMeta = { summary: XrayShareSummary; query: string } | null;
 
 /** Verifies a share link's signature on the server (the key never reaches the client). */
 const getShareMeta = createServerFn({ method: "GET" })
-  .inputValidator((input: XrayShareParams) => pickShareParams(input as Record<string, unknown>))
+  .validator((input: XrayShareParams) => pickShareParams(input as Record<string, unknown>))
   .handler(async ({ data }): Promise<ShareMeta> => {
     if (!data.sig) return null;
     const { verifyShareParams } = await import("@/lib/vela/xray-share.server");
