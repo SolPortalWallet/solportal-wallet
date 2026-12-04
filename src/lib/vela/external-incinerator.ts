@@ -12,7 +12,7 @@
  *
  * Pure: no network, no window. Tests use an external public key, never a keypair.
  */
-import { ed25519 } from "@noble/curves/ed25519";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import {
   ComputeBudgetProgram,
   PublicKey,
