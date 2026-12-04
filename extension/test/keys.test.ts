@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { HDKey } from "micro-ed25519-hdkey";
 import { Keypair, PublicKey } from "@solana/web3.js";
-import { ed25519 } from "@noble/curves/ed25519";
+import { ed25519 } from "@noble/curves/ed25519.js";
 import {
   isValidMnemonic,
   keypairFromBase58,
