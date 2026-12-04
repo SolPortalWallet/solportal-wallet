@@ -565,3 +565,27 @@ test("a route-level share card (share-card=route) keeps its own og/twitter tags"
   assert.equal(out.split('property="og:title"').length - 1, 1);
   assert.equal(out.split('name="twitter:card"').length - 1, 1);
 });
+
+test("extensions: false (the deployed middleware) drops the grok.com script even when the env enables it", () => {
+  const previous = process.env.VITE_GROK_EXTENSIONS;
+  process.env.VITE_GROK_EXTENSIONS = "1";
+  try {
+    const baked =
+      '<html><head><script src="https://grok.com/grok-app-builder/extensions.js" defer></script></head><body>x</body></html>';
+    const out = injectGrokPwaHead(baked, { appName: "Demo", projectId: "proj-123", extensions: false });
+    assert.doesNotMatch(out, /grok-app-builder\/extensions\.js/);
+    assert.match(out, /name="grok-project-id" content="proj-123"/);
+    const injector = createHeadInjector({ appName: "Demo", extensions: false });
+    const streamed = Buffer.concat([...injector.push("<html><head></head><body>x</body></html>"), ...injector.flush()]).toString("utf8");
+    assert.doesNotMatch(streamed, /grok\.com/);
+    assert.match(streamed, /rel="manifest"/, "PWA head tags are still injected");
+  } finally {
+    if (previous === undefined) delete process.env.VITE_GROK_EXTENSIONS;
+    else process.env.VITE_GROK_EXTENSIONS = previous;
+  }
+});
+
+test("the deployed middleware turns the grok.com extensions script off", () => {
+  const src = readFileSync(join(TEMPLATE_ROOT, "server/middleware/grok-pwa.ts"), "utf8");
+  assert.match(src, /createHeadInjector\(\{[\s\S]*?extensions:\s*false[\s\S]*?\}\)/);
+});

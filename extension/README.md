@@ -21,20 +21,20 @@ npm run typecheck:ext
 
 All in `src/shared/networks.ts`:
 
-- `MAINNET_BETA_CAP_SOL = 0.5`: at most 0.5 SOL of native SOL out per transaction. It applies to the popup Send and to dApp transactions whose simulated SOL change for the wallet is below −0.5 SOL (fee excluded). Decoded System transfers out of the wallet are checked too, so the cap still holds when simulation fails. Over the cap, the UI shows "Over the beta limit (0.5 SOL)" and Approve/Send is disabled; the service worker enforces the same check on approve.
-- A mainnet dApp transaction whose simulation fails (or is unavailable) shows a strong warning and needs an extra confirm checkbox before Approve. If the transaction can't be previewed at all (for example its lookup tables can't be loaded), Approve stays disabled on Mainnet.
+- `MAINNET_BETA_CAP_SOL = 0.5`: at most 0.5 SOL of value out per approval. A multi-transaction request (signAllTransactions) is capped on its summed outflow, not per transaction. It applies to the popup Send and to dApp transactions whose simulated SOL change for the wallet is below −0.5 SOL (fee excluded). Decoded System transfers out of the wallet are checked too, so the cap still holds when simulation fails. Over the cap, the UI shows "Over the beta limit (0.5 SOL)" and Approve/Send is disabled; the service worker enforces the same check on approve.
+- A mainnet dApp transaction whose simulation fails (or is unavailable) is blocked unless it contains only System transfers, Compute Budget and Memo instructions, which the wallet decodes and counts against the cap offline. Those plain transfers show a strong warning and need an extra confirm checkbox before Approve. Anything that calls another program is refused, because its outflow can't be checked without a simulation. If the transaction can't be previewed at all (for example its lookup tables can't be loaded), Approve stays disabled on Mainnet.
 - SPL token changes are shown as before and are not capped.
 
 ## RPC
 
 `src/shared/networks.ts` holds both RPC URLs:
 
-- `MAINNET_RPC = https://solportal-wallet.vercel.app/api/rpc`: SolPortal's own JSON-RPC proxy on the web app (`src/routes/api/rpc.ts` + `src/lib/rpc-proxy.server.ts`). It forwards to Helius mainnet with `HELIUS_API_KEY`, which stays server-side and never ships in the extension. It allows only the methods the wallet needs (balance, blockhash, fee, account / multiple-accounts / lookup-table reads, signature statuses, block height, simulate, send and a few other reads), batches of up to 10, bodies up to ~100 KB, about 60 requests a minute per IP (JSON-RPC `-32005`, HTTP 429), and CORS for `chrome-extension://` / `moz-extension://` origins and the app itself. If `HELIUS_API_KEY` is not set on the deployment it answers HTTP 503 "RPC not configured", which the extension shows as an unavailable RPC.
+- `MAINNET_RPC = https://app.solportalwallet.com/api/rpc`: SolPortal's own JSON-RPC proxy on the web app (`src/routes/api/rpc.ts` + `src/lib/rpc-proxy.server.ts`). It forwards to Helius mainnet with `HELIUS_API_KEY`, which stays server-side and never ships in the extension. It allows only the methods the wallet needs (balance, blockhash, fee, account / multiple-accounts / lookup-table reads, signature statuses, block height, simulate, send and a few other reads), batches of up to 10, bodies up to ~100 KB, about 60 requests a minute per IP (JSON-RPC `-32005`, HTTP 429), and CORS for `chrome-extension://` / `moz-extension://` origins and the app itself. If `HELIUS_API_KEY` is not set on the deployment it answers HTTP 503 "RPC not configured", which the extension shows as an unavailable RPC.
 - `DEVNET_RPC = https://api.devnet.solana.com`: the public devnet RPC.
 
 The proxy is HTTP POST only; websocket subscriptions are not proxied. The extension never subscribes: it polls `getSignatureStatuses` and does not call `confirmTransaction`, so `@solana/web3.js` never opens a websocket.
 
-To change an RPC, edit the URL there **and** the matching `host_permissions` entry in `manifest.json` (and the host check in `scripts/package.mjs`). Never embed an API key in the extension: anyone can unzip it.
+To change an RPC, edit the URL there **and** the matching `host_permissions` entries in `manifest.json` (and the host check in `scripts/package.mjs`). The only Mainnet host permission is `https://app.solportalwallet.com/*`, which serves the RPC proxy, the phishing blocklist and prices. Never embed an API key in the extension: anyone can unzip it.
 
 Why a proxy: the public mainnet RPC rate-limits heavily (HTTP 429), and in testing (Nov 2026) it answered **HTTP 403 "Access forbidden" to every request carrying a `chrome-extension://` Origin header**, which is what an extension's service worker sends. Errors from any RPC are still handled gracefully: rate-limit retries are off, and 403/429/5xx/network errors become a readable message with no crash.
 

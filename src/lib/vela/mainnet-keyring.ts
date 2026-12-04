@@ -16,7 +16,7 @@
  * - Never change the key names below. Unknown entries under MAINNET_WALLETS_V2_KEY are kept on write.
  */
 import type { Keypair } from "@solana/web3.js";
-import { keypairFromStored, type StoredSecret } from "../../../extension/src/shared/keys.ts";
+import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
 import { unlockVaultRecord } from "@/lib/vela/mainnet-vault";
@@ -219,8 +219,8 @@ export function removeSealed(store: KeyValueStore, address: string): void {
   else writeRawSealed(store, next);
 }
 
-/** Decrypts a sealed wallet and refuses one whose key doesn't match its address. */
-export async function openSealed(mk: Uint8Array, sealed: SealedWallet): Promise<Keypair> {
+/** Decrypts a sealed wallet's stored secret (phrase or key). Callers check it against the address. */
+async function openSealedSecret(mk: Uint8Array, sealed: SealedWallet): Promise<StoredSecret> {
   const key = await aesKey(mk, ["decrypt"]);
   let plain: string;
   try {
@@ -233,7 +233,12 @@ export async function openSealed(mk: Uint8Array, sealed: SealedWallet): Promise<
   } catch {
     throw new Error("This wallet couldn't be opened with your SolPortal password. Nothing was changed.");
   }
-  const kp = keypairFromStored(JSON.parse(plain) as StoredSecret);
+  return JSON.parse(plain) as StoredSecret;
+}
+
+/** Decrypts a sealed wallet and refuses one whose key doesn't match its address. */
+export async function openSealed(mk: Uint8Array, sealed: SealedWallet): Promise<Keypair> {
+  const kp = keypairFromStored(await openSealedSecret(mk, sealed));
   if (kp.publicKey.toBase58() !== sealed.address) throw new Error("This wallet doesn't match its address. Nothing was changed.");
   return kp;
 }
@@ -344,6 +349,136 @@ export async function startKeyring(
     }
   }
   return { mk, keypair: first.keypair, migrated, waiting };
+}
+
+/* ---------------- password check for export and password change ---------------- */
+
+/**
+ * Wrong-password guard for the actions that must re-check the password even while unlocked (Show
+ * private key / recovery phrase, Change password): EXPORT_MAX_TRIES wrong passwords in a row lock
+ * them for EXPORT_LOCKOUT_MS. Stored as counts and a timestamp only (never a password or key), so a
+ * reload doesn't reset it. Face ID never counts as this check.
+ */
+export const EXPORT_GUARD_KEY = "solportal.mainnet.export-guard.v1";
+export const EXPORT_MAX_TRIES = 5;
+export const EXPORT_LOCKOUT_MS = 60_000;
+
+export type ExportGuardState = { v: 1; fails: number; lockedUntil: number };
+
+/** Too many wrong passwords: try again in `retryInMs`. */
+export class PasswordLockedError extends Error {
+  readonly retryInMs: number;
+  constructor(retryInMs: number) {
+    super(`Too many wrong passwords. Try again in ${Math.max(1, Math.ceil(retryInMs / 1000))} seconds.`);
+    this.name = "PasswordLockedError";
+    this.retryInMs = retryInMs;
+  }
+}
+
+/** A wrong password, with how many tries are left before the lockout. */
+export class WrongPasswordTriesError extends WrongPasswordError {
+  readonly triesLeft: number;
+  constructor(triesLeft: number) {
+    super();
+    this.name = "WrongPasswordError";
+    this.triesLeft = triesLeft;
+  }
+}
+
+export function readExportGuard(store: KeyValueStore): ExportGuardState {
+  try {
+    const raw = store.getItem(EXPORT_GUARD_KEY);
+    if (!raw) return { v: 1, fails: 0, lockedUntil: 0 };
+    const g = JSON.parse(raw) as Partial<ExportGuardState>;
+    const fails = Number.isFinite(g.fails) ? Math.max(0, Math.floor(g.fails as number)) : 0;
+    const lockedUntil = Number.isFinite(g.lockedUntil) ? (g.lockedUntil as number) : 0;
+    return { v: 1, fails, lockedUntil };
+  } catch {
+    return { v: 1, fails: 0, lockedUntil: 0 };
+  }
+}
+
+function writeExportGuard(store: KeyValueStore, state: ExportGuardState): void {
+  try {
+    if (state.fails === 0 && state.lockedUntil === 0) store.removeItem(EXPORT_GUARD_KEY);
+    else store.setItem(EXPORT_GUARD_KEY, JSON.stringify(state));
+  } catch {
+    /* private mode: the in-page flow still counts below */
+  }
+}
+
+/** Milliseconds left on the lockout (0 when not locked). A clock moved back shortens it to the max. */
+export function passwordLockRemaining(store: KeyValueStore, now: number = Date.now()): number {
+  const { lockedUntil } = readExportGuard(store);
+  if (lockedUntil <= now) return 0;
+  return Math.min(lockedUntil - now, EXPORT_LOCKOUT_MS);
+}
+
+/**
+ * Runs `check` (which throws WrongPasswordError on a wrong password) under the guard. Locked: throws
+ * PasswordLockedError without running it. Wrong: counts it and throws WrongPasswordTriesError, or
+ * PasswordLockedError on the last try. Right: clears the count. Other errors pass through, uncounted.
+ */
+export async function withPasswordGuard<T>(store: KeyValueStore, check: () => Promise<T>, now: () => number = Date.now): Promise<T> {
+  const left = passwordLockRemaining(store, now());
+  if (left > 0) throw new PasswordLockedError(left);
+  try {
+    const result = await check();
+    writeExportGuard(store, { v: 1, fails: 0, lockedUntil: 0 });
+    return result;
+  } catch (error) {
+    if (!(error instanceof WrongPasswordError)) throw error;
+    const state = readExportGuard(store);
+    const fails = (state.lockedUntil > 0 ? 0 : state.fails) + 1;
+    if (fails >= EXPORT_MAX_TRIES) {
+      writeExportGuard(store, { v: 1, fails: 0, lockedUntil: now() + EXPORT_LOCKOUT_MS });
+      throw new PasswordLockedError(EXPORT_LOCKOUT_MS);
+    }
+    writeExportGuard(store, { v: 1, fails, lockedUntil: 0 });
+    throw new WrongPasswordTriesError(EXPORT_MAX_TRIES - fails);
+  }
+}
+
+/** What Show private key / Show recovery phrase displays. Never store, log or send it. */
+export type RevealedSecret = {
+  address: string;
+  /** base58 of the 64-byte secret key (seed + public key): the Phantom / Solflare import format. */
+  privateKey: string;
+  /** The 12/24-word phrase, only for a wallet created or imported from a phrase. */
+  phrase: string | null;
+};
+
+/**
+ * Decrypts one wallet's secret with the password typed right now, never with the key or master key
+ * already in memory, and never with Face ID. A wallet sealed under the SolPortal password needs that
+ * password (an old per-wallet password is not accepted here, even though its backup copy still opens
+ * with it); a wallet still waiting to move (legacy vault only) needs its own password.
+ * Throws WrongPasswordError for a wrong password. Refuses a secret that doesn't match the address.
+ */
+export async function revealWalletSecret(store: KeyValueStore, wallet: Pick<MainnetWallet, "address" | "vault">, password: string): Promise<RevealedSecret> {
+  if (!password) throw new WrongPasswordError();
+  const sealed = hasKeyring(store) ? sealedFor(store, wallet.address) : null;
+  let secret: StoredSecret;
+  if (sealed) {
+    const mk = await unwrapWithPassword(store, password);
+    try {
+      secret = await openSealedSecret(mk, sealed);
+    } finally {
+      wipe(mk);
+    }
+  } else if (wallet.vault) {
+    secret = JSON.parse(await decryptVault(wallet.vault.blob, password)) as StoredSecret;
+  } else {
+    throw new Error("This wallet can't be opened on this device.");
+  }
+  const kp = keypairFromStored(secret);
+  try {
+    if (kp.publicKey.toBase58() !== wallet.address) throw new Error("This wallet doesn't match its address. Nothing is shown.");
+    return { address: wallet.address, privateKey: secretKeyToBase58(kp), phrase: secret.kind === "mnemonic" ? secret.phrase : null };
+  } finally {
+    // web3.js hands out copies of secretKey; wipe the bytes it keeps (best effort, as in mainnet.ts).
+    (kp as unknown as { _keypair?: { secretKey?: Uint8Array } })._keypair?.secretKey?.fill(0);
+  }
 }
 
 /* ---------------- Face ID (WebAuthn PRF) ---------------- */

@@ -41,8 +41,10 @@ import { summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
 import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
-import { checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../shared/domain-risk.ts";
+import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, isLocalDevHost, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
+import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
 import {
+  batchCap,
   betaCheck,
   type BetaCheck,
   checkChain,
@@ -286,9 +288,34 @@ async function betaChecks(p: Pending, summaries: TxSummary[]): Promise<BetaCheck
   return summaries.map((s, i) => betaCheck(s, p.network, tokens[i]));
 }
 
-/** Phishing / lookalike check for the requesting site (H5): local rules + the server blocklist. */
+const BLOCKLIST_TTL_MS = 6 * 60 * 60_000;
+const downloadBlocklist = blocklistDownloader(PRICES_ORIGIN);
+
+/**
+ * The public phishing blocklist, kept in extension storage and refreshed at most every 6 hours.
+ * The download is the same for every user and carries no site data. It is always combined with the
+ * snapshot shipped in the extension, so a server outage never turns the check off (fails closed to
+ * the snapshot plus the last stored copy).
+ */
+async function phishingBlocklist(): Promise<string[]> {
+  const { blocklist, blocklistAt } = (await chrome.storage.local.get(["blocklist", "blocklistAt"])) as {
+    blocklist?: unknown;
+    blocklistAt?: unknown;
+  };
+  const cached = Array.isArray(blocklist) ? (blocklist as string[]) : null;
+  if (cached && typeof blocklistAt === "number" && Date.now() - blocklistAt < BLOCKLIST_TTL_MS)
+    return pickBlocklist(null, cached, BLOCKLIST_SNAPSHOT);
+  const fresh = await downloadBlocklist().catch(() => null);
+  if (fresh && fresh.length) await chrome.storage.local.set({ blocklist: fresh, blocklistAt: Date.now() });
+  return pickBlocklist(fresh, cached, BLOCKLIST_SNAPSHOT);
+}
+
+/**
+ * Phishing / lookalike check for the requesting site (H5): local rules plus the downloaded
+ * blocklist, both evaluated here on the device. The site's address is never sent anywhere.
+ */
 function domainRiskOf(p: Pending): Promise<DomainRisk> {
-  return checkDomainRisk(p.origin, domainRiskFetcher(PRICES_ORIGIN));
+  return checkDomainRisk(p.origin, localBlocklistRisk(phishingBlocklist));
 }
 
 /** Mainnet beta checks, enforced here as well as in the approval window. */
@@ -311,7 +338,10 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
       );
     }
   }
-  for (const st of await betaChecks(p, summaries)) {
+  const checks = await betaChecks(p, summaries);
+  const batch = batchCap(checks, p.network);
+  if (batch.overCap) throw new Error(batch.reason ?? OVER_CAP_MESSAGE);
+  for (const st of checks) {
     if (st.blocked.length) throw new Error(st.reason ?? "Blocked for your safety.");
     if (st.overCap) throw new Error(st.reason ?? OVER_CAP_MESSAGE);
     if (st.needsSimAck && !ackSimFailure)
@@ -328,8 +358,14 @@ async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
       `SolPortal is now on ${NETWORKS[now].label}, but this request was for ${NETWORKS[p.network].label}. Ask the site to send it again.`,
     );
   }
-  if (p.network === "mainnet" && domainBlocksOnMainnet(await domainRiskOf(p))) {
-    throw new Error(`Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`);
+  if (p.network === "mainnet") {
+    const risk = await domainRiskOf(p);
+    if (domainBlocksOnMainnet(risk))
+      throw new Error(
+        isLocalDevHost(risk.host)
+          ? `Blocked: local sites (${p.origin}) only work on Devnet. Nothing was signed.`
+          : `Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`,
+      );
   }
   await enforceMainnetLimits(p, ackSimFailure);
   const connection = connectionFor(p.network);

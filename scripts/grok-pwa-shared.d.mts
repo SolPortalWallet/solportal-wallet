@@ -41,6 +41,8 @@ export type GrokHeadContext = {
   host?: string | null;
   cwd?: string;
   site?: OgSite;
+  /** false: never inject (and strip) the grok.com extensions.js banner script. */
+  extensions?: boolean;
 };
 
 export declare function readOgSite(cwd?: string): OgSite;

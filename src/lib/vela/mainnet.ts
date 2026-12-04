@@ -39,7 +39,9 @@ import {
   migrateWallet,
   newMasterKey,
   openSealed,
+  passwordLockRemaining,
   readKeyring,
+  revealWalletSecret,
   removeSealed,
   sealSecret,
   sealedFor,
@@ -49,10 +51,13 @@ import {
   walletStatus,
   webAuthnPrf,
   wipe,
+  withPasswordGuard,
   writeSealed,
   type FaceIdSetupResult,
   type PrfAuthenticator,
+  type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
+export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 import {
   assertPriorityWithinCap,
   pickPriorityMicroLamports,
@@ -312,10 +317,33 @@ export async function switchWallet(id: string): Promise<void> {
   }
 }
 
+/** Re-wraps the master key under a new password. The current password is checked under the wrong-password guard. */
 export async function changeAppPassword(current: string, next: string): Promise<void> {
-  await changeKeyringPassword(localStorage, current, next);
+  await withPasswordGuard(localStorage, () => changeKeyringPassword(localStorage, current, next));
   clearPasswordUpgrade(localStorage, sessionStore());
   notify();
+}
+
+/**
+ * Show private key / recovery phrase for the ACTIVE wallet. Always decrypts again with the password
+ * typed now (even while unlocked; Face ID doesn't count), under the wrong-password guard. The result
+ * is returned to the caller only: never kept here, stored, logged or sent anywhere.
+ */
+export async function revealActiveSecret(password: string): Promise<RevealedSecret> {
+  const active = activeWallet(localStorage);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  const revealed = await withPasswordGuard(localStorage, () => revealWalletSecret(localStorage, active, password));
+  touch();
+  return revealed;
+}
+
+/** Milliseconds left before the password can be tried again (0 when it can). */
+export function passwordLockRemainingMs(): number {
+  try {
+    return passwordLockRemaining(localStorage);
+  } catch {
+    return 0;
+  }
 }
 
 /**
@@ -689,6 +717,16 @@ export async function landSigned(raw: Uint8Array, lastValidBlockHeight: number, 
 }
 
 /**
+ * For a transaction an outside wallet already sent itself (Wallet Standard signAndSendTransaction):
+ * polls until confirmed / failed / expired. "Rebroadcast" just returns the known signature.
+ */
+export async function awaitWalletSent(signature: string, lastValidBlockHeight: number, onSent?: (sig: string) => void): Promise<string> {
+  const rpc: LandingRpc = { send: async () => signature, poll: pollBatch };
+  const res = await landTransaction({ raw: new Uint8Array(), lastValidBlockHeight, rpc, onSent });
+  return res.signature;
+}
+
+/**
  * Signs with the in-memory key and lands it. The blockhash is fetched right here, just before
  * signing (the review could be a minute old); amount, recipient and priority stay as reviewed.
  */
@@ -784,9 +822,26 @@ export async function getTokenAccounts(address: string): Promise<MainnetTokenAcc
   return out;
 }
 
-export type MainnetTx = { signature: string; at: number | null; ok: boolean };
+export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };
 
 export async function recentTxs(address: string): Promise<MainnetTx[]> {
-  const list = await conn().getSignaturesForAddress(new PublicKey(address), { limit: 10 }, "confirmed");
-  return list.map((s) => ({ signature: s.signature, at: s.blockTime ? s.blockTime * 1000 : null, ok: !s.err }));
+  const owner = new PublicKey(address);
+  const list = await conn().getSignaturesForAddress(owner, { limit: 10 }, "confirmed");
+  let deltas: Array<number | null> = list.map(() => null);
+  try {
+    const parsed = await conn().getParsedTransactions(
+      list.map((s) => s.signature),
+      { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
+    );
+    deltas = parsed.map((tx) => {
+      const meta = tx?.meta;
+      if (!tx || !meta) return null;
+      const i = tx.transaction.message.accountKeys.findIndex((k) => k.pubkey.toBase58() === address);
+      if (i < 0 || meta.preBalances[i] === undefined || meta.postBalances[i] === undefined) return null;
+      return meta.postBalances[i] - meta.preBalances[i];
+    });
+  } catch {
+    /* amounts are best-effort; the list still shows */
+  }
+  return list.map((s, i) => ({ signature: s.signature, at: s.blockTime ? s.blockTime * 1000 : null, ok: !s.err, deltaLamports: deltas[i] ?? null }));
 }

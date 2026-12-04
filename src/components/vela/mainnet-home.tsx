@@ -16,7 +16,8 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { AssetRow, Quick } from "@/components/vela/home";
+import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
+import { isSolanaAddress } from "@/lib/vela/address";
 
 const GOLD = "#e0b86a";
 
@@ -24,7 +25,7 @@ const GOLD = "#e0b86a";
  * Home while the Mainnet Wallet is active, laid out like the Playground Home: balance card in USD
  * (real SOL + priced tokens), the chart replaying real price history for what the wallet holds now,
  * the same quick actions and the asset list with logos. Read-only from the address; signing happens
- * only inside the Mainnet Wallet, Swap and Incinerator screens. The pill switches to the Playground.
+ * only inside the Mainnet Wallet, Swap and Incinerator screens. The Playground is behind Practice mode (More > Help).
  */
 export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
@@ -52,6 +53,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market))],
   );
   const total = portfolio.totalUsd;
+  const [query, setQuery] = useState("");
+  const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.mint }));
   const [range, setRange] = useState<PortfolioRange>("1D");
   const history = usePortfolioHistory(total ? portfolio.chartHoldings : [], total ?? 0, range);
   const showChart = !error && Boolean(total);
@@ -76,10 +79,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
 
   return (
     <div className="px-5 pt-5 pb-6">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <SectionLabel>Mainnet</SectionLabel>
-        <NetworkPill network={net.network} onChange={net.setNetwork} />
-      </div>
+      {net.showPill ? (
+        <div className="mb-3 flex items-center justify-between gap-2">
+          <SectionLabel>Mainnet</SectionLabel>
+          <NetworkPill network={net.network} onChange={net.setNetwork} />
+        </div>
+      ) : null}
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
 
       <BalanceCard
@@ -134,7 +139,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
       </div>
 
-      <HomeBanners />
+      <HomeBanners mainnet />
 
       <div className="mt-6 flex items-end justify-between">
         <SectionLabel>Assets</SectionLabel>
@@ -148,11 +153,16 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           Swap
         </button>
       </div>
+      <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
+        {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.map((row) => row.mint)} /> : null}
+        {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && !isSolanaAddress(query.trim()) ? (
+          <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
+        ) : null}
         {portfolio.rows.length === 0 ? (
           <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
         ) : (
-          portfolio.rows.map((row) => (
+          visibleRows.map((row) => (
             <AssetRow
               key={row.key}
               mint={row.mint}

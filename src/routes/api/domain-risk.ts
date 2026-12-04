@@ -3,7 +3,8 @@ import { domainRiskFor } from "@/lib/vela/domain-risk.server";
 
 /**
  * GET /api/domain-risk?host=<origin or host> -> { host, level, reasons, lookalikeOf?, listed }.
- * Used before a dApp connects to or asks the wallet to sign. Read-only and cacheable.
+ * Deprecated: kept only for extension 0.2.2 and older. Current builds download the whole list from
+ * /api/domain-blocklist and check sites on the device, so they never send the site to the server.
  */
 export const Route = createFileRoute("/api/domain-risk")({
   server: {

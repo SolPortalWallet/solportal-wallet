@@ -18,6 +18,8 @@ import { decodeTxRisks, mergeRisks, parseTokenAccountState, stateChangeRisks, ty
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
+export const MEMO_PROGRAMS = new Set(["MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo"]);
 
 export type TokenChange = {
   mint: string;
@@ -36,6 +38,12 @@ export type TxSummary = {
   solTransfers: Array<{ from: string; to: string; sol: number }>;
   /** Native SOL the decoded System transfers send out of the signer's account (to someone else). */
   decodedOutSol: number;
+  /**
+   * True when every instruction is a decoded System Transfer, a Compute Budget instruction or a
+   * Memo, so decodedOutSol accounts for everything that can leave the wallet even without a
+   * simulation. Anything else (another program, CreateAccount, TransferWithSeed...) makes it false.
+   */
+  onlyDecodedTransfers?: boolean;
   lookupTables: string[];
   simulation:
     | { ok: true; solDelta: number; feeSol: number; tokenChanges: TokenChange[]; logs: string[]; unitsConsumed?: number }
@@ -107,11 +115,20 @@ export async function summarizeTx(
 
   const programs = new Set<string>();
   const solTransfers: TxSummary["solTransfers"] = [];
+  let onlyDecodedTransfers = true;
   for (const ix of msg.compiledInstructions) {
     const programId = all[ix.programIdIndex];
-    if (!programId) continue;
-    programs.add(programId.toBase58());
+    if (!programId) {
+      onlyDecodedTransfers = false;
+      continue;
+    }
+    const pid = programId.toBase58();
+    programs.add(pid);
+    if (pid !== COMPUTE_BUDGET_PROGRAM && !MEMO_PROGRAMS.has(pid) && !programId.equals(SystemProgram.programId)) {
+      onlyDecodedTransfers = false;
+    }
     if (programId.equals(SystemProgram.programId)) {
+      let decoded = false;
       try {
         const keysForIx = ix.accountKeyIndexes.map((i) => ({
           pubkey: all[i]!,
@@ -122,10 +139,12 @@ export async function summarizeTx(
         if (SystemInstruction.decodeInstructionType(instruction) === "Transfer") {
           const t = SystemInstruction.decodeTransfer(instruction);
           solTransfers.push({ from: t.fromPubkey.toBase58(), to: t.toPubkey.toBase58(), sol: Number(t.lamports) / 1e9 });
+          decoded = true;
         }
       } catch {
         /* not a decodable system ix */
       }
+      if (!decoded) onlyDecodedTransfers = false;
     }
   }
 
@@ -148,6 +167,7 @@ export async function summarizeTx(
       programs: [...programs],
       solTransfers,
       decodedOutSol,
+      onlyDecodedTransfers,
       lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
       simulation: { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] },
       warnings,
@@ -220,6 +240,7 @@ export async function summarizeTx(
     programs: [...programs],
     solTransfers,
     decodedOutSol,
+    onlyDecodedTransfers,
     lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
     simulation,
     warnings,

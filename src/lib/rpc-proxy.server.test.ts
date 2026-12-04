@@ -16,7 +16,7 @@ import {
 } from "./rpc-proxy.server.ts";
 
 const KEY = "test-secret-helius-key";
-const URL_ = "https://solportal-wallet.vercel.app/api/rpc";
+const URL_ = "https://app.solportalwallet.com/api/rpc";
 const EXT = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
 const originalKey = process.env.HELIUS_API_KEY;
 const originalOrigins = process.env.RPC_ALLOWED_ORIGINS;
@@ -164,10 +164,20 @@ describe("rpc-proxy.server", () => {
 
   it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
     assert.ok(isAllowedOrigin(EXT, URL_));
-    // Extensions that are not listed in RPC_ALLOWED_ORIGINS are refused (H4).
-    assert.ok(!isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    // Firefox install origins are random per install, so any well-formed moz-extension UUID is allowed.
+    assert.ok(isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666", URL_));
+    assert.ok(!isAllowedOrigin("moz-extension://not-a-uuid", URL_));
+    assert.ok(!isAllowedOrigin("moz-extension://3f2a1b4c-1111-2222-3333-444455556666.evil", URL_));
+    // Chrome extensions that are not listed in RPC_ALLOWED_ORIGINS are refused (H4).
     assert.ok(!isAllowedOrigin("chrome-extension://otherextensionidotherextensionid", URL_));
+    assert.ok(isAllowedOrigin("https://app.solportalwallet.com", URL_));
+    assert.ok(isAllowedOrigin("https://solportalwallet.com", URL_));
+    assert.ok(isAllowedOrigin("https://www.solportalwallet.com", URL_));
     assert.ok(isAllowedOrigin("https://solportal-wallet.vercel.app", URL_));
+    assert.ok(isAllowedOrigin("https://solportalwallet.com", "https://solportal-wallet.vercel.app/api/rpc"));
+    assert.ok(isAllowedOrigin("https://solportal-wallet.vercel.app", "https://solportalwallet.com/api/rpc"));
+    assert.ok(isAllowedOrigin("https://app.solportalwallet.com", "https://solportalwallet.com/api/rpc"));
+    assert.ok(isAllowedOrigin("https://solportalwallet.com", "https://app.solportalwallet.com/api/rpc"));
     assert.ok(isAllowedOrigin("http://localhost:4173", "http://localhost:4173/api/rpc"));
     assert.ok(!isAllowedOrigin("https://evil.example", URL_));
     assert.ok(!isAllowedOrigin("chrome-extension://", URL_));
@@ -239,7 +249,9 @@ describe("rpc-proxy.server", () => {
     assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: null }), { fetch: m.fn })).status, 403);
     assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "null" }), { fetch: m.fn })).status, 403);
     assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "https://solportal-wallet.vercel.app" }), { fetch: m.fn })).status, 200);
-    assert.equal(m.calls.length, 1);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "https://solportalwallet.com" }), { fetch: m.fn })).status, 200);
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { origin: "https://app.solportalwallet.com" }), { fetch: m.fn })).status, 200);
+    assert.equal(m.calls.length, 3);
   });
 
   it("H4: every call in a batch counts against the per-IP limit", async () => {
