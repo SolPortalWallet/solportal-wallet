@@ -1,5 +1,5 @@
 /**
- * Builds, simulates and sends Mainnet Incinerator transactions (burn + close, 5% fee to the fee
+ * Builds, simulates and sends Mainnet Incinerator transactions (burn + close, 2% fee to the fee
  * wallet in the same transaction). Nothing is signed until the user swipes; each batch is
  * rebuilt with a fresh blockhash right before signing and re-checked instruction by instruction.
  */

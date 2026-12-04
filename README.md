@@ -6,7 +6,7 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 ## What's live
 
-**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (5% of reclaimed rent), and Wallet X-ray. During the beta, each send or swap is capped at 0.5 SOL (`MAINNET_BETA_CAP_SOL` in `extension/src/shared/networks.ts`).
+**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), and Wallet X-ray. During the beta, each send or swap is capped at 0.5 SOL (`MAINNET_BETA_CAP_SOL` in `extension/src/shared/networks.ts`).
 
 On a device with a Mainnet wallet, the Playground is tucked behind Practice mode (`src/lib/vela/network.ts`), so the everyday UI is Mainnet.
 
@@ -97,7 +97,7 @@ Open [http://localhost:8080](http://localhost:8080).
 
 1. On the first screen, create a mainnet wallet or import a recovery phrase. This is real mainnet — treat the phrase like cash.
 2. Home shows your mainnet balance. Swap, Explore, and Market are the other tabs. Explore → Trending lists real Solana dapps (ranked with DefiLlama TVL and volume), plus live DEX pairs and perp markets. Tapping a dapp opens the real site; tapping a pair prefills Swap.
-3. Home has Send, Receive, Swap, and Stake. Tap an asset to open Swap with that token prefilled. The Incinerator finds dead/dust tokens and empty accounts and reclaims the rent on-chain (5% fee). Collectibles, Buy, Watch a wallet, and Wallet X-ray live under More.
+3. Home has Send, Receive, Swap, and Stake. Tap an asset to open Swap with that token prefilled. The Incinerator finds dead/dust tokens and empty accounts and reclaims the rent on-chain (2% fee). Collectibles, Buy, Watch a wallet, and Wallet X-ray live under More.
 4. Approving a swap or a send broadcasts a real mainnet transaction. Each one is capped at 0.5 SOL during the beta.
 
 Stop the server with Ctrl+C.
@@ -116,7 +116,7 @@ The app keeps wallet state in the browser (`localStorage`). Fixed demo prices ar
 
 - `HELIUS_API_KEY` — server-only (never `VITE_`). Enables live USD prices, token logos, 24h change, live swap quotes, staking data (epoch, native stake accounts), and the read-only "Watch an address" view (paste any public Solana address; no keys, nothing is signed or broadcast). Leave unset to fall back to demo prices and fallback APYs. Also powers `/api/rpc`, the Solana mainnet JSON-RPC proxy the browser extension uses (allowlisted methods, batches up to 10, ~100 KB bodies, ~60 req/min per IP, CORS for extension origins and the app); without the key it answers HTTP 503 "RPC not configured".
 - `VITE_FEE_WALLET_ADDRESS` / `FEE_WALLET_ADDRESS` — public fee-collection wallet (not a secret). Defaults to `GD5z4HJRrG6MTwrtceeu3W7mtHwZp7vBtQGkCHJrjJ2c`. Swap quotes show this wallet and its associated token accounts as the Jupiter fee recipient. On mainnet, 0.85% of each swap is sent here.
-- `VITE_INCINERATOR_FEE_BPS` / `INCINERATOR_FEE_BPS` — optional fee on incinerator reclaimed SOL, in basis points. Defaults to `500` (5%). Shown clearly on the review sheet. On mainnet, this fee is taken in the same transaction.
+- `VITE_INCINERATOR_FEE_BPS` / `INCINERATOR_FEE_BPS` — optional fee on incinerator reclaimed SOL, in basis points. Defaults to `200` (2%). Shown clearly on the review sheet. On mainnet, this fee is taken in the same transaction.
 - `DATABASE_URL` — optional, only used by the template's unused database helper. Leave it unset locally.
 - `KV_REST_API_URL` / `KV_REST_API_TOKEN` (primary), or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (fallback) — optional. When either write pair is set, rate limits on `/api/rpc`, `/api/xray`, `/api/frame-check`, `/api/swap-build`, `/api/support` and `/api/devnet-faucet` are stored in Upstash Redis and shared across Vercel instances (audit L1). The Vercel Marketplace integration injects the KV_ pair (plus `KV_REST_API_READ_ONLY_TOKEN`, `KV_URL`, and `REDIS_URL`, which this app does not use for rate limits). Leave both write pairs unset to keep the in-memory fallback (local dev and preview). If Redis is unreachable, errors, or takes longer than 300ms, each instance falls back to its own in-memory limits, so during an outage the limits fail open per instance rather than staying shared.
 - `VITE_AUTH_ENABLED` — shipped as `"false"` in `.grok/app-env.json`. The wallet has no sign-in; the Better Auth scaffold was removed (M7).

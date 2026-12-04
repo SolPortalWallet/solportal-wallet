@@ -1,7 +1,7 @@
 /**
  * Standalone Incinerator for outside wallets (/burn). Connect Phantom, Solflare, Backpack or any
  * Wallet Standard wallet, close empty token accounts (and burn picked dust), reclaim the rent.
- * Same transactions and same 5% fee as the Mainnet Incinerator; no SolPortal wallet needed.
+ * Same transactions and same 2% fee as the Mainnet Incinerator; no SolPortal wallet needed.
  * Nothing is signed until the user approves in their own wallet. Currently in beta.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

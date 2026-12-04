@@ -48,12 +48,12 @@ describe("isDeadCoin", () => {
 });
 
 describe("incinerator fees", () => {
-  it("defaults to 5% of rent plus swap proceeds", () => {
+  it("defaults to 2% of rent plus swap proceeds", () => {
     assert.equal(incineratorFeeBps(), DEFAULT_INCINERATOR_FEE_BPS);
     const rent = TOKEN_ACCOUNT_RENT_SOL * 2;
     const swap = 0.01;
-    const fee = feeOnReclaimed(rent, swap, 500);
-    assert.ok(Math.abs(fee - (rent + swap) * 0.05) < 1e-12);
+    const fee = feeOnReclaimed(rent, swap, 200);
+    assert.ok(Math.abs(fee - (rent + swap) * 0.02) < 1e-12);
     const plan = summarizePlan(
       [
         item({ mint: "mint1", symbol: "WIF", amount: 4, valueUsd: 0.5, swapSol: 0.01, action: "swap" }),
