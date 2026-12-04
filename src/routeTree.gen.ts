@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
+import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
@@ -58,6 +59,11 @@ const BurnRoute = BurnRouteImport.update({
 const TokenCheckRoute = TokenCheckRouteImport.update({
   id: '/token-check',
   path: '/token-check',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WrappedRoute = WrappedRouteImport.update({
+  id: '/wrapped',
+  path: '/wrapped',
   getParentRoute: () => rootRouteImport,
 } as any)
 const XrayRoute = XrayRouteImport.update({
@@ -225,6 +231,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
+  '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -262,6 +269,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
+  '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -300,6 +308,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
+  '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
@@ -339,6 +348,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/token-check'
+    | '/wrapped'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -376,6 +386,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/token-check'
+    | '/wrapped'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -413,6 +424,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/token-check'
+    | '/wrapped'
     | '/xray'
     | '/api/client-error'
     | '/api/devnet'
@@ -451,6 +463,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
   TokenCheckRoute: typeof TokenCheckRoute
+  WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
@@ -506,6 +519,13 @@ declare module '@tanstack/react-router' {
       path: '/token-check'
       fullPath: '/token-check'
       preLoaderRoute: typeof TokenCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/wrapped': {
+      id: '/wrapped'
+      path: '/wrapped'
+      fullPath: '/wrapped'
+      preLoaderRoute: typeof WrappedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/xray': {
@@ -739,6 +759,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
   TokenCheckRoute: TokenCheckRoute,
+  WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
