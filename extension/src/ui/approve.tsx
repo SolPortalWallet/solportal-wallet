@@ -2,9 +2,9 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { batchCap, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
-import type { DomainRisk } from "../shared/domain-risk.ts";
+import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -76,6 +76,7 @@ function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: 
           {r.message}
         </p>
       ))}
+      {cap.blocked.some((r) => r.kind === "unverifiable") && <p className="err" data-testid="sim-blind">{SIM_BLIND_MESSAGE}.</p>}
       {cap.blocked.length > 0 && <p className="limit">Approve is disabled on Mainnet for this transaction.</p>}
       {cap.overCap && (
         <p className="limit">
@@ -167,13 +168,14 @@ function App() {
   const isTx = p.params.method !== "standard:connect" && p.params.method !== "solana:signMessage";
   // The background computes the checks with token prices; fall back to SOL-only + risks locally.
   const caps = Array.isArray(summaries) ? summaries.map((s, i) => checks?.[i] ?? betaCheck(s, network)) : [];
-  const overCap = caps.some((c) => c.overCap);
+  const batch = batchCap(caps, network);
+  const overCap = caps.some((c) => c.overCap) || batch.overCap;
   const blocked = caps.some((c) => c.blocked.length > 0);
   const needsSimAck = caps.some((c) => c.needsSimAck);
   const simFailed = Array.isArray(summaries) && summaries.some((s) => !s.simulation.ok);
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
-  const domainBlocked = isMainnet && data.domainRisk?.level === "danger";
+  const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
   const networkChanged = !!data.currentNetwork && data.currentNetwork !== network;
   // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
   const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
@@ -185,7 +187,7 @@ function App() {
         {isMainnet ? (
           <>
             SOLANA MAINNET
-            <small>Real funds · beta, not audited · limit {MAINNET_BETA_CAP_SOL} SOL per transaction</small>
+            <small>Real funds · beta, not audited · limit {MAINNET_BETA_CAP_SOL} SOL per approval</small>
           </>
         ) : (
           "SOLANA DEVNET · test network"
@@ -242,6 +244,12 @@ function App() {
             {isMainnet && <p className="limit">Approve is disabled: the beta limit cannot be checked without a preview.</p>}
           </div>
         ))}
+      {batch.overCap && (
+        <div className="card warn" data-testid="batch-over-cap" role="alert">
+          <p className="limit">{batch.reason}</p>
+          <p className="muted">The beta limit covers everything in one approval. Ask the site to send less.</p>
+        </div>
+      )}
       {isMainnet && needsSimAck && !overCap && !blocked && (
         <div className="card warn" data-testid="sim-warning">
           <p className="limit">{simFailed ? "Simulation did not succeed on Mainnet." : "Some tokens leaving your wallet have no price, so the beta limit can't be checked."}</p>

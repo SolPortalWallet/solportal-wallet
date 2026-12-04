@@ -454,7 +454,10 @@ export function injectGrokPwaHead(html, ctx = {}) {
   // <meta name="share-card" content="route">; its og:/twitter: tags are kept as-is.
   const routeCard = hasRouteShareCard(html);
   let next = routeCard ? html : stripShareMetaTags(html);
-  if (!readGrokExtensionsEnabled()) next = stripGrokExtensionsScript(next);
+  // ctx.extensions === false (the deployed middleware) turns the third-party banner script off
+  // regardless of VITE_GROK_EXTENSIONS; otherwise the env flag decides, as before.
+  const extensionsEnabled = ctx.extensions === false ? false : readGrokExtensionsEnabled();
+  if (!extensionsEnabled) next = stripGrokExtensionsScript(next);
 
   const missing = grokPwaHeadTags(appName)
     .filter(([key]) => {
@@ -471,7 +474,7 @@ export function injectGrokPwaHead(html, ctx = {}) {
     );
   }
 
-  if (readGrokExtensionsEnabled() && !next.includes("/grok-app-builder/extensions.js")) {
+  if (extensionsEnabled && !next.includes("/grok-app-builder/extensions.js")) {
     missing.push(...grokExtensionsHeadTags(projectId));
   } else if (projectId && !next.includes('name="grok-project-id"')) {
     missing.push(`<meta name="grok-project-id" content="${escapeHtml(projectId)}">`);
@@ -522,6 +525,7 @@ export function createHeadInjector(ctx = {}) {
       host: normalized.host,
       cwd: normalized.cwd,
       site: normalized.site,
+      extensions: ctx.extensions,
     });
 
   return {

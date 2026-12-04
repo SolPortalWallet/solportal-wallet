@@ -61,7 +61,15 @@ export const RPC_MAX_FEE_ACCOUNTS = 128;
 export const RPC_MAX_SIM_ACCOUNTS = 64;
 /** A serialized transaction is at most 1232 bytes: ~1644 chars base64, ~1700 base58. */
 export const RPC_MAX_TX_CHARS = 1_700;
-export const APP_ORIGIN = "https://solportal-wallet.vercel.app";
+/** Canonical public origin (app subdomain). */
+export const APP_ORIGIN = "https://app.solportalwallet.com";
+/** Canonical origin plus the apex, www host and the Vercel alias, so the landing domain and older clients still work. */
+export const APP_ORIGINS = [
+  APP_ORIGIN,
+  "https://solportalwallet.com",
+  "https://www.solportalwallet.com",
+  "https://solportal-wallet.vercel.app",
+] as const;
 
 const HELIUS_MAINNET = "https://mainnet.helius-rpc.com/";
 
@@ -78,6 +86,8 @@ type RpcError = { jsonrpc: "2.0"; id: Id; error: { code: number; message: string
 function rpcError(id: Id, code: number, message: string): RpcError {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
+
+const MOZ_EXTENSION_ORIGIN = /^moz-extension:\/\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /**
  * Extra origins allowed to call the proxy, from RPC_ALLOWED_ORIGINS (comma-separated exact origins,
@@ -97,8 +107,11 @@ export function extraAllowedOrigins(): string[] {
  */
 export function isAllowedOrigin(origin: string, requestUrl: string, extra: string[] = extraAllowedOrigins()): boolean {
   if (!origin || origin === "null") return false;
-  if (origin === APP_ORIGIN) return true;
+  if ((APP_ORIGINS as readonly string[]).includes(origin)) return true;
   if (extra.includes(origin)) return true;
+  // Firefox gives every install its own random moz-extension://<uuid> origin, so it can't be listed.
+  // Allow that exact shape; the method allowlist, param caps and per-IP/global rate limits still apply.
+  if (MOZ_EXTENSION_ORIGIN.test(origin)) return true;
   try {
     return origin === new URL(requestUrl).origin;
   } catch {

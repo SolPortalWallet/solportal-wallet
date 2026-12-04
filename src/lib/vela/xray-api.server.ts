@@ -23,7 +23,7 @@
  *   retryAfter seconds) · 502 scan_failed · 503 unavailable.
  */
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
-import { APP_ORIGIN } from "@/lib/rpc-proxy.server";
+import { APP_ORIGINS } from "@/lib/rpc-proxy.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XrayNotWalletError, isXrayWarm, loadXray, type XrayDeps } from "@/lib/vela/xray.server";
 import { summaryFromReport } from "@/lib/vela/xray-share";
@@ -101,9 +101,9 @@ export async function takeXrayIpScan(ip: string, now: number): Promise<{ ok: boo
   return { ok: result.ok, retryAfterSec: result.retryAfterSec };
 }
 
-/** Soft first-party signal: Origin or Referer origin is the app or this request's host. Spoofable. */
+/** Soft first-party signal: Origin or Referer origin is a known app origin or this request's host. Spoofable. */
 export function isXrayFirstParty(request: Request): boolean {
-  const allowed = new Set<string>([APP_ORIGIN]);
+  const allowed = new Set<string>(APP_ORIGINS);
   try {
     allowed.add(new URL(request.url).origin);
   } catch {

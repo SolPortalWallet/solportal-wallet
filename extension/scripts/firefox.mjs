@@ -22,7 +22,9 @@ m.browser_specific_settings = {
   gecko: {
     id: "wallet@solportal.app",
     strict_min_version: "140.0",
-    // Signed transactions and public addresses go to the Solana RPC the user selected.
+    // Signed transactions and public addresses go to the Solana RPC the user selected, and the token
+    // mints of a Mainnet transaction go to SolPortal's price service. The phishing check runs on the
+    // device against a downloaded list, so no browsing or website-activity data leaves the device.
     data_collection_permissions: { required: ["financialAndPaymentInfo"] },
   },
 };

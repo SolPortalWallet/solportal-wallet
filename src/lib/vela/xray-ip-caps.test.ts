@@ -61,7 +61,7 @@ describe("M2 per-IP X-ray caps", () => {
 
   it("handleXrayRequest applies the per-IP cold cap with 429 rate_limited; cache hits skip it", async () => {
     const req = (address: string, ip: string) =>
-      new Request(`https://solportal-wallet.vercel.app/api/xray?address=${address}`, {
+      new Request(`https://app.solportalwallet.com/api/xray?address=${address}`, {
         headers: { "x-forwarded-for": ip },
       });
     const deps = {

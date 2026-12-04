@@ -57,7 +57,7 @@ export function VelaApp() {
   return (
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
       <Atmosphere />
-      <section className="relative z-10 mx-auto flex h-dvh w-full max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
+      <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
         <div className="min-h-0 flex-1 overflow-y-auto">
           {inApp ? <WalletBody tab={tab} /> : <Onboarding />}
         </div>

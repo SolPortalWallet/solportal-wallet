@@ -7,7 +7,7 @@
 import type { TokenChange, TxSummary } from "./summary.ts";
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
-export const PRICES_ORIGIN = "https://solportal-wallet.vercel.app";
+export const PRICES_ORIGIN = "https://app.solportalwallet.com";
 
 /** USD per whole token, keyed by mint. Must include SOL_MINT to convert. */
 export type UsdPrices = Record<string, number | null | undefined>;

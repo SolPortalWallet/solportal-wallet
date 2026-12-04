@@ -13,7 +13,7 @@ import type { TxRisk } from "./tx-risk.ts";
 
 export type Network = "devnet" | "mainnet";
 
-export const MAINNET_RPC = "https://solportal-wallet.vercel.app/api/rpc";
+export const MAINNET_RPC = "https://app.solportalwallet.com/api/rpc";
 export const DEVNET_RPC = "https://api.devnet.solana.com";
 
 export const NETWORKS: Record<
@@ -37,8 +37,8 @@ export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
 export const MAINNET_BETA_CAP_SOL = 0.5;
 /** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
 export const TERMS_VERSION = "2026-12-01";
-export const TERMS_URL = "https://solportal-wallet.vercel.app/terms.html";
-export const PRIVACY_URL = "https://solportal-wallet.vercel.app/privacy.html";
+export const TERMS_URL = "https://app.solportalwallet.com/terms.html";
+export const PRIVACY_URL = "https://app.solportalwallet.com/privacy.html";
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {
@@ -82,8 +82,13 @@ export type CapInput = {
   signerIsFeePayer: boolean;
   /** Native SOL sent out of the wallet by decoded System transfers (offline decode). */
   decodedOutSol: number;
+  /** Every instruction is a decoded System Transfer, Compute Budget or Memo (see TxSummary). */
+  onlyDecodedTransfers?: boolean;
   simulation: { ok: true; solDelta: number; feeSol: number } | { ok: false };
 };
+
+export const SIM_BLIND_MESSAGE =
+  "The simulation failed and this transaction calls programs SolPortal can't read, so it can't check what leaves your wallet. Mainnet beta won't sign it";
 
 export type CapStatus = {
   /** Native SOL leaving the wallet, excluding the network fee (the larger of the simulation and the decoded transfers). */
@@ -154,6 +159,31 @@ export type BetaCheck = CapStatus & {
   reason: string | null;
 };
 
+export type BatchCap = {
+  /** SOL value (SOL and priced tokens) all transactions in one approval send out, summed. */
+  totalOutSol: number;
+  overCap: boolean;
+  reason: string | null;
+};
+
+/**
+ * The beta cap applies to one approval as a whole, not to each transaction in it (audit M1):
+ * signAllTransactions with 50 transactions of 0.49 SOL each would otherwise move ~24.5 SOL.
+ * Each transaction is simulated against the same starting state, so their outflows add up.
+ */
+export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, network: Network): BatchCap {
+  const totalOutSol = checks.reduce((sum, c) => sum + (Number.isFinite(c.totalOutSol) ? Math.max(0, c.totalOutSol) : 0), 0);
+  if (network !== "mainnet" || checks.length < 2) return { totalOutSol, overCap: false, reason: null };
+  const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  return {
+    totalOutSol,
+    overCap,
+    reason: overCap
+      ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL and tokens).`
+      : null,
+  };
+}
+
 /**
  * The full mainnet beta check for one transaction: native SOL (capStatus) + the SOL value of
  * token outflows against the cap, unpriced outflows need a confirm, and dangerous instructions
@@ -168,6 +198,11 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
     return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null };
   }
   const blocked = risks.filter((r) => r.level === "danger");
+  // Audit M2: with no simulation, only decoded System transfers are counted against the cap, so a
+  // site could fail simulation on purpose and move funds through its own program. Refuse that.
+  if (!s.simulation.ok && !s.onlyDecodedTransfers) {
+    blocked.push({ level: "danger", kind: "unverifiable", message: SIM_BLIND_MESSAGE });
+  }
   const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
   const needsSimAck = base.needsSimAck || tokens.unpriced.length > 0;
   const reason = blocked.length

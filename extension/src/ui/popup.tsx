@@ -137,7 +137,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       <p>Mainnet uses real SOL. Transactions are final once confirmed.</p>
       <ul className="muted" style={{ paddingLeft: 18, margin: "6px 0" }}>
         <li>SolPortal is in beta. We suggest starting with small amounts.</li>
-        <li>Beta limit: at most {MAINNET_BETA_CAP_SOL} SOL out per transaction.</li>
+        <li>Beta limit: at most {MAINNET_BETA_CAP_SOL} SOL out per approval.</li>
         <li>Back up your recovery phrase. SolPortal can't recover it for you.</li>
       </ul>
       <label className="check">
@@ -255,7 +255,7 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       </div>
       <div className="card">
         <p className="engraved">Send SOL ({net.label})</p>
-        {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_BETA_CAP_SOL} SOL per transaction.</p>}
+        {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_BETA_CAP_SOL} SOL per approval.</p>}
         <input placeholder="Recipient address" value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
         <input placeholder="Amount in SOL" inputMode="decimal" value={amount} style={{ marginTop: 8 }} onChange={(e) => setAmount(e.target.value)} />
         {overCap && <p className="limit">{OVER_CAP_MESSAGE}</p>}

@@ -6,7 +6,18 @@ import { betaCheck, MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../exte
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
-import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, domainRiskFetcher, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
+import { assessDomain, blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
+
+// The phishing blocklist is downloaded whole (same for everyone) and checked here, so the
+// server never sees which dApp the user opened. One download per page load; retried on failure.
+let blocklistLoad: Promise<string[] | null> | null = null;
+function webBlocklist(): Promise<string[] | null> {
+  blocklistLoad ??= blocklistDownloader("")().then((list) => {
+    if (!list) blocklistLoad = null;
+    return list;
+  });
+  return blocklistLoad;
+}
 import {
   advertisedChains,
   checkBridgeChain,
@@ -124,7 +135,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const [domainChecked, setDomainChecked] = useState(false);
   useEffect(() => {
     let live = true;
-    void checkDomainRisk(origin, domainRiskFetcher(""))
+    void checkDomainRisk(origin, localBlocklistRisk(webBlocklist))
       .then((r) => live && setDomain(r))
       .finally(() => live && setDomainChecked(true));
     return () => {
@@ -164,7 +175,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   // H1: SOL + token value against the cap; SetAuthority/Approve/foreign close/nonce etc. block.
   const caps = summaries.map((s, i) =>
     betaCheck(
-      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
+      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, onlyDecodedTransfers: s.onlyDecodedTransfers, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
       "mainnet",
       tokenValues[i],
     ),
