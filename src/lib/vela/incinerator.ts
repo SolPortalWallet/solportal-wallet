@@ -9,8 +9,8 @@ export const TOKEN_ACCOUNT_RENT_SOL = TOKEN_ACCOUNT_RENT_LAMPORTS / 1e9;
 /** Holdings at or below this USD value (or with no price) count as dead / dust. */
 export const DEAD_VALUE_USD = 1;
 
-/** Default platform fee on reclaimed SOL (rent + swap proceeds). 500 bps = 5%. */
-export const DEFAULT_INCINERATOR_FEE_BPS = 500;
+/** Default platform fee on reclaimed SOL (rent + swap proceeds). 200 bps = 2%. */
+export const DEFAULT_INCINERATOR_FEE_BPS = 200;
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 

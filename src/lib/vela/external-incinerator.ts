@@ -1,6 +1,6 @@
 /**
  * One-time Incinerator for an outside wallet (Phantom, Solflare, Backpack, any Wallet Standard
- * wallet). Same burn + close transactions and same 5% fee as the Mainnet Incinerator
+ * wallet). Same burn + close transactions and same 2% fee as the Mainnet Incinerator
  * (mainnet-incinerator-client.ts), built for a public key SolPortal holds no key for.
  *
  * SolPortal builds each batch unsigned, checks it instruction by instruction, hands the bytes to

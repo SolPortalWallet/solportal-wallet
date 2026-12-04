@@ -1,6 +1,6 @@
 /**
  * Mainnet Incinerator (beta): pure rules for what can be burned, what is selected by default,
- * how accounts are packed into transactions, and the 5% fee on reclaimed SOL.
+ * how accounts are packed into transactions, and the 2% fee (default) on reclaimed SOL.
  *
  * - Token and Token-2022 accounts both count. Closing an account returns all its lamports (the
  *   rent, ~0.00204 SOL for a plain account) to the wallet.
@@ -9,7 +9,7 @@
  * - Preselected: empty accounts only (nothing is burned, just rent reclaimed). Anything with a
  *   balance (priced dust, unpriced tokens, NFTs) is an explicit per-item choice, with its value
  *   shown, because burning destroys the tokens (audit M3).
- * - Each transaction is self-contained: its own burns and closes plus the 5% fee on exactly the
+ * - Each transaction is self-contained: its own burns and closes plus the fee on exactly the
  *   rent it reclaims, sent to the fee wallet in the same transaction.
  */
 
@@ -100,7 +100,7 @@ export function burnSummary(items: BurnItem[]): { burns: number; valueUsd: numbe
   return { burns, valueUsd, unpriced, nfts };
 }
 
-/** 5% (500 bps) of the lamports one transaction reclaims, rounded down. */
+/** The fee (default 200 bps = 2%) on the lamports one transaction reclaims, rounded down. */
 export function reclaimFee(reclaimedLamports: number, feeBps: number): number {
   if (!(reclaimedLamports > 0) || !(feeBps > 0)) return 0;
   return Math.floor((reclaimedLamports * feeBps) / 10_000);
