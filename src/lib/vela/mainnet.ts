@@ -717,6 +717,16 @@ export async function landSigned(raw: Uint8Array, lastValidBlockHeight: number, 
 }
 
 /**
+ * For a transaction an outside wallet already sent itself (Wallet Standard signAndSendTransaction):
+ * polls until confirmed / failed / expired. "Rebroadcast" just returns the known signature.
+ */
+export async function awaitWalletSent(signature: string, lastValidBlockHeight: number, onSent?: (sig: string) => void): Promise<string> {
+  const rpc: LandingRpc = { send: async () => signature, poll: pollBatch };
+  const res = await landTransaction({ raw: new Uint8Array(), lastValidBlockHeight, rpc, onSent });
+  return res.signature;
+}
+
+/**
  * Signs with the in-memory key and lands it. The blockhash is fetched right here, just before
  * signing (the review could be a minute old); amount, recipient and priority stay as reviewed.
  */

@@ -36,6 +36,7 @@ import {
   Vault,
   WalletCards,
   ScanLine,
+  Flame,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { loadKeypair } from "@/lib/vela/devnet";
@@ -238,6 +239,7 @@ function MoreRoot() {
           <SettingsRow icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
           <SettingsRow icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           <SettingsRow icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
+          <SettingsRow icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
           <SettingsRow icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
           <SettingsRow icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
         </SettingsGroup>
@@ -496,6 +498,13 @@ function IncineratorPage() {
       <PageBar title="Incinerator" onBack={() => setMore("mainnet")} />
       <div className="px-5 pb-8">
         <IncineratorCard />
+        <a href="/burn" className="mt-4 flex items-center justify-between gap-3 rounded-card border border-[#e0b86a]/40 bg-surface px-4 py-3">
+          <span>
+            <span className="block text-base font-bold">Using Phantom or Solflare?</span>
+            <span className="block text-sm font-medium text-fg/85">Run the Incinerator with your outside wallet. Currently in beta.</span>
+          </span>
+          <Flame className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
+        </a>
       </div>
     </div>
   );
