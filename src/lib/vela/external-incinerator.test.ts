@@ -52,7 +52,7 @@ function item(p: Partial<BurnItem> = {}): BurnItem {
 
 /** Stands in for the user's outside wallet: its own ed25519 key, which SolPortal never holds. */
 function fakeWallet() {
-  const secret = ed25519.utils.randomPrivateKey();
+  const secret = ed25519.utils.randomSecretKey();
   const address = new PublicKey(ed25519.getPublicKey(secret)).toBase58();
   const sign = (tx: VersionedTransaction) => {
     tx.addSignature(new PublicKey(address), ed25519.sign(tx.message.serialize(), secret));
