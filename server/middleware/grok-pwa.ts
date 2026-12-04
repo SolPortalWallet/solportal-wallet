@@ -40,6 +40,10 @@ function injectHeadStreaming(response: Response, host: string): Response {
   const injector = createHeadInjector({
     host,
     site: grokOgIdentity.site,
+    // No third-party script on the wallet origin: the grok.com "Created with Grok" extensions.js is
+    // not injected on deploys, so the CSP needs no grok.com script or connect source
+    // (scripts/security-headers.mjs). It only acted when a project id was present, which deploys lack.
+    extensions: false,
   });
   const transformed = response.body!.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
