@@ -1,10 +1,19 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { contentSecurityPolicy, SECURITY_HEADERS, securityVercelRoutes } from "./security-headers.mjs";
+import {
+  CSP_DIRECTIVES,
+  contentSecurityPolicy,
+  documentContentSecurityPolicy,
+  generateCspNonce,
+  isValidCspNonce,
+  SECURITY_HEADERS,
+  securityVercelRoutes,
+} from "./security-headers.mjs";
 
 const csp = contentSecurityPolicy();
-const directive = (name) => csp.split("; ").find((d) => d.startsWith(`${name} `))?.slice(name.length + 1).split(" ") ?? null;
+const directiveOf = (policy, name) => policy.split("; ").find((d) => d.startsWith(`${name} `))?.slice(name.length + 1).split(" ") ?? null;
+const directive = (name) => directiveOf(csp, name);
 
 test("H2: anti-framing, nosniff, referrer and permissions headers are set", () => {
   assert.equal(SECURITY_HEADERS["X-Frame-Options"], "DENY");
@@ -20,13 +29,14 @@ test("H2: CSP locks down scripts and plugins, keeps what the app loads", () => {
   assert.deepEqual(directive("object-src"), ["'none'"]);
   assert.deepEqual(directive("base-uri"), ["'self'"]);
   const script = directive("script-src");
-  assert.ok(script.includes("'self'") && script.includes("https://grok.com"));
+  assert.deepEqual(script, ["'self'", "'unsafe-inline'"], "edge policy: own origin, plus inline for static public/*.html");
   assert.ok(!script.includes("'unsafe-eval'"), "no eval");
   assert.ok(!script.includes("https:") && !script.includes("*"), "no wildcard script hosts");
   assert.ok(directive("img-src").includes("https:"), "token logos from any https host");
   assert.ok(directive("frame-src").includes("https:"), "in-app dApp browser");
   const connect = directive("connect-src");
-  for (const host of ["'self'", "https://*.jup.ag", "https://*.helius-rpc.com", "https://app-builder-deployer.grok.com"]) assert.ok(connect.includes(host), host);
+  for (const host of ["'self'", "https://*.jup.ag", "https://*.helius-rpc.com"]) assert.ok(connect.includes(host), host);
+  assert.doesNotMatch(csp, /grok\.com/, "no grok.com script or connect source");
   assert.match(csp, /upgrade-insecure-requests/);
 });
 
@@ -39,4 +49,55 @@ test("H2: the headers are wired into the Vercel output for every path, and routi
   const vite = readFileSync(new URL("../vite.config.ts", import.meta.url), "utf8");
   assert.match(vite, /routes:\s*securityVercelRoutes\(\)/);
   assert.doesNotMatch(vite, /routeRules:/, "header-only routeRules stop Vercel routing in this Nitro version");
+});
+
+test("CSP nonce: 128 random bits, base64, fresh every call", () => {
+  const seen = new Set();
+  for (let i = 0; i < 200; i++) {
+    const nonce = generateCspNonce();
+    assert.ok(isValidCspNonce(nonce), nonce);
+    assert.equal(Buffer.from(nonce, "base64").length, 16);
+    seen.add(nonce);
+  }
+  assert.equal(seen.size, 200, "no repeats");
+  for (const bad of [undefined, null, "", "abc", "x".repeat(22) + "'", "AAAAAAAAAAAAAAAAAAAAAA==; script-src *", 42]) assert.equal(isValidCspNonce(bad), false, String(bad));
+});
+
+test("document CSP: nonce instead of 'unsafe-inline', every other directive identical to the edge policy", () => {
+  const nonce = generateCspNonce();
+  const doc = documentContentSecurityPolicy(nonce);
+  assert.deepEqual(directiveOf(doc, "script-src"), ["'self'", `'nonce-${nonce}'`]);
+  assert.doesNotMatch(doc, /script-src[^;]*'unsafe-inline'/);
+  assert.doesNotMatch(doc, /'unsafe-eval'|'strict-dynamic'|grok\.com/);
+  for (const name of Object.keys(CSP_DIRECTIVES)) {
+    if (name === "script-src") continue;
+    assert.deepEqual(directiveOf(doc, name), directive(name), name);
+  }
+  assert.match(doc, /upgrade-insecure-requests$/);
+  assert.equal(doc.split("; ").length, csp.split("; ").length);
+  assert.notEqual(documentContentSecurityPolicy(generateCspNonce()), doc, "per-request header");
+  assert.throws(() => documentContentSecurityPolicy("bad'nonce"), /invalid CSP nonce/);
+});
+
+test("edge policy stays a superset of the document policy, so the two can never intersect into a broken page", () => {
+  // Vercel lets the function's CSP override the route header; if both ever reached a browser, an inline
+  // script must pass both. The edge one allows inline, the document one allows the nonce: same result as
+  // the document policy alone. An edge script-src without inline would block TanStack's bootstrap scripts.
+  const edgeScript = directive("script-src");
+  assert.ok(edgeScript.includes("'unsafe-inline'"));
+  const docScript = directiveOf(documentContentSecurityPolicy(generateCspNonce()), "script-src");
+  for (const src of docScript) if (!src.startsWith("'nonce-")) assert.ok(edgeScript.includes(src), src);
+});
+
+test("the server sends the document CSP with the nonce the router rendered", () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+  const router = read("src/router.tsx");
+  assert.match(router, /createRequestCspNonce\(\)/);
+  assert.match(router, /ssr:\s*\{\s*nonce\s*\}/);
+  const nonceModule = read("src/lib/csp-nonce.ts");
+  assert.match(nonceModule, /\.server\(\(\)[^=]*=>\s*generateCspNonce\(\)\)/);
+  const server = read("src/server.ts");
+  assert.match(server, /ctx\.router\.options\.ssr\?\.nonce/);
+  assert.match(server, /responseHeaders\.set\("Content-Security-Policy", documentContentSecurityPolicy\(nonce\)\)/);
+  assert.match(server, /createStartHandler\(handler\)/);
 });

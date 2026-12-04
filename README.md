@@ -128,7 +128,7 @@ The app keeps wallet state in the browser (`localStorage`). Fixed demo prices ar
 - **Transaction preview** decodes SetAuthority, Approve/ApproveChecked, CloseAccount to someone else, durable-nonce transactions and wallet reassignment, plus owner/delegate/close-authority changes in the simulated state. On Mainnet these block approval. The beta cap counts the SOL value of tokens leaving the wallet, not only SOL.
 - **Swaps** are decoded and allowlisted (compute budget, wrapping into your own wSOL account, your own / the pinned fee token account, Jupiter v6), the fee bps and fee account are pinned to the client build (`VITE_MAINNET_FEES_ENABLED`, `VITE_FEE_WALLET_ADDRESS`), and the exact bytes are re-simulated before signing (`src/lib/vela/swap-verify.ts`).
 - **dApp domains** are checked on connect and on every signature request: official domains, a built-in list, Phantom's public blocklist (`/api/domain-risk`) and lookalike/homoglyph rules. Lookalikes and listed sites are blocked on Mainnet.
-- **Security headers** (CSP, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy) are set at Vercel's edge from `scripts/security-headers.mjs`.
+- **Security headers** (CSP, `frame-ancestors 'none'`, `X-Frame-Options: DENY`, nosniff, Referrer-Policy, Permissions-Policy) are set at Vercel's edge from `scripts/security-headers.mjs`. Server-rendered pages also get a per-request nonce CSP from the server function (`src/server.ts`): `script-src 'self' 'nonce-…'`, no `'unsafe-inline'`, and no third-party script hosts.
 
 ### RPC proxy limits (`/api/rpc`)
 
