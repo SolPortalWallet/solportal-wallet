@@ -10,6 +10,7 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as BurnRouteImport } from './routes/burn'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
@@ -47,6 +48,11 @@ import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const BurnRoute = BurnRouteImport.update({
+  id: '/burn',
+  path: '/burn',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TokenCheckRoute = TokenCheckRouteImport.update({
@@ -217,6 +223,7 @@ const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
@@ -253,6 +260,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
@@ -290,6 +298,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/burn': typeof BurnRoute
   '/token-check': typeof TokenCheckRoute
   '/xray': typeof XrayRoute
   '/api/client-error': typeof ApiClientErrorRoute
@@ -328,6 +337,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/burn'
     | '/token-check'
     | '/xray'
     | '/api/client-error'
@@ -364,6 +374,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/burn'
     | '/token-check'
     | '/xray'
     | '/api/client-error'
@@ -400,6 +411,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/burn'
     | '/token-check'
     | '/xray'
     | '/api/client-error'
@@ -437,6 +449,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  BurnRoute: typeof BurnRoute
   TokenCheckRoute: typeof TokenCheckRoute
   XrayRoute: typeof XrayRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
@@ -479,6 +492,13 @@ declare module '@tanstack/react-router' {
       path: '/'
       fullPath: '/'
       preLoaderRoute: typeof IndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/burn': {
+      id: '/burn'
+      path: '/burn'
+      fullPath: '/burn'
+      preLoaderRoute: typeof BurnRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/token-check': {
@@ -717,6 +737,7 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  BurnRoute: BurnRoute,
   TokenCheckRoute: TokenCheckRoute,
   XrayRoute: XrayRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,

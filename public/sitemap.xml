@@ -12,4 +12,8 @@
     <loc>https://app.solportalwallet.com/token-check</loc>
     <lastmod>2026-12-03</lastmod>
   </url>
+  <url>
+    <loc>https://app.solportalwallet.com/burn</loc>
+    <lastmod>2026-12-04</lastmod>
+  </url>
 </urlset>
