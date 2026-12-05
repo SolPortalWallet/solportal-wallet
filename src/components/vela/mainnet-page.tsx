@@ -529,7 +529,7 @@ function Setup({
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
         </Field>
         <p className="mt-2 text-xs text-pretty text-muted">
-          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. It can't be reset: if you forget it, import your recovery phrase again.
+          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. If you forget it, you can reset it with your recovery phrase or private key from the unlock screen.
         </p>
       </>
     ) : passwordMode === "existing" ? (
