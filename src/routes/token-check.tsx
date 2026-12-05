@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { TokenCheckView } from "@/components/vela/token-check-view";
 
 const SITE = "https://app.solportalwallet.com";
-const TITLE = "Token Check · Is this Solana token safe? · SolPortal";
+const TITLE = "Solana Token Scam Checker · Is this token safe? · SolPortal";
 const DESCRIPTION =
   "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders, pool age and sell pressure, in plain English. Data by CoinGecko API. Free, no wallet needed.";
 
