@@ -162,7 +162,7 @@ function MoreRoot() {
   const actions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void }> = [
     { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
     { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
-    { label: "Collectibles", art: "collectibles", icon: Images, tone: "rose", run: () => setMore("collectibles") },
+    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray") },
     { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity") },
     { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch") },
     { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
@@ -217,6 +217,7 @@ function MoreRoot() {
 
 
         <SettingsGroup title="Wallet">
+          <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           <SettingsRow
             art="activity" icon={History}
             tone="gold"
@@ -225,7 +226,7 @@ function MoreRoot() {
             value={onMainnet ? undefined : activity.length || undefined}
             onClick={() => setMore("activity")}
           />
-          <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
           <SettingsRow
             art="sites" icon={Link2}
             tone="blue"
@@ -234,13 +235,10 @@ function MoreRoot() {
             value={onMainnet ? "None" : connected.length || "None"}
             onClick={() => setMore("sites")}
           />
-          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
-          <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
-          <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
+          <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
-          <SettingsRow art="wallets" icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
-          <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
+          <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
         </SettingsGroup>
 
         <SettingsGroup title="Earn & Buy">
@@ -253,16 +251,6 @@ function MoreRoot() {
             onClick={() => setMore("stake")}
           />
           <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
-        </SettingsGroup>
-
-        <SettingsGroup title="Security">
-          <SettingsRow
-            art="security" icon={KeyRound}
-            tone="amber"
-            title="Recovery & security"
-            subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
-            onClick={() => setMore("security")}
-          />
         </SettingsGroup>
 
         <SettingsGroup title="Help">
@@ -283,6 +271,18 @@ function MoreRoot() {
               }}
             />
           ) : null}
+        </SettingsGroup>
+
+        <SettingsGroup title="Settings & security">
+          <SettingsRow
+            art="security" icon={KeyRound}
+            tone="amber"
+            title="Recovery & security"
+            subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
+            onClick={() => setMore("security")}
+          />
+          <SettingsRow art="wallets" icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
+          <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
         </SettingsGroup>
 
         {onMainnet ? null : (
