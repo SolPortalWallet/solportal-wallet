@@ -16,7 +16,6 @@ import {
   BookOpen,
   ChartNoAxesCombined,
   Check,
-  ChevronRight,
   Copy,
   CreditCard,
   Eye,
@@ -34,7 +33,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Vault,
   WalletCards,
   ScanLine,
   Flame,
@@ -215,8 +213,6 @@ function MoreRoot() {
             </button>
           ))}
         </div>
-
-        <MainnetCard onOpen={() => setMore("mainnet")} />
 
 
         <SettingsGroup title="Wallet">
@@ -410,26 +406,6 @@ function ProfileCard({
   );
 }
 
-function MainnetCard({ onOpen }: { onOpen: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onOpen}
-      className="relative mt-4 flex w-full items-center gap-3 overflow-hidden rounded-card border border-[#e0b86a]/45 p-4 text-left active:scale-[0.99]"
-      style={{ background: "linear-gradient(135deg, #2a2213 0%, #15130f 60%, #2f2614 100%)" }}
-    >
-      <IconTile icon={Vault} tone="gold" size="lg" />
-      <span className="min-w-0 flex-1">
-        <span className="flex items-center gap-2">
-          <span className="text-[16px] font-semibold">Mainnet Wallet</span>
-          <span className="rounded-full border border-[#e0b86a]/60 px-1.5 py-px font-mono text-[9px] font-semibold tracking-widest text-[#e0b86a] uppercase">Beta</span>
-        </span>
-        <span className="mt-0.5 block text-xs text-muted">Real SOL · send & receive · up to 0.5 SOL per send</span>
-      </span>
-      <ChevronRight className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-    </button>
-  );
-}
 
 
 const PLAYGROUND_TITLES: Record<string, string> = {
