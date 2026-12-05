@@ -6,7 +6,7 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 ## What's live
 
-**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), and Wallet X-ray. During the beta, each send or swap is capped at 0.5 SOL (`MAINNET_BETA_CAP_SOL` in `extension/src/shared/networks.ts`).
+**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), and Wallet X-ray. During the beta, each send is capped at 1 SOL, each in-app swap at 2 SOL, and each site approval or stake at 0.5 SOL (`MAINNET_SEND_CAP_SOL` and `MAINNET_DAPP_CAP_SOL` in `extension/src/shared/networks.ts`, `MAINNET_SWAP_CAP_SOL` in `src/lib/vela/mainnet-core.ts`).
 
 On a device with a Mainnet wallet, the Playground is tucked behind Practice mode (`src/lib/vela/network.ts`), so the everyday UI is Mainnet.
 

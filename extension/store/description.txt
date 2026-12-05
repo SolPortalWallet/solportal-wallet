@@ -16,7 +16,7 @@ Built for safety
 • Your wallet is encrypted on your device with your password (AES-GCM, PBKDF2)
 • Sites see only your public address and can't move funds without your approval
 • Transactions are checked before you approve, and known phishing sites are blocked on Mainnet
-• Beta safety limit of 0.5 SOL per approval on Mainnet
+• Beta safety limits on Mainnet: 1 SOL per Send, 0.5 SOL per site approval
 
 Important
 SolPortal is in beta and has not been independently audited. Start with small amounts. Back up your recovery phrase: SolPortal can't recover it for you, and blockchain transactions are final.

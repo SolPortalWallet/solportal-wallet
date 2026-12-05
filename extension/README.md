@@ -21,7 +21,8 @@ npm run typecheck:ext
 
 All in `src/shared/networks.ts`:
 
-- `MAINNET_BETA_CAP_SOL = 0.5`: at most 0.5 SOL of value out per approval. A multi-transaction request (signAllTransactions) is capped on its summed outflow, not per transaction. It applies to the popup Send and to dApp transactions whose simulated SOL change for the wallet is below −0.5 SOL (fee excluded). Decoded System transfers out of the wallet are checked too, so the cap still holds when simulation fails. Over the cap, the UI shows "Over the beta limit (0.5 SOL)" and Approve/Send is disabled; the service worker enforces the same check on approve.
+- `MAINNET_SEND_CAP_SOL = 1`: the popup Send is limited to 1 SOL; over it the UI shows "Over the beta send limit (1 SOL)".
+- `MAINNET_DAPP_CAP_SOL = 0.5` (alias `MAINNET_BETA_CAP_SOL`): at most 0.5 SOL of value out per site approval. A multi-transaction request (signAllTransactions) is capped on its summed outflow, not per transaction. It applies to dApp transactions whose simulated SOL change for the wallet is below −0.5 SOL (fee excluded). Decoded System transfers out of the wallet are checked too, so the cap still holds when simulation fails. Over the cap, the UI shows "Over the beta limit (0.5 SOL)" and Approve is disabled; the service worker enforces the same check on approve.
 - A mainnet dApp transaction whose simulation fails (or is unavailable) is blocked unless it contains only System transfers, Compute Budget and Memo instructions, which the wallet decodes and counts against the cap offline. Those plain transfers show a strong warning and need an extra confirm checkbox before Approve. Anything that calls another program is refused, because its outflow can't be checked without a simulation. If the transaction can't be previewed at all (for example its lookup tables can't be loaded), Approve stays disabled on Mainnet.
 - SPL token changes are shown as before and are not capped.
 
