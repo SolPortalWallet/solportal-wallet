@@ -77,7 +77,7 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { PasswordMeter } from "@/components/vela/password-meter";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 
@@ -299,6 +299,9 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
           <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
           <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
         </ul>
+        <div className="mt-4">
+          <SecurityGradeBadge />
+        </div>
         <label className="mt-6 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
           <input
             type="checkbox"
