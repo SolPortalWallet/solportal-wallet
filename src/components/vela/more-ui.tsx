@@ -22,7 +22,23 @@ const TONES = {
 
 export type Tone = keyof typeof TONES;
 
-export function IconTile({ icon: Icon, tone, size = "md" }: { icon: IconType; tone: Tone; size?: "md" | "lg" }) {
+export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconType; tone: Tone; size?: "md" | "lg"; art?: string }) {
+  if (art) {
+    const box = size === "lg" ? "size-14 rounded-2xl" : "size-10 rounded-xl";
+    return (
+      <img
+        src={`/more-art/${art}.webp`}
+        alt=""
+        aria-hidden
+        width={size === "lg" ? 56 : 40}
+        height={size === "lg" ? 56 : 40}
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        className={`${box} shrink-0 object-cover shadow-[0_2px_10px_rgba(224,184,106,0.18)]`}
+      />
+    );
+  }
   const dims = size === "lg" ? "size-12 rounded-2xl" : "size-8 rounded-[10px]";
   const glyph = size === "lg" ? "size-[22px]" : "size-[17px]";
   return (
@@ -63,6 +79,7 @@ export function SettingsGroup({ title, children }: { title: string; children: Re
 export function SettingsRow({
   icon,
   tone,
+  art,
   title,
   subtitle,
   value,
@@ -72,6 +89,8 @@ export function SettingsRow({
 }: {
   icon: IconType;
   tone: Tone;
+  /** Name of an image in /public/more-art (without .webp) shown instead of the icon. */
+  art?: string;
   title: string;
   subtitle?: string;
   value?: ReactNode;
@@ -86,7 +105,7 @@ export function SettingsRow({
         onClick={onClick}
         className="flex min-h-14 w-full items-center gap-3 px-3.5 py-2.5 text-left transition-colors active:bg-surface-2"
       >
-        <IconTile icon={icon} tone={tone} />
+        <IconTile icon={icon} tone={tone} art={art} />
         <span className="min-w-0 flex-1">
           <span className={`block text-[15px] leading-tight font-medium ${danger ? "text-danger" : ""}`}>{title}</span>
           {subtitle ? <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span> : null}
@@ -96,7 +115,7 @@ export function SettingsRow({
         ) : null}
         {chevron ? <ChevronRight className="size-4 shrink-0 text-muted/70" aria-hidden /> : null}
       </button>
-      <span aria-hidden className="absolute right-0 bottom-0 left-[3.75rem] h-px bg-line/70 group-last:hidden" />
+      <span aria-hidden className="absolute right-0 bottom-0 left-[4.25rem] h-px bg-line/70 group-last:hidden" />
     </li>
   );
 }
