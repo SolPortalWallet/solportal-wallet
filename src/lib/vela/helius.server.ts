@@ -121,6 +121,11 @@ async function fetchHeliusAssets(key: string, mints: string[]): Promise<AssetQuo
   return parseAssetBatch(rpc);
 }
 
+const LOCAL_TOKEN_LOGOS: Record<string, string> = {
+  Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB: "/tokens/usdt.webp",
+  EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm: "/tokens/wif.webp",
+};
+
 export async function loadMarketSnapshot(): Promise<MarketSnapshot> {
   const now = Date.now();
   if (marketCache && now - marketCache.at < MARKET_TTL_MS) return marketCache.value;
@@ -178,8 +183,10 @@ export async function loadMarketSnapshot(): Promise<MarketSnapshot> {
     const jup = jupByMint.get(token.mint);
     const priceUsd = (jup?.priceUsd && jup.priceUsd > 0 ? jup.priceUsd : null) ?? (helius?.priceUsd && helius.priceUsd > 0 ? helius.priceUsd : null);
     const change24hPct = jup?.change24hPct ?? null;
-    const image = logoByMint.get(token.mint) ?? null;
-    if (priceUsd === null && !image && change24hPct === null) continue;
+    const liveImage = logoByMint.get(token.mint) ?? null;
+    if (priceUsd === null && !liveImage && change24hPct === null) continue;
+    // Bundled logo for coins whose metadata image host is dead or flaky (WIF points at nftstorage.link).
+    const image = LOCAL_TOKEN_LOGOS[token.mint] ?? liveImage;
     liveCount += 1;
     tokens[token.symbol] = {
       symbol: token.symbol,
