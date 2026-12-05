@@ -83,7 +83,7 @@ export function Overlay({
       <div
         role="dialog"
         aria-label={label}
-        className="sheet-body overflow-y-auto rounded-t-card border border-line bg-surface px-5 pt-3 pb-6"
+        className="sheet-body overflow-y-auto rounded-t-card border border-line bg-[#141318] px-5 pt-3 pb-6 shadow-[0_-12px_40px_rgb(0_0_0/0.6)]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-3">
