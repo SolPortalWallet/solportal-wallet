@@ -14,6 +14,13 @@ SolPortal is currently in beta. To report a vulnerability, send a direct message
 
 **Why history was not rewritten:** rewriting would force-push every branch and break existing clones and pull request links, without removing copies already cloned or cached. Because the credential grants no access to SolPortal, we documented it here instead.
 
+## How keys are stored
+
+- **Web app / PWA:** Mainnet wallets are kept in browser `localStorage` only in encrypted form. Each wallet secret is sealed with AES-256-GCM under a random 256-bit master key. The master key is stored only wrapped: by your SolPortal password (PBKDF2-SHA256, 600,000 iterations, random salt, then AES-256-GCM) and, if you turn it on, by a Face ID passkey (WebAuthn PRF, HKDF-SHA256, then AES-256-GCM). See `src/lib/vela/mainnet-keyring.ts` and `extension/src/shared/vault.ts`.
+- **Browser extension:** the same vault format, stored in `chrome.storage.local` (`extension/src/shared/vault.ts`).
+- **Unlocked state:** the decrypted key lives in memory only, for the session. It is never written to `localStorage`, `sessionStorage`, cookies or the server, and your password is never stored.
+- **Devnet practice wallet:** the devnet-only practice keypair is stored unencrypted in `localStorage`. It holds test SOL only and is never used on Mainnet.
+
 ## Secret handling today
 
 - Server secrets (for example `HELIUS_API_KEY`) are read only from server-side environment variables and are never prefixed `VITE_` or shipped to the browser.
