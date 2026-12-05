@@ -60,7 +60,7 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
 import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
-import { BUY_PARTNER, buyMode, isMoonPayTestKey } from "@/lib/vela/buy";
+import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -251,7 +251,7 @@ function MoreRoot() {
             value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
             onClick={() => setMore("stake")}
           />
-          <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card via MoonPay (test mode)"} onClick={() => setMore("buy")} />
+          <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
         </SettingsGroup>
 
         <SettingsGroup title="Security">
@@ -680,6 +680,8 @@ const SOL_MINT = "So11111111111111111111111111111111111111112";
 const BUY_PRESETS = [20, 25, 50] as const;
 /** MoonPay: $20 minimum (moonpay.com/buy/sol); per-purchase max depends on the buyer's verification level. */
 const MOONPAY_LIMITS = { min: 20, max: 30_000 } as const;
+/** Transak staging: the widget enforces its own limits; this only blocks obvious nonsense. */
+const TRANSAK_TEST_LIMITS = { min: 1, max: 30_000 } as const;
 
 const SOL_PRICE_POLL_MS = 5_000;
 /** Without a fresh tick for this long the dot goes grey again. */
@@ -762,14 +764,69 @@ function openMoonPay(usd: number) {
   window.open(`https://buy.moonpay.com/?${params.toString()}`, "_blank", "noopener,noreferrer");
 }
 
-function BuyPage() {
-  const { ready, network } = useWalletNetwork();
-  if (!ready) return <SubPage title="Buy">{null}</SubPage>;
-  if (buyMode(network, MOONPAY_KEY) === "coming-soon") return <BuyComingSoon />;
-  return <DevnetBuyPage />;
+/** Whether the server has Transak staging configured. null while checking. */
+function useTransakTest(): boolean | null {
+  const [enabled, setEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/transak-session", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { enabled: false }))
+      .then((body: { enabled?: boolean }) => live && setEnabled(body.enabled === true))
+      .catch(() => live && setEnabled(false));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return enabled;
 }
 
-/** Mainnet: no live MoonPay key and no registered business yet, so nothing opens and nothing is charged. */
+/**
+ * Transak staging (test cards, no real money). The server makes a single-use widget URL;
+ * the tab is opened first so the popup survives the await.
+ */
+async function openTransak(usd: number): Promise<string | null> {
+  let address: string | undefined;
+  try {
+    address = loadKeypair()?.publicKey.toBase58();
+  } catch {
+    address = undefined;
+  }
+  if (!address) return "Create or import a devnet wallet first.";
+  const tab = window.open("about:blank", "_blank");
+  try {
+    const res = await fetch("/api/transak-session", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ address, usd }),
+    });
+    const body = (await res.json().catch(() => ({}))) as { widgetUrl?: string };
+    if (!res.ok || !isTransakStagingUrl(body.widgetUrl)) {
+      tab?.close();
+      return res.status === 429 ? "Too many tries. Wait a minute." : "Transak test mode isn't available right now.";
+    }
+    if (tab) {
+      tab.opener = null;
+      tab.location.href = body.widgetUrl;
+    } else {
+      window.location.href = body.widgetUrl;
+    }
+    return null;
+  } catch {
+    tab?.close();
+    return "Transak test mode isn't available right now.";
+  }
+}
+
+function BuyPage() {
+  const { ready, network } = useWalletNetwork();
+  const transak = useTransakTest();
+  if (!ready) return <SubPage title="Buy">{null}</SubPage>;
+  const mode = buyMode(network, MOONPAY_KEY, transak === true);
+  if (mode === "coming-soon") return <BuyComingSoon />;
+  return <DevnetBuyPage mode={mode} />;
+}
+
+/** Mainnet: no approved card partner yet, so nothing opens and nothing is charged. */
 function BuyComingSoon() {
   return (
     <SubPage title="Buy">
@@ -777,23 +834,26 @@ function BuyComingSoon() {
         <IconTile icon={CreditCard} tone="emerald" size="lg" />
         <p className="mt-3 text-lg font-semibold">Buy coming soon</p>
         <p className="mt-2 text-sm text-pretty text-muted">
-          Buying SOL with a card through MoonPay is not live on mainnet yet. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
+          Buying SOL with a card is not live on mainnet yet. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
         </p>
       </div>
     </SubPage>
   );
 }
 
-function DevnetBuyPage() {
+function DevnetBuyPage({ mode }: { mode: BuyMode }) {
   const priority = useVela((state) => state.priority);
   const setSheet = useVela((state) => state.setSheet);
   const [preset, setPreset] = useState<number | "other">(25);
   const [custom, setCustom] = useState("");
-  const partner = BUY_PARTNER;
-  const testMode = isMoonPayTestKey(MOONPAY_KEY);
+  const partner = buyPartner(mode);
+  const isTransak = mode === "transak-test";
+  const testMode = mode === "transak-test" || mode === "moonpay-test";
+  const [opening, setOpening] = useState(false);
+  const [openError, setOpenError] = useState<string | null>(null);
   const sol = useLiveSolPrice();
   const usd = preset === "other" ? Number(custom.replace(/[^0-9.]/g, "")) || 0 : preset;
-  const limits = MOONPAY_LIMITS;
+  const limits = isTransak ? TRANSAK_TEST_LIMITS : MOONPAY_LIMITS;
   const spread = 0.015;
   const out = usd > 0 ? (usd * (1 - spread)) / sol.price : 0;
   const commission = usd * 0.01;
@@ -877,7 +937,9 @@ function DevnetBuyPage() {
         </label>
       ) : null}
       <p className="mt-2 text-xs text-muted">
-        {`${partner} limits: ${formatUsd(limits.min)} minimum, up to ${formatUsd(limits.max)} per purchase depending on your ${partner} verification level.`}
+        {isTransak
+          ? "Test mode: use Transak's test card. No real money moves, and test SOL lands on devnet."
+          : `${partner} limits: ${formatUsd(limits.min)} minimum, up to ${formatUsd(limits.max)} per purchase depending on your ${partner} verification level.`}
       </p>
       <p className="mt-3 rounded-control border border-line bg-surface px-4 py-3 text-sm">
         {partner} {testMode ? "(test mode, devnet only)" : "(preview, devnet only)"}
@@ -893,11 +955,23 @@ function DevnetBuyPage() {
         <PrimaryButton disabled={Boolean(problem)} onClick={review}>
           Review purchase
         </PrimaryButton>
-        {testMode ? (
+        {isTransak ? (
+          <GhostButton
+            disabled={Boolean(problem) || opening}
+            onClick={async () => {
+              setOpening(true);
+              setOpenError(await openTransak(usd));
+              setOpening(false);
+            }}
+          >
+            {opening ? "Opening Transak..." : "Open Transak (test mode)"}
+          </GhostButton>
+        ) : mode === "moonpay-test" ? (
           <GhostButton disabled={Boolean(problem)} onClick={() => openMoonPay(usd)}>
             Open MoonPay (test mode)
           </GhostButton>
         ) : null}
+        {openError ? <p className="mt-2 text-sm text-danger">{openError}</p> : null}
       </div>
     </SubPage>
   );

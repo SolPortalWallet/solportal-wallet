@@ -41,6 +41,7 @@ import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
+import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
@@ -206,6 +207,11 @@ const ApiTokenSearchRoute = ApiTokenSearchRouteImport.update({
   path: '/api/token-search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTransakSessionRoute = ApiTransakSessionRouteImport.update({
+  id: '/api/transak-session',
+  path: '/api/transak-session',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiVersionRoute = ApiVersionRouteImport.update({
   id: '/api/version',
   path: '/api/version',
@@ -260,6 +266,7 @@ export interface FileRoutesByFullPath {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
@@ -298,6 +305,7 @@ export interface FileRoutesByTo {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
@@ -337,6 +345,7 @@ export interface FileRoutesById {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
@@ -377,6 +386,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
@@ -415,6 +425,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
@@ -453,6 +464,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
@@ -492,6 +504,7 @@ export interface RootRouteChildren {
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
+  ApiTransakSessionRoute: typeof ApiTransakSessionRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
@@ -724,6 +737,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/transak-session': {
+      id: '/api/transak-session'
+      path: '/api/transak-session'
+      fullPath: '/api/transak-session'
+      preLoaderRoute: typeof ApiTransakSessionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/version': {
       id: '/api/version'
       path: '/api/version'
@@ -788,6 +808,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenCheckRoute: ApiTokenCheckRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
+  ApiTransakSessionRoute: ApiTransakSessionRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,

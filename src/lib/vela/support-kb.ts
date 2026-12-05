@@ -79,8 +79,8 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
   {
     id: "buy",
     title: "Buying crypto",
-    keywords: ["buy", "card", "fiat", "onramp", "on-ramp", "moonpay", "bank", "usd", "cash"],
-    answer: "Buying with a card is coming soon on mainnet. MoonPay will be the partner; for now, fund your Mainnet Wallet by sending SOL from another wallet or exchange. On devnet, More, Buy opens MoonPay in test mode with test cards, no real money.",
+    keywords: ["buy", "card", "fiat", "onramp", "on-ramp", "moonpay", "transak", "bank", "usd", "cash"],
+    answer: "Buying with a card is coming soon on mainnet. For now, fund your Mainnet Wallet by sending SOL from another wallet or exchange. On devnet, More, Buy opens a card partner in test mode with test cards, no real money.",
   },
   {
     id: "security",
