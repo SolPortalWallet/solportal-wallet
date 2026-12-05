@@ -8,6 +8,7 @@ import type { NewsSnapshot } from "@/lib/vela/social";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-ui";
+import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 
 type Row = {
@@ -82,7 +83,10 @@ function HotCard({ coin, change, livePrice }: { coin: MemeCoin; change: number |
           </span>
         </span>
       </span>
-      <span className="mt-3 flex">
+      <span className="mt-2 block">
+        <Sparkline mint={coin.mint} width={112} height={24} change24hPct={hasChange ? change : null} />
+      </span>
+      <span className="mt-2 flex">
         {hasChange ? (
           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${change >= 0 ? "bg-emerald-400/15 text-emerald-400" : "bg-danger/15 text-danger"}`}>
             {change > 0 ? "+" : ""}
@@ -237,6 +241,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                         {row.marketCapUsd !== null ? ` · ${formatCompactUsd(row.marketCapUsd)} ${row.capLabel}` : ""}
                       </span>
                     </span>
+                    <Sparkline mint={row.mint} width={56} height={24} change24hPct={change} />
                     <span className="shrink-0 text-right">
                       <span className="block text-sm font-medium tabular-nums">{formatTokenPrice(price)}</span>
                       <ChangeText pct={change} className="block text-xs" />
