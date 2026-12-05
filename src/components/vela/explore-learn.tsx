@@ -115,7 +115,7 @@ export function LearnGuide({ onClose }: { onClose: () => void }) {
         <span
           aria-hidden
           className="absolute inset-0"
-          style={{ background: "linear-gradient(90deg, rgb(7 7 9 / 0.92) 0%, rgb(7 7 9 / 0.7) 45%, transparent 75%), linear-gradient(0deg, var(--color-surface, #111) 0%, transparent 35%)" }}
+          style={{ background: "linear-gradient(90deg, rgb(7 7 9 / 0.92) 0%, rgb(7 7 9 / 0.7) 45%, transparent 75%), linear-gradient(0deg, #141318 0%, transparent 35%)" }}
         />
         <div className="relative z-10 flex h-full max-w-[64%] flex-col justify-center px-5">
           <p className="font-mono text-[11px] font-bold tracking-[0.18em] text-[#e9c47c] uppercase">SolPortal guide</p>
@@ -132,7 +132,7 @@ export function LearnGuide({ onClose }: { onClose: () => void }) {
               n += 1;
               const Icon = tip.icon;
               return (
-                <li key={tip.title} className="flex gap-3.5 rounded-control border border-[#e0b86a]/20 bg-surface-2 p-4">
+                <li key={tip.title} className="flex gap-3.5 rounded-control border border-[#e0b86a]/20 bg-[#1e1c22] p-4">
                   <span className="relative grid size-11 shrink-0 place-items-center rounded-full bg-[#e0b86a]/15 text-[#e9c47c] ring-1 ring-[#e0b86a]/40">
                     <Icon className="size-5" aria-hidden />
                     <span className="absolute -top-1 -right-1 grid size-5 place-items-center rounded-full bg-[#e0b86a] text-[11px] font-extrabold text-[#1a1408]">
