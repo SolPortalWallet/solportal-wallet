@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace } from "lucide-react";
+import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace, ShieldCheck } from "lucide-react";
 import { WrongPasswordError } from "@/lib/vela/mainnet-core";
 import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
@@ -75,6 +75,23 @@ export function MainnetBadge({ label = "Mainnet · beta" }: { label?: string }) 
     <span className="inline-flex items-center gap-1.5 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">
       <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> {label}
     </span>
+  );
+}
+
+export const OBSERVATORY_URL = "https://developer.mozilla.org/en-US/observatory/analyze?host=app.solportalwallet.com";
+
+/** Free third-party security grade (Mozilla HTTP Observatory, A+ on 2026-12-04). Links to the live report. */
+export function SecurityGradeBadge() {
+  return (
+    <a
+      href={OBSERVATORY_URL}
+      target="_blank"
+      rel="noreferrer"
+      className="inline-flex items-center gap-2 rounded-full border border-emerald-400/60 bg-emerald-400/10 px-3 py-1 text-xs font-semibold text-emerald-300"
+    >
+      <ShieldCheck className="size-4" aria-hidden />
+      Security A+ · Mozilla Observatory
+    </a>
   );
 }
 

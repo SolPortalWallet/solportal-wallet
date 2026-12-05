@@ -34,7 +34,7 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import type { SecurityState } from "@/lib/vela/mainnet";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
-import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
 
@@ -602,6 +602,10 @@ export function MainnetSecurityPage() {
           <li>• Sites on the scam-domain list are blocked from signing on Mainnet.</li>
           <li>• Sends and swaps are capped at {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
         </ul>
+      </div>
+
+      <div className="mt-4 flex justify-center">
+        <SecurityGradeBadge />
       </div>
 
       <PracticeLink text="See what a drainer request looks like, safely, with the simulated drainer in Practice mode." />
