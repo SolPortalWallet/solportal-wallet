@@ -11,6 +11,8 @@ import {
   QuantumVaultNetworkError,
   assertDevnetCluster,
   assertDevnetGenesis,
+  closeIx,
+  closeMessage,
   deriveFalconSeed,
   deriveVaultKeys,
   pubkeyHash,
@@ -20,7 +22,7 @@ import {
   verifyMessage,
   withdrawMessage,
 } from "./quantum-vault-core.ts";
-import { buildMoveTx, buildWithdrawTx, moveToVault, readVault, withdrawFromVault, type VaultConnection } from "./quantum-vault.ts";
+import { buildCloseTx, buildMoveTx, buildWithdrawTx, closeVault, moveToVault, readVault, withdrawFromVault, type VaultConnection } from "./quantum-vault.ts";
 
 const hex = (b: Uint8Array) => Buffer.from(b).toString("hex");
 const SEED = new Uint8Array(32).map((_, i) => i + 1);
@@ -104,8 +106,9 @@ test("the gate refuses every cluster except devnet", () => {
   assert.throws(() => assertDevnetGenesis("unknown"), QuantumVaultNetworkError);
 });
 
-function fakeConnection(genesis: string) {
+function fakeConnection(genesis: string, account: { lamports: number; owner: PublicKey; data: Uint8Array } | null = null) {
   const calls: string[] = [];
+  const sent: Uint8Array[] = [];
   const conn: VaultConnection = {
     async getGenesisHash() {
       calls.push("genesis");
@@ -113,7 +116,7 @@ function fakeConnection(genesis: string) {
     },
     async getAccountInfo() {
       calls.push("account");
-      return null;
+      return account;
     },
     async getMinimumBalanceForRentExemption() {
       calls.push("rent");
@@ -123,15 +126,16 @@ function fakeConnection(genesis: string) {
       calls.push("blockhash");
       return { blockhash: Keypair.generate().publicKey.toBase58(), lastValidBlockHeight: 1 };
     },
-    async sendRawTransaction() {
+    async sendRawTransaction(raw) {
       calls.push("send");
+      sent.push(Uint8Array.from(raw));
       return "sig";
     },
   };
-  return { conn, calls };
+  return { conn, calls, sent };
 }
 
-test("mainnet: move, withdraw and read all refuse before touching the network beyond the genesis check", async () => {
+test("mainnet: move, withdraw, close and read all refuse before touching the network beyond the genesis check", async () => {
   const wallet = Keypair.generate();
   const keys = deriveVaultKeys(wallet.secretKey.slice(0, 32));
   // Asked for mainnet by name.
@@ -139,6 +143,7 @@ test("mainnet: move, withdraw and read all refuse before touching the network be
     (c: VaultConnection) => moveToVault("mainnet-beta", c, PROGRAM, wallet, 0.1),
     (c: VaultConnection) => withdrawFromVault("mainnet-beta", c, PROGRAM, wallet, 0.1),
     (c: VaultConnection) => readVault("mainnet-beta", c, PROGRAM, keys),
+    (c: VaultConnection) => closeVault("mainnet-beta", c, PROGRAM, wallet),
   ]) {
     const { conn, calls } = fakeConnection(DEVNET_GENESIS_HASH);
     await assert.rejects(run(conn), QuantumVaultNetworkError);
@@ -149,6 +154,7 @@ test("mainnet: move, withdraw and read all refuse before touching the network be
     (c: VaultConnection) => moveToVault("devnet", c, PROGRAM, wallet, 0.1),
     (c: VaultConnection) => withdrawFromVault("devnet", c, PROGRAM, wallet, 0.1),
     (c: VaultConnection) => readVault("devnet", c, PROGRAM, keys),
+    (c: VaultConnection) => closeVault("devnet", c, PROGRAM, wallet),
   ]) {
     const { conn, calls } = fakeConnection(MAINNET_GENESIS_HASH);
     await assert.rejects(run(conn), /mainnet-beta RPC/);
@@ -163,6 +169,101 @@ test("devnet: move-to-vault sends one transaction (open + deposit)", async () =>
   assert.ok(calls.includes("send"));
 });
 
+/* ---------- close ---------- */
+
+/** A vault account exactly as the program writes it (discriminator, bump, nonce, pubkey hash). */
+function vaultAccountData(falconPublicKey: Uint8Array, nonce: bigint): Uint8Array {
+  const d = new Uint8Array(1080);
+  d.set(new TextEncoder().encode("QVAULTv1"), 0);
+  d[8] = 1;
+  d[9] = 255;
+  new DataView(d.buffer).setBigUint64(16, nonce, true);
+  d.set(pubkeyHash(falconPublicKey), 24);
+  return d;
+}
+
+test("close message: same layout as withdraw with action 2, amount 0 and the vault nonce", () => {
+  const keys = deriveVaultKeys(SEED);
+  const vault = vaultAddress(PROGRAM, keys.publicKey);
+  const recipient = new PublicKey(new Uint8Array(32).fill(7));
+  const msg = closeMessage({ programId: PROGRAM, vault, recipient, nonce: 9n });
+  assert.equal(msg.length, 19 + 1 + 1 + 32 + 32 + 32 + 8 + 8);
+  assert.equal(new TextDecoder().decode(msg.subarray(0, 19)), "SOLPORTAL_QVAULT_V1");
+  assert.equal(msg[19], 1, "cluster byte is devnet");
+  assert.equal(msg[20], QV_ACTION_CLOSE);
+  assert.equal(hex(msg.subarray(21, 53)), hex(PROGRAM.toBytes()));
+  assert.equal(hex(msg.subarray(53, 85)), hex(vault.toBytes()));
+  assert.equal(hex(msg.subarray(85, 117)), hex(recipient.toBytes()));
+  assert.equal(hex(msg.subarray(117, 125)), "0000000000000000", "close binds no amount");
+  assert.equal(new DataView(msg.buffer, msg.byteOffset).getBigUint64(125, true), 9n);
+  assert.equal(hex(msg), hex(withdrawMessage({ action: QV_ACTION_CLOSE, programId: PROGRAM, vault, recipient, lamports: 0n, nonce: 9n })));
+});
+
+test("close signature binds cluster/program/vault/recipient/nonce and can't pass as a withdrawal", () => {
+  const keys = deriveVaultKeys(SEED);
+  const vault = vaultAddress(PROGRAM, keys.publicKey);
+  const recipient = Keypair.generate().publicKey;
+  const base = { programId: PROGRAM, vault, recipient, nonce: 4n };
+  const sig = signMessage(keys.secretKey, closeMessage(base));
+  assert.ok(verifyMessage(sig, closeMessage(base), keys.publicKey));
+  for (const m of [
+    closeMessage({ ...base, nonce: 5n }),
+    closeMessage({ ...base, recipient: Keypair.generate().publicKey }),
+    closeMessage({ ...base, vault: Keypair.generate().publicKey }),
+    closeMessage({ ...base, programId: Keypair.generate().publicKey }),
+    withdrawMessage({ action: QV_ACTION_WITHDRAW, ...base, lamports: 0n }),
+  ]) {
+    assert.equal(verifyMessage(sig, m, keys.publicKey), false);
+  }
+});
+
+test("close instruction: tag 2, u16 LE signature length, signature; accounts [vault (w), recipient (w)]", () => {
+  const vault = Keypair.generate().publicKey;
+  const recipient = Keypair.generate().publicKey;
+  const sig = new Uint8Array(600).fill(0x39);
+  const ix = closeIx(PROGRAM, vault, recipient, sig);
+  assert.equal(ix.data.length, 1 + 2 + 600);
+  assert.equal(ix.data[0], 2);
+  assert.equal(ix.data.readUInt16LE(1), 600);
+  assert.ok(ix.programId.equals(PROGRAM));
+  assert.deepEqual(
+    ix.keys.map((k) => [k.pubkey.toBase58(), k.isSigner, k.isWritable]),
+    [
+      [vault.toBase58(), false, true],
+      [recipient.toBase58(), false, true],
+    ],
+  );
+});
+
+test("devnet: close signs over the vault's current nonce and sends everything to the Devnet wallet", async () => {
+  const wallet = Keypair.generate();
+  const keys = deriveVaultKeys(wallet.secretKey.slice(0, 32));
+  const vault = vaultAddress(PROGRAM, keys.publicKey);
+  const { conn, calls, sent } = fakeConnection(DEVNET_GENESIS_HASH, { lamports: 50_000_000, owner: PROGRAM, data: vaultAccountData(keys.publicKey, 6n) });
+  assert.equal(await closeVault("devnet", conn, PROGRAM, wallet), "sig");
+  assert.deepEqual(calls, ["genesis", "account", "blockhash", "send"]);
+  const { Transaction } = await import("@solana/web3.js");
+  const tx = Transaction.from(sent[0]!);
+  const ix = tx.instructions.find((i) => i.programId.equals(PROGRAM))!;
+  assert.equal(ix.data[0], 2);
+  assert.ok(ix.keys[0]!.pubkey.equals(vault));
+  assert.ok(ix.keys[1]!.pubkey.equals(wallet.publicKey));
+  const sig = ix.data.subarray(3, 3 + ix.data.readUInt16LE(1));
+  assert.ok(verifyMessage(sig, closeMessage({ programId: PROGRAM, vault, recipient: wallet.publicKey, nonce: 6n }), keys.publicKey));
+  assert.equal(verifyMessage(sig, closeMessage({ programId: PROGRAM, vault, recipient: wallet.publicKey, nonce: 5n }), keys.publicKey), false);
+});
+
+test("devnet: close refuses with no vault, or a vault opened by a different key, and sends nothing", async () => {
+  const wallet = Keypair.generate();
+  const none = fakeConnection(DEVNET_GENESIS_HASH);
+  await assert.rejects(closeVault("devnet", none.conn, PROGRAM, wallet), /No vault yet/);
+  assert.equal(none.calls.includes("send"), false);
+  const otherKey = deriveVaultKeys(SEED).publicKey;
+  const wrong = fakeConnection(DEVNET_GENESIS_HASH, { lamports: 50_000_000, owner: PROGRAM, data: vaultAccountData(otherKey, 0n) });
+  await assert.rejects(closeVault("devnet", wrong.conn, PROGRAM, wallet), /doesn't match the vault/);
+  assert.equal(wrong.calls.includes("send"), false);
+});
+
 /* ---------- transaction sizes ---------- */
 
 test("first deposit (open with the 897-byte key) and a withdrawal both fit in a legacy transaction", () => {
@@ -175,6 +276,9 @@ test("first deposit (open with the 897-byte key) and a withdrawal both fit in a 
   const w = buildWithdrawTx({ programId: PROGRAM, feePayer: wallet.publicKey, recipient: wallet.publicKey, keys, lamports: 1n, nonce: 0n, ...bh });
   w.sign(wallet);
   assert.ok(w.serialize().length <= 1232, `withdraw tx is ${w.serialize().length} bytes`);
+  const c = buildCloseTx({ programId: PROGRAM, feePayer: wallet.publicKey, recipient: wallet.publicKey, keys, nonce: 0n, ...bh });
+  c.sign(wallet);
+  assert.ok(c.serialize().length <= 1232, `close tx is ${c.serialize().length} bytes`);
 });
 
 /* ---------- flag + wording ---------- */
