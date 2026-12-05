@@ -19,7 +19,7 @@ import type { Keypair } from "@solana/web3.js";
 import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
-import { unlockVaultRecord } from "@/lib/vela/mainnet-vault";
+import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -37,6 +37,8 @@ export {
   iosMajor,
   type FaceIdSupport,
 } from "@/lib/vela/mainnet-faceid";
+// Types only: this module is in the keystore chunk and must not load the wallet-list module
+// (scripts/key-bundle.test.mjs). Wallet-list writes come in through RecoveryWalletOps.
 import type { KeyValueStore, MainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 /** Never change these values. */
@@ -479,6 +481,233 @@ export async function revealWalletSecret(store: KeyValueStore, wallet: Pick<Main
     // web3.js hands out copies of secretKey; wipe the bytes it keeps (best effort, as in mainnet.ts).
     (kp as unknown as { _keypair?: { secretKey?: Uint8Array } })._keypair?.secretKey?.fill(0);
   }
+}
+
+/* ---------------- forgot password (recovery phrase / private key) ---------------- */
+
+/**
+ * Where a forgot-password reset puts what it replaces: the old keyring record (MK wrapped by the
+ * forgotten password, and its Face ID copy if any) and every wallet entry that was sealed under that
+ * MK, as an append-only list. Nothing here is ever read back into the live keyring by this module;
+ * it only keeps those encrypted records on the device (opened by the OLD password only) instead of
+ * destroying them. Never change this value.
+ */
+export const MAINNET_RECOVERY_ARCHIVE_KEY = "solportal.mainnet.recovery-archive.v1";
+
+/** The exact text the user types to accept losing password access to the other wallets. */
+export const RECOVERY_CONFIRM_WORD = "REMOVE";
+
+export type RecoveryArchiveEntry = {
+  v: 1;
+  at: number;
+  reason: "forgot-password";
+  /** The keyring record as it was (null when the device had none yet). */
+  keyring: KeyringRecord | null;
+  /** Every entry that was under MAINNET_WALLETS_V2_KEY and parsed as a sealed wallet. */
+  sealed: SealedWallet[];
+  /** Wallets taken off the wallet list by this reset (ids/names/addresses only, no secrets). */
+  removed: { id: string; name: string; address: string }[];
+};
+
+export type RecoveryOther = {
+  id: string;
+  name: string;
+  address: string;
+  /**
+   * true: it has its own legacy password vault, which this reset never touches. It stays on the
+   * device and asks for that old password once ("needs-old-password"), or can be re-imported.
+   * false: it exists only under the forgotten SolPortal password, so it is taken off the wallet list
+   * (its sealed copy goes to the recovery archive). It comes back only by importing its phrase/key.
+   */
+  keepsOldCopy: boolean;
+};
+
+export type RecoveryPlan = {
+  /** Every wallet except the one being recovered. None of them opens with the new password. */
+  others: RecoveryOther[];
+  /** True when `others` is non-empty: the user must type RECOVERY_CONFIRM_WORD. */
+  needsConfirm: boolean;
+};
+
+/** Pure: what a password reset by recovery phrase (no master key available) does to each other wallet. */
+export function planRecovery(wallets: MainnetWallet[], activeAddress: string): RecoveryPlan {
+  const others = wallets
+    .filter((w) => w.address !== activeAddress)
+    // The primary wallet always has its v1 vault; treat it as kept no matter what, so it is never removed.
+    .map((w) => ({ id: w.id, name: w.name, address: w.address, keepsOldCopy: w.primary || w.vault !== null }));
+  return { others, needsConfirm: others.length > 0 };
+}
+
+/** The other wallets would lose password access and the user didn't type REMOVE. Nothing was changed. */
+export class RecoveryConfirmRequiredError extends Error {
+  readonly count: number;
+  constructor(count: number) {
+    super(`Type ${RECOVERY_CONFIRM_WORD} to confirm. ${count} other wallet${count === 1 ? "" : "s"} won't open with your new password.`);
+    this.name = "RecoveryConfirmRequiredError";
+    this.count = count;
+  }
+}
+
+function readArchive(store: KeyValueStore): unknown[] {
+  try {
+    const raw = store.getItem(MAINNET_RECOVERY_ARCHIVE_KEY);
+    if (!raw) return [];
+    const list = JSON.parse(raw) as unknown;
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The wallet-list writes a recovery makes, passed in by the caller (mainnet-wallets.ts's
+ * recoveryWalletOps) so this keystore module never loads the wallet-list module.
+ */
+export type RecoveryWalletOps = {
+  /** Every storage key `removeWallet` and `setActive` may write (snapshotted for rollback). */
+  keys: string[];
+  /** Deletes one wallet's entry (never called for the primary wallet). */
+  removeWallet: (id: string) => void;
+  setActive: (id: string) => void;
+};
+
+/** Every key a recovery may write (a function: FACE_ID_PENDING_KEY is declared further down). */
+function recoveryTouchedKeys(ops: RecoveryWalletOps): string[] {
+  return [...new Set([MAINNET_KEYRING_KEY, MAINNET_WALLETS_V2_KEY, MAINNET_RECOVERY_ARCHIVE_KEY, FACE_ID_PENDING_KEY, ...ops.keys])];
+}
+
+export type RecoveryResult = {
+  mk: Uint8Array;
+  keypair: Keypair;
+  /** Other wallets still on the device that now need their old password once. */
+  kept: string[];
+  /** Other wallets taken off the wallet list (sealed copy kept in the recovery archive). */
+  removed: string[];
+  /** Face ID was on before the reset (it is off now). */
+  faceIdWasOn: boolean;
+};
+
+/**
+ * Forgot password without Face ID: a NEW master key, the active wallet re-sealed under it from the
+ * verified phrase/key, and the new password wrapping it. Face ID ends up off.
+ *
+ * Safety:
+ * - Refuses (RecoveryMismatchError) unless `secret` derives `active.address`. Nothing is written.
+ * - Refuses (RecoveryConfirmRequiredError) when other wallets exist and `confirm` isn't exactly REMOVE.
+ * - Never touches MAINNET_VAULT_KEY ("solportal.mainnet.vault.v1") or any legacy per-wallet vault.
+ * - The old keyring record and every old sealed entry are appended to the recovery archive, not deleted.
+ * - Only wallets with no copy other than the forgotten-password one are taken off the list, and only
+ *   after REMOVE. The primary wallet is never removed.
+ * - All crypto runs first; the storage writes then run back to back, and on any failure every key
+ *   touched is restored to its exact previous value.
+ */
+export async function recoverKeyringWithSecret(
+  store: KeyValueStore,
+  input: {
+    wallets: MainnetWallet[];
+    active: MainnetWallet;
+    secret: StoredSecret;
+    mode: ImportMode;
+    newPassword: string;
+    confirm: string;
+    ops: RecoveryWalletOps;
+    iterations?: number;
+  },
+): Promise<RecoveryResult> {
+  const { wallets, active, secret, mode, newPassword, confirm, ops, iterations } = input;
+  if (!recoveryMatches(secret, active.address)) throw new RecoveryMismatchError(mode);
+  if (newPassword.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+  const plan = planRecovery(wallets, active.address);
+  if (plan.needsConfirm && confirm !== RECOVERY_CONFIRM_WORD) throw new RecoveryConfirmRequiredError(plan.others.length);
+
+  const oldRing = readKeyring(store);
+  const oldSealed = readSealed(store);
+  const primaryIds = new Set(wallets.filter((w) => w.primary).map((w) => w.id));
+  const toRemove = plan.others.filter((o) => !o.keepsOldCopy && !primaryIds.has(o.id));
+
+  // Crypto first, nothing written yet.
+  const mk = newMasterKey();
+  let keypair: Keypair;
+  let record: KeyringRecord;
+  let sealed: SealedWallet;
+  try {
+    sealed = await sealSecret(mk, secret, active.address);
+    const pw = await wrapWithPassword(mk, newPassword, iterations);
+    if ((await decryptVault(pw, newPassword)) !== toB64(mk)) throw new Error("Couldn't verify the new password. Nothing was changed.");
+    record = { v: 1, createdAt: Date.now(), pw };
+    keypair = await openSealed(mk, sealed);
+  } catch (error) {
+    wipe(mk);
+    throw error;
+  }
+
+  const snapshot = new Map<string, string | null>();
+  for (const k of recoveryTouchedKeys(ops)) snapshot.set(k, store.getItem(k));
+  try {
+    if (oldRing || oldSealed.length > 0 || toRemove.length > 0) {
+      const entry: RecoveryArchiveEntry = {
+        v: 1,
+        at: Date.now(),
+        reason: "forgot-password",
+        keyring: oldRing,
+        sealed: oldSealed,
+        removed: toRemove.map(({ id, name, address }) => ({ id, name, address })),
+      };
+      const json = JSON.stringify([...readArchive(store), entry]);
+      store.setItem(MAINNET_RECOVERY_ARCHIVE_KEY, json);
+      if (store.getItem(MAINNET_RECOVERY_ARCHIVE_KEY) !== json) throw new Error("This browser wouldn't save the backup copy (private mode?).");
+    }
+    // Unknown entries are kept; every parsed (old-MK) entry is now in the archive; add the new one.
+    const unknown = readRawSealed(store).filter((item) => parseSealed(item) === null);
+    writeRawSealed(store, [...unknown, sealed]);
+    writeKeyring(store, record);
+    store.removeItem(FACE_ID_PENDING_KEY);
+    for (const o of toRemove) ops.removeWallet(o.id);
+    ops.setActive(active.id);
+  } catch (error) {
+    for (const [k, v] of snapshot) {
+      try {
+        if (v === null) store.removeItem(k);
+        else store.setItem(k, v);
+      } catch {
+        /* best effort */
+      }
+    }
+    keypair.secretKey.fill(0);
+    wipe(mk);
+    throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
+  }
+  return {
+    mk,
+    keypair,
+    kept: plan.others.filter((o) => o.keepsOldCopy).map((o) => o.address),
+    removed: toRemove.map((o) => o.address),
+    faceIdWasOn: Boolean(oldRing?.faceId),
+  };
+}
+
+/**
+ * Forgot password WITH Face ID: the master key came from Face ID, so nothing is lost. Checks the
+ * phrase/key against the active wallet, checks that MK really opens that wallet's sealed copy, then
+ * re-wraps the SAME master key under the new password. Every wallet and the Face ID copy stay as
+ * they are. Throws (writing nothing) on any mismatch.
+ */
+export async function resetPasswordWithMasterKey(
+  store: KeyValueStore,
+  mk: Uint8Array,
+  input: { active: Pick<MainnetWallet, "address">; secret: StoredSecret; mode: ImportMode; newPassword: string; iterations?: number },
+): Promise<void> {
+  const { active, secret, mode, newPassword, iterations } = input;
+  if (!recoveryMatches(secret, active.address)) throw new RecoveryMismatchError(mode);
+  if (newPassword.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
+  const ring = readKeyring(store);
+  if (!ring) throw new Error("No SolPortal password is set on this device yet.");
+  const sealed = sealedFor(store, active.address);
+  if (!sealed) throw new Error("This wallet isn't under your SolPortal password yet. Reset without Face ID instead.");
+  (await openSealed(mk, sealed)).secretKey.fill(0); // throws if MK isn't this keyring's
+  const pw = await wrapWithPassword(mk, newPassword, iterations);
+  if ((await decryptVault(pw, newPassword)) !== toB64(mk)) throw new Error("Couldn't verify the new password. Nothing was changed.");
+  writeKeyring(store, { ...(readKeyring(store) ?? ring), pw });
 }
 
 /* ---------------- Face ID (WebAuthn PRF) ---------------- */

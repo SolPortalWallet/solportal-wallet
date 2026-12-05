@@ -10,6 +10,7 @@ import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { passwordUpgradeDue, requestChangePassword, snoozePasswordUpgrade } from "@/lib/vela/password-upgrade";
 import { MIN_NEW_PASSWORD } from "../../../extension/src/shared/password-strength.ts";
+import { ForgotPassword } from "@/components/vela/mainnet-recover";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -160,6 +161,7 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [busy, setBusy] = useState<"password" | "face" | "old" | null>(null);
+  const [recovering, setRecovering] = useState(false);
   /** Loaded at render so the Face ID tap can call WebAuthn with no await before it (Safari user activation). */
   const mainnetRef = useRef<Awaited<ReturnType<typeof loadMainnet>> | null>(null);
 
@@ -262,6 +264,21 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
   const label = stage === "set" ? `Password for ${info.name}` : stage === "old" ? `Old password for ${info.name}` : "SolPortal password";
   const faceReady = stage === "unlock" && faceOn;
 
+  if (recovering && stage !== "old") {
+    return (
+      <Engraved className={page ? "mt-3" : "mt-4"}>
+        <MainnetBadge />
+        <ForgotPassword
+          onCancel={() => setRecovering(false)}
+          onDone={(message) => {
+            setRecovering(false);
+            setToast(message);
+          }}
+        />
+      </Engraved>
+    );
+  }
+
   return (
     <Engraved className={page ? "mt-3" : "mt-4"}>
       <div data-testid="mainnet-unlock" data-stage={stage}>
@@ -314,6 +331,22 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
                   : "Unlock"}
           </button>
         </form>
+        {stage !== "old" ? (
+          <button
+            type="button"
+            data-testid="forgot-password"
+            onClick={() => {
+              setPassword("");
+              setError(null);
+              setNote(null);
+              setRecovering(true);
+            }}
+            disabled={busy !== null}
+            className="mt-2 w-full text-center text-xs text-[#e0b86a] underline underline-offset-2 disabled:opacity-40"
+          >
+            Forgot password?
+          </button>
+        ) : null}
         {stage === "set" ? (
           <p className="mt-2 text-[11px] text-pretty text-muted">Nothing is deleted: each wallet's current encrypted copy stays on this device as a backup.</p>
         ) : null}

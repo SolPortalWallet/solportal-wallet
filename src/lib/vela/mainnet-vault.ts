@@ -100,3 +100,33 @@ export async function unlockVaultRecord(record: VaultRecord, password: string): 
     throw new Error("This vault doesn't match its address. Nothing was changed.");
   return keypair;
 }
+
+/* ---------------- forgot password: does this phrase / key belong to the wallet? ---------------- */
+
+export const RECOVERY_PHRASE_MISMATCH = "That phrase doesn't match this wallet";
+export const RECOVERY_KEY_MISMATCH = "That private key doesn't match this wallet";
+
+/** Thrown when a valid phrase or key derives a different address than the wallet being recovered. */
+export class RecoveryMismatchError extends Error {
+  constructor(mode: ImportMode) {
+    super(mode === "key" ? RECOVERY_KEY_MISMATCH : RECOVERY_PHRASE_MISMATCH);
+    this.name = "RecoveryMismatchError";
+  }
+}
+
+/** True when `secret` derives exactly `expectedAddress` (same derivation as import). */
+export function recoveryMatches(secret: StoredSecret, expectedAddress: string): boolean {
+  if (!expectedAddress) return false;
+  return importAddress(secret) === expectedAddress;
+}
+
+/**
+ * Forgot password, step 1: parses the input exactly like the import tabs (parseImportAs), derives
+ * the address the import flow would, and returns the secret only when it is `expectedAddress`.
+ * Throws the import parser's readable errors, or RecoveryMismatchError. Stores and logs nothing.
+ */
+export function verifyRecoverySecret(input: string, mode: ImportMode, expectedAddress: string): StoredSecret {
+  const secret = parseImportAs(input, mode);
+  if (!recoveryMatches(secret, expectedAddress)) throw new RecoveryMismatchError(mode);
+  return secret;
+}

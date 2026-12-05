@@ -24,7 +24,7 @@ import {
   WrongPasswordError,
   type StoredSecret,
 } from "@/lib/vela/mainnet-core";
-import { unlockVaultRecord } from "@/lib/vela/mainnet-vault";
+import { unlockVaultRecord, verifyRecoverySecret, type ImportMode } from "@/lib/vela/mainnet-vault";
 import {
   FACE_ID_OFFER_KEY,
   MAINNET_WALLETS_V2_KEY,
@@ -40,7 +40,10 @@ import {
   newMasterKey,
   openSealed,
   passwordLockRemaining,
+  planRecovery,
   readKeyring,
+  recoverKeyringWithSecret,
+  resetPasswordWithMasterKey,
   revealWalletSecret,
   removeSealed,
   sealSecret,
@@ -55,9 +58,12 @@ import {
   writeSealed,
   type FaceIdSetupResult,
   type PrfAuthenticator,
+  type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
+export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
+export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
 import {
   assertPriorityWithinCap,
   pickPriorityMicroLamports,
@@ -73,6 +79,7 @@ import {
   addWallet,
   canAddWallet,
   listWallets,
+  recoveryWalletOps,
   removeWallet,
   renameWallet,
   setActiveWallet,
@@ -322,6 +329,98 @@ export async function changeAppPassword(current: string, next: string): Promise<
   await withPasswordGuard(localStorage, () => changeKeyringPassword(localStorage, current, next));
   clearPasswordUpgrade(localStorage, sessionStore());
   notify();
+}
+
+/* ---------------- forgot password ---------------- */
+
+export type RecoveryInfo = {
+  name: string;
+  address: string;
+  /** Every other wallet on the device, and whether it keeps a copy under its own old password. */
+  others: RecoveryOther[];
+  /** Face ID unlock is on now (a reset without it turns it off). */
+  faceIdOn: boolean;
+  /** Face ID is on and the active wallet is sealed under the master key: a reset can keep everything. */
+  faceIdCanKeepAll: boolean;
+};
+
+/** What a forgot-password reset would do on this device, for the active wallet. Reads only. */
+export function recoveryInfo(): RecoveryInfo | null {
+  const store = localStorage;
+  const active = activeWallet(store);
+  if (!active) return null;
+  const ring = readKeyring(store);
+  return {
+    name: active.name,
+    address: active.address,
+    others: planRecovery(listWallets(store), active.address).others,
+    faceIdOn: Boolean(ring?.faceId),
+    faceIdCanKeepAll: Boolean(ring?.faceId) && sealedFor(store, active.address) !== null,
+  };
+}
+
+/**
+ * Forgot password, step 1: the phrase or key, parsed and derived exactly like Import, must give the
+ * ACTIVE wallet's address. Returns the secret to the caller only (never stored, logged or sent);
+ * throws RecoveryMismatchError ("That phrase doesn't match this wallet") or the parser's error.
+ */
+export function verifyRecoveryForActive(input: string, mode: ImportMode): StoredSecret {
+  const active = activeWallet(localStorage);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  return verifyRecoverySecret(input, mode, active.address);
+}
+
+export type RecoveryDone = { kept: number; removed: number; faceIdOff: boolean };
+
+/**
+ * Forgot password without Face ID: new password, new master key, the active wallet re-sealed from
+ * its phrase/key. Other wallets won't open with the new password, so `confirm` must be REMOVE when
+ * there are any (see recoverKeyringWithSecret). Unlocks the active wallet on success.
+ */
+export async function recoverWithSecret(secret: StoredSecret, mode: ImportMode, newPassword: string, confirm: string): Promise<RecoveryDone> {
+  const store = localStorage;
+  const active = activeWallet(store);
+  if (!active) throw new Error("No mainnet wallet on this device.");
+  lock();
+  const out = await recoverKeyringWithSecret(store, {
+    wallets: listWallets(store),
+    active,
+    secret,
+    mode,
+    newPassword,
+    confirm,
+    ops: recoveryWalletOps(store),
+  });
+  clearPasswordUpgrade(store, sessionStore());
+  setMasterKey(out.mk);
+  setSessionKey(out.keypair);
+  persist();
+  return { kept: out.kept.length, removed: out.removed.length, faceIdOff: out.faceIdWasOn };
+}
+
+/**
+ * Forgot password WITH Face ID: called straight from the tap with nothing awaited first (the
+ * WebAuthn call must stay inside the user gesture). The master key comes from Face ID and is
+ * re-wrapped under the new password, so every wallet and Face ID itself stay as they are.
+ */
+export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, newPassword: string, auth: PrfAuthenticator = webAuthnPrf()): Promise<RecoveryDone> {
+  const store = localStorage;
+  const active = activeWallet(store);
+  if (!active) return Promise.reject(new Error("No mainnet wallet on this device."));
+  // unlockWithFaceId's first await is the WebAuthn get() itself.
+  return unlockWithFaceId(store, auth).then(async (mk) => {
+    try {
+      await resetPasswordWithMasterKey(store, mk, { active, secret, mode, newPassword });
+    } catch (error) {
+      wipe(mk);
+      throw error;
+    }
+    clearPasswordUpgrade(store, sessionStore());
+    setMasterKey(mk);
+    await openActiveWithMk();
+    persist();
+    return { kept: listWallets(store).length - 1, removed: 0, faceIdOff: false };
+  });
 }
 
 /**

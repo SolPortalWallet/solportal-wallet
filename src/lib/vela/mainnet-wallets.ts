@@ -220,3 +220,20 @@ export function hasAnyMainnetWallet(store: KeyValueStore): boolean {
   return listWallets(store).length > 0;
 }
 
+/**
+ * The wallet-list writes a forgot-password reset makes (mainnet-keyring.ts's RecoveryWalletOps),
+ * handed to the keystore module so it never imports this one. The primary wallet is never removed
+ * here: its v1 vault ("solportal.mainnet.vault.v1") is left alone by a reset.
+ */
+export function recoveryWalletOps(store: KeyValueStore): { keys: string[]; removeWallet: (id: string) => void; setActive: (id: string) => void } {
+  return {
+    keys: [MAINNET_VAULTS_KEY, MAINNET_ACTIVE_KEY],
+    removeWallet: (id) => {
+      if (id === PRIMARY_WALLET_ID) throw new Error("The original wallet is never removed by a password reset.");
+      removeWallet(store, id);
+    },
+    setActive: (id) => {
+      setActiveWallet(store, id);
+    },
+  };
+}
