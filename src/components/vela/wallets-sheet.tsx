@@ -37,22 +37,16 @@ function useWatchValue(address: string | null): number | null | undefined {
   return value;
 }
 
-function initials(name: string): string {
-  const words = name.trim().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return "?";
-  if (words.length === 1) return words[0]!.slice(0, 2).toUpperCase();
-  return `${words[0]![0]}${words[1]![0]}`.toUpperCase();
-}
-
 export function AccountAvatar({ name, active, size = "md" }: { name: string; active?: boolean; size?: "sm" | "md" }) {
-  const dims = size === "sm" ? "size-9 text-xs" : "size-11 text-sm";
+  const dims = size === "sm" ? "size-9" : "size-11";
   return (
     <span
-      className={`grid ${dims} shrink-0 place-items-center rounded-full bg-surface-2 font-semibold ${
-        active ? "border-2 border-accent text-accent" : "border border-line text-fg"
+      className={`relative block ${dims} shrink-0 overflow-hidden rounded-full bg-black ${
+        active ? "border-2 border-accent" : "border border-line"
       }`}
+      title={name}
     >
-      {initials(name)}
+      <img src="/icons/icon-512.png" alt="" width={512} height={512} draggable={false} className="size-full scale-[1.3] object-cover" />
     </span>
   );
 }

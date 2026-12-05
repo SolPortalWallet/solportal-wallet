@@ -161,11 +161,8 @@ export function BalanceCard({
             aria-label={identity ? identity.label : "My wallets"}
           >
             {activeAccount ? (
-              <span
-                className="grid size-9 shrink-0 place-items-center rounded-full border-2 text-xs font-semibold"
-                style={{ borderColor: "var(--color-accent)", background: skin.tone === "light" && skin.src ? "#1a1814" : "var(--color-surface-2)", color: "var(--color-accent)" }}
-              >
-                {initials(activeAccount.name)}
+              <span className="relative block size-9 shrink-0 overflow-hidden rounded-full border-2 bg-black" style={{ borderColor: "var(--color-accent)" }} title={activeAccount.name}>
+                <img src="/icons/icon-512.png" alt="" width={512} height={512} draggable={false} className="size-full scale-[1.3] object-cover" />
               </span>
             ) : (
               <Mark className="size-9" />
@@ -241,11 +238,6 @@ export function BalanceCard({
   );
 }
 
-function initials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  return (parts.length === 1 ? parts[0]!.slice(0, 2) : `${parts[0]![0]}${parts[1]![0]}`).toUpperCase();
-}
 
 /** Bottom sheet with skin thumbnails. Opened from the card's palette button and More → Wallet → Card style. */
 export function CardSkinSheet() {
