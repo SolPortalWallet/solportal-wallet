@@ -50,7 +50,7 @@ export const SUPPORT_ARTICLES: SupportArticle[] = [
     id: "stake",
     title: "Staking",
     keywords: ["stake", "staking", "unstake", "validator", "jitosol", "msol", "bsol", "apy", "yield", "rewards"],
-    answer: "Open Stake from Home or More to stake SOL into JitoSOL, mSOL, bSOL, or a native validator. APY is shown before you confirm. Liquid stake can be swapped back any time; native stake takes about one epoch (2 to 3 days) to unlock.",
+    answer: "Open Stake from Home or More to stake SOL into JitoSOL, mSOL, bSOL, INF, JupSOL, or a native validator (real-money mode offers the liquid tokens only). APY is shown before you confirm. Liquid stake can be swapped back any time; native stake takes about one epoch (2 to 3 days) to unlock.",
   },
   {
     id: "incinerator",

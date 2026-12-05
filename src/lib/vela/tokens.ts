@@ -93,6 +93,14 @@ export const TOKENS: Token[] = [
     standard: "spl",
   },
   {
+    symbol: "JupSOL",
+    name: "Jupiter Staked SOL",
+    mint: "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v",
+    decimals: 9,
+    priceUsd: 90.12,
+    standard: "spl",
+  },
+  {
     symbol: "WIF",
     name: "dogwifhat",
     mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
@@ -141,6 +149,7 @@ export const STARTER_HOLDINGS: Record<string, number> = {
   mSOL: 0,
   bSOL: 0,
   INF: 0,
+  JupSOL: 0,
   WIF: 4.2,
   POPCAT: 18,
   DEAD: 1_250_000,

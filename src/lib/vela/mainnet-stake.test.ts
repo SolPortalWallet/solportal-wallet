@@ -21,17 +21,20 @@ import { TOKEN_MAP } from "@/lib/vela/tokens";
 const jito = lstBySymbol("JitoSOL")!;
 const msol = lstBySymbol("mSOL")!;
 
-test("only JitoSOL and mSOL, with the known mints", () => {
+test("pinned LSTs with the known mints", () => {
   assert.deepEqual(
     MAINNET_STAKE_LSTS.map((l) => l.symbol),
-    ["JitoSOL", "mSOL"],
+    ["JitoSOL", "mSOL", "bSOL", "INF", "JupSOL"],
   );
+  assert.equal(lstBySymbol("JupSOL")!.mint, "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v");
+  assert.equal(lstBySymbol("bSOL")!.mint, "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1");
+  assert.equal(lstBySymbol("INF")!.mint, "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm");
   for (const l of MAINNET_STAKE_LSTS) {
     assert.equal(l.mint, TOKEN_MAP[l.symbol]!.mint, l.symbol);
     assert.equal(l.decimals, 9);
     assert.equal(lstByMint(l.mint), l);
   }
-  assert.equal(lstBySymbol("bSOL"), null);
+  assert.equal(lstBySymbol("DEAD"), null);
 });
 
 test("stake swaps SOL -> LST, unstake swaps LST -> SOL", () => {

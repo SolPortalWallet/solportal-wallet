@@ -8,6 +8,7 @@ export const STAKE_LSTS = [
   { symbol: "mSOL", protocol: "Marinade", note: "Marinade liquid staking" },
   { symbol: "bSOL", protocol: "BlazeStake", note: "BlazeStake" },
   { symbol: "INF", protocol: "Sanctum", note: "Infinity" },
+  { symbol: "JupSOL", protocol: "Jupiter", note: "Jupiter liquid staking" },
 ] as const;
 
 export type StakeLstSymbol = (typeof STAKE_LSTS)[number]["symbol"];
@@ -104,6 +105,7 @@ export const FALLBACK_LST_APY_PCT: Record<StakeLstSymbol, number> = {
   mSOL: 5.2,
   bSOL: 4.9,
   INF: 5.4,
+  JupSOL: 5.0,
 };
 
 export const FALLBACK_SOL_PER_TOKEN: Record<StakeLstSymbol, number> = {
@@ -111,6 +113,7 @@ export const FALLBACK_SOL_PER_TOKEN: Record<StakeLstSymbol, number> = {
   mSOL: 1.377,
   bSOL: 1.291,
   INF: 1.408,
+  JupSOL: 1.184,
 };
 
 export function lstToken(symbol: string): Token {

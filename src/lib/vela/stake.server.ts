@@ -38,7 +38,7 @@ const BLAZE_APY = "https://stake.solblaze.org/api/v1/apy";
 const MARINADE_TVL = "https://api.marinade.finance/tlv";
 const STAKEWIZ_VALIDATORS = "https://api.stakewiz.com/validators";
 const STAKEWIZ_EPOCH = "https://api.stakewiz.com/epoch_info";
-const LST_QUERY = "lst=JitoSOL&lst=mSOL&lst=bSOL&lst=INF";
+const LST_QUERY = "lst=JitoSOL&lst=mSOL&lst=bSOL&lst=INF&lst=JupSOL";
 
 type CacheEntry<T> = { at: number; value: T };
 
