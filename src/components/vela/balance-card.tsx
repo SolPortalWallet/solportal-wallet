@@ -175,7 +175,7 @@ export function BalanceCard({
             </span>
           </button>
           <div className="flex shrink-0 items-center gap-2">
-            <BrandBadge logoClassName="size-9" />
+            {skin.id !== "skull-king" && <BrandBadge logoClassName="size-9" />}
             <button
               type="button"
               aria-label="Card style"
