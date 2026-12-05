@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ArrowDownRight, ArrowUpRight, BadgeCheck, ExternalLink, Globe, Star, Info, MessageCircle, Pause, Play, Search, Send as SendIcon, X } from "lucide-react";
 import { formatCompactUsd, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
 import { TICKER_COINS, TOP_COINS, type TopCoin } from "@/lib/vela/market-tickers";
-import { sparkMatchesPrice } from "@/lib/vela/sparks";
 import type { PickerToken } from "@/lib/vela/token-picker";
 import { buyRatio, formatAge, MEME_SORTS, sortMemeCoins, type MemeCoin, type MemeSort } from "@/lib/vela/memecoins";
 import { useVela, type WatchItem } from "@/lib/vela/store";
@@ -14,6 +13,7 @@ import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
+import { Sparkline as CoinSparkline } from "@/components/vela/sparkline";
 
 // Movers ticker draws from the majors, the top-coins list and xStocks, deduped.
 const MOVER_COINS = [...TICKER_COINS, ...TOP_COINS.filter((top) => !TICKER_COINS.some((coin) => coin.mint === top.mint))];
@@ -22,7 +22,6 @@ const TICKER_MINTS = MOVER_COINS.map((coin) => coin.mint);
 export function MarketView() {
   // One shared price poll for the banner, ticker and Top coins (TOP_MINTS is a subset of TICKER_MINTS).
   const prices = useLivePrices(TICKER_MINTS, 30_000);
-  const sparks = useSparks();
   return (
     <div className="pt-5 pb-8">
       <div className="px-5">
@@ -31,34 +30,11 @@ export function MarketView() {
       <NewsTicker />
       <Ticker prices={prices} />
       <div className="px-5">
-        <TopCoins prices={prices} sparks={sparks} />
+        <TopCoins prices={prices} />
         <Memecoins />
       </div>
     </div>
   );
-}
-
-/** 24h series per Top coin mint from /api/sparks (each validated server-side against its live price). */
-function useSparks(): Record<string, number[]> {
-  const [sparks, setSparks] = useState<Record<string, number[]>>({});
-  useEffect(() => {
-    let alive = true;
-    void fetch("/api/sparks")
-      .then((res) => (res.ok ? (res.json() as Promise<{ sparks?: Record<string, number[]> }>) : null))
-      .then((body) => {
-        if (alive && body?.sparks) setSparks(body.sparks);
-      })
-      .catch(() => {});
-    return () => {
-      alive = false;
-    };
-  }, []);
-  return sparks;
-}
-
-/** A series is drawn only when it is this coin's own: its last close agrees with the live price. */
-function ownSpark(points: number[] | undefined, quote: LiveQuote | undefined): number[] | undefined {
-  return sparkMatchesPrice(points, quote?.priceUsd) ? points : undefined;
 }
 
 // ---------- Search ----------
@@ -342,22 +318,7 @@ function Ticker({ prices }: { prices: Record<string, LiveQuote> }) {
 
 // ---------- Top coins ----------
 
-function Sparkline({ points, up }: { points: number[] | undefined; up: boolean }) {
-  if (!points || points.length < 2) return <span className="block h-7 w-16" aria-hidden />;
-  const min = Math.min(...points);
-  const max = Math.max(...points);
-  const span = max - min || 1;
-  const d = points
-    .map((value, i) => `${i ? "L" : "M"}${((i / (points.length - 1)) * 64).toFixed(1)},${(26 - ((value - min) / span) * 24).toFixed(1)}`)
-    .join(" ");
-  return (
-    <svg viewBox="0 0 64 28" className="block h-7 w-16" aria-hidden>
-      <path d={d} fill="none" strokeWidth="1.5" strokeLinejoin="round" className={up ? "stroke-emerald-400" : "stroke-danger"} />
-    </svg>
-  );
-}
-
-function TopCoins({ prices, sparks }: { prices: Record<string, LiveQuote>; sparks: Record<string, number[]> }) {
+function TopCoins({ prices }: { prices: Record<string, LiveQuote> }) {
   const [expanded, setExpanded] = useState(false);
   const rows = expanded ? TOP_COINS : TOP_COINS.slice(0, 5);
   return (
@@ -367,7 +328,7 @@ function TopCoins({ prices, sparks }: { prices: Record<string, LiveQuote>; spark
       <MarketSearch />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         {rows.map((coin) => (
-          <TopRow key={coin.mint} coin={coin} quote={prices[coin.mint]} points={ownSpark(sparks[coin.mint], prices[coin.mint])} />
+          <TopRow key={coin.mint} coin={coin} quote={prices[coin.mint]} />
         ))}
       </ul>
       <button type="button" className="mt-2 w-full py-2 text-sm text-accent" onClick={() => setExpanded((value) => !value)}>
@@ -377,9 +338,8 @@ function TopCoins({ prices, sparks }: { prices: Record<string, LiveQuote>; spark
   );
 }
 
-function TopRow({ coin, quote, points }: { coin: TopCoin; quote: LiveQuote | undefined; points: number[] | undefined }) {
+function TopRow({ coin, quote }: { coin: TopCoin; quote: LiveQuote | undefined }) {
   const setSheet = useVela((state) => state.setSheet);
-  const up = (quote?.change24hPct ?? 0) >= 0;
   return (
     <li>
       <button
@@ -398,7 +358,7 @@ function TopRow({ coin, quote, points }: { coin: TopCoin; quote: LiveQuote | und
           <span className="block truncate font-medium">{coin.symbol}</span>
           <span className="block truncate text-xs text-muted">{coin.name}</span>
         </span>
-        <Sparkline points={points} up={up} />
+        <CoinSparkline mint={coin.mint} width={64} height={28} change24hPct={quote?.change24hPct ?? null} />
         <span className="w-24 text-right">
           <span className="block text-sm tabular-nums">{priceText(quote?.priceUsd)}</span>
           <Change pct={quote?.change24hPct} className="text-xs" />
