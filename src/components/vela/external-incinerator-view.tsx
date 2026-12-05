@@ -146,6 +146,18 @@ export function ExternalIncineratorView() {
     });
   }, [connected]);
 
+  // /burn?connect=phantom|solflare (from X-ray): connect that wallet as soon as it shows up, once.
+  const autoTried = useRef(false);
+  useEffect(() => {
+    if (autoTried.current || connected || !wallets?.length) return;
+    const want = new URLSearchParams(window.location.search).get("connect")?.toLowerCase();
+    if (!want) return;
+    const match = wallets.find((w) => w.name.toLowerCase().includes(want));
+    if (!match) return;
+    autoTried.current = true;
+    void connect(match);
+  }, [wallets, connected]);
+
   async function connect(w: DetectedWallet) {
     setConnectError(null);
     setConnecting(w.name);
