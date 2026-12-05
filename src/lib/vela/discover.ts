@@ -49,6 +49,16 @@ export const DISCOVER_APPS: DiscoverApp[] = [
   { id: "letsbonk", name: "LetsBonk.fun", tagline: "BONK community memecoin launchpad", url: "https://letsbonk.fun", logo: favicon("letsbonk.fun"), tabs: ["Memes"], keywords: "bonk launchpad memecoin" },
   { id: "dexscreener", name: "DEX Screener", tagline: "Live charts for every Solana pair", url: "https://dexscreener.com/solana", logo: favicon("dexscreener.com"), tabs: ["Memes", "Trade"], keywords: "charts pairs" },
   { id: "birdeye", name: "Birdeye", tagline: "Token analytics, charts and wallet tracking", url: "https://birdeye.so", logo: favicon("birdeye.so"), tabs: ["Memes"], keywords: "charts analytics" },
+  { id: "jupiter-lend", name: "Jupiter Lend", tagline: "Earn on deposits or borrow against your tokens", url: "https://jup.ag/lend", logo: llama("jupiter-lend"), tabs: ["Earn", "DeFi"], keywords: "lending borrow yield jup" },
+  { id: "exponent", name: "Exponent", tagline: "Fixed yield and yield trading", url: "https://www.exponent.finance", logo: llama("exponent"), tabs: ["Earn", "DeFi"], keywords: "fixed yield pt yt" },
+  { id: "loopscale", name: "Loopscale", tagline: "Order-book lending and looped yield", url: "https://app.loopscale.com", logo: llama("loopscale"), tabs: ["Earn", "DeFi"], keywords: "lending borrow loop yield" },
+  { id: "flash-trade", name: "Flash Trade", tagline: "Pool-to-peer perps on crypto and more", url: "https://www.flash.trade", logo: favicon("flash.trade"), tabs: ["Trade"], keywords: "perps leverage futures" },
+  { id: "parcl", name: "Parcl", tagline: "Trade real-estate price indexes", url: "https://app.parcl.co", logo: llama("parcl"), tabs: ["Trade"], keywords: "real estate perps housing" },
+  { id: "solscan", name: "Solscan", tagline: "Look up any wallet, token or transaction", url: "https://solscan.io", logo: favicon("solscan.io"), tabs: ["Trade"], keywords: "explorer transaction tx address" },
+  { id: "3land", name: "3.land", tagline: "Create and sell NFTs with no code", url: "https://3.land", logo: favicon("3.land"), tabs: ["NFTs"], keywords: "nft mint create marketplace" },
+  { id: "aurory", name: "Aurory", tagline: "Creature-battle game with NFT characters", url: "https://app.aurory.io", logo: favicon("aurory.io"), tabs: ["NFTs"], keywords: "game gaming nft" },
+  { id: "sns", name: "SNS", tagline: "Claim a .sol name for your address", url: "https://www.sns.id", logo: favicon("sns.id"), tabs: ["NFTs"], keywords: "domain name .sol bonfida" },
+  { id: "rugcheck", name: "RugCheck", tagline: "Check a token for rug-pull risks", url: "https://rugcheck.xyz", logo: favicon("rugcheck.xyz"), tabs: ["Memes"], keywords: "safety scam risk audit token" },
 ];
 
 export function appsForTab(tab: DiscoverTab): DiscoverApp[] {
