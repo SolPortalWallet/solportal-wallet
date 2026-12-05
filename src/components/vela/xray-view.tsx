@@ -25,6 +25,7 @@ import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport, t
 import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
+import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
 
 type ScanResult = XrayReport & { share?: XrayShareParams | null };
 type GradedResult = ScanResult & { score: XrayScore };
@@ -817,6 +818,8 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             rows={report.empty.map((row) => ({ key: row.account, left: row.symbol ?? truncateAddress(row.mint), right: fmtSol(row.rentSol) }))}
           />
 
+          {report.empty.length || report.spam.length ? <BurnCta /> : null}
+
           <div className="xray-glass rounded-card p-5 sm:p-6">
             <div className="flex items-baseline justify-between gap-3">
               <h3 className="text-base font-semibold tracking-tight">Wallet stats</h3>
@@ -910,3 +913,50 @@ function Stat({ label, value, sub }: { label: string; value: string; sub: string
   );
 }
 
+
+/** After a scan finds spam or empty accounts: connect a wallet to clean it up. The scan itself stays read-only. */
+function BurnCta() {
+  const [links, setLinks] = useState<{ phantom: string; solflare: string } | null>(null);
+  useEffect(() => {
+    const origin = window.location.origin;
+    const target = (w: string) => `${origin}/burn?connect=${w}`;
+    const w = window as unknown as { phantom?: unknown; solflare?: unknown };
+    const mobile = isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+    // On a phone with no wallet injected, open /burn inside the wallet app's browser.
+    const phantomApp = walletBrowseLinks(target("phantom"), origin).phantom;
+    const solflareApp = walletBrowseLinks(target("solflare"), origin).solflare;
+    setLinks({
+      phantom: mobile && !w.phantom ? phantomApp : target("phantom"),
+      solflare: mobile && !w.solflare ? solflareApp : target("solflare"),
+    });
+  }, []);
+  return (
+    <section className="xray-glass rounded-card border border-[#e0b86a]/45 p-5 sm:p-6" aria-labelledby="xray-burn-cta">
+      <h3 id="xray-burn-cta" className="text-lg font-bold tracking-tight">
+        Connect wallet to burn
+      </h3>
+      <p className="mt-1 text-sm font-medium text-fg/85">
+        Burn the spam and close empty accounts to get your rent SOL back. Your wallet asks you to approve every transaction.
+      </p>
+      <div className="mt-4 grid gap-2">
+        <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent text-base font-bold text-on-accent">
+          SolPortal
+        </a>
+        <div className="grid grid-cols-2 gap-2">
+          <a
+            href={links?.phantom ?? "/burn?connect=phantom"}
+            className="flex h-12 items-center justify-center rounded-control border border-[#e0b86a]/70 text-base font-bold text-[#f3d48f]"
+          >
+            Phantom
+          </a>
+          <a
+            href={links?.solflare ?? "/burn?connect=solflare"}
+            className="flex h-12 items-center justify-center rounded-control border border-[#e0b86a]/70 text-base font-bold text-[#f3d48f]"
+          >
+            Solflare
+          </a>
+        </div>
+      </div>
+    </section>
+  );
+}
