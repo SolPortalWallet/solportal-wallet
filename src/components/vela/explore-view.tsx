@@ -75,8 +75,8 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (value: string) =>
             ref={input}
             value={query}
             onChange={(event) => onQuery(event.target.value)}
-            placeholder="Search or type URL"
-            aria-label="Search or type URL"
+            placeholder="Search apps or type URL"
+            aria-label="Search apps or type URL"
             enterKeyHint={isUrl ? "go" : "search"}
             autoCapitalize="none"
             autoCorrect="off"
