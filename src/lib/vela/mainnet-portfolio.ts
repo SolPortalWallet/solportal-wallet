@@ -8,13 +8,14 @@ export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
 /** Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them. */
-export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number }> = [
+/** Bundled logo for a pinned coin whose upstream image host is unreliable (WIF's IPFS link is dead). */
+export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }> = [
   { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", decimals: 6 },
-  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KLNaKQWhz6czALRKtBhq", symbol: "USDT", name: "Tether USD", decimals: 6 },
+  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, icon: "/tokens/usdt.webp" },
   { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter", decimals: 6 },
   { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", symbol: "JitoSOL", name: "Jito Staked SOL", decimals: 9 },
   { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", decimals: 5 },
-  { mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF", name: "dogwifhat", decimals: 6 },
+  { mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF", name: "dogwifhat", decimals: 6, icon: "/tokens/wif.webp" },
 ];
 
 export type MainnetPinnedQuote = { priceUsd: number | null; icon: string | null; change24hPct: number | null };
@@ -54,7 +55,7 @@ export function mainnetPortfolio(input: {
   sol: { priceUsd: number | null; icon: string | null; change24hPct: number | null } | null;
   tokens: MainnetTokenInput[];
   meta: Record<string, MainnetMetaInput | undefined>;
-  pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number }>;
+  pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }>;
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
@@ -107,7 +108,7 @@ export function mainnetPortfolio(input: {
         mint: pin.mint,
         symbol: pin.symbol,
         name: pin.name,
-        icon: q?.icon ?? m?.icon ?? null,
+        icon: pin.icon ?? q?.icon ?? m?.icon ?? null,
         amount: 0,
         decimals: pin.decimals,
         priceUsd: priced(q?.priceUsd ?? m?.priceUsd),
