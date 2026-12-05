@@ -754,13 +754,8 @@ function openMoonPay(usd: number) {
     baseCurrencyCode: "usd",
     baseCurrencyAmount: String(Math.round(usd)),
   });
-  let address: string | undefined;
-  try {
-    address = loadKeypair()?.publicKey.toBase58();
-  } catch {
-    address = undefined;
-  }
-  if (address) params.set("walletAddress", address);
+  // No walletAddress: MoonPay rejects it unless the URL is signed server-side with the secret
+  // key ("Signature check failed"). The buyer pastes their devnet address in the widget instead.
   window.open(`https://buy.moonpay.com/?${params.toString()}`, "_blank", "noopener,noreferrer");
 }
 
