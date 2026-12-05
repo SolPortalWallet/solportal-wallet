@@ -12,7 +12,7 @@ import { WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 import type { LstStakeOption, StakeMarketSnapshot } from "@/lib/vela/stake";
 
 export type MainnetLst = {
-  symbol: "JitoSOL" | "mSOL";
+  symbol: "JitoSOL" | "mSOL" | "bSOL" | "INF" | "JupSOL";
   name: string;
   protocol: string;
   mint: string;
@@ -23,6 +23,9 @@ export type MainnetLst = {
 export const MAINNET_STAKE_LSTS: readonly MainnetLst[] = [
   { symbol: "JitoSOL", name: "Jito Staked SOL", protocol: "Jito", mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", decimals: 9 },
   { symbol: "mSOL", name: "Marinade Staked SOL", protocol: "Marinade", mint: "mSoLzYCxHdYgdzU16g5QSh3i5K3z3KZK7ytfqcJm7So", decimals: 9 },
+  { symbol: "bSOL", name: "BlazeStake Staked SOL", protocol: "BlazeStake", mint: "bSo13r4TkiE4KumL71LsHTPpL2euBYLFx6h9HP3piy1", decimals: 9 },
+  { symbol: "INF", name: "Sanctum Infinity", protocol: "Sanctum", mint: "5oVNBeEEQvYi1cX3ir8Dx5n1P7pdxydbGF2X4TxVusJm", decimals: 9 },
+  { symbol: "JupSOL", name: "Jupiter Staked SOL", protocol: "Jupiter", mint: "jupSoLaHXQiZZTSfEWMTRRgpnyFm8f6sZdosWBjx93v", decimals: 9 },
 ] as const;
 
 export const SOL_DECIMALS = 9;

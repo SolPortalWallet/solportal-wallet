@@ -66,7 +66,7 @@ import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMod
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 const APP_VERSION = "0.2.2 beta";
-const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF"] as const;
+const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF", "JupSOL"] as const;
 
 export function MoreView() {
   const more = useVela((state) => state.more);
@@ -247,7 +247,7 @@ function MoreRoot() {
             art="stake" icon={Layers}
             tone="sky"
             title="Stake"
-            subtitle={onMainnet ? "Liquid staking: JitoSOL or mSOL" : "Liquid or native SOL staking"}
+            subtitle={onMainnet ? "Liquid staking: JitoSOL, mSOL, JupSOL and more" : "Liquid or native SOL staking"}
             value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
             onClick={() => setMore("stake")}
           />
