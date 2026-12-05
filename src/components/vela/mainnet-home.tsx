@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, CreditCard, RefreshCw } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
 import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
@@ -19,7 +19,6 @@ import { HomeBanners } from "@/components/vela/explore-banners";
 import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
 
-const GOLD = "#e0b86a";
 
 /**
  * Home while the Mainnet Wallet is active, laid out like the Playground Home: balance card in USD
@@ -112,18 +111,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         }
       />
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-
-      <button
-        type="button"
-        onClick={() => setMore("mainnet")}
-        className="mt-3 flex w-full items-center justify-between rounded-control border border-[#e0b86a]/40 bg-surface px-3 py-2.5 text-left text-sm"
-      >
-        <span className="font-medium">Open Mainnet Wallet</span>
-        <span className="flex items-center gap-1 text-xs text-muted">
-          Send, receive, security
-          <ChevronRight className="size-4 shrink-0" style={{ color: GOLD }} aria-hidden />
-        </span>
-      </button>
 
       <div className="mt-6 grid grid-cols-4 gap-2">
         <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => setMore("mainnet")} />
