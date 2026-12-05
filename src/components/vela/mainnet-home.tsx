@@ -158,6 +158,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               image={row.icon}
               amount={row.amount}
               usd={row.usd}
+              priceUsd={row.priceUsd}
               change24hPct={row.change24hPct}
               onClick={() => {
                 // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.

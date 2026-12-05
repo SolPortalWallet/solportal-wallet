@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, Search, X } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { formatAmt, formatChangePct, formatUsd, shortAddr } from "@/lib/vela/format";
+import { formatTokenPrice } from "@/lib/vela/explore-search";
 import type { FungibleHolding, NftHolding, WatchedWallet } from "@/lib/vela/helius-parse";
 import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
@@ -168,6 +169,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
                 image={quote?.image ?? customTokenLookup(token.symbol)?.image}
                 amount={amount}
                 usd={amount * price}
+                priceUsd={price}
                 change24hPct={quote?.change24hPct ?? null}
                 token2022={token.standard === "token-2022"}
                 onClick={() =>
@@ -326,6 +328,7 @@ function WatchedHome({ address }: { address: string }) {
               image={token.image}
               amount={token.amount}
               usd={token.valueUsd ?? (token.priceUsd !== null ? token.amount * token.priceUsd : null)}
+              priceUsd={token.priceUsd}
               change24hPct={token.change24hPct}
               onClick={() =>
                 setSheet({
@@ -479,6 +482,7 @@ export function AssetRow({
   image,
   amount,
   usd,
+  priceUsd,
   change24hPct,
   token2022,
   onClick,
@@ -489,6 +493,8 @@ export function AssetRow({
   image?: string | null;
   amount: number;
   usd: number | null;
+  /** Live price of one coin. When given, it replaces the name line so the price is always visible. */
+  priceUsd?: number | null;
   change24hPct: number | null;
   token2022?: boolean;
   onClick?: () => void;
@@ -504,7 +510,13 @@ export function AssetRow({
             <span className="rounded-full border border-line px-2 py-0.5 font-mono text-xs text-muted">Token-2022</span>
           ) : null}
         </div>
-        <p className="truncate text-xs text-muted">{name}</p>
+        {priceUsd !== undefined && priceUsd !== null && Number.isFinite(priceUsd) ? (
+          <p className="truncate text-sm font-medium text-fg/85 tabular-nums" title={name}>
+            {formatTokenPrice(priceUsd)}
+          </p>
+        ) : (
+          <p className="truncate text-xs text-muted">{name}</p>
+        )}
       </div>
       {mint ? <Sparkline mint={mint} /> : null}
       <div className="min-w-[5.5rem] text-right">
