@@ -8,7 +8,8 @@
  * transaction creates it idempotently first (the swapper pays its ~0.00204 SOL rent once per
  * mint, ever; the account belongs to the fee wallet). The confirm screen shows that line.
  *
- * BETA CAP (0.5 SOL of value per swap), documented choice: the SOL value spent is the LARGEST of
+ * BETA SWAP CAP (MAINNET_SWAP_CAP_SOL = 2 SOL of value per swap; sends and dApp approvals stay at
+ * MAINNET_BETA_CAP_SOL = 0.5), documented choice: the SOL value spent is the LARGEST of
  *  - the simulated native-SOL outflow of the wallet, excluding the network fee (covers SOL
  *    inputs, wrapping, new token-account rent and the fee-account setup);
  *  - SOL input: the quoted input amount;
@@ -16,7 +17,7 @@
  *  - any other pair: Jupiter's swapUsdValue converted at the live SOL/USD price.
  * A non-SOL pair with no USD value or no SOL price is refused (we can't prove it's under the cap).
  */
-import { CAP_LAMPORTS, LAMPORTS, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
+import { LAMPORTS, MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
@@ -83,13 +84,13 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
     return {
       ok: false,
       spendLamports: sim || null,
-      reason: `Can't value this swap in SOL right now, so the ${MAINNET_BETA_CAP_SOL} SOL beta limit can't be checked. Try a pair with SOL or USDC.`,
+      reason: `Can't value this swap in SOL right now, so the ${MAINNET_SWAP_CAP_SOL} SOL beta swap limit can't be checked. Try a pair with SOL or USDC.`,
     };
   }
   const spend = Math.max(value, sim);
   if (sim > value) basis = "simulated SOL leaving your wallet";
-  if (spend > CAP_LAMPORTS) {
-    return { ok: false, spendLamports: spend, reason: `Over the beta limit: this swap is worth about ${(spend / LAMPORTS).toFixed(4)} SOL (max ${MAINNET_BETA_CAP_SOL} SOL).` };
+  if (spend > SWAP_CAP_LAMPORTS) {
+    return { ok: false, spendLamports: spend, reason: `Over the beta swap limit: this swap is worth about ${(spend / LAMPORTS).toFixed(4)} SOL (max ${MAINNET_SWAP_CAP_SOL} SOL).` };
   }
   return { ok: true, spendLamports: spend, basis };
 }
@@ -97,7 +98,7 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
 /** Quick pre-check on the form: SOL input above the cap never reaches a quote build. */
 export function solInputOverCap(inputMint: string, rawAmount: string | null): boolean {
   if (inputMint !== WSOL_MINT || !rawAmount || !/^\d+$/.test(rawAmount)) return false;
-  return BigInt(rawAmount) > BigInt(CAP_LAMPORTS);
+  return BigInt(rawAmount) > BigInt(SWAP_CAP_LAMPORTS);
 }
 
 /** What the confirm screen shows for the platform fee. */
@@ -155,7 +156,7 @@ export function parseSwapBuildBody(body: unknown, isAddress: (v: string) => bool
   if (!Number.isInteger(slippageBps) || slippageBps < 1 || slippageBps > MAINNET_MAX_SLIPPAGE_BPS) {
     return { ok: false, error: `slippageBps must be 1–${MAINNET_MAX_SLIPPAGE_BPS}` };
   }
-  if (inputMint === WSOL_MINT && BigInt(amount) > BigInt(CAP_LAMPORTS)) return { ok: false, error: `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)` };
+  if (inputMint === WSOL_MINT && BigInt(amount) > BigInt(SWAP_CAP_LAMPORTS)) return { ok: false, error: OVER_SWAP_CAP_MESSAGE };
   return { ok: true, value: { inputMint, outputMint, amount, slippageBps, userPublicKey } };
 }
 

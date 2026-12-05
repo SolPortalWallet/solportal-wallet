@@ -37,7 +37,7 @@ import {
   swapSolBudgetMessage,
   WSOL_MINT,
 } from "@/lib/vela/mainnet-swap";
-import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, RENT_EXEMPT_MIN_LAMPORTS, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
 import { MainnetBadge, MainnetUnlock, NetworkPill } from "@/components/vela/mainnet-ui";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
@@ -410,7 +410,7 @@ export function SwapView() {
         </button>
       ) : null}
       <p className="mt-1 text-sm text-muted">
-        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_BETA_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
+        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
       </p>
 
       {showSettings ? <SlippagePanel bps={slippageBps} onChange={setSlippageBps} /> : null}
@@ -445,7 +445,7 @@ export function SwapView() {
             if (onMainnet && inTok.mint === WSOL_MINT) {
               // Before the account check lands, keep room for two token-account rents plus fees.
               const affordable = budget ? budget.maxAmountLamports / 1e9 : Math.max(0, balance - 0.0045);
-              maxUi = Math.max(0, Math.min(CAP_LAMPORTS / 1e9, affordable));
+              maxUi = Math.max(0, Math.min(SWAP_CAP_LAMPORTS / 1e9, affordable));
             } else {
               maxUi = Math.max(0, inTok.symbol === "SOL" ? balance - 0.01 : balance);
             }
@@ -568,7 +568,7 @@ export function SwapView() {
             ? mainnetLocked
               ? "Unlock to swap"
               : overCapIn
-                ? `Over the ${MAINNET_BETA_CAP_SOL} SOL beta limit`
+                ? OVER_SWAP_CAP_MESSAGE
                 : tooMuch
                   ? "Not enough balance"
                   : !(amountIn > 0)

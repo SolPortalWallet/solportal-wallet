@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@/lib/vela/spl-lite";
-import { CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { CAP_LAMPORTS, MAINNET_BETA_CAP_SOL, MAINNET_SWAP_CAP_SOL, OVER_CAP_MESSAGE, OVER_SWAP_CAP_MESSAGE, overCap, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { capStatus, sendOverCap } from "../../../extension/src/shared/networks.ts";
 import { feeAccountForToken, DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
 import { tokenBySymbol } from "@/lib/vela/tokens";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -64,23 +65,25 @@ test("cap: SOL input uses the larger of the input amount and the simulated outfl
   const r = swapCapCheck(base);
   assert.equal(r.ok, true);
   assert.equal(r.spendLamports, 102_000_000);
-  assert.equal(swapCapCheck({ ...base, inAmount: String(CAP_LAMPORTS + 1), simulatedOutflowLamports: 0 }).ok, false);
-  assert.equal(swapCapCheck({ ...base, inAmount: String(CAP_LAMPORTS), simulatedOutflowLamports: 0 }).ok, true);
+  assert.equal(swapCapCheck({ ...base, inAmount: String(SWAP_CAP_LAMPORTS + 1), simulatedOutflowLamports: 0 }).ok, false);
+  assert.equal(swapCapCheck({ ...base, inAmount: String(SWAP_CAP_LAMPORTS), simulatedOutflowLamports: 0 }).ok, true);
   // Simulated outflow over the cap blocks even if the quoted input is small.
-  assert.equal(swapCapCheck({ ...base, simulatedOutflowLamports: CAP_LAMPORTS + 10 }).ok, false);
+  assert.equal(swapCapCheck({ ...base, simulatedOutflowLamports: SWAP_CAP_LAMPORTS + 10 }).ok, false);
 });
 
 test("cap: SOL output values the input by what it buys in SOL (plus an output-side fee)", () => {
-  const r = swapCapCheck({ ...base, inputMint: BONK, outputMint: WSOL_MINT, inAmount: "5", outAmount: "490000000", feeRaw: 20_000_000n, feeSide: "output", simulatedOutflowLamports: 5000 });
+  const r = swapCapCheck({ ...base, inputMint: BONK, outputMint: WSOL_MINT, inAmount: "5", outAmount: "1990000000", feeRaw: 20_000_000n, feeSide: "output", simulatedOutflowLamports: 5000 });
   assert.equal(r.ok, false);
-  assert.equal(r.spendLamports, 510_000_000);
+  assert.equal(r.spendLamports, 2_010_000_000);
+  // 0.51 SOL of value was over the old 0.5 cap; it is within the 2 SOL swap cap now.
+  assert.equal(swapCapCheck({ ...base, inputMint: BONK, outputMint: WSOL_MINT, inAmount: "5", outAmount: "490000000", feeRaw: 20_000_000n, feeSide: "output", simulatedOutflowLamports: 5000 }).ok, true);
 });
 
 test("cap: token-to-token uses USD value at the live SOL price, and refuses when it can't value it", () => {
   const ok = swapCapCheck({ ...base, inputMint: USDC_MINT, outputMint: BONK, swapUsdValue: 50, solPriceUsd: 200, simulatedOutflowLamports: 2_039_280 });
   assert.equal(ok.ok, true);
   assert.equal(ok.spendLamports, 250_000_000);
-  const over = swapCapCheck({ ...base, inputMint: USDC_MINT, outputMint: BONK, swapUsdValue: 101, solPriceUsd: 200 });
+  const over = swapCapCheck({ ...base, inputMint: USDC_MINT, outputMint: BONK, swapUsdValue: 401, solPriceUsd: 200 });
   assert.equal(over.ok, false);
   const unknown = swapCapCheck({ ...base, inputMint: JUP, outputMint: BONK, swapUsdValue: null, solPriceUsd: 200 });
   assert.equal(unknown.ok, false);
@@ -89,16 +92,56 @@ test("cap: token-to-token uses USD value at the live SOL price, and refuses when
   assert.equal(noPrice.ok, false);
 });
 
+test("swap cap is 2 SOL: exactly 2 SOL allowed, just above refused (any valuation path)", () => {
+  assert.equal(MAINNET_SWAP_CAP_SOL, 2);
+  assert.equal(SWAP_CAP_LAMPORTS, 2_000_000_000);
+  assert.equal(OVER_SWAP_CAP_MESSAGE, "Over the beta swap limit (2 SOL)");
+  // SOL input
+  assert.equal(swapCapCheck({ ...base, inAmount: "2000000000", simulatedOutflowLamports: 2_000_000_000 }).ok, true);
+  const over = swapCapCheck({ ...base, inAmount: "2000000001", simulatedOutflowLamports: 0 });
+  assert.equal(over.ok, false);
+  assert.match(over.ok ? "" : over.reason, /beta swap limit.*max 2 SOL/);
+  // Simulated outflow just above the cap (e.g. rent on top of a 2 SOL input)
+  assert.equal(swapCapCheck({ ...base, inAmount: "2000000000", simulatedOutflowLamports: 2_000_000_001 }).ok, false);
+  // SOL output
+  assert.equal(swapCapCheck({ ...base, inputMint: BONK, outputMint: WSOL_MINT, inAmount: "5", outAmount: "2000000000", feeRaw: 0n, feeSide: null, simulatedOutflowLamports: 0 }).ok, true);
+  assert.equal(swapCapCheck({ ...base, inputMint: BONK, outputMint: WSOL_MINT, inAmount: "5", outAmount: "2000000001", feeRaw: 0n, feeSide: null, simulatedOutflowLamports: 0 }).ok, false);
+  // Token-to-token via USD: $400 at $200/SOL = 2 SOL ok, $400.01 refused
+  assert.equal(swapCapCheck({ ...base, inputMint: USDC_MINT, outputMint: BONK, swapUsdValue: 400, solPriceUsd: 200, simulatedOutflowLamports: 0 }).ok, true);
+  assert.equal(swapCapCheck({ ...base, inputMint: USDC_MINT, outputMint: BONK, swapUsdValue: 400.01, solPriceUsd: 200, simulatedOutflowLamports: 0 }).ok, false);
+  // Form pre-check and /api/swap-build body check
+  assert.equal(solInputOverCap(WSOL_MINT, "2000000000"), false);
+  assert.equal(solInputOverCap(WSOL_MINT, "2000000001"), true);
+  const user = "GD5z4HJRrG6MTwrtceeu3W7mtHwZp7vBtQGkCHJrjJ2c";
+  assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "2000000000", userPublicKey: user }, isSolanaAddress).ok, true);
+  const refused = parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "2000000001", userPublicKey: user }, isSolanaAddress);
+  assert.deepEqual(refused, { ok: false, error: "Over the beta swap limit (2 SOL)" });
+});
+
+test("the swap cap doesn't leak: sends stay at 1 SOL, staking and dApp approvals at 0.5 SOL", () => {
+  assert.equal(MAINNET_BETA_CAP_SOL, 0.5);
+  assert.equal(CAP_LAMPORTS, 500_000_000);
+  assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
+  // Sends (web app + extension popup): 1 SOL
+  assert.equal(overCap(1_000_000_000), false);
+  assert.equal(overCap(1_000_000_001), true);
+  assert.equal(overCap(2_000_000_000), true);
+  assert.equal(sendOverCap(1, "mainnet"), false);
+  assert.equal(sendOverCap(2, "mainnet"), true);
+  // dApp signing: 0.5 SOL
+  assert.equal(capStatus({ signerIsFeePayer: true, decodedOutSol: 0.6, simulation: { ok: false } }, "mainnet").overCap, true);
+});
+
 test("form pre-check and request validation", () => {
-  assert.equal(solInputOverCap(WSOL_MINT, String(CAP_LAMPORTS + 1)), true);
-  assert.equal(solInputOverCap(WSOL_MINT, String(CAP_LAMPORTS)), false);
+  assert.equal(solInputOverCap(WSOL_MINT, String(SWAP_CAP_LAMPORTS + 1)), true);
+  assert.equal(solInputOverCap(WSOL_MINT, String(SWAP_CAP_LAMPORTS)), false);
   assert.equal(solInputOverCap(USDC_MINT, "999999999999"), false);
   const user = "GD5z4HJRrG6MTwrtceeu3W7mtHwZp7vBtQGkCHJrjJ2c";
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", slippageBps: 50, userPublicKey: user }, isSolanaAddress).ok, true);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: WSOL_MINT, amount: "1000", userPublicKey: user }, isSolanaAddress).ok, false);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1.5", userPublicKey: user }, isSolanaAddress).ok, false);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", slippageBps: 5000, userPublicKey: user }, isSolanaAddress).ok, false);
-  assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: String(CAP_LAMPORTS + 1), userPublicKey: user }, isSolanaAddress).ok, false);
+  assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: String(SWAP_CAP_LAMPORTS + 1), userPublicKey: user }, isSolanaAddress).ok, false);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", userPublicKey: "nope" }, isSolanaAddress).ok, false);
 });
 

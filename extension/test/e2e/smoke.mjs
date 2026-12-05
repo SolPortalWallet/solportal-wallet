@@ -211,12 +211,12 @@ try {
   const balErr = (await popup.locator(".err").allTextContents()).join(" ");
   check("mainnet balance loads (or shows a readable RPC error, no crash)", balTxt.includes("SOL") || /RPC/.test(balErr), `${balTxt} ${balErr}`.trim());
   await popup.getByPlaceholder("Recipient address").fill("11111111111111111111111111111112");
-  await popup.getByPlaceholder("Amount in SOL").fill("0.6");
+  await popup.getByPlaceholder("Amount in SOL").fill("1.1");
   const sendBtn = popup.getByRole("button", { name: "Send", exact: true });
-  check("popup Send of 0.6 SOL on Mainnet: 'Over the beta limit (0.5 SOL)' and Send disabled",
-    (await popup.getByText("Over the beta limit (0.5 SOL)").count()) === 1 && (await sendBtn.isDisabled()));
-  await popup.getByPlaceholder("Amount in SOL").fill("0.5");
-  check("0.5 SOL is within the cap (no limit message)", (await popup.getByText("Over the beta limit (0.5 SOL)").count()) === 0);
+  check("popup Send of 1.1 SOL on Mainnet: 'Over the beta send limit (1 SOL)' and Send disabled",
+    (await popup.getByText("Over the beta send limit (1 SOL)").count()) === 1 && (await sendBtn.isDisabled()));
+  await popup.getByPlaceholder("Amount in SOL").fill("1");
+  check("1 SOL is within the send cap (no limit message)", (await popup.getByText("Over the beta send limit (1 SOL)").count()) === 0);
   await popup.getByPlaceholder("Recipient address").fill("");
   await popup.getByPlaceholder("Amount in SOL").fill("");
 

@@ -2,7 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { batchCap, betaCheck, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
@@ -187,7 +187,7 @@ function App() {
         {isMainnet ? (
           <>
             SOLANA MAINNET
-            <small>Real funds · beta, not audited · limit {MAINNET_BETA_CAP_SOL} SOL per approval</small>
+            <small>Real funds · beta, not audited · limit {MAINNET_DAPP_CAP_SOL} SOL per approval</small>
           </>
         ) : (
           "SOLANA DEVNET · test network"

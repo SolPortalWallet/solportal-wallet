@@ -31,10 +31,18 @@ export const DEFAULT_NETWORK: Network = "devnet";
 export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
 
 /**
- * Beta safety limit: the most native SOL one mainnet transaction may send out of the
- * wallet (popup Send amount, or a dApp transaction's simulated SOL loss excluding fees).
+ * Beta safety limit for dApp / site signing: the most SOL of value one mainnet transaction a
+ * site asks to sign may send out of the wallet (simulated SOL loss excluding fees, plus tokens).
+ * Used by capStatus, batchCap and betaCheck (extension approvals and the web app's bridge).
  */
-export const MAINNET_BETA_CAP_SOL = 0.5;
+export const MAINNET_DAPP_CAP_SOL = 0.5;
+/** Beta safety limit for a plain SOL Send (extension popup Send and the web app Send): 1 SOL. */
+export const MAINNET_SEND_CAP_SOL = 1;
+/**
+ * The general 0.5 SOL beta limit (dApp signing, staking). Kept equal to MAINNET_DAPP_CAP_SOL;
+ * plain sends use MAINNET_SEND_CAP_SOL and in-app swaps MAINNET_SWAP_CAP_SOL (web app).
+ */
+export const MAINNET_BETA_CAP_SOL = MAINNET_DAPP_CAP_SOL;
 /** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
 export const TERMS_VERSION = "2026-12-01";
 export const TERMS_URL = "https://app.solportalwallet.com/terms.html";
@@ -46,7 +54,9 @@ export function xrayUrl(address?: string | null): string {
 }
 /** Incinerator on the SolPortal web app; it auto-connects the SolPortal extension through the Wallet Standard. */
 export const INCINERATOR_URL = `${APP_URL}/burn?connect=solportal`;
-export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
+export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_DAPP_CAP_SOL} SOL)`;
+/** Plain Send over MAINNET_SEND_CAP_SOL. */
+export const OVER_SEND_CAP_MESSAGE = `Over the beta send limit (${MAINNET_SEND_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {
   return value === "mainnet" ? "mainnet" : DEFAULT_NETWORK;
@@ -79,9 +89,9 @@ export function checkChain(chain: string | undefined, selected: Network): ChainE
   return null;
 }
 
-/** Popup Send: is this amount over the mainnet beta cap? */
+/** Popup Send: is this amount over the mainnet beta send cap (1 SOL)? */
 export function sendOverCap(sol: number, network: Network): boolean {
-  return network === "mainnet" && Number.isFinite(sol) && sol > MAINNET_BETA_CAP_SOL + 1e-12;
+  return network === "mainnet" && Number.isFinite(sol) && sol > MAINNET_SEND_CAP_SOL + 1e-12;
 }
 
 /** The parts of a transaction preview the cap and the warning need. */
@@ -117,7 +127,7 @@ export function capStatus(s: CapInput, network: Network): CapStatus {
     : 0;
   const outSol = Math.max(simOut, s.decodedOutSol);
   if (network !== "mainnet") return { outSol, overCap: false, needsSimAck: false };
-  return { outSol, overCap: outSol > MAINNET_BETA_CAP_SOL + 1e-12, needsSimAck: !s.simulation.ok };
+  return { outSol, overCap: outSol > MAINNET_DAPP_CAP_SOL + 1e-12, needsSimAck: !s.simulation.ok };
 }
 
 /** Turn RPC failures (rate limits, blocks, network errors) into a readable message. */
@@ -181,7 +191,7 @@ export type BatchCap = {
 export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, network: Network): BatchCap {
   const totalOutSol = checks.reduce((sum, c) => sum + (Number.isFinite(c.totalOutSol) ? Math.max(0, c.totalOutSol) : 0), 0);
   if (network !== "mainnet" || checks.length < 2) return { totalOutSol, overCap: false, reason: null };
-  const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  const overCap = totalOutSol > MAINNET_DAPP_CAP_SOL + 1e-12;
   return {
     totalOutSol,
     overCap,
@@ -210,7 +220,7 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   if (!s.simulation.ok && !s.onlyDecodedTransfers) {
     blocked.push({ level: "danger", kind: "unverifiable", message: SIM_BLIND_MESSAGE });
   }
-  const overCap = totalOutSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  const overCap = totalOutSol > MAINNET_DAPP_CAP_SOL + 1e-12;
   const needsSimAck = base.needsSimAck || tokens.unpriced.length > 0;
   const reason = blocked.length
     ? `Blocked for your safety: ${blocked[0]!.message}`

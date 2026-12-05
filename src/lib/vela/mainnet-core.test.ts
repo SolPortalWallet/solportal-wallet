@@ -5,6 +5,9 @@ import { base58Encode } from "@/lib/vela/crypto";
 import {
   percentSendLamports,
   CAP_LAMPORTS,
+  SEND_CAP_LAMPORTS,
+  MAINNET_SEND_CAP_SOL,
+  OVER_SEND_CAP_MESSAGE,
   MAINNET_ACK_KEY,
   MAINNET_TERMS_KEY,
   MAINNET_BETA_CAP_SOL,
@@ -136,19 +139,24 @@ test("mainnet: amount parsing has no float drift", () => {
   assert.equal(lamportsToInput(1_000_000_000), "1");
 });
 
-test("mainnet: 0.5 SOL beta cap", () => {
+test("mainnet: 1 SOL beta send cap (general / dApp cap stays 0.5)", () => {
+  assert.equal(MAINNET_SEND_CAP_SOL, 1);
+  assert.equal(SEND_CAP_LAMPORTS, 1_000_000_000);
   assert.equal(MAINNET_BETA_CAP_SOL, 0.5);
   assert.equal(CAP_LAMPORTS, 500_000_000);
-  assert.equal(overCap(500_000_000), false);
-  assert.equal(overCap(500_000_001), true);
+  assert.equal(overCap(1_000_000_000), false);
+  assert.equal(overCap(1_000_000_001), true);
   const base = { balanceLamports: 10_000_000_000, feeLamports: 5000, recipientExists: true, rentMinLamports: RENT_EXEMPT_MIN_LAMPORTS };
-  assert.deepEqual(checkSend({ ...base, amountLamports: 500_000_000 }), { ok: true });
-  const over = checkSend({ ...base, amountLamports: parseSolToLamports("0.5000001") });
+  assert.deepEqual(checkSend({ ...base, amountLamports: 1_000_000_000 }), { ok: true });
+  // 0.6 SOL was over the old 0.5 cap; it is a normal send now.
+  assert.deepEqual(checkSend({ ...base, amountLamports: 600_000_000 }), { ok: true });
+  const over = checkSend({ ...base, amountLamports: parseSolToLamports("1.0000001") });
   assert.equal(over.ok, false);
-  assert.equal(over.ok ? "" : over.reason, OVER_CAP_MESSAGE);
+  assert.equal(over.ok ? "" : over.reason, OVER_SEND_CAP_MESSAGE);
+  assert.equal(OVER_SEND_CAP_MESSAGE, "Over the beta send limit (1 SOL)");
   assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
-  // Send all never exceeds the cap
-  assert.equal(sendAllLamports(10_000_000_000, 5000), CAP_LAMPORTS);
+  // Send all never exceeds the send cap
+  assert.equal(sendAllLamports(10_000_000_000, 5000), SEND_CAP_LAMPORTS);
 });
 
 test("mainnet: rent checks for a new recipient and for what's left behind", () => {
@@ -205,7 +213,7 @@ test("mainnet: Send all empties the wallet to exactly 0 (no rent reserve)", () =
   assert.equal(partial.ok, false);
   assert.match(partial.ok ? "" : partial.reason, /Send all to empty the wallet/);
   // Over the cap, Send all is capped and the remainder follows the rent rule
-  assert.equal(sendAllLamports(500_005_000 + 100, 5000), CAP_LAMPORTS);
+  assert.equal(sendAllLamports(1_000_005_000 + 100, 5000), SEND_CAP_LAMPORTS);
 });
 
 test("mainnet: swipe-to-send threshold", () => {
@@ -312,5 +320,5 @@ test("percent chips: shares, rent floor, cap, 100% = send all", () => {
   // balance below fee + rent: nothing partial to send
   assert.equal(percentSendLamports(500_000, fee, rent, 50), 0);
   // beta cap applies
-  assert.equal(percentSendLamports(CAP_LAMPORTS * 4, fee, rent, 50), CAP_LAMPORTS);
+  assert.equal(percentSendLamports(SEND_CAP_LAMPORTS * 4, fee, rent, 50), SEND_CAP_LAMPORTS);
 });

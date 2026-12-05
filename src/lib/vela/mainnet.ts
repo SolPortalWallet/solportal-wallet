@@ -20,7 +20,7 @@ import {
   MAINNET_TERMS_KEY,
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
-  OVER_CAP_MESSAGE,
+  OVER_SEND_CAP_MESSAGE,
   WrongPasswordError,
   type StoredSecret,
 } from "@/lib/vela/mainnet-core";
@@ -728,7 +728,7 @@ export function buildTransferTx(from: string, to: string, lamports: number, prio
  * fee for the final message. Pass `priority` to reuse an earlier pick (send-all re-prepares).
  */
 export async function prepareTransfer(from: string, to: string, lamports: number, opts: { priority?: Priority } = {}): Promise<Prepared> {
-  if (overCap(lamports)) throw new Error(OVER_CAP_MESSAGE);
+  if (overCap(lamports)) throw new Error(OVER_SEND_CAP_MESSAGE);
   const [{ blockhash, lastValidBlockHeight }, fees] = await Promise.all([
     conn().getLatestBlockhash("confirmed"),
     opts.priority ? Promise.resolve([] as number[]) : recentPriorityFees([from, to]),
@@ -769,7 +769,7 @@ export function checkTransferTx(tx: Transaction): void {
     if (!ix.programId.equals(SystemProgram.programId) || ix.data.length < 12 || ix.data.readUInt32LE(0) !== 2) {
       throw new Error("Only plain SOL transfers are allowed in the beta. Nothing was sent.");
     }
-    if (overCap(Number(ix.data.readBigUInt64LE(4)))) throw new Error(OVER_CAP_MESSAGE);
+    if (overCap(Number(ix.data.readBigUInt64LE(4)))) throw new Error(OVER_SEND_CAP_MESSAGE);
     transfers++;
   }
   if (transfers !== 1) throw new Error("Only plain SOL transfers are allowed in the beta. Nothing was sent.");

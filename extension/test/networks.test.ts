@@ -13,6 +13,9 @@ import {
   explorerTx,
   friendlyRpcError,
   MAINNET_BETA_CAP_SOL,
+  MAINNET_DAPP_CAP_SOL,
+  MAINNET_SEND_CAP_SOL,
+  OVER_SEND_CAP_MESSAGE,
   MAINNET_RPC,
   NETWORKS,
   networkForChain,
@@ -38,7 +41,10 @@ test("network constants: devnet default, public RPCs, both chains advertised", (
   assert.equal(networkForChain("solana:mainnet"), "mainnet");
   assert.equal(networkForChain("solana:mainnet-beta"), null);
   assert.equal(MAINNET_BETA_CAP_SOL, 0.5);
+  assert.equal(MAINNET_DAPP_CAP_SOL, 0.5);
+  assert.equal(MAINNET_SEND_CAP_SOL, 1);
   assert.equal(OVER_CAP_MESSAGE, "Over the beta limit (0.5 SOL)");
+  assert.equal(OVER_SEND_CAP_MESSAGE, "Over the beta send limit (1 SOL)");
   assert.equal(explorerTx("sig", "devnet"), "https://explorer.solana.com/tx/sig?cluster=devnet");
   assert.equal(explorerTx("sig", "mainnet"), "https://explorer.solana.com/tx/sig");
 });
@@ -61,12 +67,26 @@ test("chain must match the selected network", () => {
   assert.match(unknown!.message, /mainnet and solana:devnet only/);
 });
 
-test("popup Send cap applies on mainnet only, strictly above 0.5", () => {
+test("popup Send cap applies on mainnet only, strictly above 1 SOL", () => {
   assert.equal(sendOverCap(0.5, "mainnet"), false);
-  assert.equal(sendOverCap(0.500000001, "mainnet"), true);
-  assert.equal(sendOverCap(0.6, "mainnet"), true);
+  assert.equal(sendOverCap(0.6, "mainnet"), false);
+  assert.equal(sendOverCap(1, "mainnet"), false);
+  assert.equal(sendOverCap(1.000000001, "mainnet"), true);
+  assert.equal(sendOverCap(1.1, "mainnet"), true);
   assert.equal(sendOverCap(100, "devnet"), false);
   assert.equal(sendOverCap(Number.NaN, "mainnet"), false);
+});
+
+test("dApp signing cap stays 0.5 SOL even though popup Send allows 1 SOL", () => {
+  const fee = 0.000005;
+  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5 - fee, feeSol: fee } }, "mainnet");
+  assert.equal(at.overCap, false);
+  const just = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5000001 - fee, feeSol: fee } }, "mainnet");
+  assert.equal(just.overCap, true);
+  // 1 SOL is a valid popup Send but over the dApp cap.
+  assert.equal(sendOverCap(1, "mainnet"), false);
+  assert.equal(capStatus({ signerIsFeePayer: true, decodedOutSol: 1, simulation: { ok: false } }, "mainnet").overCap, true);
+  assert.equal(capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -1 - fee, feeSol: fee } }, "mainnet").overCap, true);
 });
 
 test("dApp cap uses the simulated SOL change excluding the fee", () => {

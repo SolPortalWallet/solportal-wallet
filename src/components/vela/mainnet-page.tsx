@@ -3,9 +3,10 @@ import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
-  CAP_LAMPORTS,
   DEFAULT_FEE_LAMPORTS,
-  MAINNET_BETA_CAP_SOL,
+  MAINNET_DAPP_CAP_SOL,
+  MAINNET_SEND_CAP_SOL,
+  MAINNET_SWAP_CAP_SOL,
   MIN_PASSWORD,
   RENT_EXEMPT_MIN_LAMPORTS,
   REMOVE_CONFIRM_WORD,
@@ -295,7 +296,7 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
         <ul className="mt-4 space-y-2.5 text-sm text-pretty">
           <li>• This wallet holds real SOL on Solana mainnet. Transactions are final once confirmed.</li>
           <li>• SolPortal is in beta. We suggest starting with small amounts.</li>
-          <li>• Each send or swap is limited to {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
+          <li>• Each send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
           <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
           <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
         </ul>
@@ -1017,7 +1018,7 @@ function WalletScreen({
           <span>Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.</span>
         </p>
         <p className="mt-2 rounded-control border border-line px-3 py-3 text-xs text-muted">
-          Beta: up to {MAINNET_BETA_CAP_SOL} SOL per send or swap. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later). To practice with test SOL, turn on Practice mode in More › Help.
+          Beta: up to {MAINNET_SEND_CAP_SOL} SOL per send, {MAINNET_SWAP_CAP_SOL} SOL per swap and {MAINNET_DAPP_CAP_SOL} SOL per site approval. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later). To practice with test SOL, turn on Practice mode in More › Help.
         </p>
 
         <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
@@ -1467,7 +1468,7 @@ function SendPanel({
     }
   }
 
-  const overCapNow = lamports !== null && lamports > CAP_LAMPORTS;
+  const overCapNow = lamports !== null && overCap(lamports);
   const reviewDisabled = !validTo || !check.ok || exists === null || stage.kind === "preparing";
 
   return (

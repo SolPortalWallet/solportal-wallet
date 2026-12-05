@@ -3,7 +3,7 @@
 Package: `solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root), version 0.2.1 (Mainnet RPC now goes through SolPortal's own `/api/rpc` proxy). The earlier devnet-only package (`solportal-extension-devnet.zip`, v0.1.0) is kept unchanged.
 Source: `extension/` in the solportal-wallet repo. Build with `npm run build:ext`, check and zip with `npm run package:ext`.
 
-> This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 0.5 SOL out per approval; transactions that can't be simulated are refused unless they are plain SOL transfers). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
+> This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 1 SOL per popup Send and 0.5 SOL out per site approval; transactions that can't be simulated are refused unless they are plain SOL transfers). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
 >
 > **Before release:** Mainnet now uses SolPortal's own RPC proxy (`https://app.solportalwallet.com/api/rpc`), because the public mainnet RPC answers HTTP 403 to requests from a `chrome-extension://` origin (seen in testing, Nov 2026). The proxy must be deployed with `HELIUS_API_KEY` set on Vercel before release; until then it answers 503 "RPC not configured" and Mainnet shows the readable "RPC unavailable" state. See the README "RPC" section.
 
@@ -15,7 +15,7 @@ SolPortal is a non-custodial Solana wallet for Solana **Mainnet** (beta) and the
 
 ## 2. Short description (132 chars max)
 
-Non-custodial Solana wallet for Mainnet (beta, 0.5 SOL limit) and Devnet. Send SOL and connect to dApps with clear approvals.
+Non-custodial Solana wallet for Mainnet (beta, 1 SOL send / 0.5 SOL per site approval limit) and Devnet. Send SOL and connect to dApps with clear approvals.
 
 ## 3. Permission justifications
 
@@ -51,8 +51,8 @@ Use these answers on the "Privacy practices" tab:
 - A 440×280 small promo tile.
 - A 128×128 icon. It is already in the package (`icons/icon-128.png`).
 - Category: Developer Tools (or Productivity). Language: English.
-- Start the description with: "Beta. Supports Solana Mainnet and Devnet (default). Not yet audited. Mainnet is limited to 0.5 SOL out per approval." so reviewers and users know the limits.
-- Suggested description body: create or import a wallet (12-word recovery phrase, encrypted on the device); switch between Devnet and Mainnet; see your balance and send SOL; connect to Solana dApps through the Wallet Standard; every request opens an approval window that shows the network, the site, and a simulated preview of SOL and token changes. Beta safety limits on Mainnet: at most 0.5 SOL out per approval, and transactions that can't be simulated are refused unless they are plain SOL transfers.
+- Start the description with: "Beta. Supports Solana Mainnet and Devnet (default). Not yet audited. Mainnet is limited to 1 SOL per Send and 0.5 SOL out per site approval." so reviewers and users know the limits.
+- Suggested description body: create or import a wallet (12-word recovery phrase, encrypted on the device); switch between Devnet and Mainnet; see your balance and send SOL; connect to Solana dApps through the Wallet Standard; every request opens an approval window that shows the network, the site, and a simulated preview of SOL and token changes. Beta safety limits on Mainnet: at most 1 SOL per Send and 0.5 SOL out per site approval, and transactions that can't be simulated are refused unless they are plain SOL transfers.
 
 ---
 
@@ -62,14 +62,14 @@ Use these answers on the "Privacy practices" tab:
   - Vault: encrypt/decrypt round trip at 600k PBKDF2; wrong password throws; a tampered ciphertext fails the GCM tag check; fresh salt and IV each time; an empty password is refused.
   - Keys: the SLIP-0010 spec vector 1; the BIP39 vector "abandon ×11 about" on m/44'/501'/0'/0' gives `HAgk14JpMQLgt6rVgv7cBQFJWFto5Dqxi472uT3DKpqk`; the phrase and the exported base58 key restore the same address; 32-byte seeds import; garbage keys, phrases from the web app's demo wordlist and bad checksums are rejected; new phrases are 12 valid BIP39 words; signMessage produces a verifiable ed25519 signature.
   - Protocol: mainnet and devnet are known chains, testnet and others are not; request validation works; legacy and v0 (with an address lookup table) transactions decode and sign; signing is refused when the wallet is not a required signer; the SPL token account parser works.
-  - Networks and beta limits: Devnet is the default; RPC constants; chain/network matching (match passes, mismatch gives 4901 with the "switch to …" message both ways, unknown chains give 4901); popup Send cap (0.5 allowed, above refused, Devnet uncapped); dApp cap from the simulated SOL change with the fee added back (and not when someone else pays the fee), incoming SOL never capped; a failed simulation needs the extra confirm on Mainnet only; decoded transfers enforce the cap when simulation fails; 429/403/network errors become readable messages; a summary built against a rate-limited RPC marks simulation "unavailable" and still catches a 0.6 SOL transfer.
+  - Networks and beta limits: Devnet is the default; RPC constants; chain/network matching (match passes, mismatch gives 4901 with the "switch to …" message both ways, unknown chains give 4901); popup Send cap (1 SOL allowed, above refused, Devnet uncapped); dApp cap from the simulated SOL change with the fee added back (and not when someone else pays the fee), incoming SOL never capped; a failed simulation needs the extra confirm on Mainnet only; decoded transfers enforce the cap when simulation fails; 429/403/network errors become readable messages; a summary built against a rate-limited RPC marks simulation "unavailable" and still catches a 0.6 SOL transfer.
 - **Headless Chromium smoke test** (`npm run test:ext:e2e`, Chromium with `--load-extension`), 46 of 46 passing. Nothing is broadcast and nothing signed is sent; every transaction preview is rejected.
   - Devnet (default): service worker registers; the popup shows the DEVNET badge and a 12-word phrase; wallet created and devnet balance loads; `storage.local` holds only the ciphertext vault and public data, the key is in `storage.session`.
   - The test dApp finds the wallet with `getWallets()`, chains `["solana:mainnet","solana:devnet"]`, all 7 features, `window.solana` and `window.phantom` untouched.
   - Silent connect, origin shown, Reject = 4001, closing the window = 4001 with no hang, signing before connect = 4100, approved connect and signMessage work.
   - On Devnet, a `solana:mainnet` request gets 4901 "SolPortal is on Devnet, switch to Mainnet in the extension" without a window; `solana:testnet` gets 4901.
   - Devnet transaction preview shows the destination and simulation result; reject = 4001.
-  - Mainnet: the first switch shows the warning (real money, beta, not audited) with the confirm button disabled until the box is ticked; the badge reads MAINNET in gold `#e0b86a`; the choice is stored in `storage.local`; the faucet link is hidden; the mainnet balance loads or shows a readable RPC error; popup Send of 0.6 SOL shows "Over the beta limit (0.5 SOL)" with Send disabled, 0.5 SOL is allowed.
+  - Mainnet: the first switch shows the warning (real money, beta, not audited) with the confirm button disabled until the box is ticked; the badge reads MAINNET in gold `#e0b86a`; the choice is stored in `storage.local`; the faucet link is hidden; the mainnet balance loads or shows a readable RPC error; popup Send of 1.1 SOL shows "Over the beta send limit (1 SOL)" with Send disabled, 1 SOL is allowed.
   - On Mainnet, a `solana:devnet` request gets 4901 "SolPortal is on Mainnet, switch to Devnet in the extension".
   - A 0.001 SOL `solana:mainnet` dApp transaction opens the approval window with the MAINNET banner. In v0.2.0 the public mainnet RPC answered 403 from the test sandbox; in v0.2.1 the SolPortal proxy was not yet deployed. Either way the preview was in the "simulation unavailable" state: the strong warning showed and Approve stayed disabled until the extra checkbox was ticked. Rejected = 4001. (The test accepts either a successful simulation or this state.)
   - A 0.6 SOL `solana:mainnet` dApp transaction shows "Over the beta limit (0.5 SOL)" and Approve stays disabled even with the extra checkbox ticked. Rejected = 4001.
@@ -110,7 +110,7 @@ Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpack
 
 ### C2. Mainnet (beta). Only after the /api/rpc proxy is deployed with HELIUS_API_KEY, with a few dollars of SOL
 - [ ] Popup → Mainnet: the warning appears once and needs the checkbox; the badge reads MAINNET in gold; the faucet link is gone; the balance loads (if the proxy is not configured you will see a readable RPC error instead).
-- [ ] Send 0.6 SOL: "Over the beta limit (0.5 SOL)" and Send disabled. Send 0.001 SOL to a second throwaway address and check the explorer link has no `?cluster=` suffix.
+- [ ] Send 1.1 SOL: "Over the beta send limit (1 SOL)" and Send disabled. Send 0.001 SOL to a second throwaway address and check the explorer link has no `?cluster=` suffix.
 - [ ] On jup.ag, swap about $1 of SOL for USDC. The approval window shows the red/gold MAINNET banner, the SOL change and the USDC token line. Approve only if the numbers match what Jupiter shows.
 - [ ] Try a swap of more than 0.5 SOL: "Over the beta limit (0.5 SOL)" and Approve disabled.
 - [ ] On a devnet-only dApp while on Mainnet: requests fail with "SolPortal is on Mainnet, switch to Devnet in the extension".
