@@ -253,16 +253,26 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
           <a href={state.address ? explorerAddress(state.address, network) : "#"} target="_blank" rel="noreferrer">Explorer</a>
         </p>
       </div>
-      <div className="card">
+      <div className="tools" aria-label="Tools">
         <p className="engraved">Tools</p>
-        <div className="row">
-          <a className="btn" href={xrayUrl(state.address)} target="_blank" rel="noreferrer">Wallet X-ray</a>
-          <a className="btn" href={INCINERATOR_URL} target="_blank" rel="noreferrer">Incinerator</a>
-        </div>
-        <p className="muted" style={{ marginTop: 8 }}>
-          X-ray checks this wallet for spam tokens and locked SOL. Incinerator closes empty token accounts to get that SOL
-          back (Mainnet; you approve every transaction here).
-        </p>
+        <a className="promo" href={xrayUrl(state.address)} target="_blank" rel="noreferrer" data-testid="tool-xray">
+          <img src="/banners/xray.webp" alt="" />
+          <span className="promo-text">
+            <span className="promo-kicker">Free scan</span>
+            <span className="promo-title">Wallet X-ray</span>
+            <span className="promo-body">Spam tokens, risky approvals and locked SOL in this wallet.</span>
+            <span className="promo-cta">Scan this wallet →</span>
+          </span>
+        </a>
+        <a className="promo" href={INCINERATOR_URL} target="_blank" rel="noreferrer" data-testid="tool-incinerator">
+          <img src="/banners/incinerate.webp" alt="" />
+          <span className="promo-text">
+            <span className="promo-kicker">Mainnet</span>
+            <span className="promo-title">Incinerator</span>
+            <span className="promo-body">Close empty accounts and get rent SOL back. You approve each step.</span>
+            <span className="promo-cta">Clean up →</span>
+          </span>
+        </a>
       </div>
       <div className="card">
         <p className="engraved">Send SOL ({net.label})</p>
