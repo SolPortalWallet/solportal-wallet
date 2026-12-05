@@ -31,9 +31,12 @@ export type ExternalSigner = {
 
 export type DetectedWallet = { name: string; icon: string; wallet: Wallet };
 
-/** Can this wallet connect and sign a mainnet Solana transaction? SolPortal's own in-app provider is skipped. */
+/**
+ * Can this wallet connect and sign a mainnet Solana transaction? SolPortal's own in-app provider (mainnet-only
+ * chains) is skipped; the SolPortal browser extension (which also advertises solana:devnet) is allowed.
+ */
 export function isUsableWallet(w: Pick<Wallet, "name" | "chains" | "features">): boolean {
-  if (/^solportal$/i.test(w.name.trim())) return false;
+  if (/^solportal$/i.test(w.name.trim()) && !w.chains.includes("solana:devnet")) return false;
   const features = w.features as Record<string, unknown>;
   if (!features[CONNECT]) return false;
   if (!features[SIGN_TX] && !features[SIGN_AND_SEND]) return false;

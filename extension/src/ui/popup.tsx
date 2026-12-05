@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, type Network } from "../shared/networks.ts";
+import { INCINERATOR_URL, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -251,6 +251,17 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
             </>
           )}
           <a href={state.address ? explorerAddress(state.address, network) : "#"} target="_blank" rel="noreferrer">Explorer</a>
+        </p>
+      </div>
+      <div className="card">
+        <p className="engraved">Tools</p>
+        <div className="row">
+          <a className="btn" href={xrayUrl(state.address)} target="_blank" rel="noreferrer">Wallet X-ray</a>
+          <a className="btn" href={INCINERATOR_URL} target="_blank" rel="noreferrer">Incinerator</a>
+        </div>
+        <p className="muted" style={{ marginTop: 8 }}>
+          X-ray checks this wallet for spam tokens and locked SOL. Incinerator closes empty token accounts to get that SOL
+          back (Mainnet; you approve every transaction here).
         </p>
       </div>
       <div className="card">

@@ -39,6 +39,13 @@ export const MAINNET_BETA_CAP_SOL = 0.5;
 export const TERMS_VERSION = "2026-12-01";
 export const TERMS_URL = "https://app.solportalwallet.com/terms.html";
 export const PRIVACY_URL = "https://app.solportalwallet.com/privacy.html";
+export const APP_URL = "https://app.solportalwallet.com";
+/** Wallet X-ray on the SolPortal web app, pre-filled with an address so it scans right away. */
+export function xrayUrl(address?: string | null): string {
+  return address ? `${APP_URL}/xray?address=${encodeURIComponent(address)}` : `${APP_URL}/xray`;
+}
+/** Incinerator on the SolPortal web app; it auto-connects the SolPortal extension through the Wallet Standard. */
+export const INCINERATOR_URL = `${APP_URL}/burn?connect=solportal`;
 export const OVER_CAP_MESSAGE = `Over the beta limit (${MAINNET_BETA_CAP_SOL} SOL)`;
 
 export function parseNetwork(value: unknown): Network {

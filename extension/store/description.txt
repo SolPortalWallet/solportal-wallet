@@ -1,0 +1,25 @@
+SolPortal is a non-custodial Solana wallet that lives in your browser. Create or import a wallet, check your balance, send SOL, and connect to Solana apps, with your keys staying on your device. Currently in beta.
+
+What you can do
+• Create a new wallet with a 12-word recovery phrase, or import one by phrase or private key
+• See your SOL balance and send SOL on Solana Mainnet
+• Switch to Devnet anytime to test with free test SOL
+• Connect to Solana apps that support Wallet Standard
+• Approve or reject every connection and transaction in a clear approval window
+
+New: Wallet X-ray and Incinerator
+• Wallet X-ray: one tap from the popup opens a free, read-only safety check of your wallet on the SolPortal web app. It spots spam tokens, risky token approvals and SOL locked in empty token accounts.
+• Incinerator: close empty token accounts and get their rent back (about 0.002 SOL each). It opens on the SolPortal web app and connects to this extension, and you approve every transaction in SolPortal. Mainnet only. SolPortal keeps a small fee from the SOL reclaimed, shown before you approve.
+
+Built for safety
+• Non-custodial: SolPortal never sees or stores your recovery phrase or keys on a server
+• Your wallet is encrypted on your device with your password (AES-GCM, PBKDF2)
+• Sites see only your public address and can't move funds without your approval
+• Transactions are checked before you approve, and known phishing sites are blocked on Mainnet
+• Beta safety limit of 0.5 SOL per approval on Mainnet
+
+Important
+SolPortal is in beta and has not been independently audited. Start with small amounts. Back up your recovery phrase: SolPortal can't recover it for you, and blockchain transactions are final.
+
+Privacy policy: https://app.solportalwallet.com/privacy.html
+Terms of service: https://app.solportalwallet.com/terms.html
