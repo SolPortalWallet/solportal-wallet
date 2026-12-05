@@ -112,7 +112,7 @@ Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpack
 - [ ] Popup → Mainnet: the warning appears once and needs the checkbox; the badge reads MAINNET in gold; the faucet link is gone; the balance loads (if the proxy is not configured you will see a readable RPC error instead).
 - [ ] Send 1.1 SOL: "Over the beta send limit (1 SOL)" and Send disabled. Send 0.001 SOL to a second throwaway address and check the explorer link has no `?cluster=` suffix.
 - [ ] On jup.ag, swap about $1 of SOL for USDC. The approval window shows the red/gold MAINNET banner, the SOL change and the USDC token line. Approve only if the numbers match what Jupiter shows.
-- [ ] Try a swap of more than 0.5 SOL: "Over the beta limit (0.5 SOL)" and Approve disabled.
+- [ ] Try a site (dApp) swap of more than 0.5 SOL: "Over the beta limit (0.5 SOL)" and Approve disabled.
 - [ ] On a devnet-only dApp while on Mainnet: requests fail with "SolPortal is on Mainnet, switch to Devnet in the extension".
 - [ ] Open an approval on Mainnet, switch the popup to Devnet, then click Approve: it must be refused.
 - [ ] Close the approval window with the X instead of clicking Reject. The dApp should show a rejection right away.
