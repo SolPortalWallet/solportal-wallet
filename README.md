@@ -98,7 +98,7 @@ Open [http://localhost:8080](http://localhost:8080).
 1. On the first screen, create a mainnet wallet or import a recovery phrase. This is real mainnet — treat the phrase like cash.
 2. Home shows your mainnet balance. Swap, Explore, and Market are the other tabs. Explore → Trending lists real Solana dapps (ranked with DefiLlama TVL and volume), plus live DEX pairs and perp markets. Tapping a dapp opens the real site; tapping a pair prefills Swap.
 3. Home has Send, Receive, Swap, and Stake. Tap an asset to open Swap with that token prefilled. The Incinerator finds dead/dust tokens and empty accounts and reclaims the rent on-chain (2% fee). Collectibles, Buy, Watch a wallet, and Wallet X-ray live under More.
-4. Approving a swap or a send broadcasts a real mainnet transaction. Each one is capped at 0.5 SOL during the beta.
+4. Approving a swap or a send broadcasts a real mainnet transaction. During the beta each send is capped at 1 SOL and each swap at 2 SOL (transactions a site asks you to sign: 0.5 SOL).
 
 Stop the server with Ctrl+C.
 
@@ -143,4 +143,4 @@ The app keeps wallet state in the browser (`localStorage`). Fixed demo prices ar
 
 ## What this is not
 
-Not financial advice. The wallet is in public beta with a 0.5 SOL per-transaction cap and has not been audited. Your recovery phrase is the only backup; SolPortal never sees your keys.
+Not financial advice. The wallet is in public beta with a 1 SOL per-send cap (2 SOL per swap, 0.5 SOL per site approval) and has not been audited. Your recovery phrase is the only backup; SolPortal never sees your keys.

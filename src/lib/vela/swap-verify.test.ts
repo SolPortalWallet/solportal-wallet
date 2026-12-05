@@ -79,6 +79,19 @@ test("H3: anything a swap doesn't need is refused", () => {
   }
 });
 
+test("H3: a 2 SOL swap (new swap cap) still passes only with allowlisted programs", () => {
+  const big = body({ quote: { ...body().quote, inAmount: "2000000000", outAmount: "280000000", otherAmountThreshold: "278600000" } });
+  assert.deepEqual(verifySwapTx(swapTx(), big, U, undefined, FEES_OFF), { ok: true });
+  // An unknown program anywhere in the swap is refused, whatever the amount.
+  const unknown = new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [k(user, true), k(userWsol)], data: Buffer.from([1, 2, 3]) });
+  const r = verifySwapTx(swapTx(unknown), big, U, undefined, FEES_OFF);
+  assert.ok(!r.ok && /program SolPortal doesn't allow/.test(r.reason), JSON.stringify(r));
+  // Memo-style program (not on the list) is refused too.
+  const memo = new TransactionInstruction({ programId: new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr"), keys: [], data: Buffer.from("hi") });
+  const m = verifySwapTx(swapTx(memo), big, U, undefined, FEES_OFF);
+  assert.ok(!m.ok && /program SolPortal doesn't allow/.test(m.reason), JSON.stringify(m));
+});
+
 test("H3: wrong fee payer or an extra signer is refused", () => {
   const other = Keypair.generate().publicKey;
   const t = new VersionedTransaction(new TransactionMessage({ payerKey: other, recentBlockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", instructions: [jupiter()] }).compileToV0Message());

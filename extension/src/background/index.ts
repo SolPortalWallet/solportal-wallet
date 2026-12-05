@@ -51,6 +51,7 @@ import {
   friendlyRpcError,
   NETWORKS,
   OVER_CAP_MESSAGE,
+  OVER_SEND_CAP_MESSAGE,
   parseNetwork,
   sendOverCap,
   type Network,
@@ -492,7 +493,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       }
       const lamports = Math.round(msg.sol * LAMPORTS_PER_SOL);
       if (!Number.isFinite(lamports) || lamports <= 0) throw new Error("Enter an amount above 0");
-      if (sendOverCap(msg.sol, network)) throw new Error(OVER_CAP_MESSAGE);
+      if (sendOverCap(msg.sol, network)) throw new Error(OVER_SEND_CAP_MESSAGE);
       try {
         const { blockhash, lastValidBlockHeight } =
           await connection.getLatestBlockhash("confirmed");

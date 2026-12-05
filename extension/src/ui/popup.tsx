@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { INCINERATOR_URL, MAINNET_BETA_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
+import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -137,7 +137,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       <p>Mainnet uses real SOL. Transactions are final once confirmed.</p>
       <ul className="muted" style={{ paddingLeft: 18, margin: "6px 0" }}>
         <li>SolPortal is in beta. We suggest starting with small amounts.</li>
-        <li>Beta limit: at most {MAINNET_BETA_CAP_SOL} SOL out per approval.</li>
+        <li>Beta limits: at most {MAINNET_SEND_CAP_SOL} SOL per Send, and {MAINNET_DAPP_CAP_SOL} SOL out per site approval.</li>
         <li>Back up your recovery phrase. SolPortal can't recover it for you.</li>
       </ul>
       <label className="check">
@@ -276,10 +276,10 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       </div>
       <div className="card">
         <p className="engraved">Send SOL ({net.label})</p>
-        {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_BETA_CAP_SOL} SOL per approval.</p>}
+        {network === "mainnet" && <p className="muted">Real funds. Beta limit {MAINNET_SEND_CAP_SOL} SOL per send.</p>}
         <input placeholder="Recipient address" value={to} spellCheck={false} onChange={(e) => setTo(e.target.value)} />
         <input placeholder="Amount in SOL" inputMode="decimal" value={amount} style={{ marginTop: 8 }} onChange={(e) => setAmount(e.target.value)} />
-        {overCap && <p className="limit">{OVER_CAP_MESSAGE}</p>}
+        {overCap && <p className="limit">{OVER_SEND_CAP_MESSAGE}</p>}
         <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !to || !(amountNum > 0) || overCap} onClick={send}>
           {busy ? "Sending…" : "Send"}
         </button>

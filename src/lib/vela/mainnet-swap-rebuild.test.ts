@@ -157,10 +157,10 @@ test("send: a rebuilt swap over the beta cap is refused", async () => {
     sendPreparedSwap(prepared(), undefined, {
       // The H3 allowlist/re-simulation has its own tests (swap-verify.test.ts); here it passes.
       verify: noVerify,
-      // 0.05 USDC → 0.6 SOL can't happen, but the cap is re-checked on the rebuilt quote anyway
-      build: async () => ({ body: build({ outAmount: "600000000", otherAmountThreshold: "600000000" }), tx: v0(10_000) }),
+      // 0.05 USDC → 2.1 SOL can't happen, but the cap is re-checked on the rebuilt quote anyway
+      build: async () => ({ body: build({ outAmount: "2100000000", otherAmountThreshold: "2100000000" }), tx: v0(10_000) }),
       signAndSend: async () => "SIG",
     }),
-    /Over the beta limit/,
+    /Over the beta swap limit/,
   );
 });

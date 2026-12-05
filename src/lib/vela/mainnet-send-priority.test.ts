@@ -16,6 +16,12 @@ test("send: transfer carries the reviewed compute limit + unit price and passes 
   assert.doesNotThrow(() => checkTransferTx(tx));
 });
 
+test("send: the signing check allows exactly 1 SOL and refuses anything above (beta send cap)", () => {
+  assert.doesNotThrow(() => checkTransferTx(buildTransferTx(rand(), rand(), 1_000_000_000, { units: 1_540, microLamports: 1_000 }, bh, 10)));
+  assert.doesNotThrow(() => checkTransferTx(buildTransferTx(rand(), rand(), 600_000_000, { units: 1_540, microLamports: 1_000 }, bh, 10)));
+  assert.throws(() => checkTransferTx(buildTransferTx(rand(), rand(), 1_000_000_001, { units: 1_540, microLamports: 1_000 }, bh, 10)), /Over the beta send limit \(1 SOL\)/);
+});
+
 test("send: over-cap priority, extra transfers or foreign programs are refused before signing", () => {
   assert.throws(() => checkTransferTx(buildTransferTx(rand(), rand(), 1_000, { units: 200_000, microLamports: 1_000_000 }, bh, 10)), /Priority fee too high/);
   const from = new PublicKey(rand());

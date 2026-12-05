@@ -16,12 +16,12 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { wordlist as BIP39_WORDS } from "@scure/bip39/wordlists/english.js";
 import type { VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { WrongPasswordError } from "../../../extension/src/shared/vault-error.ts";
-import { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, OVER_CAP_MESSAGE, OVER_SEND_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import { newPasswordProblem } from "../../../extension/src/shared/password-strength.ts";
 
 // Key derivation, import parsing and vault records live in mainnet-vault.ts (keystore chunk).
 // This module stays free of key-handling code so UI loaded at startup can use its constants.
-export { MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE, WrongPasswordError, type StoredSecret };
+export { MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, OVER_CAP_MESSAGE, OVER_SEND_CAP_MESSAGE, WrongPasswordError, type StoredSecret };
 
 /** Never change this value. See the storage contract above. */
 export const MAINNET_VAULT_KEY = "solportal.mainnet.vault.v1";
@@ -39,7 +39,19 @@ export const LAMPORTS = 1_000_000_000;
 export const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
 /** Base fee for one signature; the page asks getFeeForMessage and falls back to this. */
 export const DEFAULT_FEE_LAMPORTS = 5_000;
+/** General 0.5 SOL beta limit (staking, dApp signing). */
 export const CAP_LAMPORTS = Math.round(MAINNET_BETA_CAP_SOL * LAMPORTS);
+/** Plain SOL Send limit (1 SOL). */
+export const SEND_CAP_LAMPORTS = Math.round(MAINNET_SEND_CAP_SOL * LAMPORTS);
+/**
+ * Mainnet beta cap for Jupiter SWAPS ONLY (per swap, in SOL of value). Sends use MAINNET_SEND_CAP_SOL (1);
+ * staking and dApp / extension approvals keep MAINNET_BETA_CAP_SOL (0.5). Use this only on the in-app swap path
+ * (mainnet-swap.ts, /api/swap-build, the Swap tab and its confirm screen).
+ */
+export const MAINNET_SWAP_CAP_SOL = 2;
+export const SWAP_CAP_LAMPORTS = Math.round(MAINNET_SWAP_CAP_SOL * LAMPORTS);
+/** The swap path's over-cap message. */
+export const OVER_SWAP_CAP_MESSAGE = `Over the beta swap limit (${MAINNET_SWAP_CAP_SOL} SOL)`;
 
 export type VaultRecord = {
   v: 1;
@@ -107,8 +119,9 @@ export type SendInput = {
 
 export type SendCheck = { ok: true } | { ok: false; reason: string; blocking: boolean };
 
+/** Plain Send: over the 1 SOL beta send limit? */
 export function overCap(lamports: number): boolean {
-  return lamports > CAP_LAMPORTS;
+  return lamports > SEND_CAP_LAMPORTS;
 }
 
 /**
@@ -118,7 +131,7 @@ export function overCap(lamports: number): boolean {
 export function checkSend(s: SendInput): SendCheck {
   const amt = s.amountLamports;
   if (amt === null || amt <= 0) return { ok: false, reason: "Enter an amount.", blocking: true };
-  if (overCap(amt)) return { ok: false, reason: OVER_CAP_MESSAGE, blocking: true };
+  if (overCap(amt)) return { ok: false, reason: OVER_SEND_CAP_MESSAGE, blocking: true };
   if (s.balanceLamports === null) return { ok: false, reason: "Balance not loaded yet. Tap refresh.", blocking: true };
   if (amt + s.feeLamports > s.balanceLamports) {
     return { ok: false, reason: "Not enough SOL to cover the amount and the network fee.", blocking: true };
@@ -159,7 +172,7 @@ export function remainingAfterSend(balanceLamports: number, amountLamports: numb
  * the remainder stays and checkSend applies the usual rent rule to it.
  */
 export function sendAllLamports(balanceLamports: number, feeLamports: number): number {
-  return Math.max(0, Math.min(CAP_LAMPORTS, balanceLamports - feeLamports));
+  return Math.max(0, Math.min(SEND_CAP_LAMPORTS, balanceLamports - feeLamports));
 }
 
 /**
@@ -170,7 +183,7 @@ export function percentSendLamports(balanceLamports: number, feeLamports: number
   if (pct >= 100) return sendAllLamports(balanceLamports, feeLamports);
   const share = Math.floor((balanceLamports * pct) / 100);
   const maxPartial = balanceLamports - feeLamports - rentMinLamports;
-  return Math.max(0, Math.min(CAP_LAMPORTS, share, maxPartial));
+  return Math.max(0, Math.min(SEND_CAP_LAMPORTS, share, maxPartial));
 }
 
 export function formatSol(lamports: number): string {

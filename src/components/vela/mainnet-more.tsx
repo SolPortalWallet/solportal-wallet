@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, FlaskConical, Globe, KeyRound, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatAmt, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
-import { CAP_LAMPORTS, formatSol, MAINNET_BETA_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { CAP_LAMPORTS, formatSol, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { normalizeAmountInput, SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS, swapSolBudget, swapSolBudgetMessage } from "@/lib/vela/mainnet-swap";
 import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
 import {
@@ -511,7 +511,7 @@ export function MainnetSitesPage() {
         </div>
       </div>
       <p className="mt-3 text-xs text-pretty text-muted">
-        Sites that ask to sign are checked against a scam-domain list, and sends are capped at {MAINNET_BETA_CAP_SOL} SOL in the beta.
+        Sites that ask to sign are checked against a scam-domain list, and what a site can move out of your wallet is capped at {MAINNET_DAPP_CAP_SOL} SOL per approval in the beta.
       </p>
     </Shell>
   );
@@ -601,7 +601,7 @@ export function MainnetSecurityPage() {
           <li>• Every transaction is simulated first: you see the exact SOL and token changes before you swipe.</li>
           <li>• Requests that hand over token accounts, change an owner or approve a delegate are flagged as danger.</li>
           <li>• Sites on the scam-domain list are blocked from signing on Mainnet.</li>
-          <li>• Sends and swaps are capped at {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
+          <li>• Sends are capped at {MAINNET_SEND_CAP_SOL} SOL, swaps at {MAINNET_SWAP_CAP_SOL} SOL and site approvals at {MAINNET_DAPP_CAP_SOL} SOL during the beta.</li>
         </ul>
       </div>
 

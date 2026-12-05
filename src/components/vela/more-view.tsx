@@ -310,7 +310,7 @@ function MoreRoot() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 0.5 SOL while an independent security review is underway. Playground lets you practice with test SOL first.
+            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. Playground lets you practice with test SOL first.
           </p>
         </Overlay>
       ) : null}

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Buffer } from "buffer";
 import { ShieldAlert, X } from "lucide-react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { betaCheck, MAINNET_BETA_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { betaCheck, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
@@ -181,7 +181,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
     ),
   );
   const outSol = caps.reduce((n, c) => n + c.totalOutSol, 0);
-  const overCap = outSol > MAINNET_BETA_CAP_SOL + 1e-12;
+  const overCap = outSol > MAINNET_DAPP_CAP_SOL + 1e-12;
   const blockedReason = caps.find((c) => c.blocked.length)?.reason ?? null;
   const needsAck = caps.some((c) => c.needsSimAck);
   const simFailed = summaries.some((s) => !s.simulation.ok);
@@ -321,7 +321,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
             ))}
             {!analysis.loading && !analysisError ? (
               <p className={`mt-2 text-xs ${overCap || blockedReason ? "font-semibold text-danger" : "text-muted"}`}>
-                {blockedReason ?? (overCap ? `${OVER_CAP_MESSAGE}: this sends about ${sol(outSol)} SOL of value out (SOL and tokens).` : `Value leaving your wallet: about ${sol(outSol)} SOL (SOL and tokens) of ${MAINNET_BETA_CAP_SOL} SOL beta limit.`)}
+                {blockedReason ?? (overCap ? `${OVER_CAP_MESSAGE}: this sends about ${sol(outSol)} SOL of value out (SOL and tokens).` : `Value leaving your wallet: about ${sol(outSol)} SOL (SOL and tokens) of ${MAINNET_DAPP_CAP_SOL} SOL beta limit.`)}
               </p>
             ) : null}
             {needsAck && !overCap && !blockedReason ? (
