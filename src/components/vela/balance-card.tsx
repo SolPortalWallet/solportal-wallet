@@ -4,7 +4,7 @@ import { CARD_SKINS, resolveCardSkin, type CardSkin } from "@/lib/vela/card-skin
 import { shortAddr } from "@/lib/vela/format";
 import { useVela } from "@/lib/vela/store";
 import type { ChartTheme } from "@/lib/vela/use-portfolio-history";
-import { Mark, Overlay } from "@/components/vela/ui";
+import { BrandBadge, Mark, Overlay } from "@/components/vela/ui";
 
 type SkinColors = {
   fg: string;
@@ -177,15 +177,18 @@ export function BalanceCard({
               </span>
             </span>
           </button>
-          <button
-            type="button"
-            aria-label="Card style"
-            onClick={() => setSheet({ kind: "card-skin" })}
-            className="grid size-9 shrink-0 place-items-center rounded-full border backdrop-blur-sm"
-            style={chip}
-          >
-            <Palette className="size-4" />
-          </button>
+          <div className="flex shrink-0 items-center gap-2">
+            <BrandBadge logoClassName="size-9" />
+            <button
+              type="button"
+              aria-label="Card style"
+              onClick={() => setSheet({ kind: "card-skin" })}
+              className="grid size-9 shrink-0 place-items-center rounded-full border backdrop-blur-sm"
+              style={chip}
+            >
+              <Palette className="size-4" />
+            </button>
+          </div>
         </div>
 
         <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -281,6 +284,7 @@ export function CardSkinSheet() {
                   >
                     $1,234
                   </span>
+                  <BrandBadge className="absolute top-2 right-2" logoClassName="size-6" />
                   {selected ? (
                     <span className="absolute right-2 bottom-2 grid size-6 place-items-center rounded-full bg-accent text-on-accent">
                       <Check className="size-3.5" strokeWidth={3} />
