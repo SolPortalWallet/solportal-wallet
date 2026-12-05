@@ -158,15 +158,15 @@ function MoreRoot() {
   }, [holdings, market.tokens, nativeStakes, watching]);
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
-  const actions: Array<{ label: string; icon: IconType; tone: Tone; run: () => void }> = [
-    { label: "Buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
-    { label: "Stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
-    { label: "Collectibles", icon: Images, tone: "rose", run: () => setMore("collectibles") },
-    { label: "Activity", icon: History, tone: "gold", run: () => setMore("activity") },
-    { label: "Watch", icon: Eye, tone: "cyan", run: () => setMore("watch") },
-    { label: "Sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
-    { label: "Support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
-    { label: "Learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
+  const actions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void }> = [
+    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
+    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
+    { label: "Collectibles", art: "collectibles", icon: Images, tone: "rose", run: () => setMore("collectibles") },
+    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity") },
+    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch") },
+    { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
+    { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
+    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
   ];
 
   return (
@@ -208,7 +208,7 @@ function MoreRoot() {
               onClick={action.run}
               className="flex flex-col items-center gap-1.5 rounded-control py-1 transition-transform active:scale-95"
             >
-              <IconTile icon={action.icon} tone={action.tone} size="lg" />
+              <IconTile icon={action.icon} tone={action.tone} size="lg" art={action.art} />
               <span className="text-xs font-medium text-fg/90">{action.label}</span>
             </button>
           ))}
@@ -217,46 +217,46 @@ function MoreRoot() {
 
         <SettingsGroup title="Wallet">
           <SettingsRow
-            icon={History}
+            art="activity" icon={History}
             tone="gold"
             title="Activity"
             subtitle={onMainnet ? "Your Mainnet transactions, on Solscan" : "Swaps, dApps, fiat, stake, and burns"}
             value={onMainnet ? undefined : activity.length || undefined}
             onClick={() => setMore("activity")}
           />
-          <SettingsRow icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
           <SettingsRow
-            icon={Link2}
+            art="sites" icon={Link2}
             tone="blue"
             title="Connected sites"
             subtitle={onMainnet ? "Mainnet connections end when you close a site" : "Permissions granted in Explore"}
             value={onMainnet ? "None" : connected.length || "None"}
             onClick={() => setMore("sites")}
           />
-          <SettingsRow icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
-          <SettingsRow icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
-          <SettingsRow icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
-          <SettingsRow icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
-          <SettingsRow icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
-          <SettingsRow icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
-          <SettingsRow icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
+          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
+          <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
+          <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
+          <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
+          <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
+          <SettingsRow art="wallets" icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
+          <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
         </SettingsGroup>
 
         <SettingsGroup title="Earn & Buy">
           <SettingsRow
-            icon={Layers}
+            art="stake" icon={Layers}
             tone="sky"
             title="Stake"
             subtitle={onMainnet ? "Liquid staking: JitoSOL or mSOL" : "Liquid or native SOL staking"}
             value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
             onClick={() => setMore("stake")}
           />
-          <SettingsRow icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
+          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
         </SettingsGroup>
 
         <SettingsGroup title="Security">
           <SettingsRow
-            icon={KeyRound}
+            art="security" icon={KeyRound}
             tone="amber"
             title="Recovery & security"
             subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
@@ -265,13 +265,13 @@ function MoreRoot() {
         </SettingsGroup>
 
         <SettingsGroup title="Help">
-          <SettingsRow icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          <SettingsRow icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-          <SettingsRow icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
-          <SettingsRow icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
+          <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
+          <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
+          <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
+          <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
           {mainnetVault ? (
             <SettingsRow
-              icon={FlaskConical}
+              art="practice" icon={FlaskConical}
               tone="lime"
               title="Practice mode (test SOL)"
               subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
@@ -286,7 +286,7 @@ function MoreRoot() {
 
         {onMainnet ? null : (
           <SettingsGroup title="Owner">
-            <SettingsRow icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
+            <SettingsRow art="revenue" icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
           </SettingsGroup>
         )}
 
