@@ -9,6 +9,8 @@
  *   but the seed sits behind SHA-512 and stays out of reach, so the Falcon key does too.
  * - SOL sits in a program-owned PDA at ["qvault", sha256(falconPubkey)]. Withdrawals need a Falcon-512
  *   signature over a message that binds cluster, program, vault, recipient, amount and a nonce.
+ * - Close uses the same message with action 2 and amount 0: the program sends every lamport (balance
+ *   plus rent deposit) to the signed recipient and closes the vault PDA.
  * - Every entry point that talks to a cluster refuses anything but devnet (see assertDevnet*).
  *
  * The on-chain program lives in programs/quantum-vault. Message bytes and account layout here must
@@ -130,6 +132,14 @@ export function withdrawMessage(input: {
   return out;
 }
 
+/**
+ * The bytes a Close signs: action 2, amount 0 (the program sweeps everything, so no amount is bound),
+ * the vault's current nonce. Mirrors `withdraw(.., ACTION_CLOSE, 0, ..)` in the Rust program.
+ */
+export function closeMessage(input: { programId: PublicKey; vault: PublicKey; recipient: PublicKey; nonce: bigint }): Uint8Array {
+  return withdrawMessage({ action: QV_ACTION_CLOSE, programId: input.programId, vault: input.vault, recipient: input.recipient, lamports: 0n, nonce: input.nonce });
+}
+
 /** Falcon-512 compressed signature (header 0x39, variable length <= 666). Randomised per call by design. */
 export function signMessage(secretKey: Uint8Array, message: Uint8Array): Uint8Array {
   const sig = falcon512.sign(message, secretKey);
@@ -190,6 +200,22 @@ export function withdrawIx(programId: PublicKey, vault: PublicKey, recipient: Pu
   data[0] = 1;
   data.set(u64le(lamports), 1);
   data.set(sb, 9);
+  return new TransactionInstruction({
+    programId,
+    keys: [
+      { pubkey: vault, isSigner: false, isWritable: true },
+      { pubkey: recipient, isSigner: false, isWritable: true },
+    ],
+    data: Buffer.from(data),
+  });
+}
+
+/** Tag 2 Close: sig_len u16 LE + signature. Sends every lamport to `recipient` and closes the vault. */
+export function closeIx(programId: PublicKey, vault: PublicKey, recipient: PublicKey, signature: Uint8Array): TransactionInstruction {
+  const sb = sigBlock(signature);
+  const data = new Uint8Array(1 + sb.length);
+  data[0] = 2;
+  data.set(sb, 1);
   return new TransactionInstruction({
     programId,
     keys: [

@@ -10,7 +10,7 @@ import type { Keypair } from "@solana/web3.js";
 import { AlertTriangle, ExternalLink, RefreshCw } from "lucide-react";
 import { quantumVaultEnabled, quantumVaultProgramId } from "@/lib/vela/quantum-vault-flag";
 import { useVela } from "@/lib/vela/store";
-import { GhostButton, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { DangerButton, GhostButton, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 
 const CLUSTER = "devnet" as const;
 
@@ -44,8 +44,12 @@ function QuantumVaultCardInner() {
   const [wallet, setWallet] = useState<Keypair | null | undefined>(undefined);
   const [vaultSol, setVaultSol] = useState<number | null>(null);
   const [address, setAddress] = useState<string | null>(null);
+  /** Everything in the vault account, rent deposit included: what Close sends back. */
+  const [totalSol, setTotalSol] = useState<number | null>(null);
+  const [vaultExists, setVaultExists] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [amount, setAmount] = useState("");
-  const [busy, setBusy] = useState<null | "move" | "withdraw" | "load">(null);
+  const [busy, setBusy] = useState<null | "move" | "withdraw" | "close" | "load">(null);
   const [error, setError] = useState<string | null>(null);
   const [lastSig, setLastSig] = useState<string | null>(null);
 
@@ -70,6 +74,8 @@ function QuantumVaultCardInner() {
       const info = await mods.vault.readVault(CLUSTER, mods.devnet.devnetConnection(), programId, keys);
       setAddress(info.address.toBase58());
       setVaultSol(info.withdrawableLamports / 1e9);
+      setTotalSol(info.lamports / 1e9);
+      setVaultExists(info.exists);
     } catch (e) {
       setError(errText(e));
     } finally {
@@ -100,6 +106,24 @@ function QuantumVaultCardInner() {
       setLastSig(sig);
       setAmount("");
       setToast(kind === "move" ? "Moved to the vault (devnet)" : "Withdrawn from the vault (devnet)");
+      await refresh();
+    } catch (e) {
+      setError(errText(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function closeVaultNow() {
+    if (!mods || !wallet || !programId) return;
+    setBusy("close");
+    setError(null);
+    try {
+      const sig = await mods.vault.closeVault(CLUSTER, mods.devnet.devnetConnection(), programId, wallet);
+      await mods.devnet.confirmDevnet(sig);
+      setLastSig(sig);
+      setConfirmClose(false);
+      setToast("Vault closed. Everything went back to your Devnet wallet (devnet)");
       await refresh();
     } catch (e) {
       setError(errText(e));
@@ -160,6 +184,32 @@ function QuantumVaultCardInner() {
               {busy === "withdraw" ? "Signing…" : "Withdraw"}
             </GhostButton>
           </div>
+          {vaultExists ? (
+            confirmClose ? (
+              <div role="alertdialog" aria-labelledby="qv-close-title" aria-describedby="qv-close-body" className="mt-3 rounded-control border border-danger/50 px-3 py-3" data-testid="quantum-vault-close-confirm">
+                <p id="qv-close-title" className="text-sm font-semibold text-danger">
+                  Close the vault?
+                </p>
+                <p id="qv-close-body" className="mt-1 text-sm text-pretty text-muted">
+                  This sweeps everything back to your Devnet wallet: the full vault balance plus its rent deposit
+                  {totalSol === null ? "" : ` (${totalSol.toFixed(4)} SOL in total)`}, signed with your Falcon-512 key. The vault is then closed. You can
+                  open a new one later by moving devnet SOL in again.
+                </p>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  <GhostButton disabled={busy !== null} onClick={() => setConfirmClose(false)}>
+                    Cancel
+                  </GhostButton>
+                  <DangerButton disabled={disabled} onClick={() => void closeVaultNow()}>
+                    {busy === "close" ? "Closing…" : "Close vault"}
+                  </DangerButton>
+                </div>
+              </div>
+            ) : (
+              <DangerButton className="mt-2" disabled={disabled} onClick={() => setConfirmClose(true)}>
+                Close vault
+              </DangerButton>
+            )
+          ) : null}
           {address && mods ? (
             <a className="mt-3 inline-flex items-center gap-1 text-xs text-accent" href={mods.devnet.explorerAccount(address)} target="_blank" rel="noreferrer">
               Vault on Solscan (devnet) <ExternalLink className="size-3" aria-hidden />

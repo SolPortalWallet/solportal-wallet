@@ -11,6 +11,8 @@ import { ComputeBudgetProgram, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Trans
 import {
   QV_ACTION_WITHDRAW,
   assertDevnetCluster,
+  closeIx,
+  closeMessage,
   assertDevnetGenesis,
   deriveVaultKeys,
   openIx,
@@ -121,9 +123,27 @@ export function buildWithdrawTx(input: {
     .add(withdrawIx(input.programId, vault, input.recipient, input.lamports, signature));
 }
 
-export async function withdrawFromVault(cluster: string, conn: VaultConnection, programId: PublicKey, wallet: Keypair, sol: number): Promise<string> {
-  await gate(cluster, conn);
-  const keys = keysForDevnetWallet(wallet);
+/** Builds (does not send) a Close signed with the Falcon key: everything goes to `recipient`, the vault PDA closes. */
+export function buildCloseTx(input: {
+  programId: PublicKey;
+  feePayer: PublicKey;
+  recipient: PublicKey;
+  keys: FalconKeys;
+  nonce: bigint;
+  blockhash: string;
+  lastValidBlockHeight: number;
+}): Transaction {
+  const vault = vaultAddress(input.programId, input.keys.publicKey);
+  const message = closeMessage({ programId: input.programId, vault, recipient: input.recipient, nonce: input.nonce });
+  const signature = signMessage(input.keys.secretKey, message);
+  if (!verifyMessage(signature, message, input.keys.publicKey)) throw new Error("Post-quantum signature failed its own check");
+  return new Transaction({ feePayer: input.feePayer, blockhash: input.blockhash, lastValidBlockHeight: input.lastValidBlockHeight })
+    .add(ComputeBudgetProgram.setComputeUnitLimit({ units: 400_000 }))
+    .add(closeIx(input.programId, vault, input.recipient, signature));
+}
+
+/** Reads the vault and checks this wallet's Falcon key opened it. Throws (nothing sent) otherwise. */
+async function ownVault(conn: VaultConnection, programId: PublicKey, keys: FalconKeys) {
   const address = vaultAddress(programId, keys.publicKey);
   const acct = await conn.getAccountInfo(address, "confirmed");
   const state = acct && acct.owner.equals(programId) ? parseVault(acct.data) : null;
@@ -131,6 +151,27 @@ export async function withdrawFromVault(cluster: string, conn: VaultConnection, 
   // Refuse if this device derives a different key than the one the vault was opened with.
   const mine = pubkeyHash(keys.publicKey);
   if (!mine.every((b, i) => b === state.pubkeyHash[i])) throw new Error("This wallet's post-quantum key doesn't match the vault. Nothing was sent.");
+  return { acct, state };
+}
+
+/**
+ * Close: sweeps the whole vault balance plus its rent deposit back to the Devnet wallet and closes the
+ * vault PDA. Devnet gate runs first, so mainnet refuses before any key is derived or anything is signed.
+ */
+export async function closeVault(cluster: string, conn: VaultConnection, programId: PublicKey, wallet: Keypair): Promise<string> {
+  await gate(cluster, conn);
+  const keys = keysForDevnetWallet(wallet);
+  const { state } = await ownVault(conn, programId, keys);
+  const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
+  const tx = buildCloseTx({ programId, feePayer: wallet.publicKey, recipient: wallet.publicKey, keys, nonce: state.nonce, blockhash, lastValidBlockHeight });
+  tx.sign(wallet);
+  return conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
+}
+
+export async function withdrawFromVault(cluster: string, conn: VaultConnection, programId: PublicKey, wallet: Keypair, sol: number): Promise<string> {
+  await gate(cluster, conn);
+  const keys = keysForDevnetWallet(wallet);
+  const { acct, state } = await ownVault(conn, programId, keys);
   const lamports = toLamports(sol);
   const rent = await conn.getMinimumBalanceForRentExemption(acct.data.length);
   if (lamports > BigInt(Math.max(0, acct.lamports - rent))) throw new Error("More than the vault can release (it keeps its rent deposit)");
