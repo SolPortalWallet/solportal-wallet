@@ -116,6 +116,7 @@ pub fn withdraw_message(
 
 /// Verifies a (possibly unpadded) compressed Falcon-512 signature against a prepared pubkey
 /// stored in account data. Signatures shorter than 666 bytes are zero-padded, as the verifier expects.
+#[inline(never)]
 pub fn verify_signature(sig: &[u8], message: &[u8], prepared_bytes: &[u8]) -> bool {
     if sig.is_empty() || sig.len() > FALCON_512_SIGNATURE_LEN {
         return false;
@@ -131,13 +132,14 @@ pub fn verify_signature(sig: &[u8], message: &[u8], prepared_bytes: &[u8]) -> bo
 }
 
 /// Wire pubkey -> 1024-byte prepared form, or None for a malformed key.
-pub fn prepare(pk_wire: &[u8]) -> Option<[u8; FALCON_512_PREPARED_PUBKEY_LEN]> {
+#[inline(never)]
+pub fn prepare(pk_wire: &[u8]) -> Option<Box<[u8; FALCON_512_PREPARED_PUBKEY_LEN]>> {
     if pk_wire.len() != FALCON_512_PUBKEY_LEN {
         return None;
     }
     let pk = Falcon512Pubkey::<false>::try_from_slice(pk_wire).ok()?;
     let prepared = pk.try_prepare_pubkey().ok()?;
-    Some(*prepared.as_bytes())
+    Some(Box::new(*prepared.as_bytes()))
 }
 
 pub fn process_instruction(program_id: &Pubkey, accounts: &[AccountInfo], data: &[u8]) -> ProgramResult {
@@ -171,6 +173,7 @@ fn read_sig(data: &[u8]) -> Result<&[u8], ProgramError> {
     Ok(&data[2..])
 }
 
+#[inline(never)]
 fn open(program_id: &Pubkey, accounts: &[AccountInfo], pk_wire: &[u8]) -> ProgramResult {
     let it = &mut accounts.iter();
     let payer = next_account_info(it)?;
@@ -210,11 +213,12 @@ fn open(program_id: &Pubkey, accounts: &[AccountInfo], pk_wire: &[u8]) -> Progra
     d[OFF_BUMP] = bump;
     d[OFF_NONCE..OFF_NONCE + 8].copy_from_slice(&0u64.to_le_bytes());
     d[OFF_PK_HASH..OFF_PK_HASH + 32].copy_from_slice(&hash);
-    d[OFF_PREPARED..VAULT_LEN].copy_from_slice(&prepared);
+    d[OFF_PREPARED..VAULT_LEN].copy_from_slice(&prepared[..]);
     msg!("qvault: opened");
     Ok(())
 }
 
+#[inline(never)]
 fn withdraw(program_id: &Pubkey, accounts: &[AccountInfo], action: u8, lamports: u64, sig: &[u8]) -> ProgramResult {
     let it = &mut accounts.iter();
     let vault = next_account_info(it)?;
@@ -307,19 +311,19 @@ mod tests {
         assert_eq!(message.to_vec(), hex("message"), "TS and Rust must sign the same bytes");
 
         let prepared = prepare(&pk).expect("valid pubkey");
-        assert!(verify_signature(&sig, &message, &prepared));
+        assert!(verify_signature(&sig, &message, &prepared[..]));
         // Replay with the next nonce, another amount or another recipient must fail.
         let m2 = withdraw_message(ACTION_WITHDRAW, &program_id, &vault, &recipient, lamports, nonce + 1);
-        assert!(!verify_signature(&sig, &m2, &prepared));
+        assert!(!verify_signature(&sig, &m2, &prepared[..]));
         let m3 = withdraw_message(ACTION_WITHDRAW, &program_id, &vault, &recipient, lamports + 1, nonce);
-        assert!(!verify_signature(&sig, &m3, &prepared));
+        assert!(!verify_signature(&sig, &m3, &prepared[..]));
         let m4 = withdraw_message(ACTION_CLOSE, &program_id, &vault, &recipient, lamports, nonce);
-        assert!(!verify_signature(&sig, &m4, &prepared));
+        assert!(!verify_signature(&sig, &m4, &prepared[..]));
         // A flipped signature byte fails.
         let mut bad = sig.clone();
         let last = bad.len() - 1;
         bad[last] ^= 1;
-        assert!(!verify_signature(&bad, &message, &prepared));
+        assert!(!verify_signature(&bad, &message, &prepared[..]));
     }
 
     #[test]
