@@ -35,6 +35,7 @@ import type { SecurityState } from "@/lib/vela/mainnet";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/vela/mainnet-ui";
+import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
 
@@ -603,6 +604,8 @@ export function MainnetSecurityPage() {
           <li>• Sends and swaps are capped at {MAINNET_BETA_CAP_SOL} SOL during the beta.</li>
         </ul>
       </div>
+
+      <QuantumVaultCard />
 
       <div className="mt-4 flex justify-center">
         <SecurityGradeBadge />

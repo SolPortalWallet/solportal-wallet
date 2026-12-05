@@ -25,12 +25,16 @@
     "build:ext": "node extension/build.mjs",
     "typecheck:ext": "tsc --noEmit -p extension/tsconfig.json",
     "test:ext:e2e": "npm run build:ext && node extension/test/e2e/smoke.mjs",
-    "package:ext": "npm run build:ext && node extension/scripts/package.mjs"
+    "package:ext": "npm run build:ext && node extension/scripts/package.mjs",
+    "qvault:fixture": "node --experimental-strip-types --import ./scripts/ts-alias.mjs programs/quantum-vault/scripts/gen-fixture.ts",
+    "qvault:test": "cargo test --release --manifest-path programs/quantum-vault/Cargo.toml"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
     "@hookform/resolvers": "^5.7.0",
     "@noble/curves": "2.4.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/post-quantum": "0.7.1",
     "@radix-ui/react-accordion": "^1.3.1",
     "@radix-ui/react-alert-dialog": "^1.2.1",
     "@radix-ui/react-avatar": "^1.3.1",

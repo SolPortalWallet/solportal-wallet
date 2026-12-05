@@ -71,6 +71,16 @@ function conn(): Connection {
   return connection;
 }
 
+/** Shared devnet Connection (through the /api/devnet proxy), for the post-quantum vault beta. */
+export function devnetConnection(): Connection {
+  return conn();
+}
+
+/** Waits for a devnet signature to confirm (same polling as every other devnet action). */
+export async function confirmDevnet(signature: string): Promise<void> {
+  await waitFor(signature);
+}
+
 export function explorerTx(signature: string): string {
   return `https://solscan.io/tx/${signature}?cluster=devnet`;
 }

@@ -19,3 +19,8 @@ AGENTS.md
 
 # extension e2e artifacts
 extension/test/e2e/*.png
+
+# Rust build output (programs/*)
+programs/*/target
+# Program keypairs are secrets: never commit
+programs/**/*-keypair.json

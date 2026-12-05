@@ -60,6 +60,7 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
 import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
+import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
 
 
@@ -1036,6 +1037,7 @@ function SecurityPage() {
           sol-rewards.gift is not in the directory. The signer should scream before you can approve it.
         </p>
       </div>
+      <QuantumVaultCard />
     </SubPage>
   );
 }
