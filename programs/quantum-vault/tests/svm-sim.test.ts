@@ -33,7 +33,7 @@ test("Open+deposit -> Withdraw -> replay rejected -> Close, on SVM", () => {
   let r = send(svm, buildMoveTx({ programId, payer: wallet.publicKey, keys, lamports: 2n * BigInt(LAMPORTS_PER_SOL), open: true, ...bh }), wallet);
   if (r instanceof FailedTransactionMetadata) assert.fail("open: " + r.err() + "\n" + r.meta().logs().join("\n"));
   console.log("open CU", r.computeUnitsConsumed());
-  let acct = svm.getAccount(address(vault.toBase58())) as any;
+  const acct = svm.getAccount(address(vault.toBase58())) as any;
   assert.ok(acct.programAddress === programId.toBase58());
   const st = parseVault(Uint8Array.from(acct.data))!;
   assert.equal(st.nonce, 0n);

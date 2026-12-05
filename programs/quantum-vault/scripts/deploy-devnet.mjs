@@ -32,7 +32,7 @@ for (let off = 0; off < so.length; off += CH) {
   const chunk = so.subarray(off, off + CH);
   const data = Buffer.concat([u32(1), u32(off), u64(chunk.length), chunk]);
   const tx = new Transaction().add(new TransactionInstruction({ programId: LOADER, keys: [{ pubkey: buffer.publicKey, isSigner: false, isWritable: true }, { pubkey: deployer.publicKey, isSigner: true, isWritable: false }], data }));
-  sends.push(sendAndConfirmTransaction(conn, tx, [deployer]).catch(async e => { await new Promise(r=>setTimeout(r,2000)); return sendAndConfirmTransaction(conn, tx, [deployer]); }));
+  sends.push(sendAndConfirmTransaction(conn, tx, [deployer]).catch(async _e => { await new Promise(r=>setTimeout(r,2000)); return sendAndConfirmTransaction(conn, tx, [deployer]); }));
   if (sends.length >= 20) { await Promise.all(sends.splice(0)); process.stdout.write("."); }
 }
 await Promise.all(sends);
