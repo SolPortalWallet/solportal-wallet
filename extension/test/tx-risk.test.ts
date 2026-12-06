@@ -208,7 +208,8 @@ test("H1: betaCheck adds token value to the SOL cap, blocks danger on mainnet, n
   assert.ok(withTokens.totalOutSol > MAINNET_BETA_CAP_SOL);
   assert.match(withTokens.reason!, /SOL and tokens/);
   const unpriced = betaCheck(summary(), "mainnet", { outSol: 0, unpriced: ["X"] });
-  assert.equal(unpriced.needsSimAck, true);
+  assert.equal(unpriced.needsSimAck, false);
+  assert.ok(unpriced.blocked.some((r) => r.kind === "unpriced"));
   const risky = summary({ risks: [{ level: "danger", kind: "approve", message: "Lets someone spend" }] });
   const st = betaCheck(risky, "mainnet");
   assert.equal(st.blocked.length, 1);

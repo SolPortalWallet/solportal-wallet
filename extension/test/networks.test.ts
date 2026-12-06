@@ -233,3 +233,16 @@ describe("batchCap (audit M1: the cap covers one approval, not each transaction)
     assert.equal(batchCap([{ totalOutSol: 0.4 }, { totalOutSol: Number.NaN }, { totalOutSol: 0.2 }], "mainnet").overCap, true);
   });
 });
+
+describe("unpriced token outflows (mainnet)", () => {
+  const ok = { simulation: { ok: true }, solChange: 0, onlyDecodedTransfers: false } as unknown as Parameters<typeof betaCheck>[0];
+  it("blocks on mainnet instead of asking for a checkbox", () => {
+    const b = betaCheck(ok, "mainnet", { outSol: 0, unpriced: ["Mint111"] });
+    assert.ok(b.blocked.some((r) => r.kind === "unpriced"));
+    assert.equal(b.needsSimAck, false);
+  });
+  it("only warns on devnet", () => {
+    const b = betaCheck(ok, "devnet", { outSol: 0, unpriced: ["Mint111"] });
+    assert.equal(b.blocked.length, 0);
+  });
+});

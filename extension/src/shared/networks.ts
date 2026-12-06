@@ -203,10 +203,12 @@ export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, 
 
 /**
  * The full mainnet beta check for one transaction: native SOL (capStatus) + the SOL value of
- * token outflows against the cap, unpriced outflows need a confirm, and dangerous instructions
+ * token outflows against the cap, unpriced token outflows block, and dangerous instructions
  * (SetAuthority, Approve, closing to someone else, durable nonce, owner/delegate changes) block.
  * On devnet nothing blocks; the risks are still shown as warnings.
  */
+export const UNPRICED_MESSAGE = "a token leaving your wallet has no market price, so the beta limit can't be checked";
+
 export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol: number; unpriced: string[] } = { outSol: 0, unpriced: [] }): BetaCheck {
   const base = capStatus(s, network);
   const risks = s.risks ?? [];
@@ -220,8 +222,13 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   if (!s.simulation.ok && !s.onlyDecodedTransfers) {
     blocked.push({ level: "danger", kind: "unverifiable", message: SIM_BLIND_MESSAGE });
   }
+  // Fail closed like swaps: a token with no price can't be counted against the cap, so a site
+  // could move a whole unlisted balance. Refuse unpriced outflows on mainnet.
+  if (tokens.unpriced.length > 0) {
+    blocked.push({ level: "danger", kind: "unpriced", message: UNPRICED_MESSAGE });
+  }
   const overCap = totalOutSol > MAINNET_DAPP_CAP_SOL + 1e-12;
-  const needsSimAck = base.needsSimAck || tokens.unpriced.length > 0;
+  const needsSimAck = base.needsSimAck;
   const reason = blocked.length
     ? `Blocked for your safety: ${blocked[0]!.message}`
     : overCap

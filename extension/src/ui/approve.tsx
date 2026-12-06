@@ -172,7 +172,6 @@ function App() {
   const overCap = caps.some((c) => c.overCap) || batch.overCap;
   const blocked = caps.some((c) => c.blocked.length > 0);
   const needsSimAck = caps.some((c) => c.needsSimAck);
-  const simFailed = Array.isArray(summaries) && summaries.some((s) => !s.simulation.ok);
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
   const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
@@ -252,7 +251,7 @@ function App() {
       )}
       {isMainnet && needsSimAck && !overCap && !blocked && (
         <div className="card warn" data-testid="sim-warning">
-          <p className="limit">{simFailed ? "Simulation did not succeed on Mainnet." : "Some tokens leaving your wallet have no price, so the beta limit can't be checked."}</p>
+          <p className="limit">Simulation did not succeed on Mainnet.</p>
           <p className="muted">
             SolPortal could not confirm what this transaction does with real funds. It may fail, or do something other than the site says. Only continue if you trust this site completely.
           </p>
