@@ -27,6 +27,9 @@ export const Route = createRootRoute({
       { name: "mobile-web-app-capable", content: "yes" },
     ],
     links: [
+      // Google Search shows a site icon only from a crawlable raster favicon (multiple of 48px).
+      { rel: "icon", href: "/favicon.ico", sizes: "any" },
+      { rel: "icon", type: "image/png", sizes: "192x192", href: "/favicon.png" },
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
       { rel: "stylesheet", href: appCss },
       // Default Home balance-card skin; the card itself loads eagerly with high fetch priority.
@@ -34,7 +37,7 @@ export const Route = createRootRoute({
       // Brand fonts are self-hosted (see @font-face in styles.css); preload the body face.
       { rel: "preload", as: "font", type: "font/woff2", href: "/fonts/outfit-latin-var.woff2", crossOrigin: "anonymous" },
       { rel: "manifest", href: "/__grok/manifest.webmanifest" },
-      { rel: "apple-touch-icon", href: "/__grok/icon-180.png" },
+      { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
     scripts: [
       { children: "window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};" },
