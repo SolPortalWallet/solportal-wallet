@@ -38,6 +38,7 @@ import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
+import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
@@ -193,6 +194,11 @@ const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
   path: '/api/swap-build',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTelegramAuthRoute = ApiTelegramAuthRouteImport.update({
+  id: '/api/telegram-auth',
+  path: '/api/telegram-auth',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTokenRoute = ApiTokenRouteImport.update({
   id: '/api/token',
   path: '/api/token',
@@ -269,6 +275,7 @@ export interface FileRoutesByFullPath {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
+  '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
@@ -309,6 +316,7 @@ export interface FileRoutesByTo {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
+  '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
@@ -350,6 +358,7 @@ export interface FileRoutesById {
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
+  '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
@@ -392,6 +401,7 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/support'
     | '/api/swap-build'
+    | '/api/telegram-auth'
     | '/api/token'
     | '/api/token-check'
     | '/api/token-links'
@@ -432,6 +442,7 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/support'
     | '/api/swap-build'
+    | '/api/telegram-auth'
     | '/api/token'
     | '/api/token-check'
     | '/api/token-links'
@@ -472,6 +483,7 @@ export interface FileRouteTypes {
     | '/api/stake-wallet'
     | '/api/support'
     | '/api/swap-build'
+    | '/api/telegram-auth'
     | '/api/token'
     | '/api/token-check'
     | '/api/token-links'
@@ -513,6 +525,7 @@ export interface RootRouteChildren {
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
+  ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
@@ -729,6 +742,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiSwapBuildRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/telegram-auth': {
+      id: '/api/telegram-auth'
+      path: '/api/telegram-auth'
+      fullPath: '/api/telegram-auth'
+      preLoaderRoute: typeof ApiTelegramAuthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/token': {
       id: '/api/token'
       path: '/api/token'
@@ -825,6 +845,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiSupportRoute: ApiSupportRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
+  ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenCheckRoute: ApiTokenCheckRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,

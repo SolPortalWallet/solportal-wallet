@@ -2,6 +2,7 @@ import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-r
 import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { useEffect } from "react";
+import { startTelegramMiniApp } from "@/lib/telegram/mini-app";
 import { installCrashReporter } from "@/lib/vela/crash-report";
 import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
 import { installUpdateCheck } from "@/lib/vela/update-check";
@@ -46,6 +47,8 @@ export const Route = createRootRoute({
 
 function CrashReporter() {
   useEffect(() => installCrashReporter(), []);
+  // Telegram Mini App (t.me/SolPortalWalletbot): no-op unless Telegram opened the page.
+  useEffect(() => startTelegramMiniApp(), []);
   // Stale-deploy guard (one reload on a missing chunk) + the light "Update available" check.
   useEffect(() => {
     const offGuard = installChunkReloadGuard();
