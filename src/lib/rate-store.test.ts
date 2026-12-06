@@ -212,6 +212,12 @@ describe("createRateStore / getRateStore", () => {
 });
 
 describe("RedisRateStore fallback and blocked-key cache", () => {
+  it("fails closed (denies) when Redis throws and failOpen is off", async () => {
+    const store = new RedisRateStore({ execute: async () => { throw new Error("down"); }, failOpen: false });
+    const r = await store.consume(1, [{ key: "rpc:global", limit: 100, windowMs: 60_000 }]);
+    assert.equal(r.ok, false);
+    assert.equal(r.failedKey, "redis-unavailable");
+  });
   it("falls back to memory when Redis throws, and memory keeps counting", async () => {
     const fallback = new MemoryRateStore();
     const store = new RedisRateStore({
@@ -219,6 +225,7 @@ describe("RedisRateStore fallback and blocked-key cache", () => {
         throw new Error("redis down");
       },
       fallback,
+      failOpen: true,
       timeoutMs: 300,
     });
     const op: RateConsume = { key: "ip:9.9.9.9", limit: 1, windowMs: 60_000 };
@@ -231,6 +238,7 @@ describe("RedisRateStore fallback and blocked-key cache", () => {
     const store = new RedisRateStore({
       execute: () => new Promise<RateResult>(() => {}),
       fallback,
+      failOpen: true,
       timeoutMs: RATE_STORE_TIMEOUT_MS,
     });
     const op: RateConsume = { key: "ip:8.8.8.8", limit: 1, windowMs: 60_000 };

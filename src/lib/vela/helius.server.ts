@@ -16,6 +16,7 @@ import {
   type WatchedWallet,
 } from "@/lib/vela/helius-parse";
 import { fallbackMarketSnapshot, type MarketSnapshot, type MarketTokenQuote } from "@/lib/vela/market";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const MARKET_TTL_MS = 45_000;
 const WALLET_TTL_MS = 30_000;
@@ -42,6 +43,7 @@ async function postJson(url: string, body: unknown, timeoutMs = 8_000): Promise<
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await requireUpstream(url);
     const res = await fetch(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -59,6 +61,7 @@ async function getJson(url: string, timeoutMs = 8_000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await requireUpstream(url);
     const res = await fetch(url, { signal: controller.signal, headers: headersFor(url) });
     if (!res.ok) throw new Error(`http ${res.status}`);
     return await res.json();

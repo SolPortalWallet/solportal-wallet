@@ -12,6 +12,7 @@ import {
   parseLlamaLiteProtocols,
 } from "@/lib/vela/explore-parse";
 import { JUPITER_PERP_MARKETS } from "@/lib/vela/explore-dapps";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const CACHE_TTL_MS = 30_000;
 const LLAMA_LITE = "https://api.llama.fi/lite/protocols2";
@@ -41,6 +42,7 @@ async function getJson(url: string, timeoutMs = 12_000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await requireUpstream(url);
     const res = await fetch(url, {
       headers: { accept: "application/json", "user-agent": "SolPortal/1.0 (explore)" },
       signal: controller.signal,
