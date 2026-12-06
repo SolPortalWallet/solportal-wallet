@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { BrandBadge } from "@/components/vela/ui";
-import { EMPTY_REWARDS, REWARD_LADDER, rewardStatus } from "@/lib/vela/rewards";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
 
@@ -17,21 +16,7 @@ type Banner = {
 };
 
 function useHomeBanners(): Banner[] {
-  const setMore = useVela((state) => state.setMore);
-  const canClaim = useVela((state) => rewardStatus(state.rewards ?? EMPTY_REWARDS).claimable);
-  const day = useVela((state) => rewardStatus(state.rewards ?? EMPTY_REWARDS).day);
   return [
-    {
-      id: "rewards",
-      kicker: canClaim ? `Day ${day} ready` : "Daily rewards",
-      title: canClaim
-        ? `Claim ${REWARD_LADDER[day - 1]} free trade${REWARD_LADDER[day - 1] === 1 ? "" : "s"}`
-        : "Check in daily",
-      body: "Up to 5 fee-free trades on Day 7.",
-      cta: "Open rewards",
-      image: "/banners/rewards.webp",
-      go: () => setMore("rewards"),
-    },
     {
       id: "incinerate",
       kicker: "1 tap",
@@ -108,10 +93,10 @@ function useBanners(): Banner[] {
   ];
 }
 
-/** `mainnet`: the Mainnet Home leaves out Daily rewards (sandbox free trades live in Practice mode). */
-export function HomeBanners({ mainnet = false }: { mainnet?: boolean } = {}) {
-  const all = useHomeBanners();
-  const banners = mainnet ? all.filter((banner) => banner.id !== "rewards") : all;
+/** Home banners for both Mainnet and Playground. The Daily rewards banner was removed (Dec 2026). */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function HomeBanners(_props: { mainnet?: boolean } = {}) {
+  const banners = useHomeBanners();
   return (
     <BannerCarousel
       banners={banners}
