@@ -16,6 +16,7 @@ const WIRED = [
   "src/routes/api/swap-build.ts",
   "src/routes/api/support.ts",
   "src/routes/api/devnet-faucet.ts",
+  "src/routes/api/devnet.ts",
 ] as const;
 
 describe("L1 rate-store wiring", () => {
