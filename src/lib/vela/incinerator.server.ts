@@ -16,6 +16,7 @@ import { parseJupiterSwapQuote, parseTokenAccountsByOwner } from "@/lib/vela/inc
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { tokenByMint } from "@/lib/vela/tokens";
 import { toBaseUnits, buildQuoteUrl, JUPITER_LITE_API, DEFAULT_SLIPPAGE_BPS } from "@/lib/vela/jupiter";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const PLAN_TTL_MS = 30_000;
 const MAX_QUOTES = 20;
@@ -28,6 +29,7 @@ async function getJson(url: string, timeoutMs = 8_000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await requireUpstream(url);
     const res = await fetch(url, { signal: controller.signal, headers: headersFor(url) });
     if (!res.ok) throw new Error(`http ${res.status}`);
     return await res.json();

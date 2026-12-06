@@ -52,6 +52,8 @@ export type RedisRateStoreOptions = {
   fallback?: RateStore;
   timeoutMs?: number;
   prefix?: string;
+  /** On Redis error/timeout, use the memory fallback instead of denying. Default: RATE_STORE_FAIL_OPEN=1. */
+  failOpen?: boolean;
 };
 
 type FixedEntry = { n: number; t: number };
@@ -285,12 +287,17 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
-/** Redis-backed store. Fails open to an in-memory store on errors or timeout. */
+/**
+ * Redis-backed store. On a Redis error or timeout it fails closed (429) by default, since a
+ * per-isolate memory counter would turn the global ceilings into per-instance ones (review #4).
+ * Set RATE_STORE_FAIL_OPEN=1 (or failOpen: true) to fall back to memory instead during an outage.
+ */
 export class RedisRateStore implements RateStore {
   readonly backend = "redis" as const;
   private readonly execute: RedisExecute;
   private readonly fallback: RateStore;
   private readonly timeoutMs: number;
+  private readonly failOpen: boolean;
   private readonly blocked = new Map<string, number>();
 
   constructor(opts: RedisRateStoreOptions = {}) {
@@ -300,6 +307,7 @@ export class RedisRateStore implements RateStore {
     else throw new Error("RedisRateStore needs a redis client or an execute function");
     this.fallback = opts.fallback ?? new MemoryRateStore();
     this.timeoutMs = opts.timeoutMs ?? RATE_STORE_TIMEOUT_MS;
+    this.failOpen = opts.failOpen ?? process.env.RATE_STORE_FAIL_OPEN === "1";
   }
 
   async consume(now: number, ops: RateConsume[]): Promise<RateResult> {
@@ -310,6 +318,7 @@ export class RedisRateStore implements RateStore {
       this.rememberDenied(now, result);
       return result;
     } catch {
+      if (!this.failOpen) return denied("redis-unavailable", 5);
       return this.fallback.consume(now, ops);
     }
   }
@@ -322,6 +331,7 @@ export class RedisRateStore implements RateStore {
       this.rememberDenied(now, result);
       return result;
     } catch {
+      if (!this.failOpen) return denied("redis-unavailable", 5);
       return this.fallback.peek(now, ops);
     }
   }

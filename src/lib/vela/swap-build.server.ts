@@ -24,6 +24,7 @@ import { pickFeeMint, type SwapBuildRequestBody, type SwapBuildResponse } from "
 import { heliusRpcUrl } from "@/lib/rpc-proxy.server";
 import { SWAP_PRIORITY_LEVEL, SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 import { routeText } from "@/lib/vela/swap-quote";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 /** Local dev without HELIUS_API_KEY falls back to the public RPC (reads only; nothing is sent from here). */
 function rpcUrl(): string {
@@ -31,6 +32,7 @@ function rpcUrl(): string {
 }
 
 async function rpc<T>(method: string, params: unknown[]): Promise<T> {
+  await requireUpstream(rpcUrl());
   const res = await fetch(rpcUrl(), {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -101,6 +103,7 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
   const feeAccount = fee ? getAssociatedTokenAddressSync(new PublicKey(fee.mint), feeOwner, true, TOKEN_PROGRAM_ID) : null;
 
   // 1. quote (fee bps decided here so quote and swap agree)
+  await requireUpstream(JUPITER_API, 2);
   const quoteRes = await fetch(
     buildQuoteUrl({ inputMint: req.inputMint, outputMint: req.outputMint, amount: req.amount, slippageBps: req.slippageBps, platformFeeBps: feeBps }, JUPITER_API),
     { headers: jupHeaders({ accept: "application/json" }), signal: AbortSignal.timeout(8_000) },

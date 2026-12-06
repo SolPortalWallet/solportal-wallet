@@ -2,6 +2,7 @@ import { jupHeaders } from "@/lib/vela/jupiter-api.server";
 import { createFileRoute } from "@tanstack/react-router";
 import { buildQuoteUrl, JUPITER_LITE_API } from "@/lib/vela/jupiter";
 import { parseQuoteParams, quoteCacheKey, trimJupiterQuote } from "@/lib/vela/swap-quote";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const TTL_MS = 4_000;
 const cache = new Map<string, { at: number; body: unknown; status: number }>();
@@ -24,6 +25,7 @@ export const Route = createFileRoute("/api/quote")({
         let status = 200;
         let body: unknown;
         try {
+          await requireUpstream(JUPITER_LITE_API);
           const res = await fetch(buildQuoteUrl(parsed.value, JUPITER_LITE_API), {
             headers: jupHeaders({ accept: "application/json" }),
             signal: AbortSignal.timeout(8_000),

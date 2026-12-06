@@ -7,6 +7,7 @@
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { spendUpstream } from "@/lib/upstream-budget.server";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -294,6 +295,7 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   const sends = calls.filter((c) => c.method === "sendTransaction").length;
   const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
+  if (!(await spendUpstream(upstream, calls.length, now))) return json(request, rpcError(null, -32005, "RPC is busy, try again in a minute"), 429);
 
   let res: Response;
   try {
