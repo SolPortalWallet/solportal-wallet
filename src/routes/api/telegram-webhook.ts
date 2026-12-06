@@ -1,0 +1,206 @@
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createFileRoute } from "@tanstack/react-router";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+
+/**
+ * Telegram bot webhook for @SolPortalWalletbot.
+ *
+ *  POST /api/telegram-webhook          Telegram update. Must carry X-Telegram-Bot-Api-Secret-Token.
+ *                                      /start, /open, /help reply with an "Open SolPortal" Mini App button.
+ *                                      /support offers an optional tip in Telegram Stars (XTR); /terms and
+ *                                      /paysupport answer as Telegram's Stars checklist requires.
+ *  POST /api/telegram-webhook?setup=1  Registers this URL with Telegram (setWebhook + setMyCommands).
+ *                                      Idempotent: it can only ever point the bot at this same URL. 3 per 10 min.
+ *
+ * The webhook secret is derived from TELEGRAM_BOT_TOKEN, so no extra env var is needed and rotating the
+ * token rotates the secret (re-run setup after a rotation). The token is never logged or returned.
+ */
+
+export const MINI_APP_URL = "https://app.solportalwallet.com";
+export const WEBHOOK_URL = "https://app.solportalwallet.com/api/telegram-webhook";
+
+export function webhookSecret(token: string): string {
+  return createHmac("sha256", token).update("solportal-telegram-webhook-v1").digest("hex");
+}
+
+function sameSecret(given: string | null, expected: string): boolean {
+  if (!given) return false;
+  const a = createHash("sha256").update(given).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
+
+export const TERMS_URL = "https://app.solportalwallet.com/terms.html";
+export const SUPPORT_CONTACT = "@solportalwallet or solportalwallet@gmail.com";
+/** Optional tip sizes in Telegram Stars. A tip unlocks nothing: the wallet stays free. */
+export const TIP_AMOUNTS = [50, 100, 250] as const;
+const TIP_PREFIX = "tip:";
+
+export function tipPayload(amount: number): string {
+  return `${TIP_PREFIX}${amount}`;
+}
+
+/** Returns the Stars amount for a valid tip payload, else null. */
+export function parseTip(payload: unknown): number | null {
+  if (typeof payload !== "string" || !payload.startsWith(TIP_PREFIX)) return null;
+  const n = Number(payload.slice(TIP_PREFIX.length));
+  return (TIP_AMOUNTS as readonly number[]).includes(n) ? n : null;
+}
+
+type Deps = { fetch?: typeof fetch; now?: number };
+
+const START_TEXT =
+  "Welcome to SolPortal.\n\nYour Solana wallet, right inside Telegram. Check balances, swap, and reclaim rent without leaving the chat.\n\nTap below to open it.";
+
+type Reply = { text: string; button: boolean; tips?: boolean };
+
+const SUPPORT_TEXT =
+  "SolPortal is free to use. If you'd like to support development, you can leave an optional tip in Telegram Stars. A tip unlocks nothing extra and is not an investment.\n\n" +
+  `By tipping you agree to our terms: ${TERMS_URL}`;
+const TERMS_TEXT = `SolPortal terms of service: ${TERMS_URL}\n\nTips are optional, voluntary and unlock no features.`;
+const PAYSUPPORT_TEXT =
+  `For help with a Stars tip, message ${SUPPORT_CONTACT} with the date and amount. We reply as soon as we can and refund tips sent by mistake. ` +
+  "Telegram support and @BotSupport can't help with payments made to this bot.";
+
+export function replyFor(text: string): Reply | null {
+  const cmd = text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase();
+  if (cmd === "/start" || cmd === "/open") return { text: START_TEXT, button: true };
+  if (cmd === "/support" || cmd === "/tip") return { text: SUPPORT_TEXT, button: false, tips: true };
+  if (cmd === "/terms") return { text: TERMS_TEXT, button: false };
+  if (cmd === "/paysupport") return { text: PAYSUPPORT_TEXT, button: false };
+  if (cmd === "/help") return { text: "Tap Open SolPortal to launch the wallet. SolPortal will never DM you first or ask for your recovery phrase.", button: true };
+  return null;
+}
+
+async function tg(token: string, method: string, body: unknown, f: typeof fetch): Promise<Response> {
+  return f(`https://api.telegram.org/bot${token}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(5_000),
+  });
+}
+
+export async function handleTelegramWebhook(request: Request, deps: Deps = {}): Promise<Response> {
+  const f = deps.fetch ?? fetch;
+  const now = deps.now ?? Date.now();
+  const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
+  if (!token) return Response.json({ ok: false, error: "telegram not configured" }, { status: 503 });
+
+  const url = new URL(request.url);
+  if (url.searchParams.get("setup") === "1") {
+    const rate = await getRateStore().consume(now, [{ key: "tgwebhook:setup", limit: 3, windowMs: 600_000 }]);
+    if (!rate.ok) return Response.json({ ok: false, error: "slow down" }, { status: 429 });
+    const hook = await tg(token, "setWebhook", {
+      url: WEBHOOK_URL,
+      secret_token: webhookSecret(token),
+      allowed_updates: ["message", "callback_query", "pre_checkout_query"],
+      drop_pending_updates: true,
+    }, f);
+    const hookJson = (await hook.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+    await tg(token, "setMyCommands", {
+      commands: [
+        { command: "start", description: "Open SolPortal" },
+        { command: "help", description: "How to use SolPortal" },
+        { command: "support", description: "Leave an optional tip in Stars" },
+        { command: "terms", description: "Terms of service" },
+        { command: "paysupport", description: "Help with a Stars payment" },
+      ],
+    }, f).catch(() => null);
+    return Response.json({ ok: Boolean(hookJson.ok), description: hookJson.description ?? null }, { status: hookJson.ok ? 200 : 502 });
+  }
+
+  if (!sameSecret(request.headers.get("x-telegram-bot-api-secret-token"), webhookSecret(token))) {
+    return Response.json({ ok: false }, { status: 401 });
+  }
+  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const rate = await getRateStore().consume(now, [{ key: `tgwebhook:${ip}`, limit: 300, windowMs: 60_000 }]);
+  if (!rate.ok) return Response.json({ ok: false }, { status: 429 });
+
+  const raw = await request.text();
+  if (raw.length > 65_536) return Response.json({ ok: true });
+  type Update = {
+    message?: {
+      chat?: { id?: number; type?: string };
+      text?: string;
+      successful_payment?: { currency?: string; total_amount?: number; invoice_payload?: string };
+    };
+    callback_query?: { id?: string; data?: string; message?: { chat?: { id?: number; type?: string } } };
+    pre_checkout_query?: { id?: string; currency?: string; total_amount?: number; invoice_payload?: string };
+  };
+  let update: Update = {};
+  try {
+    update = JSON.parse(raw);
+  } catch {
+    return Response.json({ ok: true });
+  }
+
+  // Stars checkout: approve only a well-formed tip whose amount matches its payload. Must answer within 10 s.
+  const pcq = update.pre_checkout_query;
+  if (pcq && typeof pcq.id === "string") {
+    const amount = parseTip(pcq.invoice_payload);
+    const ok = amount !== null && pcq.currency === "XTR" && pcq.total_amount === amount;
+    await tg(token, "answerPreCheckoutQuery", {
+      pre_checkout_query_id: pcq.id,
+      ok,
+      ...(ok ? {} : { error_message: "Sorry, this tip link is no longer valid. Send /support for a fresh one." }),
+    }, f).catch(() => null);
+    return Response.json({ ok: true });
+  }
+
+  // Tip button tapped: send the matching Stars invoice to that private chat.
+  const cbq = update.callback_query;
+  if (cbq && typeof cbq.id === "string") {
+    const amount = parseTip(cbq.data);
+    const cbChat = cbq.message?.chat;
+    await tg(token, "answerCallbackQuery", { callback_query_id: cbq.id }, f).catch(() => null);
+    if (amount !== null && typeof cbChat?.id === "number" && cbChat.type === "private") {
+      await tg(token, "sendInvoice", {
+        chat_id: cbChat.id,
+        title: "Support SolPortal",
+        description: `An optional ${amount}-Star tip to support SolPortal. It unlocks nothing extra; the wallet stays free.`,
+        payload: tipPayload(amount),
+        provider_token: "",
+        currency: "XTR",
+        prices: [{ label: "Tip", amount }],
+      }, f).catch(() => null);
+    }
+    return Response.json({ ok: true });
+  }
+
+  const msg = update.message;
+  const chatId = msg?.chat?.id;
+  // Only answer in private chats so the bot never spams groups it is added to.
+  if (typeof chatId !== "number" || msg?.chat?.type !== "private") return Response.json({ ok: true });
+
+  if (msg.successful_payment) {
+    // Telegram keeps the charge id for refunds (refundStarPayment); nothing is delivered beyond a thank-you.
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: "Thank you for supporting SolPortal! Send /paysupport if anything looks wrong.",
+    }, f).catch(() => null);
+    return Response.json({ ok: true });
+  }
+
+  const text = msg.text;
+  if (typeof text !== "string") return Response.json({ ok: true });
+  const reply = replyFor(text);
+  if (reply) {
+    const keyboard = reply.button
+      ? [[{ text: "Open SolPortal", web_app: { url: MINI_APP_URL } }]]
+      : reply.tips
+        ? [TIP_AMOUNTS.map((a) => ({ text: `⭐ ${a}`, callback_data: tipPayload(a) }))]
+        : null;
+    await tg(token, "sendMessage", {
+      chat_id: chatId,
+      text: reply.text,
+      ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
+    }, f).catch(() => null);
+  }
+  // Always 200 so Telegram does not retry.
+  return Response.json({ ok: true });
+}
+
+export const Route = createFileRoute("/api/telegram-webhook")({
+  server: { handlers: { POST: async ({ request }) => handleTelegramWebhook(request) } },
+});

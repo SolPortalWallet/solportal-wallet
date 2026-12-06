@@ -15,6 +15,7 @@ export default tseslint.config(
       ".vercel/**",
       ".nitro/**",
       "node_modules/**",
+      "public/telegram-web-app.js",
       "src/routeTree.gen.ts",
     ],
   },
