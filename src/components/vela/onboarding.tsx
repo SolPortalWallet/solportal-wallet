@@ -139,28 +139,28 @@ export function Onboarding() {
           <p className="mt-8 text-sm font-semibold">How do you want to start?</p>
           <div className="mt-3 flex flex-col gap-3">
             <ChoiceCard
-              testId="choose-playground"
+              testId="choose-mainnet"
               gold
-              icon={<FlaskConical className="size-5" aria-hidden />}
-              title="Try it free"
+              icon={<Vault className="size-5" aria-hidden />}
+              title="Create my wallet"
               badge={
                 <span className="rounded-full bg-[#e0b86a] px-2 py-0.5 font-mono text-[10px] font-bold tracking-widest text-[#1a1408] uppercase">
-                  New here
+                  Recommended
                 </span>
               }
-              detail="Play with practice SOL in the Playground. Nothing real is spent, so you can tap anything."
-              onClick={() => setStep("playground")}
-            />
-            <ChoiceCard
-              testId="choose-mainnet"
-              icon={<Vault className="size-5" aria-hidden />}
-              title="Use real SOL"
-              badge={<MainnetBadge label="Mainnet" />}
-              detail="Create a new wallet or bring your own recovery phrase. Real sends and swaps are final."
+              detail="A real Solana wallet in under a minute. Create a new one or bring your own recovery phrase."
               onClick={() => {
                 writePreference("mainnet");
                 setStep("mainnet");
               }}
+            />
+            <ChoiceCard
+              testId="choose-playground"
+              icon={<FlaskConical className="size-5" aria-hidden />}
+              title="Practice mode"
+              badge={null}
+              detail="Look around with pretend SOL. Nothing real is sent."
+              onClick={() => setStep("playground")}
             />
           </div>
           <a href="/xray" className="mt-4 text-center text-sm font-medium text-[#e0b86a]">
