@@ -1,0 +1,457 @@
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AlertTriangle, Check, ExternalLink, RefreshCw } from "lucide-react";
+import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, overCap, parseSolToLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";
+import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
+import { runCritical } from "@/lib/vela/chunk-reload";
+import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
+import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { XCHAIN_MAX_SOL, XCHAIN_STEPS, isFinalState, parseXchainAmount, validateTonAddress, type XchainQuote, type XchainState, type XchainStatus } from "@/lib/vela/xchain";
+import { XchainError, createXchainSwap, fetchXchainQuote, fetchXchainStatus, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
+import { readPartnerRef } from "@/lib/vela/partner-ref";
+
+const GOLD = "#e0b86a";
+const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="mt-3 block">
+      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+type Stage =
+  | { kind: "form" }
+  | { kind: "creating" }
+  | { kind: "confirm"; swap: LocalSwap; p: Prepared; lamports: number; quote: XchainQuote; remaining: number }
+  | { kind: "sending"; swap: LocalSwap; sig: string | null }
+  | { kind: "track"; swap: LocalSwap };
+
+const STEP_LABEL: Record<(typeof XCHAIN_STEPS)[number], string> = {
+  awaiting_deposit: "Waiting for your SOL",
+  deposit_detected: "SOL received",
+  swapping: "Swapping to GRAM",
+  complete: "GRAM delivered",
+};
+
+function expired(iso: string | null): boolean {
+  if (!iso) return false;
+  const t = new Date(iso).getTime();
+  return Number.isFinite(t) && t <= Date.now();
+}
+
+function mmss(ms: number): string {
+  const sec = Math.max(0, Math.floor(ms / 1000));
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+/** Live mm:ss until the deposit address expires. */
+function Countdown({ iso }: { iso: string }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, []);
+  const left = new Date(iso).getTime() - now;
+  if (!Number.isFinite(left)) return <>—</>;
+  return <span className={left < 5 * 60_000 ? "text-danger" : ""}>{left > 0 ? mmss(left) : "Expired"}</span>;
+}
+
+function etaText(sec: number | null): string {
+  if (sec === null || sec <= 0) return "—";
+  return sec < 90 ? `~${Math.round(sec)} s` : `~${Math.round(sec / 60)} min`;
+}
+
+/**
+ * SOL -> GRAM (TON) via Instaswap. The only transaction SolPortal signs is a plain SOL Send to the
+ * one-time deposit address Instaswap returns, through the same prepare/sign path (and per-send cap)
+ * as Send. Refunds go to this wallet's own SOL address.
+ */
+export function SolToGramPanel({ address, balance, rentMin, onClose, onDone }: { address: string; balance: number | null; rentMin: number; onClose: () => void; onDone: () => void }) {
+  const [amount, setAmount] = useState("");
+  const [ton, setTon] = useState("");
+  const [ack, setAck] = useState(false);
+  const [quote, setQuote] = useState<XchainQuote | null>(null);
+  const [quoteErr, setQuoteErr] = useState<string | null>(null);
+  const [quoting, setQuoting] = useState(false);
+  /** Last route minimum seen, so a too-small amount (whose own quote fails) still shows the minimum. */
+  const [minSol, setMinSol] = useState<number | null>(null);
+  const [stage, setStage] = useState<Stage>({ kind: "form" });
+  const [error, setError] = useState<string | null>(null);
+  const [recent, setRecent] = useState<LocalSwap[]>([]);
+  const sendingRef = useRef(false);
+
+  useEffect(() => setRecent(readLocalSwaps()), [stage.kind]);
+
+  const amt = parseXchainAmount(amount);
+  const lamports = amt ? parseSolToLamports(amt) : null;
+  const tonCheck = ton.trim() ? validateTonAddress(ton) : null;
+  const check = checkSend({ amountLamports: lamports, balanceLamports: balance, feeLamports: DEFAULT_FEE_LAMPORTS, recipientExists: null, rentMinLamports: rentMin });
+  const overCapNow = lamports !== null && overCap(lamports);
+
+  // Live quote, debounced; refreshed every 30 s while the form is open (Instaswap's per-minute budget is small).
+  useEffect(() => {
+    setQuote(null);
+    setQuoteErr(null);
+    if (!amt || stage.kind !== "form") return;
+    const ctrl = new AbortController();
+    let live = true;
+    const run = () => {
+      setQuoting(true);
+      fetchXchainQuote(amt, readPartnerRef()?.code ?? null, ctrl.signal).then(
+        (r) => {
+          if (!live) return;
+          setQuote(r.quote);
+          setQuoteErr(null);
+          if (r.quote.minAmountSol !== null) setMinSol(r.quote.minAmountSol);
+        },
+        (e: unknown) => live && !ctrl.signal.aborted && setQuoteErr(e instanceof Error ? e.message : "Quote unavailable"),
+      ).finally(() => live && setQuoting(false));
+    };
+    const first = window.setTimeout(run, 500);
+    const every = window.setInterval(run, 30_000);
+    return () => {
+      live = false;
+      ctrl.abort();
+      window.clearTimeout(first);
+      window.clearInterval(every);
+    };
+  }, [amt, stage.kind]);
+
+  const minNow = quote?.minAmountSol ?? minSol;
+  const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
+  const canReview = Boolean(amt && lamports !== null && check.ok && tonCheck?.ok && ack && quote && !belowMin && stage.kind === "form");
+
+  async function review() {
+    if (!amt || lamports === null || !tonCheck?.ok) return;
+    setError(null);
+    setStage({ kind: "creating" });
+    try {
+      const ref = readPartnerRef()?.code ?? null;
+      const r = await createXchainSwap({ amount: amt, recipientAddress: tonCheck.address, refundAddress: address, ref });
+      const local: LocalSwap = {
+        id: r.swap.id,
+        ref: r.ref,
+        amountSol: amt,
+        tonAddress: tonCheck.address,
+        depositAddress: r.swap.depositAddress,
+        depositAmount: r.swap.depositAmount,
+        depositMemo: r.swap.depositMemo,
+        expiresAt: r.swap.expiresAt,
+        estimatedOut: r.swap.estimatedOut,
+        createdAt: Date.now(),
+        sig: null,
+        state: "awaiting_deposit",
+      };
+      saveLocalSwap(local);
+      // Send exactly depositAmountExact. Re-run the Send checks on that amount (balance, rent, cap).
+      const exact = parseSolToLamports(r.swap.depositAmount);
+      if (exact === null) throw new Error("Swap provider returned an unreadable deposit amount. Nothing was sent.");
+      const recheck = checkSend({ amountLamports: exact, balanceLamports: balance, feeLamports: DEFAULT_FEE_LAMPORTS, recipientExists: null, rentMinLamports: rentMin });
+      if (!recheck.ok) throw new Error(recheck.reason);
+      // Same path as Send: cap check, simulation, real fee. Throws over the per-send cap.
+      const p = await prepareTransfer(address, r.swap.depositAddress, exact);
+      setStage({ kind: "confirm", swap: local, p, lamports: exact, quote: r.quote, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports) });
+    } catch (e) {
+      setError(e instanceof XchainError ? e.message : errText(e));
+      setStage({ kind: "form" });
+    }
+  }
+
+  async function send(s: Extract<Stage, { kind: "confirm" }>) {
+    if (sendingRef.current || s.swap.depositMemo || expired(s.swap.expiresAt)) return;
+    sendingRef.current = true;
+    setError(null);
+    setStage({ kind: "sending", swap: s.swap, sig: null });
+    try {
+      const sig = await runCritical(() => signAndSend(s.p, (sg) => setStage({ kind: "sending", swap: s.swap, sig: sg })));
+      const swap = { ...s.swap, sig };
+      patchLocalSwap(swap.id, { sig });
+      setStage({ kind: "track", swap });
+      onDone();
+    } catch (e) {
+      setError(errText(e));
+      setStage({ kind: "form" });
+      onDone();
+    } finally {
+      sendingRef.current = false;
+    }
+  }
+
+  return (
+    <div className="mt-4 rounded-card border border-[#e0b86a]/30 bg-surface p-4">
+      <div className="flex items-center justify-between">
+        <h3 className="font-semibold">SOL to GRAM</h3>
+        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Solana → TON</span>
+      </div>
+
+      {stage.kind === "form" || stage.kind === "creating" ? (
+        <>
+          <p className="mt-2 text-xs text-muted">Swap SOL for native GRAM, delivered to your own TON wallet. Routed by Instaswap; you only sign a SOL send.</p>
+          <Field label={`Amount (SOL, up to ${XCHAIN_MAX_SOL})`}>
+            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
+          </Field>
+          {amount && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
+
+          <Field label="Your TON wallet address">
+            <input value={ton} onChange={(e) => setTon(e.target.value)} placeholder="UQ… or EQ…" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+          </Field>
+          {tonCheck && !tonCheck.ok ? <p className="mt-1.5 text-xs text-danger">{tonCheck.error}</p> : null}
+
+          <div className="mt-3 flex gap-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+            <span>
+              Use your own TON wallet (for example Telegram Wallet or Tonkeeper). Don't paste an exchange or game deposit address: they often need a memo, and GRAM sent without one can be lost.
+            </span>
+          </div>
+          <label className="mt-2 flex items-start gap-2 text-xs">
+            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-[#e0b86a]" />
+            <span>This is my own TON wallet address, not an exchange or game deposit address.</span>
+          </label>
+
+          <div className="mt-3 rounded-control bg-bg px-3 py-3 text-sm">
+            {!amt ? (
+              <p className="text-xs text-muted">Enter an amount to see a live quote.</p>
+            ) : quoteErr ? (
+              <p className="text-xs text-danger">{quoteErr}</p>
+            ) : !quote ? (
+              <p className="flex items-center gap-2 text-xs text-muted">
+                <RefreshCw className="size-3.5 animate-spin" aria-hidden /> Getting a quote…
+              </p>
+            ) : (
+              <QuoteRows quote={quote} refreshing={quoting} />
+            )}
+            {belowMin && minNow !== null ? (
+              <p className="mt-2 text-xs text-danger">
+                Minimum for this route is about {minNow.toFixed(4)} SOL{quote?.minAmountUsd != null ? ` (${formatUsd(quote.minAmountUsd)})` : ""}.
+              </p>
+            ) : null}
+          </div>
+
+          {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
+
+          <div className="mt-4 grid grid-cols-2 gap-2">
+            <GhostButton onClick={onClose}>Cancel</GhostButton>
+            <PrimaryButton disabled={!canReview} onClick={() => void review()}>
+              {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : "Review"}
+            </PrimaryButton>
+          </div>
+
+          <RecentSwaps list={recent} onOpen={(s) => setStage({ kind: "track", swap: s })} />
+        </>
+      ) : null}
+
+      {stage.kind === "confirm" ? (
+        <>
+          <dl className="mt-3 space-y-2.5 rounded-control bg-bg px-3 py-3 text-sm">
+            <Row k="You send (exact)" v={`${formatSol(stage.lamports)} SOL`} strong />
+            <Row k="You get (est.)" v={`${formatAmt(stage.swap.estimatedOut ?? stage.quote.estimatedOut)} GRAM`} strong gold />
+            <Row k="To (TON)" v={shortAddr(stage.swap.tonAddress)} mono />
+            <Row k="Deposit address" v={shortAddr(stage.swap.depositAddress)} mono />
+            {stage.swap.depositMemo ? <Row k="Deposit memo" v={stage.swap.depositMemo} mono /> : null}
+            {stage.swap.expiresAt ? <Row k="Address expires in" v={<Countdown iso={stage.swap.expiresAt} />} /> : null}
+            <Row k="Swap fees" v={stage.quote.feeUsd === null ? "Included in estimate" : `≈ ${formatUsd(stage.quote.feeUsd)}`} />
+            <Row k="Network fee" v={`${formatSol(stage.p.feeLamports)} SOL`} />
+            <Row k="Left in this wallet" v={`${formatSol(stage.remaining)} SOL`} />
+            <Row k="Refunds go to" v="This wallet" />
+            <Row k="Simulation" v={stage.p.sim.ok ? "Will succeed" : "Would fail"} tone={stage.p.sim.ok ? "ok" : "bad"} />
+          </dl>
+          {!stage.p.sim.ok ? <p className="mt-2 text-xs text-danger">{stage.p.sim.error}</p> : null}
+          {stage.swap.depositMemo ? (
+            <p className="mt-2 rounded-control border border-danger px-3 py-2 text-xs text-danger">
+              This route needs the memo above on the deposit, and SolPortal's beta send can't attach one, so sending is turned off for this swap. Nothing was sent; the order expires on its own.
+            </p>
+          ) : null}
+          {expired(stage.swap.expiresAt) ? <p className="mt-2 text-xs text-danger">This deposit address has expired. Go back and start a new swap.</p> : null}
+          <p className="mt-2 text-xs text-muted">The GRAM amount is an estimate and can move with the market. The SOL send is final once made; if the swap fails, Instaswap refunds SOL to this wallet.</p>
+          <div className="mt-3">
+            <SwipeToConfirm
+              label={`Swipe to send ${formatSol(stage.lamports)} SOL for GRAM. Press Enter or Space to send.`}
+              idleText="Swipe to swap"
+              busyText="Sending…"
+              disabled={!stage.p.sim.ok || overCap(stage.lamports) || Boolean(stage.swap.depositMemo) || expired(stage.swap.expiresAt)}
+              onConfirm={() => void send(stage)}
+            />
+          </div>
+          <div className="mt-2">
+            <GhostButton onClick={() => setStage({ kind: "form" })} className="h-10 text-sm">
+              Back
+            </GhostButton>
+          </div>
+        </>
+      ) : null}
+
+      {stage.kind === "sending" ? (
+        <div className="mt-3 text-sm">
+          <p className="flex items-center gap-2">
+            <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Signing and sending…"}
+          </p>
+          {stage.sig ? (
+            <a href={solscanTx(stage.sig)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+              View on Solscan <ExternalLink className="size-3" aria-hidden />
+            </a>
+          ) : null}
+        </div>
+      ) : null}
+
+      {stage.kind === "track" ? <Tracker swap={stage.swap} onBack={() => setStage({ kind: "form" })} /> : null}
+    </div>
+  );
+}
+
+function Row({ k, v, strong, gold, mono, tone }: { k: string; v: ReactNode; strong?: boolean; gold?: boolean; mono?: boolean; tone?: "ok" | "bad" }) {
+  const cls = [strong ? "font-semibold" : "", mono ? "font-mono text-xs" : "", "tabular-nums", tone === "ok" ? "text-emerald-300" : tone === "bad" ? "text-danger" : ""].join(" ");
+  return (
+    <div className="flex justify-between gap-3">
+      <dt className="text-muted">{k}</dt>
+      <dd className={cls} style={gold ? { color: GOLD } : undefined}>
+        {v}
+      </dd>
+    </div>
+  );
+}
+
+function QuoteRows({ quote, refreshing }: { quote: XchainQuote; refreshing: boolean }) {
+  const feePct = quote.feeUsd !== null && quote.depositAmountUsd ? (quote.feeUsd / quote.depositAmountUsd) * 100 : null;
+  return (
+    <dl className="space-y-2">
+      <div className="flex justify-between gap-3">
+        <dt className="text-muted">You get (est.)</dt>
+        <dd className="font-semibold tabular-nums" style={{ color: GOLD }}>
+          {formatAmt(quote.estimatedOut)} GRAM{refreshing ? " ·" : ""}
+        </dd>
+      </div>
+      {quote.estimatedOutUsd !== null ? <Row k="Value" v={`≈ ${formatUsd(quote.estimatedOutUsd)}`} /> : null}
+      <Row k="Fees" v={quote.feeUsd === null ? "Included" : `≈ ${formatUsd(quote.feeUsd)}${feePct !== null ? ` (${feePct.toFixed(2)}%)` : ""}`} />
+      <Row k="Arrives in" v={etaText(quote.etaSeconds)} />
+      {quote.minAmountSol !== null ? <Row k="Minimum" v={`${quote.minAmountSol.toFixed(4)} SOL`} /> : null}
+    </dl>
+  );
+}
+
+function RecentSwaps({ list, onOpen }: { list: LocalSwap[]; onOpen: (s: LocalSwap) => void }) {
+  if (!list.length) return null;
+  return (
+    <div className="mt-4">
+      <p className="text-xs font-medium text-muted">Recent GRAM swaps on this device</p>
+      <ul className="mt-2 divide-y divide-line rounded-control border border-line">
+        {list.slice(0, 5).map((s) => (
+          <li key={s.id}>
+            <button type="button" onClick={() => onOpen(s)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm">
+              <span className="tabular-nums">{s.amountSol} SOL → GRAM</span>
+              <span className="text-xs text-muted">{s.sig ? stateText(s.state) : "Not sent"}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function stateText(s: XchainState): string {
+  if (s in STEP_LABEL) return STEP_LABEL[s as keyof typeof STEP_LABEL];
+  if (s === "failed") return "Failed";
+  if (s === "refund") return "Refunded";
+  if (s === "expired") return "Expired";
+  return "Checking…";
+}
+
+/** Polls /api/xchain/status every 30 s (backing off to 2 min on errors) until a final state: the fallback for the server webhook. */
+function Tracker({ swap, onBack }: { swap: LocalSwap; onBack: () => void }) {
+  const [status, setStatus] = useState<XchainStatus | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    let delay = 30_000;
+    let timer: number | undefined;
+    const tick = async () => {
+      try {
+        const r = await fetchXchainStatus(swap.id);
+        if (!live) return;
+        setStatus(r.status);
+        setErr(null);
+        patchLocalSwap(swap.id, { state: r.status.state });
+        // Final, or never funded from this device: one look is enough.
+        if (isFinalState(r.status.state) || !swap.sig) return;
+        delay = 30_000;
+      } catch (e) {
+        if (!live) return;
+        setErr(e instanceof Error ? e.message : "Status unavailable");
+        delay = Math.min(120_000, delay * 2);
+      }
+      timer = window.setTimeout(() => void tick(), delay);
+    };
+    void tick();
+    return () => {
+      live = false;
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [swap.id, swap.sig]);
+
+  const state = status?.state ?? swap.state;
+  const idx = (XCHAIN_STEPS as readonly string[]).indexOf(state);
+  const bad = state === "failed" || state === "refund" || state === "expired";
+
+  return (
+    <div className="mt-3">
+      <p className="text-sm">
+        <span className="tabular-nums">{swap.amountSol} SOL</span> → <span style={{ color: GOLD }}>{formatAmt(status?.actualOut ?? status?.expectedOut ?? swap.estimatedOut ?? 0)} GRAM</span>
+        <span className="block font-mono text-[11px] text-muted">to {shortAddr(swap.tonAddress)} · id {swap.id}</span>
+      </p>
+      {!swap.sig ? <p className="mt-2 text-xs text-amber-300">No SOL was sent from this device for this swap. It will expire on its own.</p> : null}
+      {state === "awaiting_deposit" && swap.expiresAt ? (
+        <p className="mt-2 text-xs text-muted">
+          Deposit address expires in <Countdown iso={swap.expiresAt} />
+        </p>
+      ) : null}
+      <ol className="mt-3 space-y-2">
+        {XCHAIN_STEPS.map((s, i) => {
+          const done = idx >= i || state === "complete";
+          const current = idx === i && !done;
+          return (
+            <li key={s} className={`flex items-center gap-2 text-sm ${done ? "" : "text-muted"}`}>
+              <span className={`grid size-5 place-items-center rounded-full border ${done ? "border-[#e0b86a] bg-[#e0b86a]/15" : "border-line"}`}>
+                {done ? <Check className="size-3 text-[#e0b86a]" aria-hidden /> : current ? <RefreshCw className="size-3 animate-spin" aria-hidden /> : null}
+              </span>
+              {STEP_LABEL[s]}
+            </li>
+          );
+        })}
+      </ol>
+      {bad ? (
+        <p className="mt-3 rounded-control border border-danger px-3 py-2 text-xs text-danger">
+          {state === "refund"
+            ? "This swap was refunded to your SOL wallet."
+            : state === "expired"
+              ? status?.depositSeen
+                ? "The deposit arrived after the address expired. Instaswap refunds it to your SOL wallet."
+                : "This swap expired before any SOL arrived. Nothing was taken."
+              : status?.depositSeen
+                ? "This swap failed after your SOL arrived. Instaswap refunds it to your SOL wallet."
+                : "This swap failed before any SOL arrived. Nothing was taken."}
+        </p>
+      ) : null}
+      {err ? <p className="mt-2 text-xs text-danger">{err}</p> : null}
+      <div className="mt-3 flex flex-wrap gap-3 text-xs">
+        {swap.sig ? (
+          <a href={solscanTx(swap.sig)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#e0b86a]">
+            Your SOL send <ExternalLink className="size-3" aria-hidden />
+          </a>
+        ) : null}
+        {status?.payoutTxUrl ? (
+          <a href={status.payoutTxUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#e0b86a]">
+            GRAM payout <ExternalLink className="size-3" aria-hidden />
+          </a>
+        ) : null}
+      </div>
+      <div className="mt-3">
+        <GhostButton onClick={onBack} className="h-10 text-sm">
+          Back
+        </GhostButton>
+      </div>
+    </div>
+  );
+}

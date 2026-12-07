@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { handleTelegramWebhook, webhookSecret, replyFor, parseTip, tipPayload, WEBHOOK_URL, MINI_APP_URL, CHANNEL_URL } from "./telegram-webhook.ts";
+import { handleTelegramWebhook, webhookSecret, replyFor, miniAppUrlFor, parseTip, tipPayload, WEBHOOK_URL, MINI_APP_URL, CHANNEL_URL } from "./telegram-webhook.ts";
 
 const TOKEN = "123456:TEST-token";
 const update = (text: string, type = "private") => ({ update_id: 1, message: { message_id: 1, chat: { id: 42, type }, text } });
@@ -63,6 +63,18 @@ describe("/api/telegram-webhook", () => {
     assert.equal(hook.body.secret_token, webhookSecret(TOKEN));
     assert.match(hook.body.secret_token, /^[A-Za-z0-9_-]{1,256}$/);
     assert.ok(!JSON.stringify(await res.json()).includes(TOKEN));
+  });
+
+  it("/start <code> opens the Mini App with ?ref=<code>; bad codes are dropped", async () => {
+    process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+    const { calls, f } = recorder();
+    await handleTelegramWebhook(req(update("/start Partner_01"), webhookSecret(TOKEN)), { fetch: f });
+    assert.equal(calls[0].body.reply_markup.inline_keyboard[0][0].web_app.url, `${MINI_APP_URL}/?ref=partner_01`);
+    assert.equal(miniAppUrlFor("/start ref_abc"), `${MINI_APP_URL}/?ref=abc`);
+    assert.equal(miniAppUrlFor("/start@SolPortalWalletbot xyz"), `${MINI_APP_URL}/?ref=xyz`);
+    assert.equal(miniAppUrlFor("/start <script>"), MINI_APP_URL);
+    assert.equal(miniAppUrlFor("/start"), MINI_APP_URL);
+    assert.equal(miniAppUrlFor("/help abc"), MINI_APP_URL);
   });
 
   it("parses commands with bot suffix and args", () => {

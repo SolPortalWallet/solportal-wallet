@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { encode } from "uqr";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   DEFAULT_FEE_LAMPORTS,
   MAINNET_DAPP_CAP_SOL,
@@ -72,6 +72,7 @@ import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -891,6 +892,7 @@ function WalletScreen({
   const [txError, setTxError] = useState(false);
   const [showQr, setShowQr] = useState(false);
   const [sending, setSending] = useState(false);
+  const [gram, setGram] = useState(false);
   const [rentMin, setRentMin] = useState(RENT_EXEMPT_MIN_LAMPORTS);
 
   const refresh = useCallback(async () => {
@@ -961,7 +963,11 @@ function WalletScreen({
           </button>
           <p className="mt-2 text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
           <div className="mt-4 grid grid-cols-3 gap-2 whitespace-nowrap">
-            <GhostButton onClick={() => setSending((s) => !s)} className="border-[#e0b86a]/40 px-2 text-[15px]">
+            <GhostButton
+              onClick={() => {
+                setGram(false);
+                setSending((s) => !s);
+              }} className="border-[#e0b86a]/40 px-2 text-[15px]">
               <Send className="mr-1 size-4 shrink-0" aria-hidden /> Send
             </GhostButton>
             <GhostButton onClick={() => setShowQr((s) => !s)} className="px-2 text-[15px]">
@@ -977,6 +983,18 @@ function WalletScreen({
             </GhostButton>
             <GhostButton onClick={openIncinerator} className="border-[#e0b86a]/40 px-2 text-[15px]">
               <Flame className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Incinerator
+            </GhostButton>
+          </div>
+          <div className="mt-2">
+            <GhostButton
+              onClick={() => {
+                setSending(false);
+                setGram((v) => !v);
+              }}
+              aria-expanded={gram}
+              className="border-[#e0b86a]/40 px-2 text-[15px]"
+            >
+              <Gem className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> SOL to GRAM
             </GhostButton>
           </div>
         </Engraved>
@@ -1006,6 +1024,19 @@ function WalletScreen({
               setSending(false);
               void refresh();
             }}
+            onDone={() => {
+              void refresh();
+              window.setTimeout(() => void refresh(), 4000);
+            }}
+          />
+        ) : null}
+
+        {gram ? (
+          <SolToGramPanel
+            address={address}
+            balance={balance}
+            rentMin={rentMin}
+            onClose={() => setGram(false)}
             onDone={() => {
               void refresh();
               window.setTimeout(() => void refresh(), 4000);

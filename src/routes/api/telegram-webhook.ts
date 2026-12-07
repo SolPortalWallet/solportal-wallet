@@ -1,12 +1,15 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { refFromStartParam } from "@/lib/vela/xchain";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
  *
  *  POST /api/telegram-webhook          Telegram update. Must carry X-Telegram-Bot-Api-Secret-Token.
  *                                      /start, /open, /help reply with an "Open SolPortal" Mini App button.
+ *                                      "/start <code>" (t.me/SolPortalWalletbot?start=<code>) opens it with ?ref=<code>
+ *                                      so a partner's SOL -> GRAM referrals are attributed.
  *                                      /support offers an optional tip in Telegram Stars (XTR); /terms and
  *                                      /paysupport answer as Telegram's Stars checklist requires.
  *  POST /api/telegram-webhook?setup=1  Registers this URL with Telegram (setWebhook + setMyCommands).
@@ -62,6 +65,14 @@ const TERMS_TEXT = `SolPortal terms of service: ${TERMS_URL}\n\nTips are optiona
 const PAYSUPPORT_TEXT =
   `For help with a Stars tip, message ${SUPPORT_CONTACT} with the date and amount. We reply as soon as we can and refund tips sent by mistake. ` +
   "Telegram support and @BotSupport can't help with payments made to this bot.";
+
+/** Mini App URL for the Open button: carries a partner ref from "/start <code>" when the code is valid. */
+export function miniAppUrlFor(text: string): string {
+  const [cmd, payload] = text.trim().split(/\s+/);
+  if (cmd?.split("@")[0]?.toLowerCase() !== "/start") return MINI_APP_URL;
+  const ref = refFromStartParam(payload);
+  return ref ? `${MINI_APP_URL}/?ref=${encodeURIComponent(ref)}` : MINI_APP_URL;
+}
 
 export function replyFor(text: string): Reply | null {
   const cmd = text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase();
@@ -189,7 +200,7 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   if (reply) {
     const keyboard = reply.button
       ? [
-          [{ text: "Open SolPortal", web_app: { url: MINI_APP_URL } }],
+          [{ text: "Open SolPortal", web_app: { url: miniAppUrlFor(text) } }],
           [{ text: "📣 Join our channel", url: CHANNEL_URL }],
         ]
       : reply.tips

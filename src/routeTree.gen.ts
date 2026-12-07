@@ -48,6 +48,11 @@ import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-sess
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
+import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
+import { Route as ApiXchainStatusRouteImport } from './routes/api/xchain/status'
+import { Route as ApiXchainSwapRouteImport } from './routes/api/xchain/swap'
+import { Route as ApiXchainWebhookRouteImport } from './routes/api/xchain/webhook'
 import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
 
 const IndexRoute = IndexRouteImport.update({
@@ -245,6 +250,31 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiXchainAdminRoute = ApiXchainAdminRouteImport.update({
+  id: '/api/xchain/admin',
+  path: '/api/xchain/admin',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiXchainQuoteRoute = ApiXchainQuoteRouteImport.update({
+  id: '/api/xchain/quote',
+  path: '/api/xchain/quote',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiXchainStatusRoute = ApiXchainStatusRouteImport.update({
+  id: '/api/xchain/status',
+  path: '/api/xchain/status',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiXchainSwapRoute = ApiXchainSwapRouteImport.update({
+  id: '/api/xchain/swap',
+  path: '/api/xchain/swap',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiXchainWebhookRoute = ApiXchainWebhookRouteImport.update({
+  id: '/api/xchain/webhook',
+  path: '/api/xchain/webhook',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
   id: '/api/xray_/og',
   path: '/api/xray/og',
@@ -291,6 +321,11 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xchain/admin': typeof ApiXchainAdminRoute
+  '/api/xchain/quote': typeof ApiXchainQuoteRoute
+  '/api/xchain/status': typeof ApiXchainStatusRoute
+  '/api/xchain/swap': typeof ApiXchainSwapRoute
+  '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray/og': typeof ApiXrayOgRoute
 }
 export interface FileRoutesByTo {
@@ -333,6 +368,11 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xchain/admin': typeof ApiXchainAdminRoute
+  '/api/xchain/quote': typeof ApiXchainQuoteRoute
+  '/api/xchain/status': typeof ApiXchainStatusRoute
+  '/api/xchain/swap': typeof ApiXchainSwapRoute
+  '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray/og': typeof ApiXrayOgRoute
 }
 export interface FileRoutesById {
@@ -376,6 +416,11 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/xchain/admin': typeof ApiXchainAdminRoute
+  '/api/xchain/quote': typeof ApiXchainQuoteRoute
+  '/api/xchain/status': typeof ApiXchainStatusRoute
+  '/api/xchain/swap': typeof ApiXchainSwapRoute
+  '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray_/og': typeof ApiXrayOgRoute
 }
 export interface FileRouteTypes {
@@ -420,6 +465,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xchain/admin'
+    | '/api/xchain/quote'
+    | '/api/xchain/status'
+    | '/api/xchain/swap'
+    | '/api/xchain/webhook'
     | '/api/xray/og'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -462,6 +512,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xchain/admin'
+    | '/api/xchain/quote'
+    | '/api/xchain/status'
+    | '/api/xchain/swap'
+    | '/api/xchain/webhook'
     | '/api/xray/og'
   id:
     | '__root__'
@@ -504,6 +559,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/xchain/admin'
+    | '/api/xchain/quote'
+    | '/api/xchain/status'
+    | '/api/xchain/swap'
+    | '/api/xchain/webhook'
     | '/api/xray_/og'
   fileRoutesById: FileRoutesById
 }
@@ -547,6 +607,11 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  ApiXchainAdminRoute: typeof ApiXchainAdminRoute
+  ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
+  ApiXchainStatusRoute: typeof ApiXchainStatusRoute
+  ApiXchainSwapRoute: typeof ApiXchainSwapRoute
+  ApiXchainWebhookRoute: typeof ApiXchainWebhookRoute
   ApiXrayOgRoute: typeof ApiXrayOgRoute
 }
 
@@ -825,6 +890,41 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/xchain/admin': {
+      id: '/api/xchain/admin'
+      path: '/api/xchain/admin'
+      fullPath: '/api/xchain/admin'
+      preLoaderRoute: typeof ApiXchainAdminRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/xchain/quote': {
+      id: '/api/xchain/quote'
+      path: '/api/xchain/quote'
+      fullPath: '/api/xchain/quote'
+      preLoaderRoute: typeof ApiXchainQuoteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/xchain/status': {
+      id: '/api/xchain/status'
+      path: '/api/xchain/status'
+      fullPath: '/api/xchain/status'
+      preLoaderRoute: typeof ApiXchainStatusRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/xchain/swap': {
+      id: '/api/xchain/swap'
+      path: '/api/xchain/swap'
+      fullPath: '/api/xchain/swap'
+      preLoaderRoute: typeof ApiXchainSwapRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/xchain/webhook': {
+      id: '/api/xchain/webhook'
+      path: '/api/xchain/webhook'
+      fullPath: '/api/xchain/webhook'
+      preLoaderRoute: typeof ApiXchainWebhookRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/xray_/og': {
       id: '/api/xray_/og'
       path: '/api/xray/og'
@@ -875,6 +975,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  ApiXchainAdminRoute: ApiXchainAdminRoute,
+  ApiXchainQuoteRoute: ApiXchainQuoteRoute,
+  ApiXchainStatusRoute: ApiXchainStatusRoute,
+  ApiXchainSwapRoute: ApiXchainSwapRoute,
+  ApiXchainWebhookRoute: ApiXchainWebhookRoute,
   ApiXrayOgRoute: ApiXrayOgRoute,
 }
 export const routeTree = rootRouteImport
