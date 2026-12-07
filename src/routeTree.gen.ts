@@ -27,6 +27,7 @@ import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiIncineratorRouteImport } from './routes/api/incinerator'
 import { Route as ApiMainnetActivityRouteImport } from './routes/api/mainnet-activity'
 import { Route as ApiMarketRouteImport } from './routes/api/market'
+import { Route as ApiMarketCoinsRouteImport } from './routes/api/market-coins'
 import { Route as ApiMemecoinsRouteImport } from './routes/api/memecoins'
 import { Route as ApiNewsRouteImport } from './routes/api/news'
 import { Route as ApiPortfolioHistoryRouteImport } from './routes/api/portfolio-history'
@@ -147,6 +148,11 @@ const ApiMainnetActivityRoute = ApiMainnetActivityRouteImport.update({
 const ApiMarketRoute = ApiMarketRouteImport.update({
   id: '/api/market',
   path: '/api/market',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMarketCoinsRoute = ApiMarketCoinsRouteImport.update({
+  id: '/api/market-coins',
+  path: '/api/market-coins',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMemecoinsRoute = ApiMemecoinsRouteImport.update({
@@ -324,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
+  '/api/market-coins': typeof ApiMarketCoinsRoute
   '/api/memecoins': typeof ApiMemecoinsRoute
   '/api/news': typeof ApiNewsRoute
   '/api/portfolio-history': typeof ApiPortfolioHistoryRoute
@@ -375,6 +382,7 @@ export interface FileRoutesByTo {
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
+  '/api/market-coins': typeof ApiMarketCoinsRoute
   '/api/memecoins': typeof ApiMemecoinsRoute
   '/api/news': typeof ApiNewsRoute
   '/api/portfolio-history': typeof ApiPortfolioHistoryRoute
@@ -427,6 +435,7 @@ export interface FileRoutesById {
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
+  '/api/market-coins': typeof ApiMarketCoinsRoute
   '/api/memecoins': typeof ApiMemecoinsRoute
   '/api/news': typeof ApiNewsRoute
   '/api/portfolio-history': typeof ApiPortfolioHistoryRoute
@@ -480,6 +489,7 @@ export interface FileRouteTypes {
     | '/api/incinerator'
     | '/api/mainnet-activity'
     | '/api/market'
+    | '/api/market-coins'
     | '/api/memecoins'
     | '/api/news'
     | '/api/portfolio-history'
@@ -531,6 +541,7 @@ export interface FileRouteTypes {
     | '/api/incinerator'
     | '/api/mainnet-activity'
     | '/api/market'
+    | '/api/market-coins'
     | '/api/memecoins'
     | '/api/news'
     | '/api/portfolio-history'
@@ -582,6 +593,7 @@ export interface FileRouteTypes {
     | '/api/incinerator'
     | '/api/mainnet-activity'
     | '/api/market'
+    | '/api/market-coins'
     | '/api/memecoins'
     | '/api/news'
     | '/api/portfolio-history'
@@ -634,6 +646,7 @@ export interface RootRouteChildren {
   ApiIncineratorRoute: typeof ApiIncineratorRoute
   ApiMainnetActivityRoute: typeof ApiMainnetActivityRoute
   ApiMarketRoute: typeof ApiMarketRoute
+  ApiMarketCoinsRoute: typeof ApiMarketCoinsRoute
   ApiMemecoinsRoute: typeof ApiMemecoinsRoute
   ApiNewsRoute: typeof ApiNewsRoute
   ApiPortfolioHistoryRoute: typeof ApiPortfolioHistoryRoute
@@ -793,6 +806,13 @@ declare module '@tanstack/react-router' {
       path: '/api/market'
       fullPath: '/api/market'
       preLoaderRoute: typeof ApiMarketRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/market-coins': {
+      id: '/api/market-coins'
+      path: '/api/market-coins'
+      fullPath: '/api/market-coins'
+      preLoaderRoute: typeof ApiMarketCoinsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/memecoins': {
@@ -1034,6 +1054,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiIncineratorRoute: ApiIncineratorRoute,
   ApiMainnetActivityRoute: ApiMainnetActivityRoute,
   ApiMarketRoute: ApiMarketRoute,
+  ApiMarketCoinsRoute: ApiMarketCoinsRoute,
   ApiMemecoinsRoute: ApiMemecoinsRoute,
   ApiNewsRoute: ApiNewsRoute,
   ApiPortfolioHistoryRoute: ApiPortfolioHistoryRoute,

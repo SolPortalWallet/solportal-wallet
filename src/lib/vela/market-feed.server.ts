@@ -1,0 +1,243 @@
+/**
+ * Multichain market list. GeckoTerminal first, DexScreener when that comes back
+ * empty. Results cached ~45s. The Instaswap catalog (GET /tokens, which carries
+ * contract_address; tokens-lite does not) is cached for an hour.
+ * Off Solana, coins that are not on that list are dropped.
+ */
+import { asArray, asRecord, asString } from "@/lib/vela/helius-parse";
+import { indexInstaswap, parseInstaswapTokens, type InstaswapIndex } from "@/lib/vela/instaswap-match";
+import {
+  filterSwappable,
+  isMarketTab,
+  parseDexPairs,
+  parseGeckoPools,
+  withNatives,
+  type MarketCoin,
+  type MarketTab,
+} from "@/lib/vela/market-coins";
+import { ALL_NETWORK, ALL_NETWORK_PARTS, dexChain, geckoSlug, isNetworkId, mergeNetworks, type MarketNetworkInfo } from "@/lib/vela/market-networks";
+import { TOKENS } from "@/lib/vela/tokens";
+
+const INSTASWAP_TOKENS = "https://walletlessapi.instaswap.com/tokens";
+const GECKO = "https://api.geckoterminal.com/api/v2/networks";
+const DEX_BOOSTS = "https://api.dexscreener.com/token-boosts/top/v1";
+const DEX_TOKENS = "https://api.dexscreener.com/tokens/v1";
+
+const FEED_TTL_MS = 45_000;
+const LIST_TTL_MS = 60 * 60_000;
+const FAIL_TTL_MS = 20_000;
+
+const SOL_VERIFIED = new Set(TOKENS.map((token) => token.mint));
+
+type Stamp<T> = { at: number; value: T };
+
+export type MarketCoinFeed = {
+  network: string;
+  tab: MarketTab;
+  coins: MarketCoin[];
+  networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
+  updatedAt: number;
+  stale: boolean;
+  unavailable: boolean;
+  sources: string[];
+};
+
+let listCache: Stamp<InstaswapIndex> | null = null;
+let listInflight: Promise<InstaswapIndex | null> | null = null;
+const geckoCache = new Map<string, Stamp<unknown | null>>();
+const geckoInflight = new Map<string, Promise<unknown | null>>();
+const feedCache = new Map<string, Stamp<MarketCoinFeed>>();
+const feedInflight = new Map<string, Promise<MarketCoinFeed>>();
+
+export function clearMarketCoinCache(): void {
+  listCache = null;
+  listInflight = null;
+  geckoCache.clear();
+  geckoInflight.clear();
+  feedCache.clear();
+  feedInflight.clear();
+}
+
+async function getJson(url: string, timeoutMs = 8_000): Promise<unknown | null> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadIndex(): Promise<InstaswapIndex | null> {
+  const now = Date.now();
+  if (listCache && now - listCache.at < LIST_TTL_MS) return listCache.value;
+  if (listInflight) return listInflight;
+  listInflight = getJson(INSTASWAP_TOKENS, 12_000)
+    .then((payload) => {
+      if (!payload) return listCache?.value ?? null;
+      const index = indexInstaswap(parseInstaswapTokens(payload));
+      if (!index.tokens.length) return listCache?.value ?? null;
+      listCache = { at: Date.now(), value: index };
+      return index;
+    })
+    .finally(() => {
+      listInflight = null;
+    });
+  return listInflight;
+}
+
+function geckoUrl(slug: string, tab: MarketTab): string {
+  const base = `${GECKO}/${slug}`;
+  if (tab === "top") return `${base}/pools?include=base_token&page=1&sort=h24_volume_usd_desc`;
+  if (tab === "surge") return `${base}/pools?include=base_token&page=1&sort=h24_price_change_percentage_desc`;
+  return `${base}/trending_pools?include=base_token&page=1&duration=1h`;
+}
+
+async function loadGecko(slug: string, tab: MarketTab): Promise<unknown | null> {
+  const key = `${slug}:${tab}`;
+  const now = Date.now();
+  const hit = geckoCache.get(key);
+  if (hit && now - hit.at < (hit.value ? FEED_TTL_MS : FAIL_TTL_MS)) return hit.value;
+  const running = geckoInflight.get(key);
+  if (running) return running;
+  const job = (async () => {
+    let payload = await getJson(geckoUrl(slug, tab));
+    if (!payload && tab === "surge") payload = await getJson(geckoUrl(slug, "trending"));
+    geckoCache.set(key, { at: Date.now(), value: payload });
+    return payload;
+  })().finally(() => geckoInflight.delete(key));
+  geckoInflight.set(key, job);
+  return job;
+}
+
+async function loadDex(network: string): Promise<MarketCoin[]> {
+  const chain = dexChain(network);
+  if (!chain) return [];
+  const boosts = await getJson(DEX_BOOSTS);
+  const addresses: string[] = [];
+  const seen = new Set<string>();
+  for (const item of asArray(boosts)) {
+    const rec = asRecord(item);
+    if ((asString(rec?.chainId) ?? "").toLowerCase() !== chain) continue;
+    const address = asString(rec?.tokenAddress);
+    if (!address || seen.has(address.toLowerCase())) continue;
+    seen.add(address.toLowerCase());
+    addresses.push(address);
+    if (addresses.length >= 30) break;
+  }
+  if (!addresses.length) return [];
+  const pairs = await getJson(`${DEX_TOKENS}/${chain}/${addresses.map(encodeURIComponent).join(",")}`);
+  return parseDexPairs(pairs, network);
+}
+
+function markSolana(coins: MarketCoin[]): MarketCoin[] {
+  return coins.map((coin) => (coin.network === "sol" && coin.address && SOL_VERIFIED.has(coin.address) ? { ...coin, verified: true } : coin));
+}
+
+async function coinsFor(network: string, tab: MarketTab, index: InstaswapIndex | null): Promise<{ coins: MarketCoin[]; sources: string[] }> {
+  const sources: string[] = [];
+  const slug = geckoSlug(network);
+  let coins: MarketCoin[] = [];
+  if (slug) {
+    const payload = await loadGecko(slug, tab);
+    if (payload) {
+      coins = parseGeckoPools(payload, network);
+      if (coins.length) sources.push("geckoterminal");
+    }
+  }
+  if (!coins.length && network !== "btc") {
+    const dex = await loadDex(network);
+    if (dex.length) {
+      coins = dex;
+      sources.push("dexscreener");
+    }
+  }
+  if (network === "sol") return { coins: markSolana(coins), sources };
+  if (!index) return { coins: [], sources };
+  const filtered = withNatives(filterSwappable(coins, index), index, network);
+  return { coins: filtered, sources };
+}
+
+function networkList(index: InstaswapIndex | null): MarketCoinFeed["networks"] {
+  const extra: Array<{ id: string; name: string }> = [];
+  if (index) {
+    const seen = new Set<string>();
+    for (const token of index.tokens) {
+      if (seen.has(token.network)) continue;
+      seen.add(token.network);
+      extra.push({ id: token.network, name: token.networkName || token.network });
+    }
+  }
+  return mergeNetworks(extra).map(({ id, name, icon }) => ({ id, name, icon }));
+}
+
+function dedupe(coins: MarketCoin[]): MarketCoin[] {
+  const byId = new Map<string, MarketCoin>();
+  for (const coin of coins) {
+    const prev = byId.get(coin.id);
+    if (!prev || (coin.volume24hUsd ?? 0) > (prev.volume24hUsd ?? 0)) byId.set(coin.id, coin);
+  }
+  return [...byId.values()];
+}
+
+async function build(network: string, tab: MarketTab): Promise<MarketCoinFeed> {
+  const index = await loadIndex();
+  const parts = network === ALL_NETWORK ? [...ALL_NETWORK_PARTS] : [network];
+  const sources = new Set<string>();
+  const coins: MarketCoin[] = [];
+  let unavailable = false;
+  const results = await Promise.all(parts.map((part) => coinsFor(part, tab, index)));
+  for (const result of results) {
+    for (const source of result.sources) sources.add(source);
+    coins.push(...result.coins);
+    if (!result.coins.length && !index && parts.length === 1 && parts[0] !== "sol") unavailable = true;
+  }
+  if (network !== "sol" && network !== ALL_NETWORK && !index) unavailable = true;
+  return {
+    network,
+    tab,
+    coins: dedupe(coins).slice(0, 80),
+    networks: networkList(index),
+    updatedAt: Date.now(),
+    stale: false,
+    unavailable,
+    sources: [...sources],
+  };
+}
+
+export async function loadMarketCoins(networkRaw: string, tabRaw: string): Promise<MarketCoinFeed> {
+  const network = isNetworkId(networkRaw) ? networkRaw : ALL_NETWORK;
+  const tab: MarketTab = isMarketTab(tabRaw) ? tabRaw : "trending";
+  const key = `${network}:${tab}`;
+  const now = Date.now();
+  const hit = feedCache.get(key);
+  if (hit && now - hit.at < FEED_TTL_MS) return hit.value;
+  const running = feedInflight.get(key);
+  if (running) return running;
+  const job = build(network, tab)
+    .then((feed) => {
+      feedCache.set(key, { at: Date.now(), value: feed });
+      return feed;
+    })
+    .catch(() => {
+      const last = feedCache.get(key);
+      if (last) return { ...last.value, stale: true };
+      return {
+        network,
+        tab,
+        coins: [],
+        networks: networkList(null),
+        updatedAt: Date.now(),
+        stale: false,
+        unavailable: true,
+        sources: [],
+      } satisfies MarketCoinFeed;
+    })
+    .finally(() => feedInflight.delete(key));
+  feedInflight.set(key, job);
+  return job;
+}

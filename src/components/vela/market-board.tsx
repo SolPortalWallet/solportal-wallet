@@ -1,0 +1,396 @@
+import { useEffect, useMemo, useState } from "react";
+import { BadgeCheck, ChevronDown, Search } from "lucide-react";
+import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
+import { defaultSort, sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
+import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
+import { useVela } from "@/lib/vela/store";
+import type { XchainTargetId } from "@/lib/vela/xchain-targets";
+import { TokenMark } from "@/components/vela/ui";
+import { WatchStar } from "@/components/vela/watch-star";
+
+const STORAGE_KEY = "solportal.market-network";
+
+const TABS: Array<{ id: MarketTab; label: string }> = [
+  { id: "trending", label: "Trending" },
+  { id: "top", label: "Top" },
+  { id: "surge", label: "Surge" },
+];
+
+const WINDOWS: Array<{ id: MarketWindow; label: string }> = [
+  { id: "1h", label: "1h" },
+  { id: "24h", label: "24h" },
+];
+
+const SORTS: Array<{ id: MarketSortKey; label: string }> = [
+  { id: "popularity", label: "Popularity" },
+  { id: "volume", label: "Volume" },
+  { id: "change", label: "Change" },
+];
+
+const LOCAL_COIN: Partial<Record<XchainTargetId, string>> = {
+  "eth.eth": "/tokens/eth.webp",
+  "base.eth": "/tokens/eth.webp",
+  "btc.btc": "/tokens/btc.webp",
+  "bsc.bnb": "/tokens/bnb.svg",
+  "ton.ton": "/tokens/ton.svg",
+  "eth.usdt": "/tokens/usdt.webp",
+  "bsc.usdt": "/tokens/usdt.webp",
+  "ton.usdt": "/tokens/usdt.webp",
+};
+
+type Feed = {
+  coins: MarketCoin[];
+  networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
+  unavailable: boolean;
+};
+
+function priceText(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value >= 0.01) return formatUsd(value);
+  if (value === 0) return "$0.00";
+  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
+  return `$${value.toFixed(Math.min(8, zeros + 3))}`;
+}
+
+function money(value: number | null): string {
+  return value !== null && Number.isFinite(value) ? formatCompactUsd(value) : "—";
+}
+
+export function MarketBoard({ network, onNetwork }: { network: string; onNetwork: (id: string) => void }) {
+  const openSwap = useVela((state) => state.openSwap);
+  const openXchain = useVela((state) => state.openXchain);
+  const setToast = useVela((state) => state.setToast);
+  const [tab, setTab] = useState<MarketTab>("trending");
+  const [range, setRange] = useState<MarketWindow>("24h");
+  const [sort, setSort] = useState<MarketSortKey>("popularity");
+  const [feed, setFeed] = useState<Feed | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [picker, setPicker] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved && isNetworkId(saved) && saved !== network) onNetwork(saved);
+    } catch {
+      // Private mode: stay on All networks.
+    }
+    // Load the remembered network once. `onNetwork` is a setState from the parent.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${tab}`, { signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: Feed | null) => {
+        if (!body || !Array.isArray(body.coins)) {
+          setFeed({ coins: [], networks: [], unavailable: true });
+          return;
+        }
+        setFeed({ coins: body.coins, networks: body.networks ?? [], unavailable: Boolean(body.unavailable) });
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === "AbortError") return;
+        setFeed({ coins: [], networks: [], unavailable: true });
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [network, tab, attempt]);
+
+  const networks = feed?.networks?.length ? feed.networks : PINNED_NETWORKS;
+  const current = networks.find((item) => item.id === network) ?? PINNED_NETWORKS[0]!;
+  const rows = useMemo(() => sortMarketCoins(feed?.coins ?? [], sort, range), [feed, sort, range]);
+
+  function chooseTab(next: MarketTab) {
+    setTab(next);
+    setSort(defaultSort(next));
+  }
+
+  function chooseNetwork(id: string) {
+    onNetwork(id);
+    try {
+      localStorage.setItem(STORAGE_KEY, id);
+    } catch {
+      // Ignore a full or blocked store.
+    }
+    setPicker(false);
+  }
+
+  function open(coin: MarketCoin) {
+    if (coin.network === "sol" && coin.address) {
+      openSwap({
+        input: "SOL",
+        output: coin.symbol,
+        token: {
+          symbol: coin.symbol,
+          name: coin.name,
+          mint: coin.address,
+          decimals: coin.decimals ?? 6,
+          priceUsd: coin.priceUsd,
+          image: coin.image,
+        },
+      });
+      return;
+    }
+    if (coin.xchainTarget) {
+      openXchain(coin.xchainTarget);
+      return;
+    }
+    setToast("Swap to other chains doesn't offer this coin yet.");
+  }
+
+  const empty = !loading && rows.length === 0;
+
+  return (
+    <section aria-label="Markets">
+      <div className="flex items-center justify-between gap-3 px-5">
+        <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
+        <button
+          type="button"
+          onClick={() => setPicker(true)}
+          aria-haspopup="dialog"
+          aria-expanded={picker}
+          className="flex h-11 max-w-[60%] min-w-0 items-center gap-2 rounded-full bg-[#18181B] px-3 text-sm font-medium"
+        >
+          <NetIcon id={current.id} icon={current.icon} name={current.name} />
+          <span className="truncate">{current.name}</span>
+          <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />
+        </button>
+      </div>
+
+      <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-3 gap-2 px-5">
+        {TABS.map((item) => {
+          const on = tab === item.id;
+          return (
+            <button
+              key={item.id}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              onClick={() => chooseTab(item.id)}
+              className={`h-11 rounded-full text-sm font-semibold ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
+            >
+              {item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="[scrollbar-width:none] mt-3 flex gap-2 overflow-x-auto px-5 [&::-webkit-scrollbar]:hidden">
+        {WINDOWS.map((item) => (
+          <Chip key={item.id} on={range === item.id} label={item.label} onClick={() => setRange(item.id)} />
+        ))}
+        <span className="mx-1 w-px shrink-0 self-stretch bg-white/10" aria-hidden />
+        {SORTS.map((item) => (
+          <Chip key={item.id} on={sort === item.id} label={item.label} onClick={() => setSort(item.id)} />
+        ))}
+      </div>
+
+      {loading && !feed?.coins.length ? (
+        <ul className="mt-3 px-5" aria-label="Loading markets">
+          {[0, 1, 2, 3].map((key) => (
+            <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-[#18181B]" />
+          ))}
+        </ul>
+      ) : empty ? (
+        <div className="mx-5 mt-3 rounded-2xl bg-[#18181B] px-4 py-6 text-center">
+          <p className="text-sm text-pretty text-fg">
+            {feed?.unavailable
+              ? "Couldn't load this market. Try again in a moment."
+              : network === "sol" || network === ALL_NETWORK
+                ? "No coins to show right now."
+                : `No coins Instaswap can swap to on ${current.name} yet.`}
+          </p>
+          {feed?.unavailable ? (
+            <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 h-11 px-4 text-sm font-semibold text-accent">
+              Try again
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <ul className="mt-2">
+          {rows.map((coin) => (
+            <CoinRow key={coin.id} coin={coin} range={range} networks={networks} onOpen={() => open(coin)} />
+          ))}
+        </ul>
+      )}
+
+      {picker ? (
+        <NetworkSheet
+          current={network}
+          networks={networks}
+          onClose={() => setPicker(false)}
+          onChoose={chooseNetwork}
+        />
+      ) : null}
+    </section>
+  );
+}
+
+function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`h-11 shrink-0 rounded-full px-3.5 text-sm font-medium ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
+    >
+      {label}
+    </button>
+  );
+}
+
+function CoinRow({
+  coin,
+  range,
+  networks,
+  onOpen,
+}: {
+  coin: MarketCoin;
+  range: MarketWindow;
+  networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
+  onOpen: () => void;
+}) {
+  const change = range === "1h" ? coin.change1hPct : coin.change24hPct;
+  const volume = range === "1h" ? coin.volume1hUsd : coin.volume24hUsd;
+  const up = (change ?? 0) >= 0;
+  const net = networks.find((item) => item.id === coin.network);
+  const image = coin.image ?? (coin.xchainTarget ? LOCAL_COIN[coin.xchainTarget] ?? null : null);
+  return (
+    <li className="flex items-center pr-2">
+      <button type="button" onClick={onOpen} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pr-1 pl-5 text-left">
+        <span className="relative shrink-0">
+          <TokenMark symbol={coin.symbol} src={image} />
+          <NetIcon
+            id={coin.network}
+            icon={net?.icon ?? networkIcon(coin.network)}
+            name={net?.name ?? coin.network}
+            className="absolute -right-0.5 -bottom-0.5 size-[18px] rounded-full ring-2 ring-[#0E0E10]"
+          />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1">
+            <span className="truncate font-semibold">{coin.symbol}</span>
+            {coin.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
+          </span>
+          <span className="block truncate text-xs text-muted">
+            MC {money(coin.marketCapUsd)} • Vol {money(volume)}
+          </span>
+        </span>
+        <span className="shrink-0 text-right">
+          <span className="block text-sm font-medium tabular-nums">{priceText(coin.priceUsd)}</span>
+          {change === null || !Number.isFinite(change) ? (
+            <span className="text-xs text-muted">—</span>
+          ) : (
+            <span className={`text-xs font-medium tabular-nums ${up ? "text-emerald-400" : "text-danger"}`}>
+              {up ? "+" : ""}
+              {change.toFixed(2)}%
+            </span>
+          )}
+        </span>
+      </button>
+      {coin.network === "sol" && coin.address ? (
+        <WatchStar
+          size="md"
+          item={{ mint: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image: image }}
+        />
+      ) : null}
+    </li>
+  );
+}
+
+function NetworkSheet({
+  current,
+  networks,
+  onClose,
+  onChoose,
+}: {
+  current: string;
+  networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
+  onClose: () => void;
+  onChoose: (id: string) => void;
+}) {
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const rows = networks.filter((network) => !q || network.name.toLowerCase().includes(q) || network.id.includes(q));
+  return (
+    <div
+      className="fixed inset-y-0 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col justify-end bg-black/70 lg:left-0 lg:w-112 lg:translate-x-0"
+      onClick={onClose}
+      role="presentation"
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Choose network"
+        className="max-h-[85dvh] overflow-y-auto rounded-t-[24px] border border-white/10 bg-[#0E0E10] px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <span className="w-14 shrink-0" />
+          <div className="mx-auto h-1 w-10 rounded-full bg-white/25" />
+          <button type="button" aria-label="Close" className="h-11 shrink-0 px-2 text-sm text-muted" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <h2 className="text-center text-lg font-semibold">Choose network</h2>
+        <label className="mt-4 flex h-12 items-center gap-2 rounded-2xl bg-[#18181B] px-3">
+          <Search className="size-4 shrink-0 text-muted" aria-hidden />
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Search"
+            aria-label="Search networks"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted"
+            autoComplete="off"
+          />
+        </label>
+        {rows.length ? (
+          <ul className="mt-3" role="listbox" aria-label="Networks">
+            {rows.map((network) => {
+              const on = network.id === current;
+              return (
+                <li key={network.id}>
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={on}
+                    onClick={() => onChoose(network.id)}
+                    className={`mt-2 flex h-12 w-full items-center gap-3 rounded-2xl px-3 text-left ${
+                      on ? "border border-[#e0b86a] bg-[#e0b86a]/10" : "border border-transparent bg-[#18181B]"
+                    }`}
+                  >
+                    <NetIcon id={network.id} icon={network.icon} name={network.name} className="size-7" />
+                    <span className="truncate font-medium">{network.name}</span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p className="mt-4 rounded-2xl bg-[#18181B] px-4 py-5 text-center text-sm text-fg">No network matches that.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function NetIcon({ id, icon, name, className }: { id: string; icon: string; name: string; className?: string }) {
+  const [failed, setFailed] = useState(false);
+  const box = className ?? "size-5";
+  if (id === ALL_NETWORK && !failed) {
+    return <img src={icon} alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
+  }
+  if (failed) {
+    return (
+      <span className={`grid ${box} place-items-center rounded-full bg-[#27272a] text-[10px] font-semibold text-fg`}>
+        {name.slice(0, 1).toUpperCase()}
+      </span>
+    );
+  }
+  return <img src={icon} alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
+}

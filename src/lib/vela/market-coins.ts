@@ -1,0 +1,237 @@
+/**
+ * Pure helpers for the multichain Market list: parse GeckoTerminal pools and
+ * DexScreener pairs, keep only Instaswap-swappable coins off Solana, and sort.
+ */
+import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
+import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
+import type { XchainTargetId } from "@/lib/vela/xchain-targets";
+
+export type MarketTab = "trending" | "top" | "surge";
+export type MarketWindow = "1h" | "24h";
+export type MarketSortKey = "popularity" | "volume" | "change";
+
+export type MarketCoin = {
+  id: string;
+  network: string;
+  address: string | null;
+  symbol: string;
+  name: string;
+  image: string | null;
+  decimals: number | null;
+  verified: boolean;
+  priceUsd: number | null;
+  change1hPct: number | null;
+  change24hPct: number | null;
+  volume1hUsd: number | null;
+  volume24hUsd: number | null;
+  marketCapUsd: number | null;
+  txns1h: number | null;
+  txns24h: number | null;
+  xchainTarget: XchainTargetId | null;
+  native: boolean;
+  rank: number;
+};
+
+export function isMarketTab(value: string | null): value is MarketTab {
+  return value === "trending" || value === "top" || value === "surge";
+}
+
+function txnCount(node: Record<string, unknown> | null): number | null {
+  if (!node) return null;
+  const buys = asNumber(node.buys);
+  const sells = asNumber(node.sells);
+  if (buys === null && sells === null) return null;
+  return (buys ?? 0) + (sells ?? 0);
+}
+
+function num(value: unknown): number | null {
+  const n = asNumber(value);
+  return n !== null && Number.isFinite(n) ? n : null;
+}
+
+/** GeckoTerminal pools (`trending_pools` or `pools`) with `include=base_token`. */
+export function parseGeckoPools(payload: unknown, network: string): MarketCoin[] {
+  const root = asRecord(payload);
+  const tokens = new Map<string, Record<string, unknown>>();
+  for (const item of asArray(root?.included)) {
+    const rec = asRecord(item);
+    if (asString(rec?.type) !== "token") continue;
+    const id = asString(rec?.id);
+    const attrs = asRecord(rec?.attributes);
+    if (id && attrs) tokens.set(id, attrs);
+  }
+  const best = new Map<string, MarketCoin>();
+  let rank = 0;
+  for (const item of asArray(root?.data)) {
+    const attrs = asRecord(asRecord(item)?.attributes);
+    const rel = asRecord(asRecord(item)?.relationships);
+    if (!attrs) continue;
+    const baseId = asString(asRecord(asRecord(rel?.base_token)?.data)?.id);
+    const token = baseId ? tokens.get(baseId) : undefined;
+    const address = asString(token?.address);
+    if (!address) continue;
+    const symbol = (asString(token?.symbol) ?? "?").toUpperCase();
+    const vol = asRecord(attrs.volume_usd);
+    const change = asRecord(attrs.price_change_percentage);
+    const tx = asRecord(attrs.transactions);
+    const id = `${network}:${address.toLowerCase()}`;
+    const coin: MarketCoin = {
+      id,
+      network,
+      address,
+      symbol,
+      name: asString(token?.name) ?? symbol,
+      image: httpImageUrl(token?.image_url),
+      decimals: num(token?.decimals),
+      verified: false,
+      priceUsd: num(attrs.base_token_price_usd),
+      change1hPct: num(change?.h1),
+      change24hPct: num(change?.h24),
+      volume1hUsd: num(vol?.h1),
+      volume24hUsd: num(vol?.h24),
+      marketCapUsd: num(attrs.market_cap_usd) ?? num(attrs.fdv_usd),
+      txns1h: txnCount(asRecord(tx?.h1)),
+      txns24h: txnCount(asRecord(tx?.h24)),
+      xchainTarget: null,
+      native: false,
+      rank,
+    };
+    rank += 1;
+    const prev = best.get(id);
+    if (!prev || (coin.volume24hUsd ?? 0) > (prev.volume24hUsd ?? 0)) best.set(id, { ...coin, rank: prev?.rank ?? coin.rank });
+  }
+  return [...best.values()].sort((a, b) => a.rank - b.rank);
+}
+
+/** DexScreener `/tokens/v1/{chain}/{addresses}` pair list. Most liquid pair per base token. */
+export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
+  const best = new Map<string, { liq: number; coin: MarketCoin }>();
+  let rank = 0;
+  for (const item of asArray(payload)) {
+    const pair = asRecord(item);
+    if (!pair) continue;
+    const base = asRecord(pair.baseToken);
+    const address = asString(base?.address);
+    if (!address) continue;
+    const symbol = (asString(base?.symbol) ?? "?").toUpperCase();
+    const liq = num(asRecord(pair.liquidity)?.usd) ?? 0;
+    const vol = asRecord(pair.volume);
+    const change = asRecord(pair.priceChange);
+    const tx = asRecord(pair.txns);
+    const info = asRecord(pair.info);
+    const id = `${network}:${address.toLowerCase()}`;
+    const coin: MarketCoin = {
+      id,
+      network,
+      address,
+      symbol,
+      name: asString(base?.name) ?? symbol,
+      image: httpImageUrl(info?.imageUrl),
+      decimals: null,
+      verified: false,
+      priceUsd: num(pair.priceUsd),
+      change1hPct: num(change?.h1),
+      change24hPct: num(change?.h24),
+      volume1hUsd: num(vol?.h1),
+      volume24hUsd: num(vol?.h24),
+      marketCapUsd: num(pair.marketCap) ?? num(pair.fdv),
+      txns1h: txnCount(asRecord(tx?.h1)),
+      txns24h: txnCount(asRecord(tx?.h24)),
+      xchainTarget: null,
+      native: false,
+      rank,
+    };
+    rank += 1;
+    const prev = best.get(id);
+    if (!prev || liq >= prev.liq) best.set(id, { liq, coin: { ...coin, rank: prev?.coin.rank ?? coin.rank } });
+  }
+  return [...best.values()].sort((a, b) => a.coin.rank - b.coin.rank).map((entry) => entry.coin);
+}
+
+function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
+  const target = xchainTargetFor(hit);
+  return { ...coin, xchainTarget: target, verified: target !== null || coin.verified, native: hit.native };
+}
+
+/**
+ * Solana stays unfiltered (Jupiter). Every other network keeps a coin only when
+ * Instaswap lists that network + contract, or the native coin of that network.
+ */
+export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): MarketCoin[] {
+  const out: MarketCoin[] = [];
+  for (const coin of coins) {
+    if (coin.network === "sol") {
+      out.push(coin);
+      continue;
+    }
+    const hit = matchInstaswapCoin({ network: coin.network, contract: coin.address, symbol: coin.symbol }, index);
+    if (!hit) continue;
+    out.push(decorate(coin, hit));
+  }
+  return out;
+}
+
+/** Native Instaswap coins for one network that the pool list did not already include. */
+export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[] {
+  const rows: MarketCoin[] = [];
+  let rank = 500;
+  for (const token of index.tokens) {
+    if (token.network !== network || !token.native) continue;
+    if (/deprecated/i.test(token.symbol) || /deprecated/i.test(token.name)) continue;
+    const target = xchainTargetFor(token);
+    rows.push({
+      id: `${network}:native:${token.symbol}`,
+      network,
+      address: null,
+      symbol: token.symbol,
+      name: token.name,
+      image: null,
+      decimals: token.decimals,
+      verified: target !== null,
+      priceUsd: token.usdPrice,
+      change1hPct: null,
+      change24hPct: null,
+      volume1hUsd: null,
+      volume24hUsd: null,
+      marketCapUsd: null,
+      txns1h: null,
+      txns24h: null,
+      xchainTarget: target,
+      native: true,
+      rank,
+    });
+    rank += 1;
+  }
+  return rows;
+}
+
+export function withNatives(coins: MarketCoin[], index: InstaswapIndex, network: string): MarketCoin[] {
+  const present = new Set(coins.filter((coin) => coin.native).map((coin) => coin.symbol));
+  const extra = nativeCoins(index, network).filter((coin) => !present.has(coin.symbol));
+  return extra.length ? [...coins, ...extra] : coins;
+}
+
+function metric(coin: MarketCoin, sort: MarketSortKey, window: MarketWindow): number | null {
+  if (sort === "volume") return window === "1h" ? coin.volume1hUsd : coin.volume24hUsd;
+  if (sort === "change") return window === "1h" ? coin.change1hPct : coin.change24hPct;
+  return window === "1h" ? coin.txns1h : coin.txns24h;
+}
+
+/** Highest metric first. Coins missing that number sink, then keep source rank. */
+export function sortMarketCoins(coins: MarketCoin[], sort: MarketSortKey, window: MarketWindow): MarketCoin[] {
+  return [...coins].sort((a, b) => {
+    const av = metric(a, sort, window);
+    const bv = metric(b, sort, window);
+    if (av === null && bv === null) return a.rank - b.rank;
+    if (av === null) return 1;
+    if (bv === null) return -1;
+    if (bv !== av) return bv - av;
+    return a.rank - b.rank;
+  });
+}
+
+export function defaultSort(tab: MarketTab): MarketSortKey {
+  if (tab === "top") return "volume";
+  if (tab === "surge") return "change";
+  return "popularity";
+}
