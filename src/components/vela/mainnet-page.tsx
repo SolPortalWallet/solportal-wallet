@@ -66,6 +66,7 @@ import {
   touch,
   turnOffFaceId,
   turnOnFaceId,
+  unlockWithFaceIdNow,
   type SecurityState,
   type MainnetTx,
   type MainnetTokenAccount,
@@ -180,6 +181,7 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
         onExit={onExit}
         wallets={[]}
         passwordMode={sec.keyring && !sec.appUnlocked ? "existing" : sec.keyring ? "none" : "new"}
+        faceId={sec.faceId}
         save={async (secret, _name, password) => {
           await createFirstWallet(secret, password);
           setAdding(null);
@@ -194,6 +196,7 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
         start={adding}
         wallets={wallets}
         passwordMode={sec.appUnlocked ? "none" : "existing"}
+        faceId={sec.faceId}
         onCancel={() => setAdding(null)}
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
@@ -493,7 +496,10 @@ function Setup({
   save,
   onCancel,
   onExit,
+  faceId = false,
 }: {
+  /** Face ID is on: a locked SolPortal can be unlocked here instead of typing the password. */
+  faceId?: boolean;
   mode: "first" | "add";
   start: AddStart;
   wallets: MainnetWallet[];
@@ -565,9 +571,26 @@ function Setup({
     }
   }
 
+  /** Face ID instead of the password: the prompt must open inside the tap, then the wallet saves with no password. */
+  function finishWithFaceId(secret: StoredSecret) {
+    if (busy) return;
+    setError(null);
+    const call = unlockWithFaceIdNow(); // navigator.credentials.get() runs here, within the tap
+    setBusy(true);
+    void call
+      .then(async () => {
+        await save(secret, name, "");
+        reset();
+      })
+      .catch((e: unknown) => setError(faceIdErrText(e)))
+      .finally(() => setBusy(false));
+  }
+  const pendingSecret: StoredSecret | null =
+    step.kind === "password" ? { kind: "mnemonic", phrase: step.phrase } : step.kind === "confirmImport" ? step.secret : null;
+
   const nameField = adding ? (
-    <Field label="Name">
-      <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="e.g. Fee wallet" className={inputCls} />
+    <Field label="Nickname">
+      <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="e.g. Savings" className={inputCls} />
     </Field>
   ) : null;
 
@@ -590,7 +613,12 @@ function Setup({
         <Field label="SolPortal password">
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
         </Field>
-        <p className="mt-2 text-xs text-muted">No new password: this wallet is encrypted under your SolPortal password.</p>
+        <p className="mt-2 text-xs text-muted">The password you already use to unlock SolPortal. Not a new one.</p>
+        {faceId && pendingSecret ? (
+          <GhostButton className="mt-3 border-[#e0b86a]/50" disabled={busy} onClick={() => finishWithFaceId(pendingSecret)}>
+            <ScanFace className="mr-1.5 size-5 text-[#e0b86a]" aria-hidden /> Use Face ID instead
+          </GhostButton>
+        ) : null}
       </>
     ) : (
       <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
@@ -726,7 +754,7 @@ function Setup({
 
         {step.kind === "password" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold">{adding ? "Name your wallet" : passwordMode === "new" ? "Choose your SolPortal password" : "Save your wallet"}</h2>
+            <h2 className="mt-3 text-2xl font-semibold">{adding ? "Nickname your wallet" : passwordMode === "new" ? "Choose your SolPortal password" : "Save your wallet"}</h2>
             {nameField}
             {passwordFields}
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
