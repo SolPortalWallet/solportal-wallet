@@ -30,7 +30,7 @@ import {
 import { importAddress, newMnemonic, parseImportAs, type ImportMode } from "@/lib/vela/mainnet-vault";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
-import { MAINNET_IMPORT_EVENT, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
+import { MAINNET_IMPORT_EVENT, takeFaceIdSetupRequest, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
   addMainnetWallet,
@@ -1255,10 +1255,35 @@ function useFaceIdSetup(sec: SecurityState) {
 
 /** Offered once the SolPortal password exists and Face ID is off (dismissable). */
 function FaceIdOffer({ sec }: { sec: SecurityState }) {
-  const show = sec.keyring && sec.appUnlocked && !sec.faceId && (Boolean(sec.faceIdPending) || !faceIdOfferDismissed());
+  // Tapped on the Security page while locked (or unlocked): the request waits here until the
+  // session allows setup, then the offer opens even if it was dismissed before. The WebAuthn prompt
+  // itself still needs its own tap — WebKit only allows navigator.credentials inside the gesture.
+  const [forced, setForced] = useState(false);
+  useEffect(() => {
+    if (takeFaceIdSetupRequest()) setForced(true);
+  }, []);
+  const show = sec.keyring && sec.appUnlocked && !sec.faceId && (forced || Boolean(sec.faceIdPending) || !faceIdOfferDismissed());
   const support = useFaceIdSupport(show);
   const { busy, error, finishing, start } = useFaceIdSetup(sec);
-  if (!show || !support?.ok) return null;
+  if (!show || !support) return null;
+  if (!support.ok) {
+    // Asked for setup from the Security page, but this browser can't do it (Telegram, no PRF):
+    // say so here instead of silently hiding the offer after the unlock.
+    if (!forced) return null;
+    return (
+      <div data-testid="faceid-offer" className="mt-3 rounded-2xl bg-[#18181B] p-3">
+        <p className="flex items-center gap-2 text-sm font-semibold">
+          <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Unlock with Face ID?
+        </p>
+        <p className="mt-1 text-xs text-pretty text-muted">{support.reason}</p>
+        <div className="mt-3">
+          <GhostButton className="h-11 text-sm" onClick={() => setForced(false)}>
+            OK
+          </GhostButton>
+        </div>
+      </div>
+    );
+  }
   return (
     <div data-testid="faceid-offer" className="mt-3 rounded-2xl bg-[#18181B] p-3">
       <p className="flex items-center gap-2 text-sm font-semibold">
@@ -1275,7 +1300,14 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
         </p>
       ) : null}
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <GhostButton className="h-11 text-sm" disabled={busy} onClick={dismissFaceIdOffer}>
+        <GhostButton
+          className="h-11 text-sm"
+          disabled={busy}
+          onClick={() => {
+            dismissFaceIdOffer();
+            setForced(false);
+          }}
+        >
           Not now
         </GhostButton>
         <PrimaryButton className="h-11 text-sm" disabled={busy} onClick={start}>
