@@ -44,6 +44,15 @@ export type XchainChain = {
   placeholder: string;
 };
 
+/** Small network badge shown on a coin's logo. */
+export const XCHAIN_CHAIN_ICONS: Record<XchainChainId, string> = {
+  ton: "/tokens/ton.svg",
+  eth: "/tokens/eth.webp",
+  bsc: "/tokens/bnb.svg",
+  btc: "/tokens/btc.webp",
+  base: "/tokens/base.svg",
+};
+
 export const XCHAIN_CHAINS: Record<XchainChainId, XchainChain> = {
   ton: { id: "ton", name: "TON", tag: "TON", addressKind: "ton", placeholder: "UQ… or EQ…" },
   eth: { id: "eth", name: "Ethereum", tag: "ETH", addressKind: "evm", placeholder: "0x…" },
@@ -69,16 +78,16 @@ const USDT_ICON = "/tokens/usdt.webp";
 
 export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
   "ton.gram": { id: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram", icon: null, aliases: ["gram"], native: true },
-  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "TON", name: "Toncoin", icon: null, aliases: ["ton", "toncoin"], native: true },
+  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "TON", name: "Toncoin", icon: "/tokens/ton.svg", aliases: ["ton", "toncoin"], native: true },
   "ton.usdt": { id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether USD on TON", icon: USDT_ICON, aliases: ["usdt", "tether", "usdt on ton", "usdt ton"], native: false },
-  "eth.eth": { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether", icon: null, aliases: ["eth", "ether", "ethereum"], native: true },
+  "eth.eth": { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether", icon: "/tokens/eth.webp", aliases: ["eth", "ether", "ethereum"], native: true },
   "eth.usdc": { id: "eth.usdc", chain: "eth", symbol: "USDC", name: "USD Coin on Ethereum", icon: null, aliases: ["usdc", "usd coin", "ethereum", "usdc on ethereum", "usdc eth"], native: false },
   "eth.usdt": { id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether USD on Ethereum", icon: USDT_ICON, aliases: ["usdt", "tether", "ethereum", "usdt on ethereum", "usdt eth"], native: false },
-  "bsc.bnb": { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", icon: null, aliases: ["bnb", "binance", "bsc", "bnb chain"], native: true },
+  "bsc.bnb": { id: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB", icon: "/tokens/bnb.svg", aliases: ["bnb", "binance", "bsc", "bnb chain"], native: true },
   "bsc.usdt": { id: "bsc.usdt", chain: "bsc", symbol: "USDT", name: "Tether USD on BNB Chain", icon: USDT_ICON, aliases: ["usdt", "tether", "bsc", "bnb chain", "usdt on bnb", "usdt bsc"], native: false },
   "bsc.usdc": { id: "bsc.usdc", chain: "bsc", symbol: "USDC", name: "USD Coin on BNB Chain", icon: null, aliases: ["usdc", "usd coin", "bsc", "bnb chain", "usdc on bnb", "usdc bsc"], native: false },
-  "btc.btc": { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: null, aliases: ["btc", "bitcoin"], native: true },
-  "base.eth": { id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", icon: null, aliases: ["eth", "ether", "base", "eth on base", "base eth"], native: true },
+  "btc.btc": { id: "btc.btc", chain: "btc", symbol: "BTC", name: "Bitcoin", icon: "/tokens/btc.webp", aliases: ["btc", "bitcoin"], native: true },
+  "base.eth": { id: "base.eth", chain: "base", symbol: "ETH", name: "Ether on Base", icon: "/tokens/eth.webp", aliases: ["eth", "ether", "base", "eth on base", "base eth"], native: true },
 };
 
 export function isXchainTarget(v: unknown): v is XchainTargetId {
