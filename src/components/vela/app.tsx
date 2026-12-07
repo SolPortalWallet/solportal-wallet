@@ -16,9 +16,9 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
-  { id: "explore", label: "Explore", icon: Compass },
-  { id: "swap", label: "Swap", icon: ArrowLeftRight },
   { id: "market", label: "Market", icon: BarChart3 },
+  { id: "swap", label: "Swap", icon: ArrowLeftRight },
+  { id: "explore", label: "Explore", icon: Compass },
   { id: "more", label: "More", icon: Ellipsis },
 ];
 
