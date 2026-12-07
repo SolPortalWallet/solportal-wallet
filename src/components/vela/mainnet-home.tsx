@@ -7,7 +7,9 @@ import { useVela } from "@/lib/vela/store";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetPortfolio, MAINNET_PINNED } from "@/lib/vela/mainnet-portfolio";
+import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
+import { useLivePrices } from "@/lib/vela/use-live";
+import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { SectionLabel } from "@/components/vela/ui";
@@ -30,8 +32,19 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
+  const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
+  // ETH / BTC on their own chains: balances from this wallet's phrase-derived addresses, prices from the
+  // Solana wrapped (Portal) mints.
+  const [chainRefresh, setChainRefresh] = useState(0);
+  const otherChains = useOtherChainBalances(address, chainRefresh);
+  const otherQuotes = useLivePrices(OTHER_PRICE_MINTS);
+  const otherInput = MAINNET_OTHER_CHAINS.map((coin) => ({
+    chain: coin.chain,
+    amount: otherChains.amounts[coin.chain],
+    quote: otherQuotes[coin.priceMint] ? { ...otherQuotes[coin.priceMint]!, icon: null } : null,
+  }));
   const market = useMarket();
   const held = tokens.filter((t) => t.amountRaw !== "0");
   const meta = useTokenMeta([...held.map((t) => t.mint), ...MAINNET_PINNED.map((p) => p.mint)]);
@@ -46,14 +59,15 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         meta,
         pinned: MAINNET_PINNED,
         pinnedQuotes: pinnedQuotes(market),
+        otherChains: otherInput,
       }),
     // held/meta are rebuilt every render; key on their content.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market))],
+    [solLamports, solQuote?.priceUsd, solQuote?.image, solQuote?.change24hPct, JSON.stringify(held.map((t) => [t.account, t.amountRaw])), JSON.stringify(Object.keys(meta).sort()), JSON.stringify(pinnedQuotes(market)), JSON.stringify(otherInput)],
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
-  const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.mint }));
+  const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
   const [range, setRange] = useState<PortfolioRange>("1D");
   const history = usePortfolioHistory(total ? portfolio.chartHoldings : [], total ?? 0, range);
   const showChart = !error && Boolean(total);
@@ -102,7 +116,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               type="button"
               aria-label="Refresh balance"
               disabled={loading}
-              onClick={() => void refresh()}
+              onClick={() => {
+                setChainRefresh((n) => n + 1);
+                void refresh();
+              }}
               className="grid size-6 place-items-center rounded-full disabled:opacity-50"
             >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
@@ -142,7 +159,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       </div>
       <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
-        {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.map((row) => row.mint)} /> : null}
+        {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} /> : null}
         {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && !isSolanaAddress(query.trim()) ? (
           <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
         ) : null}
@@ -161,6 +178,12 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               priceUsd={row.priceUsd}
               change24hPct={row.change24hPct}
               onClick={() => {
+                // ETH / BTC live on other chains: open "Swap to other chains" (SOL -> native coin), not Jupiter.
+                if (row.xchain) {
+                  if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
+                  writePreference("mainnet");
+                  return openXchain(row.xchain);
+                }
                 // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
                 writePreference("mainnet");
                 const isSol = row.symbol === "SOL";
@@ -185,6 +208,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
     </div>
   );
 }
+
+const OTHER_PRICE_MINTS = MAINNET_OTHER_CHAINS.map((coin) => coin.priceMint);
 
 /** Solid so it reads on every card skin, light or dark. */
 function LiveBadge() {

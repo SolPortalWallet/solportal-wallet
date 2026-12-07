@@ -6,6 +6,7 @@ import { GhostButton } from "@/components/vela/ui";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
+import { NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
 
 export function QrSvg({ value }: { value: string }) {
   const qr = useMemo(() => encode(value, { ecc: "M", border: 2 }), [value]);
@@ -89,7 +90,7 @@ export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; on
 
       {chain !== "sol" && multi?.kind === "no-phrase" ? (
         <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">
-          This wallet was imported from a private key, so there's no recovery phrase to make other-chain addresses from. Create or import a recovery-phrase wallet to get them.
+          {NO_PHRASE_NOTE}
         </p>
       ) : chain !== "sol" && multi?.kind === "locked" ? (
         <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>

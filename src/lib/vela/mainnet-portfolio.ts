@@ -7,16 +7,47 @@
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
-/** Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them. */
-/** Bundled logo for a pinned coin whose upstream image host is unreliable (WIF's IPFS link is dead). */
+/**
+ * Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them.
+ * `icon` is a bundled logo for a coin whose upstream image host is unreliable.
+ */
 export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }> = [
   { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", decimals: 6 },
   { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, icon: "/tokens/usdt.webp" },
   { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter", decimals: 6 },
   { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", symbol: "JitoSOL", name: "Jito Staked SOL", decimals: 9 },
   { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", decimals: 5 },
-  { mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm", symbol: "WIF", name: "dogwifhat", decimals: 6, icon: "/tokens/wif.webp" },
 ];
+
+/** Wrapped (Portal / Wormhole) mints on Solana: the price feed and chart history for native ETH and BTC. */
+export const PORTAL_ETH_MINT = "7vfCXTUXx5WJV5JADk17DUJ4ksgau7utNKj4b963voxs";
+export const PORTAL_BTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh";
+
+export type OtherChainId = "eth" | "btc";
+
+/**
+ * Native coins on other chains listed on mainnet Home. The balance is read from this wallet's own
+ * address on that chain (recovery-phrase wallets only); price and 24h change come from the Solana
+ * wrapped mint. Tapping one opens "Swap to other chains" with its Instaswap target.
+ */
+export const MAINNET_OTHER_CHAINS: Array<{ chain: OtherChainId; symbol: string; name: string; priceMint: string; icon: string; xchain: "eth.eth" | "btc.btc"; decimals: number }> = [
+  { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
+  { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
+];
+
+/** Balance on another chain: a number once read, null when unknown (no phrase, locked, loading, failed). */
+/** Shown for other-chain coins when the wallet was imported from a private key (Receive screen and Home). */
+export const NO_PHRASE_NOTE =
+  "This wallet was imported from a private key, so there's no recovery phrase to make other-chain addresses from. Create or import a recovery-phrase wallet to get them.";
+
+/** Parse /api/chain-balance's decimal string ("0.0123") into a coin amount; anything else is unknown. */
+export function parseChainAmount(value: string | null): number | null {
+  if (value === null || !/^\d+(\.\d+)?$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export type OtherChainInput = { chain: OtherChainId; amount: number | null; quote: MainnetPinnedQuote | null | undefined };
 
 export type MainnetPinnedQuote = { priceUsd: number | null; icon: string | null; change24hPct: number | null };
 
@@ -26,6 +57,10 @@ export type MainnetMetaInput = { symbol: string; name: string; icon: string | nu
 export type MainnetAssetRow = {
   /** A main coin shown at 0 because it isn't held. */
   pinned?: boolean;
+  /** Native coin on another chain (ETH / BTC); `mint` is then its Solana wrapped mint, used for price only. */
+  chain?: OtherChainId;
+  /** Instaswap target opened when an other-chain row is tapped. */
+  xchain?: "eth.eth" | "btc.btc";
   key: string;
   mint: string;
   symbol: string;
@@ -57,6 +92,8 @@ export function mainnetPortfolio(input: {
   meta: Record<string, MainnetMetaInput | undefined>;
   pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }>;
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
+  /** ETH / BTC on their own chains. Listed after held Solana tokens; held amounts count in the total and chart. */
+  otherChains?: OtherChainInput[];
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
   if (input.solLamports !== null) {
@@ -96,9 +133,33 @@ export function mainnetPortfolio(input: {
     .sort((a, b) => (b.usd ?? -1) - (a.usd ?? -1));
   rows.push(...tokenRows);
 
+  if (input.solLamports !== null && input.otherChains) {
+    for (const coin of MAINNET_OTHER_CHAINS) {
+      const got = input.otherChains.find((c) => c.chain === coin.chain);
+      if (!got) continue;
+      const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount > 0 ? got.amount : 0;
+      const price = priced(got.quote?.priceUsd);
+      rows.push({
+        key: `chain:${coin.chain}`,
+        chain: coin.chain,
+        xchain: coin.xchain,
+        mint: coin.priceMint,
+        symbol: coin.symbol,
+        name: coin.name,
+        icon: coin.icon,
+        amount,
+        decimals: coin.decimals,
+        priceUsd: price,
+        // Unknown balance reads "—", never $0.
+        usd: got.amount === null ? null : price === null ? (amount > 0 ? null : 0) : amount * price,
+        change24hPct: got.quote?.change24hPct ?? null,
+      });
+    }
+  }
+
   // Pinned main coins not held yet: listed at 0 after everything held. Never counted in the total.
   if (input.solLamports !== null && input.pinned) {
-    const heldMints = new Set(rows.filter((r) => r.amount > 0).map((r) => r.mint));
+    const heldMints = new Set(rows.filter((r) => r.amount > 0 && !r.chain).map((r) => r.mint));
     for (const pin of input.pinned) {
       if (heldMints.has(pin.mint)) continue;
       const q = input.pinnedQuotes?.[pin.mint];
