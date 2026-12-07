@@ -686,6 +686,7 @@ function ReviewSheet({
         usd={solPrice && solPrice > 0 ? `≈ ${formatUsd((Math.abs(back) / 1e9) * solPrice)}` : null}
         subline={`Reclaimed ${formatSol(p.reclaimLamports)} SOL · ${all.length} account${all.length === 1 ? "" : "s"} closed`}
         signatures={run.sigs}
+        showChannel
         onClose={onFinished}
       />
     );
