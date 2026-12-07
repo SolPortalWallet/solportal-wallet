@@ -62,6 +62,7 @@ export function SwapView() {
   const setSheet = useVela((state) => state.setSheet);
   const prefill = useVela((state) => state.swapPrefill);
   const clearSwapPrefill = useVela((state) => state.clearSwapPrefill);
+  const openXchain = useVela((state) => state.openXchain);
   const setMore = useVela((state) => state.setMore);
   const amountRef = useRef<HTMLInputElement>(null);
   const [focusTick, setFocusTick] = useState(0);
@@ -627,7 +628,18 @@ export function SwapView() {
           }}
         />
       ) : null}
-      {picking ? <TokenPicker side={picking} onSelect={pick} onClose={() => setPicking(null)} /> : null}
+      {picking ? (
+        <TokenPicker
+          side={picking}
+          onSelect={pick}
+          onPickTon={(target) => {
+            // TON coins don't go through Jupiter: hand off to the mainnet wallet's SOL -> TON (Instaswap) screen.
+            setPicking(null);
+            openXchain(target);
+          }}
+          onClose={() => setPicking(null)}
+        />
+      ) : null}
     </div>
   );
 }

@@ -1,6 +1,7 @@
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
+import { matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
 
 export type PickerToken = {
   mint: string;
@@ -136,4 +137,14 @@ export function pickerRowToToken(row: PickerRow, taken: (key: string) => Token |
     image: row.icon,
     verified: row.verified,
   };
+}
+
+/**
+ * "TON network" section of the picker: real TON-chain coins SolPortal can deliver through Instaswap
+ * (static whitelist, no extra API). Receive side only, since the pay side of that route is always SOL.
+ * These rows never enter the Jupiter swap; the picker hands them to the SOL -> TON screen.
+ */
+export function tonPickerRows(side: "in" | "out", query: string): XchainTarget[] {
+  if (side !== "out") return [];
+  return matchTonCoins(query);
 }

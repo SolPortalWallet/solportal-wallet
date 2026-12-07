@@ -9,6 +9,7 @@ import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
+import type { XchainTargetId } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import {
   holdingKeyFor,
@@ -197,6 +198,8 @@ type Ephemeral = {
   lastSignature: string | null;
   watchAddress: string | null;
   swapPrefill: SwapPrefill | null;
+  /** TON coin picked in the Swap token picker: the mainnet wallet opens its SOL -> TON panel on it. */
+  xchainTarget: XchainTargetId | null;
 };
 
 type Actions = {
@@ -232,6 +235,9 @@ type Actions = {
   setWatchAddress: (address: string | null) => void;
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
+  /** Open the mainnet wallet's SOL -> TON (Instaswap) panel with this coin selected. */
+  openXchain: (target: XchainTargetId) => void;
+  clearXchainTarget: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */
   refreshCustomPrices: () => Promise<void>;
@@ -396,6 +402,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       lastSignature: null,
       watchAddress: null,
       swapPrefill: null,
+      xchainTarget: null,
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -880,6 +887,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         });
       },
       clearSwapPrefill: () => set({ swapPrefill: null }),
+      openXchain: (target) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target }),
+      clearXchainTarget: () => set({ xchainTarget: null }),
 
       refreshCustomPrices: async () => {
         const list = get().customTokens;

@@ -1,5 +1,5 @@
 /**
- * SOL -> GRAM (TON) cross-chain swaps through the Instaswap walletless API.
+ * SOL -> TON-chain coins (GRAM by default; also TON and USDT on TON) through the Instaswap walletless API.
  *
  * Pure helpers shared by the /api/xchain/* routes, the "SOL to GRAM" screen and the tests.
  * Non-custodial: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
@@ -9,11 +9,25 @@
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
+import { DEFAULT_XCHAIN_TARGET } from "./xchain-targets.ts";
+
+export {
+  DEFAULT_XCHAIN_TARGET,
+  XCHAIN_TARGETS,
+  XCHAIN_TARGET_IDS,
+  isXchainTarget,
+  matchTonCoins,
+  parseXchainTarget,
+  targetSymbol,
+  type XchainTarget,
+  type XchainTargetId,
+} from "./xchain-targets.ts";
 
 export const INSTASWAP_API = "https://walletlessapi.instaswap.com";
 /** Instaswap token ids (lowercase network.token, from GET /tokens-lite). */
 export const XCHAIN_FROM = "sol.sol";
-export const XCHAIN_TO = "ton.gram";
+/** Default target (GRAM). Other whitelisted TON targets: see xchain-targets.ts. */
+export const XCHAIN_TO = DEFAULT_XCHAIN_TARGET;
 /** Share of SolPortal's Instaswap affiliate fee paid to the partner who referred the swap. */
 export const PARTNER_SHARE = 0.5;
 /** Same cap as a plain mainnet Send: the deposit IS a plain Send. */
@@ -337,6 +351,8 @@ export type SwapRecord = {
   subAffiliateId?: string | null;
   /** Where the latest state came from. */
   stateSource?: "poll" | "webhook";
+  /** Instaswap target token id (ton.gram / ton.ton / ton.usdt). Older records have none: ton.gram. */
+  to?: string;
 };
 
 /** "2026-12" in UTC. */

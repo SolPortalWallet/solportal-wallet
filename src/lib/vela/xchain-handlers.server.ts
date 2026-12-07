@@ -4,6 +4,7 @@
  * sends SOL to the deposit address through the normal mainnet Send path.
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
+ *   `to` is one of the whitelisted TON targets (ton.gram default, ton.ton, ton.usdt; see xchain-targets.ts).
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
  *   POST /swap-lite   {affiliateId, from, to, amount, recipientAddress, refundAddress, endUserIp?}
  *                     -> txid, ownerToken (shown once; stored server-side), depositAddress,
@@ -13,7 +14,6 @@
  */
 import {
   XCHAIN_FROM,
-  XCHAIN_TO,
   isFinalState,
   isMonthKey,
   isSwapId,
@@ -21,6 +21,7 @@ import {
   normalizeState,
   parseRefCode,
   parseXchainAmount,
+  parseXchainTarget,
   summarizeMonth,
   trimQuote,
   trimStatus,
@@ -30,6 +31,7 @@ import {
   PARTNER_SHARE,
   type XchainQuote,
   type XchainStatus,
+  type XchainTargetId,
 } from "@/lib/vela/xchain";
 import {
   NOT_CONFIGURED,
@@ -77,9 +79,9 @@ export function clearXchainCaches(): void {
 
 type QuoteResult = { quote: XchainQuote } | { fail: Response };
 
-async function fetchQuote(aff: string, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
+async function fetchQuote(aff: string, to: XchainTargetId, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
   const now = deps.now ?? Date.now();
-  const key = `${amount}|${sub ?? ""}`;
+  const key = `${to}|${amount}|${sub ?? ""}`;
   const hit = quoteCache.get(key);
   if (hit && now - hit.at < QUOTE_TTL_MS) return { quote: hit.quote };
   if (!(await spendInstaswap(now, deps.env))) return { fail: BUSY() };
@@ -87,7 +89,7 @@ async function fetchQuote(aff: string, amount: string, sub: string | null, deps:
     "/quote-lite",
     {
       method: "POST",
-      body: { affiliateId: aff, from: XCHAIN_FROM, to: XCHAIN_TO, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
+      body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
       headers: { "X-Sub-Affiliate-Id": sub },
     },
     deps.fetch,
@@ -99,17 +101,21 @@ async function fetchQuote(aff: string, amount: string, sub: string | null, deps:
   return { quote };
 }
 
-/** POST /api/xchain/quote {amount, ref?}: live SOL -> GRAM estimate with fees, ETA and the route minimum. */
+const BAD_TARGET = () => json({ error: "That coin isn't supported for this swap.", reason: "bad_target" }, 400);
+
+/** POST /api/xchain/quote {amount, to?, ref?}: live SOL -> TON-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum. */
 export async function handleQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
   if (!aff) return json(NOT_CONFIGURED, 503);
   const denied = await guardXchain(request, "quote", deps.now);
   if (denied) return denied;
   const body = await readJsonBody(request);
+  const to = parseXchainTarget(body?.to);
+  if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body?.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
   const sub = subAffiliateFor(parseRefCode(body?.ref), deps.env);
-  const r = await fetchQuote(aff, amount, sub, deps);
+  const r = await fetchQuote(aff, to, amount, sub, deps);
   if ("fail" in r) return r.fail;
   return json({ quote: r.quote, at: deps.now ?? Date.now() });
 }
@@ -117,7 +123,7 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
 /* ---------------- swap ---------------- */
 
 /**
- * POST /api/xchain/swap {amount, recipientAddress (TON), refundAddress (the user's SOL address), ref?}
+ * POST /api/xchain/swap {amount, to?, recipientAddress (TON), refundAddress (the user's SOL address), ref?}
  * Creates the Instaswap order and returns its id, deposit address, exact deposit amount, memo and expiry.
  * The ownerToken is stored server-side with the swap log entry and never returned.
  */
@@ -128,6 +134,8 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (denied) return denied;
   const body = await readJsonBody(request);
   if (!body) return json({ error: "Bad request." }, 400);
+  const to = parseXchainTarget(body.to);
+  if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
   const ton = validateTonAddress(body.recipientAddress);
@@ -138,7 +146,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const sub = subAffiliateFor(ref, deps.env);
 
   // Quote first (cached up to 15 s): the log's fee/affiliate figures come from the server's own quote, never the client.
-  const q = await fetchQuote(aff, amount, sub, deps);
+  const q = await fetchQuote(aff, to, amount, sub, deps);
   if ("fail" in q) return q.fail;
   if (q.quote.minAmountSol !== null && Number(amount) < q.quote.minAmountSol) {
     return json({ error: `Minimum for this route is about ${q.quote.minAmountSol.toFixed(4)} SOL.`, reason: "minimum" }, 422);
@@ -151,7 +159,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     "/swap-lite",
     {
       method: "POST",
-      body: { affiliateId: aff, from: XCHAIN_FROM, to: XCHAIN_TO, amount, recipientAddress: ton.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) },
+      body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, recipientAddress: ton.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) },
       headers: { "X-Sub-Affiliate-Id": sub },
     },
     deps.fetch,
@@ -175,6 +183,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
       ownerToken: t.ownerToken,
       subAffiliateId: sub,
       stateSource: "poll",
+      to,
     });
   } catch {
     // Logging must never block a user's swap; the Instaswap Partners Dashboard is the source of truth for payouts.
@@ -184,6 +193,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     swap: { ...t.swap, estimatedOut: t.swap.estimatedOut ?? q.quote.estimatedOut, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds },
     quote: q.quote,
     ref,
+    to,
   });
 }
 

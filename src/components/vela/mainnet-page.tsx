@@ -73,6 +73,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
+import type { XchainTargetId } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -893,6 +894,17 @@ function WalletScreen({
   const [showQr, setShowQr] = useState(false);
   const [sending, setSending] = useState(false);
   const [gram, setGram] = useState(false);
+  // A TON coin tapped in the Swap token picker lands here: open SOL -> TON on that coin.
+  const xchainTarget = useVela((state) => state.xchainTarget);
+  const clearXchainTarget = useVela((state) => state.clearXchainTarget);
+  const [gramTarget, setGramTarget] = useState<XchainTargetId | undefined>(undefined);
+  useEffect(() => {
+    if (!xchainTarget) return;
+    setSending(false);
+    setGramTarget(xchainTarget);
+    setGram(true);
+    clearXchainTarget();
+  }, [xchainTarget, clearXchainTarget]);
   const [rentMin, setRentMin] = useState(RENT_EXEMPT_MIN_LAMPORTS);
 
   const refresh = useCallback(async () => {
@@ -989,6 +1001,7 @@ function WalletScreen({
             <GhostButton
               onClick={() => {
                 setSending(false);
+                setGramTarget(undefined);
                 setGram((v) => !v);
               }}
               aria-expanded={gram}
@@ -1036,6 +1049,7 @@ function WalletScreen({
             address={address}
             balance={balance}
             rentMin={rentMin}
+            initialTarget={gramTarget}
             onClose={() => setGram(false)}
             onDone={() => {
               void refresh();
