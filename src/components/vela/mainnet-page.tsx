@@ -30,7 +30,15 @@ import {
 import { importAddress, newMnemonic, parseImportAs, type ImportMode } from "@/lib/vela/mainnet-vault";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
-import { MAINNET_IMPORT_EVENT, takeFaceIdSetupRequest, takeMainnetImportRequest } from "@/lib/vela/mainnet-intent";
+import {
+  MAINNET_IMPORT_EVENT,
+  clearSwapAfterUnlock,
+  hasSwapAfterUnlock,
+  requestSwapAfterUnlock,
+  takeFaceIdSetupRequest,
+  takeMainnetImportRequest,
+  takeSwapAfterUnlock,
+} from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
   addMainnetWallet,
@@ -113,10 +121,20 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
   useEffect(() => {
     setAckedState(hasAcked());
     const sync = () => {
+      const kp = getSession();
+      const act = readActiveWallet();
       setWallets(readWallets());
-      setActive(readActiveWallet());
-      setKeypair(getSession());
+      setActive(act);
+      setKeypair(kp);
       setSec(securityState());
+      // Unlocked (Face ID or password) with "take me to Swap" waiting: land on Swap, once.
+      if (kp && act && kp.publicKey.toBase58() === act.address) {
+        const swap = takeSwapAfterUnlock();
+        if (swap) {
+          writePreference("mainnet");
+          useVela.getState().openSwap(swap.prefill ?? undefined);
+        }
+      }
     };
     sync();
     // Opened from the sandbox "Have a real private key?" link: go straight to the encrypted import.
@@ -858,12 +876,32 @@ function Setup({
 /* ---------------- unlock / remove ---------------- */
 
 function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: ReactNode; sec: SecurityState }) {
+  // "Take me to Swap": remembered while locked, read once by MainnetPage the moment it unlocks.
+  const [toSwap, setToSwap] = useState(() => hasSwapAfterUnlock());
+  // Leaving the lock screen without unlocking drops the request (unlocking consumes it first).
+  useEffect(() => () => clearSwapAfterUnlock(), []);
+  function toggleSwap() {
+    if (toSwap) clearSwapAfterUnlock();
+    else requestSwapAfterUnlock();
+    setToSwap(!toSwap);
+  }
   return (
     <div>
       <PageBar title={TITLE} />
       <div className="px-5 pt-4 pb-10">
         {switcher}
         <MainnetUnlock variant="page" purpose="use it" />
+        <button
+          type="button"
+          onClick={toggleSwap}
+          aria-pressed={toSwap}
+          data-testid="unlock-to-swap"
+          className={`mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-control border px-4 text-sm font-medium ${
+            toSwap ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line text-fg"
+          }`}
+        >
+          <ArrowLeftRight className="size-4" aria-hidden /> {toSwap ? "Opens Swap after unlock" : "Go to Swap after unlock"}
+        </button>
         <p className="mt-4 text-xs text-pretty text-muted">SolPortal locks after 15 minutes without use, when you tap the lock, and every time the app reloads.</p>
         <RemoveWallet
           wallet={wallet}

@@ -1,4 +1,6 @@
 /** Tiny hand-off with no crypto imports, so the sandbox sheet can link to the mainnet import without pulling web3.js into its bundle. */
+import type { SwapPrefill } from "@/lib/vela/store";
+
 /* ---------------- "open the mainnet import" hand-off (memory only) ---------------- */
 
 let importRequested = false;
@@ -39,4 +41,40 @@ export function takeFaceIdSetupRequest(): boolean {
   const r = faceIdSetupRequested;
   faceIdSetupRequested = false;
   return r;
+}
+
+/* ---------------- "open Swap after unlock" hand-off (memory only) ---------------- */
+
+
+/** A Swap request older than this is dropped, so a forgotten tap never yanks someone to Swap later. */
+export const SWAP_AFTER_UNLOCK_TTL_MS = 10 * 60 * 1000;
+
+type SwapIntent = { prefill: SwapPrefill | null; at: number };
+let swapIntent: SwapIntent | null = null;
+
+/**
+ * Remembers "take me to Swap" while the Mainnet Wallet is locked. The wallet page reads it once,
+ * the moment it unlocks (Face ID or password alike), and opens Swap instead of the wallet screen.
+ * Holds only the swap prefill (token symbols / mint), never keys, passwords or passkey data.
+ */
+export function requestSwapAfterUnlock(prefill: SwapPrefill | null = null, now: number = Date.now()): void {
+  swapIntent = { prefill, at: now };
+}
+
+/** True while a fresh Swap request is waiting (does not consume it). */
+export function hasSwapAfterUnlock(now: number = Date.now()): boolean {
+  return swapIntent !== null && now - swapIntent.at <= SWAP_AFTER_UNLOCK_TTL_MS;
+}
+
+/** Read once on unlock: the request (prefill may be null) or null when none / expired. Always clears it. */
+export function takeSwapAfterUnlock(now: number = Date.now()): { prefill: SwapPrefill | null } | null {
+  const r = swapIntent;
+  swapIntent = null;
+  if (!r || now - r.at > SWAP_AFTER_UNLOCK_TTL_MS) return null;
+  return { prefill: r.prefill };
+}
+
+/** Drops a waiting request (the person turned it off or left the lock screen). */
+export function clearSwapAfterUnlock(): void {
+  swapIntent = null;
 }
