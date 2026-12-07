@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { indexInstaswap, type InstaswapToken } from "./instaswap-match.ts";
-import { filterSwappable, parseGeckoPools, sortMarketCoins, withNatives, type MarketCoin } from "./market-coins.ts";
+import { filterSwappable, parseGeckoPools, sortMarketCoins, watchItemForCoin, watchKey, withNatives, type MarketCoin } from "./market-coins.ts";
 
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
 const PEPE = "0x6982508145454ce325ddbe47a25d4ec3d2311933";
@@ -136,4 +136,24 @@ describe("market coin list", () => {
     assert.deepEqual(sortMarketCoins(rows, "volume", "24h").map((row) => row.id), ["b", "a", "c"]);
     assert.deepEqual(sortMarketCoins(rows, "popularity", "24h").map((row) => row.id), ["a", "b", "c"]);
   });
+});
+
+it("watch star: Solana coins key by mint, other chains by network:address with swap target", () => {
+  const sol = coin({ id: "s", network: "sol", symbol: "BONK", address: "BonkMint", name: "Bonk" });
+  assert.equal(watchKey(sol), "BonkMint");
+  const solItem = watchItemForCoin(sol, null);
+  assert.equal(solItem.mint, "BonkMint");
+  assert.equal(solItem.network, undefined);
+
+  const eth = { ...coin({ id: "e", network: "eth", symbol: "PEPE", address: "0xPepe", name: "Pepe" }), xchainTarget: "eth.pepe", priceUsd: 0.00001, marketCapUsd: 0 };
+  const ethItem = watchItemForCoin(eth, null);
+  assert.equal(ethItem.mint, "eth:0xPepe");
+  assert.equal(ethItem.network, "eth");
+  assert.equal(ethItem.xchain?.id, "eth.pepe");
+  assert.equal(ethItem.priceUsd, 0.00001);
+  assert.equal(ethItem.marketCapUsd, null, "a 0 cap is unknown, not $0");
+
+  const noAddr = { ...coin({ id: "bsc.btcb", network: "bsc", symbol: "BTCB", address: null, name: "BTCB" }), xchainTarget: null };
+  assert.equal(watchKey(noAddr), "bsc:bsc.btcb");
+  assert.equal(watchItemForCoin(noAddr, null).xchain, null);
 });
