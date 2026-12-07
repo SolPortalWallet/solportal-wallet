@@ -6,7 +6,7 @@ Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA,
 
 ## What's live
 
-**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), and Wallet X-ray. During the beta, each send is capped at 1 SOL, each in-app swap at 2 SOL, and each site approval or stake at 0.5 SOL (`MAINNET_SEND_CAP_SOL` and `MAINNET_DAPP_CAP_SOL` in `extension/src/shared/networks.ts`, `MAINNET_SWAP_CAP_SOL` in `src/lib/vela/mainnet-core.ts`).
+**Mainnet (beta):** a self-custody Solana wallet. Keys are encrypted on the device and never leave it. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), Wallet X-ray, and SOL to GRAM (TON) swaps via Instaswap (see below). During the beta, each send is capped at 1 SOL, each in-app swap at 2 SOL, and each site approval or stake at 0.5 SOL (`MAINNET_SEND_CAP_SOL` and `MAINNET_DAPP_CAP_SOL` in `extension/src/shared/networks.ts`, `MAINNET_SWAP_CAP_SOL` in `src/lib/vela/mainnet-core.ts`).
 
 On a device with a Mainnet wallet, the Playground is tucked behind Practice mode (`src/lib/vela/network.ts`), so the everyday UI is Mainnet.
 
@@ -78,6 +78,50 @@ Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3
 | ![Token Check page](docs/longtail/01-token-check-page.png) | ![High risk result for a 1-hour-old memecoin](docs/longtail/02-token-check-high-risk.png) |
 | ![BONK looks OK](docs/longtail/03-token-check-bonk-looks-ok.png) | ![Token Check card in Swap](docs/longtail/04-swap-token-check-card.png) |
 | ![Extra confirm before a High risk swap](docs/longtail/05-swap-high-risk-confirm.png) | |
+
+## SOL to GRAM (TON) with partner ref links
+
+**Mainnet wallet → SOL to GRAM** swaps SOL for native GRAM delivered to the user's own TON wallet (Telegram Wallet, Tonkeeper, the wallet linked to a TON game). It runs on the Instaswap walletless API (v1.15; overview at https://instaswap.com/docs#api-integration, full reference in the Partners Dashboard) and stays non-custodial: SolPortal only signs a plain SOL Send.
+
+How it works:
+
+1. The user enters an amount (between the route minimum and the 1 SOL per-send beta cap) and their TON address. The address is format-checked (48-char `UQ…`/`EQ…` with CRC16, or raw `0:<hex>`; testnet and masterchain refused), and the user must tick that it is their own self-custody wallet. Instaswap doesn't deliver TON memos, so exchange and game deposit addresses that need one would lose funds.
+2. `POST /api/xchain/quote` → Instaswap `POST /quote-lite` (`sol.sol` → `ton.gram`, `minMaxInfo: true`) gives the estimated GRAM, fee breakdown, ETA and the route minimum (`minMaxInfo.minimum`, shown on screen; Review is disabled below it). The quote refreshes every 30 s.
+3. On Review, `POST /api/xchain/swap` → `POST /swap-lite` creates the order with `recipientAddress` = the TON address, `refundAddress` = the user's own SOL address, and `endUserIp` = the caller's IP. The reply's `ownerToken` is stored server-side with the swap log and never sent to the browser. The client gets `txid`, `depositAddress`, `depositAmountExact`, `depositMemo` and `expiresAt`.
+4. The deposit is exactly `depositAmountExact` (refused if it drifts more than 1% from the ask or exceeds the cap), sent through the normal Send path (`prepareTransfer` / `signAndSend`): Send checks, simulation, real fee, swipe to confirm, and the per-send cap re-checked on the exact bytes signed. The confirm screen shows a live countdown to `expiresAt` (60 min) and blocks the swipe once it passes. If `depositMemo` is non-null it is shown and sending is blocked, because the beta send path only signs a plain transfer (no memo instruction).
+5. Status: `GET /api/xchain/status?id=` → `GET /swap/{txid}/status-lite` with `X-Swap-Token: <ownerToken>`. States `awaiting_deposit → swapping → complete|completed`, or `failed` (expired unfunded, or failed after `depositSeen` → refund) / `refund`; the screen explains each. The screen polls every 30 s (backing off to 2 min) as the fallback for the webhook. Recent swaps are kept on the device (`solportal.xchain.swaps.v1`).
+6. Webhook: `POST /api/xchain/webhook` receives Instaswap's state changes (set the URL `https://app.solportalwallet.com/api/xchain/webhook` in Partner CMS → Whitelisting → Webhooks). It verifies `X-Instaswap-Signature: sha256=<hex HMAC-SHA256(INSTASWAP_WEBHOOK_SECRET, raw body)>` in constant time, then updates the swap log. When the shared Instaswap budget is used up, the status route answers from the log instead of calling out.
+
+Code: `src/lib/vela/xchain.ts` (pure helpers), `src/lib/vela/xchain.server.ts` + `xchain-handlers.server.ts` (routes, limits, log, webhook), `src/routes/api/xchain/*`, `src/components/vela/mainnet-sol-to-gram.tsx`, `src/lib/vela/partner-ref.ts`.
+
+### Environment (server only; never prefix with `VITE_`)
+
+- `INSTASWAP_AFFILIATE_ID` (**required**): SolPortal's Instaswap affiliate id is `F0S34SJY` (a quote with it returns affiliate name "SolPortalWallet"). Not a secret, but kept server-side. It is sent on every Instaswap call and is how Instaswap credits SolPortal. While unset, every `/api/xchain/*` route except the webhook answers `503 {"reason":"not_configured"}` and the screen says the swap isn't available yet. Set it in Vercel project env (not done by this PR).
+- `INSTASWAP_WEBHOOK_SECRET` (optional): the webhook secret from Partner CMS. Unset = `/api/xchain/webhook` answers 404 and status relies on polling.
+- `INSTASWAP_SUB_AFFILIATES` (optional): maps our partner ref codes to Instaswap sub-affiliate tokens (Partner CMS → Management → Sub-Partner Fees), as JSON `{"gamea":"<token>"}` or `gamea=<token>,gameb=<token>`. A mapped ref sends `X-Sub-Affiliate-Id` on quote, swap and status (status reads for sub-affiliate swaps 403 without it, so the token used is stored with the swap). Instaswap then books and pays per sub-affiliate and adds the sub fee on top; we keep our own log as well.
+- `INSTASWAP_UPSTREAM_PER_MIN` (optional, default 18): one shared per-minute budget for all Instaswap calls. New partner accounts are on probation at 20 requests/min and 3 open (unfunded) swaps; raise this once Instaswap lifts it.
+- `XCHAIN_ADMIN_TOKEN` (optional, 24+ characters): enables the partner report below. Unset = the report answers 404.
+- The swap log uses the same Upstash pair as the rate limits (`KV_REST_API_URL`/`KV_REST_API_TOKEN`, or `UPSTASH_REDIS_REST_*`). Without it, records live in one instance's memory only (local dev / preview), and status reads for swaps created on another instance go out without the owner token.
+
+Limits: per IP, quote 12/min, swap 3/min and 10/hour, status 10/min; plus the shared Instaswap budget above. Quote, swap and status require the app's own same-origin fetch (same check as the paid routes). Instaswap errors pass through with their `reason` (`minimum`, `amount_exceeds_liquidity`, `route_busy_upstream`, `invalid_address`, `address_risky`, `too_many_open_swaps`, …) and `Retry-After` on 429/503. Instaswap also refuses a repeat order to the same recipient/refund address within 10 minutes.
+
+### Partner ref links
+
+Partners (KOLs, communities, games, Telegram channels) get a code of 2-32 letters, digits, `_` or `-`, and share either link:
+
+- `https://t.me/SolPortalWalletbot?start=<code>`: the bot's Open SolPortal button opens the Mini App at `https://app.solportalwallet.com/?ref=<code>`. A `ref_` prefix is accepted and stripped (`?start=ref_<code>`).
+- `https://app.solportalwallet.com/?ref=<code>`: for the web app / PWA.
+- A Mini App direct link with `startapp=<code>` is also read (Telegram passes it as `tgWebAppStartParam`).
+
+The first valid code a device sees is kept in `localStorage` (`solportal.partner-ref.v1`, first touch; a later link doesn't overwrite it) and sent with quotes and swaps from that device. For per-game tracking, give each game its own code and map it in `INSTASWAP_SUB_AFFILIATES`. The server logs each created swap (Instaswap txid, ref code, exact SOL deposit, the fee and affiliate lines from its own quote, created time, latest state and whether a poll or the webhook set it, plus the ownerToken and sub-affiliate token needed for status reads; no wallet addresses) under `xchain:swap:<txid>`, indexed by month in `xchain:month:YYYY-MM`, kept about 13 months.
+
+Monthly report:
+
+```bash
+curl -s -H "Authorization: Bearer $XCHAIN_ADMIN_TOKEN" "https://app.solportalwallet.com/api/xchain/admin?month=2026-12"
+```
+
+It returns, per ref, created swaps and SOL volume, completed swaps and volume, SolPortal's affiliate fee in USD on completed swaps, and `partnerShareUsd` = 50% of that. Swaps without a ref show as `(none)` with no partner share. Tokens are never included. The USD figures come from the quote at swap creation and count swaps whose state reached `complete` (by webhook or poll). Instaswap's affiliate fee is currently 0 until a fee is set in Partner CMS, so shares read 0 until then. Reconcile with the Instaswap Partners Dashboard (which books sub-affiliate swaps separately) before paying partners. Five wrong tokens per IP in 10 minutes get a 429.
 
 ## Requirements
 

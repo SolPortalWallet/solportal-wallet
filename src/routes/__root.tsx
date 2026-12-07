@@ -3,6 +3,7 @@ import { AuthProvider } from "@/lib/auth/provider";
 import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { useEffect } from "react";
 import { startTelegramMiniApp } from "@/lib/telegram/mini-app";
+import { capturePartnerRef } from "@/lib/vela/partner-ref";
 import { installCrashReporter } from "@/lib/vela/crash-report";
 import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
 import { installUpdateCheck } from "@/lib/vela/update-check";
@@ -52,6 +53,10 @@ function CrashReporter() {
   useEffect(() => installCrashReporter(), []);
   // Telegram Mini App (t.me/SolPortalWalletbot): no-op unless Telegram opened the page.
   useEffect(() => startTelegramMiniApp(), []);
+  // Partner ref (?ref=<code> or Telegram start param), kept on the device for SOL -> GRAM swaps.
+  useEffect(() => {
+    capturePartnerRef();
+  }, []);
   // Stale-deploy guard (one reload on a missing chunk) + the light "Update available" check.
   useEffect(() => {
     const offGuard = installChunkReloadGuard();

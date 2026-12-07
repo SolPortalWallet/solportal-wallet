@@ -1,0 +1,407 @@
+/**
+ * SOL -> GRAM (TON) cross-chain swaps through the Instaswap walletless API.
+ *
+ * Pure helpers shared by the /api/xchain/* routes, the "SOL to GRAM" screen and the tests.
+ * Non-custodial: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
+ * transfer to it through the normal Send path (same per-send cap), and Instaswap delivers native
+ * GRAM to the user's own TON address. The refund address is the user's own SOL address.
+ *
+ * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
+ */
+import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
+
+export const INSTASWAP_API = "https://walletlessapi.instaswap.com";
+/** Instaswap token ids (lowercase network.token, from GET /tokens-lite). */
+export const XCHAIN_FROM = "sol.sol";
+export const XCHAIN_TO = "ton.gram";
+/** Share of SolPortal's Instaswap affiliate fee paid to the partner who referred the swap. */
+export const PARTNER_SHARE = 0.5;
+/** Same cap as a plain mainnet Send: the deposit IS a plain Send. */
+export const XCHAIN_MAX_SOL = MAINNET_SEND_CAP_SOL;
+
+/* ---------------- amounts ---------------- */
+
+/** "0.25" -> "0.25" (normalized decimal string, max 9 decimals, > 0, <= send cap), else null. */
+export function parseXchainAmount(input: unknown): string | null {
+  if (typeof input !== "string" && typeof input !== "number") return null;
+  const s = String(input).trim();
+  if (!/^\d{1,6}(\.\d{1,9})?$/.test(s) && !/^\.\d{1,9}$/.test(s)) return null;
+  const n = Number(s);
+  if (!Number.isFinite(n) || n <= 0 || n > XCHAIN_MAX_SOL + 1e-12) return null;
+  const [whole = "0", frac = ""] = s.split(".");
+  const w = String(Number(whole || "0"));
+  const f = frac.replace(/0+$/, "");
+  return f ? `${w}.${f}` : w;
+}
+
+/** Number from a string or number field, else null. */
+export function toNum(v: unknown): number | null {
+  if (typeof v === "number") return Number.isFinite(v) ? v : null;
+  if (typeof v === "string" && v.trim() !== "") {
+    const n = Number(v);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+/* ---------------- TON address ---------------- */
+
+function crc16Xmodem(bytes: Uint8Array): number {
+  let crc = 0;
+  for (const b of bytes) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc;
+}
+
+function decodeBase64Any(s: string): Uint8Array | null {
+  try {
+    const std = s.replace(/-/g, "+").replace(/_/g, "/");
+    const bin = atob(std);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+export type TonAddressCheck = { ok: true; address: string; bounceable: boolean | null } | { ok: false; error: string };
+
+/**
+ * Format check for a TON mainnet basechain address: the 48-character user-friendly form
+ * (UQ… / EQ…, base64 or base64url, CRC16 checked) or the raw form 0:<64 hex>. Testnet and
+ * masterchain (-1) addresses are refused. A format check can't tell a personal wallet from an
+ * exchange or game deposit address; the screen warns about that separately.
+ */
+export function validateTonAddress(value: unknown): TonAddressCheck {
+  const v = typeof value === "string" ? value.trim() : "";
+  if (!v) return { ok: false, error: "Enter your TON wallet address." };
+  if (/^-?\d+:[0-9a-fA-F]{64}$/.test(v)) {
+    if (!v.startsWith("0:")) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
+    return { ok: true, address: v.toLowerCase(), bounceable: null };
+  }
+  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v)) return { ok: false, error: "That isn't a valid TON address." };
+  const bytes = decodeBase64Any(v);
+  if (!bytes || bytes.length !== 36) return { ok: false, error: "That isn't a valid TON address." };
+  const crc = crc16Xmodem(bytes.subarray(0, 34));
+  if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35]) {
+    return { ok: false, error: "That TON address has a typo (checksum failed). Copy it again from your wallet." };
+  }
+  const tag = bytes[0]!;
+  if (tag & 0x80) return { ok: false, error: "That's a TON testnet address. Use your mainnet wallet address." };
+  if (tag !== 0x11 && tag !== 0x51) return { ok: false, error: "That isn't a valid TON address." };
+  if (bytes[1] !== 0x00) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
+  return { ok: true, address: v, bounceable: tag === 0x11 };
+}
+
+/* ---------------- partner ref codes ---------------- */
+
+/** Partner ref code: 2-32 of A-Z a-z 0-9 _ - (fits a Telegram start param). Lowercased. */
+export function parseRefCode(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim();
+  if (!/^[A-Za-z0-9_-]{2,32}$/.test(v)) return null;
+  return v.toLowerCase();
+}
+
+/** Telegram start payloads may carry a "ref_" / "ref-" prefix (t.me/SolPortalWalletbot?start=ref_abc). */
+export function refFromStartParam(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const v = value.trim().replace(/^ref[_-]/i, "");
+  return parseRefCode(v);
+}
+
+/* ---------------- Instaswap payloads ---------------- */
+
+export type FeeItem = { type: string; asset: string | null; amountUsd: number | null };
+
+export type XchainQuote = {
+  amountSol: string;
+  estimatedOut: number;
+  estimatedOutUsd: number | null;
+  /** Exact deposit Instaswap expects for this quote (depositAmountExact), as a decimal string. */
+  depositAmountExact: string | null;
+  depositAmountUsd: number | null;
+  etaSeconds: number | null;
+  /** Route minimum in SOL (minMaxInfo.minimum), null when not reported. */
+  minAmountSol: number | null;
+  minAmountUsd: number | null;
+  fees: FeeItem[];
+  /** Sum of all fee items in USD (network + instaswap + affiliate + sub-affiliate), null when none are priced. */
+  feeUsd: number | null;
+  /** SolPortal's affiliate fee line, in USD. */
+  affiliateUsd: number | null;
+};
+
+function feeItems(raw: unknown): FeeItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.slice(0, 12).flatMap((f) => {
+    if (!f || typeof f !== "object") return [];
+    const r = f as Record<string, unknown>;
+    const type = typeof r.type === "string" ? r.type.slice(0, 32) : "fee";
+    const asset = typeof r.asset === "string" ? r.asset.slice(0, 16) : null;
+    return [{ type, asset, amountUsd: toNum(r.amountUsd) }];
+  });
+}
+
+function sumUsd(items: FeeItem[], pick: (f: FeeItem) => boolean): number | null {
+  const priced = items.filter((f) => pick(f) && f.amountUsd !== null);
+  if (!priced.length) return null;
+  return priced.reduce((s, f) => s + (f.amountUsd ?? 0), 0);
+}
+
+/** Decimal string for a SOL amount field (string or number), max 9 decimals, else null. */
+export function solDecimal(v: unknown): string | null {
+  const n = toNum(v);
+  if (n === null || n <= 0) return null;
+  const s = typeof v === "string" ? v.trim() : n.toFixed(9).replace(/\.?0+$/, "");
+  return /^\d+(\.\d{1,9})?$/.test(s) ? s : null;
+}
+
+/** Keeps only the documented quote-lite fields (minMaxInfo requested). Null when there's no usable estimate. */
+export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const estimatedOut = toNum(r.estimatedOut);
+  if (estimatedOut === null || estimatedOut <= 0) return null;
+  const fees = feeItems(r.feeBreakdown);
+  const mm = r.minMaxInfo && typeof r.minMaxInfo === "object" ? (r.minMaxInfo as Record<string, unknown>) : {};
+  return {
+    amountSol,
+    estimatedOut,
+    estimatedOutUsd: toNum(r.estimatedOutUsd),
+    depositAmountExact: solDecimal(r.depositAmountExact ?? r.depositAmount),
+    depositAmountUsd: toNum(r.depositAmountUsd),
+    etaSeconds: toNum(r.etaSeconds),
+    minAmountSol: toNum(mm.minimum),
+    minAmountUsd: toNum(mm.minimumUsd),
+    fees,
+    feeUsd: sumUsd(fees, () => true),
+    affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
+  };
+}
+
+/** What the client gets back from /api/xchain/swap. The ownerToken stays on the server. */
+export type XchainSwap = {
+  id: string;
+  depositAddress: string;
+  /** depositAmountExact: the exact SOL to send. */
+  depositAmount: string;
+  /** Non-null means the deposit must carry this memo. The beta send path can't attach one, so the screen shows it and blocks sending. */
+  depositMemo: string | null;
+  estimatedOut: number | null;
+  etaSeconds: number | null;
+  /** ISO time the deposit address expires (Instaswap: 60 min). */
+  expiresAt: string | null;
+};
+
+export type SwapTrim = { ok: true; swap: XchainSwap; ownerToken: string | null } | { ok: false; error: string };
+
+/** Largest drift allowed between the amount asked and depositAmountExact (route rounding), as a fraction. */
+export const DEPOSIT_DRIFT = 0.01;
+
+function isoOrNull(v: unknown): string | null {
+  if (typeof v !== "string" && typeof v !== "number") return null;
+  const t = new Date(v).getTime();
+  return Number.isFinite(t) ? new Date(t).toISOString() : null;
+}
+
+/**
+ * Validates a swap-lite reply: txid, one Solana deposit address (top level, or a single depositInfo
+ * entry), depositAmountExact within DEPOSIT_DRIFT of the ask and within the send cap, memo surfaced.
+ */
+export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
+  if (!raw || typeof raw !== "object") return { ok: false, error: "Swap provider sent an empty reply." };
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.txid === "string" ? r.txid : typeof r.id === "string" ? r.id : "";
+  if (!isSwapId(id)) return { ok: false, error: "Swap provider didn't return a swap id." };
+  const infos = Array.isArray(r.depositInfo) ? r.depositInfo : [];
+  if (infos.length > 1) return { ok: false, error: "Swap provider returned more than one deposit address." };
+  const info = (infos[0] && typeof infos[0] === "object" ? infos[0] : {}) as Record<string, unknown>;
+  const pick = (k: string) => (r[k] !== undefined && r[k] !== null ? r[k] : info[k]);
+  const depositAddress = String(pick("depositAddress") ?? "").trim();
+  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(depositAddress)) return { ok: false, error: "Swap provider returned an invalid Solana deposit address." };
+  const net = typeof info.depositNetwork === "string" ? info.depositNetwork.toLowerCase() : "sol";
+  const tok = typeof info.depositToken === "string" ? info.depositToken.toLowerCase() : "sol";
+  if (net !== "sol" || tok !== "sol") return { ok: false, error: "Swap provider asked for a deposit that isn't SOL on Solana." };
+  const exact = solDecimal(pick("depositAmountExact") ?? pick("depositAmount")) ?? amountSol;
+  const asked = Number(amountSol);
+  if (Math.abs(Number(exact) - asked) > asked * DEPOSIT_DRIFT || Number(exact) > XCHAIN_MAX_SOL + 1e-12) {
+    return { ok: false, error: "Swap provider asked for a different deposit amount. Nothing was sent." };
+  }
+  const memoRaw = pick("depositMemo");
+  const depositMemo = memoRaw === undefined || memoRaw === null || String(memoRaw).trim() === "" ? null : String(memoRaw).slice(0, 128);
+  const ownerToken = typeof r.ownerToken === "string" && r.ownerToken.length <= 512 ? r.ownerToken : null;
+  return {
+    ok: true,
+    ownerToken,
+    swap: {
+      id,
+      depositAddress,
+      depositAmount: exact,
+      depositMemo,
+      estimatedOut: toNum(r.estimatedOut),
+      etaSeconds: toNum(r.etaSeconds),
+      expiresAt: isoOrNull(pick("expiresAt") ?? r.expires_at),
+    },
+  };
+}
+
+export function isSwapId(id: unknown): id is string {
+  return typeof id === "string" && /^[A-Za-z0-9_-]{4,64}$/.test(id);
+}
+
+/** Lifecycle: awaiting_deposit -> (deposit_detected) -> swapping -> complete, or failed / refund. */
+export const XCHAIN_STEPS = ["awaiting_deposit", "deposit_detected", "swapping", "complete"] as const;
+export type XchainState = (typeof XCHAIN_STEPS)[number] | "failed" | "refund" | "expired" | "unknown";
+
+export function normalizeState(raw: unknown, expired?: unknown): XchainState {
+  const s = typeof raw === "string" ? raw.toLowerCase() : "";
+  if ((XCHAIN_STEPS as readonly string[]).includes(s)) return s as XchainState;
+  if (s === "completed" || s === "success") return "complete";
+  if (s === "refund" || s === "refunded") return "refund";
+  // Docs: failed means either the address expired unfunded, or a deposit was seen and is being refunded.
+  if (s === "failed") return expired === true ? "expired" : "failed";
+  if (s === "expired" || expired === true) return "expired";
+  return "unknown";
+}
+
+export function isFinalState(s: XchainState): boolean {
+  return s === "complete" || s === "failed" || s === "refund" || s === "expired";
+}
+
+export type XchainStatus = {
+  id: string;
+  state: XchainState;
+  depositSeen: boolean;
+  expectedOut: number | null;
+  actualOut: number | null;
+  expiresAt: string | null;
+  depositTxUrl: string | null;
+  payoutTxUrl: string | null;
+};
+
+function httpsUrl(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Status-lite reply, trimmed. Addresses are dropped (the client already knows its own). */
+export function trimStatus(id: string, raw: unknown): XchainStatus | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  return {
+    id,
+    state: normalizeState(r.state ?? r.status, r.expired),
+    depositSeen: r.depositSeen === true,
+    expectedOut: toNum(r.expected_output ?? r.estimatedOut),
+    actualOut: toNum(r.actual_output ?? r.actualOut),
+    expiresAt: isoOrNull(r.expiresAt) ?? (typeof r.expires_at === "string" ? r.expires_at.slice(0, 64) : null),
+    depositTxUrl: httpsUrl(r.depositExplorerUrl),
+    payoutTxUrl: httpsUrl(r.withdrawExplorerUrl),
+  };
+}
+
+/** Upstream error text, short and plain. */
+export function upstreamError(raw: unknown, fallback: string): { error: string; reason: string | null } {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const msg = typeof r.error === "string" ? r.error : typeof r.message === "string" ? r.message : fallback;
+  const reason = typeof r.reason === "string" ? r.reason.slice(0, 64) : null;
+  return { error: msg.replace(/[\r\n]+/g, " ").slice(0, 200), reason };
+}
+
+/* ---------------- partner ledger ---------------- */
+
+/** One created swap as logged server-side. No wallet addresses. */
+export type SwapRecord = {
+  id: string;
+  ref: string | null;
+  amountSol: number;
+  depositUsd: number | null;
+  feeUsd: number | null;
+  affiliateUsd: number | null;
+  estimatedOut: number | null;
+  createdAt: number;
+  state: XchainState;
+  updatedAt: number;
+  /** Instaswap ownerToken (server-only; needed for status reads). Never sent to the browser. */
+  ownerToken?: string | null;
+  /** Instaswap sub-affiliate token the swap was created under (server-only). */
+  subAffiliateId?: string | null;
+  /** Where the latest state came from. */
+  stateSource?: "poll" | "webhook";
+};
+
+/** "2026-12" in UTC. */
+export function monthKey(ts: number): string {
+  return new Date(ts).toISOString().slice(0, 7);
+}
+
+export function isMonthKey(v: unknown): v is string {
+  return typeof v === "string" && /^\d{4}-(0[1-9]|1[0-2])$/.test(v);
+}
+
+export type RefTotals = {
+  ref: string;
+  swaps: number;
+  volumeSol: number;
+  completedSwaps: number;
+  completedVolumeSol: number;
+  /** SolPortal's affiliate fee (USD, from the quote at creation) on completed swaps. */
+  affiliateUsd: number;
+  /** PARTNER_SHARE of affiliateUsd. 0 for swaps without a ref. */
+  partnerShareUsd: number;
+  /** Completed swaps whose quote carried no affiliate fee line (share not computable). */
+  unpricedCompleted: number;
+};
+
+export const NO_REF = "(none)";
+
+const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
+
+/** Per-ref totals for one month. Only completed swaps earn a partner share. */
+export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; totals: Omit<RefTotals, "ref"> } {
+  const by = new Map<string, RefTotals>();
+  for (const r of records) {
+    const ref = r.ref ?? NO_REF;
+    const t = by.get(ref) ?? { ref, swaps: 0, volumeSol: 0, completedSwaps: 0, completedVolumeSol: 0, affiliateUsd: 0, partnerShareUsd: 0, unpricedCompleted: 0 };
+    t.swaps += 1;
+    t.volumeSol += r.amountSol;
+    if (r.state === "complete") {
+      t.completedSwaps += 1;
+      t.completedVolumeSol += r.amountSol;
+      if (r.affiliateUsd === null) t.unpricedCompleted += 1;
+      else t.affiliateUsd += r.affiliateUsd;
+    }
+    by.set(ref, t);
+  }
+  const refs = [...by.values()]
+    .map((t) => ({
+      ...t,
+      volumeSol: round(t.volumeSol, 9),
+      completedVolumeSol: round(t.completedVolumeSol, 9),
+      affiliateUsd: round(t.affiliateUsd, 4),
+      partnerShareUsd: t.ref === NO_REF ? 0 : round(t.affiliateUsd * PARTNER_SHARE, 4),
+    }))
+    .sort((a, b) => b.affiliateUsd - a.affiliateUsd || a.ref.localeCompare(b.ref));
+  const totals = refs.reduce(
+    (s, t) => ({
+      swaps: s.swaps + t.swaps,
+      volumeSol: round(s.volumeSol + t.volumeSol, 9),
+      completedSwaps: s.completedSwaps + t.completedSwaps,
+      completedVolumeSol: round(s.completedVolumeSol + t.completedVolumeSol, 9),
+      affiliateUsd: round(s.affiliateUsd + t.affiliateUsd, 4),
+      partnerShareUsd: round(s.partnerShareUsd + t.partnerShareUsd, 4),
+      unpricedCompleted: s.unpricedCompleted + t.unpricedCompleted,
+    }),
+    { swaps: 0, volumeSol: 0, completedSwaps: 0, completedVolumeSol: 0, affiliateUsd: 0, partnerShareUsd: 0, unpricedCompleted: 0 },
+  );
+  return { refs, totals };
+}
