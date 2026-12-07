@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { encode } from "uqr";
 import { AlertTriangle, Copy, ExternalLink } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
-import { GhostButton } from "@/components/vela/ui";
+import { GhostButton, HScrollFade } from "@/components/vela/ui";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -68,9 +68,9 @@ export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; on
   }
 
   return (
-    <div className="mt-4 rounded-card border border-line bg-surface p-4">
+    <div className="mt-4 rounded-2xl bg-[#18181B] p-4">
       <p className="text-xs font-medium text-muted">Your addresses</p>
-      <div role="tablist" aria-label="Network" className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+      <HScrollFade role="tablist" aria-label="Network" fadeFrom="#18181B" className="mt-2 pb-1">
         {RECEIVE_CHAINS.map((c) => {
           const on = c.id === chain;
           return (
@@ -80,20 +80,20 @@ export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; on
               role="tab"
               aria-selected={on}
               onClick={() => setChain(c.id)}
-              className={`h-9 shrink-0 rounded-full border px-3 text-sm font-medium ${on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-bg text-fg"}`}
+              className={`h-11 shrink-0 rounded-full px-3 text-sm font-medium ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"}`}
             >
               {c.name}
             </button>
           );
         })}
-      </div>
+      </HScrollFade>
 
       {chain !== "sol" && multi?.kind === "no-phrase" ? (
-        <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">
+        <p className="mt-4 rounded-2xl bg-[#0E0E10] px-3 py-3 text-xs text-muted">
           {NO_PHRASE_NOTE}
         </p>
       ) : chain !== "sol" && multi?.kind === "locked" ? (
-        <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>
+        <p className="mt-4 rounded-2xl bg-[#0E0E10] px-3 py-3 text-xs text-muted">Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>
       ) : !address ? (
         <p className="mt-4 text-xs text-muted">Making your {info?.name} address on this device…</p>
       ) : (
