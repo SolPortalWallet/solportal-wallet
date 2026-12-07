@@ -1,0 +1,81 @@
+/**
+ * What a game/channel partner sees about their own referrals (bot /partner and the /partner page).
+ * Built from the same per-ref monthly totals as /api/xchain/admin, cut down to one ref and to counts and
+ * USD sums: never other partners, wallet addresses, txids or owner tokens.
+ *
+ * Earnings shown = the partner's own Sub-Partner Fee (Instaswap X-Sub-Affiliate-Id) on completed swaps,
+ * estimated from the quote at swap creation. SolPortal's own fee is not part of it.
+ */
+import { summarizeMonth, type SwapRecord } from "@/lib/vela/xchain";
+
+export const BOT_LINK = "https://t.me/SolPortalWalletbot";
+export const APP_LINK = "https://app.solportalwallet.com";
+
+export type MonthStats = {
+  month: string;
+  swapsStarted: number;
+  swapsCompleted: number;
+  volumeUsd: number;
+  earningsUsd: number;
+};
+
+export type PartnerStats = {
+  ref: string;
+  links: { telegram: string; web: string };
+  thisMonth: MonthStats;
+  lastMonth: MonthStats;
+};
+
+export function partnerLinks(ref: string): PartnerStats["links"] {
+  const c = encodeURIComponent(ref);
+  return { telegram: `${BOT_LINK}?start=${c}`, web: `${APP_LINK}/?ref=${c}` };
+}
+
+/** One ref's numbers for one month. Records for other refs are ignored. */
+export function monthStatsFor(ref: string, month: string, records: SwapRecord[]): MonthStats {
+  const own = records.filter((r) => r.ref === ref);
+  const t = summarizeMonth(own).refs.find((x) => x.ref === ref);
+  return {
+    month,
+    swapsStarted: t?.swaps ?? 0,
+    swapsCompleted: t?.completedSwaps ?? 0,
+    volumeUsd: t?.completedVolumeUsd ?? 0,
+    earningsUsd: t?.subFeeUsd ?? 0,
+  };
+}
+
+const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function monthName(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleString("en-US", { month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function block(label: string, m: MonthStats): string {
+  return [
+    `${label} (${monthName(m.month)}):`,
+    `• Swaps started: ${m.swapsStarted}`,
+    `• Swaps completed: ${m.swapsCompleted}`,
+    `• Volume (completed): ${usd(m.volumeUsd)}`,
+    `• Est. earnings: ${usd(m.earningsUsd)}`,
+  ].join("\n");
+}
+
+/** Plain-text bot reply (no parse_mode, so nothing needs escaping). */
+export function partnerMessage(s: PartnerStats): string {
+  return [
+    `SolPortal partner: ${s.ref}`,
+    "",
+    "Your SOL → GRAM links:",
+    s.links.telegram,
+    s.links.web,
+    "",
+    block("This month", s.thisMonth),
+    "",
+    block("Last month", s.lastMonth),
+    "",
+    "Months are UTC. Earnings are your Sub-Partner Fee on completed swaps, estimated from quotes; Instaswap's Partners Dashboard is final.",
+  ].join("\n");
+}
+
+export const NOT_A_PARTNER_TEXT = "This Telegram account isn't set up as a SolPortal partner. Message @solportalwallet if you'd like a partner link.";

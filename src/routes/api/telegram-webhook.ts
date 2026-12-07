@@ -2,6 +2,8 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { refFromStartParam } from "@/lib/vela/xchain";
+import { partnerRefFor, statsForRef } from "@/lib/vela/partner-stats.server";
+import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
@@ -10,6 +12,8 @@ import { refFromStartParam } from "@/lib/vela/xchain";
  *                                      /start, /open, /help reply with an "Open SolPortal" Mini App button.
  *                                      "/start <code>" (t.me/SolPortalWalletbot?start=<code>) opens it with ?ref=<code>
  *                                      so a partner's SOL -> GRAM referrals are attributed.
+ *                                      /partner shows the caller's own ref links and stats, only for Telegram user ids
+ *                                      mapped in XCHAIN_PARTNERS; everyone else gets a short "not a partner" reply.
  *                                      /support offers an optional tip in Telegram Stars (XTR); /terms and
  *                                      /paysupport answer as Telegram's Stars checklist requires.
  *  POST /api/telegram-webhook?setup=1  Registers this URL with Telegram (setWebhook + setMyCommands).
@@ -84,6 +88,20 @@ export function replyFor(text: string): Reply | null {
   return null;
 }
 
+/** /partner reply: the caller's own stats when their Telegram id is a mapped partner, else a short refusal. */
+export async function partnerReply(fromId: number | undefined, now = Date.now()): Promise<string> {
+  if (typeof fromId !== "number") return NOT_A_PARTNER_TEXT;
+  const ref = partnerRefFor(fromId);
+  if (!ref) return NOT_A_PARTNER_TEXT;
+  const rate = await getRateStore().consume(now, [{ key: `tgpartner:${fromId}`, limit: 10, windowMs: 60_000 }]);
+  if (!rate.ok) return "Too many requests. Try again in a minute.";
+  try {
+    return partnerMessage(await statsForRef(ref, now));
+  } catch {
+    return "Partner stats are unavailable right now. Try again shortly.";
+  }
+}
+
 async function tg(token: string, method: string, body: unknown, f: typeof fetch): Promise<Response> {
   return f(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
@@ -134,6 +152,7 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   type Update = {
     message?: {
       chat?: { id?: number; type?: string };
+      from?: { id?: number; is_bot?: boolean };
       text?: string;
       successful_payment?: { currency?: string; total_amount?: number; invoice_payload?: string };
     };
@@ -196,6 +215,10 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
 
   const text = msg.text;
   if (typeof text !== "string") return Response.json({ ok: true });
+  if (text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase() === "/partner") {
+    await tg(token, "sendMessage", { chat_id: chatId, text: await partnerReply(msg.from?.id, now), disable_web_page_preview: true }, f).catch(() => null);
+    return Response.json({ ok: true });
+  }
   const reply = replyFor(text);
   if (reply) {
     const keyboard = reply.button
