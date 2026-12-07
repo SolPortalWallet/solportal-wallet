@@ -9,7 +9,7 @@ import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
-import type { XchainTargetId } from "@/lib/vela/xchain-targets";
+import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import {
   holdingKeyFor,
@@ -198,8 +198,8 @@ type Ephemeral = {
   lastSignature: string | null;
   watchAddress: string | null;
   swapPrefill: SwapPrefill | null;
-  /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker: the mainnet wallet opens Swap to other chains on it. */
-  xchainTarget: XchainTargetId | null;
+  /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker or the Market: the mainnet wallet opens Swap to other chains on it. */
+  xchainTarget: XchainDestination | null;
 };
 
 type Actions = {
@@ -236,7 +236,7 @@ type Actions = {
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
   /** Open the mainnet wallet's Swap to other chains (Instaswap) panel with this coin selected. */
-  openXchain: (target: XchainTargetId) => void;
+  openXchain: (target: XchainDestination) => void;
   clearXchainTarget: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */

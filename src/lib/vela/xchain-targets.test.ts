@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGET_IDS, XCHAIN_TARGETS, isXchainTarget, matchOtherChainCoins, matchTonCoins, parseXchainTarget, targetChain, targetLabel, targetSymbol, targetsOnChain } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGET_IDS, XCHAIN_TARGETS, chainForXchainId, destinationForTarget, isXchainTarget, matchOtherChainCoins, matchTonCoins, parseXchainTarget, parseXchainToId, resolveXchainTo, targetChain, targetLabel, targetSymbol, targetsOnChain } from "./xchain-targets.ts";
 import { XCHAIN_TO, validateXchainRecipient } from "./xchain.ts";
 
 const ids = (q: string) => matchTonCoins(q).map((t) => t.id);
@@ -37,6 +37,22 @@ describe("xchain targets whitelist", () => {
     assert.equal(targetLabel("bsc.bnb"), "BNB on BNB Chain");
     assert.equal(targetLabel("base.eth"), "ETH on Base");
     assert.equal(targetLabel("btc.btc"), "BTC on Bitcoin");
+    assert.equal(targetSymbol("eth.pepe"), "PEPE");
+    assert.equal(targetLabel("eth.pepe"), "PEPE on Ethereum");
+    assert.equal(targetChain("eth.pepe").id, "eth");
+    assert.equal(chainForXchainId("arb.usdc"), null);
+  });
+
+  it("gates a destination id: format and network first, list membership second", () => {
+    assert.equal(parseXchainToId(undefined), "ton.gram");
+    assert.equal(parseXchainToId(" ETH.PEPE "), "eth.pepe");
+    for (const bad of ["sol.sol", "tron.usdt", "arb.usdc", "ton", "eth", "eth.", 5, {}]) assert.equal(parseXchainToId(bad), null, String(bad));
+    const list = new Set(["eth.pepe", "eth.dai", "ton.gram"]);
+    assert.equal(resolveXchainTo("eth.pepe", list), "eth.pepe");
+    assert.equal(resolveXchainTo("eth.usdt", list), null, "USDT is real but this list does not carry it");
+    assert.equal(resolveXchainTo("eth.usdt", null), "eth.usdt", "no list: curated targets still pass");
+    assert.equal(resolveXchainTo("eth.pepe", null), null, "no list: anything else waits for the list");
+    assert.deepEqual(destinationForTarget("eth.usdt"), { id: "eth.usdt", chain: "eth", symbol: "USDT", name: "Tether USD on Ethereum", native: false });
   });
 
   it("groups targets by network", () => {
@@ -52,13 +68,13 @@ describe("xchain targets whitelist", () => {
     const EVM = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
     const TON = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
     const BTC = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
-    assert.deepEqual(validateXchainRecipient("eth.eth", ` ${EVM} `), { ok: true, address: EVM, needsServerCheck: true });
-    assert.deepEqual(validateXchainRecipient("bsc.usdt", EVM.toLowerCase()), { ok: true, address: EVM.toLowerCase(), needsServerCheck: false });
-    assert.deepEqual(validateXchainRecipient("btc.btc", BTC.toUpperCase()), { ok: true, address: BTC, needsServerCheck: false });
-    assert.equal(validateXchainRecipient("btc.btc", "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297").ok, true, "taproot (BIP350 vector)");
-    assert.deepEqual(validateXchainRecipient("ton.gram", TON), { ok: true, address: TON, needsServerCheck: false });
-    for (const [to, v] of [["eth.eth", TON], ["eth.eth", BTC], ["btc.btc", EVM], ["ton.ton", EVM], ["base.eth", "0x123"], ["btc.btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"], ["btc.btc", "bc1QCR8te4kr609gcawutmrza0j4xv80jy8z306fyu"]] as const)
-      assert.equal(validateXchainRecipient(to, v).ok, false, `${to} ${v}`);
+    assert.deepEqual(validateXchainRecipient("eth", ` ${EVM} `), { ok: true, address: EVM, needsServerCheck: true });
+    assert.deepEqual(validateXchainRecipient("bsc", EVM.toLowerCase()), { ok: true, address: EVM.toLowerCase(), needsServerCheck: false });
+    assert.deepEqual(validateXchainRecipient("btc", BTC.toUpperCase()), { ok: true, address: BTC, needsServerCheck: false });
+    assert.equal(validateXchainRecipient("btc", "bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297").ok, true, "taproot (BIP350 vector)");
+    assert.deepEqual(validateXchainRecipient("ton", TON), { ok: true, address: TON, needsServerCheck: false });
+    for (const [chain, v] of [["eth", TON], ["eth", BTC], ["btc", EVM], ["ton", EVM], ["base", "0x123"], ["btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"], ["btc", "bc1QCR8te4kr609gcawutmrza0j4xv80jy8z306fyu"]] as const)
+      assert.equal(validateXchainRecipient(chain, v).ok, false, `${chain} ${v}`);
   });
 });
 

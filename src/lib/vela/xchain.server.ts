@@ -101,6 +101,39 @@ export function upstreamPerMin(env: NodeJS.Dict<string> = process.env): number {
   return Number.isFinite(n) && n > 0 ? Math.floor(n) : 18;
 }
 
+/* ---------------- Instaswap token list ---------------- */
+
+/**
+ * Ids from GET /tokens-lite ("eth.pepe", "ton.gram", ...), cached ~10 minutes so quote/swap
+ * validation does not fetch the list on every call. Null when the list cannot be loaded: the
+ * caller falls back to the curated targets only.
+ */
+const TOKEN_IDS_TTL_MS = 10 * 60_000;
+let tokenIdsCache: { at: number; ids: Set<string> } | null = null;
+
+export async function loadInstaswapTokenIds(f: typeof fetch = fetch, now = Date.now()): Promise<Set<string> | null> {
+  if (tokenIdsCache && now - tokenIdsCache.at < TOKEN_IDS_TTL_MS) return tokenIdsCache.ids;
+  const u = await instaswap("/tokens-lite", { method: "GET" }, f);
+  const root = u.ok && u.json && typeof u.json === "object" ? (u.json as Record<string, unknown>) : null;
+  const list = Array.isArray(root?.tokens) ? root.tokens : null;
+  if (!list) return null;
+  const ids = new Set<string>();
+  for (const item of list) {
+    if (item && typeof item === "object") {
+      const id = (item as Record<string, unknown>).id;
+      if (typeof id === "string" && id) ids.add(id.toLowerCase());
+    }
+  }
+  if (!ids.size) return null;
+  tokenIdsCache = { at: now, ids };
+  return ids;
+}
+
+/** Test hook: drop the cached token list. */
+export function clearInstaswapTokenIds(): void {
+  tokenIdsCache = null;
+}
+
 /** Spend one call of the shared Instaswap budget. False = over budget (answer 429 without calling). */
 export async function spendInstaswap(now = Date.now(), env: NodeJS.Dict<string> = process.env): Promise<boolean> {
   const r = await getRateStore().consume(now, [{ key: "xchain:upstream", limit: upstreamPerMin(env), windowMs: 60_000 }]);

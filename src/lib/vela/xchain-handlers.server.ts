@@ -4,9 +4,9 @@
  * sends SOL to the deposit address through the normal mainnet Send path.
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
- *   `to` is one of the whitelisted targets (ton.gram default; TON, Ethereum, BNB Chain, Bitcoin and Base coins;
- *   see xchain-targets.ts). recipientAddress is checked for that target's network (validateXchainRecipient +
- *   strictRecipientCheck); anything off the whitelist is 400 bad_target.
+ *   `to` is any Instaswap token id (ton.gram default; any id from GET /tokens-lite on a network the
+ *   sheet supports — TON, Ethereum, BNB Chain, Bitcoin, Base). recipientAddress is checked for that
+ *   network (validateXchainRecipient + strictRecipientCheck); anything else is 400 bad_target.
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
  *   POST /swap-lite   {affiliateId, from, to, amount, recipientAddress, refundAddress, endUserIp?}
  *                     -> txid, ownerToken (shown once; stored server-side), depositAddress,
@@ -16,14 +16,17 @@
  */
 import {
   XCHAIN_FROM,
+  chainForXchainId,
   isFinalState,
   isMonthKey,
   isSwapId,
+  isXchainTarget,
   monthKey,
   normalizeState,
   parseRefCode,
   parseXchainAmount,
-  parseXchainTarget,
+  parseXchainToId,
+  resolveXchainTo,
   summarizeMonth,
   trimQuote,
   trimStatus,
@@ -33,7 +36,6 @@ import {
   PARTNER_SHARE,
   type XchainQuote,
   type XchainStatus,
-  type XchainTargetId,
 } from "@/lib/vela/xchain";
 import {
   NOT_CONFIGURED,
@@ -41,12 +43,14 @@ import {
   adminAuthorized,
   adminConfigured,
   affiliateId,
+  clearInstaswapTokenIds,
   clientIp,
   endUserIp,
   failStatus,
   getLedger,
   guardXchain,
   instaswap,
+  loadInstaswapTokenIds,
   readJsonBody,
   spendInstaswap,
   subAffiliateFor,
@@ -78,11 +82,12 @@ const quoteCache = new Map<string, { at: number; quote: XchainQuote }>();
 export function clearXchainCaches(): void {
   quoteCache.clear();
   statusCache.clear();
+  clearInstaswapTokenIds();
 }
 
 type QuoteResult = { quote: XchainQuote } | { fail: Response };
 
-async function fetchQuote(aff: string, to: XchainTargetId, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
+async function fetchQuote(aff: string, to: string, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
   const now = deps.now ?? Date.now();
   const key = `${to}|${amount}|${sub ?? ""}`;
   const hit = quoteCache.get(key);
@@ -106,6 +111,14 @@ async function fetchQuote(aff: string, to: XchainTargetId, amount: string, sub: 
 
 const BAD_TARGET = () => json({ error: "That coin isn't supported for this swap.", reason: "bad_target" }, 400);
 
+/** Format gate, then the cached token list — skipped for the curated targets, which are always valid. */
+async function resolveTo(v: unknown, deps: Deps): Promise<string | null> {
+  const raw = parseXchainToId(v);
+  if (!raw) return null;
+  if (isXchainTarget(raw)) return raw;
+  return resolveXchainTo(raw, await loadInstaswapTokenIds(deps.fetch, deps.now));
+}
+
 /** POST /api/xchain/quote {amount, to?, ref?}: live SOL -> target-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum. */
 export async function handleQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
@@ -113,7 +126,7 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
   const denied = await guardXchain(request, "quote", deps.now);
   if (denied) return denied;
   const body = await readJsonBody(request);
-  const to = parseXchainTarget(body?.to);
+  const to = await resolveTo(body?.to, deps);
   if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body?.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
@@ -137,14 +150,16 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (denied) return denied;
   const body = await readJsonBody(request);
   if (!body) return json({ error: "Bad request." }, 400);
-  const to = parseXchainTarget(body.to);
+  const to = await resolveTo(body.to, deps);
   if (!to) return BAD_TARGET();
+  const chain = chainForXchainId(to);
+  if (!chain) return BAD_TARGET();
   const amount = parseXchainAmount(body.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
-  const recipient = validateXchainRecipient(to, body.recipientAddress);
+  const recipient = validateXchainRecipient(chain, body.recipientAddress);
   if (!recipient.ok) return json({ error: recipient.error, reason: "bad_recipient" }, 400);
   if (recipient.needsServerCheck) {
-    const strict = await strictRecipientCheck(to, recipient.address);
+    const strict = await strictRecipientCheck(chain, recipient.address);
     if (!strict.ok) return json({ error: strict.error, reason: "bad_recipient" }, 400);
   }
   const refund = validateRecipient(typeof body.refundAddress === "string" ? body.refundAddress : "");

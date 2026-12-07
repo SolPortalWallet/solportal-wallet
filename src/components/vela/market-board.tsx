@@ -1,10 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ChevronDown, Search } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
-import { defaultSort, sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
+import { defaultSort, sortMarketCoins, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
-import type { XchainTargetId } from "@/lib/vela/xchain-targets";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 
@@ -27,7 +26,7 @@ const SORTS: Array<{ id: MarketSortKey; label: string }> = [
   { id: "change", label: "Change" },
 ];
 
-const LOCAL_COIN: Partial<Record<XchainTargetId, string>> = {
+const LOCAL_COIN: Partial<Record<string, string>> = {
   "eth.eth": "/tokens/eth.webp",
   "base.eth": "/tokens/eth.webp",
   "btc.btc": "/tokens/btc.webp",
@@ -136,8 +135,9 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
       });
       return;
     }
-    if (coin.xchainTarget) {
-      openXchain(coin.xchainTarget);
+    const dest = xchainDestinationForCoin(coin);
+    if (dest) {
+      openXchain(dest);
       return;
     }
     setToast("Swap to other chains doesn't offer this coin yet.");

@@ -12,8 +12,9 @@ import {
   XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
   XCHAIN_STEPS,
-  XCHAIN_TARGETS,
+  destinationForTarget,
   isFinalState,
+  isXchainTarget,
   parseXchainAmount,
   targetChain,
   targetLabel,
@@ -21,10 +22,10 @@ import {
   targetsOnChain,
   validateXchainRecipient,
   type XchainChainId,
+  type XchainDestination,
   type XchainQuote,
   type XchainState,
   type XchainStatus,
-  type XchainTargetId,
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuote, fetchXchainStatus, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
@@ -107,7 +108,8 @@ function etaText(sec: number | null): string {
 
 /**
  * "Swap to other chains": SOL -> a coin on TON (GRAM by default, TON, USDT), Ethereum (ETH, USDC, USDT),
- * BNB Chain (BNB, USDT, USDC), Bitcoin (BTC) or Base (ETH) via Instaswap. When the wallet has a recovery
+ * BNB Chain (BNB, USDT, USDC), Bitcoin (BTC) or Base (ETH) via Instaswap — or any other Instaswap token
+ * the Market or token picker hands over (PEPE on Ethereum, say). When the wallet has a recovery
  * phrase the recipient starts as its own address on that network (still editable). The only transaction SolPortal signs is a plain SOL Send to the
  * one-time deposit address Instaswap returns, through the same prepare/sign path (and per-send cap)
  * as Send. Refunds go to this wallet's own SOL address.
@@ -123,15 +125,18 @@ export function SolToGramPanel({
   address: string;
   balance: number | null;
   rentMin: number;
-  /** Coin to receive; set when opened from the Swap token picker. Defaults to GRAM on TON. */
-  initialTarget?: XchainTargetId;
+  /** Coin to receive; set when opened from the Swap token picker or the Market. Defaults to GRAM on TON. */
+  initialTarget?: XchainDestination;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [target, setTarget] = useState<XchainTargetId>(initialTarget ?? DEFAULT_XCHAIN_TARGET);
-  const sym = XCHAIN_TARGETS[target].symbol;
-  const chain = XCHAIN_TARGETS[target].chain;
+  const [target, setTarget] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
+  const sym = target.symbol;
+  const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
+  /** Coin chips for this network: the curated targets, plus the Market coin that opened the sheet when it is not one of them. */
+  const chipDests: XchainDestination[] = targetsOnChain(chain).map((t) => destinationForTarget(t.id));
+  if (!isXchainTarget(target.id) && target.chain === chain) chipDests.push(target);
   const [amount, setAmount] = useState("");
   const [recipient, setRecipient] = useState("");
   /** Last address filled in automatically, so a chain change replaces it but never a pasted one. */
@@ -166,7 +171,7 @@ export function SolToGramPanel({
 
   const amt = parseXchainAmount(amount);
   const lamports = amt ? parseSolToLamports(amt) : null;
-  const recipientCheck = recipient.trim() ? validateXchainRecipient(target, recipient) : null;
+  const recipientCheck = recipient.trim() ? validateXchainRecipient(target.chain, recipient) : null;
   const isOwn = Boolean(own && recipientCheck?.ok && sameAddress(recipientCheck.address, own));
   const check = checkSend({ amountLamports: lamports, balanceLamports: balance, feeLamports: DEFAULT_FEE_LAMPORTS, recipientExists: null, rentMinLamports: rentMin });
   const overCapNow = lamports !== null && overCap(lamports);
@@ -180,7 +185,7 @@ export function SolToGramPanel({
     let live = true;
     const run = () => {
       setQuoting(true);
-      fetchXchainQuote(amt, readPartnerRef()?.code ?? null, ctrl.signal, target).then(
+      fetchXchainQuote(amt, readPartnerRef()?.code ?? null, ctrl.signal, target.id).then(
         (r) => {
           if (!live) return;
           setQuote(r.quote);
@@ -206,7 +211,7 @@ export function SolToGramPanel({
 
   function pickChain(c: XchainChainId) {
     if (c === chain) return;
-    setTarget(targetsOnChain(c)[0]!.id);
+    setTarget(destinationForTarget(targetsOnChain(c)[0]!.id));
     setAck(false);
   }
 
@@ -216,7 +221,7 @@ export function SolToGramPanel({
     setStage({ kind: "creating" });
     try {
       const ref = readPartnerRef()?.code ?? null;
-      const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target });
+      const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target.id });
       const local: LocalSwap = {
         id: r.swap.id,
         ref: r.ref,
@@ -230,7 +235,7 @@ export function SolToGramPanel({
         createdAt: Date.now(),
         sig: null,
         state: "awaiting_deposit",
-        to: target,
+        to: target.id,
       };
       saveLocalSwap(local);
       // Send exactly depositAmountExact. Re-run the Send checks on that amount (balance, rent, cap).
@@ -296,26 +301,26 @@ export function SolToGramPanel({
             })}
           </HScrollFade>
           <div role="radiogroup" aria-label={`Coin to receive on ${net.name}`} className="mt-2 grid grid-cols-3 gap-1.5">
-            {targetsOnChain(chain).map((t) => {
-              const on = t.id === target;
+            {chipDests.map((dest) => {
+              const on = dest.id === target.id;
               return (
                 <button
-                  key={t.id}
+                  key={dest.id}
                   type="button"
                   role="radio"
                   aria-checked={on}
-                  aria-label={targetLabel(t.id)}
+                  aria-label={targetLabel(dest.id)}
                   disabled={stage.kind === "creating"}
-                  onClick={() => setTarget(t.id)}
+                  onClick={() => setTarget(dest)}
                   className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
                 >
-                  {t.symbol}
+                  {dest.symbol}
                 </button>
               );
             })}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Swap SOL for {XCHAIN_TARGETS[target].native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send. Powered by Instaswap.
+            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send. Powered by Instaswap.
           </p>
           <Field label={`Amount (SOL, up to ${XCHAIN_MAX_SOL})`}>
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />

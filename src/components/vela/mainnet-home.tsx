@@ -4,6 +4,7 @@ import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
+import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
@@ -182,7 +183,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 if (row.xchain) {
                   if (otherChains.status === "no-phrase") return setToast(NO_PHRASE_NOTE);
                   writePreference("mainnet");
-                  return openXchain(row.xchain);
+                  return openXchain(destinationForTarget(row.xchain));
                 }
                 // Tap a coin: open mainnet Swap to buy it with SOL (SOL itself: buy with USDC). The flip button sells.
                 writePreference("mainnet");

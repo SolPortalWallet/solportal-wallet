@@ -4,11 +4,13 @@ import { indexInstaswap, type InstaswapToken } from "./instaswap-match.ts";
 import { filterSwappable, parseGeckoPools, sortMarketCoins, withNatives, type MarketCoin } from "./market-coins.ts";
 
 const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+const PEPE = "0x6982508145454ce325ddbe47a25d4ec3d2311933";
 
 function token(partial: Partial<InstaswapToken> & Pick<InstaswapToken, "network" | "symbol">): InstaswapToken {
   return {
     networkName: partial.network,
     name: partial.symbol,
+    id: `${partial.network}.${partial.symbol.toLowerCase()}`,
     contract: null,
     native: !partial.contract,
     usdPrice: 10,
@@ -20,7 +22,9 @@ function token(partial: Partial<InstaswapToken> & Pick<InstaswapToken, "network"
 const index = indexInstaswap([
   token({ network: "eth", symbol: "ETH", native: true, usdPrice: 1500 }),
   token({ network: "eth", symbol: "USDT", contract: USDT, native: false, usdPrice: 1 }),
+  token({ network: "eth", symbol: "PEPE", contract: PEPE, native: false, usdPrice: 0.00001 }),
   token({ network: "btc", symbol: "BTC", native: true, usdPrice: 50000 }),
+  token({ network: "foo", symbol: "FOO", native: true, usdPrice: 1 }),
 ]);
 
 function coin(partial: Partial<MarketCoin> & Pick<MarketCoin, "id" | "network" | "symbol">): MarketCoin {
@@ -87,6 +91,30 @@ describe("market coin list", () => {
     assert.equal(rows[0]?.xchainTarget, "eth.usdt");
     assert.equal(rows[0]?.verified, true);
     assert.equal(rows[1]?.xchainTarget, null);
+  });
+
+  it("every non-solana coin the market returns opens the swap sheet", () => {
+    // The tap handler opens the sheet exactly when xchainTarget is set (Solana
+    // always opens the Jupiter swap). The sheet now takes any Instaswap token, so
+    // PEPE stays in the list with its own target ("eth.pepe"); FOO is a native
+    // on a network the sheet cannot serve, so it never reaches the list.
+    const rows = withNatives(
+      filterSwappable(
+        [
+          coin({ id: "1", network: "eth", symbol: "USDT", address: USDT, name: "Tether" }),
+          coin({ id: "2", network: "eth", symbol: "PEPE", address: PEPE, name: "Pepe" }),
+          coin({ id: "3", network: "sol", symbol: "BONK", address: "BonkMint", name: "Bonk" }),
+        ],
+        index,
+      ),
+      index,
+      "eth",
+    );
+    const opensSheet = (row: MarketCoin) => row.network === "sol" || row.xchainTarget !== null;
+    assert.ok(rows.every(opensSheet));
+    assert.deepEqual(rows.map((row) => row.id), ["1", "2", "3", "eth:native:ETH"]);
+    assert.equal(rows.find((row) => row.id === "2")?.xchainTarget, "eth.pepe");
+    assert.deepEqual(withNatives([], index, "foo"), []);
   });
 
   it("adds the native coin when pools only listed wrapped tokens", () => {

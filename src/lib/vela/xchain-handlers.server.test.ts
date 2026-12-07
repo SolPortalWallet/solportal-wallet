@@ -158,9 +158,9 @@ describe("/api/xchain handlers", () => {
     assert.deepEqual(calls[0]!.body, { affiliateId: AFF, from: "sol.sol", to: "ton.ton", amount: "0.5", minMaxInfo: true });
   });
 
-  it("quote and swap: refuse targets off the whitelist without calling upstream", async () => {
+  it("quote and swap: refuse targets that cannot be a destination, without creating a quote or swap", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
-    for (const [i, to] of (["eth.dai", "tron.usdt", "sol.sol", "ton.notacoin", "base.usdc", 7] as unknown[]).entries()) {
+    for (const [i, to] of (["tron.usdt", "sol.sol", "ton.notacoin", 7] as unknown[]).entries()) {
       const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${i + 1}` };
       const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to }, h), { fetch: f, env });
       assert.equal(q.status, 400, String(to));
@@ -168,7 +168,23 @@ describe("/api/xchain handlers", () => {
       const s = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to, recipientAddress: TON, refundAddress: SOL_SELF }, h), { fetch: f, env });
       assert.equal(s.status, 400, String(to));
     }
-    assert.equal(calls.length, 0);
+    assert.ok(!calls.some((c) => c.url.endsWith("/quote-lite") || c.url.endsWith("/swap-lite")), "no quote or swap was created");
+  });
+
+  it("quote and swap: accept any Instaswap token id from the cached list", async () => {
+    const TOKENS = { tokens: [{ id: "eth.pepe" }, { id: "eth.dai" }, { id: "base.usdc" }, { id: "ton.gram" }] };
+    const { calls, f } = upstream({ "/tokens-lite": { json: TOKENS }, "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "eth.pepe" }), { fetch: f, env, now: 1 });
+    assert.equal(q.status, 200);
+    const quoteCall = calls.find((c) => c.url.endsWith("/quote-lite"))!;
+    assert.equal(quoteCall.body!.to, "eth.pepe");
+    const EVM = "0x9858effd232b4033e47d90003d41ec34ecaeda94";
+    const s = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to: "eth.dai", recipientAddress: EVM, refundAddress: SOL_SELF }), { fetch: f, env, now: 2 });
+    assert.equal(s.status, 200);
+    const swapCall = calls.find((c) => c.url.endsWith("/swap-lite"))!;
+    assert.equal(swapCall.body!.to, "eth.dai");
+    assert.equal(swapCall.body!.recipientAddress, EVM);
+    assert.equal(calls.filter((c) => c.url.endsWith("/tokens-lite")).length, 1, "the list was fetched once and cached");
   });
 
   it("swap: creates a USDT-on-TON order with the same ref, refund and sub-affiliate handling, and logs the target", async () => {

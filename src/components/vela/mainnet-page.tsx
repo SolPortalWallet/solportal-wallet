@@ -73,7 +73,7 @@ import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
-import type { XchainTargetId } from "@/lib/vela/xchain-targets";
+import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -983,7 +983,7 @@ function WalletScreen({
   // A coin on another chain tapped in the Swap token picker lands here: open Swap to other chains on that coin.
   const xchainTarget = useVela((state) => state.xchainTarget);
   const clearXchainTarget = useVela((state) => state.clearXchainTarget);
-  const [gramTarget, setGramTarget] = useState<XchainTargetId | undefined>(undefined);
+  const [gramTarget, setGramTarget] = useState<XchainDestination | undefined>(undefined);
   useEffect(() => {
     if (!xchainTarget) return;
     setSending(false);
