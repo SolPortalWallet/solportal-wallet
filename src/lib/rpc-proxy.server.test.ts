@@ -95,6 +95,25 @@ describe("rpc-proxy.server", () => {
     assert.equal(res.headers.get("access-control-allow-origin"), EXT);
   });
 
+  it("retries an upstream 429 with a short backoff instead of failing the call", async () => {
+    const noSleep = async (_ms: number) => {};
+    let attempts = 0;
+    const flaky = mockFetch((body) => {
+      attempts += 1;
+      return attempts < 3 ? new Response("Too many requests", { status: 429 }) : echo(body);
+    });
+    const res = await handleRpcProxy(req(call("getBalance", 7, ["11111111111111111111111111111111"])), { fetch: flaky.fn, sleep: noSleep });
+    assert.equal(res.status, 200);
+    assert.equal(flaky.calls.length, 3, "two 429s, then the retry that succeeded");
+    assert.deepEqual(JSON.parse(await res.text()), { jsonrpc: "2.0", id: 7, result: { method: "getBalance" } });
+
+    const always = mockFetch(() => new Response("Too many requests", { status: 429 }));
+    const limited = await handleRpcProxy(req(call("getBlockHeight")), { fetch: always.fn, sleep: noSleep });
+    assert.equal(limited.status, 429);
+    assert.equal((await limited.json()).error.code, -32005);
+    assert.equal(always.calls.length, 3, "gives up after three upstream attempts");
+  });
+
   it("rejects a method not on the allowlist with a JSON-RPC error and never calls upstream", async () => {
     const m = mockFetch(echo);
     const res = await handleRpcProxy(req(call("getProgramAccounts", 3)), { fetch: m.fn });
@@ -232,7 +251,7 @@ describe("rpc-proxy.server", () => {
     assert.match(text, /\[redacted\]/);
 
     const limited = mockFetch(() => new Response("Too many requests", { status: 429 }));
-    res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: limited.fn });
+    res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: limited.fn, sleep: async () => {} });
     assert.equal(res.status, 429);
     assert.equal((await res.json()).error.code, -32005);
 
