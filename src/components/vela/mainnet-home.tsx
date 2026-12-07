@@ -4,7 +4,7 @@ import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
-import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
+import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN_ICONS, XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
@@ -13,7 +13,7 @@ import { useLivePrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
-import { SectionLabel } from "@/components/vela/ui";
+import { SectionLabel, TokenMark } from "@/components/vela/ui";
 import { NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
@@ -217,10 +217,22 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               }}
               className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-white/5"
             >
-              <span className="min-w-0">
-                <span className="block font-semibold">{target.symbol}</span>
-                <span className="block truncate text-xs text-muted">
-                  {target.name} · {XCHAIN_CHAINS[target.chain].name}
+              <span className="flex min-w-0 items-center gap-3">
+                <span className="relative shrink-0">
+                  <TokenMark symbol={target.symbol} src={target.icon} />
+                  {target.icon !== XCHAIN_CHAIN_ICONS[target.chain] ? (
+                    <img
+                      src={XCHAIN_CHAIN_ICONS[target.chain]}
+                      alt=""
+                      className="absolute -right-1 -bottom-1 size-4 rounded-full border border-bg bg-bg object-cover"
+                    />
+                  ) : null}
+                </span>
+                <span className="min-w-0">
+                  <span className="block font-semibold">{target.symbol}</span>
+                  <span className="block truncate text-xs text-muted">
+                    {target.native ? XCHAIN_CHAINS[target.chain].name : `on ${XCHAIN_CHAINS[target.chain].name}`}
+                  </span>
                 </span>
               </span>
               <span className="shrink-0 text-xs font-semibold text-[#e0b86a]">Buy with SOL</span>
