@@ -183,6 +183,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
       depositUsd: q.quote.depositAmountUsd,
       feeUsd: q.quote.feeUsd,
       affiliateUsd: q.quote.affiliateUsd,
+      subFeeUsd: sub ? q.quote.subFeeUsd : null,
       estimatedOut: t.swap.estimatedOut ?? q.quote.estimatedOut,
       createdAt: now,
       state: "awaiting_deposit",

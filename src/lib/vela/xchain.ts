@@ -183,7 +183,14 @@ export type XchainQuote = {
   feeUsd: number | null;
   /** SolPortal's affiliate fee line, in USD. */
   affiliateUsd: number | null;
+  /** Sub-affiliate (per-game Sub-Partner Fee) line(s), in USD. Null when the quote has none. */
+  subFeeUsd: number | null;
 };
+
+/** Fee line types Instaswap uses for the sub-affiliate's cut (matched loosely: sub_affiliate, subAffiliate, sub-partner…). */
+export function isSubFeeType(type: string): boolean {
+  return /^sub[\s_-]?(affiliate|partner)/i.test(type);
+}
 
 function feeItems(raw: unknown): FeeItem[] {
   if (!Array.isArray(raw)) return [];
@@ -230,6 +237,7 @@ export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
     fees,
     feeUsd: sumUsd(fees, () => true),
     affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
+    subFeeUsd: sumUsd(fees, (f) => isSubFeeType(f.type)),
   };
 }
 
@@ -377,6 +385,8 @@ export type SwapRecord = {
   depositUsd: number | null;
   feeUsd: number | null;
   affiliateUsd: number | null;
+  /** The ref's Sub-Partner Fee line from the quote (USD). What the partner earns. */
+  subFeeUsd?: number | null;
   estimatedOut: number | null;
   createdAt: number;
   state: XchainState;
@@ -406,11 +416,15 @@ export type RefTotals = {
   volumeSol: number;
   completedSwaps: number;
   completedVolumeSol: number;
+  /** USD value of completed deposits (quote at creation). */
+  completedVolumeUsd: number;
   /** SolPortal's affiliate fee (USD, from the quote at creation) on completed swaps. */
   affiliateUsd: number;
-  /** PARTNER_SHARE of affiliateUsd. 0 for swaps without a ref. */
+  /** PARTNER_SHARE of affiliateUsd. 0 for swaps without a ref. Only relevant if SolPortal shares its own fee. */
   partnerShareUsd: number;
-  /** Completed swaps whose quote carried no affiliate fee line (share not computable). */
+  /** The ref's own Sub-Partner Fee (USD) on completed swaps: what a game/channel partner earns. */
+  subFeeUsd: number;
+  /** Completed swaps whose quote carried no affiliate fee line. */
   unpricedCompleted: number;
 };
 
@@ -418,17 +432,32 @@ export const NO_REF = "(none)";
 
 const round = (n: number, d: number) => Math.round(n * 10 ** d) / 10 ** d;
 
-/** Per-ref totals for one month. Only completed swaps earn a partner share. */
+const EMPTY = (ref: string): RefTotals => ({
+  ref,
+  swaps: 0,
+  volumeSol: 0,
+  completedSwaps: 0,
+  completedVolumeSol: 0,
+  completedVolumeUsd: 0,
+  affiliateUsd: 0,
+  partnerShareUsd: 0,
+  subFeeUsd: 0,
+  unpricedCompleted: 0,
+});
+
+/** Per-ref totals for one month. Only completed swaps count toward volume USD and earnings. */
 export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; totals: Omit<RefTotals, "ref"> } {
   const by = new Map<string, RefTotals>();
   for (const r of records) {
     const ref = r.ref ?? NO_REF;
-    const t = by.get(ref) ?? { ref, swaps: 0, volumeSol: 0, completedSwaps: 0, completedVolumeSol: 0, affiliateUsd: 0, partnerShareUsd: 0, unpricedCompleted: 0 };
+    const t = by.get(ref) ?? EMPTY(ref);
     t.swaps += 1;
     t.volumeSol += r.amountSol;
     if (r.state === "complete") {
       t.completedSwaps += 1;
       t.completedVolumeSol += r.amountSol;
+      t.completedVolumeUsd += r.depositUsd ?? 0;
+      t.subFeeUsd += r.subFeeUsd ?? 0;
       if (r.affiliateUsd === null) t.unpricedCompleted += 1;
       else t.affiliateUsd += r.affiliateUsd;
     }
@@ -439,21 +468,33 @@ export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; tota
       ...t,
       volumeSol: round(t.volumeSol, 9),
       completedVolumeSol: round(t.completedVolumeSol, 9),
+      completedVolumeUsd: round(t.completedVolumeUsd, 2),
       affiliateUsd: round(t.affiliateUsd, 4),
       partnerShareUsd: t.ref === NO_REF ? 0 : round(t.affiliateUsd * PARTNER_SHARE, 4),
+      subFeeUsd: round(t.subFeeUsd, 4),
     }))
-    .sort((a, b) => b.affiliateUsd - a.affiliateUsd || a.ref.localeCompare(b.ref));
+    .sort((a, b) => b.completedVolumeUsd - a.completedVolumeUsd || a.ref.localeCompare(b.ref));
+  const { ref: _ref, ...zero } = EMPTY("");
+  void _ref;
   const totals = refs.reduce(
     (s, t) => ({
       swaps: s.swaps + t.swaps,
       volumeSol: round(s.volumeSol + t.volumeSol, 9),
       completedSwaps: s.completedSwaps + t.completedSwaps,
       completedVolumeSol: round(s.completedVolumeSol + t.completedVolumeSol, 9),
+      completedVolumeUsd: round(s.completedVolumeUsd + t.completedVolumeUsd, 2),
       affiliateUsd: round(s.affiliateUsd + t.affiliateUsd, 4),
       partnerShareUsd: round(s.partnerShareUsd + t.partnerShareUsd, 4),
+      subFeeUsd: round(s.subFeeUsd + t.subFeeUsd, 4),
       unpricedCompleted: s.unpricedCompleted + t.unpricedCompleted,
     }),
-    { swaps: 0, volumeSol: 0, completedSwaps: 0, completedVolumeSol: 0, affiliateUsd: 0, partnerShareUsd: 0, unpricedCompleted: 0 },
+    zero,
   );
   return { refs, totals };
+}
+
+/** The UTC month before `month` ("2026-01" -> "2025-12"). */
+export function previousMonth(month: string): string {
+  const [y, m] = month.split("-").map(Number) as [number, number];
+  return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, "0")}`;
 }

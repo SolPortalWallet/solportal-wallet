@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
+import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
@@ -49,6 +50,8 @@ import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-sess
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
+import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
 import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
 import { Route as ApiXchainStatusRouteImport } from './routes/api/xchain/status'
@@ -64,6 +67,11 @@ const IndexRoute = IndexRouteImport.update({
 const BurnRoute = BurnRouteImport.update({
   id: '/burn',
   path: '/burn',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PartnerRoute = PartnerRouteImport.update({
+  id: '/partner',
+  path: '/partner',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TokenCheckRoute = TokenCheckRouteImport.update({
@@ -256,6 +264,16 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPartnerConfigRoute = ApiPartnerConfigRouteImport.update({
+  id: '/api/partner/config',
+  path: '/api/partner/config',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
+  id: '/api/partner/stats',
+  path: '/api/partner/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiXchainAdminRoute = ApiXchainAdminRouteImport.update({
   id: '/api/xchain/admin',
   path: '/api/xchain/admin',
@@ -290,6 +308,7 @@ const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
@@ -328,6 +347,8 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -338,6 +359,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
@@ -376,6 +398,8 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -387,6 +411,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
@@ -425,6 +450,8 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -437,6 +464,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/burn'
+    | '/partner'
     | '/token-check'
     | '/wrapped'
     | '/xray'
@@ -475,6 +503,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/partner/config'
+    | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -485,6 +515,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/burn'
+    | '/partner'
     | '/token-check'
     | '/wrapped'
     | '/xray'
@@ -523,6 +554,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/partner/config'
+    | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -533,6 +566,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/burn'
+    | '/partner'
     | '/token-check'
     | '/wrapped'
     | '/xray'
@@ -571,6 +605,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/partner/config'
+    | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -582,6 +618,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
+  PartnerRoute: typeof PartnerRoute
   TokenCheckRoute: typeof TokenCheckRoute
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
@@ -620,6 +657,8 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
+  ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
   ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
   ApiXchainStatusRoute: typeof ApiXchainStatusRoute
@@ -642,6 +681,13 @@ declare module '@tanstack/react-router' {
       path: '/burn'
       fullPath: '/burn'
       preLoaderRoute: typeof BurnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/partner': {
+      id: '/partner'
+      path: '/partner'
+      fullPath: '/partner'
+      preLoaderRoute: typeof PartnerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/token-check': {
@@ -910,6 +956,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/partner/config': {
+      id: '/api/partner/config'
+      path: '/api/partner/config'
+      fullPath: '/api/partner/config'
+      preLoaderRoute: typeof ApiPartnerConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/partner/stats': {
+      id: '/api/partner/stats'
+      path: '/api/partner/stats'
+      fullPath: '/api/partner/stats'
+      preLoaderRoute: typeof ApiPartnerStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/xchain/admin': {
       id: '/api/xchain/admin'
       path: '/api/xchain/admin'
@@ -958,6 +1018,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
+  PartnerRoute: PartnerRoute,
   TokenCheckRoute: TokenCheckRoute,
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
@@ -996,6 +1057,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  ApiPartnerConfigRoute: ApiPartnerConfigRoute,
+  ApiPartnerStatsRoute: ApiPartnerStatsRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
   ApiXchainQuoteRoute: ApiXchainQuoteRoute,
   ApiXchainStatusRoute: ApiXchainStatusRoute,
