@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   DEFAULT_FEE_LAMPORTS,
   MAINNET_DAPP_CAP_SOL,
@@ -79,7 +79,7 @@ import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
-import { DangerButton, GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { PasswordMeter } from "@/components/vela/password-meter";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
@@ -183,18 +183,73 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
         }}
       />
     );
-  const switcher = <WalletSwitcher wallets={wallets} active={active} sec={sec} onAdd={() => setAdding("choose")} />;
+  const onAdd = () => setAdding("choose");
+  const switcher = <WalletSwitcher wallets={wallets} active={active} sec={sec} onAdd={onAdd} />;
   if (!keypair || keypair.publicKey.toBase58() !== active.address) return <Unlock key={active.id} wallet={active} switcher={switcher} sec={sec} />;
-  return <WalletScreen key={active.id} wallet={active} keypair={keypair} switcher={switcher} sec={sec} wallets={wallets} />;
+  return <WalletScreen key={active.id} wallet={active} keypair={keypair} onAdd={onAdd} sec={sec} wallets={wallets} />;
 }
 
 /* ---------------- wallet switcher ---------------- */
 
-function WalletSwitcher({ wallets, active, sec, onAdd }: { wallets: MainnetWallet[]; active: MainnetWallet; sec: SecurityState; onAdd: () => void }) {
+function WalletSwitcher({
+  wallets,
+  active,
+  sec,
+  onAdd,
+  variant = "card",
+}: {
+  wallets: MainnetWallet[];
+  active: MainnetWallet;
+  sec: SecurityState;
+  onAdd: () => void;
+  variant?: "card" | "pill";
+}) {
   const [open, setOpen] = useState(false);
   const full = wallets.length >= MAX_MAINNET_WALLETS;
   // Before the one-password setup has run, a new wallet would have nothing to be sealed under.
   const addBlocked = !sec.keyring;
+  const menu = (
+    <WalletMenu
+      wallets={wallets}
+      active={active}
+      sec={sec}
+      full={full}
+      addBlocked={addBlocked}
+      quiet={variant === "pill"}
+      onPick={(id) => {
+        setOpen(false);
+        if (id !== active.id) void switchWallet(id);
+      }}
+      onAdd={() => {
+        setOpen(false);
+        onAdd();
+      }}
+    />
+  );
+  if (variant === "pill") {
+    return (
+      <div className="relative w-full min-w-0" data-testid="wallet-switcher">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-haspopup="listbox"
+          aria-label={`Mainnet wallet: ${active.name}. Switch wallet`}
+          onClick={() => setOpen((o) => !o)}
+          className={`mx-auto flex h-11 max-w-full items-center gap-1.5 rounded-full px-3.5 text-left ${
+            open ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"
+          }`}
+        >
+          <span className="truncate text-[15px] font-semibold">{active.name}</span>
+          <ChevronDown className={`size-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
+        </button>
+        {open ? (
+          <div className="absolute top-[calc(100%+8px)] right-0 left-0 z-30 overflow-hidden rounded-2xl border border-white/10 bg-[#18181B] shadow-[0_16px_40px_rgb(0_0_0/0.5)]">
+            {menu}
+          </div>
+        ) : null}
+      </div>
+    );
+  }
   return (
     <div className="relative" data-testid="wallet-switcher">
       <button
@@ -219,64 +274,80 @@ function WalletSwitcher({ wallets, active, sec, onAdd }: { wallets: MainnetWalle
           <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
         </span>
       </button>
-      {open ? (
-        <div className="mt-2 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-surface">
-          <ul className="divide-y divide-line">
-            {wallets.map((w) => {
-              const isActive = w.id === active.id;
-              return (
-                <li key={w.id}>
-                  <button
-                    type="button"
-                    aria-current={isActive}
-                    onClick={() => {
-                      setOpen(false);
-                      if (!isActive) void switchWallet(w.id);
-                    }}
-                    className="flex w-full items-center gap-3 px-3 py-3 text-left active:bg-surface-2"
-                  >
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium">{w.name}</span>
-                      <span className="block font-mono text-xs text-muted">
-                        {shortAddr(w.address)} · {w.kind === "mnemonic" ? "phrase" : "private key"}
-                      </span>
-                      {sec.keyring && sec.waiting.includes(w.address) ? (
-                        <span className="mt-0.5 block text-[11px] font-medium text-[#e0b86a]">Needs its old password once</span>
-                      ) : null}
-                    </span>
-                    {isActive ? (
-                      <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" />
-                    ) : sec.appUnlocked && !sec.waiting.includes(w.address) ? null : (
-                      <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <button
-            type="button"
-            disabled={full || addBlocked}
-            onClick={() => {
-              setOpen(false);
-              onAdd();
-            }}
-            className="flex w-full items-center gap-2 border-t border-[#e0b86a]/30 px-3 py-3 text-sm font-semibold text-[#e0b86a] disabled:opacity-40"
-          >
-            <Plus className="size-4" aria-hidden /> Add mainnet wallet
-          </button>
-          <p className="px-3 pb-3 text-[11px] text-pretty text-muted">
-            {full
-              ? `Up to ${MAX_MAINNET_WALLETS} mainnet wallets per device. Remove one to add another.`
-              : addBlocked
-                ? "Unlock first to set your one SolPortal password, then add wallets without a new password."
-                : sec.appUnlocked
-                  ? "One password unlocks all your wallets. Switching needs no password while SolPortal is unlocked."
-                  : "One password unlocks all your wallets."}
-          </p>
-        </div>
-      ) : null}
+      {open ? <div className="mt-2 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-surface">{menu}</div> : null}
     </div>
+  );
+}
+
+function WalletMenu({
+  wallets,
+  active,
+  sec,
+  full,
+  addBlocked,
+  quiet,
+  onPick,
+  onAdd,
+}: {
+  wallets: MainnetWallet[];
+  active: MainnetWallet;
+  sec: SecurityState;
+  full: boolean;
+  addBlocked: boolean;
+  quiet: boolean;
+  onPick: (id: string) => void;
+  onAdd: () => void;
+}) {
+  return (
+    <>
+      <ul className={quiet ? "divide-y divide-white/10" : "divide-y divide-line"}>
+        {wallets.map((w) => {
+          const isActive = w.id === active.id;
+          return (
+            <li key={w.id}>
+              <button
+                type="button"
+                aria-current={isActive}
+                onClick={() => onPick(w.id)}
+                className="flex min-h-11 w-full items-center gap-3 px-3 py-3 text-left active:bg-white/5"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{w.name}</span>
+                  <span className="block font-mono text-xs text-muted">
+                    {shortAddr(w.address)} · {w.kind === "mnemonic" ? "phrase" : "private key"}
+                  </span>
+                  {sec.keyring && sec.waiting.includes(w.address) ? (
+                    <span className="mt-0.5 block text-[11px] font-medium text-[#e0b86a]">Needs its old password once</span>
+                  ) : null}
+                </span>
+                {isActive ? (
+                  <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" />
+                ) : sec.appUnlocked && !sec.waiting.includes(w.address) ? null : (
+                  <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />
+                )}
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <button
+        type="button"
+        disabled={full || addBlocked}
+        onClick={onAdd}
+        className={`flex min-h-11 w-full items-center gap-2 border-t px-3 py-3 text-sm font-semibold text-[#e0b86a] disabled:opacity-40 ${quiet ? "border-white/10" : "border-[#e0b86a]/30"}`}
+      >
+        <Plus className="size-4" aria-hidden /> Add mainnet wallet
+      </button>
+      <p className="px-3 pb-3 text-[11px] text-pretty text-muted">
+        {full
+          ? `Up to ${MAX_MAINNET_WALLETS} mainnet wallets per device. Remove one to add another.`
+          : addBlocked
+            ? "Unlock first to set your one SolPortal password, then add wallets without a new password."
+            : sec.appUnlocked
+              ? "One password unlocks all your wallets. Switching needs no password while SolPortal is unlocked."
+              : "One password unlocks all your wallets."}
+      </p>
+    </>
   );
 }
 
@@ -845,23 +916,52 @@ function RemoveWallet({ wallet, hint }: { wallet: MainnetWallet; hint?: string }
 
 /* ---------------- 3. wallet ---------------- */
 
+function RoundAction({
+  icon: Icon,
+  label,
+  active,
+  onClick,
+  ariaLabel,
+}: {
+  icon: typeof Send;
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+  ariaLabel?: string;
+}) {
+  return (
+    <button type="button" onClick={onClick} aria-pressed={active || undefined} aria-label={ariaLabel} className="flex min-h-11 flex-col items-center justify-center gap-1.5 py-1">
+      <span
+        className={`grid size-12 place-items-center rounded-full ${
+          active ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "bg-[#18181B] text-fg"
+        }`}
+      >
+        <Icon className="size-5" aria-hidden />
+      </span>
+      <span className={`text-xs font-medium ${active ? "text-[#e0b86a]" : "text-fg"}`}>{label}</span>
+    </button>
+  );
+}
+
 function WalletScreen({
   wallet,
   keypair,
-  switcher,
+  onAdd,
   sec,
   wallets,
 }: {
   wallet: MainnetWallet;
   keypair: Keypair;
-  switcher: ReactNode;
+  onAdd: () => void;
   sec: SecurityState;
   wallets: MainnetWallet[];
 }) {
   const setToast = useVela((state) => state.setToast);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
+  const market = useMarket();
   const address = keypair.publicKey.toBase58();
+  const solPrice = market.tokens.SOL?.priceUsd ?? 0;
 
   // Both open on this wallet: pin the device to mainnet first, in case it was left on the sandbox.
   function swapOnMainnet() {
@@ -887,6 +987,7 @@ function WalletScreen({
   useEffect(() => {
     if (!xchainTarget) return;
     setSending(false);
+    setShowQr(false);
     setGramTarget(xchainTarget);
     setGram(true);
     clearXchainTarget();
@@ -923,80 +1024,100 @@ function WalletScreen({
     );
   }
 
+  const usdText =
+    balance === null ? null : solPrice > 0 ? `${formatUsd((balance / 1e9) * solPrice)} USD` : balance === 0 ? "$0.00 USD" : null;
+
   return (
-    <div>
-      <PageBar
-        title={TITLE}
-        right={
-          <button type="button" aria-label="Lock wallet" onClick={lock} className="grid size-10 place-items-center text-muted active:text-fg">
-            <Lock className="size-4" aria-hidden />
-          </button>
-        }
-      />
-      <div className="px-5 pt-4 pb-10">
-        {switcher}
+    <div className="min-h-full bg-[#0E0E10]">
+      <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b border-white/10 bg-[#0E0E10]/95 px-1.5 backdrop-blur-md">
+        <button
+          type="button"
+          aria-label="Back"
+          onClick={() => setMore("root")}
+          className="grid size-11 shrink-0 place-items-center rounded-full text-fg active:bg-white/5"
+        >
+          <ChevronLeft className="size-6" aria-hidden />
+        </button>
+        <div className="flex min-w-0 flex-1 justify-center px-1">
+          <WalletSwitcher variant="pill" wallets={wallets} active={wallet} sec={sec} onAdd={onAdd} />
+        </div>
+        <button type="button" aria-label="Lock wallet" onClick={lock} className="grid size-11 shrink-0 place-items-center rounded-full text-fg active:bg-white/5">
+          <Lock className="size-5" aria-hidden />
+        </button>
+      </header>
+      <div className="px-5 pt-5 pb-10">
         <PasswordUpgradeNotice unlocked={sec.keyring && sec.appUnlocked} />
         <FaceIdOffer sec={sec} />
-        <Engraved className="mt-3">
-          <div className="flex items-center justify-between">
-            <MainnetBadge />
-            <a href={solscanAccount(address)} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-muted">
-              Solscan <ExternalLink className="size-3" aria-hidden />
-            </a>
+        <div className="mt-1">
+          <div className="flex items-start justify-between gap-3">
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] font-semibold tracking-[0.18em] text-[#e0b86a] uppercase">Mainnet · beta</p>
+              <p className="mt-2 text-[2rem] leading-none font-semibold tracking-tight tabular-nums">
+                {balance === null ? (loading ? "…" : "—") : `${formatSol(balance)} SOL`}
+              </p>
+              {usdText ? <p className="mt-1.5 text-sm text-muted tabular-nums">{usdText}</p> : null}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <a href={solscanAccount(address)} target="_blank" rel="noreferrer" className="flex h-11 items-center gap-1 px-2 text-xs text-muted">
+                Solscan <ExternalLink className="size-3" aria-hidden />
+              </a>
+              <button
+                type="button"
+                aria-label="Refresh balance"
+                disabled={loading}
+                onClick={() => void refresh()}
+                className="grid size-11 shrink-0 place-items-center rounded-full bg-[#18181B] text-muted disabled:opacity-50"
+              >
+                <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden />
+              </button>
+            </div>
           </div>
-          <div className="mt-3 flex items-end justify-between gap-3">
-            <p className="text-3xl font-semibold tabular-nums">{balance === null ? (loading ? "…" : "—") : `${formatSol(balance)} SOL`}</p>
-            <button
-              type="button"
-              aria-label="Refresh balance"
-              disabled={loading}
-              onClick={() => void refresh()}
-              className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/30 text-[#e0b86a] disabled:opacity-50"
-            >
-              <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden />
-            </button>
-          </div>
-          <button type="button" onClick={copy} className="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted active:text-fg">
-            {shortAddr(address)} <Copy className="size-3" aria-hidden />
+          <button type="button" onClick={copy} aria-label="Copy address" className="mt-3 flex min-h-11 items-center gap-1.5 font-mono text-xs text-muted active:text-fg">
+            {shortAddr(address)} <Copy className="size-3.5" aria-hidden />
           </button>
-          <p className="mt-2 text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
-          <div className="mt-4 grid grid-cols-3 gap-2 whitespace-nowrap">
-            <GhostButton
+          <p className="text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
+          <div className="mt-4 grid grid-cols-4 gap-1">
+            <RoundAction
+              icon={Send}
+              label="Send"
+              active={sending}
               onClick={() => {
                 setGram(false);
+                setShowQr(false);
                 setSending((s) => !s);
-              }} className="border-[#e0b86a]/40 px-2 text-[15px]">
-              <Send className="mr-1 size-4 shrink-0" aria-hidden /> Send
-            </GhostButton>
-            <GhostButton onClick={() => setShowQr((s) => !s)} className="px-2 text-[15px]">
-              <ArrowDownLeft className="mr-1 size-4 shrink-0" aria-hidden /> Receive
-            </GhostButton>
-            <GhostButton onClick={copy} className="px-2 text-[15px]">
-              <Copy className="mr-1 size-4 shrink-0" aria-hidden /> Copy
-            </GhostButton>
-          </div>
-          <div className="mt-2 grid grid-cols-2 gap-2 whitespace-nowrap">
-            <GhostButton onClick={swapOnMainnet} className="border-[#e0b86a]/40 px-2 text-[15px]">
-              <ArrowLeftRight className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Swap
-            </GhostButton>
-            <GhostButton onClick={openIncinerator} className="border-[#e0b86a]/40 px-2 text-[15px]">
-              <Flame className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Incinerator
-            </GhostButton>
-          </div>
-          <div className="mt-2">
-            <GhostButton
-              onClick={() => {
-                setSending(false);
-                setGramTarget(undefined);
-                setGram((v) => !v);
               }}
-              aria-expanded={gram}
-              className="border-[#e0b86a]/40 px-2 text-[15px]"
-            >
-              <Gem className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Swap to other chains
-            </GhostButton>
+            />
+            <RoundAction
+              icon={ArrowDownLeft}
+              label="Receive"
+              active={showQr}
+              onClick={() => {
+                setGram(false);
+                setSending(false);
+                setShowQr((s) => !s);
+              }}
+            />
+            <RoundAction icon={ArrowLeftRight} label="Swap" onClick={swapOnMainnet} />
+            <RoundAction icon={Flame} label="Burn" ariaLabel="Burn, opens Incinerator" onClick={openIncinerator} />
           </div>
-        </Engraved>
+          <button
+            type="button"
+            onClick={() => {
+              setSending(false);
+              setShowQr(false);
+              setGramTarget(undefined);
+              setGram(true);
+            }}
+            aria-expanded={gram}
+            className={`mt-3 flex min-h-11 w-full items-center gap-3 rounded-2xl px-3.5 text-left ${
+              gram ? "border border-[#e0b86a] bg-[#e0b86a]/10" : "border border-transparent bg-[#18181B]"
+            }`}
+          >
+            <Gem className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+            <span className="min-w-0 flex-1 text-sm font-medium">Swap to other chains</span>
+            <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+          </button>
+        </div>
 
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
@@ -1020,24 +1141,26 @@ function WalletScreen({
         ) : null}
 
         {gram ? (
-          <SolToGramPanel
-            address={address}
-            balance={balance}
-            rentMin={rentMin}
-            initialTarget={gramTarget}
-            onClose={() => setGram(false)}
-            onDone={() => {
-              void refresh();
-              window.setTimeout(() => void refresh(), 4000);
-            }}
-          />
+          <Overlay label="Swap to other chains" surface="plain" onClose={() => setGram(false)}>
+            <SolToGramPanel
+              address={address}
+              balance={balance}
+              rentMin={rentMin}
+              initialTarget={gramTarget}
+              onClose={() => setGram(false)}
+              onDone={() => {
+                void refresh();
+                window.setTimeout(() => void refresh(), 4000);
+              }}
+            />
+          </Overlay>
         ) : null}
 
-        <p className="mt-4 flex items-start gap-2 rounded-control border border-line px-3 py-3 text-xs text-pretty text-muted">
+        <p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#18181B] px-3 py-3 text-xs text-pretty text-muted">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
           <span>Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.</span>
         </p>
-        <p className="mt-2 rounded-control border border-line px-3 py-3 text-xs text-muted">
+        <p className="mt-2 rounded-2xl bg-[#18181B] px-3 py-3 text-xs text-muted">
           Beta: up to {MAINNET_SEND_CAP_SOL} SOL per send, {MAINNET_SWAP_CAP_SOL} SOL per swap and {MAINNET_DAPP_CAP_SOL} SOL per site approval. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later). To practice with test SOL, turn on Practice mode in More › Help.
         </p>
 
@@ -1052,10 +1175,10 @@ function WalletScreen({
           ) : txs.length === 0 ? (
             <p className="mt-3 text-sm text-muted">No transactions yet.</p>
           ) : (
-            <ul className="mt-3 divide-y divide-line rounded-control border border-line">
+            <ul className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#18181B]">
               {txs.map((tx) => (
                 <li key={tx.signature}>
-                  <a href={solscanTx(tx.signature)} target="_blank" rel="noreferrer" className="flex items-center justify-between px-3 py-3 text-sm">
+                  <a href={solscanTx(tx.signature)} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-between px-3 py-3 text-sm">
                     <span className="flex flex-col">
                       {tx.ok && tx.deltaLamports !== null && tx.deltaLamports !== 0 ? (
                         <span className={`text-sm font-medium tabular-nums ${tx.deltaLamports > 0 ? "text-emerald-400" : ""}`}>
@@ -1137,7 +1260,7 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
   const { busy, error, finishing, start } = useFaceIdSetup(sec);
   if (!show || !support?.ok) return null;
   return (
-    <div data-testid="faceid-offer" className="mt-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 p-3">
+    <div data-testid="faceid-offer" className="mt-3 rounded-2xl bg-[#18181B] p-3">
       <p className="flex items-center gap-2 text-sm font-semibold">
         <ScanFace className="size-4 text-[#e0b86a]" aria-hidden /> Unlock with Face ID?
       </p>
@@ -1152,10 +1275,10 @@ function FaceIdOffer({ sec }: { sec: SecurityState }) {
         </p>
       ) : null}
       <div className="mt-3 grid grid-cols-2 gap-2">
-        <GhostButton className="h-10 text-sm" disabled={busy} onClick={dismissFaceIdOffer}>
+        <GhostButton className="h-11 text-sm" disabled={busy} onClick={dismissFaceIdOffer}>
           Not now
         </GhostButton>
-        <PrimaryButton className="h-10 text-sm" disabled={busy} onClick={start}>
+        <PrimaryButton className="h-11 text-sm" disabled={busy} onClick={start}>
           {busy ? "Waiting…" : finishing ? "Finish" : "Turn on Face ID"}
         </PrimaryButton>
       </div>
@@ -1211,7 +1334,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
   return (
     <div ref={sectionRef} className="mt-8 scroll-mt-4" data-testid="security-section">
       <SectionLabel>Security</SectionLabel>
-      <div className="mt-3 divide-y divide-line rounded-control border border-line">
+      <div className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#18181B]">
         <div className="px-3 py-3">
           <div className="flex items-center justify-between gap-3">
             <span className="min-w-0">
@@ -1227,7 +1350,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
                   turnOffFaceId();
                   setToast("Face ID unlock is off");
                 }}
-                className="h-9 shrink-0 rounded-control border border-line px-3 text-sm"
+                className="h-11 shrink-0 rounded-full bg-[#0E0E10] px-3 text-sm"
               >
                 Turn off
               </button>
@@ -1236,7 +1359,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
                 type="button"
                 disabled={faceBusy || support?.ok === false || !sec.appUnlocked}
                 onClick={startFaceId}
-                className="h-9 shrink-0 rounded-control bg-[#e0b86a] px-3 text-sm font-semibold text-[#15130f] disabled:opacity-40"
+                className="h-11 shrink-0 rounded-full bg-[#e0b86a] px-3 text-sm font-semibold text-[#15130f] disabled:opacity-40"
               >
                 {faceBusy ? "Waiting…" : finishing ? "Finish" : "Turn on"}
               </button>
@@ -1307,7 +1430,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
                   <button
                     type="button"
                     onClick={() => void switchWallet(w.id)}
-                    className="flex w-full items-center justify-between rounded-control border border-[#e0b86a]/40 px-3 py-2 text-left text-sm"
+                    className="flex min-h-11 w-full items-center justify-between rounded-2xl bg-[#0E0E10] px-3 py-2 text-left text-sm"
                   >
                     <span className="min-w-0 truncate">
                       {w.name} <span className="font-mono text-xs text-muted">{shortAddr(w.address)}</span>
@@ -1350,7 +1473,7 @@ function TokenList({ address, refreshKey }: { address: string; refreshKey: strin
       ) : held.length === 0 ? (
         <p className="mt-3 text-sm text-muted">No tokens yet. Swap SOL for a token and it shows up here.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-line rounded-control border border-line">
+        <ul className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#18181B]">
           {held.map((t) => {
             const m = meta[t.mint];
             const symbol = m?.symbol ?? `${t.mint.slice(0, 4)}…`;
@@ -1492,7 +1615,7 @@ function SendPanel({
   const reviewDisabled = !validTo || !check.ok || exists === null || stage.kind === "preparing";
 
   return (
-    <div className="mt-4 rounded-card border border-[#e0b86a]/30 bg-surface p-4">
+    <div className="mt-4 rounded-2xl bg-[#18181B] p-4">
       <div className="flex items-center justify-between">
         <h3 className="font-semibold">Send SOL</h3>
         <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
@@ -1516,14 +1639,16 @@ function SendPanel({
                 aria-expanded={picking}
                 disabled={!book.length}
                 onClick={() => setPicking((v) => !v)}
-                className="h-12 shrink-0 rounded-control border border-[#e0b86a]/50 px-3 text-sm font-semibold whitespace-nowrap text-[#e0b86a] disabled:opacity-40"
+                className={`h-12 shrink-0 rounded-control px-3 text-sm font-semibold whitespace-nowrap disabled:opacity-40 ${
+                  picking ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"
+                }`}
               >
                 Saved{book.length ? ` (${book.length})` : ""}
               </button>
             </div>
           </Field>
           {picking && book.length ? (
-            <ul className="mt-2 max-h-56 divide-y divide-line overflow-y-auto rounded-control border border-[#e0b86a]/30 bg-bg">
+            <ul className="mt-2 max-h-56 divide-y divide-white/10 overflow-y-auto rounded-control bg-[#0E0E10]">
               {book.map((e) => (
                 <li key={e.address}>
                   <button
@@ -1575,8 +1700,8 @@ function SendPanel({
                       setSendAll(pct === 100);
                       setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
                     }}
-                    className={`h-10 rounded-control border text-sm font-semibold tabular-nums disabled:opacity-40 ${
-                      on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-[#e0b86a]/50 text-[#e0b86a]"
+                    className={`h-11 rounded-control text-sm font-semibold tabular-nums disabled:opacity-40 ${
+                      on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#0E0E10] text-fg"
                     }`}
                   >
                     {pct}%
@@ -1595,7 +1720,7 @@ function SendPanel({
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <GhostButton onClick={onClose}>Cancel</GhostButton>
+            <GhostButton plain style={{ backgroundColor: "#0E0E10" }} onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={reviewDisabled} onClick={() => void review()}>
               {stage.kind === "preparing" ? "Simulating…" : overCapNow ? "Over limit" : "Review"}
             </PrimaryButton>

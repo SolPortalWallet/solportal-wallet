@@ -1,4 +1,4 @@
-import { useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { customTokenLookup, TOKEN_MAP } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 
@@ -51,11 +51,13 @@ export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTML
   );
 }
 
-export function GhostButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+export function GhostButton({ className, plain, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { plain?: boolean }) {
   return (
     <button
       {...props}
-      className={`flex h-12 w-full items-center justify-center rounded-control border border-line bg-surface px-4 text-base font-medium text-fg disabled:opacity-40 ${className ?? ""}`}
+      className={`flex h-12 w-full items-center justify-center rounded-control px-4 text-base font-medium text-fg disabled:opacity-40 ${
+        plain ? "bg-[#18181B]" : "border border-line bg-surface"
+      } ${className ?? ""}`}
     />
   );
 }
@@ -73,22 +75,37 @@ export function Overlay({
   label,
   children,
   onClose,
+  surface = "default",
 }: {
   label: string;
   children: ReactNode;
   onClose: () => void;
+  /** `plain` is a dark sheet with no gold edge. Gold stays on selected controls inside it. */
+  surface?: "default" | "plain";
 }) {
+  const plain = surface === "plain";
   return (
-    <div className="absolute inset-0 z-40 flex flex-col justify-end bg-bg/80" onClick={onClose} role="presentation">
+    <div
+      className={`flex flex-col justify-end ${
+        plain
+          ? "fixed inset-y-0 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 bg-black/70 lg:left-0 lg:w-112 lg:translate-x-0"
+          : "absolute inset-0 z-40 bg-bg/80"
+      }`}
+      onClick={onClose}
+      role="presentation"
+    >
       <div
         role="dialog"
+        aria-modal="true"
         aria-label={label}
-        className="sheet-body overflow-y-auto rounded-t-card border border-line bg-[#141318] px-5 pt-3 pb-6 shadow-[0_-12px_40px_rgb(0_0_0/0.6)]"
+        className={`sheet-body overflow-y-auto rounded-t-card px-5 pt-3 pb-6 shadow-[0_-12px_40px_rgb(0_0_0/0.6)] ${
+          plain ? "border border-white/10 bg-[#0E0E10]" : "border border-line bg-[#141318]"
+        }`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mb-3 flex items-center justify-between gap-3">
           <span className="w-14 shrink-0" />
-          <div className="mx-auto h-1 w-10 rounded-full bg-line" />
+          <div className={`mx-auto h-1 w-10 rounded-full ${plain ? "bg-white/25" : "bg-line"}`} />
           <button
             type="button"
             aria-label="Close"
@@ -100,6 +117,50 @@ export function Overlay({
         </div>
         {children}
       </div>
+    </div>
+  );
+}
+
+/** Horizontal scroller that fades the right edge only while more content is clipped. */
+export function HScrollFade({
+  children,
+  className,
+  fadeFrom = "#0E0E10",
+  ...rest
+}: { children: ReactNode; fadeFrom?: string } & HTMLAttributes<HTMLDivElement>) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [fade, setFade] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <div className="relative min-w-0">
+      <div
+        {...rest}
+        ref={ref}
+        onScroll={() => {
+          const el = ref.current;
+          if (!el) return;
+          setFade(el.scrollWidth - el.clientWidth - el.scrollLeft > 2);
+        }}
+        className={`flex gap-2 overflow-x-auto pr-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${className ?? ""}`}
+      >
+        {children}
+      </div>
+      {fade ? (
+        <div
+          aria-hidden
+          className="pointer-events-none absolute inset-y-0 right-0 w-8"
+          style={{ background: `linear-gradient(to left, ${fadeFrom}, transparent)` }}
+        />
+      ) : null}
     </div>
   );
 }

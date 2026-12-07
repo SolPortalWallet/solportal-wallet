@@ -4,7 +4,7 @@ import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, overCap, parseSolToLamports
 import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { GhostButton, HScrollFade, PrimaryButton } from "@/components/vela/ui";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import {
   DEFAULT_XCHAIN_TARGET,
@@ -43,7 +43,16 @@ function sameAddress(a: string, b: string): boolean {
 }
 
 const GOLD = "#e0b86a";
-const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
+const inputCls = "h-12 w-full rounded-control border border-white/10 bg-[#18181B] px-3 text-[16px] outline-none focus:border-[#e0b86a]";
+
+/** Bundled chain marks. No remote images. */
+const CHAIN_ICON: Record<XchainChainId, string> = {
+  ton: "/tokens/ton.svg",
+  eth: "/tokens/eth.webp",
+  bsc: "/tokens/bnb.svg",
+  btc: "/tokens/btc.webp",
+  base: "/tokens/base.svg",
+};
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -139,12 +148,6 @@ export function SolToGramPanel({
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState<LocalSwap[]>([]);
   const sendingRef = useRef(false);
-  const rootRef = useRef<HTMLDivElement>(null);
-  // Opened from the Swap token picker: bring the panel into view.
-  useEffect(() => {
-    if (initialTarget) rootRef.current?.scrollIntoView?.({ block: "start", behavior: "smooth" });
-  }, [initialTarget]);
-
   useEffect(() => setRecent(readLocalSwaps()), [stage.kind]);
   // Opened again from the picker with another coin while already open.
   useEffect(() => {
@@ -265,15 +268,15 @@ export function SolToGramPanel({
   }
 
   return (
-    <div ref={rootRef} className="mt-4 scroll-mt-4 rounded-card border border-[#e0b86a]/30 bg-surface p-4">
-      <div className="flex items-center justify-between">
+    <div>
+      <div className="flex items-center justify-between gap-3">
         <h3 className="font-semibold">Swap to other chains</h3>
         <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Solana → {net.name}</span>
       </div>
 
       {stage.kind === "form" || stage.kind === "creating" ? (
         <>
-          <div role="radiogroup" aria-label="Network to receive on" className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+          <HScrollFade role="radiogroup" aria-label="Network to receive on" fadeFrom="#0E0E10" className="mt-3 pb-1">
             {XCHAIN_CHAIN_IDS.map((id) => {
               const on = id === chain;
               return (
@@ -284,13 +287,14 @@ export function SolToGramPanel({
                   aria-checked={on}
                   disabled={stage.kind === "creating"}
                   onClick={() => pickChain(id)}
-                  className={`h-9 shrink-0 rounded-full border px-3 text-sm font-medium ${on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-bg text-fg"}`}
+                  className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full px-3 text-sm font-medium ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
                 >
+                  <img src={CHAIN_ICON[id]} alt="" width={18} height={18} draggable={false} className="size-[18px] rounded-full object-cover" />
                   {XCHAIN_CHAINS[id].name}
                 </button>
               );
             })}
-          </div>
+          </HScrollFade>
           <div role="radiogroup" aria-label={`Coin to receive on ${net.name}`} className="mt-2 grid grid-cols-3 gap-1.5">
             {targetsOnChain(chain).map((t) => {
               const on = t.id === target;
@@ -303,7 +307,7 @@ export function SolToGramPanel({
                   aria-label={targetLabel(t.id)}
                   disabled={stage.kind === "creating"}
                   onClick={() => setTarget(t.id)}
-                  className={`h-10 rounded-control border text-sm font-semibold ${on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-bg text-fg"}`}
+                  className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
                 >
                   {t.symbol}
                 </button>
@@ -330,7 +334,7 @@ export function SolToGramPanel({
                 autoRef.current = own;
                 setRecipient(own);
               }}
-              className="mt-1.5 text-xs text-[#e0b86a]"
+              className="mt-1.5 inline-flex min-h-11 items-center text-xs text-[#e0b86a]"
             >
               Use this wallet's {net.name} address
             </button>
@@ -349,7 +353,7 @@ export function SolToGramPanel({
             </label>
           ) : null}
 
-          <div className="mt-3 rounded-control bg-bg px-3 py-3 text-sm">
+          <div className="mt-3 rounded-control bg-[#18181B] px-3 py-3 text-sm">
             {!amt ? (
               <p className="text-xs text-muted">Enter an amount to see a live quote.</p>
             ) : quoteErr ? (
@@ -371,7 +375,7 @@ export function SolToGramPanel({
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
           <div className="mt-4 grid grid-cols-2 gap-2">
-            <GhostButton onClick={onClose}>Cancel</GhostButton>
+            <GhostButton plain onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={!canReview} onClick={() => void review()}>
               {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : "Review"}
             </PrimaryButton>
@@ -383,7 +387,7 @@ export function SolToGramPanel({
 
       {stage.kind === "confirm" ? (
         <>
-          <dl className="mt-3 space-y-2.5 rounded-control bg-bg px-3 py-3 text-sm">
+          <dl className="mt-3 space-y-2.5 rounded-control bg-[#18181B] px-3 py-3 text-sm">
             <Row k="You send (exact)" v={`${formatSol(stage.lamports)} SOL`} strong />
             <Row k="You get (est.)" v={`${formatAmt(stage.swap.estimatedOut ?? stage.quote.estimatedOut)} ${targetSymbol(stage.swap.to)}`} strong gold />
             <Row k={`To (${targetChain(stage.swap.to).name})`} v={shortAddr(stage.swap.tonAddress)} mono />
@@ -475,10 +479,10 @@ function RecentSwaps({ list, onOpen }: { list: LocalSwap[]; onOpen: (s: LocalSwa
   return (
     <div className="mt-4">
       <p className="text-xs font-medium text-muted">Recent swaps to other chains on this device</p>
-      <ul className="mt-2 divide-y divide-line rounded-control border border-line">
+      <ul className="mt-2 divide-y divide-white/10 overflow-hidden rounded-control bg-[#18181B]">
         {list.slice(0, 5).map((s) => (
           <li key={s.id}>
-            <button type="button" onClick={() => onOpen(s)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm">
+            <button type="button" onClick={() => onOpen(s)} className="flex min-h-11 w-full items-center justify-between px-3 py-2.5 text-left text-sm">
               <span className="tabular-nums">
                 {s.amountSol} SOL → {targetLabel(s.to)}
               </span>
