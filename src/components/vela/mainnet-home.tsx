@@ -4,7 +4,7 @@ import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
-import { destinationForTarget } from "@/lib/vela/xchain-targets";
+import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAINS } from "@/lib/vela/xchain-targets";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
@@ -69,6 +69,13 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
   const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
+  // Searching a coin on another chain (BNB, TON, USDT on BNB…) the wallet doesn't hold: offer Swap to other chains.
+  const otherMatches = useMemo(() => {
+    const q = query.trim();
+    if (q.length < 2 || isSolanaAddress(q)) return [];
+    const held = new Set<string>(visibleRows.flatMap((row) => (row.xchain ? [row.xchain] : [])));
+    return [...matchOtherChainCoins(q), ...matchTonCoins(q)].filter((t) => !held.has(t.id));
+  }, [query, visibleRows]);
   const [range, setRange] = useState<PortfolioRange>("1D");
   const history = usePortfolioHistory(total ? portfolio.chartHoldings : [], total ?? 0, range);
   const showChart = !error && Boolean(total);
@@ -161,7 +168,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       <AssetSearch value={query} onChange={setQuery} />
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} /> : null}
-        {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && !isSolanaAddress(query.trim()) ? (
+        {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && otherMatches.length === 0 && !isSolanaAddress(query.trim()) ? (
           <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
         ) : null}
         {portfolio.rows.length === 0 ? (
@@ -198,6 +205,27 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             />
           ))
         )}
+        {otherMatches.map((target) => (
+          <li key={target.id}>
+            <button
+              type="button"
+              data-testid={`home-xchain-${target.id}`}
+              onClick={() => {
+                writePreference("mainnet");
+                openXchain(destinationForTarget(target.id));
+              }}
+              className="flex min-h-14 w-full items-center justify-between gap-3 px-4 py-3 text-left active:bg-white/5"
+            >
+              <span className="min-w-0">
+                <span className="block font-semibold">{target.symbol}</span>
+                <span className="block truncate text-xs text-muted">
+                  {target.name} · {XCHAIN_CHAINS[target.chain].name}
+                </span>
+              </span>
+              <span className="shrink-0 text-xs font-semibold text-[#e0b86a]">Buy with SOL</span>
+            </button>
+          </li>
+        ))}
         {!loading && solLamports !== null ? (
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
         ) : null}
