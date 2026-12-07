@@ -145,12 +145,21 @@ export type Account = {
 
 /** A starred coin. Shared by every wallet in this browser; prices are fetched live. */
 export type WatchItem = {
+  /** Solana mint, or for a coin on another chain a "network:address" key (see watchKey). */
   mint: string;
   symbol: string;
   name: string;
   decimals: number;
   image: string | null;
   addedAt: number;
+  /** Market network id ("eth", "bsc", "base"…). Missing = Solana (older saved items). */
+  network?: string;
+  /** Other-chain coin: where tapping it opens Swap to other chains (null when Instaswap doesn't list it). */
+  xchain?: XchainDestination | null;
+  /** Other-chain coin: last seen price / change / cap from the Market, shown until it is seen again. */
+  priceUsd?: number | null;
+  change24hPct?: number | null;
+  marketCapUsd?: number | null;
 };
 
 export type AssetSheetToken = {

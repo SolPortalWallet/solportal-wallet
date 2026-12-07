@@ -5,6 +5,7 @@
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
 import { chainForXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
+import type { WatchItem } from "@/lib/vela/store";
 
 export type MarketTab = "trending" | "top" | "surge";
 export type MarketWindow = "1h" | "24h";
@@ -250,4 +251,24 @@ export function defaultSort(tab: MarketTab): MarketSortKey {
   if (tab === "top") return "volume";
   if (tab === "surge") return "change";
   return "popularity";
+}
+
+/** Watchlist key: the Solana mint, or "network:address" (else "network:id") for a coin on another chain. */
+export function watchKey(coin: Pick<MarketCoin, "id" | "network" | "address">): string {
+  if (coin.network === "sol" && coin.address) return coin.address;
+  return `${coin.network}:${coin.address ?? coin.id}`;
+}
+
+/** The watchlist entry the Market star saves, for any network. Other chains keep a price snapshot and their swap target. */
+export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<WatchItem, "addedAt"> {
+  const base = { mint: watchKey(coin), symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image };
+  if (coin.network === "sol" && coin.address) return base;
+  return {
+    ...base,
+    network: coin.network,
+    xchain: xchainDestinationForCoin(coin),
+    priceUsd: coin.priceUsd,
+    change24hPct: coin.change24hPct,
+    marketCapUsd: coin.marketCapUsd && coin.marketCapUsd > 0 ? coin.marketCapUsd : null,
+  };
 }

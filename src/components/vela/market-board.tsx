@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ChevronDown, Search } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
-import { defaultSort, sortMarketCoins, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
+import { defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
 import { TokenMark } from "@/components/vela/ui";
@@ -52,7 +52,8 @@ function priceText(value: number | null): string {
 }
 
 function money(value: number | null): string {
-  return value !== null && Number.isFinite(value) ? formatCompactUsd(value) : "—";
+  // A cap or volume of 0 means the source has none (native ETH, bridged BTCB), not a worthless coin.
+  return value !== null && Number.isFinite(value) && value > 0 ? formatCompactUsd(value) : "—";
 }
 
 export function MarketBoard({ network, onNetwork }: { network: string; onNetwork: (id: string) => void }) {
@@ -293,12 +294,8 @@ function CoinRow({
           )}
         </span>
       </button>
-      {coin.network === "sol" && coin.address ? (
-        <WatchStar
-          size="md"
-          item={{ mint: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image: image }}
-        />
-      ) : null}
+      {/* Every coin gets a star, on every network, so the rows line up and any coin can go on the watchlist. */}
+      <WatchStar size="md" item={watchItemForCoin(coin, image)} />
     </li>
   );
 }

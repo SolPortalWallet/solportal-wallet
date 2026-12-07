@@ -10,6 +10,7 @@ import { useLivePrices } from "@/lib/vela/use-live";
 import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-ui";
 import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
+import type { XchainDestination } from "@/lib/vela/xchain-targets";
 
 type Row = {
   mint: string;
@@ -21,6 +22,8 @@ type Row = {
   marketCapUsd: number | null;
   capLabel: "MC" | "FDV";
   change24hPct: number | null;
+  /** Watchlist coin on another chain: no Solana mint, so no live price, sparkline or coin sheet. */
+  other?: { network: string; xchain: XchainDestination | null };
 };
 
 function fromMeme(coin: MemeCoin): Row {
@@ -144,7 +147,21 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
     const memeByMint = new Map(memes.map((coin) => [coin.mint, coin]));
     const trendByMint = new Map((news?.trending ?? []).map((coin) => [coin.mint, coin]));
     if (chip === "watchlist") {
-      return watchlist.map((item) => {
+      return watchlist.map((item): Row => {
+        if (item.network && item.network !== "sol") {
+          return {
+            mint: item.mint,
+            symbol: item.symbol,
+            name: item.name,
+            decimals: item.decimals,
+            image: item.image,
+            priceUsd: item.priceUsd ?? null,
+            marketCapUsd: item.marketCapUsd ?? null,
+            capLabel: "MC",
+            change24hPct: item.change24hPct ?? null,
+            other: { network: item.network, xchain: item.xchain ?? null },
+          };
+        }
         const meme = memeByMint.get(item.mint);
         const trend = trendByMint.get(item.mint);
         return {
@@ -177,7 +194,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
   }, [chip, feed, news, watchlist]);
 
   const rows = useMemo(() => all.slice(0, expanded ? 15 : 5), [all, expanded]);
-  const mints = useMemo(() => rows.map((row) => row.mint), [rows]);
+  const mints = useMemo(() => rows.filter((row) => !row.other).map((row) => row.mint), [rows]);
   const prices = useLivePrices(mints, 30_000);
   const loading = chip === "trending" ? !news : chip === "watchlist" ? false : !feed;
 
@@ -227,7 +244,13 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                 <li key={row.mint} className="flex items-center pr-1.5">
                   <button
                     type="button"
-                    onClick={() => openCoinSheet({ ...row, priceUsd: price, change24hPct: change })}
+                    onClick={() => {
+                      if (row.other) {
+                        if (row.other.xchain) return useVela.getState().openXchain(row.other.xchain);
+                        return useVela.getState().setToast("Swap to other chains doesn't offer this coin yet.");
+                      }
+                      openCoinSheet({ ...row, priceUsd: price, change24hPct: change });
+                    }}
                     className="flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left"
                   >
                     <span className="relative shrink-0">
@@ -241,13 +264,23 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                         {row.marketCapUsd !== null ? ` · ${formatCompactUsd(row.marketCapUsd)} ${row.capLabel}` : ""}
                       </span>
                     </span>
-                    <Sparkline mint={row.mint} width={56} height={24} change24hPct={change} />
+                    {row.other ? <span className="w-14 shrink-0" aria-hidden /> : <Sparkline mint={row.mint} width={56} height={24} change24hPct={change} />}
                     <span className="shrink-0 text-right">
                       <span className="block text-sm font-medium tabular-nums">{formatTokenPrice(price)}</span>
                       <ChangeText pct={change} className="block text-xs" />
                     </span>
                   </button>
-                  <WatchStar size="sm" item={{ mint: row.mint, symbol: row.symbol, name: row.name, decimals: row.decimals ?? 6, image: row.image }} />
+                  <WatchStar
+                    size="sm"
+                    item={{
+                      mint: row.mint,
+                      symbol: row.symbol,
+                      name: row.name,
+                      decimals: row.decimals ?? 6,
+                      image: row.image,
+                      ...(row.other ? { network: row.other.network, xchain: row.other.xchain, priceUsd: row.priceUsd, change24hPct: row.change24hPct, marketCapUsd: row.marketCapUsd } : {}),
+                    }}
+                  />
                 </li>
               );
             })}
