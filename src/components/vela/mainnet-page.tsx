@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
-import { encode } from "uqr";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   DEFAULT_FEE_LAMPORTS,
@@ -73,6 +72,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
+import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import type { XchainTargetId } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
@@ -845,20 +845,6 @@ function RemoveWallet({ wallet, hint }: { wallet: MainnetWallet; hint?: string }
 
 /* ---------------- 3. wallet ---------------- */
 
-function QrSvg({ value }: { value: string }) {
-  const qr = useMemo(() => encode(value, { ecc: "M", border: 2 }), [value]);
-  const path = useMemo(() => {
-    let d = "";
-    qr.data.forEach((row, y) => row.forEach((on, x) => (on ? (d += `M${x} ${y}h1v1h-1z`) : null)));
-    return d;
-  }, [qr]);
-  return (
-    <svg viewBox={`0 0 ${qr.size} ${qr.size}`} className="size-52 rounded-lg bg-[#f6f0e3]" shapeRendering="crispEdges" role="img" aria-label="Address QR code">
-      <path d={path} fill="#15130f" />
-    </svg>
-  );
-}
-
 function WalletScreen({
   wallet,
   keypair,
@@ -894,7 +880,7 @@ function WalletScreen({
   const [showQr, setShowQr] = useState(false);
   const [sending, setSending] = useState(false);
   const [gram, setGram] = useState(false);
-  // A TON coin tapped in the Swap token picker lands here: open SOL -> TON on that coin.
+  // A coin on another chain tapped in the Swap token picker lands here: open Swap to other chains on that coin.
   const xchainTarget = useVela((state) => state.xchainTarget);
   const clearXchainTarget = useVela((state) => state.clearXchainTarget);
   const [gramTarget, setGramTarget] = useState<XchainTargetId | undefined>(undefined);
@@ -1007,25 +993,14 @@ function WalletScreen({
               aria-expanded={gram}
               className="border-[#e0b86a]/40 px-2 text-[15px]"
             >
-              <Gem className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> SOL to GRAM
+              <Gem className="mr-1.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Swap to other chains
             </GhostButton>
           </div>
         </Engraved>
 
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-        {showQr ? (
-          <div className="mt-4 flex flex-col items-center rounded-card border border-line bg-surface p-4">
-            <QrSvg value={address} />
-            <p className="mt-3 font-mono text-[11px] break-all text-center">{address}</p>
-            <p className="mt-2 text-xs text-muted">Send only SOL on Solana mainnet to this address.</p>
-            <div className="mt-3 w-full">
-              <GhostButton onClick={copy}>
-                <Copy className="mr-1 size-4" aria-hidden /> Copy address
-              </GhostButton>
-            </div>
-          </div>
-        ) : null}
+        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} /> : null}
 
         {sending ? (
           <SendPanel

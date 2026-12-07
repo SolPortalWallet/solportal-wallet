@@ -25,7 +25,7 @@ export function affiliateId(env: NodeJS.Dict<string> = process.env): string | nu
   return v ? v : null;
 }
 
-export const NOT_CONFIGURED = { error: "SOL to TON swaps (GRAM, TON, USDT) aren't available yet.", reason: "not_configured" } as const;
+export const NOT_CONFIGURED = { error: "Swaps to other chains aren't available yet.", reason: "not_configured" } as const;
 export const NO_STORE = { "cache-control": "no-store" } as const;
 
 /* ---------------- rate limits ---------------- */

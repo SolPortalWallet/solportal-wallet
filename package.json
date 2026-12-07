@@ -57,6 +57,8 @@
     "@radix-ui/react-toggle-group": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@resvg/resvg-js": "2.6.2",
+    "@scure/base": "2.4.0",
+    "@scure/bip32": "2.4.0",
     "@scure/bip39": "2.4.0",
     "@solana/web3.js": "1.99.0",
     "@tailwindcss/vite": "^4.3.5",

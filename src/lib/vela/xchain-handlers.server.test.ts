@@ -160,7 +160,7 @@ describe("/api/xchain handlers", () => {
 
   it("quote and swap: refuse targets off the whitelist without calling upstream", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
-    for (const [i, to] of (["eth.usdt", "sol.sol", "ton.notacoin", 7] as unknown[]).entries()) {
+    for (const [i, to] of (["eth.dai", "tron.usdt", "sol.sol", "ton.notacoin", "base.usdc", 7] as unknown[]).entries()) {
       const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${i + 1}` };
       const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to }, h), { fetch: f, env });
       assert.equal(q.status, 400, String(to));
@@ -186,6 +186,59 @@ describe("/api/xchain handlers", () => {
     const rec = (await ledger.get("SWAP1234"))!;
     assert.equal(rec.to, "ton.usdt");
     assert.equal(rec.affiliateUsd, 0.13);
+  });
+
+  it("swap: delivers to the user's own address on Ethereum, BNB Chain, Bitcoin and Base", async () => {
+    const EVM = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+    const BTC = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+    const cases: Array<[string, string]> = [
+      ["eth.eth", EVM],
+      ["eth.usdc", EVM.toLowerCase()],
+      ["eth.usdt", EVM],
+      ["bsc.bnb", EVM],
+      ["bsc.usdt", EVM],
+      ["bsc.usdc", EVM],
+      ["btc.btc", BTC],
+      ["btc.btc", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN2"],
+      ["base.eth", EVM],
+    ];
+    for (const [i, [to, addr]] of cases.entries()) {
+      clearXchainCaches();
+      const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+      const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${40 + i}` };
+      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to, recipientAddress: addr, refundAddress: SOL_SELF }, h), { fetch: f, env, now: 10 + i });
+      assert.equal(res.status, 200, `${to} ${addr}`);
+      assert.equal((await res.json()).to, to);
+      const swapCall = calls.find((c) => c.url.endsWith("/swap-lite"))!;
+      assert.equal(swapCall.body!.to, to);
+      assert.equal(swapCall.body!.recipientAddress, addr);
+      assert.equal(swapCall.body!.refundAddress, SOL_SELF);
+    }
+  });
+
+  it("swap: refuses an address from the wrong network or with a bad checksum, before calling upstream", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const bad: Array<[string, string]> = [
+      ["eth.eth", TON],
+      ["eth.eth", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu"],
+      ["eth.eth", "0x9858EfFD232B4033E47d90003D41EC34EcaEda95"],
+      ["eth.eth", "0x9858efFD232B4033E47d90003D41EC34EcaEda94"],
+      ["bsc.bnb", "0x0000000000000000000000000000000000000000"],
+      ["bsc.usdt", SOL_SELF],
+      ["btc.btc", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"],
+      ["btc.btc", "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyv"],
+      ["btc.btc", "tb1qw508d6qejxtdg4y5r3zarvary0c5xw7kxpjzsx"],
+      ["btc.btc", "1BvBMSEYstWetqTFn5Au4m4GFg7xJaNVN3"],
+      ["ton.ton", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94"],
+      ["base.eth", ""],
+    ];
+    for (const [i, [to, addr]] of bad.entries()) {
+      const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${120 + i}` };
+      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to, recipientAddress: addr, refundAddress: SOL_SELF }, h), { fetch: f, env });
+      assert.equal(res.status, 400, `${to} ${addr}`);
+      assert.equal((await res.json()).reason, "bad_recipient", `${to} ${addr}`);
+    }
+    assert.equal(calls.length, 0);
   });
 
   it("swap: validates TON and refund addresses before calling upstream; ignores a bad ref", async () => {

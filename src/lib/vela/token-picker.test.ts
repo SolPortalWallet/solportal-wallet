@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildPickerRows, mapJupiterSearch, matchScore, pickerRowToToken, POPULAR_TOKENS, shortMint, tonPickerRows, type PickerRow } from "./token-picker.ts";
+import { buildPickerRows, mapJupiterSearch, matchScore, pickerRowToToken, POPULAR_TOKENS, otherChainPickerRows, shortMint, tonPickerRows, type PickerRow } from "./token-picker.ts";
 import { holdingKeyFor, setCustomTokens, tokenByMint, tokenLookup, walletTokens } from "./tokens.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -115,5 +115,25 @@ describe("TON network section", () => {
       assert.ok(results.every((r) => r.verified === false && !r.disabled), q);
       assert.ok(results.every((r) => !r.mint.startsWith("ton.")), "TON coins never become Jupiter rows");
     }
+  });
+});
+
+describe("Other networks section", () => {
+  const ids = (q: string, side: "in" | "out" = "out") => otherChainPickerRows(side, q).map((t) => t.id);
+  it("shows ETH, BNB, BTC and network stablecoins on the receive side only", () => {
+    assert.deepEqual(ids("btc"), ["btc.btc"]);
+    assert.deepEqual(ids("bitcoin"), ["btc.btc"]);
+    assert.deepEqual(ids("ethereum"), ["eth.eth", "eth.usdc", "eth.usdt"]);
+    assert.ok(ids("eth").includes("base.eth"));
+    assert.equal(ids("bnb")[0], "bsc.bnb");
+    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
+    assert.deepEqual(ids("usdc"), ["eth.usdc", "bsc.usdc"]);
+    assert.deepEqual(ids("eth", "in"), [], "the pay side is always SOL");
+    assert.deepEqual(ids("ton"), [], "TON coins stay in their own section");
+    assert.deepEqual(ids("bonk"), []);
+  });
+  it("usdt shows the TON section and the other networks side by side", () => {
+    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), ["ton.usdt"]);
+    assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
   });
 });

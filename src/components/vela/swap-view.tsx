@@ -633,7 +633,7 @@ export function SwapView() {
           side={picking}
           onSelect={pick}
           onPickTon={(target) => {
-            // TON coins don't go through Jupiter: hand off to the mainnet wallet's SOL -> TON (Instaswap) screen.
+            // Coins on TON and other networks don't go through Jupiter: hand off to the mainnet wallet's Swap to other chains (Instaswap) screen.
             setPicking(null);
             openXchain(target);
           }}

@@ -28,6 +28,7 @@ const KEY_MODULES = [
   "extension/src/shared/sign.ts",
   "src/lib/vela/mainnet-keyring.ts",
   "src/lib/vela/mainnet-vault.ts",
+  "src/lib/vela/mainnet-multichain.ts",
 ];
 /** Holds the decrypted keypair in memory; reached only through src/lib/vela/mainnet-lazy.ts. */
 const SESSION_MODULE = "src/lib/vela/mainnet.ts";
@@ -51,6 +52,8 @@ const KEY_PACKAGES = new Set([
   "@noble/curves",
   "@noble/hashes",
   "@scure/bip39",
+  "@scure/bip32",
+  "@scure/base",
   "micro-ed25519-hdkey",
   "@solana/web3.js",
   "buffer",
@@ -229,6 +232,9 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
     "node_modules/@noble/hashes/pbkdf2.js",
     // Top-level @noble/curves (2.x): only the message signer (extension/src/shared/sign.ts) imports it.
     "node_modules/@noble/curves/ed25519.js",
+    // Only the multichain receive-address derivation (src/lib/vela/mainnet-multichain.ts) imports these.
+    "node_modules/@scure/bip32/index.js",
+    "node_modules/@scure/base/index.js",
   ];
   for (const id of KEY_ONLY)
     assert.ok(isKeystoreModule(join(root, id)), `${id} is not in the keystore chunk`);

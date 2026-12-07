@@ -14,6 +14,7 @@ import { Route as BurnRouteImport } from './routes/burn'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
+import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
@@ -78,6 +79,11 @@ const WrappedRoute = WrappedRouteImport.update({
 const XrayRoute = XrayRouteImport.update({
   id: '/xray',
   path: '/xray',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
+  id: '/api/chain-balance',
+  path: '/api/chain-balance',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
@@ -287,6 +293,7 @@ export interface FileRoutesByFullPath {
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -334,6 +341,7 @@ export interface FileRoutesByTo {
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -382,6 +390,7 @@ export interface FileRoutesById {
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
+  '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -431,6 +440,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/wrapped'
     | '/xray'
+    | '/api/chain-balance'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -478,6 +488,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/wrapped'
     | '/xray'
+    | '/api/chain-balance'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -525,6 +536,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/wrapped'
     | '/xray'
+    | '/api/chain-balance'
     | '/api/client-error'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -573,6 +585,7 @@ export interface RootRouteChildren {
   TokenCheckRoute: typeof TokenCheckRoute
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
+  ApiChainBalanceRoute: typeof ApiChainBalanceRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
@@ -650,6 +663,13 @@ declare module '@tanstack/react-router' {
       path: '/xray'
       fullPath: '/xray'
       preLoaderRoute: typeof XrayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/chain-balance': {
+      id: '/api/chain-balance'
+      path: '/api/chain-balance'
+      fullPath: '/api/chain-balance'
+      preLoaderRoute: typeof ApiChainBalanceRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/client-error': {
@@ -941,6 +961,7 @@ const rootRouteChildren: RootRouteChildren = {
   TokenCheckRoute: TokenCheckRoute,
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
+  ApiChainBalanceRoute: ApiChainBalanceRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,

@@ -1,24 +1,35 @@
 /**
- * SOL -> TON-chain coins (GRAM by default; also TON and USDT on TON) through the Instaswap walletless API.
+ * SOL -> coins on other chains (GRAM on TON by default; also TON, USDT on TON, ETH / USDC / USDT on
+ * Ethereum, BNB / USDT / USDC on BNB Chain, BTC and ETH on Base) through the Instaswap walletless API.
  *
- * Pure helpers shared by the /api/xchain/* routes, the "SOL to GRAM" screen and the tests.
+ * Pure helpers shared by the /api/xchain/* routes, the "Swap to other chains" screen and the tests.
  * Non-custodial: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
- * transfer to it through the normal Send path (same per-send cap), and Instaswap delivers native
- * GRAM to the user's own TON address. The refund address is the user's own SOL address.
+ * transfer to it through the normal Send path (same per-send cap), and Instaswap delivers the coin
+ * to the user's own address on that chain. The refund address is the user's own SOL address.
  *
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
-import { DEFAULT_XCHAIN_TARGET } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGETS, type XchainTargetId } from "./xchain-targets.ts";
+import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
 
 export {
   DEFAULT_XCHAIN_TARGET,
+  XCHAIN_CHAINS,
+  XCHAIN_CHAIN_IDS,
   XCHAIN_TARGETS,
   XCHAIN_TARGET_IDS,
   isXchainTarget,
+  matchOtherChainCoins,
   matchTonCoins,
   parseXchainTarget,
+  targetChain,
+  targetLabel,
   targetSymbol,
+  targetsOnChain,
+  type AddressKind,
+  type XchainChain,
+  type XchainChainId,
   type XchainTarget,
   type XchainTargetId,
 } from "./xchain-targets.ts";
@@ -108,6 +119,31 @@ export function validateTonAddress(value: unknown): TonAddressCheck {
   if (tag !== 0x11 && tag !== 0x51) return { ok: false, error: "That isn't a valid TON address." };
   if (bytes[1] !== 0x00) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
   return { ok: true, address: v, bounceable: tag === 0x11 };
+}
+
+/* ---------------- recipient per target ---------------- */
+
+export type RecipientFor =
+  | { ok: true; address: string; /** The server still has a hash-based check to run (EIP-55 mixed case, base58check). */ needsServerCheck: boolean }
+  | { ok: false; error: string };
+
+/**
+ * Format check of the delivery address for a target's network: TON (validateTonAddress), EVM for
+ * Ethereum / BNB Chain / Base, Bitcoin mainnet. Same function on the client and the server; the server
+ * then runs strictRecipientCheck (chain-address.server.ts) when needsServerCheck is set.
+ */
+export function validateXchainRecipient(to: XchainTargetId, value: unknown): RecipientFor {
+  const chain = XCHAIN_CHAINS[XCHAIN_TARGETS[to].chain];
+  if (chain.addressKind === "ton") {
+    const r = validateTonAddress(value);
+    return r.ok ? { ok: true, address: r.address, needsServerCheck: false } : r;
+  }
+  if (chain.addressKind === "evm") {
+    const r = validateEvmAddress(value, chain.name);
+    return r.ok ? { ok: true, address: r.address, needsServerCheck: r.mixedCase } : r;
+  }
+  const r = validateBtcAddress(value);
+  return r.ok ? { ok: true, address: r.address, needsServerCheck: r.base58 } : r;
 }
 
 /* ---------------- partner ref codes ---------------- */
@@ -351,7 +387,7 @@ export type SwapRecord = {
   subAffiliateId?: string | null;
   /** Where the latest state came from. */
   stateSource?: "poll" | "webhook";
-  /** Instaswap target token id (ton.gram / ton.ton / ton.usdt). Older records have none: ton.gram. */
+  /** Instaswap target token id (see xchain-targets.ts). Older records have none: ton.gram. */
   to?: string;
 };
 

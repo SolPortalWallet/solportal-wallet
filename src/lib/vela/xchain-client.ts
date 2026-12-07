@@ -1,6 +1,7 @@
 /**
- * Browser side of SOL -> TON coins (GRAM, TON, USDT on TON): same-origin calls to /api/xchain/* and the on-device swap list.
- * The swap list (including the TON address the user typed) lives only in this device's localStorage.
+ * Browser side of Swap to other chains (SOL -> TON / Ethereum / BNB Chain / Bitcoin / Base coins): same-origin calls
+ * to /api/xchain/* and the on-device swap list. The swap list (including the recipient address) lives only in this
+ * device's localStorage.
  */
 import type { XchainQuote, XchainState, XchainStatus, XchainSwap, XchainTargetId } from "@/lib/vela/xchain";
 
@@ -11,6 +12,7 @@ export type LocalSwap = {
   id: string;
   ref: string | null;
   amountSol: string;
+  /** Recipient on the target's network (named tonAddress since swaps only went to TON; kept for saved swaps). */
   tonAddress: string;
   depositAddress: string;
   /** depositAmountExact: what was (or is to be) sent. */
@@ -23,7 +25,7 @@ export type LocalSwap = {
   /** Signature of the SOL deposit, once sent. */
   sig: string | null;
   state: XchainState;
-  /** Target coin. Swaps saved before TON / USDT existed have none: GRAM. */
+  /** Target coin. Swaps saved before other targets existed have none: GRAM. */
   to?: XchainTargetId;
 };
 

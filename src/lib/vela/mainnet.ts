@@ -48,6 +48,7 @@ import {
   removeSealed,
   sealSecret,
   sealedFor,
+  sealedMultichainAddresses,
   startKeyring,
   unlockWithFaceId,
   unwrapWithPassword,
@@ -61,6 +62,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
+import type { MultichainAddresses } from "@/lib/vela/mainnet-multichain";
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
 export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
@@ -535,6 +537,8 @@ export function dismissFaceIdOffer(): void {
 /* ---------------- session (memory only) ---------------- */
 
 let session: Keypair | null = null;
+/** Public receive addresses on other chains for the unlocked wallet. Memory only; cleared on lock and switch. */
+let multichain: { sol: string; addresses: MultichainAddresses } | null = null;
 let masterKey: Uint8Array | null = null;
 let lastActive = Date.now();
 const listeners = new Set<() => void>();
@@ -548,6 +552,7 @@ function wipeKeypair(kp: Keypair | null): void {
 
 function setSessionKey(kp: Keypair | null): void {
   if (session && session !== kp) wipeKeypair(session);
+  if (!kp || (multichain && multichain.sol !== kp.publicKey.toBase58())) multichain = null;
   session = kp;
   if (kp) {
     lastActive = Date.now();
@@ -594,6 +599,7 @@ export function touch(): void {
 export function lock(): void {
   wipeKeypair(session);
   session = null;
+  multichain = null;
   wipe(masterKey);
   masterKey = null;
   notify();
@@ -609,6 +615,39 @@ export function lockIfIdle(): boolean {
     return true;
   }
   return false;
+}
+
+/* ---------------- other chains (receive addresses) ---------------- */
+
+export type { MultichainAddresses };
+
+export type MultichainResult =
+  | { kind: "ok"; addresses: MultichainAddresses }
+  /** Imported from a private key: there is no recovery phrase to derive other chains from. */
+  | { kind: "no-phrase" }
+  /** Locked, or unlocked with a wallet's old password only (the SolPortal password opens these). */
+  | { kind: "locked" };
+
+/**
+ * The active wallet's Ethereum / BNB Chain, Bitcoin and TON receive addresses, derived on this device
+ * from its recovery phrase the first time they're asked for after unlock (lazy), then kept in memory
+ * until lock or wallet switch. Never stored, never sent anywhere by this function.
+ */
+export async function getMultichainAddresses(): Promise<MultichainResult> {
+  const kp = getSession();
+  const active = activeWallet(localStorage);
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address) return { kind: "locked" };
+  if (active.kind !== "mnemonic") return { kind: "no-phrase" };
+  if (multichain && multichain.sol === active.address) return { kind: "ok", addresses: multichain.addresses };
+  const mk = getMasterKey();
+  const sealed = mk ? sealedFor(localStorage, active.address) : null;
+  if (!mk || !sealed) return { kind: "locked" };
+  const addresses = await sealedMultichainAddresses(mk, sealed);
+  if (!addresses) return { kind: "no-phrase" };
+  // Still the same unlocked wallet once the derivation finished.
+  if (getSession()?.publicKey.toBase58() !== active.address) return { kind: "locked" };
+  multichain = { sol: active.address, addresses };
+  return { kind: "ok", addresses };
 }
 
 /* ---------------- RPC ---------------- */
