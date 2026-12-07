@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { BookmarkPlus, Check, Copy, ExternalLink, X } from "lucide-react";
+import { BookmarkPlus, Check, Copy, ExternalLink, Send, X } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import {
   ADDRESS_NAME_MAX,
@@ -12,6 +12,9 @@ import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 
 const GOLD = "#e0b86a";
 
+/** Public SolPortal Telegram channel, offered after an incinerator success. */
+export const CHANNEL_URL = "https://t.me/SolPortalChannel";
+
 /**
  * Shared success sheet for mainnet Send, Swap and Incinerator: the amount floats above a bottom
  * sheet with an engraved gold check, the transaction ID (copy) and a Solscan link.
@@ -23,6 +26,7 @@ export function MainnetSuccessSheet({
   subline,
   signatures,
   saveAddress,
+  showChannel,
   onClose,
 }: {
   /** e.g. "0.002915478 SOL" */
@@ -35,6 +39,8 @@ export function MainnetSuccessSheet({
   signatures: string[];
   /** Send only: the recipient, offered for the address book unless already saved. */
   saveAddress?: string;
+  /** Incinerator only: invite the user to the SolPortal Telegram channel. */
+  showChannel?: boolean;
   onClose: () => void;
 }) {
   const sig = signatures[0] ?? "";
@@ -201,6 +207,17 @@ export function MainnetSuccessSheet({
               <p className="text-center text-xs text-[#e0b86a]">
                 Address saved · pick it from Saved on the Send screen
               </p>
+            ) : null}
+            {showChannel ? (
+              <a
+                href={CHANNEL_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="flex items-center justify-center gap-2 rounded-control border border-[#e0b86a]/30 bg-surface/60 px-3 py-3 text-sm"
+              >
+                <Send className="size-4" style={{ color: GOLD }} aria-hidden />
+                Join our Telegram channel for tips
+              </a>
             ) : null}
             <GhostButton onClick={onClose} className="border-[#e0b86a]/30">
               Close
