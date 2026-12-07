@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { handleTelegramWebhook, webhookSecret, replyFor, parseTip, tipPayload, WEBHOOK_URL, MINI_APP_URL } from "./telegram-webhook.ts";
+import { handleTelegramWebhook, webhookSecret, replyFor, parseTip, tipPayload, WEBHOOK_URL, MINI_APP_URL, CHANNEL_URL } from "./telegram-webhook.ts";
 
 const TOKEN = "123456:TEST-token";
 const update = (text: string, type = "private") => ({ update_id: 1, message: { message_id: 1, chat: { id: 42, type }, text } });
@@ -42,6 +42,7 @@ describe("/api/telegram-webhook", () => {
     assert.ok(calls[0].url.endsWith("/sendMessage"));
     assert.equal(calls[0].body.chat_id, 42);
     assert.equal(calls[0].body.reply_markup.inline_keyboard[0][0].web_app.url, MINI_APP_URL);
+    assert.equal(calls[0].body.reply_markup.inline_keyboard[1][0].url, CHANNEL_URL);
   });
 
   it("ignores groups and unknown text", async () => {
