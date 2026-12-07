@@ -16,6 +16,7 @@ import {
   type WatchedWallet,
 } from "@/lib/vela/helius-parse";
 import { fallbackMarketSnapshot, type MarketSnapshot, type MarketTokenQuote } from "@/lib/vela/market";
+import { with429Retry } from "@/lib/retry-429.server";
 import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const MARKET_TTL_MS = 45_000;
@@ -40,34 +41,40 @@ function heliusEndpoint(key: string): string {
 }
 
 async function postJson(url: string, body: unknown, timeoutMs = 8_000): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    await requireUpstream(url);
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(body),
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error(`http ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  await requireUpstream(url);
+  // A 429 from Helius (or Jupiter) is transient — the free plan is ~10 requests/second — so
+  // retry with a short backoff instead of failing the call. The budget above is spent once.
+  const res = await with429Retry(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        signal: controller.signal,
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  if (!res.ok) throw new Error(`http ${res.status}`);
+  return await res.json();
 }
 
 async function getJson(url: string, timeoutMs = 8_000): Promise<unknown> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    await requireUpstream(url);
-    const res = await fetch(url, { signal: controller.signal, headers: headersFor(url) });
-    if (!res.ok) throw new Error(`http ${res.status}`);
-    return await res.json();
-  } finally {
-    clearTimeout(timer);
-  }
+  await requireUpstream(url);
+  const res = await with429Retry(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { signal: controller.signal, headers: headersFor(url) });
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+  if (!res.ok) throw new Error(`http ${res.status}`);
+  return await res.json();
 }
 
 async function heliusCall(key: string, method: string, params: unknown, timeoutMs?: number): Promise<unknown> {

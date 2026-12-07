@@ -89,6 +89,42 @@ describe("helius.server", () => {
     assert.equal(fetches, after);
   });
 
+  it("retries a 429 from Helius/Jupiter with a short backoff instead of falling back", async () => {
+    process.env.HELIUS_API_KEY = "test-helius-key";
+    let fetches = 0;
+    globalThis.fetch = async (input: string | URL | Request, _init?: RequestInit) => {
+      fetches += 1;
+      const url = String(input);
+      // The first upstream call trips the free plan's per-second limit; the retry succeeds.
+      if (fetches === 1) return jsonResponse({ error: "rate limited" }, 429);
+      if (url.includes("api.jup.ag/price")) {
+        return jsonResponse({ [WSOL]: { usdPrice: 161.25, priceChange24h: 2.4 }, [USDC]: { usdPrice: 1, priceChange24h: 0 } });
+      }
+      if (url.includes("api.jup.ag/tokens/v1/token/")) {
+        const mint = url.split("/").pop() ?? "";
+        return jsonResponse({ logoURI: `https://example.com/${mint}.png` });
+      }
+      if (url.includes("mainnet.helius-rpc.com")) {
+        return jsonResponse({
+          result: TOKENS.map((token) => ({
+            id: token.mint,
+            interface: "FungibleToken",
+            content: { metadata: { name: token.name, symbol: token.symbol }, links: { image: `https://cdn.example/${token.symbol}.png` } },
+            token_info: { symbol: token.symbol, decimals: token.decimals, price_info: { price_per_token: token.priceUsd } },
+          })),
+        });
+      }
+      return jsonResponse({}, 404);
+    };
+
+    const { loadMarketSnapshot, clearHeliusCaches } = await import("./helius.server.ts");
+    clearHeliusCaches();
+    const snapshot = await loadMarketSnapshot();
+    assert.equal(snapshot.live, true);
+    assert.equal(snapshot.tokens.SOL?.priceUsd, 161.25);
+    assert.ok(fetches >= 3, "the 429 was retried, not swallowed");
+  });
+
   it("loadWatchedWallet requires a server key and maps DAS + 24h change", async () => {
     const { loadWatchedWallet, clearHeliusCaches } = await import("./helius.server.ts");
     clearHeliusCaches();

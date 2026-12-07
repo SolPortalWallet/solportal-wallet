@@ -652,19 +652,29 @@ export async function getMultichainAddresses(): Promise<MultichainResult> {
 
 /* ---------------- RPC ---------------- */
 
-/** iOS Safari drops the odd request ("Load failed"). Retry reads; never resend a transaction blindly. */
+/**
+ * iOS Safari drops the odd request ("Load failed"). Retry reads; never resend a transaction blindly.
+ * A 429 is retried the same way: Helius's free plan is ~10 requests/second, so a burst (Home load)
+ * trips it even with credits to spare. The proxy retries upstream first; this covers a 429 the
+ * client still sees. The last 429 response is returned (not thrown), so the caller gets the same
+ * error it would have without the retry.
+ */
 const retryingFetch: typeof fetch = async (input, init) => {
   const body = typeof init?.body === "string" ? init.body : "";
   const tries = body.includes('"sendTransaction"') ? 1 : 3;
   let lastError: unknown;
+  let lastRateLimited: Response | null = null;
   for (let attempt = 0; attempt < tries; attempt++) {
     try {
-      return await fetch(input, init);
+      const res = await fetch(input, init);
+      if (res.status !== 429) return res;
+      lastRateLimited = res;
     } catch (error) {
       lastError = error;
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
+    if (attempt < tries - 1) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
   }
+  if (lastRateLimited) return lastRateLimited;
   throw lastError;
 };
 
@@ -935,29 +945,84 @@ export type MainnetTokenAccount = {
 
 const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
 
+type ParsedTokenInfo = {
+  mint?: string;
+  owner?: string;
+  state?: string;
+  tokenAmount?: { amount?: string; decimals?: number; uiAmount?: number | null };
+};
+
+/**
+ * One token-account row from a getTokenAccountsByOwner (jsonParsed) reply. Accepts both the
+ * web3.js shape (pubkey is a PublicKey) and the raw JSON-RPC shape (pubkey is a string), so the
+ * batched holdings call below can reuse it.
+ */
+function parseTokenAccounts(value: unknown, programId: string, address: string): MainnetTokenAccount[] {
+  if (!Array.isArray(value)) return [];
+  const out: MainnetTokenAccount[] = [];
+  for (const item of value) {
+    const raw = item as {
+      pubkey?: string | { toBase58?: () => string };
+      account?: { lamports?: number; data?: { parsed?: { info?: ParsedTokenInfo } } };
+    };
+    const info = raw?.account?.data?.parsed?.info;
+    if (!info?.mint || !info.tokenAmount) continue;
+    out.push({
+      account: typeof raw.pubkey === "string" ? raw.pubkey : raw.pubkey?.toBase58?.() ?? "",
+      mint: info.mint,
+      owner: info.owner ?? address,
+      programId,
+      amountRaw: info.tokenAmount.amount ?? "0",
+      decimals: info.tokenAmount.decimals ?? 0,
+      uiAmount: info.tokenAmount.uiAmount ?? 0,
+      lamports: raw.account?.lamports ?? 0,
+      state: info.state ?? "initialized",
+    });
+  }
+  return out;
+}
+
 /** Every SPL Token and Token-2022 account this wallet owns (getTokenAccountsByOwner, jsonParsed). */
 export async function getTokenAccounts(address: string): Promise<MainnetTokenAccount[]> {
   const owner = new PublicKey(address);
   const lists = await Promise.all(TOKEN_PROGRAMS.map((p) => conn().getParsedTokenAccountsByOwner(owner, { programId: new PublicKey(p) }, "confirmed")));
-  const out: MainnetTokenAccount[] = [];
-  lists.forEach((list, i) => {
-    for (const item of list.value) {
-      const info = (item.account.data as { parsed?: { info?: { mint?: string; owner?: string; state?: string; tokenAmount?: { amount?: string; decimals?: number; uiAmount?: number | null } } } }).parsed?.info;
-      if (!info?.mint || !info.tokenAmount) continue;
-      out.push({
-        account: item.pubkey.toBase58(),
-        mint: info.mint,
-        owner: info.owner ?? address,
-        programId: TOKEN_PROGRAMS[i]!,
-        amountRaw: info.tokenAmount.amount ?? "0",
-        decimals: info.tokenAmount.decimals ?? 0,
-        uiAmount: info.tokenAmount.uiAmount ?? 0,
-        lamports: item.account.lamports,
-        state: info.state ?? "initialized",
-      });
-    }
+  return lists.flatMap((list, i) => parseTokenAccounts(list.value, TOKEN_PROGRAMS[i]!, address));
+}
+
+/**
+ * SOL balance + both token programs as ONE batched /api/rpc request. Home fires this on load,
+ * and three separate calls in the same instant is what trips Helius's per-second limit — one
+ * request carries all three. The batch goes through retryingFetch, so a 429 the proxy still
+ * returns is retried with a short backoff like every other read.
+ */
+export async function getHoldings(address: string): Promise<{ solLamports: number; tokens: MainnetTokenAccount[] }> {
+  const res = await retryingFetch(`${window.location.origin}/api/rpc`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify([
+      { jsonrpc: "2.0", id: 1, method: "getBalance", params: [address, { commitment: "confirmed" }] },
+      { jsonrpc: "2.0", id: 2, method: "getTokenAccountsByOwner", params: [address, { programId: TOKEN_PROGRAMS[0] }, { encoding: "jsonParsed", commitment: "confirmed" }] },
+      { jsonrpc: "2.0", id: 3, method: "getTokenAccountsByOwner", params: [address, { programId: TOKEN_PROGRAMS[1] }, { encoding: "jsonParsed", commitment: "confirmed" }] },
+    ]),
   });
-  return out;
+  if (!res.ok) throw new Error(`holdings HTTP ${res.status}`);
+  const body = (await res.json()) as RpcReply[];
+  if (!Array.isArray(body)) throw new Error("holdings: bad reply");
+  const reply = (id: number) => body.find((r) => r.id === id);
+  const bal = reply(1);
+  const balValue = (bal?.result as { value?: unknown } | undefined)?.value;
+  if (!bal || bal.error || typeof balValue !== "number") throw new Error("holdings: no balance");
+  const tokens: MainnetTokenAccount[] = [];
+  for (const [id, programId] of [
+    [2, TOKEN_PROGRAMS[0]],
+    [3, TOKEN_PROGRAMS[1]],
+  ] as const) {
+    const tokenReply = reply(id);
+    if (!tokenReply || tokenReply.error) throw new Error("holdings: no token accounts");
+    tokens.push(...parseTokenAccounts((tokenReply.result as { value?: unknown } | undefined)?.value, programId!, address));
+  }
+  return { solLamports: balValue, tokens };
 }
 
 export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };

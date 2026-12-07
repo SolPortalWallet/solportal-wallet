@@ -7,6 +7,7 @@
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { sleepMs, with429Retry } from "@/lib/retry-429.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 
 /**
@@ -241,7 +242,7 @@ function check(item: unknown): { call: RpcCall } | { error: RpcError } {
   return { call };
 }
 
-export type RpcProxyDeps = { fetch?: typeof fetch; now?: () => number };
+export type RpcProxyDeps = { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> };
 
 /** POST /api/rpc */
 export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}): Promise<Response> {
@@ -297,13 +298,21 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
   if (!(await spendUpstream(upstream, calls.length, now))) return json(request, rpcError(null, -32005, "RPC is busy, try again in a minute"), 429);
 
+  // Helius free plan is ~10 requests/second, so a burst (Home load) trips 429 even with credits
+  // to spare. Retry the upstream call with a short backoff; the per-IP and global budgets above
+  // were already spent once for these calls and are not re-spent. Only after the retries are
+  // exhausted does the client see 429 (and its own fetch retries it the same way).
   let res: Response;
   try {
-    res = await doFetch(upstream, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify(batch ? calls : calls[0]),
-    });
+    res = await with429Retry(
+      () =>
+        doFetch(upstream, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(batch ? calls : calls[0]),
+        }),
+      deps.sleep ?? sleepMs,
+    );
   } catch {
     // Never surface the upstream error: it may contain the URL with the key.
     return json(request, rpcError(null, -32603, "Upstream RPC unavailable"), 502);

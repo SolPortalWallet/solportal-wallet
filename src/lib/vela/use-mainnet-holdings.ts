@@ -23,9 +23,11 @@ export function useMainnetHoldings(address: string | null): MainnetHoldings {
     setError(null);
     try {
       const m = await loadMainnet();
-      const [bal, list] = await Promise.all([m.getBalanceLamports(address), m.getTokenAccounts(address)]);
-      setSol(bal);
-      setTokens(list);
+      // One batched request (balance + both token programs) instead of three separate calls:
+      // Home fires this on load, and the burst is what trips Helius's per-second limit.
+      const holdings = await m.getHoldings(address);
+      setSol(holdings.solLamports);
+      setTokens(holdings.tokens);
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {

@@ -1,0 +1,44 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { RETRY_429_ATTEMPTS, RETRY_429_BACKOFF_MS, with429Retry } from "./retry-429.server.ts";
+
+const noSleep = async (_ms: number) => {};
+
+describe("with429Retry", () => {
+  it("retries a 429 with a short backoff and returns the first success", async () => {
+    const sleeps: number[] = [];
+    let attempts = 0;
+    const res = await with429Retry(
+      async () => {
+        attempts += 1;
+        return new Response("{}", { status: attempts < 3 ? 429 : 200 });
+      },
+      async (ms) => {
+        sleeps.push(ms);
+      },
+    );
+    assert.equal(res.status, 200);
+    assert.equal(attempts, 3);
+    assert.deepEqual(sleeps, [...RETRY_429_BACKOFF_MS]);
+  });
+
+  it("gives up after RETRY_429_ATTEMPTS and returns the last 429", async () => {
+    let attempts = 0;
+    const res = await with429Retry(async () => {
+      attempts += 1;
+      return new Response("{}", { status: 429 });
+    }, noSleep);
+    assert.equal(res.status, 429);
+    assert.equal(attempts, RETRY_429_ATTEMPTS);
+  });
+
+  it("does not retry any other status", async () => {
+    let attempts = 0;
+    const res = await with429Retry(async () => {
+      attempts += 1;
+      return new Response("{}", { status: 500 });
+    }, noSleep);
+    assert.equal(res.status, 500);
+    assert.equal(attempts, 1);
+  });
+});
