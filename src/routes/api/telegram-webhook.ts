@@ -17,6 +17,7 @@ import { getRateStore, rateLimitIp } from "@/lib/rate-store";
  */
 
 export const MINI_APP_URL = "https://app.solportalwallet.com";
+export const CHANNEL_URL = "https://t.me/SolPortalChannel";
 export const WEBHOOK_URL = "https://app.solportalwallet.com/api/telegram-webhook";
 
 export function webhookSecret(token: string): string {
@@ -187,7 +188,10 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   const reply = replyFor(text);
   if (reply) {
     const keyboard = reply.button
-      ? [[{ text: "Open SolPortal", web_app: { url: MINI_APP_URL } }]]
+      ? [
+          [{ text: "Open SolPortal", web_app: { url: MINI_APP_URL } }],
+          [{ text: "📣 Join our channel", url: CHANNEL_URL }],
+        ]
       : reply.tips
         ? [TIP_AMOUNTS.map((a) => ({ text: `⭐ ${a}`, callback_data: tipPayload(a) }))]
         : null;
