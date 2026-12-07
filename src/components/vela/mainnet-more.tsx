@@ -32,6 +32,8 @@ import { useVela } from "@/lib/vela/store";
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import type { SecurityState } from "@/lib/vela/mainnet";
+import { faceIdButtonAction, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
+import { requestFaceIdSetup } from "@/lib/vela/mainnet-intent";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/vela/mainnet-ui";
@@ -524,11 +526,23 @@ const IDLE_LOCK_MIN = 15;
 export function MainnetSecurityPage() {
   const net = useWalletNetwork();
   const setMore = useVela((state) => state.setMore);
+  const setToast = useVela((state) => state.setToast);
   const [sec, setSec] = useState<SecurityState | null>(null);
   const [kind, setKind] = useState<"mnemonic" | "secretKey" | string | null>(null);
   // Read from the session itself, not net.unlocked (which is false whenever the stored network pick is
   // "sandbox", and this page also shows for a Mainnet-only device in that state).
   const [unlocked, setUnlocked] = useState(false);
+  const [support, setSupport] = useState<FaceIdSupport | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    void faceIdSupport().then((s) => {
+      if (live) setSupport(s);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
@@ -555,6 +569,17 @@ export function MainnetSecurityPage() {
   }
 
   const faceLabel = !sec ? "…" : sec.faceId ? "On" : sec.faceIdPending ? "Finish setup" : "Off";
+  // The Face ID button used to only navigate to the wallet page, which — locked — just showed the
+  // password unlock: the tap looked dead, and setup was unreachable. Now the tap always does
+  // something: unsupported browsers get the reason and a disabled button; a locked session is asked
+  // to unlock first and the setup offer opens right after; an unlocked session opens setup.
+  const faceAction = faceIdButtonAction({ unlocked, support });
+  function onFaceIdTap() {
+    if (faceAction.action === "unsupported") return;
+    requestFaceIdSetup();
+    if (!unlocked) setToast("Unlock with your SolPortal password — Face ID setup is next.");
+    setMore("mainnet");
+  }
   return (
     <Shell title="Security">
       <ul className="divide-y divide-line rounded-card border border-line bg-surface text-sm">
@@ -578,8 +603,17 @@ export function MainnetSecurityPage() {
         <GhostButton disabled={!unlocked} onClick={() => void lockNow()}>
           <Lock className="mr-1.5 size-4" aria-hidden /> Lock now
         </GhostButton>
-        <GhostButton onClick={() => setMore("mainnet")}>Face ID</GhostButton>
+        <GhostButton disabled={faceAction.action === "unsupported"} onClick={onFaceIdTap}>
+          Face ID
+        </GhostButton>
       </div>
+      {faceAction.action === "unsupported" ? (
+        <p className="mt-2 text-xs text-pretty text-muted" role="note">
+          {faceAction.reason}
+        </p>
+      ) : faceAction.action === "unlock-first" ? (
+        <p className="mt-2 text-xs text-pretty text-muted">Tap Face ID, unlock with your SolPortal password, then turn it on with one tap.</p>
+      ) : null}
       <ChangePasswordCard keyring={Boolean(sec?.keyring)} />
 
       <div className="mt-5 rounded-card border border-danger/40 bg-surface p-4">

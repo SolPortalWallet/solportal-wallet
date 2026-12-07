@@ -17,3 +17,26 @@ export function takeMainnetImportRequest(): boolean {
   importRequested = false;
   return r;
 }
+
+/* ---------------- "turn on Face ID" hand-off (memory only) ---------------- */
+
+let faceIdSetupRequested = false;
+export const FACE_ID_SETUP_EVENT = "solportal:faceid-setup";
+
+/**
+ * The Security page's Face ID button, tapped while the wallet is locked (or unlocked): asks the
+ * Mainnet Wallet page to show Face ID setup as soon as the session allows it. The setup prompt
+ * itself still needs its own tap — WebKit only allows navigator.credentials inside the user
+ * gesture — so this hands the request over instead of starting the prompt from here.
+ */
+export function requestFaceIdSetup(): void {
+  faceIdSetupRequested = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(FACE_ID_SETUP_EVENT));
+}
+
+/** Read once by the Face ID offer, when it mounts on an unlocked session. */
+export function takeFaceIdSetupRequest(): boolean {
+  const r = faceIdSetupRequested;
+  faceIdSetupRequested = false;
+  return r;
+}
