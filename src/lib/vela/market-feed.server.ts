@@ -17,6 +17,7 @@ import {
 } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, ALL_NETWORK_PARTS, dexChain, geckoSlug, isNetworkId, mergeNetworks, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { TOKENS } from "@/lib/vela/tokens";
+import { isXchainChainId } from "@/lib/vela/xchain-targets";
 
 const INSTASWAP_TOKENS = "https://walletlessapi.instaswap.com/tokens";
 const GECKO = "https://api.geckoterminal.com/api/v2/networks";
@@ -162,17 +163,26 @@ async function coinsFor(network: string, tab: MarketTab, index: InstaswapIndex |
   return { coins: filtered, sources };
 }
 
-function networkList(index: InstaswapIndex | null): MarketCoinFeed["networks"] {
+/**
+ * Picker list. Off Solana a coin only shows when Swap to other chains can open it, and the sheet
+ * only speaks its own chains (isXchainChainId). Every other Instaswap network (Arbitrum, Worldchain…)
+ * always came back empty, so it stays out of the picker until the sheet supports it.
+ */
+export function pickerNetworks(index: InstaswapIndex | null): MarketCoinFeed["networks"] {
   const extra: Array<{ id: string; name: string }> = [];
   if (index) {
     const seen = new Set<string>();
     for (const token of index.tokens) {
-      if (seen.has(token.network)) continue;
+      if (seen.has(token.network) || !isXchainChainId(token.network)) continue;
       seen.add(token.network);
       extra.push({ id: token.network, name: token.networkName || token.network });
     }
   }
   return mergeNetworks(extra).map(({ id, name, icon }) => ({ id, name, icon }));
+}
+
+function networkList(index: InstaswapIndex | null): MarketCoinFeed["networks"] {
+  return pickerNetworks(index);
 }
 
 function dedupe(coins: MarketCoin[]): MarketCoin[] {
