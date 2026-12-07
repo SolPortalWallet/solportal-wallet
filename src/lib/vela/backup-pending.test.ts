@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { BACKUP_PENDING_KEY, clearBackupPending, isBackupPending, markBackupPending, parseBackupPending } from "@/lib/vela/backup-pending";
+import { BACKUP_PENDING_KEY, takeLaunchReminder, clearBackupPending, isBackupPending, markBackupPending, parseBackupPending } from "@/lib/vela/backup-pending";
 
 function memStore() {
   const m = new Map<string, string>();
@@ -26,4 +26,10 @@ test("backup pending: mark, check, clear per address", () => {
   assert.equal(isBackupPending("A", s), false);
   assert.equal(isBackupPending("B", s), true);
   assert.equal(isBackupPending(null, s), false);
+});
+
+test("backup pending: skipping uses up this launch's reminder", () => {
+  // Marking (Skip during setup) uses up this launch's reminder.
+  markBackupPending("C", memStore());
+  assert.equal(takeLaunchReminder(), false);
 });

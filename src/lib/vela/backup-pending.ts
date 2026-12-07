@@ -39,7 +39,19 @@ export function isBackupPending(address: string | null, store: Store | null = lo
   return parseBackupPending(store.getItem(BACKUP_PENDING_KEY)).includes(address);
 }
 
+/**
+ * The full-screen reminder shows once per app launch. Skipping during setup counts as this launch's
+ * reminder, so it first appears the next time the app is opened.
+ */
+let reminderShownThisLaunch = false;
+export function takeLaunchReminder(): boolean {
+  if (reminderShownThisLaunch) return false;
+  reminderShownThisLaunch = true;
+  return true;
+}
+
 export function markBackupPending(address: string, store: Store | null = local()): void {
+  reminderShownThisLaunch = true;
   if (!store) return;
   const list = parseBackupPending(store.getItem(BACKUP_PENDING_KEY));
   if (!list.includes(address)) write(store, [...list, address]);

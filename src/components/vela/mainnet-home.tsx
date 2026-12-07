@@ -21,7 +21,8 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
 import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { useBackupPending } from "@/lib/vela/backup-pending";
+import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
+import { BackupReminder } from "@/components/vela/backup-reminder";
 import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
 
 
@@ -73,6 +74,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const [query, setQuery] = useState("");
   const backupPending = useBackupPending(address);
   const [backingUp, setBackingUp] = useState(false);
+  // Once per app launch: a full-screen reminder while this wallet still isn't backed up.
+  const [reminder, setReminder] = useState(() => isBackupPending(address) && takeLaunchReminder());
   const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
   // Searching a coin on another chain (BNB, TON, USDT on BNB…) the wallet doesn't hold: offer Swap to other chains.
   const otherMatches = useMemo(() => {
@@ -126,6 +129,15 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           </span>
           <span className="shrink-0 rounded-control bg-[#e0b86a] px-3 py-2 text-sm font-bold text-[#15130f]">Back up now</span>
         </button>
+      ) : null}
+      {reminder && backupPending ? (
+        <BackupReminder
+          onBackup={() => {
+            setReminder(false);
+            setBackingUp(true);
+          }}
+          onSkip={() => setReminder(false)}
+        />
       ) : null}
       {backingUp ? <BackupNowFlow address={address} onClose={() => setBackingUp(false)} /> : null}
 
