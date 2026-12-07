@@ -9,7 +9,7 @@
  * also accepts an address under the names tokens-lite might grow later.
  */
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
-import { XCHAIN_TARGETS, type XchainTargetId } from "@/lib/vela/xchain-targets";
+import { isXchainChainId, type XchainDestination } from "@/lib/vela/xchain-targets";
 
 export type InstaswapToken = {
   /** Instaswap shortname: eth, bsc, sol, ton, btc, base, ... */
@@ -17,6 +17,8 @@ export type InstaswapToken = {
   networkName: string;
   symbol: string;
   name: string;
+  /** Instaswap token id, lowercase network.symbol — e.g. "eth.pepe". Unique per network + symbol. */
+  id: string;
   /** Lowercased contract, or null when the coin is native. */
   contract: string | null;
   native: boolean;
@@ -63,6 +65,7 @@ export function parseInstaswapTokens(payload: unknown): InstaswapToken[] {
       networkName: asString(rec.network_display_name) ?? asString(rec.networkName) ?? network,
       symbol,
       name: asString(rec.name) ?? symbol,
+      id: (asString(rec.id) ?? `${network}.${symbol.toLowerCase()}`).toLowerCase(),
       contract,
       native: contract === null,
       usdPrice: asNumber(rec.usd_price ?? rec.usdPrice),
@@ -113,31 +116,20 @@ export function matchInstaswapCoin(coin: CoinMatchRef, index: InstaswapIndex): I
 }
 
 /**
- * Whitelist ids the existing Swap-to-other-chains sheet can open.
- * Contract targets are keyed by address, so a symbol lookalike cannot select them.
+ * Swap-sheet destination for an Instaswap token: its token id. Any token on a network the sheet
+ * supports (TON, Ethereum, BNB Chain, Bitcoin, Base) is swappable — the sheet is no longer limited
+ * to the curated targets. Null when the token is on a network the sheet cannot serve (its recipient
+ * address could not be validated), so such a coin never reaches the list.
  */
-const CONTRACT_TARGETS: Record<string, XchainTargetId> = {
-  "eth:0xdac17f958d2ee523a2206206994597c13d831ec7": "eth.usdt",
-  "eth:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": "eth.usdc",
-  "bsc:0x55d398326f99059ff775485246999027b3197955": "bsc.usdt",
-  "bsc:0x8ac76a51cc950d9822d68b83fe1ad97b32cd580d": "bsc.usdc",
-  "ton:eqcxe6mutqjkfngfarotkot1lzbdiix1kcixrv7nw2id_sds": "ton.usdt",
-};
-
-const NATIVE_TARGETS: Record<string, XchainTargetId> = {
-  "eth:ETH": "eth.eth",
-  "bsc:BNB": "bsc.bnb",
-  "btc:BTC": "btc.btc",
-  "base:ETH": "base.eth",
-  "ton:TON": "ton.ton",
-  "ton:GRAM": "ton.gram",
-};
-
-export function xchainTargetFor(token: InstaswapToken | null): XchainTargetId | null {
+export function xchainTargetFor(token: InstaswapToken | null): string | null {
   if (!token) return null;
-  if (token.contract) return CONTRACT_TARGETS[`${token.network}:${token.contract}`] ?? null;
-  const id = NATIVE_TARGETS[`${token.network}:${token.symbol}`] ?? null;
-  if (!id) return null;
-  // Stay inside the sheet's whitelist even if this map drifts.
-  return XCHAIN_TARGETS[id] ? id : null;
+  if (!isXchainChainId(token.network)) return null;
+  return token.id;
+}
+
+/** Full destination (id, chain, symbol, name, native) for an Instaswap token, or null as above. */
+export function destinationForToken(token: InstaswapToken | null): XchainDestination | null {
+  if (!token) return null;
+  if (!isXchainChainId(token.network)) return null;
+  return { id: token.id, chain: token.network, symbol: token.symbol, name: token.name, native: token.native };
 }

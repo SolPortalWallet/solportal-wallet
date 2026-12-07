@@ -1,9 +1,11 @@
 /**
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *
- * A static whitelist (no extra API): the server only ever quotes or creates swaps to these Instaswap
- * token ids, and the Swap token picker uses the same list for its "TON network" and "Other networks"
- * sections. Ids are Instaswap's lowercase network.token form, checked against GET /tokens-lite.
+ * The static list below is the curated set the Swap token picker shows and the sheet always accepts.
+ * It is not the whole universe: any Instaswap token id (lowercase network.token, from GET /tokens-lite)
+ * can be a destination too — the Market passes one straight through, and the server checks it against
+ * the cached token list (see parseXchainTo). Ids are unique per network + symbol in Instaswap's list,
+ * so "eth.pepe" names exactly one token.
  */
 
 export const XCHAIN_TARGET_IDS = [
@@ -94,14 +96,73 @@ export function parseXchainTarget(v: unknown): XchainTargetId | null {
   return isXchainTarget(id) ? id : null;
 }
 
-/** Symbol for a stored target (old local swaps carry none: GRAM). */
-export function targetSymbol(id: unknown): string {
-  return XCHAIN_TARGETS[isXchainTarget(id) ? id : DEFAULT_XCHAIN_TARGET].symbol;
+/** A swap destination: one of the curated targets, or any Instaswap token the Market passes through. */
+export type XchainDestination = {
+  /** Instaswap token id, lowercase network.symbol — e.g. "eth.pepe". */
+  id: string;
+  chain: XchainChainId;
+  symbol: string;
+  name: string;
+  /** Native coin of its network (vs a token on it). */
+  native: boolean;
+};
+
+/** Destination for one of the curated targets. */
+export function destinationForTarget(id: XchainTargetId): XchainDestination {
+  const t = XCHAIN_TARGETS[id];
+  return { id: t.id, chain: t.chain, symbol: t.symbol, name: t.name, native: t.native };
 }
 
-/** Network of a stored target (old local swaps carry none: TON). */
+/** True when the string names one of the destination networks. */
+export function isXchainChainId(v: string): v is XchainChainId {
+  return (XCHAIN_CHAIN_IDS as readonly string[]).includes(v);
+}
+
+/** Network of an Instaswap token id ("eth.pepe" -> "eth"), or null when the network is not one the sheet supports. */
+export function chainForXchainId(id: string): XchainChainId | null {
+  const net = id.split(".")[0] ?? "";
+  return isXchainChainId(net) ? net : null;
+}
+
+/** The SOL side of the route: never a valid destination. */
+export const XCHAIN_FROM_ID = "sol.sol";
+
+/**
+ * Request field -> destination id, format gate only (no list needed). Missing (undefined / null / "")
+ * means the default (GRAM) so older clients keep working. Otherwise the id must be well-formed
+ * (lowercase network.symbol), on a network the sheet supports, and not the SOL side.
+ */
+export function parseXchainToId(v: unknown): string | null {
+  if (v === undefined || v === null || v === "") return DEFAULT_XCHAIN_TARGET;
+  if (typeof v !== "string") return null;
+  const id = v.trim().toLowerCase();
+  if (!/^[a-z0-9-]+\.[a-z0-9][a-z0-9_-]*$/.test(id)) return null;
+  if (id === XCHAIN_FROM_ID) return null;
+  if (!chainForXchainId(id)) return null;
+  return id;
+}
+
+/**
+ * Second gate, once the cached Instaswap token list is in hand: the id must be a member of it. When
+ * the list could not be loaded (null) only the curated targets are accepted, so the sheet keeps
+ * working for its core coins during an Instaswap outage.
+ */
+export function resolveXchainTo(raw: string, allowedIds: Set<string> | null): string | null {
+  if (allowedIds !== null) return allowedIds.has(raw) ? raw : null;
+  return isXchainTarget(raw) ? raw : null;
+}
+
+/** Symbol for a stored target id ("eth.pepe" -> "PEPE"; old local swaps carry none: GRAM). */
+export function targetSymbol(id: unknown): string {
+  if (typeof id !== "string") return "GRAM";
+  const sym = id.split(".")[1];
+  return sym ? sym.toUpperCase() : "GRAM";
+}
+
+/** Network of a stored target id (old local swaps carry none: TON). */
 export function targetChain(id: unknown): XchainChain {
-  return XCHAIN_CHAINS[XCHAIN_TARGETS[isXchainTarget(id) ? id : DEFAULT_XCHAIN_TARGET].chain];
+  if (typeof id !== "string") return XCHAIN_CHAINS.ton;
+  return XCHAIN_CHAINS[chainForXchainId(id) ?? "ton"];
 }
 
 /** "USDT on Ethereum", "ETH on Base", "GRAM on TON". */

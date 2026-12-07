@@ -10,6 +10,7 @@ function token(partial: Partial<InstaswapToken> & Pick<InstaswapToken, "network"
   return {
     networkName: partial.network,
     name: partial.symbol,
+    id: `${partial.network}.${partial.symbol.toLowerCase()}`,
     contract: null,
     native: partial.contract == null,
     usdPrice: null,
@@ -23,6 +24,7 @@ const LIST: InstaswapToken[] = [
   token({ network: "eth", symbol: "USDT", contract: USDT.toLowerCase(), native: false }),
   token({ network: "eth", symbol: "USDC", contract: USDC.toLowerCase(), native: false }),
   token({ network: "eth", symbol: "WETH", contract: "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2", native: false }),
+  token({ network: "eth", symbol: "PEPE", contract: "0x6982508145454ce325ddbe47a25d4ec3d2311933", native: false }),
   token({ network: "bsc", symbol: "BNB", native: true }),
   token({ network: "bsc", symbol: "ETH", contract: "0x2170ed0880ac9a755fd29b2688956bd959f933f8", native: false }),
   token({ network: "btc", symbol: "BTC", native: true }),
@@ -52,7 +54,16 @@ describe("instaswap matching", () => {
       index,
     );
     assert.equal(weth?.symbol, "WETH");
-    assert.equal(xchainTargetFor(weth), null);
+    assert.equal(xchainTargetFor(weth), "eth.weth");
+  });
+
+  it("opens any catalog token on a supported network, and none on an unknown one", () => {
+    const pepe = matchInstaswapCoin({ network: "eth", contract: "0x6982508145454ce325ddbe47a25d4ec3d2311933", symbol: "PEPE" }, index);
+    assert.equal(pepe?.symbol, "PEPE");
+    assert.equal(xchainTargetFor(pepe), "eth.pepe");
+    const arb = token({ network: "arb", symbol: "USDC", contract: "0xaf88d065e77c8cc2239327c5edb3a432268e5831", native: false });
+    assert.equal(xchainTargetFor(arb), null, "Arbitrum has no sheet chain yet");
+    assert.equal(xchainTargetFor(null), null);
   });
 
   it("rejects a symbol lookalike on the wrong contract or the wrong network", () => {
@@ -69,13 +80,16 @@ describe("instaswap matching", () => {
         { network_shortname: "eth", network_display_name: "Ethereum", symbol: "USDT", name: "ethUSDT", contract_address: USDT, decimals: 6, usd_price: "1" },
         { network_shortname: "eth", symbol: "ETH", name: "Ethereum", contract_address: null, decimals: 18, usd_price: "1500" },
         { network: "base", symbol: "ETH", contract_address: "0x0000000000000000000000000000000000000000" },
+        { id: "eth.pepe", network_shortname: "eth", symbol: "PEPE", name: "Pepe", contract_address: "0x6982508145454ce325ddbe47a25d4ec3d2311933", decimals: 18 },
       ],
     });
     assert.equal(parsed[0]?.contract, USDT.toLowerCase());
     assert.equal(parsed[0]?.native, false);
+    assert.equal(parsed[0]?.id, "eth.usdt");
     assert.equal(parsed[1]?.native, true);
     assert.equal(parsed[1]?.contract, null);
     assert.equal(parsed[2]?.native, true);
     assert.equal(parsed[2]?.networkName, "base");
+    assert.equal(parsed[3]?.id, "eth.pepe");
   });
 });

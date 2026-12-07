@@ -10,7 +10,7 @@ import {
   tonPickerRows,
   type PickerRow,
 } from "@/lib/vela/token-picker";
-import { XCHAIN_CHAINS, XCHAIN_CHAIN_IDS, type XchainTarget, type XchainTargetId } from "@/lib/vela/xchain-targets";
+import { XCHAIN_CHAINS, XCHAIN_CHAIN_IDS, destinationForTarget, type XchainDestination, type XchainTarget } from "@/lib/vela/xchain-targets";
 import { customTokenLookup, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
@@ -26,7 +26,7 @@ export function TokenPicker({
   side: "in" | "out";
   onSelect: (row: PickerRow) => void;
   /** A real coin on TON or another network was tapped: open Swap to other chains (Instaswap) instead of the Jupiter swap. */
-  onPickTon?: (target: XchainTargetId) => void;
+  onPickTon?: (target: XchainDestination) => void;
   onClose: () => void;
 }) {
   const holdings = useVela((state) => state.holdings);
@@ -233,11 +233,11 @@ export function TokenPicker({
   );
 }
 
-function XchainItem({ coin, onPick }: { coin: XchainTarget; onPick: (target: XchainTargetId) => void }) {
+function XchainItem({ coin, onPick }: { coin: XchainTarget; onPick: (target: XchainDestination) => void }) {
   const net = XCHAIN_CHAINS[coin.chain];
   return (
     <li>
-      <button type="button" onClick={() => onPick(coin.id)} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens Swap to other chains`}>
+      <button type="button" onClick={() => onPick(destinationForTarget(coin.id))} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens Swap to other chains`}>
         <TokenMark symbol={`${coin.symbol}·${net.tag}`} src={coin.icon} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">

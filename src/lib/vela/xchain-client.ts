@@ -3,7 +3,7 @@
  * to /api/xchain/* and the on-device swap list. The swap list (including the recipient address) lives only in this
  * device's localStorage.
  */
-import type { XchainQuote, XchainState, XchainStatus, XchainSwap, XchainTargetId } from "@/lib/vela/xchain";
+import type { XchainQuote, XchainState, XchainStatus, XchainSwap } from "@/lib/vela/xchain";
 
 export const XCHAIN_SWAPS_KEY = "solportal.xchain.swaps.v1";
 const MAX_LOCAL = 20;
@@ -25,8 +25,8 @@ export type LocalSwap = {
   /** Signature of the SOL deposit, once sent. */
   sig: string | null;
   state: XchainState;
-  /** Target coin. Swaps saved before other targets existed have none: GRAM. */
-  to?: XchainTargetId;
+  /** Target coin id ("eth.pepe"). Swaps saved before other targets existed have none: GRAM. */
+  to?: string;
 };
 
 export class XchainError extends Error {
@@ -51,11 +51,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-export function fetchXchainQuote(amount: string, ref: string | null, signal?: AbortSignal, to?: XchainTargetId): Promise<{ quote: XchainQuote; at: number }> {
+export function fetchXchainQuote(amount: string, ref: string | null, signal?: AbortSignal, to?: string): Promise<{ quote: XchainQuote; at: number }> {
   return call("/api/xchain/quote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount, ref, ...(to ? { to } : {}) }), signal });
 }
 
-export function createXchainSwap(input: { amount: string; recipientAddress: string; refundAddress: string; ref: string | null; to?: XchainTargetId }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null }> {
+export function createXchainSwap(input: { amount: string; recipientAddress: string; refundAddress: string; ref: string | null; to?: string }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 }
 

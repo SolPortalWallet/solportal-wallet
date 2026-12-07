@@ -4,7 +4,7 @@
  */
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import { matchInstaswapCoin, xchainTargetFor, type InstaswapIndex, type InstaswapToken } from "@/lib/vela/instaswap-match";
-import type { XchainTargetId } from "@/lib/vela/xchain-targets";
+import { chainForXchainId, type XchainDestination } from "@/lib/vela/xchain-targets";
 
 export type MarketTab = "trending" | "top" | "surge";
 export type MarketWindow = "1h" | "24h";
@@ -27,7 +27,8 @@ export type MarketCoin = {
   marketCapUsd: number | null;
   txns1h: number | null;
   txns24h: number | null;
-  xchainTarget: XchainTargetId | null;
+  /** Instaswap token id ("eth.pepe") when the sheet can open this coin; null on Solana and for unswappable coins. */
+  xchainTarget: string | null;
   native: boolean;
   rank: number;
 };
@@ -148,6 +149,14 @@ export function parseDexPairs(payload: unknown, network: string): MarketCoin[] {
   return [...best.values()].sort((a, b) => a.coin.rank - b.coin.rank).map((entry) => entry.coin);
 }
 
+/** Swap-sheet destination for a market coin, or null when the tap must fall back to the toast. */
+export function xchainDestinationForCoin(coin: MarketCoin): XchainDestination | null {
+  if (!coin.xchainTarget) return null;
+  const chain = chainForXchainId(coin.xchainTarget);
+  if (!chain) return null;
+  return { id: coin.xchainTarget, chain, symbol: coin.symbol, name: coin.name, native: coin.native };
+}
+
 function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
   const target = xchainTargetFor(hit);
   return { ...coin, xchainTarget: target, verified: target !== null || coin.verified, native: hit.native };
@@ -155,7 +164,9 @@ function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
 
 /**
  * Solana stays unfiltered (Jupiter). Every other network keeps a coin only when
- * Instaswap lists that network + contract, or the native coin of that network.
+ * the tap handler would open the swap sheet for it: an Instaswap catalog match
+ * whose sheet target exists. A catalog match with no sheet target (PEPE on
+ * Ethereum, say) is dropped here, so the list and the tap can never disagree.
  */
 export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): MarketCoin[] {
   const out: MarketCoin[] = [];
@@ -166,12 +177,16 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
     }
     const hit = matchInstaswapCoin({ network: coin.network, contract: coin.address, symbol: coin.symbol }, index);
     if (!hit) continue;
-    out.push(decorate(coin, hit));
+    const decorated = decorate(coin, hit);
+    if (!decorated.xchainTarget) continue;
+    out.push(decorated);
   }
   return out;
 }
 
-/** Native Instaswap coins for one network that the pool list did not already include. */
+/** Native Instaswap coins for one network that the pool list did not already include.
+ * Only natives the swap sheet can open (a sheet target exists) are returned; the
+ * feed calls this for non-Solana networks only, so Solana stays unfiltered. */
 export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 500;
@@ -179,6 +194,7 @@ export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[
     if (token.network !== network || !token.native) continue;
     if (/deprecated/i.test(token.symbol) || /deprecated/i.test(token.name)) continue;
     const target = xchainTargetFor(token);
+    if (!target) continue;
     rows.push({
       id: `${network}:native:${token.symbol}`,
       network,

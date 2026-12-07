@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 import { base58Decode } from "@/lib/vela/chain-address";
-import { XCHAIN_CHAINS, XCHAIN_TARGETS, type XchainTargetId } from "@/lib/vela/xchain-targets";
+import { XCHAIN_CHAINS, type XchainChainId } from "@/lib/vela/xchain-targets";
 
 export type StrictCheck = { ok: true } | { ok: false; error: string };
 
@@ -28,15 +28,15 @@ function base58CheckOk(address: string): boolean {
   return sum.subarray(0, 4).equals(Buffer.from(bytes.subarray(21)));
 }
 
-/** Hash-based check for an address that already passed the format check for target `to`. */
-export async function strictRecipientCheck(to: XchainTargetId, address: string): Promise<StrictCheck> {
-  const chain = XCHAIN_CHAINS[XCHAIN_TARGETS[to].chain];
-  if (chain.addressKind === "evm") {
+/** Hash-based check for an address that already passed the format check for network `chain`. */
+export async function strictRecipientCheck(chain: XchainChainId, address: string): Promise<StrictCheck> {
+  const net = XCHAIN_CHAINS[chain];
+  if (net.addressKind === "evm") {
     const body = address.slice(2);
     if (body === body.toLowerCase() || body === body.toUpperCase()) return { ok: true };
-    return (await eip55(address)) === address ? { ok: true } : { ok: false, error: `That ${chain.name} address has a typo (checksum failed). Copy it again from your wallet.` };
+    return (await eip55(address)) === address ? { ok: true } : { ok: false, error: `That ${net.name} address has a typo (checksum failed). Copy it again from your wallet.` };
   }
-  if (chain.addressKind === "btc") {
+  if (net.addressKind === "btc") {
     if (address.toLowerCase().startsWith("bc1")) return { ok: true };
     return base58CheckOk(address) ? { ok: true } : { ok: false, error: "That Bitcoin address has a typo (checksum failed). Copy it again from your wallet." };
   }

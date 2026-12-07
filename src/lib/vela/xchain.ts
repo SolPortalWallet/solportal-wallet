@@ -10,19 +10,25 @@
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
-import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGETS, type XchainTargetId } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, type XchainChainId } from "./xchain-targets.ts";
 import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
 
 export {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
   XCHAIN_CHAIN_IDS,
+  XCHAIN_FROM_ID,
   XCHAIN_TARGETS,
   XCHAIN_TARGET_IDS,
+  chainForXchainId,
+  destinationForTarget,
+  isXchainChainId,
   isXchainTarget,
   matchOtherChainCoins,
   matchTonCoins,
   parseXchainTarget,
+  parseXchainToId,
+  resolveXchainTo,
   targetChain,
   targetLabel,
   targetSymbol,
@@ -30,6 +36,7 @@ export {
   type AddressKind,
   type XchainChain,
   type XchainChainId,
+  type XchainDestination,
   type XchainTarget,
   type XchainTargetId,
 } from "./xchain-targets.ts";
@@ -128,18 +135,18 @@ export type RecipientFor =
   | { ok: false; error: string };
 
 /**
- * Format check of the delivery address for a target's network: TON (validateTonAddress), EVM for
+ * Format check of the delivery address for a destination network: TON (validateTonAddress), EVM for
  * Ethereum / BNB Chain / Base, Bitcoin mainnet. Same function on the client and the server; the server
  * then runs strictRecipientCheck (chain-address.server.ts) when needsServerCheck is set.
  */
-export function validateXchainRecipient(to: XchainTargetId, value: unknown): RecipientFor {
-  const chain = XCHAIN_CHAINS[XCHAIN_TARGETS[to].chain];
-  if (chain.addressKind === "ton") {
+export function validateXchainRecipient(chain: XchainChainId, value: unknown): RecipientFor {
+  const net = XCHAIN_CHAINS[chain];
+  if (net.addressKind === "ton") {
     const r = validateTonAddress(value);
     return r.ok ? { ok: true, address: r.address, needsServerCheck: false } : r;
   }
-  if (chain.addressKind === "evm") {
-    const r = validateEvmAddress(value, chain.name);
+  if (net.addressKind === "evm") {
+    const r = validateEvmAddress(value, net.name);
     return r.ok ? { ok: true, address: r.address, needsServerCheck: r.mixedCase } : r;
   }
   const r = validateBtcAddress(value);
