@@ -1030,6 +1030,22 @@ function WalletScreen({
     setGram(true);
     clearXchainTarget();
   }, [xchainTarget, clearXchainTarget]);
+  // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
+  const mainnetAction = useVela((state) => state.mainnetAction);
+  const clearMainnetAction = useVela((state) => state.clearMainnetAction);
+  const [homeSheet, setHomeSheet] = useState<"send" | "receive" | null>(null);
+  useEffect(() => {
+    if (!mainnetAction) return;
+    setGram(false);
+    setSending(false);
+    setShowQr(false);
+    setHomeSheet(mainnetAction);
+    clearMainnetAction();
+  }, [mainnetAction, clearMainnetAction]);
+  const closeHomeSheet = useCallback(() => {
+    setHomeSheet(null);
+    useVela.getState().setTab("home");
+  }, []);
   const [rentMin, setRentMin] = useState(RENT_EXEMPT_MIN_LAMPORTS);
 
   const refresh = useCallback(async () => {
@@ -1176,6 +1192,31 @@ function WalletScreen({
               window.setTimeout(() => void refresh(), 4000);
             }}
           />
+        ) : null}
+
+        {homeSheet === "receive" ? (
+          <Overlay label="Receive" surface="plain" onClose={closeHomeSheet}>
+            <ReceivePanel solAddress={address} onCopySol={copy} />
+          </Overlay>
+        ) : null}
+
+        {homeSheet === "send" ? (
+          <Overlay label="Send" surface="plain" onClose={closeHomeSheet}>
+            <SendPanel
+              address={address}
+              balance={balance}
+              rentMin={rentMin}
+              onClose={closeHomeSheet}
+              onFinished={() => {
+                closeHomeSheet();
+                void refresh();
+              }}
+              onDone={() => {
+                void refresh();
+                window.setTimeout(() => void refresh(), 4000);
+              }}
+            />
+          </Overlay>
         ) : null}
 
         {gram ? (
