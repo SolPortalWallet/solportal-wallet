@@ -1,0 +1,111 @@
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { indexInstaswap, type InstaswapToken } from "./instaswap-match.ts";
+import { filterSwappable, parseGeckoPools, sortMarketCoins, withNatives, type MarketCoin } from "./market-coins.ts";
+
+const USDT = "0xdac17f958d2ee523a2206206994597c13d831ec7";
+
+function token(partial: Partial<InstaswapToken> & Pick<InstaswapToken, "network" | "symbol">): InstaswapToken {
+  return {
+    networkName: partial.network,
+    name: partial.symbol,
+    contract: null,
+    native: !partial.contract,
+    usdPrice: 10,
+    decimals: 18,
+    ...partial,
+  };
+}
+
+const index = indexInstaswap([
+  token({ network: "eth", symbol: "ETH", native: true, usdPrice: 1500 }),
+  token({ network: "eth", symbol: "USDT", contract: USDT, native: false, usdPrice: 1 }),
+  token({ network: "btc", symbol: "BTC", native: true, usdPrice: 50000 }),
+]);
+
+function coin(partial: Partial<MarketCoin> & Pick<MarketCoin, "id" | "network" | "symbol">): MarketCoin {
+  return {
+    address: null,
+    name: partial.symbol,
+    image: null,
+    decimals: 18,
+    verified: false,
+    priceUsd: 1,
+    change1hPct: 0,
+    change24hPct: 0,
+    volume1hUsd: 0,
+    volume24hUsd: 0,
+    marketCapUsd: 0,
+    txns1h: 0,
+    txns24h: 0,
+    xchainTarget: null,
+    native: false,
+    rank: 0,
+    ...partial,
+  };
+}
+
+describe("market coin list", () => {
+  it("parses a gecko pool and keeps the base token address", () => {
+    const rows = parseGeckoPools(
+      {
+        data: [
+          {
+            attributes: {
+              base_token_price_usd: "1.5",
+              market_cap_usd: "1000",
+              price_change_percentage: { h1: "2", h24: "-4.5" },
+              volume_usd: { h1: "10", h24: "80" },
+              transactions: { h1: { buys: 3, sells: 1 }, h24: { buys: 9, sells: 2 } },
+            },
+            relationships: { base_token: { data: { id: "eth_0xabc" } } },
+          },
+        ],
+        included: [{ type: "token", id: "eth_0xabc", attributes: { address: "0xAbC", symbol: "abc", name: "Abc", decimals: 18 } }],
+      },
+      "eth",
+    );
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.address, "0xAbC");
+    assert.equal(rows[0]?.symbol, "ABC");
+    assert.equal(rows[0]?.change1hPct, 2);
+    assert.equal(rows[0]?.change24hPct, -4.5);
+    assert.equal(rows[0]?.txns24h, 11);
+    assert.equal(rows[0]?.marketCapUsd, 1000);
+  });
+
+  it("drops non-solana coins Instaswap cannot swap to, and keeps a contract match", () => {
+    const rows = filterSwappable(
+      [
+        coin({ id: "1", network: "eth", symbol: "USDT", address: USDT, name: "Tether" }),
+        coin({ id: "2", network: "eth", symbol: "USDT", address: "0xdead", name: "Fake tether" }),
+        coin({ id: "3", network: "sol", symbol: "BONK", address: "BonkMint", name: "Bonk" }),
+      ],
+      index,
+    );
+    assert.deepEqual(rows.map((row) => row.id), ["1", "3"]);
+    assert.equal(rows[0]?.xchainTarget, "eth.usdt");
+    assert.equal(rows[0]?.verified, true);
+    assert.equal(rows[1]?.xchainTarget, null);
+  });
+
+  it("adds the native coin when pools only listed wrapped tokens", () => {
+    const rows = withNatives([], index, "btc");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]?.symbol, "BTC");
+    assert.equal(rows[0]?.xchainTarget, "btc.btc");
+    assert.equal(rows[0]?.native, true);
+  });
+
+  it("sorts by the chosen window and sinks coins that lack that number", () => {
+    const rows = [
+      coin({ id: "a", network: "eth", symbol: "A", change1hPct: 1, change24hPct: 50, volume24hUsd: 5, txns24h: 2, rank: 0 }),
+      coin({ id: "b", network: "eth", symbol: "B", change1hPct: 9, change24hPct: 3, volume24hUsd: 80, txns24h: 1, rank: 1 }),
+      coin({ id: "c", network: "eth", symbol: "C", change1hPct: null, change24hPct: null, volume24hUsd: null, txns24h: null, rank: 2 }),
+    ];
+    assert.deepEqual(sortMarketCoins(rows, "change", "1h").map((row) => row.id), ["b", "a", "c"]);
+    assert.deepEqual(sortMarketCoins(rows, "change", "24h").map((row) => row.id), ["a", "b", "c"]);
+    assert.deepEqual(sortMarketCoins(rows, "volume", "24h").map((row) => row.id), ["b", "a", "c"]);
+    assert.deepEqual(sortMarketCoins(rows, "popularity", "24h").map((row) => row.id), ["a", "b", "c"]);
+  });
+});
