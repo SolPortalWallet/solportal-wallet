@@ -209,6 +209,8 @@ type Ephemeral = {
   swapPrefill: SwapPrefill | null;
   /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker or the Market: the mainnet wallet opens Swap to other chains on it. */
   xchainTarget: XchainDestination | null;
+  /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
+  mainnetAction: "send" | "receive" | null;
 };
 
 type Actions = {
@@ -247,6 +249,8 @@ type Actions = {
   /** Open the mainnet wallet's Swap to other chains (Instaswap) panel with this coin selected. */
   openXchain: (target: XchainDestination) => void;
   clearXchainTarget: () => void;
+  openMainnetAction: (action: "send" | "receive") => void;
+  clearMainnetAction: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;
   /** Refresh USD prices of runtime tokens from /api/prices. */
   refreshCustomPrices: () => Promise<void>;
@@ -412,6 +416,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       watchAddress: null,
       swapPrefill: null,
       xchainTarget: null,
+      mainnetAction: null,
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -898,6 +903,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       clearSwapPrefill: () => set({ swapPrefill: null }),
       openXchain: (target) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target }),
       clearXchainTarget: () => set({ xchainTarget: null }),
+      openMainnetAction: (action) => set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action }),
+      clearMainnetAction: () => set({ mainnetAction: null }),
 
       refreshCustomPrices: async () => {
         const list = get().customTokens;

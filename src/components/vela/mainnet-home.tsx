@@ -33,6 +33,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const address = net.mainnetAddress!;
   const setMore = useVela((state) => state.setMore);
   const openSwap = useVela((state) => state.openSwap);
+  const openMainnetAction = useVela((state) => state.openMainnetAction);
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
@@ -138,8 +139,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
       <div className="mt-6 grid grid-cols-4 gap-2">
-        <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => setMore("mainnet")} />
-        <Quick icon={<ArrowDownLeft className="size-4" />} label="Receive" onClick={() => setMore("mainnet")} />
+        <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => openMainnetAction("send")} />
+        <Quick icon={<ArrowDownLeft className="size-4" />} label="Receive" onClick={() => openMainnetAction("receive")} />
         <Quick
           icon={<ArrowLeftRight className="size-4" />}
           label="Swap"
