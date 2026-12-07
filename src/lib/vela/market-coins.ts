@@ -272,3 +272,34 @@ export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<W
     marketCapUsd: coin.marketCapUsd && coin.marketCapUsd > 0 ? coin.marketCapUsd : null,
   };
 }
+
+/**
+ * A watchlist entry as a Market row (the Watchlist tab). Keys round-trip: watchKey(row) === item.mint,
+ * so the row's star removes the same entry. Solana rows take live prices from the caller.
+ */
+export function coinFromWatchItem(item: WatchItem, live?: { priceUsd: number | null; change24hPct: number | null } | null): MarketCoin {
+  const network = item.network && item.network !== "sol" ? item.network : "sol";
+  const other = network !== "sol";
+  const prefix = `${network}:`;
+  return {
+    id: other ? (item.mint.startsWith(prefix) ? item.mint.slice(prefix.length) : item.mint) : item.mint,
+    network,
+    address: other ? null : item.mint,
+    symbol: item.symbol,
+    name: item.name,
+    image: item.image,
+    decimals: item.decimals,
+    verified: other ? Boolean(item.xchain) : false,
+    priceUsd: live?.priceUsd ?? item.priceUsd ?? null,
+    change1hPct: null,
+    change24hPct: live?.change24hPct ?? item.change24hPct ?? null,
+    volume1hUsd: null,
+    volume24hUsd: null,
+    marketCapUsd: item.marketCapUsd ?? null,
+    txns1h: null,
+    txns24h: null,
+    xchainTarget: other ? (item.xchain?.id ?? null) : null,
+    native: other ? Boolean(item.xchain?.native) : false,
+    rank: -item.addedAt,
+  };
+}

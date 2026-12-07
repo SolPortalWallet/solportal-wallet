@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ChevronDown, Search } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
-import { defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
+import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
+import { useLivePrices } from "@/lib/vela/use-live";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 
 const STORAGE_KEY = "solportal.market-network";
 
-const TABS: Array<{ id: MarketTab; label: string }> = [
+type BoardTab = MarketTab | "watchlist";
+
+const TABS: Array<{ id: BoardTab; label: string }> = [
+  { id: "watchlist", label: "Watchlist" },
   { id: "trending", label: "Trending" },
   { id: "top", label: "Top" },
   { id: "surge", label: "Surge" },
@@ -60,7 +64,10 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
-  const [tab, setTab] = useState<MarketTab>("trending");
+  const [tab, setTab] = useState<BoardTab>("trending");
+  const watchlist = useVela((state) => state.watchlist);
+  // The Watchlist tab lists starred coins on the chosen network (all of them on All networks).
+  const feedTab: MarketTab = tab === "watchlist" ? "trending" : tab;
   const [range, setRange] = useState<MarketWindow>("24h");
   const [sort, setSort] = useState<MarketSortKey>("popularity");
   const [feed, setFeed] = useState<Feed | null>(null);
@@ -71,7 +78,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
   useEffect(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && isNetworkId(saved) && saved !== network) onNetwork(saved);
+      if (saved && isNetworkId(saved) && saved !== network && PINNED_NETWORKS.some((item) => item.id === saved)) onNetwork(saved);
     } catch {
       // Private mode: stay on All networks.
     }
@@ -82,7 +89,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
-    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${tab}`, { signal: controller.signal })
+    void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: Feed | null) => {
         if (!body || !Array.isArray(body.coins)) {
@@ -99,15 +106,25 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [network, tab, attempt]);
+  }, [network, feedTab, attempt]);
 
   const networks = feed?.networks?.length ? feed.networks : PINNED_NETWORKS;
   const current = networks.find((item) => item.id === network) ?? PINNED_NETWORKS[0]!;
-  const rows = useMemo(() => sortMarketCoins(feed?.coins ?? [], sort, range), [feed, sort, range]);
+  const watched = useMemo(
+    () => watchlist.filter((item) => network === ALL_NETWORK || (item.network && item.network !== "sol" ? item.network : "sol") === network),
+    [watchlist, network],
+  );
+  const watchedSolMints = useMemo(() => watched.filter((item) => !item.network || item.network === "sol").map((item) => item.mint), [watched]);
+  const live = useLivePrices(tab === "watchlist" ? watchedSolMints : [], 30_000);
+  const watchRows = useMemo(() => watched.map((item) => coinFromWatchItem(item, live[item.mint] ?? null)), [watched, live]);
+  const rows = useMemo(
+    () => (tab === "watchlist" ? (sort === "popularity" ? watchRows : sortMarketCoins(watchRows, sort, range)) : sortMarketCoins(feed?.coins ?? [], sort, range)),
+    [tab, watchRows, feed, sort, range],
+  );
 
-  function chooseTab(next: MarketTab) {
+  function chooseTab(next: BoardTab) {
     setTab(next);
-    setSort(defaultSort(next));
+    setSort(next === "watchlist" ? "popularity" : defaultSort(next));
   }
 
   function chooseNetwork(id: string) {
@@ -144,7 +161,8 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
     setToast("Swap to other chains doesn't offer this coin yet.");
   }
 
-  const empty = !loading && rows.length === 0;
+  const watching = tab === "watchlist";
+  const empty = watching ? rows.length === 0 : !loading && rows.length === 0;
 
   return (
     <section aria-label="Markets">
@@ -163,7 +181,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
         </button>
       </div>
 
-      <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-3 gap-2 px-5">
+      <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-4 gap-2 px-5">
         {TABS.map((item) => {
           const on = tab === item.id;
           return (
@@ -173,7 +191,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
               role="tab"
               aria-selected={on}
               onClick={() => chooseTab(item.id)}
-              className={`h-11 rounded-full text-sm font-semibold ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
+              className={`h-11 min-w-0 truncate rounded-full px-1 text-sm font-semibold ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
             >
               {item.label}
             </button>
@@ -191,7 +209,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
         ))}
       </div>
 
-      {loading && !feed?.coins.length ? (
+      {!watching && loading && !feed?.coins.length ? (
         <ul className="mt-3 px-5" aria-label="Loading markets">
           {[0, 1, 2, 3].map((key) => (
             <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-[#18181B]" />
@@ -200,13 +218,17 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
       ) : empty ? (
         <div className="mx-5 mt-3 rounded-2xl bg-[#18181B] px-4 py-6 text-center">
           <p className="text-sm text-pretty text-fg">
-            {feed?.unavailable
+            {watching
+              ? network === ALL_NETWORK
+                ? "Tap the star on any coin to add it to your watchlist."
+                : `No starred coins on ${current.name} yet. Tap the star on any coin to add it.`
+              : feed?.unavailable
               ? "Couldn't load this market. Try again in a moment."
               : network === "sol" || network === ALL_NETWORK
                 ? "No coins to show right now."
                 : `No coins Instaswap can swap to on ${current.name} yet.`}
           </p>
-          {feed?.unavailable ? (
+          {!watching && feed?.unavailable ? (
             <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 h-11 px-4 text-sm font-semibold text-accent">
               Try again
             </button>
