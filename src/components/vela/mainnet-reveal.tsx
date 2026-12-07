@@ -13,7 +13,9 @@
  */
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, Copy, Eye, EyeOff, KeyRound, ScrollText } from "lucide-react";
-import { MIN_PASSWORD, WrongPasswordError, checkPassword } from "@/lib/vela/mainnet-core";
+import { MIN_PASSWORD, WrongPasswordError, buildPhraseQuiz, checkPassword } from "@/lib/vela/mainnet-core";
+import { clearBackupPending } from "@/lib/vela/backup-pending";
+import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { useVela } from "@/lib/vela/store";
 import { PasswordMeter } from "@/components/vela/password-meter";
@@ -73,7 +75,26 @@ export function RevealSecretCard({ hasPhrase, address }: { hasPhrase: boolean; a
 
 type Shown = { what: RevealWhat; value: string };
 
-function RevealFlow({ what, onClose }: { what: RevealWhat; onClose: () => void }) {
+/**
+ * "Back up now" from Home, for a wallet created with "Skip for now": the same warning and password as
+ * Show recovery phrase, then the words, then the 3-word check. Passing it clears the Home banner.
+ */
+export function BackupNowFlow({ address, onClose }: { address: string; onClose: () => void }) {
+  const setToast = useVela((state) => state.setToast);
+  return (
+    <RevealFlow
+      what="phrase"
+      onClose={onClose}
+      onBackedUp={() => {
+        clearBackupPending(address);
+        setToast("Wallet backed up");
+        onClose();
+      }}
+    />
+  );
+}
+
+function RevealFlow({ what, onClose, onBackedUp }: { what: RevealWhat; onClose: () => void; onBackedUp?: () => void }) {
   const [stage, setStage] = useState<"warn" | "password">("warn");
   const [agreed, setAgreed] = useState(false);
   const [password, setPassword] = useState("");
@@ -81,6 +102,7 @@ function RevealFlow({ what, onClose }: { what: RevealWhat; onClose: () => void }
   const [error, setError] = useState<string | null>(null);
   const [lockedMs, setLockedMs] = useState(0);
   const [shown, setShown] = useState<Shown | null>(null);
+  const [quiz, setQuiz] = useState<ReturnType<typeof buildPhraseQuiz> | null>(null);
   const label = what === "key" ? "private key" : "recovery phrase";
 
   // Close (and drop whatever is in state) when the app goes to the background or the page is left.
@@ -144,7 +166,16 @@ function RevealFlow({ what, onClose }: { what: RevealWhat; onClose: () => void }
     }
   }
 
-  if (shown) return <SecretView shown={shown} onDone={onClose} />;
+  if (shown && quiz && onBackedUp) {
+    return (
+      <Overlay label="Check your recovery phrase" onClose={onClose}>
+        <div data-testid="backup-quiz">
+          <PhraseQuiz key={quiz.map((q) => q.position).join(",")} quiz={quiz} onBack={() => setQuiz(null)} onPassed={onBackedUp} />
+        </div>
+      </Overlay>
+    );
+  }
+  if (shown) return <SecretView shown={shown} onDone={onClose} onSaved={onBackedUp ? () => setQuiz(buildPhraseQuiz(shown.value)) : undefined} />;
 
   return (
     <Overlay label={`Show ${label}`} onClose={onClose}>
@@ -211,7 +242,7 @@ function RevealFlow({ what, onClose }: { what: RevealWhat; onClose: () => void }
   );
 }
 
-function SecretView({ shown, onDone }: { shown: Shown; onDone: () => void }) {
+function SecretView({ shown, onDone, onSaved }: { shown: Shown; onDone: () => void; onSaved?: () => void }) {
   const setToast = useVela((state) => state.setToast);
   const [held, setHeld] = useState(false);
   const [open, setOpen] = useState(false);
@@ -293,7 +324,7 @@ function SecretView({ shown, onDone }: { shown: Shown; onDone: () => void }) {
           <AlertTriangle className="mt-px size-3.5 shrink-0" aria-hidden /> {WARNING}
         </p>
         <div className="mt-3">
-          <PrimaryButton onClick={onDone}>Done</PrimaryButton>
+          {onSaved ? <PrimaryButton onClick={onSaved}>I wrote it down</PrimaryButton> : <PrimaryButton onClick={onDone}>Done</PrimaryButton>}
         </div>
       </div>
     </Overlay>
