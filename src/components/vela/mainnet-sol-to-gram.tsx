@@ -39,6 +39,14 @@ function ownAddressFor(chain: XchainChainId, a: MultichainAddresses | null): str
   return kind === "ton" ? a.ton : kind === "btc" ? a.btc : a.evm;
 }
 
+/** Why the recipient didn't fill itself in, so the empty box isn't a dead end. */
+function ownMissingNote(kind: "ok" | "no-phrase" | "locked" | null, network: string): string {
+  if (kind === "no-phrase") return `This wallet was imported with a private key, so it has no ${network} address of its own. Paste your ${network} wallet address, or switch to a recovery-phrase wallet.`;
+  if (kind === "locked") return `Unlock with your SolPortal password to fill in this wallet's ${network} address, or paste your own.`;
+  if (kind === null) return `Finding this wallet's ${network} address…`;
+  return `Paste your ${network} wallet address.`;
+}
+
 function sameAddress(a: string, b: string): boolean {
   return a === b || (a.startsWith("0x") && a.toLowerCase() === b.toLowerCase());
 }
@@ -332,6 +340,11 @@ export function SolToGramPanel({
           </Field>
           {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
           {isOwn ? <p className="mt-1.5 text-xs text-emerald-300">This wallet's own {net.name} address, from your recovery phrase.</p> : null}
+          {!own && !recipient.trim() ? (
+            <p data-testid="xchain-own-missing" className="mt-1.5 text-xs text-muted">
+              {ownMissingNote(multi?.kind ?? null, net.name)}
+            </p>
+          ) : null}
           {own && !isOwn ? (
             <button
               type="button"
