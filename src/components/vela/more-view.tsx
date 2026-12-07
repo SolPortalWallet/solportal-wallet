@@ -67,6 +67,25 @@ import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMod
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
 const APP_VERSION = "0.2.2 beta";
+
+/** Footer of More: SolPortal's public pages, as logos. */
+const SOCIAL_LINKS: Array<{ label: string; url: string; path: string }> = [
+  {
+    label: "SolPortal on X",
+    url: "https://x.com/SolPortalWallet",
+    path: "M18.9 1.2h3.7l-8 9.2L24 22.8h-7.4l-5.8-7.6-6.6 7.6H.5l8.6-9.8L0 1.2h7.6l5.2 6.9 6.1-6.9zm-1.3 19.4h2L6.5 3.3H4.3l13.3 17.3z",
+  },
+  {
+    label: "SolPortal Telegram channel",
+    url: "https://t.me/SolPortalChannel",
+    path: "M9.78 18.65l.28-4.23 7.68-6.92c.34-.31-.07-.46-.52-.19L7.74 13.3 3.64 12c-.88-.25-.89-.86.2-1.3l15.97-6.16c.73-.33 1.43.18 1.15 1.3l-2.72 12.81c-.19.91-.74 1.13-1.5.71l-4.14-3.06-1.99 1.93c-.23.23-.42.42-.83.42z",
+  },
+  {
+    label: "Open SolPortal in Telegram",
+    url: "https://t.me/SolPortalWalletbot",
+    path: "M12 2a10 10 0 100 20 10 10 0 000-20zm4.64 6.8l-1.7 8c-.12.56-.46.7-.93.44l-2.56-1.89-1.24 1.19c-.14.14-.25.25-.51.25l.18-2.6 4.74-4.28c.2-.18-.05-.28-.32-.1l-5.86 3.69-2.52-.79c-.55-.17-.56-.55.12-.81l9.85-3.8c.46-.17.86.11.75.7z",
+  },
+];
 const LST_SYMBOLS = ["JitoSOL", "mSOL", "bSOL", "INF", "JupSOL"] as const;
 
 export function MoreView() {
@@ -296,7 +315,23 @@ function MoreRoot() {
             <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
         ) : null}
-        <p className="mt-4 text-center font-mono text-[10px] tracking-widest text-muted/70 uppercase">SolPortal · {APP_VERSION}</p>
+        <nav aria-label="SolPortal social links" className="mt-6 flex items-center justify-center gap-4">
+          {SOCIAL_LINKS.map((link) => (
+            <a
+              key={link.label}
+              href={link.url}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={link.label}
+              title={link.label}
+              className="grid size-11 place-items-center rounded-full border border-line/70 bg-surface/90 text-ink transition hover:border-accent/60 hover:text-accent active:scale-95"
+            >
+              <svg viewBox="0 0 24 24" className="size-5" fill="currentColor" aria-hidden="true">
+                <path d={link.path} />
+              </svg>
+            </a>
+          ))}
+        </nav>
       </div>
 
       {learn ? <LearnGuide onClose={() => setLearn(false)} /> : null}
