@@ -1,0 +1,127 @@
+/**
+ * GET /api/chain-balance?chain=eth|bsc|btc|ton&address=…: read-only native balance of one of the
+ * wallet's own receive addresses on another chain, through free public endpoints:
+ *   eth  eth_getBalance  ETH_RPC_URL  (default https://ethereum-rpc.publicnode.com)
+ *   bsc  eth_getBalance  BSC_RPC_URL  (default https://bsc-rpc.publicnode.com)
+ *   btc  mempool.space   GET /api/address/{addr} (confirmed + mempool)
+ *   ton  toncenter       GET /api/v2/getAddressBalance (anonymous tier, 1 rps; TONCENTER_API_KEY optional)
+ * Proxied (not fetched by the browser) so the page's CSP stays as it is and one cache serves everyone.
+ * A slow or broken endpoint is never an error for the screen: the answer is 200 with balance null ("—").
+ * Nothing is signed or sent; addresses are not logged.
+ */
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
+import { getRateStore } from "@/lib/rate-store";
+import { validateBtcAddress, validateEvmAddress } from "@/lib/vela/chain-address";
+import { validateTonAddress } from "@/lib/vela/xchain";
+import { clientIp } from "@/lib/vela/xchain.server";
+
+export const BALANCE_CHAINS = ["eth", "bsc", "btc", "ton"] as const;
+export type BalanceChain = (typeof BALANCE_CHAINS)[number];
+
+const SYMBOL: Record<BalanceChain, string> = { eth: "ETH", bsc: "BNB", btc: "BTC", ton: "TON" };
+const DECIMALS: Record<BalanceChain, number> = { eth: 18, bsc: 18, btc: 8, ton: 9 };
+const TIMEOUT_MS = 6_000;
+const CACHE_MS = 30_000;
+const NO_STORE = { "cache-control": "no-store" } as const;
+
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+
+/** Smallest units (bigint) -> plain decimal string, trailing zeros trimmed ("0" for zero). */
+export function formatUnits(units: bigint, decimals: number): string {
+  if (units < 0n) return "0";
+  const base = 10n ** BigInt(decimals);
+  const whole = units / base;
+  const frac = (units % base).toString().padStart(decimals, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+function rpcUrl(chain: "eth" | "bsc", env: NodeJS.Dict<string>): string {
+  const v = (chain === "eth" ? env.ETH_RPC_URL : env.BSC_RPC_URL)?.trim();
+  if (v && /^https:\/\//.test(v)) return v;
+  return chain === "eth" ? "https://ethereum-rpc.publicnode.com" : "https://bsc-rpc.publicnode.com";
+}
+
+async function getJson(f: typeof fetch, url: string, init?: RequestInit): Promise<unknown> {
+  const res = await f(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+  if (!res.ok) throw new Error(`upstream ${res.status}`);
+  return res.json();
+}
+
+/** Balance in the chain's smallest unit, or null when the endpoint didn't give a usable answer. */
+export async function fetchNativeUnits(chain: BalanceChain, address: string, deps: Deps = {}): Promise<bigint | null> {
+  const f = deps.fetch ?? fetch;
+  const env = deps.env ?? process.env;
+  try {
+    if (chain === "eth" || chain === "bsc") {
+      const j = (await getJson(f, rpcUrl(chain, env), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "eth_getBalance", params: [address, "latest"] }),
+      })) as { result?: unknown };
+      return typeof j?.result === "string" && /^0x[0-9a-fA-F]{1,64}$/.test(j.result) ? BigInt(j.result) : null;
+    }
+    if (chain === "btc") {
+      const j = (await getJson(f, `https://mempool.space/api/address/${encodeURIComponent(address)}`)) as Record<string, Record<string, unknown> | undefined>;
+      const n = (o: Record<string, unknown> | undefined, k: string) => (typeof o?.[k] === "number" && Number.isSafeInteger(o[k]) ? BigInt(o[k] as number) : null);
+      const parts = [n(j?.chain_stats, "funded_txo_sum"), n(j?.chain_stats, "spent_txo_sum"), n(j?.mempool_stats, "funded_txo_sum"), n(j?.mempool_stats, "spent_txo_sum")];
+      if (parts.some((p) => p === null)) return null;
+      const [cf, cs, mf, ms] = parts as bigint[];
+      return cf! - cs! + mf! - ms!;
+    }
+    const key = env.TONCENTER_API_KEY?.trim();
+    const j = (await getJson(f, `https://toncenter.com/api/v2/getAddressBalance?address=${encodeURIComponent(address)}`, key ? { headers: { "X-API-Key": key } } : undefined)) as {
+      ok?: unknown;
+      result?: unknown;
+    };
+    return j?.ok === true && typeof j.result === "string" && /^\d{1,40}$/.test(j.result) ? BigInt(j.result) : null;
+  } catch {
+    return null;
+  }
+}
+
+function checkAddress(chain: BalanceChain, address: string | null): string | null {
+  if (!address) return null;
+  if (chain === "btc") {
+    const r = validateBtcAddress(address);
+    return r.ok ? r.address : null;
+  }
+  if (chain === "ton") {
+    const r = validateTonAddress(address);
+    return r.ok ? r.address : null;
+  }
+  const r = validateEvmAddress(address);
+  return r.ok ? r.address : null;
+}
+
+const cache = new Map<string, { at: number; balance: string | null }>();
+export function clearBalanceCache(): void {
+  cache.clear();
+}
+
+export type BalanceReply = { chain: BalanceChain; symbol: string; balance: string | null; at: number };
+
+export async function handleChainBalance(request: Request, deps: Deps = {}): Promise<Response> {
+  const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...extra } });
+  if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
+  const url = new URL(request.url);
+  const chain = url.searchParams.get("chain") as BalanceChain | null;
+  if (!chain || !(BALANCE_CHAINS as readonly string[]).includes(chain)) return json({ error: "Unsupported chain." }, 400);
+  const address = checkAddress(chain, url.searchParams.get("address"));
+  if (!address) return json({ error: "Bad address." }, 400);
+  const now = deps.now ?? Date.now();
+  const key = `${chain}|${address}`;
+  const hit = cache.get(key);
+  if (hit && now - hit.at < CACHE_MS) return json({ chain, symbol: SYMBOL[chain], balance: hit.balance, at: hit.at } satisfies BalanceReply);
+  const ip = clientIp(request);
+  const rate = await getRateStore().consume(now, [
+    { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
+    { key: `chainbal:${ip}`, limit: 30, windowMs: 60_000 },
+  ]);
+  if (!rate.ok) return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
+  const units = await fetchNativeUnits(chain, address, deps);
+  const balance = units === null ? null : formatUnits(units, DECIMALS[chain]);
+  // Cache failures briefly too, so one flaky endpoint isn't hammered by retries.
+  cache.set(key, { at: units === null ? now - CACHE_MS + 10_000 : now, balance });
+  if (cache.size > 2_000) cache.delete(cache.keys().next().value!);
+  return json({ chain, symbol: SYMBOL[chain], balance, at: now } satisfies BalanceReply);
+}

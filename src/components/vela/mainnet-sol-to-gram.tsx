@@ -8,14 +8,19 @@ import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import {
   DEFAULT_XCHAIN_TARGET,
+  XCHAIN_CHAINS,
+  XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
   XCHAIN_STEPS,
   XCHAIN_TARGETS,
-  XCHAIN_TARGET_IDS,
   isFinalState,
   parseXchainAmount,
+  targetChain,
+  targetLabel,
   targetSymbol,
-  validateTonAddress,
+  targetsOnChain,
+  validateXchainRecipient,
+  type XchainChainId,
   type XchainQuote,
   type XchainState,
   type XchainStatus,
@@ -23,6 +28,19 @@ import {
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuote, fetchXchainStatus, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
+import { useMultichainAddresses } from "@/lib/vela/use-multichain";
+import type { MultichainAddresses } from "@/lib/vela/mainnet";
+
+/** The wallet's own address on a target's network, from its recovery phrase. */
+function ownAddressFor(chain: XchainChainId, a: MultichainAddresses | null): string | null {
+  if (!a) return null;
+  const kind = XCHAIN_CHAINS[chain].addressKind;
+  return kind === "ton" ? a.ton : kind === "btc" ? a.btc : a.evm;
+}
+
+function sameAddress(a: string, b: string): boolean {
+  return a === b || (a.startsWith("0x") && a.toLowerCase() === b.toLowerCase());
+}
 
 const GOLD = "#e0b86a";
 const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
@@ -79,7 +97,9 @@ function etaText(sec: number | null): string {
 }
 
 /**
- * SOL -> a TON-chain coin (GRAM by default, or TON / USDT on TON) via Instaswap. The only transaction SolPortal signs is a plain SOL Send to the
+ * "Swap to other chains": SOL -> a coin on TON (GRAM by default, TON, USDT), Ethereum (ETH, USDC, USDT),
+ * BNB Chain (BNB, USDT, USDC), Bitcoin (BTC) or Base (ETH) via Instaswap. When the wallet has a recovery
+ * phrase the recipient starts as its own address on that network (still editable). The only transaction SolPortal signs is a plain SOL Send to the
  * one-time deposit address Instaswap returns, through the same prepare/sign path (and per-send cap)
  * as Send. Refunds go to this wallet's own SOL address.
  */
@@ -94,15 +114,21 @@ export function SolToGramPanel({
   address: string;
   balance: number | null;
   rentMin: number;
-  /** Coin to receive on TON; set when opened from the Swap token picker. Defaults to GRAM. */
+  /** Coin to receive; set when opened from the Swap token picker. Defaults to GRAM on TON. */
   initialTarget?: XchainTargetId;
   onClose: () => void;
   onDone: () => void;
 }) {
   const [target, setTarget] = useState<XchainTargetId>(initialTarget ?? DEFAULT_XCHAIN_TARGET);
   const sym = XCHAIN_TARGETS[target].symbol;
+  const chain = XCHAIN_TARGETS[target].chain;
+  const net = XCHAIN_CHAINS[chain];
   const [amount, setAmount] = useState("");
-  const [ton, setTon] = useState("");
+  const [recipient, setRecipient] = useState("");
+  /** Last address filled in automatically, so a chain change replaces it but never a pasted one. */
+  const autoRef = useRef<string | null>(null);
+  const multi = useMultichainAddresses(address);
+  const own = ownAddressFor(chain, multi?.kind === "ok" ? multi.addresses : null);
   const [ack, setAck] = useState(false);
   const [quote, setQuote] = useState<XchainQuote | null>(null);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
@@ -126,10 +152,19 @@ export function SolToGramPanel({
   }, [initialTarget]);
   // A different coin is a different route: its minimum doesn't carry over.
   useEffect(() => setMinSol(null), [target]);
+  // Recipient starts as this wallet's own address on the target's network (when it has a recovery phrase).
+  useEffect(() => {
+    setRecipient((cur) => {
+      if (cur.trim() && cur !== autoRef.current) return cur;
+      autoRef.current = own;
+      return own ?? "";
+    });
+  }, [own]);
 
   const amt = parseXchainAmount(amount);
   const lamports = amt ? parseSolToLamports(amt) : null;
-  const tonCheck = ton.trim() ? validateTonAddress(ton) : null;
+  const recipientCheck = recipient.trim() ? validateXchainRecipient(target, recipient) : null;
+  const isOwn = Boolean(own && recipientCheck?.ok && sameAddress(recipientCheck.address, own));
   const check = checkSend({ amountLamports: lamports, balanceLamports: balance, feeLamports: DEFAULT_FEE_LAMPORTS, recipientExists: null, rentMinLamports: rentMin });
   const overCapNow = lamports !== null && overCap(lamports);
 
@@ -164,20 +199,26 @@ export function SolToGramPanel({
 
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
-  const canReview = Boolean(amt && lamports !== null && check.ok && tonCheck?.ok && ack && quote && !belowMin && stage.kind === "form");
+  const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form");
+
+  function pickChain(c: XchainChainId) {
+    if (c === chain) return;
+    setTarget(targetsOnChain(c)[0]!.id);
+    setAck(false);
+  }
 
   async function review() {
-    if (!amt || lamports === null || !tonCheck?.ok) return;
+    if (!amt || lamports === null || !recipientCheck?.ok) return;
     setError(null);
     setStage({ kind: "creating" });
     try {
       const ref = readPartnerRef()?.code ?? null;
-      const r = await createXchainSwap({ amount: amt, recipientAddress: tonCheck.address, refundAddress: address, ref, to: target });
+      const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target });
       const local: LocalSwap = {
         id: r.swap.id,
         ref: r.ref,
         amountSol: amt,
-        tonAddress: tonCheck.address,
+        tonAddress: recipientCheck.address,
         depositAddress: r.swap.depositAddress,
         depositAmount: r.swap.depositAmount,
         depositMemo: r.swap.depositMemo,
@@ -226,15 +267,15 @@ export function SolToGramPanel({
   return (
     <div ref={rootRef} className="mt-4 scroll-mt-4 rounded-card border border-[#e0b86a]/30 bg-surface p-4">
       <div className="flex items-center justify-between">
-        <h3 className="font-semibold">SOL to {sym}</h3>
-        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Solana → TON</span>
+        <h3 className="font-semibold">Swap to other chains</h3>
+        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Solana → {net.name}</span>
       </div>
 
       {stage.kind === "form" || stage.kind === "creating" ? (
         <>
-          <div role="radiogroup" aria-label="Coin to receive on TON" className="mt-3 grid grid-cols-3 gap-1.5">
-            {XCHAIN_TARGET_IDS.map((id) => {
-              const on = id === target;
+          <div role="radiogroup" aria-label="Network to receive on" className="-mx-1 mt-3 flex gap-1.5 overflow-x-auto px-1 pb-1 [scrollbar-width:none]">
+            {XCHAIN_CHAIN_IDS.map((id) => {
+              const on = id === chain;
               return (
                 <button
                   key={id}
@@ -242,37 +283,71 @@ export function SolToGramPanel({
                   role="radio"
                   aria-checked={on}
                   disabled={stage.kind === "creating"}
-                  onClick={() => setTarget(id)}
+                  onClick={() => pickChain(id)}
+                  className={`h-9 shrink-0 rounded-full border px-3 text-sm font-medium ${on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-bg text-fg"}`}
+                >
+                  {XCHAIN_CHAINS[id].name}
+                </button>
+              );
+            })}
+          </div>
+          <div role="radiogroup" aria-label={`Coin to receive on ${net.name}`} className="mt-2 grid grid-cols-3 gap-1.5">
+            {targetsOnChain(chain).map((t) => {
+              const on = t.id === target;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  role="radio"
+                  aria-checked={on}
+                  aria-label={targetLabel(t.id)}
+                  disabled={stage.kind === "creating"}
+                  onClick={() => setTarget(t.id)}
                   className={`h-10 rounded-control border text-sm font-semibold ${on ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-bg text-fg"}`}
                 >
-                  {XCHAIN_TARGETS[id].symbol}
+                  {t.symbol}
                 </button>
               );
             })}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Swap SOL for {target === "ton.usdt" ? "USDT on TON" : `native ${sym}`}, delivered to your own TON wallet. Routed by Instaswap; you only sign a SOL send.
+            Swap SOL for {XCHAIN_TARGETS[target].native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send. Powered by Instaswap.
           </p>
           <Field label={`Amount (SOL, up to ${XCHAIN_MAX_SOL})`}>
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
           </Field>
           {amount && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
 
-          <Field label="Your TON wallet address">
-            <input value={ton} onChange={(e) => setTon(e.target.value)} placeholder="UQ… or EQ…" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+          <Field label={`Your ${net.name} address`}>
+            <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
           </Field>
-          {tonCheck && !tonCheck.ok ? <p className="mt-1.5 text-xs text-danger">{tonCheck.error}</p> : null}
+          {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
+          {isOwn ? <p className="mt-1.5 text-xs text-emerald-300">This wallet's own {net.name} address, from your recovery phrase.</p> : null}
+          {own && !isOwn ? (
+            <button
+              type="button"
+              onClick={() => {
+                autoRef.current = own;
+                setRecipient(own);
+              }}
+              className="mt-1.5 text-xs text-[#e0b86a]"
+            >
+              Use this wallet's {net.name} address
+            </button>
+          ) : null}
 
           <div className="mt-3 flex gap-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>
-              Use your own TON wallet (for example Telegram Wallet or Tonkeeper). Don't paste an exchange or game deposit address: they often need a memo, and {sym} sent without one can be lost.
+              Only {net.name} network addresses work here. {chain === "ton" ? "Don't paste an exchange or game deposit address: they often need a memo, and coins sent without one can be lost." : chain === "btc" ? "Bitcoin is sent on the Bitcoin network only." : `${sym} arrives on ${net.name}, not on any other network that uses 0x addresses.`}
             </span>
           </div>
-          <label className="mt-2 flex items-start gap-2 text-xs">
-            <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-[#e0b86a]" />
-            <span>This is my own TON wallet address, not an exchange or game deposit address.</span>
-          </label>
+          {!isOwn ? (
+            <label className="mt-2 flex items-start gap-2 text-xs">
+              <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 accent-[#e0b86a]" />
+              <span>This is my own {net.name} wallet address, not an exchange or game deposit address.</span>
+            </label>
+          ) : null}
 
           <div className="mt-3 rounded-control bg-bg px-3 py-3 text-sm">
             {!amt ? (
@@ -311,7 +386,7 @@ export function SolToGramPanel({
           <dl className="mt-3 space-y-2.5 rounded-control bg-bg px-3 py-3 text-sm">
             <Row k="You send (exact)" v={`${formatSol(stage.lamports)} SOL`} strong />
             <Row k="You get (est.)" v={`${formatAmt(stage.swap.estimatedOut ?? stage.quote.estimatedOut)} ${targetSymbol(stage.swap.to)}`} strong gold />
-            <Row k="To (TON)" v={shortAddr(stage.swap.tonAddress)} mono />
+            <Row k={`To (${targetChain(stage.swap.to).name})`} v={shortAddr(stage.swap.tonAddress)} mono />
             <Row k="Deposit address" v={shortAddr(stage.swap.depositAddress)} mono />
             {stage.swap.depositMemo ? <Row k="Deposit memo" v={stage.swap.depositMemo} mono /> : null}
             {stage.swap.expiresAt ? <Row k="Address expires in" v={<Countdown iso={stage.swap.expiresAt} />} /> : null}
@@ -399,13 +474,13 @@ function RecentSwaps({ list, onOpen }: { list: LocalSwap[]; onOpen: (s: LocalSwa
   if (!list.length) return null;
   return (
     <div className="mt-4">
-      <p className="text-xs font-medium text-muted">Recent TON swaps on this device</p>
+      <p className="text-xs font-medium text-muted">Recent swaps to other chains on this device</p>
       <ul className="mt-2 divide-y divide-line rounded-control border border-line">
         {list.slice(0, 5).map((s) => (
           <li key={s.id}>
             <button type="button" onClick={() => onOpen(s)} className="flex w-full items-center justify-between px-3 py-2.5 text-left text-sm">
               <span className="tabular-nums">
-                {s.amountSol} SOL → {targetSymbol(s.to)}
+                {s.amountSol} SOL → {targetLabel(s.to)}
               </span>
               <span className="text-xs text-muted">{s.sig ? stateText(s.state, targetSymbol(s.to)) : "Not sent"}</span>
             </button>

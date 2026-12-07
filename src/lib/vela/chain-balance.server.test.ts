@@ -1,0 +1,75 @@
+import { beforeEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { MemoryRateStore, resetRateStoreCache, setRateStore } from "../rate-store.ts";
+import { clearBalanceCache, formatUnits, handleChainBalance } from "./chain-balance.server.ts";
+
+const ORIGIN = "https://app.solportalwallet.com";
+const EVM = "0x9858EfFD232B4033E47d90003D41EC34EcaEda94";
+const BTC = "bc1qcr8te4kr609gcawutmrza0j4xv80jy8z306fyu";
+const TON = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
+const get = (q: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => new Request(`${ORIGIN}/api/chain-balance?${q}`, { headers });
+
+function fake(reply: (url: string, body: unknown) => { status?: number; json: unknown } | "throw") {
+  const calls: string[] = [];
+  const f = (async (url: string | URL, init?: RequestInit) => {
+    calls.push(String(url));
+    const r = reply(String(url), init?.body ? JSON.parse(String(init.body)) : null);
+    if (r === "throw") throw new Error("network down");
+    return new Response(JSON.stringify(r.json), { status: r.status ?? 200 });
+  }) as typeof fetch;
+  return { calls, f };
+}
+
+describe("/api/chain-balance", () => {
+  beforeEach(() => {
+    resetRateStoreCache();
+    setRateStore(new MemoryRateStore());
+    clearBalanceCache();
+  });
+
+  it("formats smallest units without float drift", () => {
+    assert.equal(formatUnits(0n, 18), "0");
+    assert.equal(formatUnits(1_234_500_000_000_000_000n, 18), "1.2345");
+    assert.equal(formatUnits(1n, 8), "0.00000001");
+    assert.equal(formatUnits(5_000_000_000n, 9), "5");
+  });
+
+  it("reads ETH / BNB with eth_getBalance, BTC from mempool.space and TON from toncenter", async () => {
+    const { calls, f } = fake((url, body) => {
+      if (url.includes("publicnode")) {
+        assert.deepEqual((body as { params: unknown[] }).params, [EVM, "latest"]);
+        return { json: { jsonrpc: "2.0", id: 1, result: url.includes("bsc") ? "0xde0b6b3a7640000" : "0x2386f26fc10000" } };
+      }
+      if (url.includes("mempool.space")) return { json: { chain_stats: { funded_txo_sum: 150_000, spent_txo_sum: 50_000 }, mempool_stats: { funded_txo_sum: 1_000, spent_txo_sum: 0 } } };
+      if (url.includes("toncenter")) return { json: { ok: true, result: "2500000000" } };
+      return { status: 404, json: {} };
+    });
+    const read = async (q: string) => (await (await handleChainBalance(get(q), { fetch: f, env: {} })).json()) as { balance: string | null; symbol: string };
+    assert.deepEqual(await read(`chain=eth&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["ETH", "0.01"]);
+    assert.deepEqual(await read(`chain=bsc&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["BNB", "1"]);
+    assert.deepEqual(await read(`chain=btc&address=${BTC}`).then((r) => [r.symbol, r.balance]), ["BTC", "0.00101"]);
+    assert.deepEqual(await read(`chain=ton&address=${TON}`).then((r) => [r.symbol, r.balance]), ["TON", "2.5"]);
+    assert.equal(calls.length, 4);
+    await read(`chain=eth&address=${EVM}`);
+    assert.equal(calls.length, 4, "served from the 30 s cache");
+  });
+
+  it("answers balance null (shown as —) when an endpoint fails, never an error", async () => {
+    for (const reply of ["throw", { status: 502, json: {} }, { json: { result: "nonsense" } }, { json: { ok: false } }] as const) {
+      clearBalanceCache();
+      const { f } = fake(() => reply);
+      for (const q of [`chain=eth&address=${EVM}`, `chain=btc&address=${BTC}`, `chain=ton&address=${TON}`]) {
+        const res = await handleChainBalance(get(q), { fetch: f, env: {} });
+        assert.equal(res.status, 200, q);
+        assert.equal((await res.json()).balance, null, q);
+      }
+    }
+  });
+
+  it("refuses other chains, bad addresses and cross-site callers without calling out", async () => {
+    const { calls, f } = fake(() => ({ json: {} }));
+    for (const q of ["chain=sol&address=x", `chain=eth&address=${BTC}`, `chain=btc&address=${EVM}`, `chain=ton&address=${EVM}`, "chain=eth"]) assert.equal((await handleChainBalance(get(q), { fetch: f })).status, 400, q);
+    assert.equal((await handleChainBalance(get(`chain=eth&address=${EVM}`, { "sec-fetch-site": "cross-site", origin: "https://evil.example" }), { fetch: f })).status, 403);
+    assert.equal(calls.length, 0);
+  });
+});

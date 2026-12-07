@@ -198,7 +198,7 @@ type Ephemeral = {
   lastSignature: string | null;
   watchAddress: string | null;
   swapPrefill: SwapPrefill | null;
-  /** TON coin picked in the Swap token picker: the mainnet wallet opens its SOL -> TON panel on it. */
+  /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker: the mainnet wallet opens Swap to other chains on it. */
   xchainTarget: XchainTargetId | null;
 };
 
@@ -235,7 +235,7 @@ type Actions = {
   setWatchAddress: (address: string | null) => void;
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
-  /** Open the mainnet wallet's SOL -> TON (Instaswap) panel with this coin selected. */
+  /** Open the mainnet wallet's Swap to other chains (Instaswap) panel with this coin selected. */
   openXchain: (target: XchainTargetId) => void;
   clearXchainTarget: () => void;
   toggleWatch: (item: Omit<WatchItem, "addedAt">) => void;

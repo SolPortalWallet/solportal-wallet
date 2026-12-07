@@ -1,7 +1,7 @@
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
-import { matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
+import { matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
 
 export type PickerToken = {
   mint: string;
@@ -142,9 +142,19 @@ export function pickerRowToToken(row: PickerRow, taken: (key: string) => Token |
 /**
  * "TON network" section of the picker: real TON-chain coins SolPortal can deliver through Instaswap
  * (static whitelist, no extra API). Receive side only, since the pay side of that route is always SOL.
- * These rows never enter the Jupiter swap; the picker hands them to the SOL -> TON screen.
+ * These rows never enter the Jupiter swap; the picker hands them to the Swap to other chains screen.
  */
 export function tonPickerRows(side: "in" | "out", query: string): XchainTarget[] {
   if (side !== "out") return [];
   return matchTonCoins(query);
+}
+
+/**
+ * "Other networks" section: ETH, USDC / USDT on Ethereum, BNB and its stablecoins on BNB Chain, BTC and
+ * ETH on Base, matched by symbol, name, network or alias (eth, ethereum, bnb, btc, bitcoin, usdt, usdc…).
+ * Receive side only; tapping one opens Swap to other chains on that coin, never the Jupiter swap.
+ */
+export function otherChainPickerRows(side: "in" | "out", query: string): XchainTarget[] {
+  if (side !== "out") return [];
+  return matchOtherChainCoins(query);
 }

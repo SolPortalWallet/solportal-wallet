@@ -20,6 +20,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
+import { deriveMultichainAddresses, type MultichainAddresses } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -243,6 +244,30 @@ export async function openSealed(mk: Uint8Array, sealed: SealedWallet): Promise<
   const kp = keypairFromStored(await openSealedSecret(mk, sealed));
   if (kp.publicKey.toBase58() !== sealed.address) throw new Error("This wallet doesn't match its address. Nothing was changed.");
   return kp;
+}
+
+/**
+ * The wallet's receive addresses on Ethereum / BNB Chain, Bitcoin and TON, derived on this device from
+ * its recovery phrase (same phrase, standard paths: mainnet-multichain.ts). Only public addresses come
+ * back; the decrypted phrase and every derived private key stay in this function and are dropped.
+ * Null for a wallet imported from a private key (no phrase to derive from). Refuses a sealed entry
+ * whose phrase doesn't derive its own Solana address.
+ */
+export async function sealedMultichainAddresses(mk: Uint8Array, sealed: SealedWallet): Promise<MultichainAddresses | null> {
+  const secret = await openSealedSecret(mk, sealed);
+  if (secret.kind !== "mnemonic") {
+    secret.secretKey = "";
+    return null;
+  }
+  const kp = keypairFromStored(secret);
+  const matches = kp.publicKey.toBase58() === sealed.address;
+  kp.secretKey.fill(0);
+  if (!matches) throw new Error("This wallet doesn't match its address. Nothing was changed.");
+  try {
+    return deriveMultichainAddresses(secret.phrase);
+  } finally {
+    secret.phrase = "";
+  }
 }
 
 /** Encrypts a secret under MK and proves it decrypts back to the same address before returning it. */

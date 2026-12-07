@@ -4,7 +4,9 @@
  * sends SOL to the deposit address through the normal mainnet Send path.
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
- *   `to` is one of the whitelisted TON targets (ton.gram default, ton.ton, ton.usdt; see xchain-targets.ts).
+ *   `to` is one of the whitelisted targets (ton.gram default; TON, Ethereum, BNB Chain, Bitcoin and Base coins;
+ *   see xchain-targets.ts). recipientAddress is checked for that target's network (validateXchainRecipient +
+ *   strictRecipientCheck); anything off the whitelist is 400 bad_target.
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
  *   POST /swap-lite   {affiliateId, from, to, amount, recipientAddress, refundAddress, endUserIp?}
  *                     -> txid, ownerToken (shown once; stored server-side), depositAddress,
@@ -27,7 +29,7 @@ import {
   trimStatus,
   trimSwap,
   upstreamError,
-  validateTonAddress,
+  validateXchainRecipient,
   PARTNER_SHARE,
   type XchainQuote,
   type XchainStatus,
@@ -53,6 +55,7 @@ import {
 } from "@/lib/vela/xchain.server";
 import { getRateStore } from "@/lib/rate-store";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
+import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
 
 export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
 
@@ -103,7 +106,7 @@ async function fetchQuote(aff: string, to: XchainTargetId, amount: string, sub: 
 
 const BAD_TARGET = () => json({ error: "That coin isn't supported for this swap.", reason: "bad_target" }, 400);
 
-/** POST /api/xchain/quote {amount, to?, ref?}: live SOL -> TON-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum. */
+/** POST /api/xchain/quote {amount, to?, ref?}: live SOL -> target-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum. */
 export async function handleQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
   if (!aff) return json(NOT_CONFIGURED, 503);
@@ -123,7 +126,7 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
 /* ---------------- swap ---------------- */
 
 /**
- * POST /api/xchain/swap {amount, to?, recipientAddress (TON), refundAddress (the user's SOL address), ref?}
+ * POST /api/xchain/swap {amount, to?, recipientAddress (on the target's network), refundAddress (the user's SOL address), ref?}
  * Creates the Instaswap order and returns its id, deposit address, exact deposit amount, memo and expiry.
  * The ownerToken is stored server-side with the swap log entry and never returned.
  */
@@ -138,8 +141,12 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body.amount);
   if (!amount) return json({ error: "Enter an amount up to the beta send limit." }, 400);
-  const ton = validateTonAddress(body.recipientAddress);
-  if (!ton.ok) return json({ error: ton.error }, 400);
+  const recipient = validateXchainRecipient(to, body.recipientAddress);
+  if (!recipient.ok) return json({ error: recipient.error, reason: "bad_recipient" }, 400);
+  if (recipient.needsServerCheck) {
+    const strict = await strictRecipientCheck(to, recipient.address);
+    if (!strict.ok) return json({ error: strict.error, reason: "bad_recipient" }, 400);
+  }
   const refund = validateRecipient(typeof body.refundAddress === "string" ? body.refundAddress : "");
   if (!refund.ok) return json({ error: "Refund address must be your Solana wallet address." }, 400);
   const ref = parseRefCode(body.ref);
@@ -159,7 +166,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     "/swap-lite",
     {
       method: "POST",
-      body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, recipientAddress: ton.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) },
+      body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, recipientAddress: recipient.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) },
       headers: { "X-Sub-Affiliate-Id": sub },
     },
     deps.fetch,
