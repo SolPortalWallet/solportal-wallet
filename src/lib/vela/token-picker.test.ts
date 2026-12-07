@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { buildPickerRows, mapJupiterSearch, matchScore, pickerRowToToken, POPULAR_TOKENS, shortMint, type PickerRow } from "./token-picker.ts";
+import { buildPickerRows, mapJupiterSearch, matchScore, pickerRowToToken, POPULAR_TOKENS, shortMint, tonPickerRows, type PickerRow } from "./token-picker.ts";
 import { holdingKeyFor, setCustomTokens, tokenByMint, tokenLookup, walletTokens } from "./tokens.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -89,5 +89,31 @@ describe("runtime tokens", () => {
     assert.ok(walletTokens().some((item) => item.symbol === "USDC-hqYt"));
     setCustomTokens([]);
     assert.equal(tokenLookup("USDC-hqYt"), null);
+  });
+});
+
+describe("TON network section", () => {
+  const solanaHits = [
+    { mint: "GRAMSmint1111111111111111111111111111111111", symbol: "GRAMS", name: "Grams", decimals: 6, icon: null, verified: false, priceUsd: null },
+    { mint: "TONYmint11111111111111111111111111111111111", symbol: "TONY", name: "Tony the Tiger", decimals: 6, icon: null, verified: false, priceUsd: null },
+    { mint: "TONmint111111111111111111111111111111111111", symbol: "TON", name: "Toncoin (wormhole)", decimals: 9, icon: null, verified: false, priceUsd: null },
+  ];
+
+  it("shows real TON coins on the receive side only", () => {
+    assert.deepEqual(tonPickerRows("out", "ton").map((t) => t.id), ["ton.ton"]);
+    assert.deepEqual(tonPickerRows("out", "gram").map((t) => t.id), ["ton.gram"]);
+    assert.deepEqual(tonPickerRows("out", "usdt").map((t) => t.id), ["ton.usdt"]);
+    assert.deepEqual(tonPickerRows("in", "ton"), [], "the pay side of the TON route is always SOL");
+    assert.deepEqual(tonPickerRows("out", "tony"), []);
+    assert.deepEqual(tonPickerRows("out", "grams"), []);
+  });
+
+  it("leaves Solana lookalikes in the normal results, unverified", () => {
+    for (const q of ["ton", "gram", "tony", "grams"]) {
+      const { results } = buildPickerRows({ side: "out", query: q, held: [], results: solanaHits, walletByMint: () => null });
+      assert.equal(results.length, solanaHits.length, q);
+      assert.ok(results.every((r) => r.verified === false && !r.disabled), q);
+      assert.ok(results.every((r) => !r.mint.startsWith("ton.")), "TON coins never become Jupiter rows");
+    }
   });
 });

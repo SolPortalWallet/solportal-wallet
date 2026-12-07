@@ -1,8 +1,8 @@
 /**
- * Browser side of SOL -> GRAM: same-origin calls to /api/xchain/* and the on-device swap list.
+ * Browser side of SOL -> TON coins (GRAM, TON, USDT on TON): same-origin calls to /api/xchain/* and the on-device swap list.
  * The swap list (including the TON address the user typed) lives only in this device's localStorage.
  */
-import type { XchainQuote, XchainState, XchainStatus, XchainSwap } from "@/lib/vela/xchain";
+import type { XchainQuote, XchainState, XchainStatus, XchainSwap, XchainTargetId } from "@/lib/vela/xchain";
 
 export const XCHAIN_SWAPS_KEY = "solportal.xchain.swaps.v1";
 const MAX_LOCAL = 20;
@@ -23,6 +23,8 @@ export type LocalSwap = {
   /** Signature of the SOL deposit, once sent. */
   sig: string | null;
   state: XchainState;
+  /** Target coin. Swaps saved before TON / USDT existed have none: GRAM. */
+  to?: XchainTargetId;
 };
 
 export class XchainError extends Error {
@@ -47,11 +49,11 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-export function fetchXchainQuote(amount: string, ref: string | null, signal?: AbortSignal): Promise<{ quote: XchainQuote; at: number }> {
-  return call("/api/xchain/quote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount, ref }), signal });
+export function fetchXchainQuote(amount: string, ref: string | null, signal?: AbortSignal, to?: XchainTargetId): Promise<{ quote: XchainQuote; at: number }> {
+  return call("/api/xchain/quote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ amount, ref, ...(to ? { to } : {}) }), signal });
 }
 
-export function createXchainSwap(input: { amount: string; recipientAddress: string; refundAddress: string; ref: string | null }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null }> {
+export function createXchainSwap(input: { amount: string; recipientAddress: string; refundAddress: string; ref: string | null; to?: XchainTargetId }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 }
 

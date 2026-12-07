@@ -144,6 +144,50 @@ describe("/api/xchain handlers", () => {
     for (const addr of [TON, SOL_SELF, DEPOSIT]) assert.ok(!stored.includes(addr), "ledger holds no wallet addresses");
   });
 
+  it("quote: sends a whitelisted TON target and keeps quotes per target apart", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE } });
+    assert.equal((await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "ton.ton" }), { fetch: f, env, now: 1 })).status, 200);
+    assert.equal((await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "ton.usdt" }), { fetch: f, env, now: 1 })).status, 200);
+    assert.equal((await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: f, env, now: 1 })).status, 200);
+    assert.equal((await handleQuote(post("/api/xchain/quote", { amount: "0.5", to: "ton.ton" }), { fetch: f, env, now: 2 })).status, 200);
+    assert.deepEqual(
+      calls.map((c) => c.body!.to),
+      ["ton.ton", "ton.usdt", "ton.gram"],
+      "one upstream call per target; the repeat TON quote came from the cache",
+    );
+    assert.deepEqual(calls[0]!.body, { affiliateId: AFF, from: "sol.sol", to: "ton.ton", amount: "0.5", minMaxInfo: true });
+  });
+
+  it("quote and swap: refuse targets off the whitelist without calling upstream", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    for (const [i, to] of (["eth.usdt", "sol.sol", "ton.notacoin", 7] as unknown[]).entries()) {
+      const h = { "sec-fetch-site": "same-origin", "x-forwarded-for": `198.51.100.${i + 1}` };
+      const q = await handleQuote(post("/api/xchain/quote", { amount: "0.5", to }, h), { fetch: f, env });
+      assert.equal(q.status, 400, String(to));
+      assert.equal((await q.json()).reason, "bad_target");
+      const s = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to, recipientAddress: TON, refundAddress: SOL_SELF }, h), { fetch: f, env });
+      assert.equal(s.status, 400, String(to));
+    }
+    assert.equal(calls.length, 0);
+  });
+
+  it("swap: creates a USDT-on-TON order with the same ref, refund and sub-affiliate handling, and logs the target", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", to: "ton.usdt", recipientAddress: TON, refundAddress: SOL_SELF, ref: "gamea" }), { fetch: f, env, now: 3 });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.to, "ton.usdt");
+    assert.equal(body.ref, "gamea");
+    const swapCall = calls.find((c) => c.url.endsWith("/swap-lite"))!;
+    assert.equal(swapCall.body!.to, "ton.usdt");
+    assert.equal(swapCall.body!.from, "sol.sol");
+    assert.equal(swapCall.body!.refundAddress, SOL_SELF);
+    for (const c of calls) assert.equal(c.headers["X-Sub-Affiliate-Id"], "SUBTOKEN_A", c.url);
+    const rec = (await ledger.get("SWAP1234"))!;
+    assert.equal(rec.to, "ton.usdt");
+    assert.equal(rec.affiliateUsd, 0.13);
+  });
+
   it("swap: validates TON and refund addresses before calling upstream; ignores a bad ref", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
     assert.equal((await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: "EQbad", refundAddress: SOL_SELF }), { fetch: f, env })).status, 400);

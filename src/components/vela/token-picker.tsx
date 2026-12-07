@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, BadgeCheck, Search, X } from "lucide-react";
+import { AlertTriangle, ArrowRight, BadgeCheck, Search, X } from "lucide-react";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { useVela } from "@/lib/vela/store";
 import {
   buildPickerRows,
   POPULAR_TOKENS,
   shortMint,
+  tonPickerRows,
   type PickerRow,
 } from "@/lib/vela/token-picker";
+import type { XchainTarget, XchainTargetId } from "@/lib/vela/xchain-targets";
 import { customTokenLookup, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
@@ -17,10 +19,13 @@ import { TokenMark } from "@/components/vela/ui";
 export function TokenPicker({
   side,
   onSelect,
+  onPickTon,
   onClose,
 }: {
   side: "in" | "out";
   onSelect: (row: PickerRow) => void;
+  /** A real TON-chain coin was tapped: open the SOL -> TON (Instaswap) screen instead of the Jupiter swap. */
+  onPickTon?: (target: XchainTargetId) => void;
   onClose: () => void;
 }) {
   const holdings = useVela((state) => state.holdings);
@@ -102,6 +107,7 @@ export function TokenPicker({
   }
 
   const q = query.trim();
+  const tonRows = onPickTon ? tonPickerRows(side, q) : [];
 
   return (
     <div role="dialog" aria-label="Choose token" className="absolute inset-0 z-40 flex flex-col bg-bg">
@@ -150,6 +156,21 @@ export function TokenPicker({
       </div>
 
       <div className="mt-2 min-h-0 flex-1 overflow-y-auto px-5 pb-6">
+        {tonRows.length && onPickTon ? (
+          <section aria-label="TON network">
+            <div className="mt-3 mb-2 flex items-center justify-between gap-2">
+              <p className="font-mono text-xs tracking-widest text-[#e0b86a] uppercase">TON network</p>
+              <span className="rounded-full border border-[#e0b86a]/50 px-2 py-0.5 text-[11px] font-medium text-[#e0b86a]">Not Solana</span>
+            </div>
+            <p className="mb-2 text-xs text-fg/80">Received on TON — needs a TON wallet address. Paid with SOL, routed by Instaswap.</p>
+            <ul className="divide-y divide-line rounded-card border border-[#e0b86a]/40 bg-surface">
+              {tonRows.map((coin) => (
+                <TonItem key={coin.id} coin={coin} onPick={onPickTon} />
+              ))}
+            </ul>
+          </section>
+        ) : null}
+
         {sections.yours.length ? (
           <>
             <p className="mt-3 mb-2 font-mono text-xs tracking-widest text-muted uppercase">Your tokens</p>
@@ -164,7 +185,7 @@ export function TokenPicker({
         {q ? (
           <>
             <div className="mt-5 mb-2 flex items-center justify-between">
-              <p className="font-mono text-xs tracking-widest text-muted uppercase">Search results</p>
+              <p className="font-mono text-xs tracking-widest text-muted uppercase">{tonRows.length ? "Solana results" : "Search results"}</p>
               {searching ? <span className="text-xs text-muted">Searching…</span> : null}
             </div>
             {sections.results.length ? (
@@ -175,7 +196,7 @@ export function TokenPicker({
               </ul>
             ) : !searching ? (
               <p className="rounded-card border border-line bg-surface px-4 py-6 text-sm text-muted">
-                {searchError ? "Token search is unavailable right now." : `No tokens match “${q}”.`}
+                {searchError ? "Token search is unavailable right now." : `No ${tonRows.length ? "Solana " : ""}tokens match “${q}”.`}
               </p>
             ) : null}
           </>
@@ -184,6 +205,26 @@ export function TokenPicker({
         ) : null}
       </div>
     </div>
+  );
+}
+
+function TonItem({ coin, onPick }: { coin: XchainTarget; onPick: (target: XchainTargetId) => void }) {
+  return (
+    <li>
+      <button type="button" onClick={() => onPick(coin.id)} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on TON: ${coin.name}. Opens SOL to TON swap`}>
+        <TokenMark symbol={`${coin.symbol}·TON`} src={coin.icon} />
+        <span className="min-w-0 flex-1">
+          <span className="flex items-center gap-1.5">
+            <span className="truncate font-medium">{coin.symbol}</span>
+            <span className="rounded-full bg-[#e0b86a]/15 px-1.5 py-px font-mono text-[10px] font-semibold tracking-wider text-[#e0b86a] uppercase">TON</span>
+          </span>
+          <span className="block truncate text-xs text-muted">{coin.name} · native on TON</span>
+        </span>
+        <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[#e0b86a]">
+          SOL → {coin.symbol} <ArrowRight className="size-3.5" aria-hidden />
+        </span>
+      </button>
+    </li>
   );
 }
 
