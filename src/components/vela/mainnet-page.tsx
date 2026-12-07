@@ -16,8 +16,6 @@ import {
   formatSol,
   lamportsToInput,
   parseSolToLamports,
-  quizPickCorrect,
-  quizWrongMessage,
   overCap,
   remainingAfterSend,
   removeConfirmed,
@@ -90,6 +88,8 @@ import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/v
 import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { PasswordMeter } from "@/components/vela/password-meter";
+import { PhraseQuiz } from "@/components/vela/phrase-quiz";
+import { markBackupPending } from "@/lib/vela/backup-pending";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 
 const GOLD = "#e0b86a";
@@ -423,6 +423,7 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
 
 type SetupStep =
   | { kind: "choose" }
+  | { kind: "askBackup"; phrase: string }
   | { kind: "phrase"; phrase: string }
   | { kind: "quiz"; phrase: string; quiz: QuizQuestion[] }
   | { kind: "password"; phrase: string }
@@ -482,58 +483,6 @@ function CopyPhrase({ phrase }: { phrase: string }) {
   );
 }
 
-/** Asks for 3 random word positions. A wrong pick locks the check; Back shows the phrase and the next try uses new positions. */
-function PhraseQuiz({ quiz, onBack, onPassed }: { quiz: QuizQuestion[]; onBack: () => void; onPassed: () => void }) {
-  const [picks, setPicks] = useState<Record<number, string>>({});
-  const wrong = quiz.find((q) => picks[q.position] !== undefined && !quizPickCorrect(q, picks[q.position]));
-  const allRight = quiz.every((q) => picks[q.position] !== undefined && quizPickCorrect(q, picks[q.position]));
-
-  return (
-    <>
-      <h2 className="mt-3 text-2xl font-semibold">Check your recovery phrase</h2>
-      <p className="mt-2 text-sm text-pretty text-muted">Tap the right word for each position, using what you wrote down.</p>
-      <div className="mt-4 space-y-4">
-        {quiz.map((q) => {
-          const pick = picks[q.position];
-          const done = pick !== undefined;
-          return (
-            <section key={q.position} data-quiz-position={q.position} className="rounded-card border border-[#e0b86a]/30 bg-surface p-3">
-              <p className="font-mono text-xs tracking-[0.18em] text-[#e0b86a] uppercase">Word #{q.position}</p>
-              <div className="mt-2 grid grid-cols-3 gap-2">
-                {q.options.map((opt) => {
-                  const picked = pick === opt;
-                  const right = picked && quizPickCorrect(q, opt);
-                  return (
-                    <button
-                      key={opt}
-                      type="button"
-                      disabled={done || !!wrong}
-                      onClick={() => setPicks((p) => ({ ...p, [q.position]: opt }))}
-                      aria-pressed={picked}
-                      className={`h-11 rounded-control border px-1 font-mono text-sm ${
-                        right ? "border-emerald-400 bg-emerald-400/10 text-emerald-300" : picked ? "border-danger bg-danger/10 text-danger" : "border-line bg-bg text-fg"
-                      } ${!picked && (done || wrong) ? "opacity-40" : ""}`}
-                    >
-                      {opt}
-                    </button>
-                  );
-                })}
-              </div>
-              {done && !quizPickCorrect(q, pick) ? <p className="mt-2 text-sm text-danger" role="alert">{quizWrongMessage(q.position)}</p> : null}
-            </section>
-          );
-        })}
-      </div>
-      <div className="mt-5 grid grid-cols-2 gap-2">
-        <GhostButton onClick={onBack}>Back to phrase</GhostButton>
-        <PrimaryButton disabled={!allRight} onClick={onPassed}>
-          Continue
-        </PrimaryButton>
-      </div>
-    </>
-  );
-}
-
 type AddStart = "choose" | "phrase" | "key";
 
 function Setup({
@@ -559,6 +508,8 @@ function Setup({
   const [step, setStep] = useState<SetupStep>(start === "choose" ? { kind: "choose" } : { kind: "import" });
   const [importMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
   const [saved, setSaved] = useState(false);
+  /** "Skip for now" on the backup step: Home shows "Back up now" until the phrase check passes. */
+  const [skipBackup, setSkipBackup] = useState(false);
   const [secretInput, setSecretInput] = useState("");
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
@@ -599,6 +550,13 @@ function Setup({
     setBusy(true);
     try {
       await save(secret, name, passwordMode === "none" ? "" : password);
+      if (skipBackup && secret.kind === "mnemonic") {
+        try {
+          markBackupPending(importAddress(secret));
+        } catch {
+          // The banner is a reminder only; the wallet is already saved.
+        }
+      }
       reset();
     } catch (e) {
       setError(e instanceof WrongPasswordError ? "Wrong SolPortal password." : e instanceof Error ? e.message : "Couldn't save the wallet.");
@@ -670,7 +628,8 @@ function Setup({
               <PrimaryButton
                 onClick={() => {
                   setSaved(false);
-                  setStep({ kind: "phrase", phrase: newMnemonic() });
+                  setSkipBackup(false);
+                  setStep({ kind: "askBackup", phrase: newMnemonic() });
                 }}
               >
                 Create new wallet
@@ -697,11 +656,42 @@ function Setup({
           </>
         ) : null}
 
+        {step.kind === "askBackup" ? (
+          <div data-testid="ask-backup">
+            <h2 className="mt-3 text-2xl font-semibold text-balance">Back up your wallet now?</h2>
+            <p className="mt-2 text-sm text-pretty text-muted">
+              Your 12-word recovery phrase is the only way to get this wallet back if you lose this phone. Writing it down takes about a minute.
+            </p>
+            <div className="mt-6 space-y-3">
+              <PrimaryButton
+                onClick={() => {
+                  setSkipBackup(false);
+                  setStep({ kind: "phrase", phrase: step.phrase });
+                }}
+              >
+                Back up now
+              </PrimaryButton>
+              <GhostButton
+                onClick={() => {
+                  setSkipBackup(true);
+                  setStep({ kind: "password", phrase: step.phrase });
+                }}
+              >
+                Skip for now
+              </GhostButton>
+            </div>
+            <p className="mt-4 flex items-start gap-2 text-xs text-pretty text-[#e0b86a]">
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <span>If you skip, a Back up now banner stays on your Home until you do it. Don&apos;t add money you can&apos;t lose until it&apos;s backed up.</span>
+            </p>
+          </div>
+        ) : null}
+
         {step.kind === "phrase" ? (
           <>
             <h2 className="mt-3 text-2xl font-semibold">Write down your recovery phrase</h2>
             <p className="mt-2 text-sm text-pretty text-muted">
-              These 12 words are the only way to restore this wallet. Write them on paper in order. Never share them or type them into a website. This is the only time they're shown.
+              These 12 words are the only way to restore this wallet. Write them on paper in order. Never share them or type them into a website. You can show them again later with your SolPortal password.
             </p>
             <ol className="mt-4 grid grid-cols-3 gap-2 rounded-card border border-[#e0b86a]/30 bg-surface p-3">
               {step.phrase.split(" ").map((word, i) => (

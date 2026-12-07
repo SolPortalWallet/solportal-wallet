@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, RefreshCw } from "lucide-react";
 import { formatSol } from "@/lib/vela/mainnet-core";
 import { formatUsd } from "@/lib/vela/format";
 import { writePreference, type WalletNetworkState } from "@/lib/vela/network";
@@ -21,6 +21,8 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
 import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
+import { useBackupPending } from "@/lib/vela/backup-pending";
+import { BackupNowFlow } from "@/components/vela/mainnet-reveal";
 
 
 /**
@@ -69,6 +71,8 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   );
   const total = portfolio.totalUsd;
   const [query, setQuery] = useState("");
+  const backupPending = useBackupPending(address);
+  const [backingUp, setBackingUp] = useState(false);
   const visibleRows = portfolio.rows.filter((row) => matchesQuery(query, { symbol: row.symbol, name: row.name, mint: row.chain ? "" : row.mint }));
   // Searching a coin on another chain (BNB, TON, USDT on BNB…) the wallet doesn't hold: offer Swap to other chains.
   const otherMatches = useMemo(() => {
@@ -108,6 +112,22 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         </div>
       ) : null}
       <PasswordUpgradeNotice unlocked={net.unlocked} onChange={() => setMore("mainnet")} />
+      {backupPending ? (
+        <button
+          type="button"
+          data-testid="backup-now-banner"
+          onClick={() => setBackingUp(true)}
+          className="mb-4 flex w-full items-center gap-3 rounded-card border-2 border-[#e0b86a] bg-[#e0b86a]/15 p-4 text-left active:bg-[#e0b86a]/25"
+        >
+          <AlertTriangle className="size-6 shrink-0 text-[#e0b86a]" aria-hidden />
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-bold text-fg">Back up your wallet</span>
+            <span className="block text-sm text-pretty text-muted">Without your recovery phrase, this wallet can&apos;t be restored.</span>
+          </span>
+          <span className="shrink-0 rounded-control bg-[#e0b86a] px-3 py-2 text-sm font-bold text-[#15130f]">Back up now</span>
+        </button>
+      ) : null}
+      {backingUp ? <BackupNowFlow address={address} onClose={() => setBackingUp(false)} /> : null}
 
       <BalanceCard
         label="Mainnet · real SOL · sends are final"
