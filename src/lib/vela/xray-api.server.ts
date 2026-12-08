@@ -12,6 +12,9 @@
  *     score: { score, grade, title, deductions } | null,   // null unless kind === "wallet"
  *     partial: boolean, notes: string[],             // partial = a time budget or cap cut the scan short
  *     tokenAccounts, delegates[], spam[], empty[], emptyRentSol,
+ *     stakeAccounts[] { address, state, lamports, voter?, epochReadyAt?, lockup, withdrawable, ... }, withdrawableStakeSol,
+ *     unstakeTickets[] { address, protocol, lamports, createdEpoch, readyEpoch, claimable }, claimableTicketSol,
+ *     permanentDelegates[] { account, mint, symbol, delegate },   // found money / issuer powers: never graded
  *     stats: { scannedTxs, feeTxs, paidTxs, feesSol, oldestTxAt, oldestIsFirst, busiestDay, mostTraded },
  *     disclaimer,
  *     share: { address, g, sc, d, s, e, r, sig } | null   // signed share-link params; null without a grade

@@ -5,7 +5,7 @@
  */
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { TOKEN_ACCOUNT_RENT_SOL } from "@/lib/vela/incinerator";
-import { base58Decode } from "@/lib/vela/crypto";
+import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
 
 export const XRAY_DISCLAIMER = "A guide, not a security guarantee. Currently in beta.";
@@ -115,6 +115,19 @@ export type XrayReport = {
   spam: XraySpam[];
   empty: XrayEmpty[];
   emptyRentSol: number;
+  /**
+   * Native stake accounts this address can withdraw from or stakes for (found money, never graded). Optional so
+   * reports cached before this field existed still parse.
+   */
+  stakeAccounts?: XrayStakeAccount[];
+  /** SOL in `stakeAccounts` rows the owner can withdraw right now (inactive, no lockup, this address withdraws). */
+  withdrawableStakeSol?: number;
+  /** Liquid-staking delayed-unstake tickets owed to this address (Marinade). */
+  unstakeTickets?: XrayUnstakeTicket[];
+  /** SOL in `unstakeTickets` that can be claimed right now. */
+  claimableTicketSol?: number;
+  /** Token-2022 holdings whose mint has a permanent delegate (issuer power; the holder can't revoke it). */
+  permanentDelegates?: XrayPermanentDelegate[];
   stats: XrayStats;
   disclaimer: string;
 };
@@ -381,6 +394,280 @@ export function computeStats(input: {
     mostTraded,
     year: computeYearStats(input.signatures, input.signatureLimit),
   };
+}
+
+// ---------- forgotten stake (native stake accounts) ----------
+
+export const XRAY_STAKE_PROGRAM_ID = "Stake11111111111111111111111111111111111111";
+/** StakeStateV2 is always 200 bytes. */
+export const STAKE_ACCOUNT_SIZE = 200;
+/** Meta.authorized.staker / withdrawer byte offsets inside StakeStateV2 (after the u32 tag + u64 rent reserve). */
+export const STAKE_STAKER_OFFSET = 12;
+export const STAKE_WITHDRAWER_OFFSET = 44;
+/** Most stake accounts one scan lists (per authority filter). */
+export const XRAY_STAKE_ACCOUNT_CAP = 200;
+const U64_MAX = 18_446_744_073_709_551_615n;
+
+/**
+ * active / activating: delegated and earning (or about to). deactivating: cooling down this epoch.
+ * inactive: not delegated or fully cooled down; its SOL can be withdrawn (unless a lockup is in force).
+ */
+export type XrayStakeState = "active" | "activating" | "deactivating" | "inactive";
+
+export type XrayStakeAccount = {
+  address: string;
+  state: XrayStakeState;
+  lamports: number;
+  voter?: string;
+  /** Epoch the account becomes withdrawable (end of cooldown, or the lockup epoch), when known and in the future. */
+  epochReadyAt?: number;
+  /** A lockup is in force: only the lockup custodian could withdraw before it ends. */
+  lockup: boolean;
+  /** Lockup end as a unix time (seconds) when the lockup is time-based and in the future. */
+  lockupUntil?: number;
+  staker: string;
+  withdrawer: string;
+  /** True only when state is inactive, no lockup is in force, and the scanned address is the withdraw authority. */
+  withdrawable: boolean;
+};
+
+export type StakeClock = { epoch: number; unixTimestamp: number };
+
+export const SYSVAR_CLOCK_ADDRESS = "SysvarC1ock11111111111111111111111111111111";
+
+/** Clock sysvar: slot u64, epoch_start_timestamp i64, epoch u64, leader_schedule_epoch u64, unix_timestamp i64. */
+export type ChainClock = StakeClock & { epochStartTimestamp: number };
+
+export function parseClockSysvar(data: Uint8Array): ChainClock | null {
+  if (data.length < 40) return null;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const epoch = view.getBigUint64(16, true);
+  const start = view.getBigInt64(8, true);
+  const unix = view.getBigInt64(32, true);
+  if (epoch > BigInt(Number.MAX_SAFE_INTEGER) || unix <= 0n) return null;
+  return { epoch: Number(epoch), epochStartTimestamp: Number(start), unixTimestamp: Number(unix) };
+}
+
+/** getAccountInfo (base64) on the Clock sysvar → clock, or null. */
+export function parseClockAccountInfo(rpc: unknown): ChainClock | null {
+  const value = asRecord(asRecord(asRecord(rpc)?.result)?.value);
+  const b64 = asString(asArray(value?.data)[0]);
+  const bytes = b64 ? b64ToBytes(b64) : null;
+  return bytes ? parseClockSysvar(bytes) : null;
+}
+
+/**
+ * Pure stake state rules (mirrors the Stake program for the common case):
+ * - Initialized (tag 1, never delegated): inactive.
+ * - Delegated, deactivation epoch = u64::MAX: active once current epoch > activation epoch, else activating.
+ * - Delegated and deactivated in the epoch it was activated: never effective, inactive from that epoch.
+ * - Delegated, deactivation epoch D: deactivating while epoch <= D, inactive after. (A network-wide cooldown
+ *   rate limit can stretch this past D+1 for huge deactivations; the wallet simulates before signing, so a
+ *   withdraw that the chain would refuse is never sent.)
+ */
+export function classifyStakeState(tag: number, activationEpoch: bigint, deactivationEpoch: bigint, currentEpoch: number): XrayStakeState {
+  if (tag === 1) return "inactive";
+  const now = BigInt(currentEpoch);
+  if (deactivationEpoch === U64_MAX) return now > activationEpoch ? "active" : "activating";
+  if (activationEpoch === deactivationEpoch) return now >= deactivationEpoch ? "inactive" : "activating";
+  return now > deactivationEpoch ? "inactive" : "deactivating";
+}
+
+/** Lockup is in force when its time or epoch is still ahead (and no custodian signs, which SolPortal never does). */
+export function lockupInForce(unixTimestamp: bigint, epoch: bigint, clock: StakeClock): boolean {
+  return unixTimestamp > BigInt(clock.unixTimestamp) || epoch > BigInt(clock.epoch);
+}
+
+function b64ToBytes(b64: string): Uint8Array | null {
+  try {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  } catch {
+    return null;
+  }
+}
+
+/** One raw StakeStateV2 account → a report row. Null for anything that isn't Initialized or Stake. */
+export function parseStakeAccountData(
+  address: string,
+  data: Uint8Array,
+  lamports: number,
+  owner: string,
+  clock: StakeClock,
+): XrayStakeAccount | null {
+  if (data.length < STAKE_ACCOUNT_SIZE) return null;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const tag = view.getUint32(0, true);
+  if (tag !== 1 && tag !== 2) return null;
+  const staker = base58Encode(data.slice(STAKE_STAKER_OFFSET, STAKE_STAKER_OFFSET + 32));
+  const withdrawer = base58Encode(data.slice(STAKE_WITHDRAWER_OFFSET, STAKE_WITHDRAWER_OFFSET + 32));
+  const lockTs = view.getBigInt64(76, true);
+  const lockEpoch = view.getBigUint64(84, true);
+  const locked = lockupInForce(lockTs, lockEpoch, clock);
+  const activation = tag === 2 ? view.getBigUint64(164, true) : 0n;
+  const deactivation = tag === 2 ? view.getBigUint64(172, true) : U64_MAX;
+  const state = classifyStakeState(tag, activation, deactivation, clock.epoch);
+  const row: XrayStakeAccount = {
+    address,
+    state,
+    lamports,
+    lockup: locked,
+    staker,
+    withdrawer,
+    withdrawable: state === "inactive" && !locked && withdrawer === owner,
+  };
+  if (tag === 2) row.voter = base58Encode(data.slice(124, 156));
+  let ready: bigint | null = null;
+  if (state === "deactivating") ready = deactivation + 1n;
+  if (locked && lockEpoch > BigInt(clock.epoch)) ready = ready === null || lockEpoch > ready ? lockEpoch : ready;
+  if (ready !== null && ready <= BigInt(Number.MAX_SAFE_INTEGER)) row.epochReadyAt = Number(ready);
+  if (locked && lockTs > BigInt(clock.unixTimestamp) && lockTs <= BigInt(Number.MAX_SAFE_INTEGER)) row.lockupUntil = Number(lockTs);
+  return row;
+}
+
+/** getProgramAccounts (base64) → rows, deduped by address across the staker and withdrawer queries. */
+export function parseStakeProgramAccounts(rpcs: unknown[], owner: string, clock: StakeClock): XrayStakeAccount[] {
+  const seen = new Map<string, XrayStakeAccount>();
+  for (const rpc of rpcs) {
+    for (const item of asArray(asRecord(rpc)?.result)) {
+      const rec = asRecord(item);
+      const pubkey = asString(rec?.pubkey);
+      const account = asRecord(rec?.account);
+      if (!pubkey || !account || seen.has(pubkey)) continue;
+      if (asString(account.owner) && asString(account.owner) !== XRAY_STAKE_PROGRAM_ID) continue;
+      const b64 = asString(asArray(account.data)[0]);
+      const bytes = b64 ? b64ToBytes(b64) : null;
+      if (!bytes) continue;
+      const row = parseStakeAccountData(pubkey, bytes, asNumber(account.lamports) ?? 0, owner, clock);
+      if (row && (row.withdrawer === owner || row.staker === owner)) seen.set(pubkey, row);
+    }
+  }
+  const order: Record<XrayStakeState, number> = { inactive: 0, deactivating: 1, activating: 2, active: 3 };
+  return [...seen.values()].sort((a, b) => Number(b.withdrawable) - Number(a.withdrawable) || order[a.state] - order[b.state] || b.lamports - a.lamports);
+}
+
+export function withdrawableStakeSol(rows: XrayStakeAccount[]): number {
+  return rows.filter((r) => r.withdrawable).reduce((sum, r) => sum + r.lamports, 0) / 1e9;
+}
+
+// ---------- Marinade delayed-unstake tickets ----------
+// Verified against Marinade's official sources (see PR): program id from declare_id! in
+// marinade-finance/liquid-staking-program programs/marinade-finance/src/lib.rs and MarinadeConfig in
+// marinade-ts-sdk; TicketAccountData { state_address, beneficiary, lamports_amount: u64, created_epoch: u64 }
+// after the 8-byte Anchor discriminator; beneficiary filter at 8 + 32 exactly as the SDK's
+// getDelayedUnstakeTickets; claim due rules from instructions/delayed_unstake/claim.rs.
+
+export const MARINADE_PROGRAM_ID = "MarBmsSgKXdrN1egZf5sqe1TMai9K1rChYNDJgjq7aD";
+export const MARINADE_STATE_ADDRESS = "8szGkuLTAux9XMgZ2vtY39jVSowEcpBfFfD8hXSEqdGC";
+/** sha256("account:TicketAccountData")[0..8]; same bytes as TICKET_ACCOUNT_DISCRIMINATOR in marinade-ts-sdk. */
+export const MARINADE_TICKET_DISCRIMINATOR = Uint8Array.from([133, 77, 18, 98, 211, 1, 231, 3]);
+export const MARINADE_TICKET_BENEFICIARY_OFFSET = 8 + 32;
+export const MARINADE_TICKET_SIZE = 8 + 32 + 32 + 8 + 8;
+/** claim.rs: WAIT_EPOCHS = 1, EXTRA_WAIT_SECONDS = 30 * 60 into the due epoch. */
+export const MARINADE_WAIT_EPOCHS = 1;
+export const MARINADE_EXTRA_WAIT_SECONDS = 30 * 60;
+export const XRAY_TICKET_CAP = 100;
+
+export function marinadeTicketDiscriminatorB58(): string {
+  return base58Encode(MARINADE_TICKET_DISCRIMINATOR);
+}
+
+export type XrayUnstakeTicket = {
+  address: string;
+  protocol: "marinade";
+  lamports: number;
+  createdEpoch: number;
+  /** First epoch the ticket can be claimed (plus 30 minutes into it). */
+  readyEpoch: number;
+  claimable: boolean;
+};
+
+/**
+ * Claimable when the ticket is unused, belongs to Marinade's main state, and is due: epoch >= created + 1, and
+ * at least 30 minutes into that epoch when it is exactly created + 1. Unknown time into the epoch counts as not
+ * yet. Marinade can still refuse a due ticket if its reserve is short; the wallet simulates first.
+ */
+export function marinadeTicketClaimable(t: { lamports: number; createdEpoch: number }, epoch: number, secondsIntoEpoch: number | null): boolean {
+  if (!(t.lamports > 0)) return false;
+  const due = t.createdEpoch + MARINADE_WAIT_EPOCHS;
+  if (epoch < due) return false;
+  if (epoch > due) return true;
+  return secondsIntoEpoch !== null && secondsIntoEpoch >= MARINADE_EXTRA_WAIT_SECONDS;
+}
+
+export function parseMarinadeTicketData(address: string, data: Uint8Array, beneficiary: string, epoch: number, secondsIntoEpoch: number | null): XrayUnstakeTicket | null {
+  if (data.length < MARINADE_TICKET_SIZE) return null;
+  for (let i = 0; i < 8; i++) if (data[i] !== MARINADE_TICKET_DISCRIMINATOR[i]) return null;
+  if (base58Encode(data.slice(8, 40)) !== MARINADE_STATE_ADDRESS) return null;
+  if (base58Encode(data.slice(40, 72)) !== beneficiary) return null;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const lamports = view.getBigUint64(72, true);
+  const created = view.getBigUint64(80, true);
+  if (lamports === 0n || lamports > BigInt(Number.MAX_SAFE_INTEGER) || created > BigInt(Number.MAX_SAFE_INTEGER)) return null;
+  const row = { lamports: Number(lamports), createdEpoch: Number(created) };
+  return {
+    address,
+    protocol: "marinade",
+    ...row,
+    readyEpoch: row.createdEpoch + MARINADE_WAIT_EPOCHS,
+    claimable: marinadeTicketClaimable(row, epoch, secondsIntoEpoch),
+  };
+}
+
+/** Raw ticket rows (before the claimable check), so the loader can decide whether it needs the epoch start time. */
+export function parseMarinadeTickets(rpc: unknown, beneficiary: string, epoch: number, secondsIntoEpoch: number | null): XrayUnstakeTicket[] {
+  const rows: XrayUnstakeTicket[] = [];
+  for (const item of asArray(asRecord(rpc)?.result)) {
+    const rec = asRecord(item);
+    const pubkey = asString(rec?.pubkey);
+    const account = asRecord(rec?.account);
+    if (!pubkey || !account) continue;
+    if (asString(account.owner) && asString(account.owner) !== MARINADE_PROGRAM_ID) continue;
+    const b64 = asString(asArray(account.data)[0]);
+    const bytes = b64 ? b64ToBytes(b64) : null;
+    if (!bytes) continue;
+    const row = parseMarinadeTicketData(pubkey, bytes, beneficiary, epoch, secondsIntoEpoch);
+    if (row) rows.push(row);
+  }
+  return rows.sort((a, b) => Number(b.claimable) - Number(a.claimable) || b.lamports - a.lamports);
+}
+
+export function claimableTicketSol(rows: XrayUnstakeTicket[]): number {
+  return rows.filter((r) => r.claimable).reduce((sum, r) => sum + r.lamports, 0) / 1e9;
+}
+
+// ---------- Token-2022 permanent delegates ----------
+
+export type XrayPermanentDelegate = { account: string; mint: string; symbol: string | null; delegate: string };
+
+/** getMultipleAccounts (jsonParsed) on Token-2022 mints → mint → permanent delegate address. */
+export function parsePermanentDelegates(rpc: unknown, mints: string[]): Map<string, string> {
+  const out = new Map<string, string>();
+  const list = asArray(asRecord(asRecord(rpc)?.result)?.value);
+  list.forEach((item, i) => {
+    const mint = mints[i];
+    const info = asRecord(asRecord(asRecord(asRecord(item)?.data)?.parsed)?.info);
+    if (!mint || !info) return;
+    for (const ext of asArray(info.extensions)) {
+      const rec = asRecord(ext);
+      if (asString(rec?.extension) !== "permanentDelegate") continue;
+      const delegate = asString(asRecord(rec?.state)?.delegate);
+      if (delegate) out.set(mint, delegate);
+    }
+  });
+  return out;
+}
+
+export function permanentDelegateRows(
+  accounts: XrayTokenAccount[],
+  delegates: Map<string, string>,
+  symbols: Map<string, string | null>,
+): XrayPermanentDelegate[] {
+  return accounts
+    .filter((a) => a.program === "token-2022" && !isEmptyAccount(a) && delegates.has(a.mint))
+    .map((a) => ({ account: a.pubkey, mint: a.mint, symbol: symbols.get(a.mint) ?? null, delegate: delegates.get(a.mint)! }));
 }
 
 // ---------- is this a wallet? ----------

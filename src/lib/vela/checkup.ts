@@ -73,6 +73,8 @@ export function xrayUrlFor(address: string): string {
   return `${CHECKUP_APP_URL}/xray?address=${encodeURIComponent(address)}`;
 }
 
+// TODO(xray-stake): mention found stake / claimable Marinade tickets in the weekly text. Needs a stored snapshot
+// field (and "what changed" rules) for withdrawableStakeSol + claimableTicketSol, so it is left out for now.
 export function snapshotFromReport(report: XrayReport, at: number): CheckupSnapshot {
   return {
     kind: report.kind,
