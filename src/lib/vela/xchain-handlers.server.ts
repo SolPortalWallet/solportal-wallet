@@ -18,6 +18,7 @@
 import {
   XCHAIN_FROM,
   chainForXchainId,
+  isBusyUpstream,
   isFinalState,
   isMonthKey,
   isSwapId,
@@ -62,7 +63,15 @@ import { getRateStore } from "@/lib/rate-store";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
 import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
 
-export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+export type Deps = {
+  fetch?: typeof fetch;
+  now?: number;
+  env?: NodeJS.Dict<string>;
+  /** Wait between busy-quote retries. Tests pass a no-op so they don't sleep. */
+  sleep?: (ms: number) => Promise<void>;
+};
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 const json = (body: unknown, status = 200, extra: Record<string, string> = {}) => Response.json(body, { status, headers: { ...NO_STORE, ...extra } });
 
@@ -78,6 +87,8 @@ const BUSY = () => json({ error: "Swaps are busy right now. Try again in a minut
 /* ---------------- quote ---------------- */
 
 const QUOTE_TTL_MS = 15_000;
+/** Waits before each extra quote-lite try when Instaswap says the route is busy (two extra tries at most). */
+export const QUOTE_BUSY_BACKOFF_MS = [1_500, 3_000] as const;
 const quoteCache = new Map<string, { at: number; quote: XchainQuote }>();
 
 export function clearXchainCaches(): void {
@@ -94,15 +105,27 @@ async function fetchQuote(aff: string, to: string, amount: string, sub: string |
   const hit = quoteCache.get(key);
   if (hit && now - hit.at < QUOTE_TTL_MS) return { quote: hit.quote };
   if (!(await spendInstaswap(now, deps.env))) return { fail: BUSY() };
-  const u = await instaswap(
-    "/quote-lite",
-    {
-      method: "POST",
-      body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
-      headers: { "X-Sub-Affiliate-Id": sub },
-    },
-    deps.fetch,
-  );
+  const call = () =>
+    instaswap(
+      "/quote-lite",
+      {
+        method: "POST",
+        body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
+        headers: { "X-Sub-Affiliate-Id": sub },
+      },
+      deps.fetch,
+    );
+  let u = await call();
+  // Instaswap's "Route is temporarily busy" usually clears within seconds. quote-lite is read-only (it creates
+  // no order), so it is safe to ask again: up to QUOTE_BUSY_BACKOFF_MS.length more times, each paid for out of
+  // the same shared upstream budget. Out of budget: stop and pass the busy answer on as it was.
+  const sleep = deps.sleep ?? realSleep;
+  for (const wait of QUOTE_BUSY_BACKOFF_MS) {
+    if (u.ok || !isBusyUpstream(u.status, u.json, u.retryAfter)) break;
+    await sleep(wait);
+    if (!(await spendInstaswap(deps.now ?? Date.now(), deps.env))) break;
+    u = await call();
+  }
   const quote = u.ok ? trimQuote(amount, u.json) : null;
   if (!quote) return { fail: u.ok ? json({ error: "Quote unavailable. Try again shortly." }, 502) : upstreamFail(u, "Quote unavailable. Try again shortly.") };
   quoteCache.set(key, { at: now, quote });

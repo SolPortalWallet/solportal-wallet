@@ -28,7 +28,7 @@ import {
   type XchainState,
   type XchainStatus,
 } from "@/lib/vela/xchain";
-import { XchainError, createXchainSwap, fetchXchainQuote, fetchXchainStatus, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
+import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -194,14 +194,15 @@ export function SolToGramPanel({
     let live = true;
     const run = () => {
       setQuoting(true);
-      fetchXchainQuote(amt, readPartnerRef()?.code ?? null, ctrl.signal, target.id).then(
+      // A busy route is re-asked quietly (the box keeps saying "Getting a quote…"); real errors show at once.
+      fetchXchainQuoteRetrying(amt, readPartnerRef()?.code ?? null, { signal: ctrl.signal, to: target.id, onRetry: () => live && setQuoteErr(null) }).then(
         (r) => {
           if (!live) return;
           setQuote(r.quote);
           setQuoteErr(null);
           if (r.quote.minAmountSol !== null) setMinSol(r.quote.minAmountSol);
         },
-        (e: unknown) => live && !ctrl.signal.aborted && setQuoteErr(e instanceof Error ? e.message : "Quote unavailable"),
+        (e: unknown) => live && !ctrl.signal.aborted && setQuoteErr(quoteErrorText(e)),
       ).finally(() => live && setQuoting(false));
     };
     const first = window.setTimeout(run, 500);
