@@ -414,3 +414,97 @@ describe("/api/xchain handlers", () => {
     assert.equal(kv.has("xchain:swap:missing"), false);
   });
 });
+
+describe("/api/xchain quote: busy-route retry", () => {
+  const BUSY_JSON = { error: "Route is temporarily busy. Please try again in a few seconds.", reason: "route_busy_upstream" };
+  /** quote-lite answers from `seq` in order (the last one repeats); swap-lite from `swapSeq`. */
+  function sequenced(seq: { status: number; json: unknown; retryAfter?: string }[], swapSeq: { status: number; json: unknown }[] = [{ status: 200, json: SWAP }]) {
+    const calls: string[] = [];
+    let qi = 0;
+    let si = 0;
+    const f = (async (url: string | URL) => {
+      const u = String(url);
+      calls.push(u);
+      const r = u.endsWith("/quote-lite") ? seq[Math.min(qi++, seq.length - 1)]! : u.endsWith("/swap-lite") ? swapSeq[Math.min(si++, swapSeq.length - 1)]! : { status: 404, json: { error: "nope" } };
+      const headers: Record<string, string> = { "content-type": "application/json" };
+      const ra = (r as { retryAfter?: string }).retryAfter;
+      if (ra) headers["retry-after"] = ra;
+      return new Response(JSON.stringify(r.json), { status: r.status, headers });
+    }) as typeof fetch;
+    return { calls, f, quoteCalls: () => calls.filter((c) => c.endsWith("/quote-lite")).length, swapCalls: () => calls.filter((c) => c.endsWith("/swap-lite")).length };
+  }
+  let waits: number[];
+  const sleep = async (ms: number) => {
+    waits.push(ms);
+  };
+
+  beforeEach(() => {
+    setRateStore(new MemoryRateStore());
+    setLedger(new MemoryLedger());
+    clearXchainCaches();
+    waits = [];
+  });
+  afterEach(() => {
+    setRateStore(null);
+    resetRateStoreCache();
+    setLedger(null);
+  });
+
+  it("asks again after a busy answer, with 1.5 s then 3 s waits, and returns the quote", async () => {
+    const u = sequenced([{ status: 503, json: BUSY_JSON }, { status: 503, json: BUSY_JSON }, { status: 200, json: QUOTE }]);
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: u.f, env, now: 1, sleep });
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).quote.estimatedOut, 52.5);
+    assert.equal(u.quoteCalls(), 3);
+    assert.deepEqual(waits, [1500, 3000]);
+  });
+
+  it("treats route_busy_upstream as busy whatever the status (here 400)", async () => {
+    const u = sequenced([{ status: 400, json: BUSY_JSON }, { status: 200, json: QUOTE }]);
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: u.f, env, now: 1, sleep });
+    assert.equal(res.status, 200);
+    assert.equal(u.quoteCalls(), 2);
+  });
+
+  it("gives up after two extra tries and passes the busy answer through", async () => {
+    const u = sequenced([{ status: 503, json: BUSY_JSON }]);
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: u.f, env, now: 1, sleep });
+    assert.equal(res.status, 503);
+    assert.deepEqual(await res.json(), BUSY_JSON);
+    assert.equal(u.quoteCalls(), 3);
+  });
+
+  it("does not retry real errors (minimum, bad address)", async () => {
+    for (const json of [{ error: "Amount below minimum", reason: "min_amount" }, { error: "Invalid recipient address", reason: "bad_address" }]) {
+      clearXchainCaches();
+      const u = sequenced([{ status: 400, json }]);
+      const res = await handleQuote(post("/api/xchain/quote", { amount: "0.001" }), { fetch: u.f, env, now: 1, sleep });
+      assert.equal(res.status, 422);
+      assert.equal(u.quoteCalls(), 1, json.reason);
+    }
+    assert.deepEqual(waits, []);
+  });
+
+  it("does not retry a 429 that asks for a long wait", async () => {
+    const u = sequenced([{ status: 429, json: { error: "Too many requests" }, retryAfter: "60" }]);
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: u.f, env, now: 1, sleep });
+    assert.equal(res.status, 429);
+    assert.equal(u.quoteCalls(), 1);
+  });
+
+  it("each retry is paid from the shared upstream budget; out of budget it stops", async () => {
+    const u = sequenced([{ status: 503, json: BUSY_JSON }, { status: 200, json: QUOTE }]);
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.5" }), { fetch: u.f, env: { ...env, INSTASWAP_UPSTREAM_PER_MIN: "1" }, now: 1, sleep });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).reason, "route_busy_upstream");
+    assert.equal(u.quoteCalls(), 1, "no second upstream call without budget");
+  });
+
+  it("swap: retries the read-only quote, but never retries swap creation", async () => {
+    const u = sequenced([{ status: 503, json: BUSY_JSON }, { status: 200, json: QUOTE }], [{ status: 503, json: BUSY_JSON }]);
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: u.f, env, now: 1, sleep });
+    assert.equal(res.status, 503);
+    assert.equal(u.quoteCalls(), 2, "quote-lite was asked again");
+    assert.equal(u.swapCalls(), 1, "swap-lite is called once only");
+  });
+});

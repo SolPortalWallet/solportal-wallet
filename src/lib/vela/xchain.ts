@@ -375,6 +375,33 @@ export function trimStatus(id: string, raw: unknown): XchainStatus | null {
   };
 }
 
+/** Instaswap's reason when a route is momentarily overloaded ("Route is temporarily busy. Please try again in a few seconds."). */
+export const ROUTE_BUSY_REASON = "route_busy_upstream";
+
+/**
+ * Pure rule: is this failed Instaswap answer a short-lived "busy" that is worth asking again in a few seconds?
+ * True for reason route_busy_upstream, and for 429/503 unless Instaswap asks us to wait longer than 5 s
+ * (then a quick retry would only burn budget). Bad amounts, minimums and bad addresses are never busy.
+ */
+export function isBusyUpstream(status: number, raw: unknown, retryAfter?: string | null): boolean {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  if (r.reason === ROUTE_BUSY_REASON) return true;
+  if (status !== 429 && status !== 503) return false;
+  const wait = retryAfter && /^\d{1,5}$/.test(retryAfter) ? Number(retryAfter) : 0;
+  return wait <= 5;
+}
+
+/**
+ * Pure rule for the browser: retry a failed /api/xchain/quote quietly? Only for Instaswap's busy answer
+ * (passed through as reason route_busy_upstream) or a bare upstream 503. Never for SolPortal's own
+ * rate limit (reason rate_limited, or a 429 with no reason), not_configured, or real errors such as a
+ * bad address, an amount under the minimum or over the cap.
+ */
+export function isRetryableQuoteError(status: number, reason: string | null): boolean {
+  if (reason === ROUTE_BUSY_REASON) return true;
+  return status === 503 && reason === null;
+}
+
 /** Upstream error text, short and plain. */
 export function upstreamError(raw: unknown, fallback: string): { error: string; reason: string | null } {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};

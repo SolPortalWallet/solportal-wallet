@@ -24,7 +24,9 @@ import { customTokenLookup, holdingKeyFor, tokenLookup, type CustomToken, type T
 import { useMarket } from "@/lib/vela/use-market";
 import { useSwapQuote } from "@/lib/vela/use-swap-quote";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
-import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { PracticeXchainPanel } from "@/components/vela/practice-xchain";
+import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { TokenPicker } from "@/components/vela/token-picker";
 import { needsPlaygroundWallet, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
@@ -73,6 +75,8 @@ export function SwapView() {
   const [picking, setPicking] = useState<null | "in" | "out">(null);
   const [slippageBps, setSlippageBps] = useState(DEFAULT_SLIPPAGE_BPS);
   const [showSettings, setShowSettings] = useState(false);
+  /** Playground "Swap to other chains" practice sheet: undefined = closed, null = open on the default coin. */
+  const [practiceXchain, setPracticeXchain] = useState<XchainDestination | null | undefined>(undefined);
   const market = useMarket();
   const net = useWalletNetwork();
   const onMainnet = net.network === "mainnet";
@@ -415,6 +419,18 @@ export function SwapView() {
         {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
       </p>
 
+      {!onMainnet && wallet && !watchAddress ? (
+        <button
+          type="button"
+          data-testid="xchain-practice-open"
+          onClick={() => setPracticeXchain(null)}
+          className="mt-2 flex w-full items-center justify-between gap-2 rounded-control border border-line bg-surface px-3 py-2 text-left text-xs text-fg"
+        >
+          <span>Swap to other chains (TON, Ethereum, BNB, Bitcoin)</span>
+          <span className="shrink-0 font-mono font-semibold tracking-widest text-[#e0b86a] uppercase">Practice</span>
+        </button>
+      ) : null}
+
       {showSettings ? <SlippagePanel bps={slippageBps} onChange={setSlippageBps} /> : null}
       {slippageTooHigh ? <p className="mt-2 text-xs text-danger">Mainnet beta allows up to {slippageLabel(MAINNET_MAX_SLIPPAGE_BPS)} slippage.</p> : null}
 
@@ -617,6 +633,12 @@ export function SwapView() {
         />
       ) : null}
 
+      {practiceXchain !== undefined && !onMainnet ? (
+        <Overlay label="Swap to other chains (practice)" surface="plain" onClose={() => setPracticeXchain(undefined)}>
+          <PracticeXchainPanel simulatedSol={holdings.SOL ?? 0} initialTarget={practiceXchain ?? undefined} onClose={() => setPracticeXchain(undefined)} />
+        </Overlay>
+      ) : null}
+
       {checkOpen && tokenCheck.kind === "done" ? <TokenCheckSheet result={tokenCheck.result} onClose={() => setCheckOpen(false)} /> : null}
       {riskPrompt && highRisk ? (
         <HighRiskConfirm
@@ -636,6 +658,8 @@ export function SwapView() {
           onPickTon={(target) => {
             // Coins on TON and other networks don't go through Jupiter: hand off to the mainnet wallet's Swap to other chains (Instaswap) screen.
             setPicking(null);
+            // Playground: the practice sheet (simulated; never creates an order or sends SOL).
+            if (!onMainnet) return setPracticeXchain(target);
             openXchain(target);
           }}
           onClose={() => setPicking(null)}
