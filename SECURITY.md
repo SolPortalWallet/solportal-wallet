@@ -125,7 +125,7 @@ Run on 2026-12-07 against `package-lock.json` (one lockfile covers the web app a
 | `npm audit --omit=dev` | 0 | 0 | 0 | 0 |
 | `npm audit` (including dev) | 0 | 0 | 0 | 0 |
 
-That covers 544 packages (361 production). `npm audit` only finds *known, published* advisories, so 0 means no known issues on that date, not that the code is free of bugs. CI runs `npm audit --audit-level=high` and a gitleaks secret scan on every push and pull request (`.github/workflows/ci.yml:51`, `:77`). The Rust program in `programs/quantum-vault/` is not covered by `npm audit` and has not had a `cargo audit` run.
+That covers 544 packages (361 production). `npm audit` only finds *known, published* advisories, so 0 means no known issues on that date, not that the code is free of bugs. CI runs `npm audit --audit-level=high` and a gitleaks secret scan on every push and pull request (`.github/workflows/ci.yml:51`, `:77`). The Rust program in `programs/quantum-vault/` is not covered by `npm audit` and has not had a `cargo audit` run. GitHub Dependabot shows one open **low** severity alert there on 2026-12-07: `rand` in `programs/quantum-vault/Cargo.lock` (GHSA-cq8v-f236-94qc, fixed in 0.8.6). That program is not deployed.
 
 ## Known limitations
 
@@ -153,7 +153,7 @@ That covers 544 packages (361 production). `npm audit` only finds *known, publis
 | Info site security headers | Not done (GitHub Pages limit) |
 | Dependency audit, no known high or critical | Done 2026-12-07; enforced in CI |
 | Secret scanning in CI | Done (gitleaks) |
-| `cargo audit` on the Rust program | Not done |
+| `cargo audit` on the Rust program | Not done; 1 low Dependabot alert (`rand`) open |
 | Independent security review | Not done |
 | Post-quantum vault | Experimental, not deployed |
 
