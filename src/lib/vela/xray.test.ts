@@ -3,7 +3,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   GRADE_TITLES,
+  XRAY_STAT_LIST_CAP,
+  busiestDayList,
   classifyAccounts,
+  earliestTxRef,
+  mintTxList,
+  paidTxList,
+  type TxSummary,
   computeStats,
   displayScore,
   gradeFor,
@@ -200,6 +206,121 @@ describe("stats", () => {
     assert.deepEqual(stats.mostTraded, { mint: "m1", symbol: "BONK", count: 2 });
     assert.equal(stats.oldestTxAt, Date.parse("2025-01-05T12:00:00Z"));
     assert.equal(stats.oldestIsFirst, true);
+  });
+});
+
+describe("stat lists", () => {
+  const T0 = Date.UTC(2026, 10, 2) / 1000; // 2026-11-02 00:00 UTC
+  const tx = (sig: string, over: Partial<TxSummary> = {}): TxSummary => ({
+    feeLamports: 5000,
+    feePayer: "me",
+    mintsTouched: [],
+    signature: sig,
+    blockTime: T0,
+    ...over,
+  });
+
+  it("parseTransaction carries the signature and block time when present", () => {
+    const parsed = parseTransaction(
+      {
+        result: {
+          blockTime: T0,
+          meta: { fee: 5000 },
+          transaction: { signatures: ["sigA", "sigB"], message: { accountKeys: ["me"] } },
+        },
+      },
+      "me",
+    );
+    assert.equal(parsed?.signature, "sigA");
+    assert.equal(parsed?.blockTime, T0);
+  });
+
+  it("busiest-day list keeps only that UTC day, newest first, and caps", () => {
+    const sigs = [
+      { signature: "late-prev-day", blockTime: T0 - 1 }, // 2026-11-01 23:59:59 UTC
+      { signature: "early", blockTime: T0 },
+      { signature: "late", blockTime: T0 + 86_399 }, // 23:59:59 same UTC day
+      { signature: "next-day", blockTime: T0 + 86_400 },
+      { signature: "no-time", blockTime: null },
+    ];
+    assert.deepEqual(
+      busiestDayList(sigs, "2026-11-02").map((r) => r.signature),
+      ["late", "early"],
+    );
+    const many = Array.from({ length: 40 }, (_, i) => ({ signature: `s${i}`, blockTime: T0 + i }));
+    const capped = busiestDayList(many, "2026-11-02");
+    assert.equal(capped.length, XRAY_STAT_LIST_CAP);
+    assert.equal(capped[0]!.signature, "s39");
+    assert.equal(busiestDayList([], "2026-11-02").length, 0);
+  });
+
+  it("paid list keeps only txs this wallet paid for, highest fee first, newest on ties, and caps", () => {
+    const txs = [
+      tx("small", { feeLamports: 5000, blockTime: T0 + 1 }),
+      tx("big", { feeLamports: 900_000 }),
+      tx("other-payer", { feeLamports: 9_999_999, feePayer: "someone" }),
+      tx("small-newer", { feeLamports: 5000, blockTime: T0 + 2 }),
+      tx("no-sig", { signature: undefined, feeLamports: 8_000_000 }),
+      null,
+    ];
+    const list = paidTxList("me", txs);
+    assert.deepEqual(
+      list.map((r) => r.signature),
+      ["big", "small-newer", "small"],
+    );
+    assert.equal(list[0]!.feeLamports, 900_000);
+    const many = Array.from({ length: 30 }, (_, i) => tx(`p${i}`, { feeLamports: 5000 + i }));
+    const capped = paidTxList("me", many);
+    assert.equal(capped.length, XRAY_STAT_LIST_CAP);
+    assert.equal(capped[0]!.signature, "p29");
+    assert.deepEqual(paidTxList("me", []), []);
+  });
+
+  it("most-traded list keeps only txs touching that mint, newest first, and caps", () => {
+    const txs = [
+      tx("a", { mintsTouched: ["m1"], blockTime: T0 }),
+      tx("b", { mintsTouched: ["m2"], blockTime: T0 + 5 }),
+      tx("c", { mintsTouched: ["m2", "m1"], blockTime: T0 + 9, feePayer: "someone" }),
+      null,
+    ];
+    assert.deepEqual(
+      mintTxList("m1", txs).map((r) => r.signature),
+      ["c", "a"],
+    );
+    const many = Array.from({ length: 26 }, (_, i) => tx(`t${i}`, { mintsTouched: ["m1"], blockTime: T0 + i }));
+    assert.equal(mintTxList("m1", many).length, XRAY_STAT_LIST_CAP);
+    assert.deepEqual(mintTxList("m1", []), []);
+  });
+
+  it("earliest tx is the oldest signature with a time", () => {
+    assert.deepEqual(
+      earliestTxRef([
+        { signature: "new", blockTime: T0 + 10 },
+        { signature: "none", blockTime: null },
+        { signature: "old", blockTime: T0 },
+      ]),
+      { signature: "old", blockTime: T0 },
+    );
+    assert.equal(earliestTxRef([]), null);
+  });
+
+  it("computeStats fills the capped lists and leaves them empty without data", () => {
+    const signatures = Array.from({ length: 30 }, (_, i) => ({ signature: `s${i}`, blockTime: T0 + i }));
+    const txs = signatures.map((s, i) =>
+      tx(s.signature, { blockTime: s.blockTime, mintsTouched: ["m1"], feePayer: i % 2 ? "me" : "x" }),
+    );
+    const stats = computeStats({ address: "me", signatures, signatureLimit: 1000, txs });
+    assert.equal(stats.busiestDay?.count, 30);
+    assert.equal(stats.busiestDayTxs?.length, XRAY_STAT_LIST_CAP);
+    assert.equal(stats.paidTxs, 15);
+    assert.equal(stats.paidTxList?.length, 15);
+    assert.equal(stats.mostTradedTxs?.length, XRAY_STAT_LIST_CAP);
+    assert.equal(stats.earliestTx?.signature, "s0");
+    const none = computeStats({ address: "me", signatures: [], signatureLimit: 1000, txs: [] });
+    assert.deepEqual(none.busiestDayTxs, []);
+    assert.deepEqual(none.paidTxList, []);
+    assert.deepEqual(none.mostTradedTxs, []);
+    assert.equal(none.earliestTx, null);
   });
 });
 

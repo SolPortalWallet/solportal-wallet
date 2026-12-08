@@ -267,7 +267,7 @@ async function recentTxsSingly(address: string, signatures: SignatureRow[], deps
           ),
         );
         const parsed = parseTransaction(rpc, address);
-        if (parsed) return parsed;
+        if (parsed) return parsed.signature ? parsed : { ...parsed, signature: row.signature, blockTime: row.blockTime };
       } catch (error) {
         if (error instanceof BudgetError) {
           cut = true;

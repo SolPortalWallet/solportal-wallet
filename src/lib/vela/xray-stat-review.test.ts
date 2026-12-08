@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { XrayReport } from "./xray.ts";
 import { HIGH_AVG_FEE_SOL, STAT_KINDS, STAT_LABELS, reviewStat } from "./xray-stat-review.ts";
+import { XRAY_STAT_LIST_CAP } from "./xray.ts";
 
 const NOW = Date.UTC(2026, 11, 8);
 const MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -276,5 +277,119 @@ describe("reviewStat: reclaimable rent", () => {
       reviewStat("rent", makeReport({ kind: "incomplete", score: null }), NOW).verdict,
       "Not enough data",
     );
+  });
+});
+
+describe("reviewStat: item lists", () => {
+  const T = Date.UTC(2026, 2, 14, 9, 5) / 1000; // 2026-03-14 09:05 UTC
+  const SIG = "5xYzAbCdEfGhJkLmNpQrStUvWxYz123456789abcdefghijkmnopqrstuva9Bc";
+  const refs = (n: number) =>
+    Array.from({ length: n }, (_, i) => ({ signature: `${SIG}${i}`, blockTime: T - i * 60 }));
+
+  it("busiest day lists that day's txs with HH:MM UTC, short sig and Solscan tx links", () => {
+    const r = reviewStat(
+      "busiest",
+      makeReport({}, { busiestDayTxs: refs(3), busiestDay: { date: "2026-03-14", count: 3 } }),
+      NOW,
+    );
+    assert.equal(r.list?.items.length, 3);
+    assert.equal(r.list?.items[0]!.label, "09:05 UTC");
+    assert.equal(r.list?.items[0]!.value, "5xYz…9Bc0");
+    assert.equal(r.list?.items[0]!.href, `https://solscan.io/tx/${SIG}0`);
+    assert.equal(r.list?.more, 0);
+    assert.equal(r.list?.moreHref, undefined);
+  });
+
+  it("shows +N more and a View all link when the real count exceeds the cap", () => {
+    const r = reviewStat(
+      "busiest",
+      makeReport({}, { busiestDayTxs: refs(XRAY_STAT_LIST_CAP) }),
+      NOW,
+    );
+    assert.equal(r.list?.items.length, XRAY_STAT_LIST_CAP);
+    assert.equal(r.list?.more, 42 - XRAY_STAT_LIST_CAP);
+    assert.equal(r.list?.moreHref, "https://solscan.io/account/11111111111111111111111111111111");
+  });
+
+  it("fees list shows each tx's fee in SOL in the order given (highest first)", () => {
+    const paid = [
+      { signature: "big", blockTime: T, feeLamports: 1_500_000 },
+      { signature: "small", blockTime: T, feeLamports: 5000 },
+    ];
+    const r = reviewStat("fees", makeReport({}, { paidTxList: paid, paidTxs: 2 }), NOW);
+    assert.deepEqual(
+      r.list?.items.map((i) => i.value),
+      ["0.0015 SOL", "0.000005 SOL"],
+    );
+    assert.equal(r.list?.items[0]!.label, "2026-03-14 09:05 UTC");
+    assert.equal(r.list?.items[0]!.sub, "big");
+  });
+
+  it("most traded lists txs; age lists the earliest tx", () => {
+    const traded = reviewStat("traded", makeReport({}, { mostTradedTxs: refs(2) }), NOW);
+    assert.equal(traded.list?.items.length, 2);
+    assert.equal(traded.list?.more, 12 - 2);
+    const age = reviewStat(
+      "age",
+      makeReport({}, { earliestTx: { signature: "old", blockTime: T } }),
+      NOW,
+    );
+    assert.equal(age.list?.items.length, 1);
+    assert.equal(age.list?.items[0]!.href, "https://solscan.io/tx/old");
+  });
+
+  it("token and rent lists link accounts; spam rows avoid the token's own name", () => {
+    const report = makeReport({
+      empty: empties(2),
+      emptyRentSol: 0.004,
+      spam: [
+        {
+          account: "spamAcct",
+          mint: "SpamMint111111111111",
+          symbol: "CLAIM.XYZ",
+          name: "visit claim.xyz",
+          reason: "bait",
+        },
+      ],
+    });
+    const tokens = reviewStat("tokens", report, NOW);
+    assert.deepEqual(
+      tokens.list?.items.map((i) => i.value),
+      ["Empty", "Empty", "Spam"],
+    );
+    assert.equal(tokens.list?.items[2]!.label, "Spam…1111");
+    assert.equal(tokens.list?.items[2]!.href, "https://solscan.io/account/spamAcct");
+    assert.equal(tokens.list?.note, "Holding accounts not listed.");
+    const rent = reviewStat("rent", report, NOW);
+    assert.deepEqual(
+      rent.list?.items.map((i) => i.value),
+      ["0.0020 SOL", "0.0020 SOL"],
+    );
+    assert.equal(rent.list?.items[0]!.href, "https://solscan.io/account/e0");
+  });
+
+  it("old cached reports without lists get no list; empty lists say so", () => {
+    assert.equal(reviewStat("busiest", makeReport(), NOW).list, undefined);
+    const r = reviewStat("fees", makeReport({}, { paidTxList: [], paidTxs: 0 }), NOW);
+    assert.equal(r.list?.items.length, 0);
+    assert.ok(r.list?.emptyText);
+  });
+
+  it("list copy avoids banned phrases", () => {
+    const banned = /free sol|audited|guarantee|\bonly\b|\bfirst\b/i;
+    const report = makeReport(
+      { empty: empties(30), spam: spams(2), emptyRentSol: 0.06 },
+      {
+        busiestDayTxs: refs(25),
+        paidTxList: refs(3),
+        mostTradedTxs: refs(3),
+        earliestTx: refs(1)[0]!,
+      },
+    );
+    for (const kind of STAT_KINDS) {
+      const l = reviewStat(kind, report, NOW).list;
+      const text = [l?.title, l?.note, l?.emptyText].join(" ");
+      assert.doesNotMatch(text, banned, `${kind}: ${text}`);
+    }
   });
 });
