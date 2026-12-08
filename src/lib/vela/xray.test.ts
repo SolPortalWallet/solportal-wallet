@@ -5,6 +5,7 @@ import {
   GRADE_TITLES,
   classifyAccounts,
   computeStats,
+  displayScore,
   gradeFor,
   gradeWallet,
   parseTransaction,
@@ -41,6 +42,27 @@ describe("gradeWallet", () => {
     assert.equal(r.score, 25);
     assert.equal(r.grade, "F");
     assert.equal(r.title, "Haunted Wallet");
+  });
+  it("is Spotless (A+) only when all 3 checks are clear", () => {
+    // 1 empty account: score 99, but 1 of 3 checks needs a look, so it is an A, not Spotless.
+    const oneEmpty = gradeWallet({ delegates: 0, spam: 0, empty: 1 });
+    assert.equal(oneEmpty.score, 99);
+    assert.equal(oneEmpty.grade, "A");
+    assert.equal(oneEmpty.title, "Clean Machine");
+    const twoSpam = gradeWallet({ delegates: 0, spam: 2, empty: 0 });
+    assert.equal(twoSpam.score, 96);
+    assert.equal(twoSpam.grade, "A");
+    assert.notEqual(twoSpam.title, "Spotless");
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 5 }).grade, "A");
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0 }).title, "Spotless");
+  });
+  it("displayScore never shows Spotless next to open checks (old cached reports)", () => {
+    const stale = { score: 98, grade: "A+" as const, title: "Spotless", deductions: { delegates: 0, spam: 2, empty: 0 } };
+    assert.equal(displayScore(stale, 1).grade, "A");
+    assert.equal(displayScore(stale, 1).title, "Clean Machine");
+    assert.equal(displayScore(stale, 1).score, 98);
+    const clean = gradeWallet({ delegates: 0, spam: 0, empty: 0 });
+    assert.equal(displayScore(clean, 0), clean);
   });
   it("ignores bad counts", () => {
     assert.equal(gradeWallet({ delegates: -2, spam: Number.NaN, empty: 0 }).score, 100);

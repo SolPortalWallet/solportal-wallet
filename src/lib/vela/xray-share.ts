@@ -79,7 +79,9 @@ export function parseShareParams(params: XrayShareParams): XrayShareSummary | nu
   const rentLamports = int(params.r, MAX_RENT_LAMPORTS);
   if (score === null || delegates === null || spam === null || empty === null || rentLamports === null) return null;
   const expected = gradeWallet({ delegates, spam, empty });
-  if (expected.score !== score || expected.grade !== grade) return null;
+  // Links signed before Spotless required all checks clear may carry "A+" where the rules now give "A".
+  const legacySpotless = grade === "A+" && expected.grade === "A" && score >= 95;
+  if (expected.score !== score || (expected.grade !== grade && !legacySpotless)) return null;
   return { address, grade, score, delegates, spam, empty, rentLamports };
 }
 

@@ -22,7 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
@@ -649,10 +649,12 @@ function NoGradeReport({ report, onReset }: { report: ScanResult; onReset: () =>
 }
 
 function Report({ report, onReset }: { report: GradedResult; onReset: () => void }) {
-  const { score, stats } = report;
-  const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
+  const { stats } = report;
   const summaries = checkSummaries(report);
   const issues = summaries.filter((s) => s.severity !== "ok").length;
+  // Never "Spotless" next to "N of 3 checks need a look", even for a report cached before the grading fix.
+  const score = displayScore(report.score, issues);
+  const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
   const [landed, setLanded] = useState(false);
   const [cardUrl, setCardUrl] = useState<string | null>(null);
   const [drawing, setDrawing] = useState(false);
