@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mount once in `__root.tsx` so the Grok preview chrome can drive navigation
  * (and later receive registered routes). Noops when the app is not embedded.

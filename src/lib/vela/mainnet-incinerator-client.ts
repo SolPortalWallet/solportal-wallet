@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Builds, simulates and sends Mainnet Incinerator transactions (burn + close, 2% fee to the fee
  * wallet in the same transaction). Nothing is signed until the user swipes; each batch is

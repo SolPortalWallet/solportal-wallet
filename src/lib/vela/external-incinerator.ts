@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * One-time Incinerator for an outside wallet (Phantom, Solflare, Backpack, any Wallet Standard
  * wallet). Same burn + close transactions and same 2% fee as the Mainnet Incinerator

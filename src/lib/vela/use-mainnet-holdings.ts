@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useState } from "react";
 import type { MainnetTokenAccount } from "@/lib/vela/mainnet";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";

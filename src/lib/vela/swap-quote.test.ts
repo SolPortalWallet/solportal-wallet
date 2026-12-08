@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import type { JupiterQuote } from "./jupiter.ts";

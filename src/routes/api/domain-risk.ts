@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { domainRiskFor } from "@/lib/vela/domain-risk.server";
 

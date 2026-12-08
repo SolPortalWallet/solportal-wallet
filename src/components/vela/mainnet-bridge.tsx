@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { Buffer } from "buffer";
 import { ShieldAlert, X } from "lucide-react";

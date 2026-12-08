@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Single source of truth for platform head chrome (PWA, extensions.js, OG),
  * shared by the Vite plugin and Nitro middleware. Plain ESM so `node --test`

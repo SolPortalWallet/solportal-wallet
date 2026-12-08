@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet address book: recipients the user chose to save after a send, with an optional name.
  * Plain localStorage (public addresses only, never keys), fixed key, capped size.

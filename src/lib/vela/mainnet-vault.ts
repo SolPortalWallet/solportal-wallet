@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet wallet (beta): key-handling half of mainnet-core.ts. Import parsing (recovery phrase or
  * base58 key), address preview, and the v1 vault record (create, unlock). Loaded only behind a

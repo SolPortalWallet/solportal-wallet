@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { headersFor, JUP_BASE } from "@/lib/vela/jupiter-api.server";
 import { TOKENS } from "@/lib/vela/tokens";
 import {

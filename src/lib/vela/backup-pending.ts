@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet wallets created with "Skip for now" on the backup step. Addresses only (public), never keys
  * or words. Home shows a "Back up now" banner while the active wallet is in this list; it leaves the

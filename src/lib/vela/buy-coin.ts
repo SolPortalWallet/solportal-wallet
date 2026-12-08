@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** What the coin sheet's Buy button does, kept pure so it can be tested without the store. */
 
 export const SOL_MINT = "So11111111111111111111111111111111111111112";

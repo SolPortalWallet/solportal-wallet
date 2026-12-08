@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server side of SOL -> GRAM: Instaswap calls, rate limits, and the partner ledger.
  *

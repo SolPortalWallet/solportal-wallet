@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Deploy-time database migrator (node-postgres, `pg`).
  *

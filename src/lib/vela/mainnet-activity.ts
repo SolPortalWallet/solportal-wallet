@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet Activity (read-only): recent transactions of the Mainnet Wallet's address.
  * Pure parsers shared by /api/mainnet-activity and tests. No network I/O, no keys.

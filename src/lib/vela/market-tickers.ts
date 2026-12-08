@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Coins on the Market tab's ticker strip. Every mint was checked against Jupiter's token
  * search (verified tag) before it went in. xStocks are Backed Finance's tokenized stocks,

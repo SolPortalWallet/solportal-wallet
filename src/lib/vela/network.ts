@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Which wallet a feature (Swap, Incinerator, in-app Browser, Buy) acts on.
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DISCOVER_APPS, DISCOVER_TABS, appsForTab, initialsOf } from "./discover.ts";

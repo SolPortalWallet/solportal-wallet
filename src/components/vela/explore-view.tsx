@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useRef, useState } from "react";
 import { Globe, Search, X } from "lucide-react";
 import { DISCOVER_APPS } from "@/lib/vela/discover";

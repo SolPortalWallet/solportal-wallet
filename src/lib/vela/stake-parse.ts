@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { base58Encode } from "@/lib/vela/crypto";
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import {

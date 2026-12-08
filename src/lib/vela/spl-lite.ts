@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * The few SPL Token / Associated Token Account instructions SolPortal builds, encoded by hand.
  * Replaces @solana/spl-token, which pulled in bigint-buffer (GHSA-3gc7-fjrx-p6mg, no fix) and

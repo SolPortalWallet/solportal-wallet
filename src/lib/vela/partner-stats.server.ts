@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server side of partner stats: who is a partner, Telegram Login verification, and the stats lookup.
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Per-request CSP nonce for server-rendered HTML (scripts/security-headers.mjs).
  *

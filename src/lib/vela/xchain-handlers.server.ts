@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Handlers behind /api/xchain/{quote,swap,status,webhook,admin}. Kept out of the route files so the
  * unit tests can call them with a fake fetch. Nothing here signs or sends a transaction: the client

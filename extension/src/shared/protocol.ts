@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Messages between inpage <-> content <-> service worker <-> extension pages. */
 
 export { DEVNET_RPC, MAINNET_RPC } from "./networks.ts";

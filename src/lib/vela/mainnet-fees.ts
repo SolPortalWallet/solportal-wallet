@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet fee switch. OFF unless VITE_MAINNET_FEES_ENABLED (or MAINNET_FEES_ENABLED on the server)
  * is "true". While off, mainnet Swap charges no platform fee and the mainnet Incinerator takes no

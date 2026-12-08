@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure helpers behind the live Swap tab: amount conversion, quote mapping, slippage. */
 import { isSolanaAddress } from "@/lib/vela/address";
 import { DEFAULT_SLIPPAGE_BPS, PLATFORM_FEE_BPS, type DemoQuote, type JupiterQuote } from "@/lib/vela/jupiter";

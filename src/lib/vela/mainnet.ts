@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet wallet (beta): storage, the in-memory session and RPC calls through SolPortal's own
  * /api/rpc proxy (Helius key stays server-side). HTTP only, so confirmation is polled.

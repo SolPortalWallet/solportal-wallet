@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Shared, pure helpers for the 24h mini charts (Home asset rows, Explore Hot Markets and Explore Markets).
  *

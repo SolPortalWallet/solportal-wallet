@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { TxIntent } from "@/lib/vela/provider";
 import { tokenBySymbol, type Nft } from "@/lib/vela/tokens";
 

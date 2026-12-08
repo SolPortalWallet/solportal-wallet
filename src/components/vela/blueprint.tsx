@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { buildSwapBody, PLATFORM_FEE_BPS, sampleQuoteUrl } from "@/lib/vela/jupiter";
 import { PROVIDER_BRIDGE_EXAMPLE, VELA_PROVIDER_METHODS } from "@/lib/vela/provider";

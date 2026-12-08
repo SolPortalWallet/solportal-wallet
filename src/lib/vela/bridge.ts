@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * In-app browser <-> page bridge (postMessage). The iframe never gets keys: it posts a request,
  * the host shows an approval sheet, signs in memory and posts back only the result.

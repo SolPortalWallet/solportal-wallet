@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Pure helpers for the multichain Market list: parse GeckoTerminal pools and
  * DexScreener pairs, keep only Instaswap-swappable coins off Solana, and sort.

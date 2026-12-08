@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Guest side of the grok-web ↔ sandbox preview postMessage bridge.
  *

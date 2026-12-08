@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 
 /** The mainnet module, loaded on demand behind the stale-deploy guard. */

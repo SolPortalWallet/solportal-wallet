@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Buy with a card. Nothing is live on mainnet yet (no KYB-approved partner), so:
  * - Mainnet (a Mainnet Wallet is active): Buy shows "Buy coming soon" and opens nothing.

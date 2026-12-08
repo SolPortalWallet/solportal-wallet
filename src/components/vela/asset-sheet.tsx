@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, MessageCircle, Send as SendIcon, Wallet } from "lucide-react";
 import type { TokenLinks } from "@/lib/vela/social";

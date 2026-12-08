@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { ArrowLeft, ClipboardPaste, Download, Flame, ImageDown, Link2, Check, RotateCcw, Sparkles } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";

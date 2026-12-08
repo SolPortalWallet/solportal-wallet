@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ExternalLink, Flame, RefreshCw, X } from "lucide-react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";

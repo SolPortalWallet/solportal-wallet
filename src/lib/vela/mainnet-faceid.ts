@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Face ID (WebAuthn PRF) feature checks and messages for the Mainnet Wallet. No key material and no
  * key-handling imports, so the UI can load this up front while the keyring (mainnet-keyring.ts)

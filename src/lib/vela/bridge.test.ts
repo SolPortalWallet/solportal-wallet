@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { advertisedChains, checkBridgeChain, ERR_CHAIN, ERR_REJECTED, ERR_UNAVAILABLE, messagePreview, originOf, parseBridgeRequest, rejectMessage } from "@/lib/vela/bridge";

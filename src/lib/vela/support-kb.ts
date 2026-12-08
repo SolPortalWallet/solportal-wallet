@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Free, rule-based support bot. No LLM: questions are matched against this
  * knowledge base by keyword. Anything that looks urgent (lost funds, hacks,

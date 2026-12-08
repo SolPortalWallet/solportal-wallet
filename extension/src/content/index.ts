@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Isolated-world relay. It only forwards dApp requests (method + serialized params)
  * to the service worker and results back to the page. It never sees keys or the

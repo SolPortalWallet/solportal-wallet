@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Audit L4: the sandbox wallet's demo phrase is no longer written to localStorage in plain text.
  *

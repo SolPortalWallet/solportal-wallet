@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Browser side of Swap to other chains (SOL -> TON / Ethereum / BNB Chain / Bitcoin / Base coins): same-origin calls
  * to /api/xchain/* and the on-device swap list. The swap list (including the recipient address) lives only in this

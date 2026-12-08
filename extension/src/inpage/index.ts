@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * MAIN-world script: registers SolPortal with the Wallet Standard. It does not touch
  * window.solana / window.phantom, so it coexists with Phantom and other wallets.

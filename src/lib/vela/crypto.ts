@@ -1,3 +1,5 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/*! spw-sig:e32d7029b5d2f554e0306f10 */
 const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 
 /** Demo wordlist only — not BIP39, and phrases from it must never be funded. */

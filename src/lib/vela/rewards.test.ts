@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 // Pin the zone so local-day logic (and the DST case) is tested as Joe's phone sees it.
 process.env.TZ = "America/New_York";
 

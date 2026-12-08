@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server-side Solana mainnet JSON-RPC proxy behind /api/rpc.
  *

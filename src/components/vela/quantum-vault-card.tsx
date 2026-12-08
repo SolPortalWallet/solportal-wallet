@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * More > Security: "Post-quantum vault (devnet beta)". EXPERIMENTAL, UNAUDITED, DEVNET ONLY.
  *

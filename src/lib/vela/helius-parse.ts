@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure parsers for Helius DAS and Jupiter price payloads. No network I/O. */
 
 export type FungibleHolding = {

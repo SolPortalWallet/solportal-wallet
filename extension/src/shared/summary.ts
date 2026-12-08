@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Human-readable preview of a transaction: decode legacy or v0 (resolving address
  * lookup tables), simulate on the selected network, and report SOL / SPL token balance changes for

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 

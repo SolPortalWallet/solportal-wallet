@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Tiny hand-off with no crypto imports, so the sandbox sheet can link to the mainnet import without pulling web3.js into its bundle. */
 import type { SwapPrefill } from "@/lib/vela/store";
 

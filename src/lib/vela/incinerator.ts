@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { isSolanaAddress } from "@/lib/vela/address";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { TOKENS, tokenByMint, type Token } from "@/lib/vela/tokens";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Guard for the public read routes that spend the paid Helius / Jupiter keys
  * (/api/wallet, /api/stake-wallet, /api/incinerator, /api/token). Audit 2026-12-03, finding H1.

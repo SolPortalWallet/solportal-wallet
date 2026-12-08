@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export function formatUsd(value: number): string {
   const abs = Math.abs(value);
   const digits = abs > 0 && abs < 0.01 ? 4 : 2;

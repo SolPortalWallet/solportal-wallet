@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Post-quantum vault (devnet beta) feature flag + program id. Kept tiny and free of the Falcon
  * library so the Security page can check it without loading the crypto.

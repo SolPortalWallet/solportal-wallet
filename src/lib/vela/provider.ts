@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { CustomToken, Nft } from "@/lib/vela/tokens";
 
 /**

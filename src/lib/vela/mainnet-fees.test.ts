@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { mainnetFeesEnabled } from "./mainnet-fees.ts";

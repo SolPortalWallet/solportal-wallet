@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import {
   SPARK_CANDLES,
   SPARK_MISS_TTL_MS,

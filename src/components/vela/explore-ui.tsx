@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { initialsOf } from "@/lib/vela/discover";

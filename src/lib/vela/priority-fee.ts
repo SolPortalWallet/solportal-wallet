@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Priority fees and compute budgets for mainnet transactions (pure, no RPC).
  *

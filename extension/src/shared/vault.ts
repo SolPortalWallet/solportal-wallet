@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Password vault. The secret is encrypted with AES-GCM-256; the key comes from the
  * password through PBKDF2-SHA256. Only ciphertext, salt and IV are ever stored

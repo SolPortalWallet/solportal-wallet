@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Transaction and message risk checks shared by the extension and the web app's in-app browser.
  *

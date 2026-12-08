@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Jupiter's API gateway. lite-api.jup.ag is being retired; api.jup.ag serves the same paths.
  * Without a key it allows about 0.5 requests/second per IP. Set JUPITER_API_KEY (free at

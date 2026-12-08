@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Inlines the Wallet X-ray OG image assets (static Outfit + IBM Plex Mono WOFF, the round logo) as base64 into
  * src/lib/vela/xray-og-assets.ts, so the serverless OG renderer needs no file reads at runtime.

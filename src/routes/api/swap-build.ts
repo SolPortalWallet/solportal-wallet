@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";

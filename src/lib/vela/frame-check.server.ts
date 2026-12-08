@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * /api/frame-check: fetches a public page's headers to tell the in-app browser whether it can be
  * framed. Hardened against SSRF (audit M1): redirects are followed by hand (max 3) and every hop's

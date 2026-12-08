@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Sends uncaught browser errors to /api/client-error (shows in Vercel logs). */
 export function installCrashReporter(): void {
   if (typeof window === "undefined" || (window as { __spCrash?: boolean }).__spCrash) return;

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Pure math for the Mainnet Home balance card: the wallet's real USD value, its asset rows and the
  * holdings the portfolio chart replays. Only real inputs: SOL from the chain, prices from the market

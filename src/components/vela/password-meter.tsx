@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { passwordStrength } from "../../../extension/src/shared/password-strength.ts";
 
 const TONES = ["bg-danger", "bg-danger", "bg-[#e0b86a]", "bg-[#7cc49a]", "bg-[#7cc49a]"];

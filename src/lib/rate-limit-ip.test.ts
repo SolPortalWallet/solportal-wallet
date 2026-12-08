@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { FakeRateStore, rateLimitIp, setRateStore, resetRateStoreCache } from "./rate-store.ts";

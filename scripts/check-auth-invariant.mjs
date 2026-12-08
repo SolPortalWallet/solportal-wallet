@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Fail loudly when the running dev server and the next build disagree about
  * `VITE_AUTH_ENABLED`.

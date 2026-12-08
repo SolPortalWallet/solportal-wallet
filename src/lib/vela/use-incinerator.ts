@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useState } from "react";
 import { sandboxIncineratorInputs, type IncineratorInput, type IncineratorPlan } from "@/lib/vela/incinerator";
 import { useVela } from "@/lib/vela/store";

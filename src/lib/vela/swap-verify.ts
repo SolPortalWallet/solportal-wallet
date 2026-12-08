@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * H3: the client never signs a swap just because /api/swap-build returned it. Before signing it
  *  1. pins the SolPortal fee terms to this build's own config (fee bps, fee mint/side, fee account =

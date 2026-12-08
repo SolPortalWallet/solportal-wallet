@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { headersFor } from "@/lib/vela/jupiter-api.server";
 import { fetchJupiterPrices, heliusApiKey, heliusRpc, loadWatchedWallet } from "@/lib/vela/helius.server";
 import { httpImageUrl } from "@/lib/vela/helius-parse";

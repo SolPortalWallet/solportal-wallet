@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { swipeConfirms, swipeProgress } from "@/lib/vela/mainnet-core";
 
 /**

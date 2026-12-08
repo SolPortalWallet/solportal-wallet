@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Devnet wallet: a real ed25519 keypair, real signing, real transactions on Solana devnet.
  * Devnet SOL is free play money. The key lives in this browser's localStorage and is for

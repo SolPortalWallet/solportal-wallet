@@ -1,3 +1,5 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+// spw provenance note: amber juniper willow 12d40757
 /**
  * MV3 service worker. Every piece of state lives in chrome.storage (local = encrypted
  * vault + public address + connected sites; session = decrypted key, last activity,

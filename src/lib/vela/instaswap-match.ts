@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Match a market coin to Instaswap by network + contract, never by symbol alone.
  * Native coins (no contract) match a native Instaswap token on that same network

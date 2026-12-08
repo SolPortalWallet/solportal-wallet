@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Sends a reviewed Incinerator run with an outside wallet doing the signing. Mirrors
  * sendIncineration (mainnet-incinerator-client.ts): per batch, a fresh blockhash right before

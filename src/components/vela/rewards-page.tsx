@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Check, Flame, Gift, Lock } from "lucide-react";
 import { REWARD_LADDER, rewardStatus, EMPTY_REWARDS, formatClaimDay, nextRewardDay } from "@/lib/vela/rewards";
 import { useVela } from "@/lib/vela/store";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useState } from "react";
 import { ArrowDown, ArrowUp, Heart } from "lucide-react";
 import { formatCompactUsd } from "@/lib/vela/format";

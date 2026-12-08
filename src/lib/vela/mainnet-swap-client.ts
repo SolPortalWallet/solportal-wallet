@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Client side of Mainnet Swap (beta): ask /api/swap-build for the unsigned transaction, check it,
  * simulate it through /api/rpc and work out everything the confirm screen shows. Signing happens

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useState } from "react";
 import { encode } from "uqr";
 import { AlertTriangle, Copy, ExternalLink } from "lucide-react";

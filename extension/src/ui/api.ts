@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export async function api<T>(msg: Record<string, unknown>): Promise<T> {
   const res = (await chrome.runtime.sendMessage(msg)) as { ok: boolean; result?: T; error?: string } | undefined;
   if (!res) throw new Error("SolPortal background did not respond");

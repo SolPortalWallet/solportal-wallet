@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { Keypair } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { decodeTx } from "./summary.ts";

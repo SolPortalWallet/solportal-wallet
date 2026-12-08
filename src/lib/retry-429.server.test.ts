@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { RETRY_429_ATTEMPTS, RETRY_429_BACKOFF_MS, with429Retry } from "./retry-429.server.ts";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet versions of the More pages that used to be Playground-only: Stake (liquid staking through
  * the Mainnet Swap path), Activity (read-only history), Connected sites and Recovery & security.

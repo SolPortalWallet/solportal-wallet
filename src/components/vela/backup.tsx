@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useState } from "react";
 import { ShieldAlert } from "lucide-react";
 import { WORDLIST } from "@/lib/vela/crypto";

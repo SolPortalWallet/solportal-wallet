@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { AlertTriangle, KeyRound, ScanFace } from "lucide-react";
 import { checkPassword, MIN_PASSWORD, type StoredSecret } from "@/lib/vela/mainnet-core";

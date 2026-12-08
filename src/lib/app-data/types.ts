@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export const CONNECTOR_TOKEN_HEADER = "x-connector-access-token";
 
 export const CONNECTOR_TOKEN_PENDING_CODE = "connector_token_pending";

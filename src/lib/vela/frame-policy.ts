@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Decide from response headers whether a page allows being shown in another site's iframe. */
 export function frameAllowed(headers: { xFrameOptions: string | null; csp: string | null }, embedderHost: string): boolean {
   const xfo = headers.xFrameOptions?.trim().toLowerCase() ?? "";

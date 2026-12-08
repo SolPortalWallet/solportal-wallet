@@ -1,3 +1,5 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+// spw provenance note: saffron juniper juniper 79cb56bd
 //! SolPortal post-quantum vault (devnet beta).
 //!
 //! EXPERIMENTAL, UNAUDITED, DEVNET ONLY. Do not deploy to mainnet.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Dev-only `/__app-env` endpoint: the client env the running Vite server
  * resolved, as JSON.

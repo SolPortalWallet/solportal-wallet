@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export function assertAppDataServerOnly(
   context = "app-data/client.server",
 ): void {

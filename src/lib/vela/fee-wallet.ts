@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { isSolanaAddress } from "@/lib/vela/address";
 import { findAssociatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { TOKEN_MAP, type Token } from "@/lib/vela/tokens";

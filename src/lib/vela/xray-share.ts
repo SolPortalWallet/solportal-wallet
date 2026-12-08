@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet X-ray share links: a compact, signed summary of one scan carried in the /xray URL, so link previews
  * (X, Telegram, Discord) can show that wallet's grade card without re-scanning. Pure helpers, no secrets here;

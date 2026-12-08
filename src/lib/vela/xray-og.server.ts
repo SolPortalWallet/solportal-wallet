@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet X-ray link-preview image (1200×630 PNG), rendered server-side with satori (element → SVG) and
  * @resvg/resvg-js (SVG → PNG) directly. (It used @vercel/og, whose 0.x line pins a satori with improper SVG

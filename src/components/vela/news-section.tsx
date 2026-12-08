@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { hostOf } from "@/lib/vela/explore-search";
 import { initialsOf } from "@/lib/vela/discover";

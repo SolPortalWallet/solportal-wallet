@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryRateStore, resetRateStoreCache, setRateStore } from "../rate-store.ts";
