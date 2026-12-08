@@ -1,9 +1,19 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
-import { base58Encode } from "./crypto.ts";
+import { base58Decode, base58Encode } from "./crypto.ts";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "./pda.ts";
-import { NOT_WALLET_MESSAGES, SYSTEM_PROGRAM_ID, classifyAddressAccount, isOnCurveAddress } from "./xray.ts";
+import {
+  MARINADE_PROGRAM_ID,
+  MARINADE_STATE_ADDRESS,
+  MARINADE_TICKET_DISCRIMINATOR,
+  NOT_WALLET_MESSAGES,
+  SYSTEM_PROGRAM_ID,
+  SYSVAR_CLOCK_ADDRESS,
+  XRAY_STAKE_PROGRAM_ID,
+  classifyAddressAccount,
+  isOnCurveAddress,
+} from "./xray.ts";
 import { summaryFromReport } from "./xray-share.ts";
 import { XrayNotWalletError, buildXray, clearXrayCache, loadXray, type XrayDeps } from "./xray.server.ts";
 import {
@@ -84,9 +94,23 @@ function mockDeps(handlers: Partial<Record<string, Handler>>, prices?: XrayDeps[
 }
 
 /** A healthy System-owned wallet with one held token (MINT_A, has metadata) and one empty account. */
+/** Clock sysvar at epoch 800 (base64), for the stake / ticket checks. */
+function clockInfo() {
+  const data = new Uint8Array(40);
+  const view = new DataView(data.buffer);
+  view.setBigInt64(8, 1_765_000_000n, true);
+  view.setBigUint64(16, 800n, true);
+  view.setBigInt64(32, 1_765_003_600n, true);
+  return info({ lamports: 1, owner: "Sysvar1111111111111111111111111111111111111", executable: false, space: 40, data: [Buffer.from(data).toString("base64"), "base64"] });
+}
+
 function walletHandlers(overrides: Partial<Record<string, Handler>> = {}): Partial<Record<string, Handler>> {
   return {
-    getAccountInfo: () => info({ lamports: 5_000_000, owner: SYSTEM_PROGRAM_ID, executable: false, space: 0, data: ["", "base64"] }),
+    getAccountInfo: (params) =>
+      (params as [string])[0] === SYSVAR_CLOCK_ADDRESS
+        ? clockInfo()
+        : info({ lamports: 5_000_000, owner: SYSTEM_PROGRAM_ID, executable: false, space: 0, data: ["", "base64"] }),
+    getProgramAccounts: () => ({ result: [] }),
     getTokenAccountsByOwner: (params) => {
       const program = (params as [string, { programId: string }])[1].programId;
       return program === TOKEN_PROGRAM_ID
@@ -184,6 +208,57 @@ describe("buildXray", () => {
     assert.equal(report?.stats.feeTxs, 1);
     assert.equal(report?.stats.paidTxs, 1);
     assert.ok(!deps.calls.includes("getTransaction"));
+  });
+
+  it("finds forgotten stake and Marinade tickets without changing the score", async () => {
+    const stake = new Uint8Array(200);
+    const sv = new DataView(stake.buffer);
+    sv.setUint32(0, 2, true);
+    stake.set(base58Decode(WALLET), 12);
+    stake.set(base58Decode(WALLET), 44);
+    sv.setBigUint64(164, 700n, true);
+    sv.setBigUint64(172, 750n, true); // deactivated long ago: inactive, withdrawable
+    const ticket = new Uint8Array(88);
+    ticket.set(MARINADE_TICKET_DISCRIMINATOR, 0);
+    ticket.set(base58Decode(MARINADE_STATE_ADDRESS), 8);
+    ticket.set(base58Decode(WALLET), 40);
+    const tv = new DataView(ticket.buffer);
+    tv.setBigUint64(72, 2_000_000_000n, true);
+    tv.setBigUint64(80, 790n, true);
+    const deps = mockDeps(
+      walletHandlers({
+        getProgramAccounts: (params) => {
+          const program = (params as [string])[0];
+          if (program === XRAY_STAKE_PROGRAM_ID) {
+            return { result: [{ pubkey: address(30, true), account: { owner: XRAY_STAKE_PROGRAM_ID, lamports: 3_002_282_880, data: [Buffer.from(stake).toString("base64"), "base64"] } }] };
+          }
+          if (program === MARINADE_PROGRAM_ID) {
+            return { result: [{ pubkey: address(31, true), account: { owner: MARINADE_PROGRAM_ID, lamports: 1_503_360, data: [Buffer.from(ticket).toString("base64"), "base64"] } }] };
+          }
+          throw new Error("unexpected program");
+        },
+      }),
+    );
+    const outcome = await buildXray(WALLET, deps);
+    const report = outcome.kind === "report" ? outcome.value : null;
+    assert.equal(report?.partial, false);
+    assert.equal(report?.score?.score, 99, "found money is not graded");
+    assert.equal(report?.stakeAccounts?.length, 1, "staker + withdrawer queries deduped");
+    assert.equal(report?.stakeAccounts?.[0]?.state, "inactive");
+    assert.equal(report?.stakeAccounts?.[0]?.withdrawable, true);
+    assert.equal(report?.withdrawableStakeSol, 3.00228288);
+    assert.equal(report?.unstakeTickets?.[0]?.claimable, true);
+    assert.equal(report?.claimableTicketSol, 2);
+  });
+
+  it("marks the scan partial when the stake check fails", async () => {
+    const deps = mockDeps(walletHandlers({ getProgramAccounts: () => ({ error: { code: -32010, message: "busy" } }) }));
+    const outcome = await buildXray(WALLET, deps);
+    const report = outcome.kind === "report" ? outcome.value : null;
+    assert.equal(report?.partial, true);
+    assert.ok(report?.notes.some((n) => /stake accounts/.test(n)));
+    assert.equal(report?.score?.score, 99);
+    assert.deepEqual(report?.stakeAccounts, []);
   });
 
   it("returns 'no activity' with no grade or share card for a never-used address", async () => {

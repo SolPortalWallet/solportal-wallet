@@ -1,10 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Archive,
   ArrowLeft,
   BadgeAlert,
   CalendarCheck,
+  Coins,
   Check,
   ClipboardPaste,
   Copy,
@@ -28,6 +29,28 @@ import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
+import { importFresh } from "@/lib/vela/chunk-reload";
+import type { ConnectedWallet } from "@/lib/vela/external-wallets";
+import {
+  PERMANENT_DELEGATE_NOTE,
+  READ_ONLY_HINT,
+  REVOKE_LIMIT_NOTE,
+  actionMode,
+  claimActionFor,
+  ownerActions,
+  revokeActionFor,
+  withdrawActionFor,
+  type XrayAction,
+} from "@/lib/vela/xray-action-rules";
+import type { XrayStakeAccount, XrayUnstakeTicket } from "@/lib/vela/xray";
+
+// Wallet connect + transaction review load only when someone uses them; the scan page stays light.
+// A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
+type OwnerActionsModule = typeof import("@/components/vela/xray-owner-actions");
+const loadOwnerActions = (): Promise<OwnerActionsModule> =>
+  importFresh(() => import("@/components/vela/xray-owner-actions")).catch(() => ({ XrayOwnerConnect: () => null, XrayActionSheet: () => null }) as unknown as OwnerActionsModule);
+const XrayOwnerConnect = lazy(() => loadOwnerActions().then((m) => ({ default: m.XrayOwnerConnect })));
+const XrayActionSheet = lazy(() => loadOwnerActions().then((m) => ({ default: m.XrayActionSheet })));
 
 type ScanResult = XrayReport & { share?: XrayShareParams | null };
 type GradedResult = ScanResult & { score: XrayScore };
@@ -52,6 +75,7 @@ const SCAN_LINES = [
   "Looking up token metadata and prices…",
   "Flagging spam and phishing lures…",
   "Finding empty accounts holding rent…",
+  "Looking for forgotten stake and unstake tickets…",
   `Reading the last ${XRAY_FEE_TX_LIMIT} transactions for fees…`,
   "Grading the wallet…",
 ];
@@ -780,6 +804,23 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const fixHref = report.empty.length || report.spam.length ? "/#incinerator" : "/";
   const age = walletAge(report);
 
+  // Owner actions: only when the connected wallet IS the scanned address. A pasted address stays read-only.
+  const [owner, setOwner] = useState<ConnectedWallet | null>(null);
+  const [pending, setPending] = useState<XrayAction[] | null>(null);
+  const [handled, setHandled] = useState<Set<string>>(() => new Set());
+  const connected = owner?.address ?? null;
+  const mode = actionMode(report.address, connected);
+  const actions = useMemo(() => ownerActions(report, connected), [report, connected]);
+  const open = (list: XrayAction[]) => {
+    const left = list.filter((a) => !handled.has(a.account));
+    if (left.length && owner) setPending(left);
+  };
+  const stakeRows = report.stakeAccounts ?? [];
+  const tickets = report.unstakeTickets ?? [];
+  const permanent = report.permanentDelegates ?? [];
+  const foundSol = (report.withdrawableStakeSol ?? 0) + (report.claimableTicketSol ?? 0);
+  const actionable = report.delegates.length > 0 || stakeRows.some((r) => r.withdrawable) || tickets.some((t) => t.claimable);
+
   return (
     <section className="xray-fade-up mx-auto mt-12 w-full max-w-5xl px-5" aria-label="X-ray report card">
       <div className="grid gap-4 lg:grid-cols-[360px_1fr] lg:items-start">
@@ -830,6 +871,11 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             <Wrench className="size-[18px]" aria-hidden />
             Fix it in SolPortal
           </a>
+          {actionable ? (
+            <Suspense fallback={null}>
+              <XrayOwnerConnect address={report.address} connected={owner} onConnected={setOwner} onDisconnected={() => setOwner(null)} />
+            </Suspense>
+          ) : null}
           <WeeklyCheckupBox address={report.address} share={report.share ?? null} />
           <div className="flex items-center justify-center gap-5 text-sm text-muted">
             <button type="button" onClick={() => void saveCard()} disabled={drawing} className="flex items-center gap-1.5 hover:text-accent disabled:opacity-50">
@@ -863,12 +909,62 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             status={summaries[0]!.count ? `${summaries[0]!.count} active · −${score.deductions.delegates}` : "Clear"}
             summary={report.delegates.length ? "Another address can move these tokens." : "No other address can move your tokens."}
             detail="Revoke approvals you don't recognise. A delegate can spend the approved amount without asking again."
-            rows={report.delegates.map((row) => ({
-              key: row.account,
-              left: row.symbol ?? truncateAddress(row.mint),
-              right: `→ ${truncateAddress(row.delegate)} · ${row.delegatedAmount.toLocaleString()}${row.program === "token-2022" ? " · T22" : ""}`,
-            }))}
+            rows={[
+              ...report.delegates.map((row) => {
+                const action = revokeActionFor(row, report, connected);
+                return {
+                  key: row.account,
+                  left: row.symbol ?? truncateAddress(row.mint),
+                  right: `→ ${truncateAddress(row.delegate)} · ${row.delegatedAmount.toLocaleString()}${row.program === "token-2022" ? " · T22" : ""}`,
+                  action: action ? (
+                    <RowButton done={handled.has(row.account)} onClick={() => open([action])} label="Revoke" doneLabel="Revoked" />
+                  ) : null,
+                };
+              }),
+              // Issuer powers: shown, never a button (a holder can't revoke a Token-2022 permanent delegate).
+              ...permanent.map((row) => ({
+                key: `perm-${row.account}`,
+                left: row.symbol ?? truncateAddress(row.mint),
+                right: `→ ${truncateAddress(row.delegate)} · ${PERMANENT_DELEGATE_NOTE}`,
+                action: null,
+              })),
+            ]}
+            footer={
+              report.delegates.length ? (
+                mode === "owner" ? (
+                  <div className="mt-3 space-y-2">
+                    {actions.revokes.length > 1 ? (
+                      <button
+                        type="button"
+                        onClick={() => open(actions.revokes)}
+                        className="flex h-10 w-full items-center justify-center rounded-control border border-accent/50 bg-accent/10 text-sm font-semibold text-fg hover:bg-accent/20"
+                      >
+                        Revoke all ({actions.revokes.filter((a) => !handled.has(a.account)).length})
+                      </button>
+                    ) : null}
+                    <p className="text-xs text-muted">{REVOKE_LIMIT_NOTE}</p>
+                  </div>
+                ) : (
+                  <p className="mt-3 text-xs text-muted">{READ_ONLY_HINT}</p>
+                )
+              ) : permanent.length ? (
+                <p className="mt-3 text-xs text-muted">The token's issuer kept the power to move these tokens. Only the issuer can give it up.</p>
+              ) : null
+            }
           />
+          {stakeRows.length || tickets.length ? (
+            <FoundMoneyCard
+              stakeRows={stakeRows}
+              tickets={tickets}
+              foundSol={foundSol}
+              withdrawFor={(row) => withdrawActionFor(row, report, connected)}
+              claimFor={(row) => claimActionFor(row, report, connected)}
+              readOnly={mode !== "owner"}
+              handled={handled}
+              onAct={open}
+              allActions={[...actions.withdraws, ...actions.claims]}
+            />
+          ) : null}
           <CheckCard
             icon={BadgeAlert}
             title="Likely spam tokens"
@@ -912,11 +1008,125 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
           </div>
         </div>
       </div>
+      {pending && owner ? (
+        <Suspense fallback={null}>
+          <XrayActionSheet
+            owner={owner}
+            actions={pending}
+            onClose={() => setPending(null)}
+            onDone={(accounts) => setHandled((prev) => new Set([...prev, ...accounts]))}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }
 
-type Row = { key: string; left: string; right: string };
+type Row = { key: string; left: string; right: string; action?: ReactNode };
+
+function RowButton({ label, doneLabel, done, onClick }: { label: string; doneLabel: string; done: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      disabled={done}
+      onClick={onClick}
+      className="shrink-0 rounded-lg border border-accent/50 px-2.5 py-1 text-xs font-semibold text-fg hover:bg-accent/15 disabled:border-[#14f195]/40 disabled:text-[#14f195]"
+    >
+      {done ? doneLabel : label}
+    </button>
+  );
+}
+
+const STAKE_STATE_LABEL: Record<XrayStakeAccount["state"], string> = {
+  active: "Active, earning",
+  activating: "Activating",
+  deactivating: "Cooling down",
+  inactive: "Inactive",
+};
+
+function stakeRight(row: XrayStakeAccount): string {
+  const amount = fmtSol(row.lamports / 1e9);
+  if (row.lockup) return `${amount} · Locked${row.epochReadyAt ? ` until epoch ${row.epochReadyAt}` : row.lockupUntil ? ` until ${fmtDate(row.lockupUntil * 1000)}` : ""}`;
+  if (row.state === "deactivating") return `${amount} · Cooling down${row.epochReadyAt ? `, ready epoch ${row.epochReadyAt}` : ""}`;
+  if (row.state === "inactive" && row.withdrawer !== row.staker && !row.withdrawable) return `${amount} · Inactive · another wallet withdraws`;
+  return `${amount} · ${STAKE_STATE_LABEL[row.state]}`;
+}
+
+/**
+ * Forgotten stake + Marinade unstake tickets. Found money: never graded. Withdraw only for inactive, unlocked stake
+ * this wallet withdraws; Claim only for a claimable ticket. Active / activating / cooling-down stake is info only.
+ */
+function FoundMoneyCard({
+  stakeRows,
+  tickets,
+  foundSol,
+  withdrawFor,
+  claimFor,
+  readOnly,
+  handled,
+  onAct,
+  allActions,
+}: {
+  stakeRows: XrayStakeAccount[];
+  tickets: XrayUnstakeTicket[];
+  foundSol: number;
+  withdrawFor: (row: XrayStakeAccount) => XrayAction | null;
+  claimFor: (row: XrayUnstakeTicket) => XrayAction | null;
+  readOnly: boolean;
+  handled: Set<string>;
+  onAct: (actions: XrayAction[]) => void;
+  allActions: XrayAction[];
+}) {
+  const rows: Row[] = [
+    ...stakeRows.map((row) => {
+      const action = withdrawFor(row);
+      return {
+        key: row.address,
+        left: `Stake ${truncateAddress(row.address)}`,
+        right: stakeRight(row),
+        action: action ? <RowButton done={handled.has(row.address)} onClick={() => onAct([action])} label="Withdraw" doneLabel="Withdrawn" /> : null,
+      };
+    }),
+    ...tickets.map((row) => {
+      const action = claimFor(row);
+      return {
+        key: row.address,
+        left: "Marinade unstake ticket",
+        right: `${fmtSol(row.lamports / 1e9)} · ${row.claimable ? "Ready to claim" : `Ready from epoch ${row.readyEpoch}`}`,
+        action: action ? <RowButton done={handled.has(row.address)} onClick={() => onAct([action])} label="Claim" doneLabel="Claimed" /> : null,
+      };
+    }),
+  ];
+  const ready = foundSol > 0;
+  const left = allActions.filter((a) => !handled.has(a.account));
+  return (
+    <CheckCard
+      icon={Coins}
+      title="Forgotten stake & tickets"
+      severity={ready ? "info" : "ok"}
+      status={ready ? `${fmtSol(foundSol)} found` : "Nothing to withdraw yet"}
+      summary={ready ? `Found ${fmtSol(foundSol)} you can withdraw or claim back to this wallet.` : "Stake and unstake tickets for this wallet. Nothing is ready to withdraw yet."}
+      detail="Withdraw only works on stake that is fully inactive. Active stake keeps earning and is never touched."
+      showDetail
+      rows={rows}
+      footer={
+        ready ? (
+          readOnly ? (
+            <p className="mt-3 text-xs text-muted">Connect this wallet to withdraw or claim.</p>
+          ) : left.length > 1 ? (
+            <button
+              type="button"
+              onClick={() => onAct(left)}
+              className="mt-3 flex h-10 w-full items-center justify-center rounded-control border border-accent/50 bg-accent/10 text-sm font-semibold text-fg hover:bg-accent/20"
+            >
+              Withdraw and claim all ({left.length})
+            </button>
+          ) : null
+        ) : null
+      }
+    />
+  );
+}
 
 function CheckCard({
   icon: Icon,
@@ -926,6 +1136,8 @@ function CheckCard({
   summary,
   detail,
   rows,
+  footer,
+  showDetail,
 }: {
   icon: typeof KeyRound;
   title: string;
@@ -934,6 +1146,8 @@ function CheckCard({
   summary: string;
   detail: string;
   rows: Row[];
+  footer?: ReactNode;
+  showDetail?: boolean;
 }) {
   const color = SEVERITY_COLOR[severity];
   const shown = rows.slice(0, 5);
@@ -956,7 +1170,7 @@ function CheckCard({
             </span>
           </div>
           <p className="mt-1 text-sm text-fg/85">{summary}</p>
-          {severity !== "ok" ? <p className="mt-1 text-xs leading-relaxed text-muted">{detail}</p> : null}
+          {severity !== "ok" || showDetail ? <p className="mt-1 text-xs leading-relaxed text-muted">{detail}</p> : null}
         </div>
       </div>
       {shown.length ? (
@@ -965,12 +1179,16 @@ function CheckCard({
             <li key={row.key} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
               {/* Plain text only: spam names can carry phishing links, so they are never rendered as links. */}
               <span className="min-w-0 truncate font-medium text-fg/90">{row.left}</span>
-              <span className="shrink-0 font-mono text-xs text-muted">{row.right}</span>
+              <span className="flex shrink-0 items-center gap-2">
+                <span className="font-mono text-xs text-muted">{row.right}</span>
+                {row.action ?? null}
+              </span>
             </li>
           ))}
           {rows.length > shown.length ? <li className="px-3.5 py-2 text-xs text-muted">+{rows.length - shown.length} more</li> : null}
         </ul>
       ) : null}
+      {footer ?? null}
     </article>
   );
 }

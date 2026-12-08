@@ -8,6 +8,9 @@
  *      for age / busiest day), and Helius getTransactionsForAddress (the newest 100 full transactions in ONE
  *      call, for fees / most traded). If that Helius method is unavailable we fall back to per-signature
  *      getTransaction calls, bounded by the same budget.
+ *      Also in parallel: getEpochInfo, then native stake accounts this address withdraws from or stakes for
+ *      (getProgramAccounts on the Stake program, memcmp on the withdrawer and staker offsets) and Marinade
+ *      delayed-unstake tickets owed to it (memcmp on the ticket discriminator and beneficiary). Read-only.
  *   3. In parallel: DAS getAssetBatch in chunks of 500 (capped at XRAY_METADATA_MINT_CAP mints, known tokens
  *      skipped) and Jupiter prices.
  * Anything optional that misses the budget is skipped and the report is flagged `partial` with a note; the
@@ -21,6 +24,27 @@ import {
   XRAY_DISCLAIMER,
   XRAY_FEE_TX_LIMIT,
   XRAY_SIGNATURE_LIMIT,
+  MARINADE_PROGRAM_ID,
+  MARINADE_TICKET_BENEFICIARY_OFFSET,
+  SYSVAR_CLOCK_ADDRESS,
+  parseClockAccountInfo,
+  type ChainClock,
+  STAKE_ACCOUNT_SIZE,
+  STAKE_STAKER_OFFSET,
+  STAKE_WITHDRAWER_OFFSET,
+  XRAY_STAKE_ACCOUNT_CAP,
+  XRAY_STAKE_PROGRAM_ID,
+  XRAY_TICKET_CAP,
+  claimableTicketSol,
+  marinadeTicketDiscriminatorB58,
+  parseMarinadeTickets,
+  parsePermanentDelegates,
+  parseStakeProgramAccounts,
+  permanentDelegateRows,
+  withdrawableStakeSol,
+  type XrayPermanentDelegate,
+  type XrayStakeAccount,
+  type XrayUnstakeTicket,
   classifyAccounts,
   classifyAddressAccount,
   computeStats,
@@ -52,6 +76,14 @@ const TX_BATCH_TIMEOUT_MS = 5_000;
 const TX_SINGLE_TIMEOUT_MS = 2_500;
 const ASSET_TIMEOUT_MS = 3_000;
 const PRICE_TIMEOUT_MS = 2_500;
+const CLOCK_TIMEOUT_MS = 2_000;
+const STAKE_TIMEOUT_MS = 4_000;
+const TICKET_TIMEOUT_MS = 4_000;
+const MINT_EXT_TIMEOUT_MS = 2_500;
+/** getMultipleAccounts takes at most 100 keys. */
+const MINT_EXT_CHUNK = 100;
+/** Most Token-2022 mints checked for a permanent delegate in one scan. */
+export const XRAY_PERMANENT_DELEGATE_MINT_CAP = 300;
 /** Below this much time left a call is not worth starting. */
 const MIN_CALL_MS = 150;
 
@@ -361,6 +393,102 @@ async function mintInfo(
   return { map, notes };
 }
 
+/** The Clock sysvar (epoch, unix time, epoch start time) in one getAccountInfo. Null on failure. */
+async function clockNow(deps: XrayDeps, budget: Budget): Promise<ChainClock | null> {
+  try {
+    const rpc = await budget.call(CLOCK_TIMEOUT_MS, (ms) =>
+      deps.rpc("getAccountInfo", [SYSVAR_CLOCK_ADDRESS, { encoding: "base64", commitment: "confirmed" }], ms),
+    );
+    return rpcError(rpc) ? null : parseClockAccountInfo(rpc);
+  } catch {
+    return null;
+  }
+}
+
+/** Native stake accounts where this address is the withdraw authority or the stake authority. Null on failure. */
+async function stakeScan(
+  address: string,
+  epochP: Promise<ChainClock | null>,
+  deps: XrayDeps,
+  budget: Budget,
+): Promise<{ rows: XrayStakeAccount[]; capped: boolean } | null> {
+  const query = (offset: number) =>
+    budget
+      .call(STAKE_TIMEOUT_MS, (ms) =>
+        deps.rpc(
+          "getProgramAccounts",
+          [
+            XRAY_STAKE_PROGRAM_ID,
+            {
+              encoding: "base64",
+              commitment: "confirmed",
+              filters: [{ dataSize: STAKE_ACCOUNT_SIZE }, { memcmp: { offset, bytes: address } }],
+            },
+          ],
+          ms,
+        ),
+      )
+      .then((rpc) => (rpcError(rpc) ? null : rpc))
+      .catch(() => null);
+  const [epoch, byWithdrawer, byStaker] = await Promise.all([epochP, query(STAKE_WITHDRAWER_OFFSET), query(STAKE_STAKER_OFFSET)]);
+  if (!epoch || !byWithdrawer || !byStaker) return null;
+  const all = parseStakeProgramAccounts([byWithdrawer, byStaker], address, epoch);
+  return { rows: all.slice(0, XRAY_STAKE_ACCOUNT_CAP), capped: all.length > XRAY_STAKE_ACCOUNT_CAP };
+}
+
+/** Marinade delayed-unstake tickets whose beneficiary is this address. Null on failure. */
+async function ticketScan(
+  address: string,
+  epochP: Promise<ChainClock | null>,
+  deps: XrayDeps,
+  budget: Budget,
+): Promise<{ rows: XrayUnstakeTicket[]; capped: boolean } | null> {
+  const listP = budget
+    .call(TICKET_TIMEOUT_MS, (ms) =>
+      deps.rpc(
+        "getProgramAccounts",
+        [
+          MARINADE_PROGRAM_ID,
+          {
+            encoding: "base64",
+            commitment: "confirmed",
+            filters: [
+              { memcmp: { offset: 0, bytes: marinadeTicketDiscriminatorB58() } },
+              { memcmp: { offset: MARINADE_TICKET_BENEFICIARY_OFFSET, bytes: address } },
+            ],
+          },
+        ],
+        ms,
+      ),
+    )
+    .then((rpc) => (rpcError(rpc) ? null : rpc))
+    .catch(() => null);
+  const [epoch, list] = await Promise.all([epochP, listP]);
+  if (!epoch || !list) return null;
+  const rows = parseMarinadeTickets(list, address, epoch.epoch, epoch.unixTimestamp - epoch.epochStartTimestamp);
+  return { rows: rows.slice(0, XRAY_TICKET_CAP), capped: rows.length > XRAY_TICKET_CAP };
+}
+
+/** Token-2022 mints (of held, non-empty accounts) that carry a permanent delegate. Null when cut short. */
+async function permanentDelegateScan(accounts: XrayTokenAccount[], deps: XrayDeps, budget: Budget): Promise<{ map: Map<string, string>; cut: boolean }> {
+  const mints = [...new Set(accounts.filter((a) => a.program === "token-2022" && a.rawAmount !== "0").map((a) => a.mint))];
+  const checked = mints.slice(0, XRAY_PERMANENT_DELEGATE_MINT_CAP);
+  const map = new Map<string, string>();
+  let cut = mints.length > checked.length;
+  await mapPool(chunks(checked, MINT_EXT_CHUNK), 2, async (part) => {
+    try {
+      const rpc = await budget.call(MINT_EXT_TIMEOUT_MS, (ms) =>
+        deps.rpc("getMultipleAccounts", [part, { encoding: "jsonParsed", commitment: "confirmed" }], ms),
+      );
+      if (rpcError(rpc)) throw new Error("rpc error");
+      for (const [mint, delegate] of parsePermanentDelegates(rpc, part)) map.set(mint, delegate);
+    } catch {
+      cut = true;
+    }
+  });
+  return { map, cut };
+}
+
 function emptyStats() {
   return computeStats({ address: "", signatures: [], signatureLimit: XRAY_SIGNATURE_LIMIT, txs: [] });
 }
@@ -372,6 +500,9 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   if (verdict.kind === "not-wallet") return { kind: "not-wallet", type: verdict.type, message: verdict.message };
 
   const notes: string[] = [];
+  const epochP = clockNow(deps, budget);
+  const stakeP = stakeScan(address, epochP, deps, budget);
+  const ticketP = ticketScan(address, epochP, deps, budget);
   const [legacy, t22, signatures, batchTxs] = await Promise.all([
     tokenAccounts(address, TOKEN_PROGRAM_ID, "token", deps, budget),
     tokenAccounts(address, TOKEN_2022_PROGRAM_ID, "token-2022", deps, budget),
@@ -430,11 +561,24 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   }
 
   const tradedMints = txs.flatMap((tx) => tx?.mintsTouched ?? []);
-  const { map: mints, notes: mintNotes } = await mintInfo(accounts, tradedMints, deps, budget);
+  const [{ map: mints, notes: mintNotes }, permanent, stake, tickets] = await Promise.all([
+    mintInfo(accounts, tradedMints, deps, budget),
+    permanentDelegateScan(accounts, deps, budget),
+    stakeP,
+    ticketP,
+  ]);
   notes.push(...mintNotes);
+  if (!stake) notes.push("Couldn't check stake accounts in time, so forgotten stake isn't shown.");
+  else if (stake.capped) notes.push(`Very large wallet: listed the first ${XRAY_STAKE_ACCOUNT_CAP} stake accounts.`);
+  if (!tickets) notes.push("Couldn't check Marinade unstake tickets in time.");
+  else if (tickets.capped) notes.push(`Listed the first ${XRAY_TICKET_CAP} Marinade unstake tickets.`);
+  if (permanent.cut) notes.push("Couldn't check every Token-2022 token for issuer delegate powers.");
 
   const { delegates, spam, empty } = classifyAccounts(accounts, mints);
   const symbols = new Map([...mints].map(([mint, info]) => [mint, info.symbol]));
+  const permanentDelegates: XrayPermanentDelegate[] = permanentDelegateRows(accounts, permanent.map, symbols);
+  const stakeAccounts = stake?.rows ?? [];
+  const unstakeTickets = tickets?.rows ?? [];
   const stats = computeStats({ address, signatures: sigs, signatureLimit: XRAY_SIGNATURE_LIMIT, txs, symbols });
   const score = gradeWallet({ delegates: delegates.length, spam: spam.length, empty: empty.length });
 
@@ -451,6 +595,12 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
       spam,
       empty,
       emptyRentSol: empty.reduce((sum, row) => sum + row.rentSol, 0),
+      // Found money and issuer powers are shown, never graded: the score above is unchanged by them.
+      stakeAccounts,
+      withdrawableStakeSol: withdrawableStakeSol(stakeAccounts),
+      unstakeTickets,
+      claimableTicketSol: claimableTicketSol(unstakeTickets),
+      permanentDelegates,
       stats,
     },
   };
