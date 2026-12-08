@@ -5,6 +5,8 @@ import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { refFromStartParam } from "@/lib/vela/xchain";
 import { partnerRefFor, statsForRef } from "@/lib/vela/partner-stats.server";
 import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
+import { checkupTokenFromStart } from "@/lib/vela/checkup";
+import { checkupNow, startCheckup, stopCheckup } from "@/lib/vela/checkup.server";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
@@ -15,6 +17,9 @@ import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
  *                                      so a partner's SOL -> GRAM referrals are attributed.
  *                                      /partner shows the caller's own ref links and stats, only for Telegram user ids
  *                                      mapped in XCHAIN_PARTNERS; everyone else gets a short "not a partner" reply.
+ *                                      "/start chk_<token>" (from the Wallet X-ray "Weekly Checkup" box) turns on a
+ *                                      weekly read-only rescan of that public address; /checkup shows the latest
+ *                                      report, /stop deletes the subscription and its data. See checkup.server.ts.
  *                                      /support offers an optional tip in Telegram Stars (XTR); /terms and
  *                                      /paysupport answer as Telegram's Stars checklist requires.
  *  POST /api/telegram-webhook?setup=1  Registers this URL with Telegram (setWebhook + setMyCommands).
@@ -133,6 +138,8 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
       commands: [
         { command: "start", description: "Open SolPortal" },
         { command: "help", description: "How to use SolPortal" },
+        { command: "checkup", description: "Latest Weekly Checkup report" },
+        { command: "stop", description: "Turn off Weekly Checkup and delete its data" },
         { command: "support", description: "Leave an optional tip in Stars" },
         { command: "terms", description: "Terms of service" },
         { command: "paysupport", description: "Help with a Stars payment" },
@@ -216,7 +223,29 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
 
   const text = msg.text;
   if (typeof text !== "string") return Response.json({ ok: true });
-  if (text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase() === "/partner") {
+  const command = text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase();
+  // Weekly Checkup: "/start chk_<token>" must be checked before the generic /start (partner code) reply.
+  const checkupToken = checkupTokenFromStart(text);
+  if (checkupToken !== null || (command === "/start" && /^\/start(@\S+)?\s+chk_/i.test(text.trim()))) {
+    await tg(token, "sendMessage", { chat_id: chatId, text: await startCheckup(chatId, checkupToken ?? "", now) }, f).catch(() => null);
+    return Response.json({ ok: true });
+  }
+  if (command === "/stop") {
+    await tg(token, "sendMessage", { chat_id: chatId, text: await stopCheckup(chatId) }, f).catch(() => null);
+    return Response.json({ ok: true });
+  }
+  if (command === "/checkup") {
+    for (const out of await checkupNow(chatId)) {
+      await tg(token, "sendMessage", {
+        chat_id: chatId,
+        text: out.text,
+        disable_web_page_preview: true,
+        ...(out.button ? { reply_markup: { inline_keyboard: [[out.button]] } } : {}),
+      }, f).catch(() => null);
+    }
+    return Response.json({ ok: true });
+  }
+  if (command === "/partner") {
     await tg(token, "sendMessage", { chat_id: chatId, text: await partnerReply(msg.from?.id, now), disable_web_page_preview: true }, f).catch(() => null);
     return Response.json({ ok: true });
   }

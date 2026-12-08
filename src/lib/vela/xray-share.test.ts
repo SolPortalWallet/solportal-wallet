@@ -51,6 +51,15 @@ describe("share params", () => {
     assert.equal(parseShareParams({ ...summaryToParams(MESSY), sc: "99" }), null);
   });
 
+  it("keeps verifying pre-fix Spotless links but shows today's grade", () => {
+    const old = { address: ADDR, grade: "A+" as const, score: 98, delegates: 0, spam: 1, empty: 0, rentLamports: 0 };
+    assert.deepEqual(parseShareParams(summaryToParams(old)), old);
+    const params = signedShareParams(old);
+    if (params) assert.equal(verifyShareParams(params)?.grade, "A");
+    // A+ that no rules ever produced is still rejected.
+    assert.equal(parseShareParams({ ...summaryToParams(old), sc: "90", s: "5" }), null);
+  });
+
   it("rejects malformed values", () => {
     for (const bad of [{ address: "nope" }, { d: "-1" }, { s: "1.5" }, { e: "1e3" }, { r: "" }, { sc: "101" }, { g: "Z" }]) {
       assert.equal(parseShareParams({ ...summaryToParams(MESSY), ...bad }), null, JSON.stringify(bad));

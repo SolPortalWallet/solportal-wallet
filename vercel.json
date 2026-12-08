@@ -1,3 +1,4 @@
 {
-  "installCommand": "npm ci --omit=dev --no-audit --no-fund"
+  "installCommand": "npm ci --omit=dev --no-audit --no-fund",
+  "crons": [{ "path": "/api/cron/checkup", "schedule": "0 14 * * 1" }]
 }

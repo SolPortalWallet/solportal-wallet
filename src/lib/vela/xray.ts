@@ -139,6 +139,14 @@ export function gradeFor(score: number): XrayGrade {
   return "F";
 }
 
+/**
+ * "A+" (Spotless) only when all three checks are clear. A wallet that scores 95+ but still has a spam token or an
+ * empty account is an "A": the page would otherwise say "Spotless" next to "1 of 3 checks need a look".
+ */
+export function capSpotless(grade: XrayGrade, issues: number): XrayGrade {
+  return grade === "A+" && issues > 0 ? "A" : grade;
+}
+
 /** Start at 100; −15 per active delegate (max −45), −2 per likely-spam token (max −20), −1 per empty account (max −10). Fees never deduct. */
 export function gradeWallet(counts: { delegates: number; spam: number; empty: number }): XrayScore {
   const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
@@ -146,8 +154,15 @@ export function gradeWallet(counts: { delegates: number; spam: number; empty: nu
   const spam = Math.min(20, n(counts.spam) * 2);
   const empty = Math.min(10, n(counts.empty) * 1);
   const score = 100 - delegates - spam - empty;
-  const grade = gradeFor(score);
+  const issues = [counts.delegates, counts.spam, counts.empty].filter((v) => n(v) > 0).length;
+  const grade = capSpotless(gradeFor(score), issues);
   return { score, grade, title: GRADE_TITLES[grade], deductions: { delegates, spam, empty } };
+}
+
+/** Grade and title as shown next to "N of 3 checks need a look": never "Spotless" while any check is open. */
+export function displayScore(score: XrayScore, issues: number): XrayScore {
+  const grade = capSpotless(score.grade, issues);
+  return grade === score.grade ? score : { ...score, grade, title: GRADE_TITLES[grade] };
 }
 
 // ---------- parsing ----------

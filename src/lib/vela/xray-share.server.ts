@@ -13,6 +13,7 @@ import {
   type XrayShareParams,
   type XrayShareSummary,
 } from "@/lib/vela/xray-share";
+import { gradeWallet } from "@/lib/vela/xray";
 
 const SIG_CHARS = 22; // 132 bits of base64url
 
@@ -63,5 +64,8 @@ export function verifyShareParams(params: XrayShareParams): XrayShareSummary | n
     const b = Buffer.from(sigWith(key, summary));
     if (a.length === b.length && timingSafeEqual(a, b)) ok = true;
   }
-  return ok ? summary : null;
+  if (!ok) return null;
+  // The signature covers the grade as signed; show the grade today's rules give (never "Spotless" with open checks).
+  const grade = gradeWallet(summary).grade;
+  return grade === summary.grade ? summary : { ...summary, grade };
 }

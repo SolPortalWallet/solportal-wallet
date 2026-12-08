@@ -4,6 +4,7 @@ import {
   Archive,
   ArrowLeft,
   BadgeAlert,
+  CalendarCheck,
   Check,
   ClipboardPaste,
   Copy,
@@ -22,7 +23,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
@@ -606,6 +607,73 @@ function ScanError({ code, message, onRetry }: { code: ScanErrorCode; message: s
   );
 }
 
+/**
+ * Weekly Checkup opt-in: asks the server for a 15-minute, single-use bot link for this public address, then shows
+ * "Open in Telegram". Read-only; only the address (and the scan's signed summary, for "what changed") is sent.
+ */
+function WeeklyCheckupBox({ address, share }: { address: string; share: XrayShareParams | null }) {
+  const [state, setState] = useState<{ kind: "idle" | "loading" } | { kind: "ready"; url: string } | { kind: "error"; message: string }>({ kind: "idle" });
+
+  const getLink = async () => {
+    setState({ kind: "loading" });
+    try {
+      const res = await fetch("/api/checkup/token", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ address, share }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { url?: string; error?: string };
+      if (res.ok && typeof body.url === "string" && body.url.startsWith("https://t.me/SolPortalWalletbot?start=chk_")) {
+        setState({ kind: "ready", url: body.url });
+      } else {
+        setState({ kind: "error", message: body.error ?? "Couldn't make the link. Try again in a moment." });
+      }
+    } catch {
+      setState({ kind: "error", message: "Couldn't reach SolPortal. Check your connection and try again." });
+    }
+  };
+
+  return (
+    <div className="xray-glass rounded-card p-4" aria-label="Weekly Checkup">
+      <div className="flex items-start gap-3">
+        <CalendarCheck className="mt-0.5 size-5 shrink-0 text-accent" aria-hidden />
+        <div className="min-w-0">
+          <p className="text-[15px] font-semibold">Weekly Checkup</p>
+          <p className="mt-0.5 text-sm text-muted">Get this scan every week on Telegram.</p>
+        </div>
+      </div>
+      {state.kind === "ready" ? (
+        <>
+          <a
+            href={state.url}
+            target="_blank"
+            rel="noreferrer"
+            className="mt-3 flex h-11 items-center justify-center gap-2 rounded-control border border-accent/50 bg-accent/10 px-3 text-[15px] font-semibold text-fg hover:bg-accent/20"
+          >
+            Open in Telegram
+          </a>
+          <p className="mt-2 text-xs text-muted">The link works once, for 15 minutes. Send /stop to the bot anytime to turn it off.</p>
+        </>
+      ) : (
+        <button
+          type="button"
+          onClick={() => void getLink()}
+          disabled={state.kind === "loading"}
+          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-3 text-[15px] font-semibold text-fg transition hover:border-accent/50 disabled:opacity-50"
+        >
+          {state.kind === "loading" ? "Making your link…" : "Turn on Weekly Checkup"}
+        </button>
+      )}
+      {state.kind === "error" ? (
+        <p className="mt-2 text-xs text-[#ff9a4a]" role="alert">
+          {state.message}
+        </p>
+      ) : null}
+      <p className="mt-2 text-xs text-muted">Read-only. Only the public address is saved.</p>
+    </div>
+  );
+}
+
 function PartialNotice({ notes }: { notes: string[] }) {
   if (!notes.length) return null;
   return (
@@ -649,10 +717,12 @@ function NoGradeReport({ report, onReset }: { report: ScanResult; onReset: () =>
 }
 
 function Report({ report, onReset }: { report: GradedResult; onReset: () => void }) {
-  const { score, stats } = report;
-  const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
+  const { stats } = report;
   const summaries = checkSummaries(report);
   const issues = summaries.filter((s) => s.severity !== "ok").length;
+  // Never "Spotless" next to "N of 3 checks need a look", even for a report cached before the grading fix.
+  const score = displayScore(report.score, issues);
+  const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
   const [landed, setLanded] = useState(false);
   const [cardUrl, setCardUrl] = useState<string | null>(null);
   const [drawing, setDrawing] = useState(false);
@@ -760,6 +830,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             <Wrench className="size-[18px]" aria-hidden />
             Fix it in SolPortal
           </a>
+          <WeeklyCheckupBox address={report.address} share={report.share ?? null} />
           <div className="flex items-center justify-center gap-5 text-sm text-muted">
             <button type="button" onClick={() => void saveCard()} disabled={drawing} className="flex items-center gap-1.5 hover:text-accent disabled:opacity-50">
               <ImageDown className="size-3.5" aria-hidden />

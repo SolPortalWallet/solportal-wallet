@@ -128,7 +128,9 @@ export default defineConfig(({ command, isPreview }) => ({
             // default for cold starts. Other routes keep the project default.
             // CSP, anti-framing and other security headers on every response, at the edge
             // (scripts/security-headers.mjs). Merged ahead of Nitro's own routes.
-            vercel: { functionRules: { "/api/xray": { maxDuration: 20 } }, config: { version: 3, routes: securityVercelRoutes() } },
+            // /api/cron/checkup (Weekly Checkup, vercel.json cron) stops starting scans after 45s
+            // (CHECKUP_RUN_BUDGET_MS); 60s is within every plan's limit.
+            vercel: { functionRules: { "/api/xray": { maxDuration: 20 }, "/api/cron/checkup": { maxDuration: 60 } }, config: { version: 3, routes: securityVercelRoutes() } },
           }),
         ]
       : []),

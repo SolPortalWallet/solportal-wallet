@@ -51,6 +51,8 @@ import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-sess
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
+import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
@@ -270,6 +272,16 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
+  id: '/api/checkup/token',
+  path: '/api/checkup/token',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
+  id: '/api/cron/checkup',
+  path: '/api/cron/checkup',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPartnerConfigRoute = ApiPartnerConfigRouteImport.update({
   id: '/api/partner/config',
   path: '/api/partner/config',
@@ -354,6 +366,8 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -406,6 +420,8 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -459,6 +475,8 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
@@ -513,6 +531,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/checkup/token'
+    | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/stats'
     | '/api/xchain/admin'
@@ -565,6 +585,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/checkup/token'
+    | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/stats'
     | '/api/xchain/admin'
@@ -617,6 +639,8 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/api/checkup/token'
+    | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/stats'
     | '/api/xchain/admin'
@@ -670,6 +694,8 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
+  ApiCronCheckupRoute: typeof ApiCronCheckupRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
@@ -976,6 +1002,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/checkup/token': {
+      id: '/api/checkup/token'
+      path: '/api/checkup/token'
+      fullPath: '/api/checkup/token'
+      preLoaderRoute: typeof ApiCheckupTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/cron/checkup': {
+      id: '/api/cron/checkup'
+      path: '/api/cron/checkup'
+      fullPath: '/api/cron/checkup'
+      preLoaderRoute: typeof ApiCronCheckupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/partner/config': {
       id: '/api/partner/config'
       path: '/api/partner/config'
@@ -1078,6 +1118,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  ApiCheckupTokenRoute: ApiCheckupTokenRoute,
+  ApiCronCheckupRoute: ApiCronCheckupRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
