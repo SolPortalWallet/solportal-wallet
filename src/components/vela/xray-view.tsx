@@ -43,6 +43,8 @@ import {
   type XrayAction,
 } from "@/lib/vela/xray-action-rules";
 import type { XrayStakeAccount, XrayUnstakeTicket } from "@/lib/vela/xray";
+import { reviewStat, type StatKind } from "@/lib/vela/xray-stat-review";
+import { StatButton, XrayStatSheet } from "@/components/vela/xray-stat-sheet";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
 // A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
@@ -754,6 +756,9 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const fileName = `solportal-xray-${truncateAddress(report.address).replace("…", "-")}.png`;
   const shareText = `This wallet scored ${score.grade} (${score.score}/100) on SolPortal Wallet X-ray: ${score.title}. X-ray yours 👇`;
   const onLanded = useCallback(() => setLanded(true), []);
+  const [statOpen, setStatOpen] = useState<StatKind | null>(null);
+  const closeStat = useCallback(() => setStatOpen(null), []);
+  const statReview = statOpen ? reviewStat(statOpen, report) : null;
 
   useEffect(
     () => () => {
@@ -993,21 +998,24 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
               <h3 className="text-base font-semibold tracking-tight">Wallet stats</h3>
               <span className="font-mono text-[11px] text-muted/70">times in UTC</span>
             </div>
-            <dl className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
-              <Stat label="Fees paid" value={fmtSol(stats.feesSol)} sub={stats.feeTxs ? `Last ${stats.feeTxs} txs · ${stats.paidTxs} paid` : "No transactions yet"} />
-              <Stat label="Wallet age" value={age.value} sub={age.sub} />
-              <Stat label="Token accounts" value={String(report.tokenAccounts)} sub="SPL + Token-2022" />
+            <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Stat kind="fees" onOpen={setStatOpen} label="Fees paid" value={fmtSol(stats.feesSol)} sub={stats.feeTxs ? `Last ${stats.feeTxs} txs · ${stats.paidTxs} paid` : "No transactions yet"} />
+              <Stat kind="age" onOpen={setStatOpen} label="Wallet age" value={age.value} sub={age.sub} />
+              <Stat kind="tokens" onOpen={setStatOpen} label="Token accounts" value={String(report.tokenAccounts)} sub="SPL + Token-2022" />
               <Stat
+                kind="traded"
+                onOpen={setStatOpen}
                 label="Most traded"
                 value={stats.mostTraded ? (stats.mostTraded.symbol ?? truncateAddress(stats.mostTraded.mint)) : "—"}
                 sub={stats.mostTraded ? `${stats.mostTraded.count} txs` : "No token trades"}
               />
-              <Stat label="Busiest day" value={stats.busiestDay ? stats.busiestDay.date : "—"} sub={stats.busiestDay ? `${stats.busiestDay.count} txs` : "No activity yet"} />
-              <Stat label="Reclaimable rent" value={fmtSol(report.emptyRentSol)} sub={`${report.empty.length} empty account${report.empty.length === 1 ? "" : "s"}`} />
-            </dl>
+              <Stat kind="busiest" onOpen={setStatOpen} label="Busiest day" value={stats.busiestDay ? stats.busiestDay.date : "—"} sub={stats.busiestDay ? `${stats.busiestDay.count} txs` : "No activity yet"} />
+              <Stat kind="rent" onOpen={setStatOpen} label="Reclaimable rent" value={fmtSol(report.emptyRentSol)} sub={`${report.empty.length} empty account${report.empty.length === 1 ? "" : "s"}`} />
+            </div>
           </div>
         </div>
       </div>
+      {statReview ? <XrayStatSheet review={statReview} onClose={closeStat} nextStep={statReview.next === "burn" ? <BurnCta headingId="xray-burn-cta-sheet" /> : null} /> : null}
       {pending && owner ? (
         <Suspense fallback={null}>
           <XrayActionSheet
@@ -1193,19 +1201,14 @@ function CheckCard({
   );
 }
 
-function Stat({ label, value, sub }: { label: string; value: string; sub: string }) {
-  return (
-    <div className="min-w-0 rounded-2xl border border-white/[0.06] bg-black/20 p-3.5">
-      <dt className="text-xs text-muted">{label}</dt>
-      <dd className="mt-1 truncate text-lg font-semibold tracking-tight tabular-nums">{value}</dd>
-      <dd className="mt-0.5 truncate text-xs text-muted/80">{sub}</dd>
-    </div>
-  );
+/** A Wallet stats tile. Tapping it opens a short, read-only review of that stat. */
+function Stat({ kind, label, value, sub, onOpen }: { kind: StatKind; label: string; value: string; sub: string; onOpen: (kind: StatKind) => void }) {
+  return <StatButton label={label} value={value} sub={sub} onOpen={() => onOpen(kind)} />;
 }
 
 
 /** After a scan finds spam or empty accounts: connect a wallet to clean it up. The scan itself stays read-only. */
-function BurnCta() {
+function BurnCta({ headingId = "xray-burn-cta" }: { headingId?: string }) {
   const [links, setLinks] = useState<{ phantom: string; solflare: string } | null>(null);
   useEffect(() => {
     const origin = window.location.origin;
@@ -1221,8 +1224,8 @@ function BurnCta() {
     });
   }, []);
   return (
-    <section className="xray-glass rounded-card border border-[#e0b86a]/45 p-5 sm:p-6" aria-labelledby="xray-burn-cta">
-      <h3 id="xray-burn-cta" className="text-lg font-bold tracking-tight">
+    <section className="xray-glass rounded-card border border-[#e0b86a]/45 p-5 sm:p-6" aria-labelledby={headingId}>
+      <h3 id={headingId} className="text-lg font-bold tracking-tight">
         Connect wallet to burn
       </h3>
       <p className="mt-1 text-sm font-medium text-fg/85">
