@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Domain risk for dApp connect and signing (extension + in-app browser).
  *

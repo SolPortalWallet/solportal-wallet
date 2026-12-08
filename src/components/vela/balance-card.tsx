@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { CSSProperties, ReactNode } from "react";
 import { Check, ChevronDown, Copy, Palette } from "lucide-react";
 import { CARD_SKINS, resolveCardSkin, type CardSkin } from "@/lib/vela/card-skins";

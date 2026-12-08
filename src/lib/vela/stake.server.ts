@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { heliusApiKey, heliusRpc, loadMarketSnapshot } from "@/lib/vela/helius.server";
 import { httpImageUrl } from "@/lib/vela/helius-parse";
 import {

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Run a command with `.grok/app-env.json` merged into its environment.
  *

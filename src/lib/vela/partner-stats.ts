@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * What a game/channel partner sees about their own referrals (bot /partner and the /partner page).
  * Built from the same per-ref monthly totals as /api/xchain/admin, cut down to one ref and to counts and

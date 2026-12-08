@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { CallToolResult } from "./types.ts";
 import { isConnectorPending, isLoginRequired } from "./login.ts";
 

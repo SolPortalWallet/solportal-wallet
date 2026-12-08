@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { isNewerBuild, markUpdateAvailable } from "@/lib/vela/chunk-reload";
 
 const POLL_MS = 5 * 60_000;

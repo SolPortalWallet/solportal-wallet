@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export type TokenStandard = "native" | "spl" | "token-2022";
 
 export type Token = {

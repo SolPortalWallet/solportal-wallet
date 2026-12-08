@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { jupHeaders, JUP_BASE } from "@/lib/vela/jupiter-api.server";
 import { rssItemImage, type Headline, type NewsSnapshot, type TokenLinks, type TrendingCoin } from "@/lib/vela/social";
 

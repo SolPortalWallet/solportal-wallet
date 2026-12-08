@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
 import { LifeBuoy, Send } from "lucide-react";
 import { isUrgent, looksLikePhrase, matchSupport, SUPPORT_ARTICLES } from "@/lib/vela/support-kb";

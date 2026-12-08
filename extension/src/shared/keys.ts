@@ -1,3 +1,5 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/*! spw-sig:c847599183d2a613bdcda418 */
 /**
  * Real key material: BIP39 (English, 12 words) + SLIP-0010 ed25519 derivation on the
  * Solana path m/44'/501'/0'/0' (same as Phantom / Solflare / solana-keygen --derivation-path).

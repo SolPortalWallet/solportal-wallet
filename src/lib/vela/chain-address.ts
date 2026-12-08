@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Format checks for receive addresses on chains other than Solana and TON (TON lives in xchain.ts).
  * Dependency-free so the swap screen and the token picker can load it at startup. The server adds the

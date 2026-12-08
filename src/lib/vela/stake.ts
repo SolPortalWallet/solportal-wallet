@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { TOKEN_MAP, type Token } from "@/lib/vela/tokens";
 
 export const STAKE_PROGRAM_ID = "Stake11111111111111111111111111111111111111";

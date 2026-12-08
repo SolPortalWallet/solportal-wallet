@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Coins on other chains SolPortal can deliver through the Instaswap SOL -> X route ("Swap to other chains").
  *

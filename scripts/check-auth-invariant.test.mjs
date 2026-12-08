@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtempSync, symlinkSync } from "node:fs";

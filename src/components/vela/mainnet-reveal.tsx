@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet Recovery & security: Show private key / Show recovery phrase, and Change password.
  *

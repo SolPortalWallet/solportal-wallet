@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 import { openSealedPhrases, sealedPhraseStorage, type SealedPhrase } from "@/lib/vela/sandbox-phrase-seal";

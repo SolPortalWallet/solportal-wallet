@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useState } from "react";
 import { formatUsd } from "@/lib/vela/format";
 import type { PortfolioRange, SeriesPoint } from "@/lib/vela/portfolio-history";

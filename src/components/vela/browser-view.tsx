@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
 import { Bookmark, ChevronLeft, ExternalLink, FlaskConical, Lock, RotateCw, ShieldAlert, X } from "lucide-react";
 import { dappById, intentForAction, type Dapp } from "@/lib/vela/dapps";

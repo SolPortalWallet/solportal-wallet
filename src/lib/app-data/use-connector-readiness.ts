@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
 import { isFramed } from "./login.ts";
 import { getConnectorReadiness } from "./readiness.ts";

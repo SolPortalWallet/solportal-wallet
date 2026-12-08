@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Builds an unsigned mainnet swap transaction for the Mainnet Wallet (beta):
  * Jupiter quote (with the platform fee when the pair has a treasury mint) -> /swap-instructions

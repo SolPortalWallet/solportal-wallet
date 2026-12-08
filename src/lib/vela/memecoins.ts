@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Pure helpers for the Market tab's "Memecoins" feed: parse GeckoTerminal new pools and
  * DexScreener payloads, merge them into one card list, read mint safety from a parsed

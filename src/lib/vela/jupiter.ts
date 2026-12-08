@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { feeAccountForToken } from "@/lib/vela/fee-wallet";
 import { tokenBySymbol, type Token } from "@/lib/vela/tokens";
 

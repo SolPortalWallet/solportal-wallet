@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Hand a staged file over to a path another agent reads, in one step.
  *

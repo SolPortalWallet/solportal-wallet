@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Helps a phone user with no wallet in their browser: detection plus the wallets' official
  * "browse" deep links. No key-handling imports (the /burn page loads this at startup).

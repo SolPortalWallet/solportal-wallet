@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Telegram Mini App bootstrap. Runs only when the page was opened by Telegram (launch params in
  * the URL hash), so normal visitors never load Telegram's script. The SDK is self-hosted at

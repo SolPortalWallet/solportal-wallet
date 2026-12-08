@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * H2: security headers for every response (pages, assets, API), applied at Vercel's edge through
  * the Nitro Vercel preset's `vercel.config.routes` (see vite.config.ts). Not routeRules: this Nitro

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState } from "react";
 import { fallbackMarketSnapshot, type MarketSnapshot } from "@/lib/vela/market";
 import { syncLivePrices } from "@/lib/vela/tokens";

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 
 /** SPL Token program. */

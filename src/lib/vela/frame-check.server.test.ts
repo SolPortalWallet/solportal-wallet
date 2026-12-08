@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { handleFrameCheck, hostIsSafe, isPrivateAddress, resetFrameCheck, FRAME_RATE_LIMIT } from "@/lib/vela/frame-check.server";

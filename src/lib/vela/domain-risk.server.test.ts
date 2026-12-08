@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { domainRiskFor, PHANTOM_BLOCKLIST_URL, remoteBlocklist, resetDomainRiskCache } from "@/lib/vela/domain-risk.server";

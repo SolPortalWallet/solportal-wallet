@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import type { Category } from "@/lib/vela/dapps";
 
 export type ExploreDappCatalogItem = {

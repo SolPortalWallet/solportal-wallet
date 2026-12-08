@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { ChevronRight } from "lucide-react";
 import { dappById } from "@/lib/vela/dapps";

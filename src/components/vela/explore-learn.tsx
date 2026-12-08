@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { BadgeCheck, Coins, KeyRound, ShieldAlert, Star, Link2 } from "lucide-react";
 import { Overlay } from "@/components/vela/ui";

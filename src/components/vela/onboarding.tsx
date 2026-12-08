@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useMemo, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Flame, FlaskConical, LineChart, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";

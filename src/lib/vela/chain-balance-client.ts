@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Browser side of /api/chain-balance. Any failure is a null balance (the screen shows "—"). */
 export type BalanceChain = "eth" | "bsc" | "btc" | "ton";
 

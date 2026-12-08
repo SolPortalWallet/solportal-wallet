@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Explore → Discover: well-known Solana apps with honest one-line taglines.
  * Apps that exist in the sandbox dapp catalog (`dapps.ts`) carry `dappId` and open through

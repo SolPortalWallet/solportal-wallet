@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Networks the Market tab can show. Icons are local files only (no hotlinked logos).
  * GeckoTerminal and DexScreener slugs are a fixed map so a request never builds

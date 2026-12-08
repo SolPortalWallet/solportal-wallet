@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Audit M4 remainder: SolPortal passwords set before round 2 may be 8–11 characters, or long but
  * easy to guess. They keep working, but after a password unlock we remember (as a single flag, never

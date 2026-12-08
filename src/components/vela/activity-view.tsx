@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { formatUsd, formatWhen } from "@/lib/vela/format";
 import { useVela, type ActivityKind } from "@/lib/vela/store";

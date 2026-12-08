@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * SOL -> coins on other chains (GRAM on TON by default; also TON, USDT on TON, ETH / USDC / USDT on
  * Ethereum, BNB / USDT / USDC on BNB Chain, BTC and ETH on Base) through the Instaswap walletless API.

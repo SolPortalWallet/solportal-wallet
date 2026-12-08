@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Transak on-ramp, STAGING ONLY. Transak no longer accepts widget settings in the URL: the
  * backend trades the API key + secret for a Partner Access Token (valid 7 days), then asks for a

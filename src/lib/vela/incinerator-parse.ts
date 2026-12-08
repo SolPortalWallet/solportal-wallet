@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { TOKEN_ACCOUNT_RENT_SOL, WSOL_MINT, type IncineratorInput } from "@/lib/vela/incinerator";
 

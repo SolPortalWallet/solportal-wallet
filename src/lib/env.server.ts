@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export function env(key: string): string | undefined {
   const v = process.env[key]?.trim();
   return v || undefined;

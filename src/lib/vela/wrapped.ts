@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Wallet Wrapped: a year-in-review built from a Wallet X-ray report. Pure helpers, shared by the page and the card. */
 import { truncateAddress, type XrayReport } from "@/lib/vela/xray";
 

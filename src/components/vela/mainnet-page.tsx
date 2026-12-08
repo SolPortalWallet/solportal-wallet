@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";

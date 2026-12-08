@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Token Check UI ("Check before you swap"), Long Tail hackathon feature built from Dec 1 2026.
  * Shared by the Swap screen (compact card + details sheet + high-risk confirm) and the standalone /token-check page.

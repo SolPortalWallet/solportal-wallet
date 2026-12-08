@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { pickShareParams } from "@/lib/vela/xray-share";
 import { verifyShareParams } from "@/lib/vela/xray-share.server";

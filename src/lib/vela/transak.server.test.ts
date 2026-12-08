@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";

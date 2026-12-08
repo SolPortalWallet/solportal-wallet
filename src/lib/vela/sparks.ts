@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Pure helpers for the Market tab's 24h sparklines (/api/sparks, Coinbase 15-minute candles).
  *

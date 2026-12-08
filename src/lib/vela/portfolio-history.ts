@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export type PortfolioRange = "1D" | "1W" | "1M" | "1Y";
 export const PORTFOLIO_RANGES: PortfolioRange[] = ["1D", "1W", "1M", "1Y"];
 

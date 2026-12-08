@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet Wrapped share card: a 1080×1350 portrait PNG (fits X and Instagram feeds), drawn on canvas.
  * Truncated address only. Shapes and plain text, no emoji glyphs, so it renders the same everywhere.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Star } from "lucide-react";
 import { useVela, type WatchItem } from "@/lib/vela/store";
 

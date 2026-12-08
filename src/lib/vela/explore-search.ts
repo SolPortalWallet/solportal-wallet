@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure helpers for the Explore search / URL bar. */
 import type { DiscoverApp } from "@/lib/vela/discover";
 

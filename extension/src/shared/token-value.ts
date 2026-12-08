@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Values the SPL tokens a transaction sends out of the wallet, in SOL, so the mainnet beta cap
  * covers token drains and not only native SOL. Prices come from SolPortal's /api/prices

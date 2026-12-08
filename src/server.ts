@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server entry: TanStack Start's default stream handler, plus the per-request Content-Security-Policy on
  * every server-rendered HTML document (any status, 404s and error pages included). The nonce is the one

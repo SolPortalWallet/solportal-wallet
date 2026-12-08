@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Daily check-in rewards: a 7-day ladder of free trades (platform fee waived). Sandbox only. */
 export const REWARD_LADDER = [1, 1, 2, 2, 3, 3, 5] as const;
 

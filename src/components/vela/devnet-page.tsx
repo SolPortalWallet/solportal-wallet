@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { Copy, Droplets, ExternalLink, Flame, FlaskConical, ImagePlus, RefreshCw, Send } from "lucide-react";

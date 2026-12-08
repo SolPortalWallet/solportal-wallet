@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowRight, BadgeCheck, Search, X } from "lucide-react";
 import { formatAmt, formatUsd } from "@/lib/vela/format";

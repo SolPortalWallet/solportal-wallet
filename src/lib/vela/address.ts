@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { base58Decode } from "@/lib/vela/crypto";
 
 /** Solana addresses are 32-byte public keys encoded as base58 (typically 32–44 chars). */

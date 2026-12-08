@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet Swap (beta): pure rules shared by the /api/swap-build route, the Swap tab and tests.
  *

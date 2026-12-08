@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Token Check ("Check before you swap"): shared types and the plain-English verdict.
  *

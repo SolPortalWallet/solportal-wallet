@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState } from "react";
 import { fallbackStakeMarket, type StakeMarketSnapshot, type WatchedStakeWallet } from "@/lib/vela/stake";
 

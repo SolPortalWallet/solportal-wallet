@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * GET /api/token-check?address=<Solana mint>: "Check before you swap" (Long Tail hackathon, built from Dec 1 2026).
  *

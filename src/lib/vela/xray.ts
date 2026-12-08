@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet X-ray: pure parsing, spam heuristics, stats and grading. No network I/O.
  * The server loader (xray.server.ts) feeds raw RPC payloads into these helpers.

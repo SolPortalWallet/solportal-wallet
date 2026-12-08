@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { planCoinBuy } from "@/lib/vela/buy-coin";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
 import { tokenByMint, tokenBySymbol } from "@/lib/vela/tokens";

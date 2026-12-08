@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Landing a signed mainnet transaction (pure loop; RPC and clock injected so it can be tested).
  *

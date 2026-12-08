@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { TOP_COINS } from "@/lib/vela/market-tickers";

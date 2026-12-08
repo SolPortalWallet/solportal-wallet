@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet Incinerator (beta): pure rules for what can be burned, what is selected by default,
  * how accounts are packed into transactions, and the 2% fee (default) on reclaimed SOL.

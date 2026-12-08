@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Outside Solana wallets through the Wallet Standard (Phantom, Solflare, Backpack and any other
  * wallet that registers itself). Browser only. SolPortal never sees a key: it asks the wallet to

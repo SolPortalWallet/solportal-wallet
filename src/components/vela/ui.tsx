@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { customTokenLookup, TOKEN_MAP } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";

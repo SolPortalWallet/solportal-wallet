@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Audit M6: key-handling code ships in its own, separately loaded `keystore` chunk.
  *

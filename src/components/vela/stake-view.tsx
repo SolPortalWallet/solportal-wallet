@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useState } from "react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { formatAmt, formatUsd } from "@/lib/vela/format";

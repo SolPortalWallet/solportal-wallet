@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { BackupSheet } from "@/components/vela/backup";
 import { ShieldAlert } from "lucide-react";

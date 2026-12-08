@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Mainnet Stake (beta): liquid staking only. Staking is a Jupiter swap SOL -> LST and unstaking is
  * LST -> SOL, through the exact same build / verify / simulate / rebuild-at-swipe path as Mainnet

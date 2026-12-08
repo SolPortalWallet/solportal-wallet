@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { JupiterQuote } from "@/lib/vela/jupiter";
 import { mapJupiterQuote, QUOTE_REFRESH_MS, uiToRaw, type SwapQuoteView, type SwapSide } from "@/lib/vela/swap-quote";

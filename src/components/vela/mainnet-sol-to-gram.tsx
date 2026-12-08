@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, Check, ExternalLink, RefreshCw } from "lucide-react";
 import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, overCap, parseSolToLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";

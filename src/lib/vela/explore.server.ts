@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { EXPLORE_DAPPS } from "@/lib/vela/explore-dapps";
 import { fallbackExploreSnapshot, type ExploreSnapshot } from "@/lib/vela/explore";
 import {

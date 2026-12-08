@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Token Check data loader: CoinGecko on-chain API, network `solana`.
  *

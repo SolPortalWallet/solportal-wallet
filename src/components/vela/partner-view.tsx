@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState } from "react";
 import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { openedInTelegram, telegramWebApp } from "@/lib/telegram/mini-app";

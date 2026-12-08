@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server side of Mainnet Activity: one Helius call for the newest transactions (parsed), with a
  * getSignaturesForAddress fallback. The Helius key never leaves the server. Read-only.

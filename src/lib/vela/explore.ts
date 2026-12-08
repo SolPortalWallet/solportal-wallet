@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { EXPLORE_DAPPS, PERP_VENUES, type ExploreDappCatalogItem } from "@/lib/vela/explore-dapps";
 import type { Category } from "@/lib/vela/dapps";
 

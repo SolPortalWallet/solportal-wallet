@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**

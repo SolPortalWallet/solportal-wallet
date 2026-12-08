@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { guardPaidRoute } from "@/lib/api-guard.server";
 import { isSolanaAddress } from "@/lib/vela/address";

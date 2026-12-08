@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGET_IDS, XCHAIN_TARGETS, chainForXchainId, destinationForTarget, isXchainTarget, matchOtherChainCoins, matchTonCoins, parseXchainTarget, parseXchainToId, resolveXchainTo, targetChain, targetLabel, targetSymbol, targetsOnChain } from "./xchain-targets.ts";

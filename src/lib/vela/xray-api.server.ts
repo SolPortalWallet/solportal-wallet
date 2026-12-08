@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * GET /api/xray?address=<base58 wallet>: public, read-only Wallet X-ray endpoint.
  *

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useSyncExternalStore } from "react";
 import { RefreshCw } from "lucide-react";
 import { getUpdateSnapshot, reloadNow, subscribeUpdate } from "@/lib/vela/chunk-reload";

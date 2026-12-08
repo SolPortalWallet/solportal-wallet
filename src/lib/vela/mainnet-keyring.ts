@@ -1,3 +1,5 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/*! spw-sig:a50cd07a118d6fd0d90813c4 */
 /**
  * One SolPortal password for every Mainnet Wallet (Phantom-style), plus Face ID unlock.
  * Pure logic over a KeyValueStore and WebCrypto, so the unit tests run it with a fake store.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Signs and verifies Wallet X-ray share links (HMAC-SHA256, truncated). The key never leaves the server:
  * XRAY_SHARE_SECRET when set, otherwise one derived from a hash of HELIUS_API_KEY so no new setup is needed.

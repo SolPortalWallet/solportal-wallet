@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 
 /** Client crash reports. Logged to Vercel runtime logs only; nothing is stored. */

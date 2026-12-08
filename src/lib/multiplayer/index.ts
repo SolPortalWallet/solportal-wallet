@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export { P2PRoom, defaultIceServers } from "./p2p";
 export type {
   PeerInfo,

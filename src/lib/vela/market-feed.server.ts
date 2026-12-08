@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Multichain market list. GeckoTerminal first, DexScreener when that comes back
  * empty. Results cached ~45s. The Instaswap catalog (GET /tokens, which carries

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createServerFn } from "@tanstack/react-start";
 
 export type ConnectorReadiness = { ready: boolean };

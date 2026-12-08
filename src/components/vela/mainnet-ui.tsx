@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace, ShieldCheck } from "lucide-react";
 import { WrongPasswordError } from "@/lib/vela/mainnet-core";

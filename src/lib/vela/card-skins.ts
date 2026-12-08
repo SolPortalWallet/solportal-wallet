@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 export type CardSkinId = "skull-king" | "portal-dragon" | "moon" | "classic";
 
 export type CardSkin = {

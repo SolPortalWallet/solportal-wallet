@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Multichain receive addresses (phase 1): the Ethereum / BNB Smart Chain, Bitcoin and TON addresses
  * that belong to the SAME BIP39 recovery phrase as the Solana wallet. Key-handling code: it lives in

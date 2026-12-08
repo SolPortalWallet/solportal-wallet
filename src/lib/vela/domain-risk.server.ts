@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server half of the dApp domain-risk check: Phantom's public phishing blocklist
  * (github.com/phantom/blocklist), cached in memory, combined with the local lookalike rules.

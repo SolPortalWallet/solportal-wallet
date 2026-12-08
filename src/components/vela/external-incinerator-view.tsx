@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Standalone Incinerator for outside wallets (/burn). Connect Phantom, Solflare, Backpack or any
  * Wallet Standard wallet, close empty token accounts (and burn picked dust), reclaim the rent.

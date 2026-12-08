@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import { quizPickCorrect, quizWrongMessage, type QuizQuestion } from "@/lib/vela/mainnet-core";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";

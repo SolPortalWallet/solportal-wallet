@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { FlaskConical } from "lucide-react";
 import { writePreference } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";

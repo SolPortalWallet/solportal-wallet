@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Allow only http(s) URLs before opening them in a real browser tab.
  * javascript:, data:, file:, and other schemes are rejected.

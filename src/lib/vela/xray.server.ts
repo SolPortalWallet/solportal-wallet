@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet X-ray loader: read-only mainnet reads through the server-side Helius RPC (key never leaves the server).
  *

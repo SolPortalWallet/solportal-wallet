@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import {
   PERP_VENUES,
   JUPITER_PERP_MARKETS,

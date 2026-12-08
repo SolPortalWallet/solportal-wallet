@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Several Mainnet Wallets on one device (pure storage logic, testable with a fake Storage).
  *

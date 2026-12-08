@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Writes programs/quantum-vault/tests/fixtures/ts-client.json: a Falcon-512 key derived exactly as the
  * app does, plus a signed withdraw message. The Rust test verifies it with the on-chain verifier.

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createHash } from "node:crypto";
 import { getRequest } from "@tanstack/react-start/server";
 import {

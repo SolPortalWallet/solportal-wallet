@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Wallet X-ray: display helpers shared by the page and the share card. */
 import type { XrayReport } from "@/lib/vela/xray";
 

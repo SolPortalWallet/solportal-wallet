@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Wallet X-ray share card: a 1200×630 PNG drawn on canvas. Shows the truncated address only.
  * Everything is drawn as shapes or plain text (no emoji glyphs) so it renders the same on every device.

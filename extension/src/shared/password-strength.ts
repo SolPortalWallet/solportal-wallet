@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Small, dependency-free password strength check (audit M4). Shared by the web app and the
  * extension. It is not zxcvbn: it scores length and character variety, then caps the score for

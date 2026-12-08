@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Server-only address checks that need a hash function, run after the shared format check
  * (validateXchainRecipient in xchain.ts) whenever it reports needsServerCheck:

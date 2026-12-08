@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { incineratorFeeBps, type IncineratorPlan } from "@/lib/vela/incinerator";
 import { type TxIntent } from "@/lib/vela/provider";

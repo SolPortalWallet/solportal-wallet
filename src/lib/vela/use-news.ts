@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useState } from "react";
 import type { NewsSnapshot } from "@/lib/vela/social";
 import { useVisiblePoll } from "@/lib/vela/use-live";

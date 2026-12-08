@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * GET /api/chain-balance?chain=eth|bsc|btc|ton&address=…: read-only native balance of one of the
  * wallet's own receive addresses on another chain, through free public endpoints:

@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Client helpers for the /partner page's Telegram sign-in. Inside the Mini App the page uses
  * Telegram.WebApp.initData; on the web it uses Telegram's login redirect, which comes back either as

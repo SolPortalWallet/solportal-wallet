@@ -1,3 +1,4 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 // SVM simulation of the deployed program: Open+deposit, Withdraw, replay rejected, wrong key rejected, Close.
 // Run: cargo build-sbf (in programs/quantum-vault), npm i --no-save litesvm@1.6.3, then
 //   QV_SO=programs/quantum-vault/target/deploy/solportal_quantum_vault.so QV_PID=<program id> \
