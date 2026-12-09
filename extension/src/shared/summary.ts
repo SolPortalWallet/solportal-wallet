@@ -20,6 +20,8 @@ import {
   instructionsOf,
   mergeRisks,
   parseStakeMeta,
+  parseNonceAuthority,
+  isUninitializedStake,
   parseTokenAccountState,
   stakeIsMine,
   stakeStateRisks,
@@ -30,6 +32,8 @@ import {
   type TxRisk,
 } from "./tx-risk.ts";
 import { readComputeBudget, type ComputeBudgetRead } from "../../../src/lib/vela/priority-fee.ts";
+
+const SYSTEM_PROGRAM_B58 = "11111111111111111111111111111111";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
@@ -288,7 +292,14 @@ export async function summarizeTx(
   const otherIdx: number[] = [];
   for (let i = 1; i < toResolve.length; i++) {
     const tok = preTokenOf(i);
-    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58)) mineIdx.push(i);
+    const info = preAll[i];
+    const owner = info?.owner.toBase58();
+    const data = info ? new Uint8Array(info.data) : null;
+    // Signer-controlled accounts are watched first: token and stake accounts, nonce accounts it
+    // controls, and uninitialized stake accounts (they may hold SOL the user put there earlier).
+    const nonceMine = owner === SYSTEM_PROGRAM_B58 && data ? parseNonceAuthority(data) === signerB58 : false;
+    const uninitStake = owner === STAKE_PROGRAM_ID && data ? isUninitializedStake(data) : false;
+    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58) || nonceMine || uninitStake) mineIdx.push(i);
     else otherIdx.push(i);
   }
   // Fill the first simulation with other writable accounts while there is room (inflows, new
@@ -356,6 +367,26 @@ export async function summarizeTx(
         // Stake accounts the signer controls (audit H3): authority changes and SOL leaving them.
         const beforeStake = preStake[i] ?? null;
         const afterStake = after && after.owner === STAKE_PROGRAM_ID && afterBytes ? parseStakeMeta(afterBytes) : null;
+        // Pre-funded uninitialized stake account initialized for someone else (audit H3 residual).
+        const beforeData = before ? new Uint8Array(before.data) : null;
+        if (before && before.owner.toBase58() === STAKE_PROGRAM_ID && beforeData && isUninitializedStake(beforeData) && afterStake && afterStake.withdrawer !== signerB58) {
+          simRisks.push({ level: "danger", kind: "stake-authority", message: `After this transaction ${afterStake.withdrawer.slice(0, 4)}…${afterStake.withdrawer.slice(-4)} could withdraw stake account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)} and the SOL already in it.`, account: key.toBase58(), to: afterStake.withdrawer });
+          stakeDown += before.lamports;
+          return;
+        }
+        // Nonce accounts the signer controls: SOL leaving them counts toward the cap; handing them over is danger.
+        const nonceBefore = before && before.owner.toBase58() === SYSTEM_PROGRAM_B58 && beforeData ? parseNonceAuthority(beforeData) : null;
+        if (nonceBefore === signerB58) {
+          const nonceAfter = after && after.owner === SYSTEM_PROGRAM_B58 && afterBytes ? parseNonceAuthority(afterBytes) : null;
+          const b = before?.lamports ?? 0;
+          const a = nonceAfter === signerB58 ? (after?.lamports ?? 0) : 0;
+          if (after && nonceAfter !== signerB58) {
+            simRisks.push({ level: "danger", kind: "nonce-authority", message: `After this transaction you would no longer control nonce account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)}.`, account: key.toBase58(), to: nonceAfter ?? undefined });
+          }
+          if (a < b) stakeDown += b - a;
+          else stakeUp += a - b;
+          return;
+        }
         if (stakeIsMine(beforeStake, signerB58) || stakeIsMine(afterStake, signerB58)) {
           simRisks.push(...stakeStateRisks(key.toBase58(), beforeStake, afterStake, signerB58));
           const b = beforeStake?.withdrawer === signerB58 ? (before?.lamports ?? 0) : 0;
