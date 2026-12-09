@@ -109,9 +109,15 @@ export function shareQuery(params: XrayShareParams): string {
 export const XRAY_SHARE_ORIGIN = "https://app.solportalwallet.com";
 
 /** The public share link for these params: https://app.solportalwallet.com/xray?… (same query and sig). */
+/**
+ * Bumped whenever the share card's look changes. X caches link cards per URL, so a new value
+ * makes fresh shares fetch the new card. Not signed; the og route and page ignore it.
+ */
+export const SHARE_CARD_VERSION = "2";
+
 export function shareUrl(params: XrayShareParams): string {
   const query = shareQuery(params);
-  return `${XRAY_SHARE_ORIGIN}/xray${query ? `?${query}` : ""}`;
+  return `${XRAY_SHARE_ORIGIN}/xray${query ? `?${query}&v=${SHARE_CARD_VERSION}` : ""}`;
 }
 
 /** Link-preview title: the grade, then an invitation to check your own. Low grades show the score too. */
