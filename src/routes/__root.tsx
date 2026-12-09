@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { startTelegramMiniApp } from "@/lib/telegram/mini-app";
 import { capturePartnerRef } from "@/lib/vela/partner-ref";
 import { captureWalletRef } from "@/lib/vela/wallet-ref";
+import { referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { CLAIM_FRAGMENT_GUARD_JS } from "@/lib/vela/claim-scrub";
 import { installCrashReporter } from "@/lib/vela/crash-report";
 import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
@@ -62,8 +63,8 @@ function CrashReporter() {
   // Partner ref (?ref=<code> or Telegram start param), kept on the device for SOL -> GRAM swaps.
   useEffect(() => {
     capturePartnerRef();
-    // Wallet referral (?ref=sp-…), kept on this device only.
-    captureWalletRef();
+    // Wallet referral (?ref=sp-…), kept on this device only. Off unless VITE_REFERRAL_LINKS=true.
+    if (referralLinksEnabled()) captureWalletRef();
   }, []);
   // Stale-deploy guard (one reload on a missing chunk) + the light "Update available" check.
   useEffect(() => {

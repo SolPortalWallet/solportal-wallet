@@ -1,9 +1,14 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { test } from "node:test";
+import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   CLAIM_CAP_LAMPORTS,
+  CLAIM_DEVNET_ONLY_MESSAGE,
+  X_DM_TEXT,
+  assertClaimNetworkAllowed,
+  claimNetworkAllowed,
+  sendInXDmUrl,
   SWEEP_FEE_LAMPORTS,
   SWEEP_FEE_RESERVE_LAMPORTS,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
@@ -36,6 +41,17 @@ const SENDER = Keypair.generate().publicKey.toBase58();
 const RECEIVER = Keypair.generate().publicKey.toBase58();
 const BH = "11111111111111111111111111111111";
 
+// Most tests below exercise the mainnet path as it behaves with VITE_CLAIM_LINKS_MAINNET=true.
+// The "devnet-only" tests turn it off (and check the default is off).
+beforeEach(() => {
+  process.env.VITE_CLAIM_LINKS_MAINNET = "true";
+  delete process.env.VITE_REFERRAL_LINKS;
+});
+afterEach(() => {
+  delete process.env.VITE_CLAIM_LINKS_MAINNET;
+  delete process.env.VITE_REFERRAL_LINKS;
+});
+
 /* ---------------- link format ---------------- */
 
 test("claim fragment round-trips for both networks", () => {
@@ -59,13 +75,89 @@ test("malformed fragments decode to null", () => {
 
 test("claim URL keeps the secret in the fragment, ref (public) in the query", () => {
   const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
-  const url = new URL(buildClaimUrl(frag, "sp-abcdefghij"));
+  const url = new URL(buildClaimUrl(frag, "sp-abcdefghij", undefined, true));
   assert.equal(url.origin + url.pathname, "https://app.solportalwallet.com/claim");
   assert.equal(url.searchParams.get("ref"), "sp-abcdefghij");
   assert.equal(url.hash, `#${frag}`);
   assert.ok(!url.search.includes(frag.slice(3)));
   // A non-wallet ref is dropped.
-  assert.equal(new URL(buildClaimUrl(frag, "evil<script>")).search, "");
+  assert.equal(new URL(buildClaimUrl(frag, "evil<script>", undefined, true)).search, "");
+});
+
+test("referral flag off (default): claim links carry no ref", () => {
+  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
+  assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij")).search, "");
+  assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij", undefined, false)).search, "");
+  process.env.VITE_REFERRAL_LINKS = "true";
+  assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij")).searchParams.get("ref"), "sp-abcdefghij");
+});
+
+test("Send in X DM: compose URL with neutral text and the link, nothing else", () => {
+  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
+  const link = buildClaimUrl(frag);
+  const dm = new URL(sendInXDmUrl(link));
+  assert.equal(dm.origin + dm.pathname, "https://x.com/messages/compose");
+  assert.deepEqual([...dm.searchParams.keys()], ["text"]);
+  assert.equal(dm.searchParams.get("text"), `${X_DM_TEXT} ${link}`);
+  assert.equal(X_DM_TEXT, "I sent you crypto with SolPortal. Open this link to claim it:");
+  assert.ok(!/free|earn|only|first|guarantee/i.test(X_DM_TEXT));
+  // The secret is only ever inside the link part of the message.
+  assert.equal(dm.searchParams.get("text")!.split(frag).length, 2);
+});
+
+/* ---------------- devnet-only (VITE_CLAIM_LINKS_MAINNET off) ---------------- */
+
+test("mainnet flag is off by default and devnet stays allowed", () => {
+  delete process.env.VITE_CLAIM_LINKS_MAINNET;
+  assert.equal(claimNetworkAllowed("mainnet"), false);
+  assert.equal(claimNetworkAllowed("devnet"), true);
+  assert.throws(() => assertClaimNetworkAllowed("mainnet"), new RegExp(CLAIM_DEVNET_ONLY_MESSAGE));
+  assert.doesNotThrow(() => assertClaimNetworkAllowed("devnet"));
+  process.env.VITE_CLAIM_LINKS_MAINNET = "false";
+  assert.equal(claimNetworkAllowed("mainnet"), false);
+  assert.equal(CLAIM_DEVNET_ONLY_MESSAGE, "Claim links are devnet-only for now.");
+});
+
+test("mainnet off: creating a mainnet claim link is blocked at every step", () => {
+  delete process.env.VITE_CLAIM_LINKS_MAINNET;
+  const seed = newClaimSeed();
+  const claim = claimKeypair(seed).publicKey.toBase58();
+  const amountRaw = parseAmountRaw("0.1", 9)!;
+  const limit = checkClaimAmount({ network: "mainnet", token: "SOL", amountRaw, solPriceUsd: 200 });
+  assert.deepEqual(limit, { ok: false, reason: CLAIM_DEVNET_ONLY_MESSAGE });
+  assert.throws(() => encodeClaimFragment({ network: "mainnet", seed }), /devnet-only/);
+  assert.throws(() => fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw }), /devnet-only/);
+  // A plan/tx built while the flag was on is still refused by the builder and the pre-sign guard.
+  const plan = fundPlan({ network: "mainnet", token: "USDC", from: SENDER, claimAddress: claim, amountRaw: 5_000_000n }, true);
+  const tx = buildFundTx(plan, null, BH, 100, true);
+  assert.throws(() => buildFundTx(plan, null, BH, 100), /devnet-only/);
+  assert.throws(() => checkFundInstructions(tx.instructions, plan, 200), /devnet-only for now\. Nothing was sent/);
+  // Devnet still works.
+  const dPlan = fundPlan({ network: "devnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw });
+  assert.doesNotThrow(() => checkFundInstructions(buildFundTx(dPlan, null, BH, 100).instructions, dPlan, null));
+  assert.equal(checkClaimAmount({ network: "devnet", token: "SOL", amountRaw, solPriceUsd: null }).ok, true);
+  assert.match(encodeClaimFragment({ network: "devnet", seed }), /^c1d/);
+});
+
+test("mainnet off: claiming a c1m link is refused before any RPC call", async () => {
+  delete process.env.VITE_CLAIM_LINKS_MAINNET;
+  const seed = newClaimSeed();
+  const frag = encodeClaimFragment({ network: "mainnet", seed }, true);
+  assert.match(frag, /^c1m/);
+  const secret = decodeClaimFragment(frag);
+  assert.equal(secret?.network, "mainnet");
+  assert.equal(claimNetworkAllowed(secret!.network), false);
+  const seen: string[] = [];
+  const conn = recordingRpc(seen);
+  await assert.rejects(prepareSweep(conn, "mainnet", seed, RECEIVER), /devnet-only/);
+  await assert.rejects(readClaimHoldings(conn, "mainnet", claimKeypair(seed).publicKey.toBase58()), /devnet-only/);
+  assert.equal(seen.length, 0, "no request may reach a mainnet RPC");
+  const p = sweepPlan();
+  assert.throws(() => buildSweepTx(p, BH, 1), /devnet-only/);
+  assert.throws(() => checkSweepTx(buildSweepTx(p, BH, 1, true), p), /devnet-only for now\. Nothing was sent/);
+  // Devnet claims still go through.
+  const prepared = await prepareSweep(conn, "devnet", seed, RECEIVER);
+  assert.equal(prepared.sim.ok, true);
 });
 
 test("Share on X text is neutral and the secret appears only inside the link", () => {

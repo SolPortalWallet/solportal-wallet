@@ -6,6 +6,7 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
 const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-links-page"));
+// Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
 // Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
 const MainnetStakePage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetStakePage })));
@@ -44,6 +45,7 @@ import {
   FileText,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
+import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { loadKeypair } from "@/lib/vela/devnet";
 import { type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
@@ -141,7 +143,7 @@ export function MoreView() {
         <ClaimLinksPage />
       </Suspense>
     );
-  if (more === "invite")
+  if (more === "invite" && referralLinksEnabled())
     return (
       <Suspense fallback={<PageBar title="Invite friends" />}>
         <InvitePage />
@@ -272,8 +274,16 @@ function MoreRoot() {
             value={onMainnet ? "None" : connected.length || "None"}
             onClick={() => setMore("sites")}
           />
-          <SettingsRow icon={Send} tone="emerald" title="Claim links" subtitle="Send SOL or USDC with a link (beta)" onClick={() => setMore("claim-links")} />
-          <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
+          <SettingsRow
+            icon={Send}
+            tone="emerald"
+            title="Claim links"
+            subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
+            onClick={() => setMore("claim-links")}
+          />
+          {referralLinksEnabled() ? (
+            <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
+          ) : null}
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
           <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />

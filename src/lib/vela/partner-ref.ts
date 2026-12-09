@@ -12,6 +12,7 @@
  */
 import { parseRefCode, refFromStartParam } from "@/lib/vela/xchain";
 import { isWalletRefCode } from "@/lib/vela/wallet-ref";
+import { referralLinksEnabled } from "@/lib/vela/claim-flags";
 
 export const PARTNER_REF_KEY = "solportal.partner-ref.v1";
 
@@ -21,12 +22,13 @@ type Loc = { search: string; hash: string };
 type KV = Pick<Storage, "getItem" | "setItem">;
 
 /** The ref code a launch URL carries, if any. ?ref= wins over Telegram's start param. */
-export function refFromLocation(loc: Loc): { code: string; source: StoredRef["source"] } | null {
+export function refFromLocation(loc: Loc, referralsEnabled: boolean = referralLinksEnabled()): { code: string; source: StoredRef["source"] } | null {
   try {
     const q = new URLSearchParams(loc.search);
     const fromQuery = parseRefCode(q.get("ref"));
-    // Wallet referral codes (sp-…) belong to wallet-ref.ts, never to the partner slot.
-    if (fromQuery && !isWalletRefCode(fromQuery)) return { code: fromQuery, source: "url" };
+    // With wallet referral links on (VITE_REFERRAL_LINKS), sp-… codes belong to wallet-ref.ts, never
+    // to the partner slot. With the flag off this behaves exactly as before referral links existed.
+    if (fromQuery && !(referralsEnabled && isWalletRefCode(fromQuery))) return { code: fromQuery, source: "url" };
     const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
     const fromTg = refFromStartParam(hash.get("tgWebAppStartParam") ?? q.get("tgWebAppStartParam"));
     if (fromTg) return { code: fromTg, source: "telegram" };

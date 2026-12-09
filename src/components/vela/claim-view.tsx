@@ -7,18 +7,22 @@
  * state that could be logged, never storage), reads the amount from chain with the one-time PUBLIC
  * key, and sweeps everything to the address the receiver picks. Nothing about the secret is sent
  * to SolPortal's servers.
+ *
+ * Devnet-only for now: a mainnet link (c1m…) is refused before any RPC call unless
+ * VITE_CLAIM_LINKS_MAINNET=true (claim-flags.ts); claim-client.ts refuses it again in code.
  */
 import { useEffect, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { BrandBadge, GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { claimKeypair, claimSummary, decodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 
 type Phase =
   | { kind: "loading" }
   | { kind: "invalid" }
+  | { kind: "blocked" }
   | { kind: "ready"; holdings: ClaimHoldings }
   | { kind: "empty" }
   | { kind: "done"; signature: string; to: string }
@@ -73,6 +77,8 @@ export function ClaimView() {
     const fragment = takeClaimFragment(window as unknown as Parameters<typeof takeClaimFragment>[0]);
     const secret = decodeClaimFragment(fragment);
     if (!secret) return setPhase({ kind: "invalid" });
+    // Mainnet claim links are off: don't keep the secret, don't touch mainnet.
+    if (!claimNetworkAllowed(secret.network)) return setPhase({ kind: "blocked" });
     secretRef.current = secret;
     setNetwork(secret.network);
     void readMine(secret.network);
@@ -85,6 +91,7 @@ export function ClaimView() {
   async function claimTo(to: string) {
     const secret = secretRef.current;
     if (!secret || busy) return;
+    if (!claimNetworkAllowed(secret.network)) return setErr(CLAIM_DEVNET_ONLY_MESSAGE);
     setBusy(true);
     setErr(null);
     try {
@@ -113,12 +120,15 @@ export function ClaimView() {
       <BrandBadge label />
       <h1 className="mt-6 text-2xl font-semibold tracking-tight">Claim your crypto</h1>
       <p className="mt-1 text-sm text-muted">
-        {network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
+        {phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
       </p>
 
       {phase.kind === "loading" ? <p className="mt-6 text-sm text-muted">Checking the link…</p> : null}
       {phase.kind === "invalid" ? (
         <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">This claim link isn't complete. Ask the sender to copy the whole link again.</p>
+      ) : null}
+      {phase.kind === "blocked" ? (
+        <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">{CLAIM_DEVNET_ONLY_MESSAGE} This link can't be claimed here yet.</p>
       ) : null}
       {phase.kind === "empty" ? (
         <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">This link is empty. It was already claimed, or the sender took it back.</p>
