@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SolPortal",
   "short_name": "SolPortal",
-  "version": "0.2.6",
+  "version": "0.2.7",
   "description": "Non-custodial Solana wallet (Mainnet beta + Devnet): create or import a wallet, send SOL, and connect to dApps via Wallet Standard.",
   "minimum_chrome_version": "111",
   "icons": {
