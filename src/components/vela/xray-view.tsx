@@ -45,6 +45,17 @@ import {
 import type { XrayStakeAccount, XrayUnstakeTicket } from "@/lib/vela/xray";
 import { reviewStat, type StatKind } from "@/lib/vela/xray-stat-review";
 import { StatButton, XrayStatSheet } from "@/components/vela/xray-stat-sheet";
+import {
+  CHECK_RING_STROKE,
+  MEDAL_CX,
+  MEDAL_CY,
+  MEDAL_H,
+  MEDAL_W,
+  arcPath,
+  checkSegments,
+  ringPoint,
+  type MedalCheck,
+} from "@/components/vela/xray-medal";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
 // A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
@@ -110,7 +121,7 @@ function BetaPill() {
 
 function Header() {
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/75 backdrop-blur-xl">
+    <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/75 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-5">
         <a href="/xray" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Wallet X-ray">
           <Logo className="size-9" />
@@ -458,40 +469,55 @@ function easeOutQuart(t: number): number {
   return 1 - (1 - t) ** 4;
 }
 
+/** Percent of the medal box, for HTML overlays that sit on the artwork. */
+const pctX = (x: number) => `${((x / MEDAL_W) * 100).toFixed(3)}%`;
+const pctY = (y: number) => `${((y / MEDAL_H) * 100).toFixed(3)}%`;
+
 /**
- * Animated grade reveal. One rAF loop writes the ring's dashoffset + rotation and the count-up straight to the
- * DOM (no React re-render per frame, compositor-friendly on iPhone), then flips `landed` once, which CSS turns into
- * the grade pop, ring glow pulse and the title fade (see .xray-grade / .xray-after-reveal). Reduced motion lands
- * immediately.
+ * Flame medal grade badge. The medal is artwork; the grade, the score and the per-check ring are live overlays, so
+ * every grade and check result renders without new art. One rAF loop counts the score up, lights the check
+ * segments in order and writes straight to the DOM (no React re-render per frame), then flips `landed` once, which
+ * CSS turns into the grade pop, glow pulse and title fade (see .xray-grade / .xray-after-reveal). Reduced motion
+ * lands immediately.
  */
-function ScoreRing({ score, color, grade, onLanded }: { score: number; color: string; grade: string; onLanded: () => void }) {
-  const size = 184;
-  const stroke = 14;
-  const r = (size - stroke) / 2;
-  const c = 2 * Math.PI * r;
+function ScoreMedal({
+  score,
+  color,
+  grade,
+  checks,
+  onLanded,
+}: {
+  score: number;
+  color: string;
+  grade: string;
+  checks: MedalCheck[];
+  onLanded: () => void;
+}) {
   const target = Math.max(0, Math.min(100, Math.round(score)));
-  const finalOffset = c * (1 - Math.max(target, 0.5) / 100);
-  const svgRef = useRef<SVGSVGElement>(null);
-  const arcRef = useRef<SVGCircleElement>(null);
+  const segments = checkSegments(checks.length);
+  const passed = checks.filter((c) => c.ok).length;
   const bigRef = useRef<HTMLSpanElement>(null);
   const smallRef = useRef<HTMLSpanElement>(null);
+  const segRef = useRef<SVGGElement>(null);
   const landedRef = useRef(onLanded);
   landedRef.current = onLanded;
 
   useEffect(() => {
-    const svg = svgRef.current;
-    const arc = arcRef.current;
     const big = bigRef.current;
     const small = smallRef.current;
-    if (!svg || !arc || !big || !small) return;
+    const lit = segRef.current ? Array.from(segRef.current.querySelectorAll<SVGGElement>("[data-seg]")) : [];
+    if (!big || !small) return;
+    const n = Math.max(1, lit.length);
     const paint = (t: number) => {
       const e = easeOutQuart(t);
       const value = Math.round(target * e);
-      arc.style.strokeDashoffset = String(c - (c - finalOffset) * e);
-      // A short spin that unwinds as the arc lands at 12 o'clock.
-      svg.style.transform = `rotate(${-90 - 200 * (1 - e)}deg)`;
       big.textContent = String(value);
-      small.textContent = `${value} / 100`;
+      small.textContent = `${value}/100`;
+      lit.forEach((el, i) => {
+        // Each segment fades in over its own slice of the reveal, in ring order.
+        const local = Math.max(0, Math.min(1, (e - i / (n + 1)) * (n + 1) * 0.9));
+        el.style.opacity = String(local);
+      });
     };
     if (prefersReducedMotion()) {
       paint(1);
@@ -514,47 +540,116 @@ function ScoreRing({ score, color, grade, onLanded }: { score: number; color: st
     paint(0);
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
-  }, [c, finalOffset, target]);
+  }, [target, checks.length]);
+
+  const checkText = checks.length ? `, ${passed} of ${checks.length} safety checks passed` : "";
 
   return (
-    <div className="relative mx-auto" style={{ width: size, height: size }} role="img" aria-label={`Grade ${grade}, ${target} out of 100`}>
+    <div
+      className="xray-medal relative mx-auto w-full max-w-[320px]"
+      style={{ aspectRatio: `${MEDAL_W} / ${MEDAL_H}`, containerType: "inline-size" }}
+      role="img"
+      aria-label={`Grade ${grade}, ${target} out of 100${checkText}`}
+    >
       <div
-        className="xray-ring-glow absolute inset-0 rounded-full"
-        style={{ background: `radial-gradient(circle, ${color}33 0%, ${color}12 45%, transparent 70%)` }}
+        className="xray-ring-glow absolute rounded-full"
+        style={{
+          left: pctX(MEDAL_CX - 230),
+          top: pctY(MEDAL_CY - 230),
+          width: pctX(460),
+          height: pctY(460),
+          background: `radial-gradient(circle, ${color}40 0%, ${color}18 45%, transparent 70%)`,
+        }}
         aria-hidden
       />
-      <svg ref={svgRef} width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="xray-ring-svg relative overflow-visible" aria-hidden>
-        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="rgb(255 255 255 / 0.07)" strokeWidth={stroke} />
-        <circle
-          ref={arcRef}
-          cx={size / 2}
-          cy={size / 2}
-          r={r}
-          fill="none"
-          stroke={color}
-          strokeWidth={stroke}
-          strokeLinecap="round"
-          strokeDasharray={c}
-          strokeDashoffset={c}
-          style={{ filter: `drop-shadow(0 0 6px ${color}66)` }}
-        />
+      <img
+        src="/brand/xray-medal.webp"
+        width={MEDAL_W}
+        height={MEDAL_H}
+        alt=""
+        decoding="async"
+        draggable={false}
+        className="relative block h-full w-full select-none"
+        aria-hidden
+      />
+      {/* Darken the flame's base a little so the grade reads at full contrast on top of the gold. */}
+      <div
+        className="absolute rounded-full"
+        style={{
+          left: pctX(MEDAL_CX - 120),
+          top: pctY(330),
+          width: pctX(240),
+          height: pctY(150),
+          background: "radial-gradient(closest-side, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.45) 60%, transparent)",
+        }}
+        aria-hidden
+      />
+      <svg viewBox={`0 0 ${MEDAL_W} ${MEDAL_H}`} className="absolute inset-0 h-full w-full overflow-visible" aria-hidden>
+        <g>
+          {segments.map((s, i) => (
+            <path key={`t${i}`} d={arcPath(s.start, s.end)} fill="none" stroke="rgb(255 255 255 / 0.14)" strokeWidth={CHECK_RING_STROKE} strokeLinecap="round" />
+          ))}
+        </g>
+        <g ref={segRef}>
+          {segments.map((s, i) => {
+            const check = checks[i];
+            const segColor = check.ok ? color : check.color;
+            const m = ringPoint(s.mid);
+            return (
+              <g key={`s${i}`} data-seg="" data-ok={check.ok ? "true" : "false"} style={{ opacity: 0 }}>
+                <path
+                  d={arcPath(s.start, s.end)}
+                  fill="none"
+                  stroke={segColor}
+                  strokeOpacity={check.ok ? 1 : 0.75}
+                  strokeWidth={CHECK_RING_STROKE}
+                  strokeLinecap="round"
+                  style={{ filter: `drop-shadow(0 0 6px ${segColor}aa)` }}
+                />
+                <circle cx={m.x} cy={m.y} r={17} fill="#0b0a08" stroke={segColor} strokeWidth={4} />
+                {check.ok ? (
+                  <path
+                    d={`M ${m.x - 8} ${m.y + 0.5} l 5.5 6 l 10.5 -12`}
+                    fill="none"
+                    stroke={segColor}
+                    strokeWidth={4.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ) : (
+                  <path d={`M ${m.x} ${m.y - 9} v 10 M ${m.x} ${m.y + 8} v 0.5`} fill="none" stroke={segColor} strokeWidth={4.5} strokeLinecap="round" />
+                )}
+                <title>{`${check.label}: ${check.ok ? "passed" : "needs a look"}`}</title>
+              </g>
+            );
+          })}
+        </g>
       </svg>
-      <div className="absolute inset-0 flex flex-col items-center justify-center" aria-hidden>
-        <span className="relative grid h-[60px] place-items-center">
-          <span ref={bigRef} className="xray-count col-start-1 row-start-1 text-5xl leading-none font-semibold tracking-tight text-fg/85 tabular-nums">
+      <div className="absolute inset-x-0 flex justify-center" style={{ top: pctY(364), transform: "translateY(-50%)" }} aria-hidden>
+        <span className="relative grid place-items-center">
+          <span
+            ref={bigRef}
+            className="xray-count col-start-1 row-start-1 leading-none font-bold tracking-tight text-white tabular-nums"
+            style={{ fontSize: "13cqw", textShadow: "0 2px 10px rgb(0 0 0 / 0.9)" }}
+          >
             0
           </span>
           <span
-            className="xray-grade col-start-1 row-start-1 text-6xl leading-none font-bold tracking-tight"
-            style={{ color, ["--grade-glow" as string]: `${color}99` }}
+            className="xray-grade col-start-1 row-start-1 leading-none font-black tracking-tight"
+            style={{ color, fontSize: "18cqw", ["--grade-glow" as string]: `${color}cc` }}
           >
             {grade}
           </span>
         </span>
-        <span ref={smallRef} className="mt-2 text-sm font-medium text-muted tabular-nums">
-          0 / 100
-        </span>
       </div>
+      <span
+        ref={smallRef}
+        className="absolute inset-x-0 text-center leading-none font-bold tracking-wide text-[#ffd77a] tabular-nums"
+        style={{ top: pctY(447), transform: "translateY(-50%)", fontSize: "5.4cqw", textShadow: "0 1px 6px rgb(0 0 0 / 0.95)" }}
+        aria-hidden
+      >
+        0/100
+      </span>
     </div>
   );
 }
@@ -749,6 +844,10 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   // Never "Spotless" next to "N of 3 checks need a look", even for a report cached before the grading fix.
   const score = displayScore(report.score, issues);
   const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
+  const medalChecks = useMemo(
+    () => checkSummaries(report).map((s) => ({ label: s.label, ok: s.severity === "ok", color: SEVERITY_COLOR[s.severity] })),
+    [report],
+  );
   const [landed, setLanded] = useState(false);
   const [cardUrl, setCardUrl] = useState<string | null>(null);
   const [drawing, setDrawing] = useState(false);
@@ -833,9 +932,9 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
         <div className="space-y-4 lg:sticky lg:top-20">
           <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center" data-landed={landed ? "true" : "false"}>
             <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg, transparent, ${color}aa, transparent)` }} aria-hidden />
-            <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">Safety report card</p>
-            <div className="mt-5">
-              <ScoreRing score={score.score} color={color} grade={score.grade} onLanded={onLanded} />
+            <p className="font-mono text-[13px] font-bold tracking-[0.2em] text-accent uppercase">Safety report card</p>
+            <div className="mt-4">
+              <ScoreMedal score={score.score} color={color} grade={score.grade} checks={medalChecks} onLanded={onLanded} />
             </div>
             <h2 className="xray-after-reveal mt-5 text-2xl font-semibold tracking-tight text-balance">{score.title}</h2>
             <p className="xray-after-reveal mt-1 text-sm text-muted" style={{ ["--reveal-delay" as string]: "380ms" }}>
