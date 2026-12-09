@@ -7,6 +7,7 @@ import { partnerRefFor, statsForRef } from "@/lib/vela/partner-stats.server";
 import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
 import { checkupTokenFromStart } from "@/lib/vela/checkup";
 import { checkupNow, cronAuthorized, startCheckup, stopCheckup } from "@/lib/vela/checkup.server";
+import { recordBotActivity } from "@/lib/telegram/bot-stats.server";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
@@ -29,6 +30,10 @@ import { checkupNow, cronAuthorized, startCheckup, stopCheckup } from "@/lib/vel
  *                                      env only). Missing CRON_SECRET on the server -> 503; wrong/missing header -> 401,
  *                                      checked before anything else, so no one else can drop queued updates or use
  *                                      up the setup rate limit. Idempotent: only ever this same URL. 3 per 10 min.
+ *
+ * Usage stats: each private-chat message adds to an anonymous per-UTC-day count (unique users, messages,
+ * /start). No ids, names, text or IPs are stored; see src/lib/telegram/bot-stats.server.ts. Admin read-out:
+ * GET /api/telegram-stats with Authorization: Bearer <CRON_SECRET>. Counting is fail-open.
  *
  * The webhook secret is derived from TELEGRAM_BOT_TOKEN, so no extra env var is needed and rotating the
  * token rotates the secret (re-run setup after a rotation). The token is never logged or returned.
@@ -220,6 +225,10 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   const chatId = msg?.chat?.id;
   // Only answer in private chats so the bot never spams groups it is added to.
   if (typeof chatId !== "number" || msg?.chat?.type !== "private") return Response.json({ ok: true });
+
+  // Anonymous daily count (never throws, bounded by a short timeout).
+  const firstWord = typeof msg.text === "string" ? msg.text.trim().split(/\s+/)[0]?.split("@")[0]?.toLowerCase() : undefined;
+  await recordBotActivity(webhookSecret(token), msg.from?.id, firstWord === "/start", now);
 
   if (msg.successful_payment) {
     // Telegram keeps the charge id for refunds (refundStarPayment); nothing is delivered beyond a thank-you.

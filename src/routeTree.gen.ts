@@ -43,6 +43,7 @@ import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
+import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
 import { Route as ApiTelegramWebhookRouteImport } from './routes/api/telegram-webhook'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
@@ -233,6 +234,11 @@ const ApiTelegramAuthRoute = ApiTelegramAuthRouteImport.update({
   path: '/api/telegram-auth',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTelegramStatsRoute = ApiTelegramStatsRouteImport.update({
+  id: '/api/telegram-stats',
+  path: '/api/telegram-stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTelegramWebhookRoute = ApiTelegramWebhookRouteImport.update({
   id: '/api/telegram-webhook',
   path: '/api/telegram-webhook',
@@ -364,6 +370,7 @@ export interface FileRoutesByFullPath {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
+  '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -419,6 +426,7 @@ export interface FileRoutesByTo {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
+  '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -475,6 +483,7 @@ export interface FileRoutesById {
   '/api/support': typeof ApiSupportRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
+  '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -532,6 +541,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/telegram-auth'
+    | '/api/telegram-stats'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -587,6 +597,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/telegram-auth'
+    | '/api/telegram-stats'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -642,6 +653,7 @@ export interface FileRouteTypes {
     | '/api/support'
     | '/api/swap-build'
     | '/api/telegram-auth'
+    | '/api/telegram-stats'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -698,6 +710,7 @@ export interface RootRouteChildren {
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
+  ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
   ApiTelegramWebhookRoute: typeof ApiTelegramWebhookRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
@@ -959,6 +972,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTelegramAuthRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/telegram-stats': {
+      id: '/api/telegram-stats'
+      path: '/api/telegram-stats'
+      fullPath: '/api/telegram-stats'
+      preLoaderRoute: typeof ApiTelegramStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/telegram-webhook': {
       id: '/api/telegram-webhook'
       path: '/api/telegram-webhook'
@@ -1130,6 +1150,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSupportRoute: ApiSupportRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
+  ApiTelegramStatsRoute: ApiTelegramStatsRoute,
   ApiTelegramWebhookRoute: ApiTelegramWebhookRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenCheckRoute: ApiTokenCheckRoute,
