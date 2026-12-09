@@ -193,6 +193,24 @@
   }
 }
 
+/*
+ * iOS safe areas. index meta sets viewport-fit=cover + black-translucent status bar, so the page
+ * draws under the notch/clock/battery. Every top bar that touches the top edge (sticky page headers,
+ * full-screen overlays) carries `safe-header` so its content starts below the status bar; the bar's
+ * own height (h-14/h-16 inner row) stays intact and grows by the inset. Keep this the one place the
+ * inset math lives — scripts/safe-area.test.mjs checks the headers use it.
+ */
+@utility safe-header {
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
+}
+
+/* Standalone pages with no header bar: at least 2rem of top space, more under a notch. */
+@utility safe-page-top {
+  padding-top: max(2rem, calc(env(safe-area-inset-top, 0px) + 1rem));
+}
+
 /* Frosted panels so the atmosphere shows through, with enough opacity for AA text contrast. */
 @layer utilities {
   .bg-surface {

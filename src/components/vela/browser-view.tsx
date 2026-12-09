@@ -46,7 +46,7 @@ export function BrowserView() {
   }
 
   return (
-    <div className="absolute inset-0 z-30 flex flex-col bg-bg">
+    <div className="safe-header absolute inset-0 z-30 flex flex-col bg-bg">
       <header className="flex items-center gap-2 border-b border-line px-3 py-2">
         <button aria-label="Close browser" className="grid size-11 place-items-center" onClick={closeBrowser}>
           <ChevronLeft className="size-5" />
@@ -303,7 +303,7 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
   };
 
   return (
-    <div className="absolute inset-0 z-30 flex flex-col bg-bg">
+    <div className="safe-header absolute inset-0 z-30 flex flex-col bg-bg">
       <header className="flex items-center gap-2 border-b border-line px-3 py-2">
         <span className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-xs font-semibold">
           {(accountName || "SP").slice(0, 2).toUpperCase()}
@@ -319,7 +319,7 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
         <button aria-label="Open in Safari" className="grid size-9 place-items-center text-muted" onClick={openSafari}>
           <ExternalLink className="size-4" />
         </button>
-        <button aria-label="Close browser" className="grid size-9 place-items-center" onClick={closeBrowser}>
+        <button aria-label="Close browser" className="grid size-11 shrink-0 place-items-center" onClick={closeBrowser}>
           <X className="size-5" />
         </button>
       </header>
