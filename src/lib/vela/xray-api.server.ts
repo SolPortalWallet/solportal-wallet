@@ -15,7 +15,11 @@
  *     stakeAccounts[] { address, state, lamports, voter?, epochReadyAt?, lockup, withdrawable, ... }, withdrawableStakeSol,
  *     unstakeTickets[] { address, protocol, lamports, createdEpoch, readyEpoch, claimable }, claimableTicketSol,
  *     permanentDelegates[] { account, mint, symbol, delegate },   // found money / issuer powers: never graded
- *     stats: { scannedTxs, feeTxs, paidTxs, feesSol, oldestTxAt, oldestIsFirst, busiestDay, mostTraded },
+ *     stats: { scannedTxs, feeTxs, paidTxs, feesSol, oldestTxAt, oldestIsFirst, busiestDay, mostTraded,
+ *              busiestDayTxs[], paidTxList[], mostTradedTxs[], earliestTx },
+ *       // the *Txs / *List arrays and earliestTx are { signature, blockTime, feeLamports? } (blockTime in Unix
+ *       // seconds; feeLamports on paidTxList only), each capped at 25 rows (XRAY_STAT_LIST_CAP). Additive; older
+ *       // cached reports may omit them.
  *     disclaimer,
  *     share: { address, g, sc, d, s, e, r, sig } | null   // signed share-link params; null without a grade
  *   }

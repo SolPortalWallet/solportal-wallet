@@ -14,7 +14,13 @@
  * Missing history (scan note) or an incomplete report turns the affected stats into "Not enough data".
  */
 import { fmtSol } from "@/components/vela/xray-shared";
-import { XRAY_SIGNATURE_LIMIT, truncateAddress, type XrayReport } from "@/lib/vela/xray";
+import {
+  XRAY_SIGNATURE_LIMIT,
+  XRAY_STAT_LIST_CAP,
+  truncateAddress,
+  type XrayReport,
+  type XrayTxRef,
+} from "@/lib/vela/xray";
 
 export type StatKind = "fees" | "age" | "tokens" | "traded" | "busiest" | "rent";
 export type StatVerdict = "Good" | "Normal" | "Worth a look" | "Not enough data";
@@ -38,6 +44,23 @@ export const JUNK_SHARE_LIMIT = 0.25;
 
 export type StatDetail = { label: string; value: string; href?: string };
 
+/** One tappable row in a stat's list: opens Solscan. `sub` is a smaller second line. */
+export type StatListItem = { label: string; sub?: string; value: string; href: string };
+
+/** The items behind a stat's number, each viewable on Solscan. */
+export type StatList = {
+  title: string;
+  items: StatListItem[];
+  /** Rows not shown (total minus shown), when the list was capped. */
+  more: number;
+  /** "View all on Solscan": the wallet's Solscan account page. Set when `more` > 0. */
+  moreHref?: string;
+  /** Shown under the list, e.g. what isn't listed. */
+  note?: string;
+  /** Shown instead of rows when the list is empty. */
+  emptyText: string;
+};
+
 export type StatReview = {
   kind: StatKind;
   label: string;
@@ -48,6 +71,8 @@ export type StatReview = {
   details: StatDetail[];
   /** Why the numbers may be incomplete (scan note), when that applies. */
   caveat?: string;
+  /** The items behind the number. Absent when there is nothing to list (e.g. no history). */
+  list?: StatList;
   /** Existing next step to offer: the burn / close-empty-accounts CTA. */
   next: "burn" | null;
 };
@@ -69,8 +94,79 @@ function ageSpan(oldestTxAt: number, now: number): string {
   return days >= 365 ? `${(days / 365).toFixed(1)} yrs` : plural(days, "day");
 }
 
+export const SOLSCAN = "https://solscan.io";
+export const txHref = (sig: string) => `${SOLSCAN}/tx/${sig}`;
+export const tokenHref = (mint: string) => `${SOLSCAN}/token/${mint}`;
+export const accountHref = (account: string) => `${SOLSCAN}/account/${account}`;
+
+/** 5xYz…a9Bc */
+export const shortSig = (sig: string) => truncateAddress(sig);
+
+/** "14:05 UTC" from Unix seconds. */
+export function timeUtc(blockTime: number | null): string {
+  return blockTime
+    ? `${new Date(blockTime * 1000).toISOString().slice(11, 16)} UTC`
+    : "Time unknown";
+}
+
+/** "2026-12-08 14:05 UTC" from Unix seconds. */
+export function dateTimeUtc(blockTime: number | null): string {
+  if (!blockTime) return "Time unknown";
+  const iso = new Date(blockTime * 1000).toISOString();
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+/** Builds a capped list: `total` is the real count behind the stat (may exceed the rows the report carries). */
+export function buildList(
+  address: string,
+  title: string,
+  rows: StatListItem[],
+  total: number,
+  emptyText: string,
+  note?: string,
+): StatList {
+  const items = rows.slice(0, XRAY_STAT_LIST_CAP);
+  const more = Math.max(0, total - items.length);
+  return {
+    title,
+    items,
+    more,
+    moreHref: more > 0 ? accountHref(address) : undefined,
+    note,
+    emptyText,
+  };
+}
+
+const txRow = (tx: XrayTxRef, label: string, value?: string): StatListItem => ({
+  label,
+  value: value ?? shortSig(tx.signature),
+  sub: value ? shortSig(tx.signature) : undefined,
+  href: txHref(tx.signature),
+});
+
 function noteMatching(report: XrayReport, re: RegExp): string | undefined {
   return report.notes.find((n) => re.test(n));
+}
+
+/**
+ * Empty then spam token accounts. Spam rows show the short mint, not the token's own name or symbol, because spam
+ * names are often bait (fake claim links).
+ */
+function tokenRows(report: XrayReport): StatListItem[] {
+  return [
+    ...report.empty.map((e) => ({
+      label: e.symbol ?? truncateAddress(e.mint),
+      sub: truncateAddress(e.account),
+      value: "Empty",
+      href: accountHref(e.account),
+    })),
+    ...report.spam.map((s) => ({
+      label: truncateAddress(s.mint),
+      sub: truncateAddress(s.account),
+      value: "Spam",
+      href: accountHref(s.account),
+    })),
+  ];
 }
 
 export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now()): StatReview {
@@ -115,6 +211,17 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
           { label: "Paid by this wallet", value: stats.paidTxs.toLocaleString("en-US") },
           { label: "Avg fee per paid tx", value: stats.paidTxs ? fmtSol(avg) : "—" },
         ],
+        list: stats.paidTxList
+          ? buildList(
+              report.address,
+              "Paid transactions, highest fee at top",
+              stats.paidTxList.map((tx) =>
+                txRow(tx, dateTimeUtc(tx.blockTime), fmtSol((tx.feeLamports ?? 0) / 1e9)),
+              ),
+              stats.paidTxs,
+              "This wallet paid no fees in the recent transactions read.",
+            )
+          : undefined,
         caveat: cut,
         next: null,
       };
@@ -154,6 +261,15 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
           },
           { label: "Transactions scanned", value: stats.scannedTxs.toLocaleString("en-US") },
         ],
+        list: stats.earliestTx
+          ? buildList(
+              report.address,
+              stats.oldestIsFirst ? "Earliest transaction" : "Oldest scanned transaction",
+              [txRow(stats.earliestTx, dateTimeUtc(stats.earliestTx.blockTime))],
+              1,
+              "No transaction to show.",
+            )
+          : undefined,
         next: null,
       };
     }
@@ -199,6 +315,14 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
               ? "Each token you hold lives in its own account. None of them are empty or look like spam."
               : `Each token you hold lives in its own account. ${plural(junk, "account")} ${junk === 1 ? "is" : "are"} empty or likely spam and can be cleaned up.`,
         details,
+        list: buildList(
+          report.address,
+          "Empty and spam accounts",
+          tokenRows(report),
+          junk,
+          "No empty or spam accounts to list.",
+          total > junk ? "Holding accounts not listed." : undefined,
+        ),
         caveat: noteMatching(report, SPAM_CUT),
         next: junk > 0 ? "burn" : null,
       };
@@ -250,6 +374,15 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
             value: `${count.toLocaleString("en-US")} of ${stats.feeTxs.toLocaleString("en-US")}`,
           },
         ],
+        list: stats.mostTradedTxs
+          ? buildList(
+              report.address,
+              "Transactions touching it, newest at top",
+              stats.mostTradedTxs.map((tx) => txRow(tx, dateTimeUtc(tx.blockTime))),
+              count,
+              "No transactions to show.",
+            )
+          : undefined,
         caveat: cut,
         next: isSpam ? "burn" : null,
       };
@@ -282,6 +415,15 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
           { label: "Transactions that day", value: stats.busiestDay.count.toLocaleString("en-US") },
           { label: "Transactions scanned", value: stats.scannedTxs.toLocaleString("en-US") },
         ],
+        list: stats.busiestDayTxs
+          ? buildList(
+              report.address,
+              `Transactions on ${stats.busiestDay.date}, newest at top`,
+              stats.busiestDayTxs.map((tx) => txRow(tx, timeUtc(tx.blockTime))),
+              stats.busiestDay.count,
+              "No transactions to show.",
+            )
+          : undefined,
         next: null,
       };
     }
@@ -314,6 +456,18 @@ export function reviewStat(kind: StatKind, report: XrayReport, now = Date.now())
             ? "Each token account holds a small rent deposit. Closing an empty account returns that deposit to this wallet."
             : "No empty token accounts are holding rent.",
         details,
+        list: buildList(
+          report.address,
+          "Empty accounts and their rent",
+          report.empty.map((e) => ({
+            label: e.symbol ?? truncateAddress(e.mint),
+            sub: truncateAddress(e.account),
+            value: fmtSol(e.rentSol),
+            href: accountHref(e.account),
+          })),
+          empty,
+          "No empty accounts.",
+        ),
         next: empty > 0 ? "burn" : null,
       };
     }

@@ -58,9 +58,28 @@ export type XrayStats = {
   oldestIsFirst: boolean;
   busiestDay: { date: string; count: number } | null;
   mostTraded: { mint: string; symbol: string | null; count: number } | null;
+  /*
+   * The transactions behind each stat, for the stat sheets' "view on Solscan" lists. Each list is capped at
+   * XRAY_STAT_LIST_CAP rows so the public response stays small; the totals are the counts above. Optional so reports
+   * cached before these fields existed still parse.
+   */
+  /** Transactions on the busiest UTC day, newest first. */
+  busiestDayTxs?: XrayTxRef[];
+  /** Recent transactions this wallet paid the fee for, highest fee first (newest first on ties). */
+  paidTxList?: XrayTxRef[];
+  /** Recent transactions that changed the most-traded token's balance, newest first. */
+  mostTradedTxs?: XrayTxRef[];
+  /** The oldest transaction the signature scan reached. */
+  earliestTx?: XrayTxRef | null;
   /** This calendar year (UTC) from the signature scan, for Wallet Wrapped. `capped`: the scan hit its limit inside the year. */
   year?: XrayYearStats;
 };
+
+/** One transaction in a stat list. `blockTime` is Unix seconds; `feeLamports` only on the fees list. */
+export type XrayTxRef = { signature: string; blockTime: number | null; feeLamports?: number };
+
+/** Most rows any one stat list carries in the report (and the public API response). */
+export const XRAY_STAT_LIST_CAP = 25;
 
 export type XrayYearStats = {
   year: number;
@@ -319,14 +338,22 @@ export function parseSignatures(rpc: unknown): SignatureRow[] {
     .filter((row): row is SignatureRow => row !== null);
 }
 
-export type TxSummary = { feeLamports: number; feePayer: string | null; mintsTouched: string[] };
+export type TxSummary = {
+  feeLamports: number;
+  feePayer: string | null;
+  mintsTouched: string[];
+  /** First signature and block time, when the payload carries them (both getTransaction and the batch call do). */
+  signature?: string;
+  blockTime?: number | null;
+};
 
 /** getTransaction (jsonParsed) → fee, fee payer, and the mints whose balance changed for `owner`. */
 export function parseTransaction(rpc: unknown, owner: string): TxSummary | null {
   const result = asRecord(asRecord(rpc)?.result);
   if (!result) return null;
   const meta = asRecord(result.meta);
-  const keys = asArray(asRecord(asRecord(result.transaction)?.message)?.accountKeys);
+  const transaction = asRecord(result.transaction);
+  const keys = asArray(asRecord(transaction?.message)?.accountKeys);
   const first = keys[0];
   const feePayer = asString(first) ?? asString(asRecord(first)?.pubkey);
   const balances = new Map<string, { pre: number; post: number }>();
@@ -346,7 +373,55 @@ export function parseTransaction(rpc: unknown, owner: string): TxSummary | null 
   read(meta?.preTokenBalances, "pre");
   read(meta?.postTokenBalances, "post");
   const mintsTouched = [...balances.entries()].filter(([, v]) => Math.abs(v.post - v.pre) > 0).map(([mint]) => mint);
-  return { feeLamports: asNumber(meta?.fee) ?? 0, feePayer, mintsTouched };
+  const summary: TxSummary = { feeLamports: asNumber(meta?.fee) ?? 0, feePayer, mintsTouched };
+  const signature = asString(asArray(transaction?.signatures)[0]);
+  if (signature) {
+    summary.signature = signature;
+    summary.blockTime = asNumber(result.blockTime) ?? null;
+  }
+  return summary;
+}
+
+/** Newest first; rows without a time sort last. */
+function byNewest(a: XrayTxRef, b: XrayTxRef): number {
+  return (b.blockTime ?? -Infinity) - (a.blockTime ?? -Infinity);
+}
+
+/** Signatures on one UTC day (YYYY-MM-DD), newest first, capped. */
+export function busiestDayList(signatures: SignatureRow[], date: string, cap = XRAY_STAT_LIST_CAP): XrayTxRef[] {
+  return signatures
+    .filter((row) => row.blockTime !== null && row.blockTime > 0 && new Date(row.blockTime * 1000).toISOString().slice(0, 10) === date)
+    .map((row) => ({ signature: row.signature, blockTime: row.blockTime }))
+    .sort(byNewest)
+    .slice(0, cap);
+}
+
+/** Transactions `address` paid the fee for, highest fee first (newest first on ties), capped. */
+export function paidTxList(address: string, txs: Array<TxSummary | null>, cap = XRAY_STAT_LIST_CAP): XrayTxRef[] {
+  return txs
+    .filter((tx): tx is TxSummary & { signature: string } => Boolean(tx?.signature) && tx!.feePayer === address)
+    .map((tx) => ({ signature: tx.signature, blockTime: tx.blockTime ?? null, feeLamports: tx.feeLamports }))
+    .sort((a, b) => b.feeLamports - a.feeLamports || byNewest(a, b))
+    .slice(0, cap);
+}
+
+/** Transactions that changed `mint`'s balance for the wallet, newest first, capped. */
+export function mintTxList(mint: string, txs: Array<TxSummary | null>, cap = XRAY_STAT_LIST_CAP): XrayTxRef[] {
+  return txs
+    .filter((tx): tx is TxSummary & { signature: string } => Boolean(tx?.signature) && tx!.mintsTouched.includes(mint))
+    .map((tx) => ({ signature: tx.signature, blockTime: tx.blockTime ?? null }))
+    .sort(byNewest)
+    .slice(0, cap);
+}
+
+/** The oldest signature with a block time, or null. */
+export function earliestTxRef(signatures: SignatureRow[]): XrayTxRef | null {
+  let oldest: SignatureRow | null = null;
+  for (const row of signatures) {
+    if (row.blockTime === null || row.blockTime <= 0) continue;
+    if (!oldest || row.blockTime < (oldest.blockTime as number)) oldest = row;
+  }
+  return oldest ? { signature: oldest.signature, blockTime: oldest.blockTime } : null;
 }
 
 const WSOL = "So11111111111111111111111111111111111111112";
@@ -392,6 +467,10 @@ export function computeStats(input: {
     oldestIsFirst: input.signatures.length < input.signatureLimit,
     busiestDay,
     mostTraded,
+    busiestDayTxs: busiestDay ? busiestDayList(input.signatures, busiestDay.date) : [],
+    paidTxList: paidTxList(input.address, input.txs),
+    mostTradedTxs: mostTraded ? mintTxList(mostTraded.mint, input.txs) : [],
+    earliestTx: earliestTxRef(input.signatures),
     year: computeYearStats(input.signatures, input.signatureLimit),
   };
 }
