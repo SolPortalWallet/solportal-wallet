@@ -15,7 +15,7 @@ import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { SectionLabel, TokenMark } from "@/components/vela/ui";
-import { NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
+import { CardNetworkBadge, NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -147,7 +147,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
         address={address}
         onCopy={copy}
         identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Open Mainnet Wallet", onClick: () => setMore("mainnet") }}
-        badge={<LiveBadge />}
+        badge={<CardNetworkBadge network="mainnet" />}
         amount={amount}
         change={change}
         chart={showChart ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
@@ -285,15 +285,6 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
 }
 
 const OTHER_PRICE_MINTS = MAINNET_OTHER_CHAINS.map((coin) => coin.priceMint);
-
-/** Solid so it reads on every card skin, light or dark. */
-function LiveBadge() {
-  return (
-    <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e0b86a]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">
-      <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> Mainnet
-    </span>
-  );
-}
 
 /** Live market quotes for the pinned coins, keyed by mint. Fallback (placeholder) prices are skipped. */
 function pinnedQuotes(market: ReturnType<typeof useMarket>): Record<string, { priceUsd: number | null; icon: string | null; change24hPct: number | null }> {

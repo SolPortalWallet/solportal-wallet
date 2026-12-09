@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
-import { Copy, Droplets, ExternalLink, Flame, FlaskConical, ImagePlus, RefreshCw, Send } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, Droplets, ExternalLink, Flame, FlaskConical, ImagePlus, RefreshCw } from "lucide-react";
 import {
   airdrop,
   balanceSol,
@@ -31,6 +31,9 @@ import { incineratorFeeBps } from "@/lib/vela/incinerator";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { useVela } from "@/lib/vela/store";
 import { PageBar } from "@/components/vela/more-ui";
+import { BalanceCard } from "@/components/vela/balance-card";
+import { Quick } from "@/components/vela/home";
+import { CardNetworkBadge } from "@/components/vela/mainnet-ui";
 import { DangerButton, GhostButton, PercentChips, percentAmount, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 
 const NETWORK_FEE = 0.000005;
@@ -39,7 +42,7 @@ type Busy = null | "airdrop" | "send" | "mint" | "nft" | "junk" | "burn";
 
 function errText(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
-  if (/cooldown/i.test(message)) return "You already got free SOL this hour. Try faucet.solana.com for more.";
+  if (/cooldown/i.test(message)) return "You already got test SOL this hour. Try faucet.solana.com for more.";
   if (/faucet|airdrop|429/i.test(message)) return "The in-app faucet is unavailable right now. Use faucet.solana.com with your copied address.";
   if (/load failed|failed to fetch|networkerror|network request failed/i.test(message))
     return "Connection dropped. Pull to refresh and try again; nothing was sent.";
@@ -126,18 +129,22 @@ export default function DevnetPage() {
           <div className="grid size-14 place-items-center rounded-full border border-line bg-surface">
             <FlaskConical className="size-6 text-accent" />
           </div>
-          <h2 className="mt-4 text-2xl font-semibold text-balance">Try SolPortal on a real network</h2>
+          <span className="mt-4 inline-flex w-fit items-center gap-1.5 rounded-full border border-[#5fd4c4]/60 bg-[#5fd4c4]/10 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-widest text-[#5fd4c4] uppercase">
+            <span className="size-1.5 rounded-full bg-[#5fd4c4]" aria-hidden /> Devnet · test SOL
+          </span>
+          <h2 className="mt-3 text-2xl font-semibold text-balance">Practice on Solana devnet</h2>
           <p className="mt-2 text-sm text-pretty text-muted">
-            Devnet is Solana's public test network. You get a real key, real signatures and real transactions you can check on Solscan, but
-            the SOL is free play money.
+            Devnet is Solana&apos;s public test network. You get a real key and real signatures you can check on Solscan, but devnet SOL has
+            no value and never touches Mainnet.
           </p>
           <ul className="mt-4 space-y-2 text-sm">
-            <li>• Get free devnet SOL</li>
-            <li>• Send and receive SOL</li>
+            <li>• Get devnet test SOL from the faucet</li>
+            <li>• Send and receive test SOL</li>
             <li>• Mint a test NFT and send it to a friend</li>
+            <li>• Try the Incinerator on test junk</li>
           </ul>
           <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">
-            The devnet key is stored in this browser only. Never send real (mainnet) SOL to it.
+            The devnet key is stored in this browser. Never send real (Mainnet) SOL to it.
           </p>
           <div className="mt-5">
             <PrimaryButton onClick={() => setKeypair(createKeypair())}>Create devnet wallet</PrimaryButton>
@@ -152,6 +159,12 @@ export default function DevnetPage() {
   const canSend = isValidAddress(to) && value > 0 && balance !== null && value + NETWORK_FEE <= balance;
   const nftTarget = mode && typeof mode === "object" ? mode.nft : null;
   const feeBps = incineratorFeeBps();
+  function copyAddress() {
+    navigator.clipboard?.writeText(address).then(
+      () => setToast("Devnet address copied"),
+      () => setToast("Couldn't copy the address"),
+    );
+  }
 
   return (
     <div>
@@ -164,52 +177,62 @@ export default function DevnetPage() {
         }
       />
       <div className="px-5 pt-4 pb-10">
-        <div className="rounded-card border border-line bg-surface p-4">
-          <div className="flex items-center justify-between">
-            <span className="rounded-full border border-accent/50 px-2 py-0.5 font-mono text-[10px] tracking-widest text-accent uppercase">Devnet · live</span>
-            <a href={explorerAccount(address)} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-muted">
-              Solscan <ExternalLink className="size-3" />
+        <BalanceCard
+          label="Devnet · test SOL · no real value"
+          address={address}
+          onCopy={copyAddress}
+          identity={{ name: "Devnet wallet", label: "Copy devnet address", onClick: copyAddress }}
+          badge={<CardNetworkBadge network="devnet" />}
+          amount={balance === null ? "…" : `${formatAmt(balance, 4)} SOL`}
+          change={{ text: "Test SOL on Solana devnet", up: null }}
+          footer={
+            <a href={explorerAccount(address)} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-xs opacity-80">
+              View on Solscan <ExternalLink className="size-3" aria-hidden />
             </a>
-          </div>
-          <p className="mt-3 text-3xl font-semibold tabular-nums">{balance === null ? "…" : `${formatAmt(balance, 4)} SOL`}</p>
-          <button
-            type="button"
+          }
+        />
+
+        <div className="mt-6 grid grid-cols-4 gap-2">
+          <Quick
+            icon={<Droplets className="size-4" />}
+            label={busy === "airdrop" ? "…" : "Get SOL"}
+            onClick={() => {
+              if (busy !== null) return;
+              if (inAppFaucet) {
+                void run("airdrop", () => airdrop(keypair.publicKey), "Devnet test SOL received");
+                return;
+              }
+              navigator.clipboard?.writeText(address).catch(() => {});
+              window.open(PUBLIC_FAUCET, "_blank", "noopener");
+              setFaucetHint(true);
+              setToast("Address copied. Paste it on the Solana faucet.");
+            }}
+          />
+          <Quick
+            icon={<ArrowUpRight className="size-4" />}
+            label="Send"
+            onClick={() => {
+              if (busy !== null) return;
+              setMode("send");
+              setConfirming(false);
+            }}
+          />
+          <Quick
+            icon={<ArrowDownLeft className="size-4" />}
+            label="Receive"
             onClick={() => {
               navigator.clipboard?.writeText(address).catch(() => {});
-              setToast("Devnet address copied");
+              setToast("Address copied. Share it to receive devnet SOL or NFTs.");
             }}
-            className="mt-1 flex items-center gap-1.5 font-mono text-xs text-muted"
-          >
-            {shortAddr(address)} <Copy className="size-3" />
-          </button>
-          <div className="mt-4 grid grid-cols-3 gap-2 whitespace-nowrap">
-            <GhostButton
-              disabled={busy !== null}
-              onClick={() => {
-                if (inAppFaucet) {
-                  void run("airdrop", () => airdrop(keypair.publicKey), "Free devnet SOL received");
-                  return;
-                }
-                navigator.clipboard?.writeText(address).catch(() => {});
-                window.open(PUBLIC_FAUCET, "_blank", "noopener");
-                setFaucetHint(true);
-                setToast("Address copied. Paste it on the Solana faucet.");
-              }}
-            >
-              <Droplets className="mr-1 size-4" /> {busy === "airdrop" ? "…" : "Get SOL"}
-            </GhostButton>
-            <GhostButton disabled={busy !== null} onClick={() => { setMode("send"); setConfirming(false); }}>
-              <Send className="mr-1 size-4" /> Send
-            </GhostButton>
-            <GhostButton
-              onClick={() => {
-                navigator.clipboard?.writeText(address).catch(() => {});
-                setToast("Address copied. Share it to receive SOL or NFTs.");
-              }}
-            >
-              <Copy className="mr-1 size-4" /> Receive
-            </GhostButton>
-          </div>
+          />
+          <Quick
+            icon={<ImagePlus className="size-4" />}
+            label={busy === "mint" ? "Minting…" : "Mint NFT"}
+            onClick={() => {
+              if (busy !== null) return;
+              void run("mint", async () => (await mintTestNft(keypair)).signature, "Test NFT minted");
+            }}
+          />
         </div>
 
         {faucetHint ? (

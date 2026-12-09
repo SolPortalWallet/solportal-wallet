@@ -19,7 +19,7 @@ import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
 import { BackupNudge } from "@/components/vela/backup";
 import { MainnetHome } from "@/components/vela/mainnet-home";
-import { NetworkPill } from "@/components/vela/mainnet-ui";
+import { CardNetworkBadge, NetworkPill } from "@/components/vela/mainnet-ui";
 import { needsPlaygroundWallet, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
@@ -62,6 +62,11 @@ function hasMainnetVault(): boolean {
   }
 }
 
+/**
+ * Home in the Playground (Demo): the same layout as the Mainnet Home (balance card in USD with the
+ * chart, SOL line, quick actions, banners, asset list where a tap opens Swap, Incinerator) but every
+ * balance is practice funds and nothing broadcasts. The card carries a DEMO badge, never MAINNET.
+ */
 function SandboxHome({ net }: { net: WalletNetworkState }) {
   const wallet = useVela((state) => state.wallet);
   const holdings = useVela((state) => state.holdings);
@@ -102,33 +107,42 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
     return !isDeadCoin({ symbol: token.symbol, mint: token.mint, amount, valueUsd });
   });
   const rows = heldRows.filter((token) => matchesQuery(query, token));
+  const sol = holdings.SOL ?? 0;
 
   return (
     <div className="px-5 pt-5 pb-6">
-      {net.showPill ? (
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <SectionLabel>Practice mode</SectionLabel>
-          <NetworkPill network={net.network} onChange={net.setNetwork} />
-        </div>
-      ) : null}
+      <div className="mb-3 flex items-center justify-between gap-2" data-testid="demo-home-strip">
+        <span className="inline-flex min-w-0 items-center gap-2">
+          <SectionLabel>Demo</SectionLabel>
+          <span className="truncate text-xs text-muted">Practice funds · nothing broadcasts</span>
+        </span>
+        {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
+      </div>
+
+      <BackupNudge />
+
       <BalanceCard
-        label="Sandbox · nothing broadcasts"
+        label="Demo · practice funds · nothing broadcasts"
         address={wallet?.address ?? null}
         onCopy={() => {
           if (!wallet) return;
           void navigator.clipboard?.writeText(wallet.address);
-          setToast("Simulated address copied. Do not send real funds.");
+          setToast("Demo address copied. Do not send real funds to it.");
         }}
+        badge={<CardNetworkBadge network="demo" />}
         amount={formatUsd(total)}
         change={total > 0 ? describeChange(history, range) : null}
         chart={total > 0 ? (theme) => <PortfolioChart history={history} range={range} onRange={setRange} theme={theme} /> : undefined}
+        footer={
+          <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
+            <span>{formatAmt(sol, 4)} SOL · practice</span>
+          </div>
+        }
       />
 
-      <BackupNudge />
-
       {total > 0 ? null : (
-        <button className="mt-3 text-sm text-accent" onClick={restoreSandbox}>
-          Restore sandbox balances
+        <button type="button" className="mt-3 text-sm text-accent" onClick={restoreSandbox}>
+          Reset practice funds
         </button>
       )}
 
@@ -154,44 +168,41 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           query.trim() ? (
             isSolanaAddress(query) ? null : <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
           ) : (
-            <li className="px-4 py-6 text-sm text-muted">No tokens left in the sandbox.</li>
+            <li className="px-4 py-6 text-sm text-muted">No practice funds left. Tap Reset practice funds above.</li>
           )
         ) : (
           rows.map((token) => {
             const amount = holdings[token.symbol] ?? 0;
             const quote = market.tokens[token.symbol];
             const price = quote?.priceUsd ?? token.priceUsd;
+            const image = quote?.image ?? customTokenLookup(token.symbol)?.image ?? null;
             return (
               <AssetRow
                 key={token.symbol}
                 mint={token.mint}
                 symbol={token.symbol}
                 name={token.name}
-                image={quote?.image ?? customTokenLookup(token.symbol)?.image}
+                image={image}
                 amount={amount}
                 usd={amount * price}
                 priceUsd={price}
                 change24hPct={quote?.change24hPct ?? null}
                 token2022={token.standard === "token-2022"}
-                onClick={() =>
-                  setSheet({
-                    kind: "asset",
-                    amount,
-                    token: {
-                      symbol: token.symbol,
-                      name: token.name,
-                      mint: token.mint,
-                      decimals: token.decimals,
-                      priceUsd: price,
-                      change24hPct: quote?.change24hPct ?? null,
-                      image: quote?.image ?? customTokenLookup(token.symbol)?.image ?? null,
-                    },
-                  })
-                }
+                onClick={() => {
+                  // Same as Mainnet Home: tap a coin to buy it with Swap (SOL itself: buy with USDC). Practice funds only.
+                  const isSol = token.symbol === "SOL";
+                  openSwap({
+                    input: isSol ? "USDC" : "SOL",
+                    output: token.symbol,
+                    buy: true,
+                    token: { symbol: token.symbol, name: token.name, mint: token.mint, decimals: token.decimals, priceUsd: price, image },
+                  });
+                }}
               />
             );
           })
         )}
+        {rows.length > 0 ? <li className="px-4 py-3 text-xs text-muted">Tap a coin to practice buying it with Swap.</li> : null}
       </ul>
 
       <div id="incinerator" className="scroll-mt-4">

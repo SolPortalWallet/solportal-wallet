@@ -79,6 +79,26 @@ export function MainnetBadge({ label = "Mainnet · beta" }: { label?: string }) 
   );
 }
 
+/**
+ * Network chip next to the address on the Home balance card. Solid so it reads on every card skin,
+ * light or dark. Mainnet is gold; Demo (Playground, practice funds) and Devnet (test SOL) are teal so
+ * a practice wallet never looks like the real one.
+ */
+export function CardNetworkBadge({ network }: { network: "mainnet" | "demo" | "devnet" }) {
+  const label = network === "mainnet" ? "Mainnet" : network === "demo" ? "Demo" : "Devnet";
+  const tone =
+    network === "mainnet" ? "border-[#e0b86a]/70 text-[#e0b86a]" : "border-[#5fd4c4]/70 text-[#5fd4c4]";
+  const dot = network === "mainnet" ? "bg-[#e0b86a]" : "bg-[#5fd4c4]";
+  return (
+    <span
+      data-testid={`card-badge-${network}`}
+      className={`inline-flex h-7 items-center gap-1.5 rounded-full border bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest uppercase ${tone}`}
+    >
+      <span className={`size-1.5 rounded-full ${dot}`} aria-hidden /> {label}
+    </span>
+  );
+}
+
 export const OBSERVATORY_URL = "https://developer.mozilla.org/en-US/observatory/analyze?host=app.solportalwallet.com";
 
 /** Free third-party security grade (Mozilla HTTP Observatory, A+ on 2026-12-04). Links to the live report. */
