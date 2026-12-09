@@ -42,7 +42,6 @@ import {
   Flame,
   Send,
   UserPlus,
-  FileText,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
@@ -275,7 +274,7 @@ function MoreRoot() {
             onClick={() => setMore("sites")}
           />
           <SettingsRow
-            icon={Send}
+            art="sites" icon={Send}
             tone="emerald"
             title="Claim links"
             subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
@@ -307,8 +306,6 @@ function MoreRoot() {
           <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
           <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
-          <SettingsRow icon={FileText} tone="slate" title="Terms of Service" onClick={() => window.open("/terms.html", "_blank", "noopener")} />
-          <SettingsRow icon={FileText} tone="slate" title="Privacy policy" onClick={() => window.open("/privacy.html", "_blank", "noopener")} />
           {mainnetVault ? (
             <SettingsRow
               art="practice" icon={FlaskConical}
@@ -383,6 +380,10 @@ function MoreRoot() {
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
             A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. Playground lets you practice with test SOL first.
+          </p>
+          <p className="mt-4 flex gap-4 text-xs">
+            <a href="/terms.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Terms of Service</a>
+            <a href="/privacy.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Privacy policy</a>
           </p>
         </Overlay>
       ) : null}
