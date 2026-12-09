@@ -1,16 +1,18 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * More > Claim links (beta): send SOL or USDC as a link, see "My claim links", take back unclaimed.
- * More > Invite friends: the wallet's referral link (InviteCard, also shown on this page).
+ * More > Invite friends: the wallet's referral link (InviteCard, also shown on this page). Only with
+ * VITE_REFERRAL_LINKS=true; off by default, so no referral UI shows.
  *
- * Devnet is the default. Mainnet goes through the mainnet beta path: unlocked SolPortal wallet,
- * 0.5 SOL of value per link, simulation before signing, and the funding guard in claim-link.ts
- * re-checks the exact bytes before the key signs. The link secret stays in this tab's memory and,
+ * DEVNET-ONLY FOR NOW. Mainnet is unreachable unless VITE_CLAIM_LINKS_MAINNET=true (off by default);
+ * claim-link.ts also refuses mainnet in code. With the flag on, mainnet goes through the mainnet beta
+ * path: unlocked SolPortal wallet, 0.5 SOL of value per link, simulation before signing, and the
+ * funding guard in claim-link.ts re-checks the exact bytes before the key signs. The link secret stays in this tab's memory and,
  * sealed, in this device's storage. It is never sent to a server.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Link2, Share2, Undo2 } from "lucide-react";
+import { Copy, Link2, MessageCircle, Share2, Undo2 } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -19,6 +21,8 @@ import { useMarket } from "@/lib/vela/use-market";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
+  CLAIM_DEVNET_ONLY_MESSAGE,
+  assertClaimNetworkAllowed,
   buildClaimUrl,
   buildFundTx,
   checkClaimAmount,
@@ -32,6 +36,7 @@ import {
   fundPlan,
   newClaimSeed,
   parseAmountRaw,
+  sendInXDmUrl,
   shareOnXUrl,
   tokenDecimals,
   type ClaimNetwork,
@@ -44,6 +49,7 @@ import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { addClaimLink, markTakenBack, readClaimLinks, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
+import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -52,6 +58,7 @@ async function devnetLib() {
 }
 
 async function connFor(network: ClaimNetwork): Promise<Connection> {
+  assertClaimNetworkAllowed(network);
   return network === "mainnet" ? (await loadMainnet()).mainnetConnection() : (await devnetLib()).devnetConnection();
 }
 
@@ -126,6 +133,14 @@ export function InviteCard({ address }: { address: string | null }) {
 
 export function InvitePage() {
   const address = useReferralAddress();
+  if (!referralLinksEnabled()) {
+    return (
+      <div className="pb-10">
+        <PageBar title="Invite friends" />
+        <p className="mx-4 mt-4 rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">Referral links are not available yet.</p>
+      </div>
+    );
+  }
   return (
     <div className="pb-10">
       <PageBar title="Invite friends" />
@@ -160,11 +175,14 @@ type Review = {
 type Made = { url: string; handle: string | null; network: ClaimNetwork; signature: string };
 
 export default function ClaimLinksPage() {
+  const mainnetOn = claimLinksMainnetEnabled();
+  const referralsOn = referralLinksEnabled();
   const setToast = useVela((state) => state.setToast);
   const { vault, keypair, ready } = useWalletNetwork();
   const market = useMarket();
   const solPrice = market.tokens.SOL?.priceUsd ?? null;
   const referralAddress = useReferralAddress();
+  const networks: ClaimNetwork[] = mainnetOn ? ["devnet", "mainnet"] : ["devnet"];
 
   const [network, setNetwork] = useState<ClaimNetwork>("devnet");
   const [token, setToken] = useState<ClaimToken>("SOL");
@@ -177,7 +195,7 @@ export default function ClaimLinksPage() {
   const [made, setMade] = useState<Made | null>(null);
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
-  const [status, setStatus] = useState<Record<string, ClaimStatus | "error">>({});
+  const [status, setStatus] = useState<Record<string, ClaimStatus | "error" | "blocked">>({});
 
   useEffect(() => {
     void devnetLib().then((d) => setDevnetKp(d.loadKeypair()));
@@ -185,9 +203,10 @@ export default function ClaimLinksPage() {
   }, []);
 
   const refreshStatus = useCallback(async (list: ClaimLinkRecord[]) => {
-    const next: Record<string, ClaimStatus | "error"> = {};
+    const next: Record<string, ClaimStatus | "error" | "blocked"> = {};
     await Promise.all(
       list.map(async (r) => {
+        if (r.network === "mainnet" && !mainnetOn) return void (next[r.id] = "blocked");
         try {
           next[r.id] = claimStatus(await readClaimHoldings(await connFor(r.network), r.network, r.claimAddress));
         } catch {
@@ -196,13 +215,13 @@ export default function ClaimLinksPage() {
       }),
     );
     setStatus(next);
-  }, []);
+  }, [mainnetOn]);
   useEffect(() => {
     if (links.length) void refreshStatus(links);
   }, [links, refreshStatus]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
-  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice });
+  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
   const sender = network === "mainnet" ? (keypair?.publicKey.toBase58() ?? null) : (devnetKp?.publicKey.toBase58() ?? null);
 
   function reset() {
@@ -215,6 +234,7 @@ export default function ClaimLinksPage() {
     setBusy("review");
     setError(null);
     try {
+      assertClaimNetworkAllowed(network, mainnetOn);
       const seed = newClaimSeed();
       const claimAddress = claimKeypair(seed).publicKey.toBase58();
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw });
@@ -256,8 +276,10 @@ export default function ClaimLinksPage() {
     setError(null);
     const { plan, seed, priority } = review;
     try {
-      const fragment = encodeClaimFragment({ network: plan.network, seed });
-      const ref = readWalletRef()?.code ?? null;
+      assertClaimNetworkAllowed(plan.network, mainnetOn);
+      const fragment = encodeClaimFragment({ network: plan.network, seed }, mainnetOn);
+      // Claim links carry no referral code unless referral links are on.
+      const ref = referralsOn ? (readWalletRef()?.code ?? null) : null;
       // Keep the link (sealed) BEFORE funding, so closing the tab mid-send can't lose the funds.
       const rec: ClaimLinkRecord = {
         v: 1,
@@ -293,7 +315,7 @@ export default function ClaimLinksPage() {
         signature = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
         await d.confirmDevnet(signature);
       }
-      setMade({ url: buildClaimUrl(fragment, ref), handle: rec.handle, network: plan.network, signature });
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), handle: rec.handle, network: plan.network, signature });
       setReview(null);
       setAmount("");
       setHandle("");
@@ -306,10 +328,15 @@ export default function ClaimLinksPage() {
     }
   }
 
+  function claimNetworkAllowedHere(n: ClaimNetwork): boolean {
+    return n === "devnet" || mainnetOn;
+  }
+
   async function copyLink(r: ClaimLinkRecord) {
+    if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
     try {
       const fragment = await openSecret(r.secret);
-      const ok = await copyText(buildClaimUrl(fragment, r.ref));
+      const ok = await copyText(buildClaimUrl(fragment, r.ref, undefined, referralsOn));
       setToast(ok ? "Claim link copied" : "Couldn't copy");
     } catch (e) {
       setToast(e instanceof Error ? e.message : "Couldn't open this link");
@@ -317,6 +344,7 @@ export default function ClaimLinksPage() {
   }
 
   async function takeBack(r: ClaimLinkRecord) {
+    if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
     const to = r.network === "mainnet" ? vault?.address : devnetKp?.publicKey.toBase58();
     if (!to) return setToast(r.network === "mainnet" ? "Open your Mainnet wallet to take this back" : "Make a devnet wallet to take this back");
     setBusy(`back:${r.id}`);
@@ -345,19 +373,22 @@ export default function ClaimLinksPage() {
     }
   }
 
-  const needsUnlock = network === "mainnet" && !keypair;
+  const needsUnlock = mainnetOn && network === "mainnet" && !keypair;
   const decimals = tokenDecimals(token);
 
   return (
     <div className="pb-10">
-      <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
+      <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">{mainnetOn ? "Beta" : "Devnet"}</span>} />
       <div className="px-4">
         <p className="mt-4 text-sm text-pretty text-muted">
-          Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Cash out coming soon.
+          {mainnetOn
+            ? "Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Cash out coming soon."
+            : "Send test SOL or USDC to anyone with a link. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Claim links are devnet-only for now: test tokens with no value."}
         </p>
 
+        {mainnetOn ? (
         <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Network">
-          {(["devnet", "mainnet"] as const).map((n) => (
+          {networks.map((n) => (
             <button
               key={n}
               type="button"
@@ -374,7 +405,8 @@ export default function ClaimLinksPage() {
             </button>
           ))}
         </div>
-        {network === "mainnet" ? (
+        ) : null}
+        {mainnetOn && network === "mainnet" ? (
           <div className="mt-3">
             <MainnetBadge label="Mainnet · claim links beta" />
             <p className="mt-2 text-xs text-muted">Up to 0.5 SOL of value per link. Every link is simulated before you sign.</p>
@@ -392,6 +424,9 @@ export default function ClaimLinksPage() {
               </GhostButton>
               <GhostButton type="button" onClick={() => window.open(shareOnXUrl(made.url, made.handle), "_blank", "noopener,noreferrer")}>
                 <Share2 className="mr-2 size-4" aria-hidden /> Share on X
+              </GhostButton>
+              <GhostButton type="button" className="col-span-2" onClick={() => window.open(sendInXDmUrl(made.url), "_blank", "noopener,noreferrer")}>
+                <MessageCircle className="mr-2 size-4" aria-hidden /> Send in X DM
               </GhostButton>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
@@ -470,7 +505,7 @@ export default function ClaimLinksPage() {
             <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
               {links.map((r) => {
                 const s = status[r.id];
-                const label = r.takenBack && s === "empty" ? "Taken back" : s === "empty" ? "Claimed" : s === "unclaimed" ? "Unclaimed" : s === "error" ? "Can't check" : "Checking…";
+                const label = s === "blocked" ? "Devnet-only for now" : r.takenBack && s === "empty" ? "Taken back" : s === "empty" ? "Claimed" : s === "unclaimed" ? "Unclaimed" : s === "error" ? "Can't check" : "Checking…";
                 return (
                   <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
@@ -508,7 +543,7 @@ export default function ClaimLinksPage() {
           )}
         </section>
 
-        <InviteCard address={referralAddress} />
+        {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
     </div>
   );

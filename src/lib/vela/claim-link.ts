@@ -13,8 +13,9 @@
  * The seed is never sent to a server, logged, or put in analytics (claim-scrub.ts guards the paths
  * that read URLs). RPC calls carry only the one-time PUBLIC key and signed transactions.
  *
- * Mainnet: beta only, capped at MAINNET_BETA_CAP_SOL (0.5 SOL) of value per link, simulated before
- * signing. Devnet is the default network on the Claim links page.
+ * DEVNET-ONLY FOR NOW. Mainnet is refused in code (making, funding, and claiming a c1m link) unless
+ * VITE_CLAIM_LINKS_MAINNET is "true" (claim-flags.ts, off by default). With the flag on, mainnet is
+ * capped at MAINNET_BETA_CAP_SOL (0.5 SOL) of value per link and simulated before signing.
  */
 import { Buffer } from "buffer";
 import {
@@ -34,6 +35,7 @@ import {
   getAssociatedTokenAddressSync,
 } from "@/lib/vela/spl-lite";
 import { MAINNET_BETA_CAP_SOL } from "../../../extension/src/shared/networks.ts";
+import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
@@ -70,6 +72,20 @@ export const SWEEP_FEE_LAMPORTS = 5_000 + Math.ceil((SWEEP_CU_LIMIT * SWEEP_CU_P
 /** Extra SOL the sender puts in every link so the receiver's sweep pays its own fee. */
 export const SWEEP_FEE_RESERVE_LAMPORTS = 10_000;
 
+/* ---------------- network gate ---------------- */
+
+export const CLAIM_DEVNET_ONLY_MESSAGE = "Claim links are devnet-only for now.";
+
+/** True when claim links may use `network`. Mainnet needs VITE_CLAIM_LINKS_MAINNET=true. */
+export function claimNetworkAllowed(network: ClaimNetwork, mainnetEnabled: boolean = claimLinksMainnetEnabled()): boolean {
+  return network === "devnet" || (network === "mainnet" && mainnetEnabled);
+}
+
+/** Throws the plain "devnet-only" message for a network claim links may not use. */
+export function assertClaimNetworkAllowed(network: ClaimNetwork, mainnetEnabled: boolean = claimLinksMainnetEnabled()): void {
+  if (!claimNetworkAllowed(network, mainnetEnabled)) throw new Error(CLAIM_DEVNET_ONLY_MESSAGE);
+}
+
 /* ---------------- link format ---------------- */
 
 const NET_LETTER: Record<ClaimNetwork, string> = { mainnet: "m", devnet: "d" };
@@ -89,7 +105,8 @@ export function claimKeypair(seed: Uint8Array): Keypair {
 }
 
 /** Fragment payload, "c1" + network letter + base58(seed). Base58 via PublicKey: any 32 bytes encode. */
-export function encodeClaimFragment(secret: ClaimSecret): string {
+export function encodeClaimFragment(secret: ClaimSecret, mainnetEnabled: boolean = claimLinksMainnetEnabled()): string {
+  assertClaimNetworkAllowed(secret.network, mainnetEnabled);
   if (secret.seed.length !== 32) throw new Error("Claim seed must be 32 bytes.");
   return `c1${NET_LETTER[secret.network]}${new PublicKey(secret.seed).toBase58()}`;
 }
@@ -112,9 +129,12 @@ export function decodeClaimFragment(fragment: string | null | undefined): ClaimS
   return { network: m[1] === "m" ? "mainnet" : "devnet", seed };
 }
 
-/** Full link. The referral code (public, optional) goes in the query; the secret ONLY in the fragment. */
-export function buildClaimUrl(fragment: string, ref?: string | null, origin = CLAIM_ORIGIN): string {
-  const q = ref && /^sp-[a-z2-7]{10}$/.test(ref) ? `?ref=${ref}` : "";
+/**
+ * Full link. The referral code (public, optional) goes in the query; the secret ONLY in the fragment.
+ * No ref at all unless referral links are on (VITE_REFERRAL_LINKS).
+ */
+export function buildClaimUrl(fragment: string, ref?: string | null, origin = CLAIM_ORIGIN, referralsEnabled: boolean = referralLinksEnabled()): string {
+  const q = referralsEnabled && ref && /^sp-[a-z2-7]{10}$/.test(ref) ? `?ref=${ref}` : "";
   return `${origin}/claim${q}#${fragment}`;
 }
 
@@ -129,6 +149,13 @@ export function shareOnXUrl(link: string, handle?: string | null): string {
   const h = cleanHandle(handle);
   const text = `${h ? `${h} ` : ""}I sent you crypto with a SolPortal claim link. Open it to claim.`;
   return `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}`;
+}
+
+export const X_DM_TEXT = "I sent you crypto with SolPortal. Open this link to claim it:";
+
+/** X DM compose with neutral text and the link. Opened in a new tab only; nothing is sent to a server. */
+export function sendInXDmUrl(link: string): string {
+  return `https://x.com/messages/compose?text=${encodeURIComponent(`${X_DM_TEXT} ${link}`)}`;
 }
 
 /* ---------------- amounts and limits ---------------- */
@@ -168,8 +195,9 @@ export type LimitCheck = { ok: true } | { ok: false; reason: string };
  * Mainnet: the link's value must fit the 0.5 SOL beta cap (USDC valued at the live SOL price;
  * no price means no link, since the cap can't be checked).
  */
-export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimToken; amountRaw: bigint | null; solPriceUsd: number | null; rentMinLamports?: number }): LimitCheck {
+export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimToken; amountRaw: bigint | null; solPriceUsd: number | null; rentMinLamports?: number; mainnetEnabled?: boolean }): LimitCheck {
   const { network, token, amountRaw } = input;
+  if (!claimNetworkAllowed(network, input.mainnetEnabled ?? claimLinksMainnetEnabled())) return { ok: false, reason: CLAIM_DEVNET_ONLY_MESSAGE };
   if (amountRaw === null || amountRaw <= 0n) return { ok: false, reason: "Enter an amount." };
   const rentMin = input.rentMinLamports ?? SYSTEM_RENT_LAMPORTS;
   if (fundingLamports(token, amountRaw) < rentMin) {
@@ -201,12 +229,14 @@ export type FundPlan = {
   lamports: number;
 };
 
-export function fundPlan(input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint }): FundPlan {
+export function fundPlan(input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint }, mainnetEnabled: boolean = claimLinksMainnetEnabled()): FundPlan {
+  assertClaimNetworkAllowed(input.network, mainnetEnabled);
   return { ...input, lamports: fundingLamports(input.token, input.amountRaw) };
 }
 
 /** The sender's funding transaction: SOL to the one-time account, plus (USDC) its token account and the tokens. */
-export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash: string, lastValidBlockHeight: number): Transaction {
+export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
+  assertClaimNetworkAllowed(plan.network, mainnetEnabled);
   const from = new PublicKey(plan.from);
   const claim = new PublicKey(plan.claimAddress);
   const tx = new Transaction({ feePayer: from, blockhash, lastValidBlockHeight });
@@ -234,11 +264,12 @@ const COMPUTE_BUDGET_ID = ComputeBudgetProgram.programId.toBase58();
  * account, and for USDC exactly one idempotent token-account create + one checked transfer of the
  * expected amount into the one-time account's USDC account. Plus the 0.5 SOL beta cap. Throws to abort.
  */
-export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundPlan, solPriceUsd: number | null): void {
+export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundPlan, solPriceUsd: number | null, mainnetEnabled: boolean = claimLinksMainnetEnabled()): void {
   const fail = (why: string): never => {
     throw new Error(`${why} Nothing was sent.`);
   };
-  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd });
+  if (!claimNetworkAllowed(plan.network, mainnetEnabled)) fail(CLAIM_DEVNET_ONLY_MESSAGE);
+  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled });
   if (!cap.ok) fail(cap.reason);
   assertPriorityWithinCap(readComputeBudget(ixs.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data }))), SEND_PRIORITY_MAX_LAMPORTS);
   const rest = ixs.filter((ix) => ix.programId.toBase58() !== COMPUTE_BUDGET_ID);
@@ -301,7 +332,8 @@ export function sweepSolLamports(p: SweepPlan): number {
  * USDC (create the receiver's account if needed, transfer all, close ours with its rent to the
  * receiver), then all remaining SOL so the one-time account closes at 0.
  */
-export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeight: number): Transaction {
+export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
+  assertClaimNetworkAllowed(p.network, mainnetEnabled);
   const claim = new PublicKey(p.claimAddress);
   const to = new PublicKey(p.to);
   if (claim.equals(to)) throw new Error("Pick a different address to receive this.");
@@ -329,7 +361,8 @@ export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeig
  * Mainnet guard on a sweep about to be signed: the SOL moving out stays under the beta cap
  * (a link made in SolPortal always does) and every destination is the chosen receiver.
  */
-export function checkSweepTx(tx: Transaction, p: SweepPlan): void {
+export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: boolean = claimLinksMainnetEnabled()): void {
+  if (!claimNetworkAllowed(p.network, mainnetEnabled)) throw new Error(`${CLAIM_DEVNET_ONLY_MESSAGE} Nothing was sent.`);
   const to = new PublicKey(p.to);
   for (const ix of tx.instructions) {
     if (ix.programId.equals(SystemProgram.programId)) {

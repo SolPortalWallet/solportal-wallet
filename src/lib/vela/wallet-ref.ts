@@ -2,6 +2,9 @@
 /**
  * Wallet referral links: https://app.solportalwallet.com/?ref=sp-xxxxxxxxxx
  *
+ * NOT LIVE YET: everything here is behind VITE_REFERRAL_LINKS (claim-flags.ts, off by default).
+ * With the flag off, no referral UI shows and captureWalletRef stores nothing.
+ *
  * The code is derived from the wallet's PUBLIC address (SHA-256, first 50 bits, base32): short,
  * deterministic, and the same on every device. No accounts, no server user DB, no device IDs,
  * nothing sent anywhere: the opener's device keeps the first code it sees in localStorage.
@@ -12,6 +15,8 @@
  *
  * Wallet codes start with "sp-" so they never take the slot of a partner code (partner-ref.ts).
  */
+import { referralLinksEnabled } from "@/lib/vela/claim-flags";
+
 export const WALLET_REF_KEY = "solportal.wallet-ref.v1";
 export const WALLET_REF_PATTERN = /^sp-[a-z2-7]{10}$/;
 export const REF_ORIGIN = "https://app.solportalwallet.com";
@@ -55,8 +60,8 @@ export function referralShareOnX(link: string): string {
 export type StoredWalletRef = { code: string; at: number };
 type KV = Pick<Storage, "getItem" | "setItem">;
 
-export function readWalletRef(store: KV | null = safeLocal()): StoredWalletRef | null {
-  if (!store) return null;
+export function readWalletRef(store: KV | null = safeLocal(), enabled: boolean = referralLinksEnabled()): StoredWalletRef | null {
+  if (!enabled || !store) return null;
   try {
     const raw = store.getItem(WALLET_REF_KEY);
     if (!raw) return null;
@@ -68,8 +73,9 @@ export function readWalletRef(store: KV | null = safeLocal()): StoredWalletRef |
 }
 
 /** First open with ?ref=sp-…: keep the code on this device (first touch wins). Returns the code in effect. */
-export function captureWalletRef(search: string | null = safeSearch(), store: KV | null = safeLocal(), now = Date.now()): string | null {
-  const existing = readWalletRef(store);
+export function captureWalletRef(search: string | null = safeSearch(), store: KV | null = safeLocal(), now = Date.now(), enabled: boolean = referralLinksEnabled()): string | null {
+  if (!enabled) return null;
+  const existing = readWalletRef(store, enabled);
   if (existing) return existing.code;
   if (!search || !store) return null;
   let code: string | null = null;

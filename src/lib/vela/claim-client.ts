@@ -8,6 +8,7 @@ import { PublicKey, VersionedTransaction, type Connection } from "@solana/web3.j
 import {
   USDC_MINTS,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
+  assertClaimNetworkAllowed,
   buildSweepTx,
   checkSweepTx,
   claimKeypair,
@@ -27,7 +28,8 @@ function tokenAmount(data: Uint8Array | Buffer | null | undefined): bigint {
 }
 
 /** SOL and USDC held by the one-time account (one batched RPC call). */
-export async function readClaimHoldings(rpc: Rpc, network: ClaimNetwork, claimAddress: string): Promise<ClaimHoldings> {
+export async function readClaimHoldings(rpc: Rpc, network: ClaimNetwork, claimAddress: string, mainnetEnabled?: boolean): Promise<ClaimHoldings> {
+  assertClaimNetworkAllowed(network, mainnetEnabled);
   const owner = new PublicKey(claimAddress);
   const ata = getAssociatedTokenAddressSync(new PublicKey(USDC_MINTS[network]), owner);
   const [sys, tok] = await rpc.getMultipleAccountsInfo([owner, ata], "confirmed");
@@ -51,19 +53,21 @@ export type PreparedSweep = {
  * Builds, simulates and signs the sweep with the one-time key. Signing happens here, in memory; the
  * caller lands `raw` (mainnet: mainnet.landSigned; devnet: sendRawTransaction) only when sim.ok.
  */
-export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8Array, to: string): Promise<PreparedSweep> {
+export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8Array, to: string, mainnetEnabled?: boolean): Promise<PreparedSweep> {
+  // Devnet-only unless VITE_CLAIM_LINKS_MAINNET: refuse before any RPC call.
+  assertClaimNetworkAllowed(network, mainnetEnabled);
   const kp = claimKeypair(seed);
   const claimAddress = kp.publicKey.toBase58();
   const [holdings, receiverUsdc, rent] = await Promise.all([
-    readClaimHoldings(rpc, network, claimAddress),
+    readClaimHoldings(rpc, network, claimAddress, mainnetEnabled),
     receiverHasUsdcAccount(rpc, network, to),
     rpc.getMinimumBalanceForRentExemption(165).catch(() => TOKEN_ACCOUNT_RENT_LAMPORTS),
   ]);
   if (holdings.lamports === 0 && !holdings.usdcAccount) throw new Error("This link is empty. It was already claimed or taken back.");
   const plan: SweepPlan = { network, claimAddress, to, holdings, receiverUsdcAccount: receiverUsdc, tokenRentLamports: rent };
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash("confirmed");
-  const tx = buildSweepTx(plan, blockhash, lastValidBlockHeight);
-  checkSweepTx(tx, plan);
+  const tx = buildSweepTx(plan, blockhash, lastValidBlockHeight, mainnetEnabled);
+  checkSweepTx(tx, plan, mainnetEnabled);
   let sim: PreparedSweep["sim"];
   try {
     const res = await rpc.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });

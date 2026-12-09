@@ -12,6 +12,7 @@ function memStore() {
 
 afterEach(() => {
   delete process.env.VITE_REFERRAL_FEE_SHARE;
+  delete process.env.VITE_REFERRAL_LINKS;
 });
 
 test("referral code is short, deterministic and derived from the public address", async () => {
@@ -26,7 +27,8 @@ test("referral code is short, deterministic and derived from the public address"
   await assert.rejects(walletRefCode("not-an-address"));
 });
 
-test("first open stores the code locally; later links don't overwrite it", () => {
+test("first open stores the code locally; later links don't overwrite it (referral links on)", () => {
+  process.env.VITE_REFERRAL_LINKS = "true";
   const store = memStore();
   assert.equal(captureWalletRef("?ref=sp-abcdefghij", store, 5), "sp-abcdefghij");
   assert.deepEqual(readWalletRef(store), { code: "sp-abcdefghij", at: 5 });
@@ -35,7 +37,8 @@ test("first open stores the code locally; later links don't overwrite it", () =>
   assert.equal(captureWalletRef("", memStore()), null);
 });
 
-test("wallet codes never take the partner ref slot", () => {
+test("referral links on: wallet codes never take the partner ref slot", () => {
+  process.env.VITE_REFERRAL_LINKS = "true";
   const store = memStore();
   assert.equal(refFromLocation({ search: "?ref=sp-abcdefghij", hash: "" }), null);
   assert.equal(capturePartnerRef({ search: "?ref=sp-abcdefghij", hash: "" }, store), null);
@@ -53,4 +56,26 @@ test("referral fee share is off by default", () => {
   assert.equal(referralFeeShareEnabled(), false);
   process.env.VITE_REFERRAL_FEE_SHARE = "true";
   assert.equal(referralFeeShareEnabled(), true);
+});
+
+test("referral links off (default): no sp- code is stored or read", () => {
+  const store = memStore();
+  assert.equal(captureWalletRef("?ref=sp-abcdefghij", store, 5), null);
+  assert.equal(store.map.has(WALLET_REF_KEY), false);
+  // Even a code stored earlier (flag was on) is not used while the flag is off.
+  store.setItem(WALLET_REF_KEY, JSON.stringify({ code: "sp-abcdefghij", at: 1 }));
+  assert.equal(readWalletRef(store), null);
+  assert.equal(captureWalletRef("?ref=sp-zzzzzzzzzz", store), null);
+  assert.equal(captureWalletRef("?ref=sp-abcdefghij", memStore(), 5, false), null);
+});
+
+test("referral links off (default): partner ref capture behaves exactly as on main", () => {
+  // On main, any parseRefCode-valid ?ref= (including an sp-… string) goes to the partner slot.
+  assert.deepEqual(refFromLocation({ search: "?ref=sp-abcdefghij", hash: "" }), { code: "sp-abcdefghij", source: "url" });
+  assert.deepEqual(refFromLocation({ search: "?ref=partner1", hash: "" }), { code: "partner1", source: "url" });
+  assert.deepEqual(refFromLocation({ search: "", hash: "#tgWebAppStartParam=ref_abc" }), { code: "abc", source: "telegram" });
+  const store = memStore();
+  assert.equal(capturePartnerRef({ search: "?ref=partner1", hash: "" }, store), "partner1");
+  assert.equal(capturePartnerRef({ search: "?ref=other2", hash: "" }, store), "partner1");
+  assert.equal(store.map.has(WALLET_REF_KEY), false);
 });
