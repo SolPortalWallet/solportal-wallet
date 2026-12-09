@@ -105,8 +105,20 @@ export function shareQuery(params: XrayShareParams): string {
   return q.toString();
 }
 
+/** Public origin share links point at, whichever deployment made them (previews included), so the card verifies there. */
+export const XRAY_SHARE_ORIGIN = "https://app.solportalwallet.com";
+
+/** The public share link for these params: https://app.solportalwallet.com/xray?… (same query and sig). */
+export function shareUrl(params: XrayShareParams): string {
+  const query = shareQuery(params);
+  return `${XRAY_SHARE_ORIGIN}/xray${query ? `?${query}` : ""}`;
+}
+
+/** Link-preview title: the grade, then an invitation to check your own. Low grades show the score too. */
 export function shareOgTitle(s: Pick<XrayShareSummary, "grade" | "score">): string {
-  return `This wallet scored ${s.grade} (${s.score}/100) on SolPortal X-ray`;
+  if (s.grade === "A+" || s.grade === "A") return `This wallet scored ${s.grade} on SolPortal X-ray. What's yours?`;
+  const ask = s.grade === "B" || s.grade === "C" ? "What's yours?" : "Would yours pass?";
+  return `This wallet scored ${s.grade} (${s.score}/100) on SolPortal X-ray. ${ask}`;
 }
 
 export function shareOgDescription(s: XrayShareSummary): string {

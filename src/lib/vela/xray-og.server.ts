@@ -3,22 +3,45 @@
  * Wallet X-ray link-preview image (1200×630 PNG), rendered server-side with satori (element → SVG) and
  * @resvg/resvg-js (SVG → PNG) directly. (It used @vercel/og, whose 0.x line pins a satori with improper SVG
  * escaping, GHSA-wx4j-mvgx-mqwp.)
- * Mirrors the canvas share card in components/vela/xray-share-card.ts. Only a verified share summary gets a
- * grade card; anything else gets the branded "X-ray any Solana wallet" card, so nobody can forge a grade.
+ * Mirrors the canvas share card in components/vela/xray-share-card.ts; both take their layout and copy from
+ * components/vela/xray-share-layout.ts. Only a verified share summary gets a grade card; anything else gets the
+ * branded "X-ray any Solana wallet" card, so nobody can forge a grade.
  *
  * Elements are plain { type, props } objects (what satori consumes) so this file stays JSX-free and testable
- * under node --test. Static shapes (background, grid, frame, ring) are one inline SVG; all text is satori text.
+ * under node --test. Static shapes (background, grid, frame) are one inline SVG, the medal is the PNG artwork with an
+ * SVG overlay for the check ring; all text is satori text.
  */
 import type { ReactNode } from "react";
 import type { Resvg as ResvgClass } from "@resvg/resvg-js";
 import type satoriFn from "satori";
-import { GRADE_COLOR, SEVERITY_COLOR, checkSummariesFromCounts, type Severity } from "@/components/vela/xray-shared";
-import { GRADE_TITLES, XRAY_DISCLAIMER, XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
-import { OG_FONTS_B64, OG_LOGO_DATA_URL } from "@/lib/vela/xray-og-assets";
+import { CHECK_RING_STROKE, MEDAL_CX, MEDAL_H, MEDAL_W, arcPath, checkSegments, ringPoint, type MedalCheck } from "@/components/vela/xray-medal";
+import {
+  CARD_CTA,
+  CARD_DISCLAIMER,
+  CARD_FG,
+  CARD_GOLD,
+  CARD_H,
+  CARD_MUTED,
+  CARD_W,
+  COPY_BOTTOM,
+  COPY_TOP,
+  COPY_W,
+  COPY_X,
+  DISCLAIMER_CY,
+  GRADE_ART_Y,
+  MEDAL_BOX,
+  MEDAL_CENTER,
+  MIN_TEXT_PX,
+  SCORE_ART_Y,
+  cardModel,
+  medalToCard,
+} from "@/components/vela/xray-share-layout";
+import { XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
+import { OG_FONTS_B64, OG_LOGO_DATA_URL, OG_MEDAL_DATA_URL } from "@/lib/vela/xray-og-assets";
 import type { XrayShareSummary } from "@/lib/vela/xray-share";
 
-export const OG_W = 1200;
-export const OG_H = 630;
+export const OG_W = CARD_W;
+export const OG_H = CARD_H;
 /** Signed cards never change for the same URL. */
 export const OG_CACHE_SIGNED = "public, max-age=31536000, s-maxage=31536000, immutable";
 /** The fallback may later be replaced by a real card for the same URL (e.g. after a key rotation fix). */
@@ -26,9 +49,9 @@ export const OG_CACHE_FALLBACK = "public, max-age=3600, s-maxage=86400";
 
 const SANS = "Outfit";
 const MONO = "IBM Plex Mono";
-const GOLD = "#e0b86a";
-const FG = "#f4efe6";
-const MUTED = "#b6ae9f";
+const GOLD = CARD_GOLD;
+const FG = CARD_FG;
+const MUTED = CARD_MUTED;
 const PAD = 64;
 
 type El = { type: string; props: Record<string, unknown> & { style?: Record<string, unknown>; children?: unknown } };
@@ -74,79 +97,84 @@ function hexA(hex: string, alpha: number): string {
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${alpha})`;
 }
 
-function lighten(hex: string): string {
-  const n = Number.parseInt(hex.slice(1), 16);
-  const mix = (v: number) => Math.round(v + (255 - v) * 0.35);
-  return `rgb(${mix((n >> 16) & 255)},${mix((n >> 8) & 255)},${mix(n & 255)})`;
-}
 
 const svgUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 
-/** Background, glows, 40px grid, frame, and (for a grade card) the score ring. */
-function backdropSvg(color: string, ring: { pct: number } | null): string {
-  const cx = 228;
-  const cy = 330;
-  const r = 128;
-  const circ = 2 * Math.PI * r;
-  const arc = circ * Math.max(ring?.pct ?? 0, 0.005);
-  const ringSvg = ring
-    ? `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="rgba(255,255,255,0.07)" stroke-width="20"/>
-       <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${hexA(color, 0.35)}" stroke-width="34" stroke-linecap="round"
-         stroke-dasharray="${arc} ${circ}" transform="rotate(-90 ${cx} ${cy})" filter="url(#blur)"/>
-       <circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="url(#ring)" stroke-width="20" stroke-linecap="round"
-         stroke-dasharray="${arc} ${circ}" transform="rotate(-90 ${cx} ${cy})"/>`
-    : "";
+/** Background, glows, faint grid and frame. The glow sits behind the medal in the grade colour. */
+function backdropSvg(color: string): string {
+  const m = MEDAL_CENTER;
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${OG_W}" height="${OG_H}" viewBox="0 0 ${OG_W} ${OG_H}">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#14110d"/><stop offset="0.55" stop-color="#0a0908"/><stop offset="1" stop-color="#050506"/></linearGradient>
-    <radialGradient id="g1" cx="250" cy="300" r="420" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${color}" stop-opacity="0.16"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g2" cx="1080" cy="0" r="520" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${GOLD}" stop-opacity="0.14"/><stop offset="1" stop-color="${GOLD}" stop-opacity="0"/></radialGradient>
-    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40.5 0V40M0 0.5H40" stroke="${GOLD}" stroke-opacity="0.045" stroke-width="1"/></pattern>
-    <linearGradient id="ring" x1="${cx - r}" y1="${cy - r}" x2="${cx + r}" y2="${cy + r}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${lighten(color)}"/><stop offset="1" stop-color="${color}"/></linearGradient>
-    <filter id="blur" x="-30%" y="-30%" width="160%" height="160%"><feGaussianBlur stdDeviation="12"/></filter>
+    <radialGradient id="g1" cx="${m.x}" cy="${m.y}" r="380" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${color}" stop-opacity="0.26"/><stop offset="0.5" stop-color="${color}" stop-opacity="0.08"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g2" cx="1080" cy="0" r="560" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="${GOLD}" stop-opacity="0.13"/><stop offset="1" stop-color="${GOLD}" stop-opacity="0"/></radialGradient>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse"><path d="M40.5 0V40M0 0.5H40" stroke="${GOLD}" stroke-opacity="0.04" stroke-width="1"/></pattern>
   </defs>
   <rect width="${OG_W}" height="${OG_H}" fill="url(#bg)"/>
+  <rect width="${OG_W}" height="${OG_H}" fill="url(#grid)"/>
   <rect width="${OG_W}" height="${OG_H}" fill="url(#g1)"/>
   <rect width="${OG_W}" height="${OG_H}" fill="url(#g2)"/>
-  <rect width="${OG_W}" height="${OG_H}" fill="url(#grid)"/>
   <rect x="20.75" y="20.75" width="${OG_W - 41.5}" height="${OG_H - 41.5}" rx="28" fill="none" stroke="${GOLD}" stroke-opacity="0.28" stroke-width="1.5"/>
-  <rect x="${PAD}" y="538" width="${OG_W - PAD * 2}" height="1" fill="${GOLD}" fill-opacity="0.22"/>
-  ${ringSvg}
 </svg>`;
 }
 
-function statusSvg(severity: Severity): string {
-  const c = SEVERITY_COLOR[severity];
-  const mark =
-    severity === "ok"
-      ? `<path d="M9 15 L13.5 20 L22 10" fill="none" stroke="${c}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`
-      : `<path d="M15 8 V17" stroke="${c}" stroke-width="3" stroke-linecap="round"/><circle cx="15" cy="22" r="1.9" fill="${c}"/>`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="30" height="30" viewBox="0 0 30 30"><circle cx="15" cy="15" r="15" fill="${hexA(c, 0.16)}"/>${mark}</svg>`;
+/**
+ * Overlay in the medal artwork's own coordinates: a dark pool under the grade so it reads on the gold flame, and
+ * one ring segment per check (lit in the grade colour with a check when passed, severity colour with ! when not),
+ * the same geometry as the in-app ScoreMedal. `checks` empty = unlit tracks only (the fallback card).
+ */
+export function medalOverlaySvg(color: string, checks: MedalCheck[], slots = checks.length || 3): string {
+  const segs = checkSegments(slots);
+  const tracks = segs
+    .map((sg) => `<path d="${arcPath(sg.start, sg.end)}" fill="none" stroke="#ffffff" stroke-opacity="0.16" stroke-width="${CHECK_RING_STROKE}" stroke-linecap="round"/>`)
+    .join("");
+  const lit = checks
+    .map((check, i) => {
+      const sg = segs[i];
+      if (!sg) return "";
+      const c = check.ok ? color : check.color;
+      const p = ringPoint(sg.mid);
+      const mark = check.ok
+        ? `<path d="M ${p.x - 9} ${p.y + 0.5} l 6 6.5 l 12 -13" fill="none" stroke="${c}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>`
+        : `<path d="M ${p.x} ${p.y - 10} v 11 M ${p.x} ${p.y + 9} v 0.5" fill="none" stroke="${c}" stroke-width="5" stroke-linecap="round"/>`;
+      return `<path d="${arcPath(sg.start, sg.end)}" fill="none" stroke="${c}" stroke-opacity="0.55" stroke-width="${CHECK_RING_STROKE + 10}" stroke-linecap="round" filter="url(#glow)"/>
+        <path d="${arcPath(sg.start, sg.end)}" fill="none" stroke="${c}" stroke-width="${CHECK_RING_STROKE + 2}" stroke-linecap="round"/>
+        <circle cx="${p.x}" cy="${p.y}" r="20" fill="#0b0a08" stroke="${c}" stroke-width="4.5"/>${mark}`;
+    })
+    .join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${MEDAL_W}" height="${MEDAL_H}" viewBox="0 0 ${MEDAL_W} ${MEDAL_H}">
+  <defs>
+    <radialGradient id="pool"><stop offset="0" stop-color="#000" stop-opacity="0.9"/><stop offset="0.55" stop-color="#000" stop-opacity="0.72"/><stop offset="1" stop-color="#000" stop-opacity="0"/></radialGradient>
+    <filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="7"/></filter>
+  </defs>
+  <ellipse cx="${MEDAL_CX}" cy="${GRADE_ART_Y + 4}" rx="140" ry="118" fill="url(#pool)"/>
+  ${tracks}${lit}
+</svg>`;
 }
 
 function header(address: string | null): El[] {
   const els: El[] = [
-    h("img", { src: OG_LOGO_DATA_URL, width: 56, height: 56, style: { position: "absolute", left: PAD, top: 52, width: 56, height: 56, borderRadius: 28 } }),
+    h("img", { src: OG_LOGO_DATA_URL, width: 52, height: 52, style: { position: "absolute", left: PAD, top: 44, width: 52, height: 52, borderRadius: 26 } }),
     h(
       "div",
-      { style: { position: "absolute", left: PAD + 72, top: 59, height: 42, display: "flex", alignItems: "center", fontFamily: SANS, fontSize: 30 } },
+      { style: { position: "absolute", left: PAD + 66, top: 49, height: 42, display: "flex", alignItems: "center", fontFamily: SANS, fontSize: 30 } },
       h("span", { style: { color: FG, fontWeight: 600 } }, "SolPortal"),
-      h("span", { style: { color: MUTED, fontWeight: 400, marginLeft: 14 } }, "Wallet X-ray"),
+      h("span", { style: { color: MUTED, fontWeight: 400, marginLeft: 12 } }, "Wallet X-ray"),
       h(
         "div",
         {
           style: {
-            marginLeft: 16,
-            height: 30,
+            marginLeft: 14,
+            height: 34,
             padding: "0 12px",
             display: "flex",
             alignItems: "center",
-            borderRadius: 15,
+            borderRadius: 17,
             background: "rgba(224,184,106,0.14)",
             border: "1px solid rgba(224,184,106,0.5)",
             color: GOLD,
             fontFamily: MONO,
-            fontSize: 15,
+            fontSize: MIN_TEXT_PX,
             fontWeight: 500,
             letterSpacing: 1,
           },
@@ -163,17 +191,17 @@ function header(address: string | null): El[] {
           style: {
             position: "absolute",
             right: PAD,
-            top: 58,
-            height: 44,
+            top: 46,
+            height: 48,
             padding: "0 20px",
             display: "flex",
             alignItems: "center",
-            borderRadius: 22,
-            background: "rgba(255,255,255,0.05)",
-            border: "1px solid rgba(224,184,106,0.22)",
-            color: MUTED,
+            borderRadius: 24,
+            background: "rgba(255,255,255,0.06)",
+            border: "1px solid rgba(224,184,106,0.3)",
+            color: FG,
             fontFamily: MONO,
-            fontSize: 22,
+            fontSize: 24,
             fontWeight: 500,
           },
         },
@@ -181,21 +209,8 @@ function header(address: string | null): El[] {
       ),
     );
   }
+  els.push(text(CARD_DISCLAIMER, { right: PAD, cy: address ? DISCLAIMER_CY : 70, size: MIN_TEXT_PX, weight: 400, color: MUTED }));
   return els;
-}
-
-function footer(): El[] {
-  return [
-    h(
-      "div",
-      { style: { position: "absolute", left: PAD, top: 554, height: 36, display: "flex", alignItems: "center", fontFamily: SANS, fontSize: 24, fontWeight: 600 } },
-      h("span", { style: { color: FG } }, "X-rayed by"),
-      h("span", { style: { color: GOLD, marginLeft: 7 } }, "SolPortal"),
-    ),
-    text(XRAY_DISCLAIMER, { x: PAD, cy: 600, size: 17, weight: 400, color: MUTED }),
-    text(XRAY_SITE_URL, { right: PAD, cy: 572, size: 22, weight: 500, color: FG, font: MONO }),
-    text("Read-only · No wallet connect · Free", { right: PAD, cy: 600, size: 17, weight: 400, color: MUTED }),
-  ];
 }
 
 function frame(backdrop: string, children: El[]): El {
@@ -207,112 +222,141 @@ function frame(backdrop: string, children: El[]): El {
   );
 }
 
-export function gradeCardElement(s: XrayShareSummary): El {
-  const color = GRADE_COLOR[s.grade] ?? GOLD;
-  const tx = 430;
-  const rowW = OG_W - PAD - tx;
-  const checks = checkSummariesFromCounts({ delegates: s.delegates, spam: s.spam, empty: s.empty, emptyRentSol: s.rentLamports / 1e9 });
-  const rows = checks.map((check, i) => {
-    const y = 330 + i * 66;
-    return h(
-      "div",
-      {
-        style: {
-          position: "absolute",
-          left: tx,
-          top: y - 26,
-          width: rowW,
-          height: 54,
-          borderRadius: 14,
-          background: "rgba(255,255,255,0.035)",
-          display: "flex",
-          alignItems: "center",
-          padding: "0 22px 0 15px",
-          fontFamily: SANS,
-          fontSize: 24,
-        },
-      },
-      h("img", { src: svgUri(statusSvg(check.severity)), width: 30, height: 30, style: { width: 30, height: 30 } }),
-      h("span", { style: { marginLeft: 13, color: FG, fontWeight: 500 } }, check.label),
-      h("span", { style: { marginLeft: "auto", color: SEVERITY_COLOR[check.severity], fontWeight: 600 } }, check.short),
-    );
-  });
-  return frame(backdropSvg(color, { pct: Math.max(0, Math.min(100, s.score)) / 100 }), [
-    ...header(s.address),
+/** The flame medal with its overlay, the big glowing mark on the flame, and the line under it. */
+function medal(o: { color: string; checks: MedalCheck[]; mark: string; markSize: number; markColor: string; under: string | null }): El[] {
+  const box = { position: "absolute", left: MEDAL_BOX.left, top: MEDAL_BOX.top, width: MEDAL_BOX.width, height: MEDAL_BOX.height } as const;
+  const g = medalToCard(MEDAL_CX, GRADE_ART_Y);
+  const u = medalToCard(MEDAL_CX, SCORE_ART_Y);
+  const els: El[] = [
+    h("img", { src: OG_MEDAL_DATA_URL, width: MEDAL_BOX.width, height: MEDAL_BOX.height, style: box }),
+    h("img", { src: svgUri(medalOverlaySvg(o.color, o.checks)), width: MEDAL_BOX.width, height: MEDAL_BOX.height, style: box }),
     h(
       "div",
       {
         style: {
           position: "absolute",
-          left: 228 - 110,
-          top: 318 - 80,
-          width: 220,
-          height: 160,
+          left: g.x - 150,
+          top: g.y - 90,
+          width: 300,
+          height: 180,
           display: "flex",
           alignItems: "center",
           justifyContent: "center",
           fontFamily: SANS,
           fontWeight: 700,
-          fontSize: s.grade.length > 1 ? 104 : 120,
-          color,
-          letterSpacing: -2,
+          fontSize: o.markSize,
+          lineHeight: 1,
+          letterSpacing: -3,
+          color: o.markColor,
+          textShadow: `0 0 26px ${hexA(o.markColor, 0.85)}, 0 4px 14px rgba(0,0,0,0.95)`,
         },
       },
-      s.grade,
+      o.mark,
     ),
-    h(
-      "div",
-      { style: { position: "absolute", left: 228 - 100, top: 392 - 18, width: 200, height: 36, display: "flex", alignItems: "center", justifyContent: "center", fontFamily: SANS, fontSize: 24, fontWeight: 500, color: MUTED } },
-      `${s.score} / 100`,
-    ),
-    text("SAFETY REPORT CARD", { x: tx, cy: 196, size: 20, weight: 500, color: GOLD, font: MONO, letterSpacing: 1 }),
-    text(GRADE_TITLES[s.grade], { x: tx, cy: 252, size: 56, weight: 700, color: FG, width: rowW, letterSpacing: -1 }),
-    ...rows,
-    ...footer(),
-  ]);
-}
-
-export function fallbackCardElement(): El {
-  const checks: Array<[string, Severity]> = [
-    ["Risky token delegates", "danger"],
-    ["Spam & phishing tokens", "warn"],
-    ["Reclaimable rent", "info"],
   ];
-  return frame(backdropSvg(GOLD, null), [
-    ...header(null),
-    text("SAFETY REPORT CARD", { x: PAD, cy: 196, size: 20, weight: 500, color: GOLD, font: MONO, letterSpacing: 1 }),
-    h(
-      "div",
-      { style: { position: "absolute", left: PAD, top: 220, display: "flex", fontFamily: SANS, fontSize: 76, fontWeight: 700, letterSpacing: -2, color: FG } },
-      h("span", { style: { color: GOLD } }, "X-ray"),
-      h("span", { style: { marginLeft: 18 } }, "any Solana wallet"),
-    ),
-    ...checks.map(([label, sev], i) =>
+  if (o.under) {
+    els.push(
       h(
         "div",
         {
           style: {
             position: "absolute",
-            left: PAD + i * 360,
-            top: 380,
-            width: 340,
-            height: 64,
-            borderRadius: 16,
-            background: "rgba(255,255,255,0.035)",
+            left: u.x - 110,
+            top: u.y - 22,
+            width: 220,
+            height: 44,
             display: "flex",
             alignItems: "center",
-            padding: "0 18px",
+            justifyContent: "center",
             fontFamily: SANS,
-            fontSize: 22,
-            fontWeight: 500,
-            color: FG,
+            fontWeight: 700,
+            fontSize: 32,
+            letterSpacing: 1,
+            color: "#ffd77a",
+            textShadow: "0 2px 8px rgba(0,0,0,0.95)",
           },
         },
-        h("img", { src: svgUri(statusSvg(sev)), width: 30, height: 30, style: { width: 30, height: 30 } }),
-        h("span", { style: { marginLeft: 14 } }, label),
+        o.under,
       ),
+    );
+  }
+  return els;
+}
+
+const ARROW_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="19" fill="${CARD_GOLD}"/><path d="M11 20 H28 M21 12.5 L28.5 20 L21 27.5" fill="none" stroke="#14110d" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
+/** Right column: kicker, big title, one line of findings, then the call to action and the site. */
+function copyColumn(o: { kicker: string; title: string; titleSize: number; titleColor?: string; findings: string; findingsColor: string; dot: boolean }): El {
+  return h(
+    "div",
+    {
+      style: {
+        position: "absolute",
+        left: COPY_X,
+        top: COPY_TOP,
+        width: COPY_W,
+        height: COPY_BOTTOM - COPY_TOP,
+        display: "flex",
+        flexDirection: "column",
+        justifyContent: "center",
+        fontFamily: SANS,
+      },
+    },
+    h("div", { style: { display: "flex", fontFamily: MONO, fontSize: 24, fontWeight: 500, letterSpacing: 3, color: GOLD } }, o.kicker),
+    h(
+      "div",
+      {
+        style: {
+          display: "flex",
+          marginTop: 6,
+          fontSize: o.titleSize,
+          fontWeight: 700,
+          lineHeight: 1.02,
+          letterSpacing: -2,
+          color: o.titleColor ?? FG,
+        },
+      },
+      o.title,
     ),
-    ...footer(),
+    h(
+      "div",
+      { style: { display: "flex", alignItems: "center", marginTop: 16, fontSize: 30, fontWeight: 600, color: o.findingsColor } },
+      o.dot ? h("div", { style: { width: 14, height: 14, borderRadius: 7, background: o.findingsColor, marginRight: 14 } }) : null,
+      o.findings,
+    ),
+    h("div", { style: { display: "flex", width: COPY_W, height: 2, marginTop: 30, background: "rgba(224,184,106,0.28)" } }),
+    h(
+      "div",
+      { style: { display: "flex", alignItems: "center", marginTop: 26, fontSize: 38, fontWeight: 700, letterSpacing: -0.5, color: FG } },
+      CARD_CTA,
+      // Outfit's latin subset has no arrow glyph, so the arrow is drawn.
+      h("img", { src: svgUri(ARROW_SVG), width: 38, height: 38, style: { marginLeft: 12, width: 38, height: 38 } }),
+    ),
+    h("div", { style: { display: "flex", marginTop: 8, fontFamily: MONO, fontSize: 30, fontWeight: 500, color: GOLD } }, XRAY_SITE_URL),
+  );
+}
+
+export function gradeCardElement(s: XrayShareSummary): El {
+  const m = cardModel({ delegates: s.delegates, spam: s.spam, empty: s.empty, rentLamports: s.rentLamports });
+  return frame(backdropSvg(m.color), [
+    ...medal({ color: m.color, checks: m.checks, mark: m.grade, markSize: m.gradeSize, markColor: m.color, under: `${m.score}/100` }),
+    ...header(s.address),
+    copyColumn({ kicker: "WALLET SAFETY GRADE", title: m.title, titleSize: m.titleSize, findings: m.findings, findingsColor: m.findingsColor, dot: true }),
+  ]);
+}
+
+export function fallbackCardElement(): El {
+  return frame(backdropSvg(GOLD), [
+    ...medal({ color: GOLD, checks: [], mark: "?", markSize: 140, markColor: GOLD, under: null }),
+    ...header(null),
+    copyColumn({
+      kicker: "SOLANA WALLET SAFETY",
+      title: "X-ray any Solana wallet",
+      titleSize: 62,
+      findings: "Delegates · spam tokens · wasted rent",
+      findingsColor: MUTED,
+      dot: false,
+    }),
   ]);
 }
 

@@ -9,6 +9,7 @@ import {
   shareOgDescription,
   shareOgTitle,
   shareQuery,
+  shareUrl,
   summaryToParams,
   type XrayShareSummary,
 } from "./xray-share.ts";
@@ -73,9 +74,18 @@ describe("share params", () => {
 
   it("builds a stable query and OG copy", () => {
     assert.equal(shareQuery(summaryToParams(MESSY)), `address=${ADDR}&g=F&sc=47&d=2&s=7&e=9&r=18316080`);
-    assert.equal(shareOgTitle(MESSY), "This wallet scored F (47/100) on SolPortal X-ray");
+    assert.equal(shareOgTitle(MESSY), "This wallet scored F (47/100) on SolPortal X-ray. Would yours pass?");
+    assert.equal(shareOgTitle({ grade: "A+", score: 100 }), "This wallet scored A+ on SolPortal X-ray. What's yours?");
+    assert.equal(shareOgTitle({ grade: "B", score: 84 }), "This wallet scored B (84/100) on SolPortal X-ray. What's yours?");
     assert.match(shareOgDescription(MESSY), /^Haunted Wallet: 2 risky delegates, 7 spam tokens, 9 empty accounts\./);
     assert.equal(canonicalShareString(MESSY), `xray1|${ADDR}|F|47|2|7|9|18316080`);
+  });
+
+  it("share links point at app.solportalwallet.com/xray with the same query, sig included", () => {
+    const params = { ...summaryToParams(MESSY), sig: "abcdefghijklmnopqrstuv" };
+    assert.equal(shareUrl(params), `https://app.solportalwallet.com/xray?${shareQuery(params)}`);
+    assert.equal(shareUrl({ address: ADDR }), `https://app.solportalwallet.com/xray?address=${ADDR}`);
+    assert.ok(!shareUrl(params).includes("vercel.app"));
   });
 });
 

@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
-import { shareQuery, type XrayShareParams } from "@/lib/vela/xray-share";
+import { shareQuery, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
 import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
@@ -688,9 +688,9 @@ function XLogo({ className }: { className?: string }) {
 }
 
 /** The link to post: signed (so its preview shows this grade card) when the server could sign it. */
+/** Always the public app link (not the current host, e.g. a vercel.app preview), with the same signed query. */
 function shareLinkFor(report: GradedResult): string {
-  const query = report.share ? shareQuery(report.share) : shareQuery({ address: report.address });
-  return `${window.location.origin}/xray?${query}`;
+  return shareUrl(report.share ?? { address: report.address });
 }
 
 const RETRYABLE = new Set<ScanErrorCode>(["busy", "rate_limited", "scan_failed", "unavailable", "network"]);
