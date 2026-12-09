@@ -140,7 +140,7 @@ export async function renderWrappedCard(w: Wrapped): Promise<Blob> {
   ctx.fillText("Get yours: app.solportalwallet.com/wrapped", 80, H - 92);
   ctx.fillStyle = SUB;
   ctx.font = `600 20px ${SANS}`;
-  ctx.fillText("Read-only. A guide, not a security guarantee. Currently in beta.", 80, H - 58);
+  ctx.fillText("Read-only. A guide, not a security guarantee. Not financial advice.", 80, H - 58);
 
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("png failed"))), "image/png"));
 }

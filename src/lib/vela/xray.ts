@@ -8,7 +8,7 @@ import { TOKEN_ACCOUNT_RENT_SOL } from "@/lib/vela/incinerator";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
 
-export const XRAY_DISCLAIMER = "A guide, not a security guarantee. Currently in beta.";
+export const XRAY_DISCLAIMER = "Read-only. A guide, not a security guarantee. Not financial advice.";
 export const XRAY_FEE_TX_LIMIT = 100;
 export const XRAY_SIGNATURE_LIMIT = 1000;
 

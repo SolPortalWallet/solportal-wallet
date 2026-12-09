@@ -172,7 +172,7 @@ export function WrappedView({ initialAddress }: { initialAddress?: string }) {
       </main>
 
       <footer className="relative z-10 mt-20 border-t border-white/[0.08] px-5 py-10 text-center text-sm font-medium text-white/70">
-        <p>A guide, not a security guarantee. Currently in beta.</p>
+        <p>Read-only. A guide, not a security guarantee. Not financial advice.</p>
         <nav className="mt-3 flex flex-wrap justify-center gap-x-6 gap-y-2" aria-label="Footer">
           <a href="/" className="hover:text-accent">Wallet home</a>
           <a href="/xray" className="hover:text-accent">Wallet X-ray</a>

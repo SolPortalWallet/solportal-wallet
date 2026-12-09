@@ -5,7 +5,7 @@ import { ExternalIncineratorView } from "@/components/vela/external-incinerator-
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Reclaim Solana Rent · Close Empty Token Accounts · SolPortal";
 const DESCRIPTION =
-  "Connect Phantom, Solflare or Backpack and close empty Solana token accounts to get your rent SOL back. One-time, no SolPortal wallet needed. Currently in beta.";
+  "Connect Phantom, Solflare or Backpack and close empty Solana token accounts to get your rent SOL back. One-time, no SolPortal wallet needed.";
 
 export const Route = createFileRoute("/burn")({
   head: () => ({
