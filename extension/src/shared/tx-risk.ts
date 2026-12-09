@@ -21,6 +21,7 @@ import { PublicKey, SystemProgram, VersionedMessage, VersionedTransaction, type 
 export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 export const STAKE_PROGRAM_ID = "Stake11111111111111111111111111111111111111";
+export const VOTE_PROGRAM_ID = "Vote111111111111111111111111111111111111111";
 const SYSTEM_PROGRAM_ID = SystemProgram.programId.toBase58();
 
 /* ---------------- signMessage guard ---------------- */
@@ -108,6 +109,9 @@ export type RiskKind =
   | "stake-authority"
   | "stake-lockup"
   | "stake-change"
+  | "nonce-withdraw"
+  | "vote-withdraw"
+  | "vote-authority"
   | "priority-fee";
 
 export type TxRisk = {
@@ -196,12 +200,14 @@ function stakeRisks(ix: Ix, me: string, funded: Set<string>): TxRisk[] {
   switch (tag) {
     case 0: {
       // Initialize(Authorized { staker, withdrawer }, Lockup { unix_timestamp, epoch, custodian }): [stake, rent]
-      if (!funded.has(stake)) return [];
+      // A foreign withdrawer is danger even when this transaction does not fund the account: it may
+      // already hold SOL from an earlier transaction (audit H3 residual, pre-funded stake account).
       const staker = pubkeyAt(d, 4);
       const withdrawer = pubkeyAt(d, 36);
       if (withdrawer !== me) {
-        return [{ level: "danger", kind: "stake-authority", message: `Puts SOL from your wallet into stake account ${short(stake)} that ${short(withdrawer ?? "")} can withdraw, not you.`, account: stake, to: withdrawer ?? undefined }];
+        return [{ level: "danger", kind: "stake-authority", message: funded.has(stake) ? `Puts SOL from your wallet into stake account ${short(stake)} that ${short(withdrawer ?? "")} can withdraw, not you.` : `Sets up stake account ${short(stake)} so ${short(withdrawer ?? "")} can withdraw it, not you. Any SOL already in it would be theirs.`, account: stake, to: withdrawer ?? undefined }];
       }
+      if (!funded.has(stake)) return [];
       const ts = d.length >= 76 ? Buffer.from(d).readBigInt64LE(68) : 0n;
       const epoch = d.length >= 84 ? Buffer.from(d).readBigUInt64LE(76) : 0n;
       const custodian = pubkeyAt(d, 84);
@@ -214,10 +220,9 @@ function stakeRisks(ix: Ix, me: string, funded: Set<string>): TxRisk[] {
       return [];
     }
     case 9: {
-      // InitializeChecked: [stake, rent, staker, withdrawer]
-      if (!funded.has(stake)) return [];
+      // InitializeChecked: [stake, rent, staker, withdrawer]; foreign withdrawer is danger funded or not.
       if (a[3] !== me) {
-        return [{ level: "danger", kind: "stake-authority", message: `Puts SOL from your wallet into stake account ${short(stake)} that ${short(a[3] ?? "")} can withdraw, not you.`, account: stake, to: a[3] }];
+        return [{ level: "danger", kind: "stake-authority", message: funded.has(stake) ? `Puts SOL from your wallet into stake account ${short(stake)} that ${short(a[3] ?? "")} can withdraw, not you.` : `Sets up stake account ${short(stake)} so ${short(a[3] ?? "")} can withdraw it, not you. Any SOL already in it would be theirs.`, account: stake, to: a[3] }];
       }
       return [];
     }
@@ -310,6 +315,51 @@ function stakeRisks(ix: Ix, me: string, funded: Set<string>): TxRisk[] {
   }
 }
 
+/** Vote program instructions the signer authorises (audit H3 residual): withdrawals and authority hand-offs. */
+function voteRisks(ix: Ix, me: string): TxRisk[] {
+  const d = ix.data;
+  const a = ix.accounts;
+  if (d.length < 4) return [];
+  const tag = Buffer.from(d).readUInt32LE(0);
+  const vote = a[0] ?? "";
+  const handOff = (next: string | null): TxRisk[] =>
+    next === me
+      ? []
+      : [{ level: "danger", kind: "vote-authority", message: next ? `Gives ${short(next)} control of vote account ${short(vote)}.` : `Changes who controls vote account ${short(vote)}.`, account: vote, to: next ?? undefined }];
+  switch (tag) {
+    case 3: {
+      // Withdraw(u64): [vote, recipient, withdraw_authority]
+      if (a[2] !== me || a[1] === me) return [];
+      const amount = u64(d, 4);
+      return [{ level: "danger", kind: "vote-withdraw", message: `Withdraws ${amount !== null ? `${Number(amount) / 1e9} SOL` : "SOL"} from vote account ${short(vote)} to ${short(a[1] ?? "")}.`, account: vote, amount: amount?.toString(), to: a[1] }];
+    }
+    case 1:
+      // Authorize(Pubkey, VoteAuthorize): [vote, clock, authority]
+      return a[2] === me ? handOff(pubkeyAt(d, 4)) : [];
+    case 7:
+      // AuthorizeChecked(VoteAuthorize): [vote, clock, authority, new_authority]
+      return a[2] === me ? handOff(a[3] ?? null) : [];
+    case 10:
+    case 11:
+      // AuthorizeWithSeed / AuthorizeCheckedWithSeed: [vote, clock, base, new_authority?]; layout varies, so be strict.
+      return a[2] === me ? handOff(tag === 11 ? (a[3] ?? null) : null) : [];
+    default:
+      return [];
+  }
+}
+
+/** Nonce account authority (System nonce layout: version u32, state u32 = 1 initialized, authority). */
+export function parseNonceAuthority(data: Uint8Array): string | null {
+  if (data.length !== 80) return null;
+  if (Buffer.from(data).readUInt32LE(4) !== 1) return null;
+  return new PublicKey(data.slice(8, 40)).toBase58();
+}
+
+/** True when this pre-state is an uninitialized stake account (StakeStateV2::Uninitialized). */
+export function isUninitializedStake(data: Uint8Array): boolean {
+  return data.length >= 4 && Buffer.from(data).readUInt32LE(0) === 0;
+}
+
 /** Stake account meta (StakeStateV2 Initialized / Stake): authorities and lockup custodian. */
 export type StakeMeta = { staker: string; withdrawer: string; custodian: string };
 
@@ -361,6 +411,10 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
       risks.push(...stakeRisks(ix, me, funded));
       return;
     }
+    if (ix.programId === VOTE_PROGRAM_ID) {
+      risks.push(...voteRisks(ix, me));
+      return;
+    }
     if (ix.programId === SYSTEM_PROGRAM_ID) {
       const type = d.length >= 4 ? Buffer.from(d).readUInt32LE(0) : -1;
       if (type === 4 && index === 0) {
@@ -376,6 +430,16 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
       }
       if (type === 10 && a[0] === me) {
         risks.push({ level: "danger", kind: "system-assign", message: "Assigns your wallet account to another program (AssignWithSeed).", account: me });
+      }
+      if (type === 5 && a[4] === me && a[1] !== me) {
+        // WithdrawNonceAccount(u64): [nonce, recipient, recent_blockhashes, rent, authority]
+        const amount = u64(d, 4);
+        risks.push({ level: "danger", kind: "nonce-withdraw", message: `Withdraws ${amount !== null ? `${Number(amount) / 1e9} SOL` : "SOL"} from a nonce account you control (${short(a[0] ?? "")}) to ${short(a[1] ?? "")}.`, account: a[0], amount: amount?.toString(), to: a[1] });
+      }
+      if (type === 6 && funded.has(a[0] ?? "")) {
+        // InitializeNonceAccount(authority): [nonce, recent_blockhashes, rent]
+        const auth = pubkeyAt(d, 4);
+        if (auth !== me) risks.push({ level: "danger", kind: "nonce-authority", message: `Puts SOL from your wallet into a nonce account (${short(a[0] ?? "")}) that ${short(auth ?? "")} controls.`, account: a[0], to: auth ?? undefined });
       }
       if (type === 7 && a[1] === me) {
         // AuthorizeNonceAccount by this wallet
