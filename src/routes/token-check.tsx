@@ -5,7 +5,8 @@ import { TokenCheckView } from "@/components/vela/token-check-view";
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Solana Token Scam Checker · Is this token safe? · SolPortal";
 const DESCRIPTION =
-  "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders, pool age and sell pressure, in plain English. Data by CoinGecko API. Free, no wallet needed.";
+  "Check any Solana token before you swap: liquidity, mint and freeze authority, top holders, pool age and sell pressure, in plain English, with market data from CoinGecko. Free, no wallet needed.";
+const OG_IMAGE = `${SITE}/og.jpg`;
 
 export const Route = createFileRoute("/token-check")({
   validateSearch: (search: Record<string, unknown>): { address?: string } =>
@@ -14,9 +15,20 @@ export const Route = createFileRoute("/token-check")({
     meta: [
       { title: TITLE },
       { name: "description", content: DESCRIPTION },
+      // Tells the platform head injector to keep this route's own share card instead of the app-wide one.
+      { name: "share-card", content: "route" },
+      { property: "og:type", content: "website" },
+      { property: "og:site_name", content: "SolPortal" },
       { property: "og:title", content: TITLE },
       { property: "og:description", content: DESCRIPTION },
       { property: "og:url", content: `${SITE}/token-check` },
+      { property: "og:image", content: OG_IMAGE },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: TITLE },
+      { name: "twitter:description", content: DESCRIPTION },
+      { name: "twitter:image", content: OG_IMAGE },
     ],
     links: [{ rel: "canonical", href: `${SITE}/token-check` }],
   }),

@@ -10,23 +10,33 @@ li{margin:4px 0}
 </style></head>
 <body><main>
 <h1>Privacy Policy</h1>
-<p class="small">Version 2026-12-03 · Effective December 3, 2026</p>
-<div class="box"><b>In short:</b> SolPortal has no accounts and no ads, and it never sees your recovery phrase, private keys or password.</div>
+<p class="small">Version 2026-12-08 · Last updated December 8, 2026</p>
+<div class="box"><b>In short:</b> SolPortal has no accounts and no ads, and it never sees your recovery phrase, private keys or password. Some features need to send public data, like wallet addresses, to our server or to third-party services. This page lists what, and why.</div>
 <h2>What stays on your device</h2>
-<p>Your recovery phrase and private keys are created on your device, encrypted with your password, and stored only there. Your settings and the list of sites you connected are stored on your device too.</p>
+<p>Your recovery phrase and private keys are created on your device, encrypted with your password, and stored only there. They are never sent to SolPortal. Your password is used on your device to unlock the wallet. Your settings, the list of sites you connected, and any partner referral code from a link you opened are stored on your device too.</p>
 <h2>What leaves your device</h2>
 <ul>
 <li><b>Blockchain requests.</b> To show balances and send transactions you approve, SolPortal sends public wallet addresses and signed transactions to Solana RPC services: SolPortal's RPC proxy (which forwards to our provider, Helius) or the public Solana Devnet RPC. These are public blockchain data. Providers may log IP addresses under their own policies.</li>
 <li><b>Market and swap data.</b> The app requests prices and swap quotes from third-party services such as Jupiter and Coinbase. Swap quotes include the tokens and amounts you enter.</li>
+<li><b>Token Check.</b> When you check a token, its public token address is sent to our server, which looks up prices, pools, trades and holder data from CoinGecko's API. Your wallet address is not part of the request.</li>
+<li><b>Wallet X-ray.</b> X-ray is read-only. When you scan an address, it is sent to our server, which reads public on-chain data for it through our RPC provider (Helius) and asks Jupiter for token prices. Nothing is signed. Share links carry the summary grade and counts, not the full report.</li>
+<li><b>Cross-chain swaps (being added).</b> Swaps from SOL to other chains are handled by Instaswap. When you use one, our server sends Instaswap the amount, the destination address you enter, your Solana address (for refunds) and your IP address. Our server keeps a record of each swap (its id, amounts, fees, status and any partner referral code) without wallet addresses.</li>
 <li><b>Phishing protection.</b> SolPortal downloads a public list of known scam sites (Phantom's open-source blocklist) from our server, the same list for everyone, and checks the sites you open against it on your device. The sites you visit are not sent to us.</li>
 <li><b>Token values for the Mainnet limit.</b> When a site asks you to approve a Mainnet transaction that sends tokens, SolPortal sends those token mint addresses (public token IDs from the transaction) to our price service, which asks Jupiter for prices, so it can value the transaction against the beta limit. No site address, wallet address or key is included.</li>
 <li><b>Connected websites.</b> A site you approve sees your public address and only the signatures you approve.</li>
+<li><b>Rate limiting and logs.</b> Our servers use your IP address to limit how many requests can be made. Our host, Vercel, keeps standard request logs.</li>
+<li><b>Crash reports.</b> If the app hits an error, the error message, stack trace and page path are sent to our server logs.</li>
+<li><b>Support chat.</b> If you escalate a question in the in-app support chat, your question, the topic, the contact you give, your public wallet address and the chat so far are emailed to our support inbox through an email delivery service. Never type your recovery phrase into the chat; the app refuses messages that look like one.</li>
 <li><b>Site analytics.</b> The web app uses Vercel Web Analytics, which counts page views without cookies. The browser extension has no analytics.</li>
 </ul>
+<h2>Telegram Mini App and bot</h2>
+<p>The SolPortal Telegram Mini App (opened from @SolPortalWalletbot) is the same web app running inside Telegram, and your encrypted wallet is stored on your device the same way. Telegram's script is served from our own site and loads when Telegram opens the app, not for normal visitors. When you sign in to the partner page, our server checks Telegram's signed login data (your Telegram user id and the profile fields Telegram includes) and keeps it in your browser session. The bot and Telegram sign-in never touch your wallet keys. Telegram handles your messages to the bot under its own privacy policy.</p>
+<h2>Weekly Checkup (opt-in)</h2>
+<p>Weekly Checkup is an optional, read-only weekly X-ray of a wallet address, sent to you by @SolPortalWalletbot. It is off unless you turn it on from the X-ray page. For each subscription we store your Telegram chat id, the public wallet address (up to three per chat), and the last scan's grade, score and check counts, so the bot can tell you what changed. Subscriptions untouched for 90 days expire. Send <b>/stop</b> to the bot at any time to turn it off and delete everything stored for your chat. If you block the bot, your data is deleted at the next weekly run.</p>
 <h2>What we don't do</h2>
 <p>We don't sell data, run ads, build profiles or collect your name, email or contacts through the wallet. If you email us, we use your email only to reply.</p>
 <h2>Changes and contact</h2>
 <p>We'll update the version above when this policy changes. Questions: solportalwallet@gmail.com</p>
 
-<p class="small" style="margin-top:36px"><a href="/terms.html">Terms of Service</a> · <a href="/privacy.html">Privacy Policy</a> · <a href="https://solportalwallet.github.io">solportalwallet.github.io</a> · solportalwallet@gmail.com</p>
+<p class="small" style="margin-top:36px"><a href="/terms.html">Terms of Service</a> · <a href="/privacy.html">Privacy Policy</a> · <a href="https://solportalwallet.com">solportalwallet.com</a> · solportalwallet@gmail.com</p>
 </main></body></html>
