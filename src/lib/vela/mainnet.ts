@@ -254,7 +254,7 @@ export async function unlockWithFaceIdNow(auth: PrfAuthenticator = webAuthnPrf()
 /** "Needs its old password once": moves the active wallet under the SolPortal password and unlocks it. */
 export async function migrateActiveWallet(oldPassword: string): Promise<void> {
   const mk = getMasterKey();
-  if (!mk) throw new Error("Unlock SolPortal first.");
+  if (!mk) throw new Error("Unlock SolPortal to continue.");
   const active = activeWallet(localStorage);
   if (!active) throw new Error("No mainnet wallet on this device.");
   const kp = await migrateWallet(localStorage, mk, active, oldPassword);
@@ -270,7 +270,7 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
   if (fresh) mk = newMasterKey();
   // A keyring with no wallets left should not exist (removing the last wallet deletes it); if it does, use it.
   else if (!mk) mk = await unwrapWithPassword(store, password);
-  if (!mk) throw new Error("Unlock SolPortal first.");
+  if (!mk) throw new Error("Unlock SolPortal to continue.");
   const sealed = await sealSecret(mk, secret);
   writeSealed(store, sealed);
   if (fresh) {
@@ -616,6 +616,41 @@ export function lockIfIdle(): boolean {
     return true;
   }
   return false;
+}
+
+/* ---------------- device data sealed with the vault (claim links) ---------------- */
+
+/** True while the SolPortal password (master key) is unlocked in memory. */
+export function deviceSealReady(): boolean {
+  return getMasterKey() !== null;
+}
+
+const SEAL_INFO = new TextEncoder().encode("solportal.device-seal.claim-links.v1");
+
+async function deviceSealKey(): Promise<CryptoKey> {
+  const mk = getMasterKey();
+  if (!mk) throw new Error("Unlock SolPortal to continue.");
+  const base = await crypto.subtle.importKey("raw", mk as BufferSource, "HKDF", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey({ name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: SEAL_INFO }, base, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"]);
+}
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+
+/** Seals a short local secret (a claim link) under a key derived from the unlocked master key. Memory in, ciphertext out. */
+export async function sealDeviceData(plain: string): Promise<{ iv: string; ct: string }> {
+  const key = await deviceSealKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(plain)));
+  touch();
+  return { iv: b64(iv), ct: b64(ct) };
+}
+
+export async function openDeviceData(blob: { iv: string; ct: string }): Promise<string> {
+  const key = await deviceSealKey();
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: unb64(blob.iv) as BufferSource }, key, unb64(blob.ct) as BufferSource);
+  touch();
+  return new TextDecoder().decode(plain);
 }
 
 /* ---------------- other chains (receive addresses) ---------------- */

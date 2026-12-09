@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
+import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as WrappedRouteImport } from './routes/wrapped'
@@ -70,6 +71,11 @@ const IndexRoute = IndexRouteImport.update({
 const BurnRoute = BurnRouteImport.update({
   id: '/burn',
   path: '/burn',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClaimRoute = ClaimRouteImport.update({
+  id: '/claim',
+  path: '/claim',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PartnerRoute = PartnerRouteImport.update({
@@ -326,6 +332,7 @@ const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
@@ -380,6 +387,7 @@ export interface FileRoutesByFullPath {
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
@@ -435,6 +443,7 @@ export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
+  '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
   '/wrapped': typeof WrappedRoute
@@ -491,6 +500,7 @@ export interface FileRouteTypes {
   fullPaths:
     | '/'
     | '/burn'
+    | '/claim'
     | '/partner'
     | '/token-check'
     | '/wrapped'
@@ -545,6 +555,7 @@ export interface FileRouteTypes {
   to:
     | '/'
     | '/burn'
+    | '/claim'
     | '/partner'
     | '/token-check'
     | '/wrapped'
@@ -599,6 +610,7 @@ export interface FileRouteTypes {
     | '__root__'
     | '/'
     | '/burn'
+    | '/claim'
     | '/partner'
     | '/token-check'
     | '/wrapped'
@@ -654,6 +666,7 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
+  ClaimRoute: typeof ClaimRoute
   PartnerRoute: typeof PartnerRoute
   TokenCheckRoute: typeof TokenCheckRoute
   WrappedRoute: typeof WrappedRoute
@@ -720,6 +733,13 @@ declare module '@tanstack/react-router' {
       path: '/burn'
       fullPath: '/burn'
       preLoaderRoute: typeof BurnRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/claim': {
+      id: '/claim'
+      path: '/claim'
+      fullPath: '/claim'
+      preLoaderRoute: typeof ClaimRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/partner': {
@@ -1078,6 +1098,7 @@ declare module '@tanstack/react-router' {
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
+  ClaimRoute: ClaimRoute,
   PartnerRoute: PartnerRoute,
   TokenCheckRoute: TokenCheckRoute,
   WrappedRoute: WrappedRoute,

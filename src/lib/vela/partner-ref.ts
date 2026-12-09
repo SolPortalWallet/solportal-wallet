@@ -11,6 +11,7 @@
  * SOL -> GRAM swap from that device. A later link does not overwrite it.
  */
 import { parseRefCode, refFromStartParam } from "@/lib/vela/xchain";
+import { isWalletRefCode } from "@/lib/vela/wallet-ref";
 
 export const PARTNER_REF_KEY = "solportal.partner-ref.v1";
 
@@ -24,7 +25,8 @@ export function refFromLocation(loc: Loc): { code: string; source: StoredRef["so
   try {
     const q = new URLSearchParams(loc.search);
     const fromQuery = parseRefCode(q.get("ref"));
-    if (fromQuery) return { code: fromQuery, source: "url" };
+    // Wallet referral codes (sp-…) belong to wallet-ref.ts, never to the partner slot.
+    if (fromQuery && !isWalletRefCode(fromQuery)) return { code: fromQuery, source: "url" };
     const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
     const fromTg = refFromStartParam(hash.get("tgWebAppStartParam") ?? q.get("tgWebAppStartParam"));
     if (fromTg) return { code: fromTg, source: "telegram" };
