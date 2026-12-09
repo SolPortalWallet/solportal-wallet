@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Inlines the Wallet X-ray OG image assets (static Outfit + IBM Plex Mono WOFF, the round logo) as base64 into
+ * Inlines the Wallet X-ray OG image assets (static Outfit + IBM Plex Mono WOFF, the round logo, the flame medal) as base64 into
  * src/lib/vela/xray-og-assets.ts, so the serverless OG renderer needs no file reads at runtime.
- * Satori reads TTF/OTF/WOFF (not WOFF2), hence the separate static WOFF files in assets/xray-og/.
+ * Satori reads TTF/OTF/WOFF (not WOFF2), hence the separate static WOFF files in assets/xray-og/. It draws PNG/JPEG but
+ * not WebP, hence public/brand/xray-medal.png (a 256-colour PNG copy of public/brand/xray-medal.webp).
  *
  *   node scripts/gen-xray-og-assets.mjs
  */
@@ -28,6 +29,7 @@ export const OG_FONTS_B64: ReadonlyArray<{ name: string; weight: 400 | 500 | 600
 ${fonts.map(([name, weight, file]) => `  { name: ${JSON.stringify(name)}, weight: ${weight}, data: "${b64(file)}" },`).join("\n")}
 ];
 export const OG_LOGO_DATA_URL = "data:image/png;base64,${b64("logo-128.png")}";
+export const OG_MEDAL_DATA_URL = "data:image/png;base64,${readFileSync(join(ROOT, "public/brand/xray-medal.png")).toString("base64")}";
 `;
 writeFileSync(join(ROOT, "src/lib/vela/xray-og-assets.ts"), out);
 console.log("wrote src/lib/vela/xray-og-assets.ts", (out.length / 1024).toFixed(0), "KB");

@@ -1,0 +1,191 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { MEDAL_CX } from "@/components/vela/xray-medal";
+import {
+  CARD_CTA,
+  CARD_DISCLAIMER,
+  CARD_H,
+  CARD_W,
+  COPY_BOTTOM,
+  COPY_TOP,
+  COPY_W,
+  COPY_X,
+  DISCLAIMER_CY,
+  GRADE_ART_Y,
+  MEDAL_BOX,
+  MIN_TEXT_PX,
+  SAFE_MAX_Y,
+  SCORE_ART_Y,
+  cardModel,
+  findingsLine,
+  medalToCard,
+  titleFontSize,
+} from "@/components/vela/xray-share-layout";
+import { fallbackCardElement, gradeCardElement } from "@/lib/vela/xray-og.server";
+import { GRADE_TITLES, XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
+
+const ADDR = "GD5zq8ZLjvPj8DmZ1tUz5MvAgqjWXFkKpRhZqVAbjJ2c";
+const CLEAN = {
+  address: ADDR,
+  grade: "A+" as const,
+  score: 100,
+  delegates: 0,
+  spam: 0,
+  empty: 0,
+  rentLamports: 0,
+};
+const LOW = {
+  address: ADDR,
+  grade: "F" as const,
+  score: 48,
+  delegates: 3,
+  spam: 0,
+  empty: 7,
+  rentLamports: 14_275_960,
+};
+
+type Node = {
+  type: string;
+  props: { style?: Record<string, unknown>; children?: unknown; src?: string };
+};
+
+function walk(
+  node: unknown,
+  visit: (n: Node, inherited: Record<string, unknown>) => void,
+  inherited: Record<string, unknown> = {},
+) {
+  if (!node || typeof node !== "object") return;
+  if (Array.isArray(node)) return node.forEach((c) => walk(c, visit, inherited));
+  const n = node as Node;
+  const style = { ...inherited, ...(n.props.style ?? {}) };
+  visit(n, style);
+  walk(n.props.children, visit, style);
+}
+
+/** Every string drawn on the card, with the font size it inherits. */
+function texts(el: unknown): Array<{ text: string; size: number }> {
+  const out: Array<{ text: string; size: number }> = [];
+  walk(el, (n, style) => {
+    const kids = Array.isArray(n.props.children) ? n.props.children : [n.props.children];
+    for (const k of kids)
+      if (typeof k === "string") out.push({ text: k, size: Number(style.fontSize) });
+  });
+  return out;
+}
+
+/** Absolutely placed boxes (top + height) that hold text. */
+function textBoxes(el: unknown): Array<{ text: string; top: number; bottom: number }> {
+  const out: Array<{ text: string; top: number; bottom: number }> = [];
+  walk(el, (n) => {
+    const s = n.props.style ?? {};
+    if (
+      s.position !== "absolute" ||
+      n.type !== "div" ||
+      typeof s.top !== "number" ||
+      typeof s.height !== "number"
+    )
+      return;
+    out.push({
+      text: texts(n)
+        .map((t) => t.text)
+        .join(" "),
+      top: s.top,
+      bottom: s.top + s.height,
+    });
+  });
+  return out.filter((b) => b.text);
+}
+
+describe("x-ray share card layout", () => {
+  it("is 1200×630 and keeps the bottom 70px (X's title overlay) free of text", () => {
+    assert.deepEqual([CARD_W, CARD_H], [1200, 630]);
+    assert.equal(SAFE_MAX_Y, 560);
+    assert.ok(COPY_BOTTOM <= SAFE_MAX_Y);
+    assert.ok(COPY_X + COPY_W <= CARD_W - 64);
+    assert.ok(
+      medalToCard(MEDAL_CX, SCORE_ART_Y).y + 22 < SAFE_MAX_Y,
+      "score line clears the overlay",
+    );
+    assert.ok(medalToCard(MEDAL_CX, GRADE_ART_Y).y > MEDAL_BOX.top);
+    assert.ok(MEDAL_BOX.left + MEDAL_BOX.width < COPY_X, "medal never runs under the copy column");
+    assert.ok(
+      COPY_TOP >= DISCLAIMER_CY + MIN_TEXT_PX * 0.75,
+      "copy starts below the disclaimer line",
+    );
+    for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
+      for (const box of textBoxes(el))
+        assert.ok(
+          box.bottom <= SAFE_MAX_Y,
+          `"${box.text}" reaches into the bottom strip (${box.bottom})`,
+        );
+    }
+  });
+
+  it("draws no text smaller than 22px", () => {
+    for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
+      for (const t of texts(el)) assert.ok(t.size >= MIN_TEXT_PX, `"${t.text}" is ${t.size}px`);
+    }
+  });
+
+  it("A+ card: Spotless, all checks clear, call to action, site, disclaimer, short address only", () => {
+    const all = texts(gradeCardElement(CLEAN)).map((t) => t.text);
+    for (const want of [
+      "A+",
+      "100/100",
+      "Spotless",
+      "All 3 safety checks clear",
+      CARD_CTA,
+      XRAY_SITE_URL,
+      CARD_DISCLAIMER,
+      truncateAddress(ADDR),
+    ]) {
+      assert.ok(all.includes(want), `missing "${want}"`);
+    }
+    assert.ok(!all.some((t) => t.includes(ADDR)), "full address must never be drawn");
+  });
+
+  it("low card: F 48/100 with two checks flagged", () => {
+    const all = texts(gradeCardElement(LOW)).map((t) => t.text);
+    for (const want of ["F", "48/100", GRADE_TITLES.F, "2 of 3 checks need a look"])
+      assert.ok(all.includes(want), `missing "${want}"`);
+    const m = cardModel(LOW);
+    assert.deepEqual(
+      m.checks.map((c) => c.ok),
+      [false, true, false],
+    );
+  });
+
+  it("makes no claims the card can't back", () => {
+    for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
+      const joined = texts(el)
+        .map((t) => t.text)
+        .join(" ")
+        .toLowerCase();
+      for (const banned of ["free sol", "audited", "only", "first", "no data", "free"])
+        assert.ok(!joined.includes(banned), `card says "${banned}"`);
+    }
+  });
+
+  it("draws the flame medal artwork as PNG (satori can't read WebP)", () => {
+    const srcs: string[] = [];
+    walk(gradeCardElement(CLEAN), (n) => {
+      if (n.type === "img" && typeof n.props.src === "string") srcs.push(n.props.src);
+    });
+    assert.ok(
+      srcs.some((s) => s.startsWith("data:image/png;base64,") && s.length > 50_000),
+      "medal PNG not on the card",
+    );
+  });
+
+  it("model: grade follows today's rules, copy reads naturally", () => {
+    assert.equal(cardModel({ delegates: 0, spam: 0, empty: 0, rentLamports: 0 }).grade, "A+");
+    // 99 with an empty account is an A, never "Spotless" with a check open.
+    const a = cardModel({ delegates: 0, spam: 0, empty: 1, rentLamports: 2_039_280 });
+    assert.equal(a.grade, "A");
+    assert.equal(a.findings, "1 of 3 checks needs a look");
+    assert.equal(findingsLine(0), "All 3 safety checks clear");
+    assert.equal(findingsLine(3), "3 of 3 checks need a look");
+    assert.ok(titleFontSize("Spotless") > titleFontSize("Mostly Safe, Kinda Messy"));
+  });
+});
