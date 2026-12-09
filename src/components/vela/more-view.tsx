@@ -215,7 +215,7 @@ function MoreRoot() {
         {buyNetwork === "mainnet" ? (
           <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
         ) : (
-          <span className="rounded-full border border-line px-3 py-1.5 font-mono text-[10px] tracking-widest text-muted uppercase">Sandbox</span>
+          <span className="rounded-full border border-[#5fd4c4]/60 bg-[#5fd4c4]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fd4c4] uppercase">Demo</span>
         )}
       </div>
 
@@ -233,7 +233,7 @@ function MoreRoot() {
         <ProfileCard
           name={activeAccount?.name ?? (watching ? "Watched wallet" : "Main Wallet")}
           address={activeAccount?.address ?? watchAddress ?? wallet?.address ?? ""}
-          kindLabel={watching ? null : wallet?.mode === "passkey" ? "Passkey wallet" : activeAccount?.kind === "imported" ? "Imported wallet" : "Seed wallet"}
+          kindLabel={watching ? null : "Demo wallet · practice funds"}
           watching={watching}
           onSwitch={() => setSheet({ kind: "wallets" })}
         />
@@ -274,7 +274,7 @@ function MoreRoot() {
             onClick={() => setMore("sites")}
           />
           <SettingsRow
-            art="sites" icon={Send}
+            art="claimlinks" icon={Send}
             tone="emerald"
             title="Claim links"
             subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
@@ -341,7 +341,7 @@ function MoreRoot() {
 
         {wallet && !onMainnet ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
-            <SettingsRow icon={Trash2} tone="red" title="Erase sandbox wallet" danger chevron={false} onClick={resetWallet} />
+            <SettingsRow icon={Trash2} tone="red" title="Erase demo wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
         ) : null}
         <nav aria-label="SolPortal social links" className="mt-6 flex items-center justify-center gap-4">
@@ -379,7 +379,7 @@ function MoreRoot() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. Playground lets you practice with test SOL first.
+            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. The Playground (Demo) lets you practice with test SOL anytime.
           </p>
           <p className="mt-4 flex gap-4 text-xs">
             <a href="/terms.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Terms of Service</a>

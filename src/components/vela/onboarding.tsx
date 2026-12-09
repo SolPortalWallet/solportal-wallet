@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronRight, Flame, FlaskConical, LineChart, Fingerprint, KeyRound, ShieldAlert, Vault } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
@@ -15,7 +15,7 @@ import { PageBar } from "@/components/vela/more-ui";
 // uses, so keys and vault logic live in one place; loaded only when the user picks Mainnet.
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
 
-type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | "import" | "passkey" | "watch";
+type Step = "intro" | "mainnet" | "playground" | "safe" | "phrase" | "verify" | "import" | "watch";
 
 export function Onboarding() {
   const createWallet = useVela((state) => state.createWallet);
@@ -49,7 +49,7 @@ export function Onboarding() {
     try {
       await createWallet(mode, words, undefined, backedUp);
     } catch {
-      setError("Could not create the sandbox wallet.");
+      setError("Could not create the practice wallet.");
       setBusy(false);
     }
   }
@@ -109,7 +109,7 @@ export function Onboarding() {
         <Mark className="size-11" />
         <div>
           <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
-          <p className="font-mono text-xs text-muted">Non-custodial · {step === "intro" ? "Solana" : "sandbox"}</p>
+          <p className="font-mono text-xs text-muted">Non-custodial · {step === "intro" ? "Solana" : "demo"}</p>
         </div>
       </div>
 
@@ -175,40 +175,62 @@ export function Onboarding() {
 
       {step === "playground" ? (
         <>
-          <SectionLabel>Playground</SectionLabel>
-          <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">
-            Keys stay on this device.
-          </h1>
+          <span
+            data-testid="demo-badge"
+            className="inline-flex w-fit items-center gap-1.5 rounded-full border border-[#5fd4c4]/60 bg-[#5fd4c4]/10 px-2.5 py-1 font-mono text-[10px] font-semibold tracking-widest text-[#5fd4c4] uppercase"
+          >
+            <span className="size-1.5 rounded-full bg-[#5fd4c4]" aria-hidden /> Demo · practice funds
+          </span>
+          <h1 className="mt-3 max-w-xs text-4xl font-semibold tracking-tight text-balance">Try SolPortal with practice funds.</h1>
           <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
-            A Solana wallet with Jupiter swaps, liquid staking, and an Explore browser that simulates every signature before you approve it.
+            The same Home, Market, Swap and Explore tabs as the real wallet, loaded with pretend balances. Nothing is broadcast and no real key is made.
           </p>
-          <div className="mt-8 rounded-card border border-line bg-surface p-4">
-            <div className="flex gap-3">
-              <ShieldAlert className="size-5 shrink-0 text-danger" />
-              <p className="text-sm leading-relaxed text-pretty text-fg">
-                This preview does not broadcast transactions or create a real key. Do not send funds to any address it shows.
-              </p>
-            </div>
+          <ul className="mt-5 flex flex-wrap gap-2" aria-label="What you can practice">
+            {[
+              { icon: <ArrowLeftRight className="size-3.5" aria-hidden />, label: "Practice swaps" },
+              { icon: <LineChart className="size-3.5" aria-hidden />, label: "Real market prices" },
+              { icon: <Flame className="size-3.5" aria-hidden />, label: "Try the Incinerator" },
+            ].map((item) => (
+              <li
+                key={item.label}
+                className="inline-flex items-center gap-1.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/8 px-3 py-1 text-xs font-medium text-fg"
+              >
+                <span className="text-[#e0b86a]">{item.icon}</span>
+                {item.label}
+              </li>
+            ))}
+          </ul>
+          <div className="mt-6 flex gap-3 rounded-card border border-line bg-surface p-4">
+            <ShieldAlert className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
+            <p className="text-sm leading-relaxed text-pretty text-fg">
+              Practice funds have no value. Never send real SOL to a demo address.
+            </p>
           </div>
-          <div className="mt-auto flex flex-col gap-3 pt-8">
-            <PrimaryButton onClick={startCreate}>
-              <KeyRound className="mr-2 size-4" />
-              Create with a seed phrase
-            </PrimaryButton>
-            <GhostButton onClick={() => setStep("passkey")}>
-              <Fingerprint className="mr-2 size-4" />
-              Use a passkey wallet
-            </GhostButton>
-            <button className="h-11 text-sm text-muted" onClick={() => setStep("import")}>
-              Import a sandbox phrase
-            </button>
-            <button className="h-11 text-sm text-muted" onClick={() => setStep("watch")}>
-              Watch a public address
-            </button>
-            <button className="h-11 text-sm text-muted" onClick={() => setStep("intro")}>
-              Back to wallet choice
-            </button>
+          <div className="mt-6 flex flex-col gap-3">
+            <ChoiceCard
+              testId="demo-start"
+              gold
+              icon={<FlaskConical className="size-5" aria-hidden />}
+              title="Start the demo"
+              badge={null}
+              detail="Make a practice wallet with test balances in a few seconds."
+              onClick={startCreate}
+            />
+            <ChoiceCard
+              testId="demo-watch"
+              icon={<Eye className="size-5" aria-hidden />}
+              title="Watch a public address"
+              badge={null}
+              detail="See any Solana wallet's holdings. No keys, nothing signed."
+              onClick={() => setStep("watch")}
+            />
           </div>
+          <button className="mt-4 h-11 text-sm text-muted" onClick={() => setStep("import")}>
+            Import practice words
+          </button>
+          <button className="h-11 text-sm text-muted" onClick={() => setStep("intro")}>
+            Back to wallet choice
+          </button>
         </>
       ) : null}
 
@@ -219,9 +241,9 @@ export function Onboarding() {
       {step === "phrase" ? (
         <>
           <SectionLabel>Write it down</SectionLabel>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">12 sandbox words</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">12 practice words</h1>
           <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
-            Not a valid BIP39 phrase and not a Solana derivation. It only unlocks this demo on this device.
+            Not a real recovery phrase. These words open this demo on this device and hold no funds.
           </p>
           <ol className="mt-5 grid grid-cols-2 gap-2">
             {phrase.map((word, index) => (
@@ -288,14 +310,14 @@ export function Onboarding() {
       {step === "import" ? (
         <>
           <SectionLabel>Import</SectionLabel>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">Sandbox phrase only</h1>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">Import practice words</h1>
           <p className="mt-3 text-sm leading-relaxed text-pretty text-danger">
             Do not paste a real recovery phrase. Words are stored in this browser so the demo can reopen. They are not encrypted and they do not control funds.
           </p>
           <textarea
             value={importText}
             onChange={(event) => setImportText(event.target.value)}
-            placeholder="twelve sandbox words"
+            placeholder="twelve practice words"
             className="mt-4 h-28 w-full resize-none rounded-card border border-line bg-bg px-3 py-3 text-sm text-fg outline-none"
           />
           <label className="mt-4 flex items-start gap-3 text-sm leading-relaxed">
@@ -310,28 +332,7 @@ export function Onboarding() {
           {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
           <div className="mt-6 flex flex-col gap-3">
             <PrimaryButton disabled={busy} onClick={submitImport}>
-              Import sandbox wallet
-            </PrimaryButton>
-            <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
-          </div>
-        </>
-      ) : null}
-
-      {step === "passkey" ? (
-        <>
-          <SectionLabel>Embedded wallet</SectionLabel>
-          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-balance">Passkey, no phrase</h1>
-          <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
-            Production wraps the key with a WebAuthn PRF secret so a server can store ciphertext and still never see the key. This sandbox only mints a device-bound label.
-          </p>
-          <ul className="mt-5 space-y-3 text-sm">
-            <li className="rounded-control border border-line bg-surface px-3 py-3">Add a second device later by unwrapping with the same passkey.</li>
-            <li className="rounded-control border border-line bg-surface px-3 py-3">There is no seed to screenshot, and no seed to phish.</li>
-          </ul>
-          {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-          <div className="mt-6 flex flex-col gap-3">
-            <PrimaryButton disabled={busy} onClick={() => void finish("passkey", null)}>
-              Create passkey wallet
+              Import practice wallet
             </PrimaryButton>
             <GhostButton onClick={() => setStep("playground")}>Back</GhostButton>
           </div>

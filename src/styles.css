@@ -386,6 +386,29 @@
   box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset, 0 10px 30px -10px rgb(224 184 106 / 0.55);
 }
 
+.xray-hero-glow {
+  background:
+    radial-gradient(60% 55% at 50% 0%, rgb(224 184 106 / 0.16), transparent 70%),
+    radial-gradient(40% 30% at 50% 12%, rgb(246 222 162 / 0.08), transparent 70%);
+}
+
+.xray-halo {
+  background: radial-gradient(circle at 50% 50%, rgb(232 190 110 / 0.32) 0%, rgb(232 190 110 / 0.1) 38%, transparent 68%);
+}
+
+.xray-form-card {
+  border-color: rgb(224 184 106 / 0.28);
+  box-shadow:
+    0 1px 0 rgb(255 255 255 / 0.06) inset,
+    0 0 0 1px rgb(0 0 0 / 0.4),
+    0 30px 80px -30px rgb(224 184 106 / 0.28),
+    0 20px 60px -30px rgb(0 0 0 / 0.9);
+}
+
+.xray-cta-panel {
+  border-color: rgb(224 184 106 / 0.3);
+}
+
 .xray-grid-bg {
   background-image:
     linear-gradient(rgb(224 184 106 / 0.05) 1px, transparent 1px),

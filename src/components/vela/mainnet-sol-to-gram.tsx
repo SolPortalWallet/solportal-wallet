@@ -1,11 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, Check, ExternalLink, RefreshCw } from "lucide-react";
-import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, overCap, parseSolToLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";
+import { AlertTriangle, ArrowDown, Check, ExternalLink, RefreshCw } from "lucide-react";
+import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, lamportsToInput, overCap, parseSolToLamports, percentSendLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";
 import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { GhostButton, HScrollFade, PrimaryButton } from "@/components/vela/ui";
+import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { rateLine } from "@/lib/vela/swap-quote";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import {
   DEFAULT_XCHAIN_TARGET,
@@ -13,6 +14,7 @@ import {
   XCHAIN_CHAIN_IDS,
   XCHAIN_MAX_SOL,
   XCHAIN_STEPS,
+  XCHAIN_TARGETS,
   destinationForTarget,
   isFinalState,
   isXchainTarget,
@@ -63,6 +65,11 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   btc: "/tokens/btc.webp",
   base: "/tokens/base.svg",
 };
+
+/** Coin logo for the receive pill: the curated target's bundled icon, else the letter mark. */
+function destIcon(d: XchainDestination): string | null {
+  return isXchainTarget(d.id) ? XCHAIN_TARGETS[d.id].icon : null;
+}
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
@@ -330,12 +337,103 @@ export function SolToGramPanel({
             })}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send. Powered by Instaswap.
+            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send, up to {XCHAIN_MAX_SOL} SOL per swap. Powered by Instaswap.
           </p>
-          <Field label={`Amount (SOL, up to ${XCHAIN_MAX_SOL})`}>
-            <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
-          </Field>
+
+          <div className="relative mt-3">
+            <div className="rounded-card border border-line bg-surface p-4">
+              <div className="flex items-center justify-between">
+                <p className="text-xs text-muted">You pay</p>
+                <div className="flex gap-1.5">
+                  {[25, 50, 75, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      aria-label={`Use ${pct}% of balance`}
+                      disabled={balance === null || stage.kind === "creating"}
+                      className="h-7 rounded-full border border-accent/40 px-2 text-xs font-medium text-accent tabular-nums active:bg-accent/15 disabled:opacity-40"
+                      onClick={() => {
+                        if (balance === null) return;
+                        // Same rule as Send's chips: keeps fee + rent minimum on a partial share, never above the per-send cap.
+                        setAmount(lamportsToInput(percentSendLamports(balance, DEFAULT_FEE_LAMPORTS, rentMin, pct)));
+                      }}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-2 flex items-center gap-3">
+                <span className="inline-flex h-11 shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                  <TokenMark small symbol="SOL" />
+                  <span className="text-base font-semibold">SOL</span>
+                </span>
+                <input
+                  inputMode="decimal"
+                  aria-label={`You pay amount (SOL, up to ${XCHAIN_MAX_SOL})`}
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
+                  placeholder="0"
+                  className="w-full min-w-0 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
+                />
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="truncate">Balance {balance === null ? "…" : formatSol(balance)} SOL</span>
+                <span className="shrink-0 tabular-nums">{quote?.depositAmountUsd ? `≈ ${formatUsd(quote.depositAmountUsd)}` : ""}</span>
+              </div>
+            </div>
+            <div
+              aria-hidden
+              className="absolute top-1/2 left-1/2 z-10 grid size-11 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border border-line bg-bg text-accent"
+            >
+              <ArrowDown className="size-4" />
+            </div>
+            <div className="h-2" />
+            <div className="rounded-card border border-line bg-surface p-4">
+              <p className="text-xs text-muted">You receive</p>
+              <div className="mt-2 flex items-center gap-3">
+                <span className="inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
+                  <span className="relative shrink-0">
+                    <TokenMark small symbol={sym} src={destIcon(target)} />
+                    <img src={CHAIN_ICON[chain]} alt="" width={12} height={12} draggable={false} className="absolute -right-0.5 -bottom-0.5 size-3 rounded-full border border-bg object-cover" />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block truncate text-base leading-tight font-semibold">{sym}</span>
+                    <span className="block truncate text-[10px] leading-tight text-muted">on {net.name}</span>
+                  </span>
+                </span>
+                <output
+                  aria-label="You receive amount (estimated)"
+                  className={`w-full min-w-0 truncate text-right text-2xl font-semibold tabular-nums ${quote ? "" : "text-muted"}`}
+                >
+                  {quote ? formatAmt(quote.estimatedOut) : amt && !quoteErr ? "…" : "0"}
+                </output>
+              </div>
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
+                <span className="truncate">Estimated · live Instaswap quote</span>
+                <span className="shrink-0 tabular-nums">{quote?.estimatedOutUsd != null ? `≈ ${formatUsd(quote.estimatedOutUsd)}` : ""}</span>
+              </div>
+            </div>
+          </div>
           {amount && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
+
+          <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <span className={`size-2 shrink-0 rounded-full ${quote && !quoteErr ? "animate-pulse bg-emerald-400" : quoteErr ? "bg-danger" : "bg-muted"}`} />
+              <span className={quoteErr ? "text-danger" : "text-muted"}>
+                {!amt ? "Enter an amount" : quoteErr ? "Quote unavailable" : quote ? "Live" : "Getting a quote…"}
+              </span>
+              {quote && Number(quote.amountSol) > 0 ? <span className="truncate text-fg">{rateLine("SOL", sym, quote.estimatedOut / Number(quote.amountSol))}</span> : null}
+            </span>
+            {amt && (quoting || (!quote && !quoteErr)) ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Refreshing quote" /> : null}
+          </div>
+          {quoteErr ? <p className="mt-1 px-1 text-xs text-danger">{quoteErr}</p> : null}
+          {belowMin && minNow !== null ? (
+            <p className="mt-1 px-1 text-xs text-danger">
+              Minimum for this route is about {minNow.toFixed(4)} SOL{quote?.minAmountUsd != null ? ` (${formatUsd(quote.minAmountUsd)})` : ""}.
+            </p>
+          ) : null}
+          {quote ? <QuoteRows quote={quote} sym={sym} /> : null}
 
           <Field label={`Your ${net.name} address`}>
             <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
@@ -372,25 +470,6 @@ export function SolToGramPanel({
               <span>This is my own {net.name} wallet address, not an exchange or game deposit address.</span>
             </label>
           ) : null}
-
-          <div className="mt-3 rounded-control bg-[#18181B] px-3 py-3 text-sm">
-            {!amt ? (
-              <p className="text-xs text-muted">Enter an amount to see a live quote.</p>
-            ) : quoteErr ? (
-              <p className="text-xs text-danger">{quoteErr}</p>
-            ) : !quote ? (
-              <p className="flex items-center gap-2 text-xs text-muted">
-                <RefreshCw className="size-3.5 animate-spin" aria-hidden /> Getting a quote…
-              </p>
-            ) : (
-              <QuoteRows quote={quote} refreshing={quoting} sym={sym} />
-            )}
-            {belowMin && minNow !== null ? (
-              <p className="mt-2 text-xs text-danger">
-                Minimum for this route is about {minNow.toFixed(4)} SOL{quote?.minAmountUsd != null ? ` (${formatUsd(quote.minAmountUsd)})` : ""}.
-              </p>
-            ) : null}
-          </div>
 
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
@@ -475,18 +554,15 @@ function Row({ k, v, strong, gold, mono, tone }: { k: string; v: ReactNode; stro
   );
 }
 
-function QuoteRows({ quote, refreshing, sym }: { quote: XchainQuote; refreshing: boolean; sym: string }) {
+/** Details card under the live-quote row, styled like the Solana Swap screen's route card. */
+function QuoteRows({ quote, sym }: { quote: XchainQuote; sym: string }) {
   const feePct = quote.feeUsd !== null && quote.depositAmountUsd ? (quote.feeUsd / quote.depositAmountUsd) * 100 : null;
+  const rate = Number(quote.amountSol) > 0 ? quote.estimatedOut / Number(quote.amountSol) : null;
   return (
-    <dl className="space-y-2">
-      <div className="flex justify-between gap-3">
-        <dt className="text-muted">You get (est.)</dt>
-        <dd className="font-semibold tabular-nums" style={{ color: GOLD }}>
-          {formatAmt(quote.estimatedOut)} {sym}
-          {refreshing ? " ·" : ""}
-        </dd>
-      </div>
-      {quote.estimatedOutUsd !== null ? <Row k="Value" v={`≈ ${formatUsd(quote.estimatedOutUsd)}`} /> : null}
+    <dl className="mt-3 space-y-2 rounded-card border border-line bg-surface p-4 text-sm">
+      <Row k="Route" v="Instaswap" />
+      {rate !== null ? <Row k="Rate" v={rateLine("SOL", sym, rate)} /> : null}
+      <Row k="You get (est.)" v={`${formatAmt(quote.estimatedOut)} ${sym}`} strong gold />
       <Row k="Fees" v={quote.feeUsd === null ? "Included" : `≈ ${formatUsd(quote.feeUsd)}${feePct !== null ? ` (${feePct.toFixed(2)}%)` : ""}`} />
       <Row k="Arrives in" v={etaText(quote.etaSeconds)} />
       {quote.minAmountSol !== null ? <Row k="Minimum" v={`${quote.minAmountSol.toFixed(4)} SOL`} /> : null}

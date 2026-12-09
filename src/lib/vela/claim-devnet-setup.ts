@@ -31,7 +31,7 @@ export const DEVNET_SETUP_COPY = {
   getSolTitle: "Add test SOL",
   getSolBody: "Your test wallet is ready. Get free test SOL to put in your first link.",
   getSolButton: "Get test SOL",
-  faucetHint: "Your address is copied. Paste it on faucet.solana.com, pick Devnet, and request SOL. Then tap refresh here.",
+  faucetHint: "Copy your test wallet address, paste it on faucet.solana.com, pick Devnet, and request SOL. This page checks for it on its own for a minute, or tap refresh.",
 } as const;
 
 /** Same wording as the Devnet page for faucet trouble (cooldown, empty or unavailable faucet). */
@@ -41,4 +41,80 @@ export function faucetErrorText(error: unknown): string {
   if (/faucet|airdrop|429/i.test(message)) return "The in-app faucet is unavailable right now. Use faucet.solana.com with your copied address.";
   if (/load failed|failed to fetch|networkerror|network request failed/i.test(message)) return "Connection dropped. Try again; nothing was sent.";
   return message.length > 160 ? `${message.slice(0, 160)}…` : message;
+}
+
+/** The public devnet faucet. Opened synchronously in the tap so iOS Safari doesn't block the window. */
+export const PUBLIC_FAUCET = "https://faucet.solana.com";
+
+/* ---------------- Balance refresh ---------------- */
+
+export type BalanceRead = { ok: true; sol: number } | { ok: false; error: string };
+
+/** Reads the balance once and never throws: the page shows the error instead of swallowing it. */
+export async function readBalance(read: () => Promise<number>): Promise<BalanceRead> {
+  try {
+    const sol = await read();
+    if (typeof sol !== "number" || !Number.isFinite(sol) || sol < 0) return { ok: false, error: "The network sent back an unreadable balance." };
+    return { ok: true, sol };
+  } catch (e) {
+    const message = e instanceof Error ? e.message : String(e);
+    if (/429|too many/i.test(message)) return { ok: false, error: "The test network is busy. Wait a few seconds and refresh." };
+    if (/load failed|failed to fetch|networkerror|network request failed|unreachable/i.test(message)) return { ok: false, error: "Connection dropped. Tap refresh again." };
+    return { ok: false, error: message.length > 120 ? `${message.slice(0, 120)}…` : message || "Couldn't read the balance." };
+  }
+}
+
+export function formatSol(sol: number): string {
+  return sol.toFixed(9).replace(/\.?0+$/, "") || "0";
+}
+
+/** The line shown under the faucet steps after a manual refresh. */
+export function balanceRefreshNote(r: BalanceRead): string {
+  if (!r.ok) return `Couldn't check the balance: ${r.error}`;
+  if (r.sol > 0) return `Test SOL arrived: ${formatSol(r.sol)} SOL.`;
+  return "Still 0 SOL. The faucet can take a few seconds. Make sure you pasted this wallet's address and picked Devnet.";
+}
+
+export const FAUCET_POLL_INTERVAL_MS = 5_000;
+export const FAUCET_POLL_MAX_MS = 60_000;
+
+type Schedule = (fn: () => void, ms: number) => () => void;
+const defaultSchedule: Schedule = (fn, ms) => {
+  const id = setTimeout(fn, ms);
+  return () => clearTimeout(id);
+};
+
+/**
+ * After the faucet opens: re-read the balance every intervalMs for up to maxMs, stopping as soon as
+ * SOL shows up. Reads never overlap. Returns stop(); onResult gets every read.
+ */
+export function startBalancePoll(opts: {
+  read: () => Promise<BalanceRead>;
+  onResult: (r: BalanceRead) => void;
+  intervalMs?: number;
+  maxMs?: number;
+  schedule?: Schedule;
+}): () => void {
+  const interval = opts.intervalMs ?? FAUCET_POLL_INTERVAL_MS;
+  const max = opts.maxMs ?? FAUCET_POLL_MAX_MS;
+  const schedule = opts.schedule ?? defaultSchedule;
+  let stopped = false;
+  let cancel: (() => void) | null = null;
+  let elapsed = 0;
+  const tick = async () => {
+    cancel = null;
+    if (stopped) return;
+    elapsed += interval;
+    const r = await opts.read();
+    if (stopped) return;
+    opts.onResult(r);
+    if (r.ok && r.sol > 0) return; // arrived: stop
+    if (elapsed + interval <= max) cancel = schedule(() => void tick(), interval);
+  };
+  cancel = schedule(() => void tick(), interval);
+  return () => {
+    stopped = true;
+    cancel?.();
+    cancel = null;
+  };
 }

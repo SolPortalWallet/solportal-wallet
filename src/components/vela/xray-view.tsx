@@ -3,6 +3,7 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type
 import {
   Archive,
   ArrowLeft,
+  ArrowRight,
   BadgeAlert,
   CalendarCheck,
   Coins,
@@ -11,8 +12,6 @@ import {
   Copy,
   Download,
   Eye,
-  FileCheck2,
-  Fuel,
   Gift,
   ImageDown,
   KeyRound,
@@ -21,6 +20,7 @@ import {
   Radar,
   RotateCcw,
   ScanLine,
+  Unplug,
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -115,24 +115,19 @@ function Logo({ className }: { className?: string }) {
   );
 }
 
-function BetaPill() {
-  return <span className="rounded-full border border-accent/45 bg-accent/10 px-2 py-0.5 font-mono text-[10px] font-medium tracking-[0.14em] text-accent">BETA</span>;
-}
-
 function Header() {
   return (
-    <header className="safe-header sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/75 backdrop-blur-xl">
+    <header className="safe-header sticky top-0 z-30 border-b border-white/[0.07] bg-[#070605]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-5">
         <a href="/xray" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Wallet X-ray">
           <Logo className="size-9" />
-          <span className="text-[17px] font-semibold tracking-tight text-fg">SolPortal</span>
-          <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
-          <span className="hidden text-[15px] text-muted min-[380px]:block">X-ray</span>
-          <BetaPill />
+          <span className="truncate text-[18px] font-semibold tracking-tight text-fg">
+            SolPortal <span className="xray-gold-text">X-ray</span>
+          </span>
         </a>
         <a
           href="/"
-          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-medium text-fg transition hover:border-accent/50 hover:text-accent"
+          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
         >
           <ArrowLeft className="size-4" aria-hidden />
           <span className="sm:hidden">Wallet</span>
@@ -143,33 +138,45 @@ function Header() {
   );
 }
 
+const FOOTER_LINKS = [
+  { href: "/", label: "Wallet home" },
+  { href: "/xray", label: "Wallet X-ray" },
+  { href: "/privacy.html", label: "Privacy" },
+  { href: "/terms.html", label: "Terms" },
+];
+
 function Footer() {
   return (
-    <footer className="relative z-10 mt-20 border-t border-white/[0.06]">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-6 px-5 py-10 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-center gap-3">
-          <Logo className="size-10" />
+    <footer className="relative z-10 mt-16 border-t border-white/[0.07] bg-black/30 pb-[env(safe-area-inset-bottom)] sm:mt-24">
+      <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-6 px-5 pt-12 pb-10 text-center sm:flex-row sm:items-start sm:justify-between sm:text-left">
+        <div className="flex max-w-md flex-col items-center gap-3 sm:flex-row sm:items-start sm:gap-4">
+          <Logo className="size-12" />
           <div>
-            <p className="font-semibold tracking-tight">SolPortal</p>
-            <p className="text-sm text-balance text-muted">{XRAY_DISCLAIMER}</p>
+            <p className="text-lg font-semibold tracking-tight">
+              SolPortal <span className="xray-gold-text">X-ray</span>
+            </p>
+            <p className="mt-1 text-[15px] leading-relaxed text-balance text-fg/75">{XRAY_DISCLAIMER}</p>
           </div>
         </div>
-        <nav className="flex flex-wrap gap-x-6 gap-y-2 text-sm text-muted" aria-label="Footer">
-          <a href="/" className="hover:text-accent">
-            Wallet home
-          </a>
-          <a href="/xray" className="hover:text-accent">
-            Wallet X-ray
-          </a>
-          <a href="/privacy.html" className="hover:text-accent">
-            Privacy
-          </a>
-          <a href="/terms.html" className="hover:text-accent">
-            Terms
-          </a>
+        <nav className="grid w-full max-w-xs grid-cols-2 gap-2 sm:flex sm:w-auto sm:max-w-none sm:gap-x-7" aria-label="Footer">
+          {FOOTER_LINKS.map((link) => (
+            <a
+              key={link.href}
+              href={link.href}
+              className="rounded-xl border border-white/[0.08] bg-white/[0.03] px-3 py-2.5 text-[15px] font-medium text-fg/85 transition hover:border-accent/40 hover:text-accent sm:border-0 sm:bg-transparent sm:p-0"
+            >
+              {link.label}
+            </a>
+          ))}
         </nav>
       </div>
-      <p className="pb-8 text-center text-xs text-muted/70">© {new Date().getFullYear()} SolPortal · Non-custodial Solana wallet</p>
+      <div className="mx-auto flex w-full max-w-6xl flex-col items-center gap-3 border-t border-white/[0.05] px-5 pt-6 pb-10 text-center">
+        <span className="inline-flex items-center gap-2 rounded-full border border-accent/25 bg-accent/[0.06] px-3.5 py-1.5 text-sm font-medium text-accent">
+          <span className="size-1.5 rounded-full bg-accent" aria-hidden />
+          Wallet X-ray is in beta
+        </span>
+        <p className="text-sm text-muted">© {new Date().getFullYear()} SolPortal · Non-custodial Solana wallet</p>
+      </div>
     </footer>
   );
 }
@@ -180,6 +187,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const [input, setInput] = useState(initialAddress ?? "");
   const [state, setState] = useState<State>({ kind: "idle" });
   const resultsRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const scan = useCallback(async (raw: string) => {
     const address = raw.trim();
@@ -237,6 +245,11 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
+  const focusInput = () => {
+    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    inputRef.current?.focus({ preventScroll: true });
+  };
+
   const loading = state.kind === "loading";
 
   return (
@@ -252,52 +265,64 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
       <main className="relative z-10">
         {/* Hero */}
         <section className="relative">
-          <div className="xray-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[520px]" aria-hidden />
-          <div className="relative mx-auto w-full max-w-2xl px-5 pt-12 text-center sm:pt-20">
-            <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/[0.07] px-3 py-1 text-xs font-medium text-accent">
-              <Radar className="size-3.5" aria-hidden />
-              Wallet X-ray
-            </span>
-            <h1 className="mt-5 text-[40px] leading-[1.05] font-semibold tracking-[-0.03em] text-balance sm:text-6xl">
+          <div className="xray-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[560px]" aria-hidden />
+          <div className="xray-hero-glow pointer-events-none absolute inset-x-0 top-0 h-[420px]" aria-hidden />
+          <div className="relative mx-auto w-full max-w-2xl px-5 pt-10 text-center sm:pt-20">
+            <div className="relative mx-auto size-[104px] sm:size-28">
+              <span className="xray-halo absolute -inset-10 rounded-full" aria-hidden />
+              <img
+                src="/more-art/xray.webp"
+                alt=""
+                width={192}
+                height={192}
+                className="relative size-full rounded-[1.75rem] shadow-[0_18px_50px_-12px_rgba(232,190,110,0.6)] ring-1 ring-accent/40"
+              />
+            </div>
+            <p className="mt-7 text-[13px] font-semibold tracking-[0.2em] text-accent uppercase">Free wallet health check</p>
+            <h1 className="mt-3 text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-6xl">
               <span className="xray-gold-text">X-ray</span> any Solana wallet
             </h1>
-            <p className="mx-auto mt-4 max-w-md text-base leading-relaxed text-muted text-pretty sm:text-lg">
+            <p className="mx-auto mt-4 max-w-md text-[17px] leading-relaxed text-fg/80 text-pretty sm:text-lg">
               Spot risky delegates, spam tokens and wasted rent in seconds. Read-only. No wallet connect.
             </p>
 
-            <form onSubmit={onSubmit} className="xray-glass mx-auto mt-8 rounded-[1.375rem] p-2 text-left sm:flex sm:items-center sm:gap-2">
-              <label htmlFor="xray-address" className="sr-only">
+            <form onSubmit={onSubmit} className="xray-glass xray-form-card mx-auto mt-8 rounded-[1.75rem] p-3 text-left sm:p-4">
+              <label htmlFor="xray-address" className="block px-1.5 pt-0.5 pb-2.5 text-[15px] font-medium text-fg/85">
                 Solana wallet address
               </label>
-              <div className="relative flex-1">
-                <ScanLine className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-accent/80" aria-hidden />
-                <input
-                  id="xray-address"
-                  value={input}
-                  onChange={(event) => setInput(event.target.value)}
-                  placeholder="Paste a Solana address"
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  spellCheck={false}
-                  className="h-14 w-full rounded-2xl border border-transparent bg-black/40 pr-24 pl-12 font-mono text-[15px] text-fg placeholder:font-sans placeholder:text-muted/80 focus:border-accent/60 focus:outline-none"
-                />
+              <div className="sm:flex sm:items-center sm:gap-2">
+                <div className="relative flex-1">
+                  <ScanLine className="pointer-events-none absolute top-1/2 left-4 size-5 -translate-y-1/2 text-accent" aria-hidden />
+                  <input
+                    ref={inputRef}
+                    id="xray-address"
+                    value={input}
+                    onChange={(event) => setInput(event.target.value)}
+                    placeholder="Paste a Solana address"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    spellCheck={false}
+                    className="h-[60px] w-full rounded-2xl border border-white/[0.1] bg-black/55 pr-[6.5rem] pl-12 font-mono text-base text-fg shadow-[inset_0_2px_8px_rgba(0,0,0,0.45)] placeholder:font-sans placeholder:text-fg/55 focus:border-accent/70 focus:ring-4 focus:ring-accent/15 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void paste()}
+                    className="absolute top-1/2 right-2 flex h-11 -translate-y-1/2 items-center gap-1.5 rounded-xl border border-white/[0.1] bg-white/[0.06] px-3 text-[15px] font-medium text-fg hover:border-accent/40 hover:text-accent"
+                  >
+                    <ClipboardPaste className="size-4" aria-hidden />
+                    Paste
+                  </button>
+                </div>
                 <button
-                  type="button"
-                  onClick={() => void paste()}
-                  className="absolute top-1/2 right-2 flex h-9 -translate-y-1/2 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-muted hover:bg-white/5 hover:text-fg"
+                  type="submit"
+                  disabled={loading}
+                  className="xray-cta mt-3 flex h-[60px] w-full items-center justify-center gap-2 rounded-2xl px-7 text-[17px] font-semibold text-on-accent transition hover:brightness-105 active:scale-[0.99] disabled:opacity-50 sm:mt-0 sm:w-auto"
                 >
-                  <ClipboardPaste className="size-3.5" aria-hidden />
-                  Paste
+                  <ScanLine className="size-5" aria-hidden />
+                  {loading ? "Scanning…" : "Run X-ray"}
+                  {loading ? null : <ArrowRight className="size-5" aria-hidden />}
                 </button>
               </div>
-              <button
-                type="submit"
-                disabled={loading}
-                className="xray-cta mt-2 flex h-14 w-full items-center justify-center gap-2 rounded-2xl px-7 text-base font-semibold text-on-accent transition hover:brightness-105 disabled:opacity-50 sm:mt-0 sm:w-auto"
-              >
-                <ScanLine className="size-5" aria-hidden />
-                {loading ? "Scanning…" : "Run X-ray"}
-              </button>
             </form>
             {state.kind === "error" ? (
               <ScanError
@@ -307,8 +332,9 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
               />
             ) : null}
 
-            <ul className="mt-6 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-sm text-muted">
+            <ul className="mx-auto mt-6 flex max-w-md flex-wrap items-center justify-center gap-2 sm:max-w-none" aria-label="How X-ray works">
               <TrustBadge icon={<Eye className="size-4" aria-hidden />} label="Read-only" />
+              <TrustBadge icon={<Unplug className="size-4" aria-hidden />} label="No wallet connect" />
               <TrustBadge icon={<PenOff className="size-4" aria-hidden />} label="No signing" />
               <TrustBadge icon={<Gift className="size-4" aria-hidden />} label="Free" />
             </ul>
@@ -320,7 +346,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
         {state.kind === "done" ? (
           isGraded(state.report) ? <Report report={state.report} onReset={reset} /> : <NoGradeReport report={state.report} onReset={reset} />
         ) : null}
-        {state.kind === "idle" || state.kind === "error" ? <Explainer /> : null}
+        {state.kind === "idle" || state.kind === "error" ? <Explainer onStart={focusInput} /> : null}
       </main>
 
       <Footer />
@@ -330,8 +356,8 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
 
 function TrustBadge({ icon, label }: { icon: ReactNode; label: string }) {
   return (
-    <li className="flex items-center gap-1.5">
-      <span className="text-accent">{icon}</span>
+    <li className="flex items-center gap-2 rounded-full border border-white/[0.09] bg-white/[0.04] py-2 pr-4 pl-2.5 text-[15px] font-medium text-fg/90">
+      <span className="grid size-6 place-items-center rounded-full bg-accent/15 text-accent">{icon}</span>
       {label}
     </li>
   );
@@ -339,44 +365,71 @@ function TrustBadge({ icon, label }: { icon: ReactNode; label: string }) {
 
 // ---------- empty state ----------
 
-function SectionHeading({ eyebrow, title, sub }: { eyebrow: string; title: string; sub?: string }) {
+function SectionHeading({ id, eyebrow, title, sub }: { id: string; eyebrow: string; title: ReactNode; sub?: string }) {
   return (
     <div className="text-center">
-      <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">{eyebrow}</p>
-      <h2 className="mt-2 text-2xl font-semibold tracking-tight sm:text-3xl">{title}</h2>
-      {sub ? <p className="mx-auto mt-2 max-w-md text-sm text-muted sm:text-base">{sub}</p> : null}
+      <p className="text-[13px] font-semibold tracking-[0.2em] text-accent uppercase">{eyebrow}</p>
+      <h2 id={id} className="mt-2.5 text-[30px] leading-tight font-semibold tracking-[-0.02em] text-balance sm:text-4xl">
+        {title}
+      </h2>
+      {sub ? <p className="mx-auto mt-3 max-w-md text-base leading-relaxed text-fg/75 text-pretty sm:text-lg">{sub}</p> : null}
     </div>
   );
 }
 
+function Emblem({ src, className }: { src: string; className?: string }) {
+  return (
+    <img
+      src={src}
+      alt=""
+      width={128}
+      height={128}
+      loading="lazy"
+      decoding="async"
+      className={`shrink-0 rounded-[22%] shadow-[0_12px_32px_-12px_rgba(232,190,110,0.55)] ${className ?? ""}`}
+    />
+  );
+}
+
 const STEPS = [
-  { icon: ClipboardPaste, title: "Paste an address", body: "Any public Solana wallet. Yours, a friend's, or one you're about to trust." },
-  { icon: Radar, title: "We scan it on-chain", body: "Token accounts, approvals, metadata and recent transactions. Usually a few seconds." },
-  { icon: FileCheck2, title: "Get a report card", body: "A 0–100 score, a grade, and exactly what to clean up." },
+  { art: "/more-art/wallets.webp", title: "Paste an address", body: "Any public Solana wallet. Yours, a friend's, or one you're about to trust." },
+  { art: "/more-art/watch.webp", title: "We scan it on-chain", body: "Token accounts, approvals, metadata and recent transactions. Usually a few seconds." },
+  { art: "/more-art/learn.webp", title: "Get a report card", body: "A 0–100 score, a grade, and exactly what to clean up." },
 ];
 
 const CHECKS = [
-  { icon: KeyRound, title: "Risky delegates", body: "Token approvals that let another address move your tokens without asking again.", color: SEVERITY_COLOR.danger },
-  { icon: BadgeAlert, title: "Spam tokens", body: "Unknown tokens with no metadata or price, or names pushing links, claims and airdrops.", color: SEVERITY_COLOR.warn },
-  { icon: Archive, title: "Empty accounts", body: "Zero-balance token accounts still holding a rent deposit you can reclaim.", color: SEVERITY_COLOR.info },
-  { icon: Fuel, title: "Fees paid", body: `Network fees this wallet paid across its last ${XRAY_FEE_TX_LIMIT} transactions.`, color: SEVERITY_COLOR.ok },
+  { art: "/more-art/security.webp", title: "Risky delegates", body: "Token approvals that let another address move your tokens without asking again." },
+  { art: "/more-art/tokencheck.webp", title: "Spam tokens", body: "Unknown tokens with no metadata or price, or names pushing links, claims and airdrops." },
+  { art: "/more-art/incinerator.webp", title: "Empty accounts", body: "Zero-balance token accounts still holding a rent deposit you can reclaim." },
+  { art: "/more-art/revenue.webp", title: "Fees paid", body: `Network fees this wallet paid across its last ${XRAY_FEE_TX_LIMIT} transactions.` },
 ];
 
-function Explainer() {
+function Explainer({ onStart }: { onStart: () => void }) {
   return (
-    <div className="mx-auto mt-16 w-full max-w-5xl space-y-16 px-5 sm:mt-24 sm:space-y-24">
+    <div className="mx-auto mt-20 w-full max-w-5xl space-y-20 px-5 sm:mt-28 sm:space-y-28">
       <section aria-labelledby="how-heading">
-        <SectionHeading eyebrow="How it works" title="Three steps. No wallet connect." />
-        <ol id="how-heading" className="mt-8 grid gap-3 sm:grid-cols-3 sm:gap-4">
+        <SectionHeading id="how-heading" eyebrow="How it works" title={
+            <>
+              Three steps. <span className="whitespace-nowrap">No wallet connect.</span>
+            </>
+          }
+        />
+        <ol className="relative mt-9 space-y-3 sm:grid sm:grid-cols-3 sm:gap-4 sm:space-y-0">
+          <span
+            className="pointer-events-none absolute top-10 bottom-10 left-[3rem] w-px bg-gradient-to-b from-accent/0 via-accent/45 to-accent/0 sm:hidden"
+            aria-hidden
+          />
           {STEPS.map((step, i) => (
-            <li key={step.title} className="xray-glass relative flex gap-4 rounded-card p-4 sm:block sm:p-5">
-              <span className="absolute top-4 right-4 font-mono text-xs text-muted/60 sm:top-5 sm:right-5 sm:text-sm">0{i + 1}</span>
-              <span className="grid size-11 shrink-0 place-items-center rounded-xl border border-accent/25 bg-accent/10 text-accent">
-                <step.icon className="size-5" aria-hidden />
-              </span>
-              <div className="min-w-0 pr-6 sm:pr-0">
-                <p className="text-base font-semibold tracking-tight sm:mt-4 sm:text-lg">{step.title}</p>
-                <p className="mt-1 text-sm leading-relaxed text-muted">{step.body}</p>
+            <li key={step.title} className="xray-glass relative flex items-center gap-4 rounded-[1.5rem] p-4 sm:block sm:p-6">
+              <div className="relative shrink-0">
+                <Emblem src={step.art} className="size-16 sm:size-[72px]" />
+                <span className="xray-cta absolute -top-2 -left-2 grid size-7 place-items-center rounded-full text-sm font-bold text-on-accent ring-2 ring-[#0b0a09]">
+                  {i + 1}
+                </span>
+              </div>
+              <div className="min-w-0">
+                <p className="text-lg font-semibold tracking-tight sm:mt-5 sm:text-xl">{step.title}</p>
+                <p className="mt-1 text-[15px] leading-relaxed text-fg/75 sm:text-base">{step.body}</p>
               </div>
             </li>
           ))}
@@ -384,23 +437,43 @@ function Explainer() {
       </section>
 
       <section aria-labelledby="checks-heading">
-        <SectionHeading eyebrow="What we check" title="The four things that matter" sub="Each check is read straight from the chain. Nothing is signed or sent." />
-        <ul id="checks-heading" className="mt-8 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:grid-cols-4">
+        <SectionHeading
+          id="checks-heading"
+          eyebrow="What we check"
+          title="The four things that matter"
+          sub="Each check is read straight from the chain. Nothing is signed or sent."
+        />
+        <ul className="xray-glass mt-9 divide-y divide-white/[0.07] overflow-hidden rounded-[1.75rem] sm:grid sm:grid-cols-2 sm:divide-y-0 lg:grid-cols-4">
           {CHECKS.map((check) => (
-            <li key={check.title} className="xray-glass flex gap-4 rounded-card p-4 sm:block sm:p-5">
-              <span
-                className="grid size-11 shrink-0 place-items-center rounded-xl border"
-                style={{ color: check.color, borderColor: `${check.color}40`, background: `${check.color}14` }}
-              >
-                <check.icon className="size-5" aria-hidden />
-              </span>
+            <li key={check.title} className="flex items-start gap-4 p-5 sm:block sm:p-6">
+              <Emblem src={check.art} className="size-14 sm:size-16" />
               <div className="min-w-0">
-                <p className="text-base font-semibold tracking-tight sm:mt-4">{check.title}</p>
-                <p className="mt-1 text-sm leading-relaxed text-muted">{check.body}</p>
+                <p className="text-lg font-semibold tracking-tight sm:mt-4">{check.title}</p>
+                <p className="mt-1 text-[15px] leading-relaxed text-fg/75 sm:text-base">{check.body}</p>
               </div>
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="xray-glass xray-cta-panel relative overflow-hidden rounded-[2rem] px-6 py-10 text-center sm:px-12 sm:py-14" aria-labelledby="cta-heading">
+        <div className="xray-hero-glow pointer-events-none absolute inset-0" aria-hidden />
+        <div className="relative">
+          <Emblem src="/more-art/xray.webp" className="mx-auto size-[72px]" />
+          <h2 id="cta-heading" className="mt-5 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-balance sm:text-4xl">
+            Check a wallet <span className="xray-gold-text">before you trust it</span>
+          </h2>
+          <p className="mx-auto mt-3 max-w-sm text-base leading-relaxed text-fg/75 sm:text-lg">Paste any public address. Free, read-only, nothing to sign.</p>
+          <button
+            type="button"
+            onClick={onStart}
+            className="xray-cta mx-auto mt-7 flex h-14 w-full max-w-xs items-center justify-center gap-2 rounded-2xl px-7 text-[17px] font-semibold text-on-accent transition hover:brightness-105 active:scale-[0.99]"
+          >
+            <ScanLine className="size-5" aria-hidden />
+            Run X-ray
+            <ArrowRight className="size-5" aria-hidden />
+          </button>
+        </div>
       </section>
     </div>
   );

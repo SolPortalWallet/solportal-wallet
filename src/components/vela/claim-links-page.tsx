@@ -10,7 +10,7 @@
  * funding guard in claim-link.ts re-checks the exact bytes before the key signs. The link secret stays in this tab's memory and,
  * sealed, in this device's storage. It is never sent to a server.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { Copy, Droplets, Link2, MessageCircle, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
@@ -28,7 +28,6 @@ import {
   checkClaimAmount,
   checkFundInstructions,
   claimKeypair,
-  claimStatus,
   cleanHandle,
   encodeClaimFragment,
   decodeClaimFragment,
@@ -40,19 +39,30 @@ import {
   shareOnXUrl,
   tokenDecimals,
   type ClaimNetwork,
-  type ClaimStatus,
   type ClaimToken,
   type FundPlan,
   type Priority,
 } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
+import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
 import { addClaimLink, markTakenBack, readClaimLinks, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
-import { DEVNET_SETUP_COPY, devnetSetupStep, faucetErrorText } from "@/lib/vela/claim-devnet-setup";
+import {
+  DEVNET_SETUP_COPY,
+  PUBLIC_FAUCET,
+  balanceRefreshNote,
+  devnetSetupStep,
+  faucetErrorText,
+  readBalance,
+  startBalancePoll,
+  type BalanceRead,
+} from "@/lib/vela/claim-devnet-setup";
+import { AddressCopyRow, useCopy } from "@/components/vela/copy-fallback";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
+type DevnetLib = Awaited<ReturnType<typeof devnetLib>>;
 
 async function devnetLib() {
   return import("@/lib/vela/devnet");
@@ -65,15 +75,6 @@ async function connFor(network: ClaimNetwork): Promise<Connection> {
 
 function explorer(network: ClaimNetwork, sig: string): string {
   return network === "mainnet" ? `https://solscan.io/tx/${sig}` : `https://solscan.io/tx/${sig}?cluster=devnet`;
-}
-
-async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Opens a stored link's fragment: sealed ones need the SolPortal password unlocked. */
@@ -94,7 +95,7 @@ async function sealSecret(network: ClaimNetwork, fragment: string): Promise<Stor
 /* ---------------- Invite friends ---------------- */
 
 export function InviteCard({ address }: { address: string | null }) {
-  const setToast = useVela((state) => state.setToast);
+  const { copy, fallbackUi } = useCopy();
   const [code, setCode] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
@@ -117,7 +118,7 @@ export function InviteCard({ address }: { address: string | null }) {
         <>
           <p className="mt-3 rounded-control border border-line bg-bg px-3 py-2 font-mono text-xs break-all">{link}</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
-            <GhostButton type="button" onClick={() => void copyText(link).then((ok) => setToast(ok ? "Invite link copied" : "Couldn't copy"))}>
+            <GhostButton type="button" onClick={() => void copy(link, "Your invite link", "Invite link copied")}>
               <Copy className="mr-2 size-4" aria-hidden /> Copy
             </GhostButton>
             <GhostButton type="button" onClick={() => window.open(referralShareOnX(link), "_blank", "noopener,noreferrer")}>
@@ -128,6 +129,7 @@ export function InviteCard({ address }: { address: string | null }) {
       ) : (
         <p className="mt-3 text-sm text-muted">Make or open a wallet to get your invite link.</p>
       )}
+      {fallbackUi}
     </section>
   );
 }
@@ -196,32 +198,114 @@ export default function ClaimLinksPage() {
   const [made, setMade] = useState<Made | null>(null);
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
-  const [status, setStatus] = useState<Record<string, ClaimStatus | "error" | "blocked">>({});
+  const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
+  // Per-link check counter: only the newest check of a link may write its row (a check started
+  // before funding must not overwrite the one started after funding confirmed).
+  const checkSeq = useRef<Record<string, number>>({});
   const [devnetReady, setDevnetReady] = useState(false);
   const [devnetBalance, setDevnetBalance] = useState<number | null>(null);
   const [devnetBalanceError, setDevnetBalanceError] = useState(false);
   const [faucetHint, setFaucetHint] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNote, setRefreshNote] = useState<string | null>(null);
+  const [pollKey, setPollKey] = useState(0);
+  // Resolved on mount so the "Get test SOL" tap can copy and open the faucet with no await first
+  // (iOS Safari drops the clipboard write and blocks the window after an await).
+  const devnetMod = useRef<DevnetLib | null>(null);
+  const [faucetOn, setFaucetOn] = useState<boolean | null>(null);
+  const { copy, copyLater, fallbackUi } = useCopy();
 
   useEffect(() => {
+    let live = true;
     void devnetLib().then((d) => {
+      if (!live) return;
+      devnetMod.current = d;
       setDevnetKp(d.loadKeypair());
       setDevnetReady(true);
+      void d.faucetEnabled().then((on) => live && setFaucetOn(on));
     });
     setLinks(readClaimLinks(localStorage));
+    return () => {
+      live = false;
+    };
   }, []);
 
-  const refreshDevnetBalance = useCallback(async (kp: Keypair) => {
-    try {
-      const bal = await (await devnetLib()).balanceSol(kp.publicKey);
-      setDevnetBalance(bal);
+  /** Applies one balance read. SOL arriving hides the faucet steps. */
+  const applyBalance = useCallback((r: BalanceRead, opts: { initial?: boolean } = {}) => {
+    if (r.ok) {
+      setDevnetBalance(r.sol);
       setDevnetBalanceError(false);
-    } catch {
+      if (r.sol > 0) {
+        setFaucetHint(false);
+        setPollKey(0);
+      }
+    } else if (opts.initial) {
+      // First load only: an unreadable balance shouldn't trap the user (the form's simulation still guards).
       setDevnetBalanceError(true);
     }
   }, []);
+
+  const readDevnetBalance = useCallback(
+    (kp: Keypair) => readBalance(async () => (devnetMod.current ?? (await devnetLib())).balanceSol(kp.publicKey)),
+    [],
+  );
+
+  /** Manual refresh: spinner, a fresh 'confirmed' read, and a visible result or error. */
+  const refreshDevnetBalance = useCallback(
+    async (kp: Keypair) => {
+      setRefreshing(true);
+      setRefreshNote(null);
+      try {
+        const r = await readDevnetBalance(kp);
+        applyBalance(r);
+        setRefreshNote(balanceRefreshNote(r));
+        if (r.ok && r.sol > 0) setToast("Test SOL arrived");
+      } finally {
+        setRefreshing(false);
+      }
+    },
+    [applyBalance, readDevnetBalance, setToast],
+  );
+
   useEffect(() => {
-    if (devnetKp) void refreshDevnetBalance(devnetKp);
-  }, [devnetKp, refreshDevnetBalance]);
+    if (!devnetKp) return;
+    let live = true;
+    void readDevnetBalance(devnetKp).then((r) => live && applyBalance(r, { initial: true }));
+    return () => {
+      live = false;
+    };
+  }, [devnetKp, readDevnetBalance, applyBalance]);
+
+  // After the faucet opens: check every 5 s for up to a minute, until SOL shows up.
+  useEffect(() => {
+    if (!pollKey || !devnetKp) return;
+    return startBalancePoll({
+      read: () => readDevnetBalance(devnetKp),
+      onResult: (r) => {
+        applyBalance(r);
+        if (r.ok && r.sol > 0) {
+          setRefreshNote(balanceRefreshNote(r));
+          setToast("Test SOL arrived");
+        }
+      },
+    });
+  }, [pollKey, devnetKp, readDevnetBalance, applyBalance, setToast]);
+
+  // Coming back from the faucet tab: phone browsers pause timers in the background, so check again.
+  useEffect(() => {
+    if (!faucetHint || !devnetKp) return;
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      void readDevnetBalance(devnetKp).then((r) => applyBalance(r));
+      setPollKey((k) => k + 1);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [faucetHint, devnetKp, readDevnetBalance, applyBalance]);
+
+  function copyDevnetAddress() {
+    if (devnetKp) void copy(devnetKp.publicKey.toBase58(), "Your test wallet address", "Address copied");
+  }
 
   /** Makes the devnet test wallet in place (same key store as the Devnet page). */
   async function makeTestWallet() {
@@ -241,53 +325,78 @@ export default function ClaimLinksPage() {
     }
   }
 
-  /** Free test SOL: the in-app faucet when it's on, else copy the address and open faucet.solana.com. */
-  async function getTestSol() {
+  /**
+   * Free test SOL: the in-app faucet when it's on, else copy the address and open faucet.solana.com.
+   * Synchronous up to the copy and window.open: both must happen inside the tap for iOS Safari.
+   */
+  function getTestSol() {
     if (!devnetKp) return;
-    const d = await devnetLib();
     const address = devnetKp.publicKey.toBase58();
+    const d = devnetMod.current;
     setError(null);
-    if (!(await d.faucetEnabled())) {
-      void copyText(address);
-      window.open(d.PUBLIC_FAUCET, "_blank", "noopener");
+    setRefreshNote(null);
+    if (!d || faucetOn !== true) {
+      void copy(address, "Your test wallet address", "Address copied. Paste it on the Solana faucet.");
+      window.open(PUBLIC_FAUCET, "_blank", "noopener");
       setFaucetHint(true);
-      setToast("Address copied. Paste it on the Solana faucet.");
+      setPollKey((k) => k + 1);
       return;
     }
+    void airdropTo(d, devnetKp);
+  }
+
+  async function airdropTo(d: DevnetLib, kp: Keypair) {
     setBusy("airdrop");
     try {
-      await d.airdrop(devnetKp.publicKey);
+      await d.airdrop(kp.publicKey);
       setToast("Free test SOL received");
       setFaucetHint(false);
-      await refreshDevnetBalance(devnetKp);
+      await refreshDevnetBalance(kp);
     } catch (e) {
       setError(faucetErrorText(e));
-      if (/cooldown|faucet|airdrop|429/i.test(e instanceof Error ? e.message : String(e))) {
-        void copyText(address);
-        setFaucetHint(true);
-      }
+      // The copy can't happen here (after an await); the faucet steps show the address with its own Copy button.
+      if (/cooldown|faucet|airdrop|429/i.test(e instanceof Error ? e.message : String(e))) setFaucetHint(true);
     } finally {
       setBusy(null);
     }
   }
 
+  const checkLink = useCallback(
+    async (r: ClaimLinkRecord) => {
+      const seq = (checkSeq.current[r.id] ?? 0) + 1;
+      checkSeq.current[r.id] = seq;
+      const put = (s: ClaimRowStatus) => {
+        if (checkSeq.current[r.id] === seq) setStatus((prev) => ({ ...prev, [r.id]: s }));
+      };
+      if (r.network === "mainnet" && !mainnetOn) return put({ kind: "blocked" });
+      put({ kind: "checking" });
+      const result = await checkClaimLinkStatus({
+        // Each link reads on its own network: devnet links through the devnet proxy, never mainnet.
+        read: async () => readClaimHoldings(await connFor(r.network), r.network, r.claimAddress, mainnetOn),
+        createdAt: r.createdAt,
+        takenBack: r.takenBack,
+      });
+      put(result);
+    },
+    [mainnetOn],
+  );
   const refreshStatus = useCallback(async (list: ClaimLinkRecord[]) => {
-    const next: Record<string, ClaimStatus | "error" | "blocked"> = {};
-    await Promise.all(
-      list.map(async (r) => {
-        if (r.network === "mainnet" && !mainnetOn) return void (next[r.id] = "blocked");
-        try {
-          next[r.id] = claimStatus(await readClaimHoldings(await connFor(r.network), r.network, r.claimAddress));
-        } catch {
-          next[r.id] = "error";
-        }
-      }),
-    );
-    setStatus(next);
-  }, [mainnetOn]);
+    await Promise.all(list.map((r) => checkLink(r)));
+  }, [checkLink]);
   useEffect(() => {
     if (links.length) void refreshStatus(links);
   }, [links, refreshStatus]);
+
+  // Links whose funding hasn't shown up yet: look again every few seconds (the grace window ends it).
+  const fundingIds = links.filter((r) => status[r.id]?.kind === "funding").map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!fundingIds) return;
+    const t = setTimeout(() => {
+      const ids = new Set(fundingIds.split(","));
+      for (const r of readClaimLinks(localStorage)) if (ids.has(r.id)) void checkLink(r);
+    }, FUNDING_RECHECK_MS);
+    return () => clearTimeout(t);
+  }, [fundingIds, checkLink]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
@@ -401,15 +510,14 @@ export default function ClaimLinksPage() {
     return n === "devnet" || mainnetOn;
   }
 
-  async function copyLink(r: ClaimLinkRecord) {
+  /** Synchronous up to the clipboard call: plain links copy directly, sealed ones via a pending ClipboardItem. */
+  function copyLink(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
-    try {
-      const fragment = await openSecret(r.secret);
-      const ok = await copyText(buildClaimUrl(fragment, r.ref, undefined, referralsOn));
-      setToast(ok ? "Claim link copied" : "Couldn't copy");
-    } catch (e) {
-      setToast(e instanceof Error ? e.message : "Couldn't open this link");
+    if (r.secret.kind === "plain") {
+      void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied");
+      return;
     }
+    void copyLater(async () => buildClaimUrl(await openSecret(r.secret), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied");
   }
 
   async function takeBack(r: ClaimLinkRecord) {
@@ -445,13 +553,24 @@ export default function ClaimLinksPage() {
   const needsUnlock = mainnetOn && network === "mainnet" && !keypair;
   const decimals = tokenDecimals(token);
   const setupStep = devnetSetupStep({ hasWallet: Boolean(devnetKp), balanceSol: devnetBalance, balanceError: devnetBalanceError });
+  const refreshButtonLabel = refreshing ? "Checking…" : "I've got it, refresh";
   const faucetHelp = faucetHint && devnetKp ? (
-    <div className="mt-3 rounded-control border border-line px-3 py-3 text-sm">
+    <div className="mt-3 rounded-control border border-line px-3 py-3 text-sm" data-testid="faucet-help">
       <p>{DEVNET_SETUP_COPY.faucetHint}</p>
-      <div className="mt-2 flex gap-3 text-xs">
-        <a href="https://faucet.solana.com" target="_blank" rel="noreferrer" className="text-accent">Open faucet</a>
-        <button type="button" className="text-muted" onClick={() => void refreshDevnetBalance(devnetKp)}>I've got it, refresh</button>
+      {setupStep === "ready" ? <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} /> : null}
+      <div className="mt-2 flex items-center gap-3 text-xs">
+        <a href={PUBLIC_FAUCET} target="_blank" rel="noreferrer" className="text-accent">Open faucet</a>
+        <button
+          type="button"
+          className="flex items-center gap-1 text-fg disabled:opacity-60"
+          disabled={refreshing}
+          aria-busy={refreshing}
+          onClick={() => void refreshDevnetBalance(devnetKp)}
+        >
+          <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden /> {refreshButtonLabel}
+        </button>
       </div>
+      {refreshNote ? <p className="mt-2 text-xs text-muted" aria-live="polite">{refreshNote}</p> : null}
     </div>
   ) : null;
 
@@ -498,7 +617,7 @@ export default function ClaimLinksPage() {
             <p className="mt-1 text-sm text-muted">Anyone with this link can claim it. Send it in a private message to {made.handle ?? "the person you mean"}.</p>
             <p className="mt-3 rounded-control border border-line bg-bg px-3 py-2 font-mono text-xs break-all">{made.url}</p>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <GhostButton type="button" onClick={() => void copyText(made.url).then((ok) => setToast(ok ? "Claim link copied" : "Couldn't copy"))}>
+              <GhostButton type="button" onClick={() => void copy(made.url, "Your claim link", "Claim link copied")}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy link
               </GhostButton>
               <GhostButton type="button" onClick={() => window.open(shareOnXUrl(made.url, made.handle), "_blank", "noopener,noreferrer")}>
@@ -531,15 +650,24 @@ export default function ClaimLinksPage() {
           <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-get-sol">
             <div className="flex items-start justify-between gap-2">
               <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.getSolTitle}</h2>
-              <button type="button" aria-label="Refresh balance" className="grid size-8 place-items-center text-muted" onClick={() => devnetKp && void refreshDevnetBalance(devnetKp)}>
-                <RefreshCw className="size-4" aria-hidden />
+              <button
+                type="button"
+                aria-label="Refresh balance"
+                aria-busy={refreshing}
+                disabled={refreshing}
+                className="grid size-8 place-items-center text-muted"
+                onClick={() => devnetKp && void refreshDevnetBalance(devnetKp)}
+              >
+                <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
               </button>
             </div>
             <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.getSolBody}</p>
-            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => void getTestSol()}>
+            {devnetKp ? <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} /> : null}
+            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => getTestSol()}>
               <Droplets className="mr-2 size-4" aria-hidden /> {busy === "airdrop" ? "Getting test SOL…" : DEVNET_SETUP_COPY.getSolButton}
             </PrimaryButton>
             {faucetHelp}
+            {!faucetHelp && refreshNote ? <p className="mt-2 text-xs text-muted" aria-live="polite">{refreshNote}</p> : null}
           </section>
         ) : review ? (
           <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
@@ -565,9 +693,14 @@ export default function ClaimLinksPage() {
             {network === "devnet" && devnetKp ? (
               <div className="mb-3 flex items-center justify-between text-xs text-muted">
                 <span>Test wallet{devnetBalance !== null ? ` · ${formatRaw(BigInt(Math.round(devnetBalance * 1e9)), 9)} SOL` : ""}</span>
-                <button type="button" className="text-accent disabled:opacity-40" disabled={busy !== null} onClick={() => void getTestSol()}>
+                <button type="button" className="text-accent disabled:opacity-40" disabled={busy !== null} onClick={() => getTestSol()}>
                   {busy === "airdrop" ? "Getting…" : DEVNET_SETUP_COPY.getSolButton}
                 </button>
+              </div>
+            ) : null}
+            {network === "devnet" && devnetKp && !faucetHelp ? (
+              <div className="mb-3 -mt-1">
+                <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} />
               </div>
             ) : null}
             {faucetHelp ? <div className="mb-3">{faucetHelp}</div> : null}
@@ -615,7 +748,8 @@ export default function ClaimLinksPage() {
             <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
               {links.map((r) => {
                 const s = status[r.id];
-                const label = s === "blocked" ? "Devnet-only for now" : r.takenBack && s === "empty" ? "Taken back" : s === "empty" ? "Claimed" : s === "unclaimed" ? "Unclaimed" : s === "error" ? "Can't check" : "Checking…";
+                const label = claimRowLabel(s, r.takenBack);
+                const actions = claimRowActions(s);
                 return (
                   <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
@@ -624,17 +758,28 @@ export default function ClaimLinksPage() {
                         {r.amount} {r.token}
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
-                      <span className="block truncate text-xs text-muted">
+                      <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
                         {label}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
                     </span>
-                    {s === "unclaimed" ? (
-                      <>
-                        <button type="button" aria-label="Copy link" className="grid size-10 place-items-center rounded-full active:bg-surface-2" onClick={() => void copyLink(r)}>
-                          <Copy className="size-4" aria-hidden />
-                        </button>
+                    {actions.retry ? (
+                      <button
+                        type="button"
+                        aria-label="Retry status check"
+                        className="flex h-9 items-center gap-1 rounded-full border border-line px-3 text-xs"
+                        onClick={() => void checkLink(r)}
+                      >
+                        <RefreshCw className="size-3.5" aria-hidden /> Retry
+                      </button>
+                    ) : null}
+                    {actions.copy ? (
+                      <button type="button" aria-label="Copy link" className="grid size-10 place-items-center rounded-full active:bg-surface-2" onClick={() => copyLink(r)}>
+                        <Copy className="size-4" aria-hidden />
+                      </button>
+                    ) : null}
+                    {actions.takeBack ? (
                         <button
                           type="button"
                           aria-label="Take back"
@@ -644,7 +789,6 @@ export default function ClaimLinksPage() {
                         >
                           <Undo2 className="size-3.5" aria-hidden /> {busy === `back:${r.id}` ? "…" : "Take back"}
                         </button>
-                      </>
                     ) : null}
                   </li>
                 );
@@ -655,6 +799,7 @@ export default function ClaimLinksPage() {
 
         {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
+      {fallbackUi}
     </div>
   );
 }
