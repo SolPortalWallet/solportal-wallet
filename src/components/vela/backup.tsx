@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useState } from "react";
-import { ShieldAlert } from "lucide-react";
+import { AlertTriangle, ShieldAlert } from "lucide-react";
 import { WORDLIST } from "@/lib/vela/crypto";
 import { useVela } from "@/lib/vela/store";
 import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
@@ -26,16 +26,16 @@ export function SpinningCoin({ size = 200 }: { size?: number }) {
   );
 }
 
-/** "Keep your funds safe" screen shown right after a seed wallet is generated. */
+/** Backup screen shown right after a Playground (Demo) seed wallet is generated: practice words, no real key. */
 export function BackupPrompt({ onBackup, onSkip, busy }: { onBackup: () => void; onSkip: () => void; busy?: boolean }) {
   return (
     <div className="flex min-h-[70vh] flex-col">
       <div className="flex flex-1 items-center justify-center py-8">
         <SpinningCoin />
       </div>
-      <h1 className="text-center text-2xl font-semibold tracking-tight">Keep your funds safe</h1>
+      <h1 className="text-center text-2xl font-semibold tracking-tight">Practice your backup</h1>
       <p className="mx-auto mt-2 max-w-sm text-center text-sm leading-relaxed text-pretty text-muted">
-        If you get logged out, only your recovery phrase can restore your wallet. Write it down and keep it somewhere safe.
+        On Mainnet, your recovery phrase is how you restore a wallet. Try it here with practice words, or skip and look around.
       </p>
       <div className="mt-6 flex flex-col gap-3">
         <PrimaryButton onClick={onBackup} disabled={busy}>
@@ -106,7 +106,7 @@ export function BackupFlow({ phrase, onDone, onCancel }: { phrase: string[]; onD
         <h2 className="mt-2 text-2xl font-semibold tracking-tight">Your recovery phrase</h2>
         <p className="mt-2 flex gap-2 text-sm leading-relaxed text-muted">
           <ShieldAlert className="mt-0.5 size-4 shrink-0 text-danger" />
-          Sandbox words for this demo only. Never share a real phrase with anyone.
+          Practice words for this demo. They hold no funds. Never share a real phrase with anyone.
         </p>
         <ol className="mt-4 grid grid-cols-2 gap-2">
           {phrase.map((word, index) => (
@@ -186,7 +186,10 @@ export function BackupSheet() {
   );
 }
 
-/** Home reminder shown until a skipped backup is completed. */
+/**
+ * Home reminder shown until a skipped Playground backup is completed. Same gold banner as the Mainnet
+ * Home's "Back up your wallet", worded for practice words.
+ */
 export function BackupNudge() {
   const needs = useVela((state) => state.wallet?.mode === "seed" && state.wallet.backedUp === false && !state.watchAddress);
   const setSheet = useVela((state) => state.setSheet);
@@ -194,15 +197,16 @@ export function BackupNudge() {
   return (
     <button
       type="button"
+      data-testid="demo-backup-banner"
       onClick={() => setSheet({ kind: "backup" })}
-      className="mt-4 flex w-full items-center gap-3 rounded-card border border-danger/40 bg-danger/10 p-3 text-left"
+      className="mb-4 flex w-full items-center gap-3 rounded-card border-2 border-[#e0b86a] bg-[#e0b86a]/15 p-4 text-left active:bg-[#e0b86a]/25"
     >
-      <img src="/coin-face.webp" alt="" className="size-10 shrink-0" />
+      <AlertTriangle className="size-6 shrink-0 text-[#e0b86a]" aria-hidden />
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold">Back up your wallet</span>
-        <span className="block truncate text-xs text-muted">Your phrase is the only way to restore this wallet.</span>
+        <span className="block text-base font-bold text-fg">Practice a backup</span>
+        <span className="block text-sm text-pretty text-muted">Write down your practice words, the same way you would on Mainnet.</span>
       </span>
-      <span className="shrink-0 rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-on-accent">Back up</span>
+      <span className="shrink-0 rounded-control bg-[#e0b86a] px-3 py-2 text-sm font-bold text-[#15130f]">Back up</span>
     </button>
   );
 }
