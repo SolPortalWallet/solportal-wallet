@@ -7,7 +7,7 @@ import { assertSitePriority, betaCheck, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE }
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
-import { assessDomain, blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
+import { assessDomain, blocklistDownloader, checkDomainRisk, domainAllowsApproval, domainBlocksOnMainnet, localBlocklistRisk, recheckDomainBeforeSigning, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
 
 // The phishing blocklist is downloaded whole (same for everyone) and checked here, so the
 // server never sees which dApp the user opened. One download per page load; retried on failure.
@@ -136,14 +136,22 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const [domainChecked, setDomainChecked] = useState(false);
   useEffect(() => {
     let live = true;
-    void checkDomainRisk(origin, localBlocklistRisk(webBlocklist))
-      .then((r) => live && setDomain(r))
-      .finally(() => live && setDomainChecked(true));
+    // Audit M4: "checked" only once the check really answered (a failure leaves approval disabled).
+    void checkDomainRisk(origin, localBlocklistRisk(webBlocklist)).then(
+      (r) => {
+        if (!live) return;
+        setDomain(r);
+        setDomainChecked(true);
+      },
+      () => {},
+    );
     return () => {
       live = false;
     };
   }, [origin]);
   const domainBlocked = domainBlocksOnMainnet(domain);
+  // Audit M4: nothing can be approved until the full check (blocklist included) has answered.
+  const domainOk = domainAllowsApproval(domainChecked, domain);
   const [ack, setAck] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -199,7 +207,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const simFailed = summaries.some((s) => !s.simulation.ok);
   const notSigner = summaries.some((s) => s.warnings.some((w) => /does not ask your wallet/.test(w)));
   const analysisError = !analysis.loading ? analysis.error : null;
-  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && !domainBlocked && (!needsAck || ack);
+  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && domainOk && (!needsAck || ack);
   // C1: a "message" that parses as a transaction is refused; non-UTF8 gets a warning.
   const msgCheck = req.method === "solana:signMessage" ? checkMessageToSign(new Uint8Array(Buffer.from(req.payload!.message!, "base64"))) : null;
 
@@ -216,7 +224,9 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       const m = await loadMainnet();
       const kp = m.getSession();
       if (!kp || kp.publicKey.toBase58() !== owner) throw new Error("Wallet locked. Unlock and try again.");
-      if (domainBlocked) throw new Error(`Blocked: ${host} looks like a phishing site.`);
+      if (!domainOk) throw new Error(domainBlocked ? `Blocked: ${host} looks like a phishing site.` : "Still checking this site. Try again in a moment.");
+      // Audit M4: check the site again now (blocklist included); the screen's result may be stale.
+      await recheckDomainBeforeSigning(origin, localBlocklistRisk(webBlocklist));
       if (req.method === "standard:connect") {
         onDone(okMessage(req.id, { accounts: [{ address: owner, publicKey: Buffer.from(kp.publicKey.toBytes()).toString("base64"), chains: advertisedChains("mainnet") }] }), true);
         return;
@@ -365,7 +375,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
               onConfirm={() => void approve()}
             />
           ) : (
-            <PrimaryButton disabled={!net.unlocked || busy || domainBlocked || (msgCheck !== null && !msgCheck.ok)} onClick={() => void approve()}>
+            <PrimaryButton disabled={!net.unlocked || busy || !domainOk || (msgCheck !== null && !msgCheck.ok)} onClick={() => void approve()}>
               {req.method === "standard:connect" ? "Connect" : "Sign"}
             </PrimaryButton>
           )}

@@ -51,6 +51,25 @@ export type TokenChange = {
   /** Mint decimals when known (read for outflows so the beta cap can value them). */
   decimals?: number;
 };
+/**
+ * Audit H4: an account the caller asked to watch explicitly (summarizeTx `alsoWatch`), reported
+ * whoever owns it and whether or not it exists yet, so a swap can prove what it received and what
+ * fee was taken. Token fields are null when the account is not a token account at that point.
+ */
+export type WatchedAccount = {
+  account: string;
+  existedBefore: boolean;
+  existsAfter: boolean;
+  preLamports: number;
+  postLamports: number;
+  mintBefore: string | null;
+  mintAfter: string | null;
+  ownerBefore: string | null;
+  ownerAfter: string | null;
+  amountBefore: string | null;
+  amountAfter: string | null;
+};
+
 export type TxSummary = {
   version: "legacy" | 0;
   feePayer: string;
@@ -76,6 +95,8 @@ export type TxSummary = {
         unitsConsumed?: number;
         /** Net SOL that left stake accounts the signer controls to somewhere other than the signer (audit H3). */
         stakeOutSol?: number;
+        /** Accounts passed in `alsoWatch`, with their simulated before/after state (audit H4). */
+        watched?: WatchedAccount[];
       }
     | { ok: false; error: string; logs: string[]; unavailable?: boolean };
   /** Compute unit limit / price read from the transaction's own instructions (audit H1). */
@@ -145,6 +166,7 @@ export async function summarizeTx(
   bytes: Uint8Array,
   signer: PublicKey,
   network: Network = "devnet",
+  opts: { alsoWatch?: string[] } = {},
 ): Promise<TxSummary> {
   const tx = decodeTx(bytes);
   const warnings: string[] = [];
@@ -239,6 +261,19 @@ export async function summarizeTx(
   } catch (err) {
     return unavailable(err);
   }
+  // Audit H4: extra accounts the caller must see (e.g. a swap's output account, even one the
+  // transaction creates, and the fee account), always watched and reported in `watched`.
+  const extraKeys = [...new Set(opts.alsoWatch ?? [])].filter((a) => a !== signerB58).map((a) => new PublicKey(a));
+  let extraPre: typeof preAll = [];
+  if (extraKeys.length) {
+    try {
+      const got = await connection.getMultipleAccountsInfo(extraKeys);
+      if (!Array.isArray(got) || got.length !== extraKeys.length) throw new Error("incomplete account read");
+      extraPre = got.map((g) => g ?? null);
+    } catch (err) {
+      return unavailable(err);
+    }
+  }
   const ownerPrograms = [TOKEN_PROGRAM, TOKEN_2022_PROGRAM];
   const preTokenOf = (i: number): TokenAccountState | null => {
     const info = preAll[i];
@@ -263,6 +298,12 @@ export async function summarizeTx(
   const watch = watchIdx.map((i) => toResolve[i]!);
   const pre = watchIdx.map((i) => preAll[i] ?? null);
   const preStake = watchIdx.map((i) => preStakeOf(i));
+  extraKeys.forEach((key, j) => {
+    if (watch.some((w) => w.equals(key))) return;
+    watch.push(key);
+    pre.push(extraPre[j] ?? null);
+    preStake.push(null);
+  });
   // Unwatched accounts were resolved and are not the signer's token/stake accounts, so they can't
   // carry an outflow from the wallet. Anything unresolved already returned "unavailable" above;
   // a signer account left out of the watch list (over MAX_SIM_RUNS) makes mainnet refuse.
@@ -343,7 +384,28 @@ export async function summarizeTx(
       // SOL that left the signer's stake accounts net of what moved into its other stake accounts.
       // Withdrawals to the signer itself show up as a positive solDelta and cancel out in capStatus.
       const stakeOutSol = Math.max(0, stakeDown - stakeUp) / 1e9;
-      simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed, stakeOutSol };
+      const watched: WatchedAccount[] = extraKeys.map((key) => {
+        const i = watch.findIndex((w) => w.equals(key));
+        const before = pre[i] ?? null;
+        const after = postAccounts[i] ?? null;
+        const afterBytes = after && Array.isArray(after.data) ? Uint8Array.from(atob(after.data[0] as string), (c) => c.charCodeAt(0)) : null;
+        const bTok = before && ownerPrograms.includes(before.owner.toBase58()) ? parseTokenAccountState(new Uint8Array(before.data)) : null;
+        const aTok = after && ownerPrograms.includes(after.owner) && afterBytes ? parseTokenAccountState(afterBytes) : null;
+        return {
+          account: key.toBase58(),
+          existedBefore: Boolean(before),
+          existsAfter: Boolean(after) && (after?.lamports ?? 0) > 0,
+          preLamports: before?.lamports ?? 0,
+          postLamports: after?.lamports ?? 0,
+          mintBefore: bTok?.mint ?? null,
+          mintAfter: aTok?.mint ?? null,
+          ownerBefore: bTok?.owner ?? null,
+          ownerAfter: aTok?.owner ?? null,
+          amountBefore: bTok ? bTok.amount.toString() : null,
+          amountAfter: aTok ? aTok.amount.toString() : null,
+        };
+      });
+      simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed, stakeOutSol, ...(extraKeys.length ? { watched } : {}) };
     }
   } catch (err) {
     simulation = { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] };

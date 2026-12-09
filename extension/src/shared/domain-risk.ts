@@ -296,6 +296,26 @@ export function domainBlocksOnMainnet(risk: DomainRisk): boolean {
 }
 
 /**
+ * Audit M4: approval is only offered once the full domain check (local rules + blocklist) has
+ * finished and did not block the site. Until then the swipe / approve button stays disabled.
+ */
+export function domainAllowsApproval(checked: boolean, risk: DomainRisk): boolean {
+  return checked && !domainBlocksOnMainnet(risk);
+}
+
+/**
+ * Audit M4: run the full domain check again right before signing, whatever the screen showed, and
+ * throw when it blocks. A check that can't complete throws too (fails closed).
+ */
+export async function recheckDomainBeforeSigning(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
+  const risk = await checkDomainRisk(origin, remote);
+  if (domainBlocksOnMainnet(risk)) {
+    throw new Error(isLocalDevHost(risk.host) ? LOCAL_MAINNET_MESSAGE : `Blocked: ${risk.host} looks like a phishing site. Nothing was signed.`);
+  }
+  return risk;
+}
+
+/**
  * Blocklist to check against: the snapshot shipped inside the extension, plus a fresh download or,
  * when that fails, the last one saved (even if stale). Never empty, so the check never falls back to
  * local rules alone when SolPortal's server is down or the extension was just installed offline, and

@@ -10,7 +10,7 @@ import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { Buffer } from "buffer";
 import { VersionedTransaction } from "@solana/web3.js";
 import { resolveKeys, summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
-import { checkResimulation, checkSwapFeeTerms, verifySwapTx } from "@/lib/vela/swap-verify";
+import { checkResimulation, checkSwapFeeTerms, swapWatchAccounts, swapWatchList, verifySwapTx } from "@/lib/vela/swap-verify";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
 import { mainnetConnection, signAndSendVersioned } from "@/lib/vela/mainnet";
 import {
@@ -155,8 +155,10 @@ export async function verifyBeforeSigning(tx: VersionedTransaction, body: SwapBu
   const { keys } = await resolveKeys(connection, tx, "mainnet");
   const shape = verifySwapTx(tx, body, p.request.user, keys);
   if (!shape.ok) throw new Error(shape.reason);
-  const sim = await summarizeTx(connection, tx.serialize(), new PublicKey(p.request.user), "mainnet");
-  const resim = checkResimulation(sim, body, p.simulatedOutflowLamports);
+  // H4: watch the user's output account (even one this swap creates) and the fee account.
+  const watch = swapWatchAccounts(body, p.request.user);
+  const sim = await summarizeTx(connection, tx.serialize(), new PublicKey(p.request.user), "mainnet", { alsoWatch: swapWatchList(watch) });
+  const resim = checkResimulation(sim, body, p.simulatedOutflowLamports, watch);
   if (!resim.ok) throw new SwapNeedsReviewError(resim.reason);
 }
 

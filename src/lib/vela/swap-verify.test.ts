@@ -3,12 +3,12 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "buffer";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
-import { checkResimulation, checkSwapFeeTerms, JUPITER_V6_PROGRAM_ID, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
+import { checkResimulation, checkSwapFeeTerms, JUPITER_V6_PROGRAM_ID, swapWatchAccounts, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
 import { USDC_MINT, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
 import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
-import type { TxSummary } from "../../../extension/src/shared/summary.ts";
+import type { TxSummary, WatchedAccount } from "../../../extension/src/shared/summary.ts";
 
 const user = Keypair.generate().publicKey;
 const U = user.toBase58();
@@ -126,24 +126,55 @@ test("H3: with fees on, the Jupiter swap must pay the pinned fee account; its cr
   assert.deepEqual(verifySwapTx(swapTx(create, jupiter([fee])), { ...good, createsFeeAccount: true }, U, undefined, FEES_ON), { ok: true });
 });
 
+/** A watched token account: `before`/`after` null means it didn't exist then. */
+function acct(account: string, mint: string, owner: string, before: string | null, after: string | null, rent = 2_039_280): WatchedAccount {
+  const lam = (amt: string | null) => (amt === null ? 0 : rent + (mint === WSOL_MINT ? Number(amt) : 0));
+  return {
+    account,
+    existedBefore: before !== null,
+    existsAfter: after !== null,
+    preLamports: lam(before),
+    postLamports: lam(after),
+    mintBefore: before === null ? null : mint,
+    mintAfter: after === null ? null : mint,
+    ownerBefore: before === null ? null : owner,
+    ownerAfter: after === null ? null : owner,
+    amountBefore: before,
+    amountAfter: after,
+  };
+}
+
+/** Default: SOL -> USDC, fees off, the user's (new) USDC ATA receives 1,400,000 (>= 1,393,000 minimum). */
 function sim(over: Partial<Extract<TxSummary["simulation"], { ok: true }>> = {}, risks: TxSummary["risks"] = []): TxSummary {
-  return { risks, simulation: { ok: true, solDelta: -0.010005, feeSol: 0.000005, tokenChanges: [], logs: [], unitsConsumed: 1, ...over } } as unknown as TxSummary;
+  const w = swapWatchAccounts(body(), U);
+  const watched = [acct(w.output[0]!, USDC_MINT, U, null, "1400000"), acct(w.output[1]!, USDC_MINT, U, null, null)];
+  return { risks, simulation: { ok: true, solDelta: -0.010005, feeSol: 0.000005, tokenChanges: [], logs: [], unitsConsumed: 1, watched, ...over } } as unknown as TxSummary;
+}
+
+/** H3 cases: the H3 checks run first; the H4 output check gets what it needs (SOL out: no minimum). */
+function resimH3(s: TxSummary, bb: SwapBuildResponse, r: number | null) {
+  const w = swapWatchAccounts(bb, U);
+  if (bb.quote.outputMint === WSOL_MINT && s.simulation.ok) {
+    const watched = [acct(w.wsol!, WSOL_MINT, U, null, null)];
+    return checkResimulation({ ...s, simulation: { ...s.simulation, watched } } as TxSummary, { ...bb, quote: { ...bb.quote, otherAmountThreshold: "0" } }, r, w);
+  }
+  return checkResimulation(s, bb, r, w);
 }
 
 test("H3: the re-simulation of the exact bytes must match what was reviewed", () => {
   const b = body();
-  assert.deepEqual(checkResimulation(sim(), b, 10_000_000), { ok: true });
-  assert.ok(!checkResimulation({ ...sim(), simulation: { ok: false, error: "boom", logs: [] } } as unknown as TxSummary, b, 10_000_000).ok);
-  const more = checkResimulation(sim({ solDelta: -0.5 }), b, 10_000_000);
+  assert.deepEqual(resimH3(sim(), b, 10_000_000), { ok: true });
+  assert.ok(!resimH3({ ...sim(), simulation: { ok: false, error: "boom", logs: [] } } as unknown as TxSummary, b, 10_000_000).ok);
+  const more = resimH3(sim({ solDelta: -0.5 }), b, 10_000_000);
   assert.ok(!more.ok && /more SOL/.test(more.reason));
-  const otherToken = checkResimulation(sim({ tokenChanges: [{ account: "a", before: "0", after: "0", mint: "Other1111111111111111111111111111111111111", delta: "-5" }] }), b, 10_000_000);
+  const otherToken = resimH3(sim({ tokenChanges: [{ account: "a", before: "0", after: "0", mint: "Other1111111111111111111111111111111111111", delta: "-5" }] }), b, 10_000_000);
   assert.ok(!otherToken.ok && /didn't choose/.test(otherToken.reason));
   const usdcIn = body({ quote: { ...b.quote, inputMint: USDC_MINT, outputMint: WSOL_MINT, inAmount: "1000000" } });
-  assert.ok(checkResimulation(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000000" }] }), usdcIn, 0).ok);
-  assert.ok(!checkResimulation(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000001" }] }), usdcIn, 0).ok);
-  const danger = checkResimulation(sim({}, [{ level: "danger", kind: "owner-change", message: "now belongs to someone else" }]), b, 10_000_000);
+  assert.ok(resimH3(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000000" }] }), usdcIn, 0).ok);
+  assert.ok(!resimH3(sim({ solDelta: 0.007, tokenChanges: [{ account: "a", before: "0", after: "0", mint: USDC_MINT, delta: "-1000001" }] }), usdcIn, 0).ok);
+  const danger = resimH3(sim({}, [{ level: "danger", kind: "owner-change", message: "now belongs to someone else" }]), b, 10_000_000);
   assert.ok(!danger.ok && /belongs to someone else/.test(danger.reason));
-  assert.ok(!checkResimulation(sim(), b, null).ok);
+  assert.ok(!resimH3(sim(), b, null).ok);
 });
 
 test("H3: sendPreparedSwap verifies before signing, and refuses if the signed bytes differ from the verified ones", async () => {
@@ -195,4 +226,66 @@ test("H3: sendPreparedSwap verifies before signing, and refuses if the signed by
     },
   });
   assert.equal(ok, "SIG");
+});
+
+test("H4: the final simulation must deliver the quoted minimum to your own output account", () => {
+  const b = body();
+  const w = swapWatchAccounts(b, U);
+  assert.deepEqual(checkResimulation(sim(), b, 10_000_000, w), { ok: true });
+  // No watch / no watched accounts: fail closed.
+  assert.ok(!checkResimulation(sim(), b, 10_000_000).ok);
+  assert.ok(!checkResimulation(sim({ watched: undefined }), b, 10_000_000, w).ok);
+  // Output routed elsewhere: your account gets nothing.
+  const routed = checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, U, null, "0"), acct(w.output[1]!, USDC_MINT, U, null, null)] }), b, 10_000_000, w);
+  assert.ok(!routed.ok && /less than the quoted minimum/.test(routed.reason));
+  // Below the minimum by one unit.
+  assert.ok(!checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, U, null, "1392999"), acct(w.output[1]!, USDC_MINT, U, null, null)] }), b, 10_000_000, w).ok);
+  // Existing account counts only the increase; exactly the minimum passes.
+  assert.ok(checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, U, "500", "1393500"), acct(w.output[1]!, USDC_MINT, U, null, null)] }), b, 10_000_000, w).ok);
+  assert.ok(!checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, U, "1000000", "2000000"), acct(w.output[1]!, USDC_MINT, U, null, null)] }), b, 10_000_000, w).ok);
+  // Tokens that land in "your" ATA but now owned by someone else don't count.
+  assert.ok(!checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, attacker.toBase58(), null, "1400000"), acct(w.output[1]!, USDC_MINT, U, null, null)] }), b, 10_000_000, w).ok);
+  // A Token-2022 output ATA works too.
+  assert.ok(checkResimulation(sim({ watched: [acct(w.output[0]!, USDC_MINT, U, null, null), acct(w.output[1]!, USDC_MINT, U, null, "1400000")] }), b, 10_000_000, w).ok);
+});
+
+test("H4: SOL output must arrive in the wallet (net of a closed pre-existing wSOL balance)", () => {
+  const b = body({ quote: { ...body().quote, inputMint: USDC_MINT, outputMint: WSOL_MINT, inAmount: "1000000", outAmount: "7000000", otherAmountThreshold: "6965000" } });
+  const w = swapWatchAccounts(b, U);
+  const usdcOut = [{ account: "a", before: "1000000", after: "0", mint: USDC_MINT, delta: "-1000000" }];
+  // Wallet +0.006995 SOL after a 5,000 lamport fee = 7,000,000 received; temp wSOL account opened and closed.
+  const good = sim({ solDelta: 0.006995, tokenChanges: usdcOut, watched: [acct(w.wsol!, WSOL_MINT, U, null, null)] });
+  assert.deepEqual(checkResimulation(good, b, 0, w), { ok: true });
+  const short = sim({ solDelta: 0.0001, tokenChanges: usdcOut, watched: [acct(w.wsol!, WSOL_MINT, U, null, null)] });
+  assert.ok(!checkResimulation(short, b, 0, w).ok);
+  // Your old wSOL balance (7,000,000) closed back to you isn't swap output.
+  const fake = sim({ solDelta: 0.006995 + 0.00203928, tokenChanges: usdcOut, watched: [acct(w.wsol!, WSOL_MINT, U, "7000000", null)] });
+  assert.ok(!checkResimulation(fake, b, 0, w).ok);
+});
+
+test("H4: the fee account must receive roughly the quoted SolPortal fee", () => {
+  // USDC -> SOL? Use SOL -> USDC with the fee on the input (wSOL) side: 85 bps of 10,000,000 = 85,000.
+  const feeSide = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  const w = swapWatchAccounts(feeSide, U);
+  const out = [acct(w.output[0]!, USDC_MINT, U, null, "1400000"), acct(w.output[1]!, USDC_MINT, U, null, null)];
+  const withFee = (after: string | null, before: string | null = "0") => sim({ watched: [...out, acct(feeAta, WSOL_MINT, DEFAULT_FEE_WALLET, before, after)] });
+  assert.deepEqual(checkResimulation(withFee("85000"), feeSide, 10_000_000, w), { ok: true });
+  // Only listed, never paid.
+  assert.ok(!checkResimulation(withFee("0"), feeSide, 10_000_000, w).ok);
+  // Inflated fee.
+  const inflated = checkResimulation(withFee("850000"), feeSide, 10_000_000, w);
+  assert.ok(!inflated.ok && /fee/.test(inflated.reason));
+  // Fee account opened in this swap: rent isn't counted against you, fee still checked.
+  assert.ok(checkResimulation(withFee("85000", null), { ...feeSide, createsFeeAccount: true }, 10_000_000, w).ok);
+  // Fee account not watched at all: fail closed.
+  assert.ok(!checkResimulation(sim({ watched: out }), feeSide, 10_000_000, w).ok);
+
+  // Output-side fee (USDC out): quoted 7,000; real output can move within slippage.
+  const outFee = body({ feeBps: 50, fee: { mint: USDC_MINT, side: "output" }, feeAccount: findAssociatedTokenAddress(DEFAULT_FEE_WALLET, USDC_MINT), quote: { ...body().quote, platformFeeAmount: "7000" } });
+  const wo = swapWatchAccounts(outFee, U);
+  const of = (fee: string) => sim({ watched: [...out, acct(outFee.feeAccount!, USDC_MINT, DEFAULT_FEE_WALLET, "10", String(10 + Number(fee)))] });
+  assert.ok(checkResimulation(of("7000"), outFee, 10_000_000, wo).ok);
+  assert.ok(checkResimulation(of("6970"), outFee, 10_000_000, wo).ok);
+  assert.ok(!checkResimulation(of("14000"), outFee, 10_000_000, wo).ok);
+  assert.ok(!checkResimulation(of("100"), outFee, 10_000_000, wo).ok);
 });
