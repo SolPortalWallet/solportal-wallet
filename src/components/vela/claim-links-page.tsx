@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Link2, MessageCircle, Share2, Undo2 } from "lucide-react";
+import { Copy, Droplets, Link2, MessageCircle, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -50,6 +50,7 @@ import { addClaimLink, markTakenBack, readClaimLinks, type ClaimLinkRecord, type
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
+import { DEVNET_SETUP_COPY, devnetSetupStep, faucetErrorText } from "@/lib/vela/claim-devnet-setup";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -196,11 +197,79 @@ export default function ClaimLinksPage() {
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
   const [status, setStatus] = useState<Record<string, ClaimStatus | "error" | "blocked">>({});
+  const [devnetReady, setDevnetReady] = useState(false);
+  const [devnetBalance, setDevnetBalance] = useState<number | null>(null);
+  const [devnetBalanceError, setDevnetBalanceError] = useState(false);
+  const [faucetHint, setFaucetHint] = useState(false);
 
   useEffect(() => {
-    void devnetLib().then((d) => setDevnetKp(d.loadKeypair()));
+    void devnetLib().then((d) => {
+      setDevnetKp(d.loadKeypair());
+      setDevnetReady(true);
+    });
     setLinks(readClaimLinks(localStorage));
   }, []);
+
+  const refreshDevnetBalance = useCallback(async (kp: Keypair) => {
+    try {
+      const bal = await (await devnetLib()).balanceSol(kp.publicKey);
+      setDevnetBalance(bal);
+      setDevnetBalanceError(false);
+    } catch {
+      setDevnetBalanceError(true);
+    }
+  }, []);
+  useEffect(() => {
+    if (devnetKp) void refreshDevnetBalance(devnetKp);
+  }, [devnetKp, refreshDevnetBalance]);
+
+  /** Makes the devnet test wallet in place (same key store as the Devnet page). */
+  async function makeTestWallet() {
+    setBusy("make-wallet");
+    setError(null);
+    try {
+      const d = await devnetLib();
+      const kp = d.loadKeypair() ?? d.createKeypair();
+      setDevnetBalance(null);
+      setDevnetBalanceError(false);
+      setDevnetKp(kp);
+      setToast("Test wallet made");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Couldn't make the test wallet");
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  /** Free test SOL: the in-app faucet when it's on, else copy the address and open faucet.solana.com. */
+  async function getTestSol() {
+    if (!devnetKp) return;
+    const d = await devnetLib();
+    const address = devnetKp.publicKey.toBase58();
+    setError(null);
+    if (!(await d.faucetEnabled())) {
+      void copyText(address);
+      window.open(d.PUBLIC_FAUCET, "_blank", "noopener");
+      setFaucetHint(true);
+      setToast("Address copied. Paste it on the Solana faucet.");
+      return;
+    }
+    setBusy("airdrop");
+    try {
+      await d.airdrop(devnetKp.publicKey);
+      setToast("Free test SOL received");
+      setFaucetHint(false);
+      await refreshDevnetBalance(devnetKp);
+    } catch (e) {
+      setError(faucetErrorText(e));
+      if (/cooldown|faucet|airdrop|429/i.test(e instanceof Error ? e.message : String(e))) {
+        void copyText(address);
+        setFaucetHint(true);
+      }
+    } finally {
+      setBusy(null);
+    }
+  }
 
   const refreshStatus = useCallback(async (list: ClaimLinkRecord[]) => {
     const next: Record<string, ClaimStatus | "error" | "blocked"> = {};
@@ -346,7 +415,7 @@ export default function ClaimLinksPage() {
   async function takeBack(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
     const to = r.network === "mainnet" ? vault?.address : devnetKp?.publicKey.toBase58();
-    if (!to) return setToast(r.network === "mainnet" ? "Open your Mainnet wallet to take this back" : "Make a devnet wallet to take this back");
+    if (!to) return setToast(r.network === "mainnet" ? "Open your Mainnet wallet to take this back" : "Make a test wallet above to take this back");
     setBusy(`back:${r.id}`);
     try {
       const fragment = await openSecret(r.secret);
@@ -375,6 +444,16 @@ export default function ClaimLinksPage() {
 
   const needsUnlock = mainnetOn && network === "mainnet" && !keypair;
   const decimals = tokenDecimals(token);
+  const setupStep = devnetSetupStep({ hasWallet: Boolean(devnetKp), balanceSol: devnetBalance, balanceError: devnetBalanceError });
+  const faucetHelp = faucetHint && devnetKp ? (
+    <div className="mt-3 rounded-control border border-line px-3 py-3 text-sm">
+      <p>{DEVNET_SETUP_COPY.faucetHint}</p>
+      <div className="mt-2 flex gap-3 text-xs">
+        <a href="https://faucet.solana.com" target="_blank" rel="noreferrer" className="text-accent">Open faucet</a>
+        <button type="button" className="text-muted" onClick={() => void refreshDevnetBalance(devnetKp)}>I've got it, refresh</button>
+      </div>
+    </div>
+  ) : null;
 
   return (
     <div className="pb-10">
@@ -438,8 +517,30 @@ export default function ClaimLinksPage() {
           </section>
         ) : needsUnlock ? (
           <div className="mt-4">{ready ? <MainnetUnlock purpose="make a claim link" /> : null}</div>
-        ) : network === "devnet" && !devnetKp ? (
-          <p className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">To make a devnet link, make a devnet wallet in More &gt; Devnet, then come back.</p>
+        ) : network === "devnet" && !devnetReady ? null : network === "devnet" && setupStep === "make-wallet" ? (
+          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-make-wallet">
+            <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.makeWalletTitle}</h2>
+            <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.makeWalletBody}</p>
+            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => void makeTestWallet()}>
+              <WalletCards className="mr-2 size-4" aria-hidden /> {busy === "make-wallet" ? "Making…" : DEVNET_SETUP_COPY.makeWalletButton}
+            </PrimaryButton>
+          </section>
+        ) : network === "devnet" && setupStep === "checking" ? (
+          <p className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">Checking your test wallet…</p>
+        ) : network === "devnet" && setupStep === "get-sol" ? (
+          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-get-sol">
+            <div className="flex items-start justify-between gap-2">
+              <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.getSolTitle}</h2>
+              <button type="button" aria-label="Refresh balance" className="grid size-8 place-items-center text-muted" onClick={() => devnetKp && void refreshDevnetBalance(devnetKp)}>
+                <RefreshCw className="size-4" aria-hidden />
+              </button>
+            </div>
+            <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.getSolBody}</p>
+            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => void getTestSol()}>
+              <Droplets className="mr-2 size-4" aria-hidden /> {busy === "airdrop" ? "Getting test SOL…" : DEVNET_SETUP_COPY.getSolButton}
+            </PrimaryButton>
+            {faucetHelp}
+          </section>
         ) : review ? (
           <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
             <h2 className="text-base font-semibold">Review</h2>
@@ -461,6 +562,15 @@ export default function ClaimLinksPage() {
           </section>
         ) : (
           <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+            {network === "devnet" && devnetKp ? (
+              <div className="mb-3 flex items-center justify-between text-xs text-muted">
+                <span>Test wallet{devnetBalance !== null ? ` · ${formatRaw(BigInt(Math.round(devnetBalance * 1e9)), 9)} SOL` : ""}</span>
+                <button type="button" className="text-accent disabled:opacity-40" disabled={busy !== null} onClick={() => void getTestSol()}>
+                  {busy === "airdrop" ? "Getting…" : DEVNET_SETUP_COPY.getSolButton}
+                </button>
+              </div>
+            ) : null}
+            {faucetHelp ? <div className="mb-3">{faucetHelp}</div> : null}
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Token">
               {(["SOL", "USDC"] as const).map((t) => (
                 <button
