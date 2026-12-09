@@ -274,7 +274,7 @@ function MoreRoot() {
             onClick={() => setMore("sites")}
           />
           <SettingsRow
-            art="sites" icon={Send}
+            art="claimlinks" icon={Send}
             tone="emerald"
             title="Claim links"
             subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
