@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { pickShareParams } from "@/lib/vela/xray-share";
+import { XRAY_PAGE_OG_PATH, pickShareParams } from "@/lib/vela/xray-share";
 import { verifyShareParams } from "@/lib/vela/xray-share.server";
 import { renderXrayOg } from "@/lib/vela/xray-og.server";
 
@@ -15,7 +15,7 @@ export async function handleXrayOg(request: Request): Promise<Response> {
     // Awaited inside the try so a render failure also falls back to the static card.
     return await renderXrayOg(verifyShareParams(params));
   } catch {
-    return Response.redirect(new URL("/og/xray.png", request.url).toString(), 302);
+    return Response.redirect(new URL(XRAY_PAGE_OG_PATH, request.url).toString(), 302);
   }
 }
 
