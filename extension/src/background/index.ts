@@ -45,6 +45,7 @@ import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, isLocalDevHost, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
+import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, ApprovalClaims, approvalExpired } from "../shared/approval-lifecycle.ts";
 import {
   assertSitePriority,
   batchCap,
@@ -84,7 +85,13 @@ type Pending = {
   summaries?: TxSummary[];
   windowId?: number;
   createdAt: number;
+  /** Audit M1: set (once) when a decision starts, before anything is signed. */
+  claimed?: boolean;
 };
+
+/** Audit M1: one decision per request, ever (see approval-lifecycle.ts). */
+const claims = new ApprovalClaims();
+const EXPIRED: WalletError = { code: ERR.USER_REJECTED.code, message: APPROVAL_EXPIRED_MESSAGE };
 
 type LocalState = {
   vault?: VaultBlob;
@@ -264,7 +271,21 @@ async function getPending(id: string): Promise<Pending | null> {
   return got[key] ?? null;
 }
 
-async function summarize(p: Pending): Promise<TxSummary[] | null> {
+/**
+ * Audit M1: a pending request that is past its 60 s lifetime is rejected to the site and dropped.
+ * A request already being decided (claimed) is left to that decision.
+ */
+async function livePending(id: string): Promise<Pending | null> {
+  const p = await getPending(id);
+  if (p && !p.claimed && approvalExpired(p.createdAt)) {
+    await reject(p, EXPIRED);
+    return null;
+  }
+  return p;
+}
+
+/** Simulates every transaction of a request against the current chain state (no caching). */
+async function simulate(p: Pending): Promise<TxSummary[] | null> {
   const { address } = await local();
   if (!address) return null;
   const owner = new PublicKey(address);
@@ -277,12 +298,15 @@ async function summarize(p: Pending): Promise<TxSummary[] | null> {
         : null;
   if (!txs) return null;
   const connection = connectionFor(p.network);
-  const summaries = await Promise.all(
-    txs.map((t) => summarizeTx(connection, fromB64(t), owner, p.network)),
-  );
-  // Cache for the beta checks at approve time (only if the request is still pending).
-  if (await getPending(p.id))
-    await chrome.storage.session.set({ [`pending:${p.id}`]: { ...p, summaries } });
+  return Promise.all(txs.map((t) => summarizeTx(connection, fromB64(t), owner, p.network)));
+}
+
+/** Preview for the approval window. Kept on the request for display only; signing re-simulates. */
+async function summarize(p: Pending): Promise<TxSummary[] | null> {
+  const summaries = await simulate(p);
+  // Merge into the request as it is now (never overwrite a claim made meanwhile).
+  const current = await getPending(p.id);
+  if (current) await chrome.storage.session.set({ [`pending:${p.id}`]: { ...current, summaries } });
   return summaries;
 }
 
@@ -342,17 +366,17 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
         ? sp.transactions
         : [];
   for (const t of raw) assertSitePriority(computeBudgetOf(decodeTx(fromB64(t))), p.network);
-  let summaries = p.summaries;
-  // Previews cached before the H1-H3 fields existed are re-done rather than trusted.
-  if (!summaries || summaries.some((s) => !s.computeBudget)) {
-    try {
-      summaries = (await summarize(p)) ?? [];
-    } catch (err) {
-      throw new Error(
-        `Could not check the beta limit for this transaction: ${friendlyRpcError(err, p.network)}`,
-      );
-    }
+  // Audit M1: never reuse the preview the window showed (it may be minutes old); simulate the
+  // exact bytes again now, against the current chain state, and check those results.
+  let summaries: TxSummary[];
+  try {
+    summaries = (await simulate(p)) ?? [];
+  } catch (err) {
+    throw new Error(
+      `Could not check the beta limit for this transaction: ${friendlyRpcError(err, p.network)}`,
+    );
   }
+  if (!summaries.length) throw new Error("Could not check this transaction. Nothing was signed.");
   const checks = await betaChecks(p, summaries);
   const batch = batchCap(checks, p.network);
   if (batch.overCap) throw new Error(batch.reason ?? OVER_CAP_MESSAGE);
@@ -372,6 +396,13 @@ async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
     throw new Error(
       `SolPortal is now on ${NETWORKS[now].label}, but this request was for ${NETWORKS[p.network].label}. Ask the site to send it again.`,
     );
+  }
+  // Audit M1: the site may have been disconnected (or the wallet removed) while the window was open.
+  if (p.params.method !== "standard:connect") {
+    const { connected = [], address } = await local();
+    if (!address || !connected.includes(p.origin))
+      throw new Error(`${p.origin} is no longer connected, so nothing was signed.`);
+    if (address !== kp.publicKey.toBase58()) throw new Error("The wallet changed since this request. Nothing was signed.");
   }
   if (p.network === "mainnet") {
     const risk = await domainRiskOf(p);
@@ -542,7 +573,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       await chrome.storage.local.clear();
       return { ok: true };
     case "approval:get": {
-      const p = await getPending(msg.id);
+      const p = await livePending(msg.id);
       if (!p) return { missing: true };
       const s = await local();
       const { summaries: _cached, ...pending } = p;
@@ -558,14 +589,24 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       };
     }
     case "approval:summary": {
-      const p = await getPending(msg.id);
+      const p = await livePending(msg.id);
       if (!p) return { missing: true };
       const summaries = await summarize(p);
       return { summaries, checks: summaries ? await betaChecks(p, summaries) : null };
     }
     case "approval:decide": {
+      // Audit M1: claim synchronously (before any await) so two racing decisions can't both sign.
+      if (!claims.tryClaim(msg.id)) throw new Error(APPROVAL_ALREADY_DECIDED_MESSAGE);
       const p = await getPending(msg.id);
       if (!p) return { missing: true };
+      if (p.claimed) throw new Error(APPROVAL_ALREADY_DECIDED_MESSAGE);
+      if (approvalExpired(p.createdAt)) {
+        await reject(p, EXPIRED);
+        if (p.windowId !== undefined) void chrome.windows.remove(p.windowId).catch(() => {});
+        if (msg.approve) throw new Error(APPROVAL_EXPIRED_MESSAGE);
+        return { ok: true };
+      }
+      await chrome.storage.session.set({ [`pending:${p.id}`]: { ...p, claimed: true } });
       if (!msg.approve) {
         await reject(p, ERR.USER_REJECTED);
       } else {
@@ -642,7 +683,8 @@ chrome.windows.onRemoved.addListener((windowId) => {
   void (async () => {
     const all = await chrome.storage.session.get(null);
     for (const [key, value] of Object.entries(all)) {
-      if (key.startsWith("pending:") && (value as Pending).windowId === windowId) {
+      // A request already being decided (claimed) delivers its own result.
+      if (key.startsWith("pending:") && (value as Pending).windowId === windowId && !(value as Pending).claimed) {
         await reject(value as Pending, ERR.USER_REJECTED);
       }
     }

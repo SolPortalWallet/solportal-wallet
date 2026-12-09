@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
-import { looksLikePhrase } from "@/lib/vela/support-kb";
+import { looksLikePhrase, redactPhrases } from "@/lib/vela/support-kb";
 
 /**
  * Forwards an escalated support question to the owner's inbox.
@@ -32,15 +32,21 @@ export async function handleSupport(request: Request): Promise<Response> {
   }
   if (clean(body.website, 100)) return Response.json({ ok: true }); // honeypot
 
-  const question = clean(body.question, 2000);
-  const contact = clean(body.contact, 200);
-  const topic = clean(body.topic, 80) || "General";
-  const wallet = clean(body.wallet, 64);
-  const transcript = clean(body.transcript, 4000);
-  if (question.length < 5) return Response.json({ ok: false, error: "Please describe the issue." }, { status: 400 });
-  if (looksLikePhrase(question)) {
+  // Audit M8: every field is scanned for a recovery phrase (any 12+ phrase words in a row, any case or
+  // punctuation), not only the question. The question is refused; anything else is redacted, so no
+  // phrase is ever forwarded to the inbox. Scanned after control characters are stripped (so they
+  // can't split words to slip past) and before the length cut (so a phrase can't straddle it).
+  const full = (v: unknown) => clean(v, Number.MAX_SAFE_INTEGER);
+  const field = (v: unknown, max: number) => redactPhrases(full(v)).slice(0, max).trim();
+  if (looksLikePhrase(full(body.question))) {
     return Response.json({ ok: false, error: "That looks like a recovery phrase. Never share it, not even with support." }, { status: 400 });
   }
+  const question = clean(body.question, 2000);
+  const contact = field(body.contact, 200);
+  const topic = field(body.topic, 80) || "General";
+  const wallet = field(body.wallet, 64);
+  const transcript = field(body.transcript, 4000);
+  if (question.length < 5) return Response.json({ ok: false, error: "Please describe the issue." }, { status: 400 });
   const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
   const limited = await getRateStore().consume(Date.now(), [
     { key: `support:${ip}`, limit: SUPPORT_MAX_PER_WINDOW, windowMs: SUPPORT_WINDOW_MS, n: 1, algorithm: "sliding" },

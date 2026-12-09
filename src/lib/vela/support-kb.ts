@@ -5,6 +5,7 @@
  * scams, bugs) is flagged so the app offers to send it to the team.
  */
 import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
+import { wordlist as BIP39_ENGLISH } from "@scure/bip39/wordlists/english.js";
 import { WORDLIST } from "@/lib/vela/crypto";
 
 export type SupportArticle = {
@@ -104,14 +105,62 @@ export function isUrgent(text: string): boolean {
   return URGENT_PATTERNS.some((pattern) => pattern.test(text));
 }
 
-/** True when the text looks like someone pasted a recovery phrase. */
+/** Audit M8: this many recovery-phrase words in a row (any case, any punctuation/numbering between) is a phrase. */
+export const PHRASE_RUN_WORDS = 12;
+export const PHRASE_REDACTED = "[recovery phrase removed]";
+// BIP39 English plus the app's own devnet phrase words: both are recovery phrases.
+const PHRASE_WORDS = new Set<string>([...BIP39_ENGLISH, ...WORDLIST.map((w) => w.toLowerCase())]);
+
+/**
+ * Character spans [start, end) of every run of PHRASE_RUN_WORDS+ phrase words, anywhere in the text.
+ * Words are letter runs, compared lowercase; anything without letters between them (spaces, commas,
+ * "1." numbering, newlines, dashes) keeps the run going, so "1. Abandon, 2. ABILITY ..." still counts.
+ */
+export function phraseRuns(text: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let runStart = -1;
+  let runEnd = -1;
+  let count = 0;
+  const flush = () => {
+    if (count >= PHRASE_RUN_WORDS) out.push([runStart, runEnd]);
+    count = 0;
+  };
+  for (const m of text.matchAll(/[A-Za-z]+/g)) {
+    const start = m.index ?? 0;
+    if (PHRASE_WORDS.has(m[0].toLowerCase())) {
+      if (count === 0) runStart = start;
+      count += 1;
+      runEnd = start + m[0].length;
+    } else {
+      flush();
+    }
+  }
+  flush();
+  return out;
+}
+
+/** True when the text contains (anywhere) something that looks like a pasted recovery phrase. */
 export function looksLikePhrase(text: string): boolean {
+  if (phraseRuns(text).length > 0) return true;
+  // Earlier rule, kept: exactly 12/24 lowercase words that could be any wordlist.
   const words = text.toLowerCase().match(/[a-z]+/g) ?? [];
   if (words.length < 12) return false;
-  const known = words.filter((word) => WORDLIST.includes(word) || word.length >= 3).length;
   const runs = text.trim().split(/\s+/);
   const allLower = runs.every((word) => /^[a-z]+$/.test(word));
-  return allLower && (runs.length === 12 || runs.length === 24) && known === words.length;
+  return allLower && (runs.length === 12 || runs.length === 24) && words.every((word) => word.length >= 3);
+}
+
+/** Replaces every phrase-like run with PHRASE_REDACTED (audit M8: nothing phrase-shaped is forwarded). */
+export function redactPhrases(text: string): string {
+  const runs = phraseRuns(text);
+  if (!runs.length) return looksLikePhrase(text) ? PHRASE_REDACTED : text;
+  let out = "";
+  let at = 0;
+  for (const [a, b] of runs) {
+    out += text.slice(at, a) + PHRASE_REDACTED;
+    at = b;
+  }
+  return out + text.slice(at);
 }
 
 function tokens(text: string): string[] {
