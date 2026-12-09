@@ -5,6 +5,7 @@ import { XrayView } from "@/components/vela/xray-view";
 import {
   SHARE_CARD_VERSION,
   SHARE_PARAM_KEYS,
+  XRAY_PAGE_OG_PATH,
   pickShareParams,
   shareOgDescription,
   shareOgTitle,
@@ -16,7 +17,7 @@ import {
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Free Solana Wallet Checker · Wallet X-ray · SolPortal";
 const DESCRIPTION = "X-ray any Solana wallet. Spot risky delegates, spam tokens and wasted rent in seconds. Read-only. No wallet connect. Free.";
-const OG_IMAGE = `${SITE}/og/xray.png`;
+const OG_IMAGE = `${SITE}${XRAY_PAGE_OG_PATH}`;
 
 type ShareMeta = { summary: XrayShareSummary; query: string } | null;
 

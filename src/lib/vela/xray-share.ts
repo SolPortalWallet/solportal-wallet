@@ -114,6 +114,11 @@ export const XRAY_SHARE_ORIGIN = "https://app.solportalwallet.com";
  * makes fresh shares fetch the new card. Not signed; the og route and page ignore it.
  */
 export const SHARE_CARD_VERSION = "2";
+/**
+ * Static link-preview image for the bare /xray page (also the og route's last-resort fallback). Bump the ?v= when
+ * public/og/xray.png changes (scripts/gen-xray-page-og.ts) so X and other crawlers fetch the new image.
+ */
+export const XRAY_PAGE_OG_PATH = "/og/xray.png?v=2";
 
 export function shareUrl(params: XrayShareParams): string {
   const query = shareQuery(params);
