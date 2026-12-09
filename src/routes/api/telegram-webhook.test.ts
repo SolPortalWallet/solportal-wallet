@@ -156,3 +156,43 @@ describe("/api/telegram-webhook", () => {
     assert.equal(parseTip("tip:abc"), null);
   });
 });
+
+describe("/api/telegram-webhook anonymous daily count", () => {
+  it("counts private messages without storing ids, and replies still go out", async () => {
+    const { setBotStatsStore, MemoryBotStatsStore, utcDay } = await import("@/lib/telegram/bot-stats.server");
+    const { setRateStore, MemoryRateStore } = await import("@/lib/rate-store");
+    process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+    const store = new MemoryBotStatsStore();
+    setBotStatsStore(store);
+    setRateStore(new MemoryRateStore());
+    try {
+      const now = Date.UTC(2026, 11, 9, 9);
+      const u = (text: string, from: number) => ({ update_id: 1, message: { message_id: 1, chat: { id: from, type: "private" }, from: { id: from }, text } });
+      const { calls, f } = recorder();
+      await handleTelegramWebhook(req(u("/start", 5550001), webhookSecret(TOKEN)), { fetch: f, now });
+      await handleTelegramWebhook(req(u("/help", 5550001), webhookSecret(TOKEN)), { fetch: f, now });
+      await handleTelegramWebhook(req(u("hi", 5550002), webhookSecret(TOKEN)), { fetch: f, now });
+      await handleTelegramWebhook(req(update("/start", "group"), webhookSecret(TOKEN)), { fetch: f, now });
+      assert.equal(calls.length, 2);
+      assert.deepEqual(await store.get(utcDay(now)), { users: 2, messages: 3, starts: 1 });
+      assert.ok(!JSON.stringify([...store.days.entries()]).includes("555000"));
+    } finally {
+      setBotStatsStore(null);
+      setRateStore(null);
+    }
+  });
+
+  it("a broken stats store never breaks the reply", async () => {
+    const { setBotStatsStore } = await import("@/lib/telegram/bot-stats.server");
+    process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+    setBotStatsStore({ incr: async () => { throw new Error("down"); }, get: async () => { throw new Error("down"); } });
+    try {
+      const { calls, f } = recorder();
+      const res = await handleTelegramWebhook(req(update("/start"), webhookSecret(TOKEN)), { fetch: f });
+      assert.equal(res.status, 200);
+      assert.equal(calls.length, 1);
+    } finally {
+      setBotStatsStore(null);
+    }
+  });
+});
