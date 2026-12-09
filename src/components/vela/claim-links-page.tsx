@@ -28,7 +28,6 @@ import {
   checkClaimAmount,
   checkFundInstructions,
   claimKeypair,
-  claimStatus,
   cleanHandle,
   encodeClaimFragment,
   decodeClaimFragment,
@@ -40,12 +39,12 @@ import {
   shareOnXUrl,
   tokenDecimals,
   type ClaimNetwork,
-  type ClaimStatus,
   type ClaimToken,
   type FundPlan,
   type Priority,
 } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
+import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
 import { addClaimLink, markTakenBack, readClaimLinks, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
@@ -199,7 +198,10 @@ export default function ClaimLinksPage() {
   const [made, setMade] = useState<Made | null>(null);
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
-  const [status, setStatus] = useState<Record<string, ClaimStatus | "error" | "blocked">>({});
+  const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
+  // Per-link check counter: only the newest check of a link may write its row (a check started
+  // before funding must not overwrite the one started after funding confirmed).
+  const checkSeq = useRef<Record<string, number>>({});
   const [devnetReady, setDevnetReady] = useState(false);
   const [devnetBalance, setDevnetBalance] = useState<number | null>(null);
   const [devnetBalanceError, setDevnetBalanceError] = useState(false);
@@ -359,23 +361,42 @@ export default function ClaimLinksPage() {
     }
   }
 
+  const checkLink = useCallback(
+    async (r: ClaimLinkRecord) => {
+      const seq = (checkSeq.current[r.id] ?? 0) + 1;
+      checkSeq.current[r.id] = seq;
+      const put = (s: ClaimRowStatus) => {
+        if (checkSeq.current[r.id] === seq) setStatus((prev) => ({ ...prev, [r.id]: s }));
+      };
+      if (r.network === "mainnet" && !mainnetOn) return put({ kind: "blocked" });
+      put({ kind: "checking" });
+      const result = await checkClaimLinkStatus({
+        // Each link reads on its own network: devnet links through the devnet proxy, never mainnet.
+        read: async () => readClaimHoldings(await connFor(r.network), r.network, r.claimAddress, mainnetOn),
+        createdAt: r.createdAt,
+        takenBack: r.takenBack,
+      });
+      put(result);
+    },
+    [mainnetOn],
+  );
   const refreshStatus = useCallback(async (list: ClaimLinkRecord[]) => {
-    const next: Record<string, ClaimStatus | "error" | "blocked"> = {};
-    await Promise.all(
-      list.map(async (r) => {
-        if (r.network === "mainnet" && !mainnetOn) return void (next[r.id] = "blocked");
-        try {
-          next[r.id] = claimStatus(await readClaimHoldings(await connFor(r.network), r.network, r.claimAddress));
-        } catch {
-          next[r.id] = "error";
-        }
-      }),
-    );
-    setStatus(next);
-  }, [mainnetOn]);
+    await Promise.all(list.map((r) => checkLink(r)));
+  }, [checkLink]);
   useEffect(() => {
     if (links.length) void refreshStatus(links);
   }, [links, refreshStatus]);
+
+  // Links whose funding hasn't shown up yet: look again every few seconds (the grace window ends it).
+  const fundingIds = links.filter((r) => status[r.id]?.kind === "funding").map((r) => r.id).join(",");
+  useEffect(() => {
+    if (!fundingIds) return;
+    const t = setTimeout(() => {
+      const ids = new Set(fundingIds.split(","));
+      for (const r of readClaimLinks(localStorage)) if (ids.has(r.id)) void checkLink(r);
+    }, FUNDING_RECHECK_MS);
+    return () => clearTimeout(t);
+  }, [fundingIds, checkLink]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
@@ -727,7 +748,8 @@ export default function ClaimLinksPage() {
             <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
               {links.map((r) => {
                 const s = status[r.id];
-                const label = s === "blocked" ? "Devnet-only for now" : r.takenBack && s === "empty" ? "Taken back" : s === "empty" ? "Claimed" : s === "unclaimed" ? "Unclaimed" : s === "error" ? "Can't check" : "Checking…";
+                const label = claimRowLabel(s, r.takenBack);
+                const actions = claimRowActions(s);
                 return (
                   <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
@@ -736,17 +758,28 @@ export default function ClaimLinksPage() {
                         {r.amount} {r.token}
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
-                      <span className="block truncate text-xs text-muted">
+                      <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
                         {label}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
                     </span>
-                    {s === "unclaimed" ? (
-                      <>
-                        <button type="button" aria-label="Copy link" className="grid size-10 place-items-center rounded-full active:bg-surface-2" onClick={() => copyLink(r)}>
-                          <Copy className="size-4" aria-hidden />
-                        </button>
+                    {actions.retry ? (
+                      <button
+                        type="button"
+                        aria-label="Retry status check"
+                        className="flex h-9 items-center gap-1 rounded-full border border-line px-3 text-xs"
+                        onClick={() => void checkLink(r)}
+                      >
+                        <RefreshCw className="size-3.5" aria-hidden /> Retry
+                      </button>
+                    ) : null}
+                    {actions.copy ? (
+                      <button type="button" aria-label="Copy link" className="grid size-10 place-items-center rounded-full active:bg-surface-2" onClick={() => copyLink(r)}>
+                        <Copy className="size-4" aria-hidden />
+                      </button>
+                    ) : null}
+                    {actions.takeBack ? (
                         <button
                           type="button"
                           aria-label="Take back"
@@ -756,7 +789,6 @@ export default function ClaimLinksPage() {
                         >
                           <Undo2 className="size-3.5" aria-hidden /> {busy === `back:${r.id}` ? "…" : "Take back"}
                         </button>
-                      </>
                     ) : null}
                   </li>
                 );

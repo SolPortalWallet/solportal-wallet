@@ -17,6 +17,9 @@ const ALLOWED = new Set([
   "requestAirdrop",
   "getMinimumBalanceForRentExemption",
   "getAccountInfo",
+  // Connection.getMultipleAccountsInfo: claim links read the one-time account and its USDC account
+  // in one call (status rows, the claim page and Take back). Capped at 100 keys by paramProblem.
+  "getMultipleAccounts",
   "getParsedTokenAccountsByOwner",
   "getTokenAccountsByOwner",
   "getSignaturesForAddress",

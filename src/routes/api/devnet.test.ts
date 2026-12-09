@@ -21,6 +21,16 @@ describe("/api/devnet proxy", () => {
     assert.equal(hit, "https://api.devnet.solana.com");
     assert.ok(!hit.includes("secret-test-key"));
   });
+  it("forwards getMultipleAccounts (claim link status, claim and take back read through it)", async () => {
+    let body = "";
+    const fake = (async (_u: string, init?: RequestInit) => { body = String(init?.body); return new Response('{"jsonrpc":"2.0","id":1,"result":{"value":[null,null]}}'); }) as unknown as typeof fetch;
+    const keys = ["11111111111111111111111111111111", "So11111111111111111111111111111111111111112"];
+    const ok = await handleDevnetProxy(call({ jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [keys, { commitment: "confirmed" }] }, "https://app.solportalwallet.com"), { fetch: fake });
+    assert.equal(ok.status, 200);
+    assert.match(body, /getMultipleAccounts/);
+    const tooMany = { jsonrpc: "2.0", id: 1, method: "getMultipleAccounts", params: [Array(101).fill(keys[0])] };
+    assert.equal((await handleDevnetProxy(call(tooMany, "https://app.solportalwallet.com"), { fetch: fake })).status, 400);
+  });
   it("rejects big batches and uncapped params", async () => {
     const batch = Array.from({ length: 6 }, (_, i) => ({ jsonrpc: "2.0", id: i, method: "getSlot" }));
     assert.equal((await handleDevnetProxy(call(batch, "https://app.solportalwallet.com"))).status, 403);
