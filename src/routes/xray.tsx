@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { XrayView } from "@/components/vela/xray-view";
 import {
+  SHARE_CARD_VERSION,
   SHARE_PARAM_KEYS,
   pickShareParams,
   shareOgDescription,
@@ -32,8 +33,8 @@ const getShareMeta = createServerFn({ method: "GET" })
 function meta(share: ShareMeta) {
   const title = share ? shareOgTitle(share.summary) : "X-ray any Solana wallet · SolPortal";
   const description = share ? shareOgDescription(share.summary) : DESCRIPTION;
-  const image = share ? `${SITE}/api/xray/og?${share.query}` : OG_IMAGE;
-  const url = share ? `${SITE}/xray?${share.query}` : `${SITE}/xray`;
+  const image = share ? `${SITE}/api/xray/og?${share.query}&v=${SHARE_CARD_VERSION}` : OG_IMAGE;
+  const url = share ? `${SITE}/xray?${share.query}&v=${SHARE_CARD_VERSION}` : `${SITE}/xray`;
   const alt = share
     ? `SolPortal Wallet X-ray report card: grade ${share.summary.grade}, ${share.summary.score} out of 100`
     : "SolPortal Wallet X-ray: X-ray any Solana wallet";

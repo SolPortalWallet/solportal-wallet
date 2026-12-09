@@ -9,6 +9,7 @@ import {
   shareOgDescription,
   shareOgTitle,
   shareQuery,
+  SHARE_CARD_VERSION,
   shareUrl,
   summaryToParams,
   type XrayShareSummary,
@@ -83,8 +84,8 @@ describe("share params", () => {
 
   it("share links point at app.solportalwallet.com/xray with the same query, sig included", () => {
     const params = { ...summaryToParams(MESSY), sig: "abcdefghijklmnopqrstuv" };
-    assert.equal(shareUrl(params), `https://app.solportalwallet.com/xray?${shareQuery(params)}`);
-    assert.equal(shareUrl({ address: ADDR }), `https://app.solportalwallet.com/xray?address=${ADDR}`);
+    assert.equal(shareUrl(params), `https://app.solportalwallet.com/xray?${shareQuery(params)}&v=${SHARE_CARD_VERSION}`);
+    assert.equal(shareUrl({ address: ADDR }), `https://app.solportalwallet.com/xray?address=${ADDR}&v=${SHARE_CARD_VERSION}`);
     assert.ok(!shareUrl(params).includes("vercel.app"));
   });
 });
