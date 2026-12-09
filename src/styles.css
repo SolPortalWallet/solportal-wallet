@@ -405,11 +405,7 @@
   animation: xray-fade-up 520ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
 
-/* Grade reveal: the ring sweep + count-up run in JS (rAF, transform/dashoffset only); these finish the landing. */
-.xray-ring-svg {
-  transform: rotate(-90deg);
-  will-change: transform;
-}
+/* Grade reveal: the count-up and check-segment fade run in JS (rAF, DOM writes only); these finish the landing. */
 
 .xray-count {
   transition:
