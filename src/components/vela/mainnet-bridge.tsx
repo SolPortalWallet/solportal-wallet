@@ -3,7 +3,8 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Buffer } from "buffer";
 import { ShieldAlert, X } from "lucide-react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { assertSitePriority, betaCheck, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { assertSitePriority, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { approvalExpired, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TTL_MS, assertFreshVerdict, BridgeClaims, capVerdict, ERR_EXPIRED } from "@/lib/vela/bridge-approval";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
@@ -41,7 +42,10 @@ import { MainnetBanner, MainnetUnlock, SwipeToConfirm } from "@/components/vela/
 
 const sol = (v: number) => formatSol(Math.round(v * 1e9));
 
-type Pending = { req: BridgeRequest; origin: string; reply: (m: HostMessage) => void };
+type Pending = { req: BridgeRequest; origin: string; reply: (m: HostMessage) => void; createdAt: number };
+
+// Audit M1: one claim per request id across the page (a double tap can never sign twice).
+const claims = new BridgeClaims();
 
 /**
  * Host side of the in-app browser bridge for the Mainnet Wallet. Listens only to the iframe it
@@ -92,7 +96,8 @@ export function MainnetBridgeHost({ iframeRef, url, net, loadTick }: { iframeRef
         return reply(okMessage(req.id, { accounts: [{ address: netRef.current.mainnetAddress, chains: advertisedChains("mainnet") }] }));
       }
       if (pendingRef.current) return reply(rejectMessage(req.id, ERR_BUSY));
-      setP({ req, origin, reply });
+      claims.release(req.id);
+      setP({ req, origin, reply, createdAt: Date.now() });
     }
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
@@ -183,36 +188,34 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const tokenValues = !analysis.loading ? analysis.tokens : [];
   // H1: SOL + fee + token value against the cap; SetAuthority/Approve/foreign close/nonce, stake
   // hand-overs, priority fees over the site cap etc. block.
-  const caps = summaries.map((s, i) =>
-    betaCheck(
-      {
-        signerIsFeePayer: s.signerIsFeePayer,
-        decodedOutSol: s.decodedOutSol,
-        onlyDecodedTransfers: s.onlyDecodedTransfers,
-        risks: s.risks,
-        // Audit H1-H3: the fee and priority cap, the watch-list check and stake outflows.
-        computeBudget: s.computeBudget,
-        numSignatures: s.numSignatures,
-        watchIncomplete: s.watchIncomplete,
-        simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol, stakeOutSol: s.simulation.stakeOutSol } : { ok: false },
-      },
-      "mainnet",
-      tokenValues[i],
-    ),
-  );
-  const outSol = caps.reduce((n, c) => n + c.totalOutSol, 0);
-  const overCap = outSol > MAINNET_DAPP_CAP_SOL + 1e-12;
-  const blockedReason = caps.find((c) => c.blocked.length)?.reason ?? null;
-  const needsAck = caps.some((c) => c.needsSimAck);
-  const simFailed = summaries.some((s) => !s.simulation.ok);
-  const notSigner = summaries.some((s) => s.warnings.some((w) => /does not ask your wallet/.test(w)));
+  // Audit H1-H3: the fee and priority cap, the watch-list check and stake outflows (bridge-approval.ts).
+  const verdict = capVerdict(summaries, tokenValues);
+  const { outSol, overCap, blockedReason, needsAck, simFailed, notSigner } = verdict;
+  // Audit M1: the request expires 60 s after it arrived; the site is told and nothing can be signed.
+  const [expired, setExpired] = useState(() => approvalExpired(pending.createdAt));
+  useEffect(() => {
+    const left = Math.max(0, pending.createdAt + APPROVAL_TTL_MS - Date.now());
+    const t = setTimeout(() => setExpired(true), left + 50);
+    return () => clearTimeout(t);
+  }, [pending.createdAt]);
+  useEffect(() => {
+    if (expired && !busy && claims.tryClaim(req.id)) onDone(rejectMessage(req.id, ERR_EXPIRED));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expired]);
   const analysisError = !analysis.loading ? analysis.error : null;
-  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && domainOk && (!needsAck || ack);
+  const txReady = isTx && !analysis.loading && !analysisError && !overCap && !blockedReason && !notSigner && domainOk && !expired && (!needsAck || ack);
   // C1: a "message" that parses as a transaction is refused; non-UTF8 gets a warning.
   const msgCheck = req.method === "solana:signMessage" ? checkMessageToSign(new Uint8Array(Buffer.from(req.payload!.message!, "base64"))) : null;
 
   async function approve() {
     if (busy) return;
+    if (approvalExpired(pending.createdAt)) {
+      setExpired(true);
+      setError(APPROVAL_EXPIRED_MESSAGE);
+      return;
+    }
+    // Audit M1: claimed exactly once; a second tap or a racing approval gets nothing.
+    if (!claims.tryClaim(req.id)) return;
     setBusy(true);
     setError(null);
     // Signing/sending: a stale-deploy failure in here shows the reload banner instead of reloading.
@@ -246,7 +249,16 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
         if (overCap) throw new Error(OVER_CAP_MESSAGE);
         if (!summaries.length || summaries.length !== txs.length) throw new Error("This transaction hasn't been checked yet. Nothing was signed.");
       };
-      const { computeBudgetOf } = await importFresh(() => import("../../../extension/src/shared/summary.ts"));
+      const { computeBudgetOf, summarizeTx } = await importFresh(() => import("../../../extension/src/shared/summary.ts"));
+      // Audit M1: the preview may be stale (balances, authorities, blockhash). Simulate and check
+      // the cap again now, and refuse if anything got worse than what the user saw.
+      if (approvalExpired(pending.createdAt)) throw new Error(APPROVAL_EXPIRED_MESSAGE);
+      const { PublicKey } = await import("@solana/web3.js");
+      const fresh: TxSummary[] = [];
+      for (const t of txs) fresh.push(await summarizeTx(m.mainnetConnection(), Buffer.from(t, "base64"), new PublicKey(owner!), "mainnet"));
+      const freshTokens = await valueSummaries(fresh, pricesFetcher(""));
+      assertFreshVerdict(capVerdict(fresh, freshTokens), verdict, ack, txs.length, fresh.length);
+      if (approvalExpired(pending.createdAt)) throw new Error(APPROVAL_EXPIRED_MESSAGE);
       const signed = txs.map((t) => {
         const tx = VersionedTransaction.deserialize(Buffer.from(t, "base64"));
         // Audit H1: site priority-fee cap on the exact bytes being signed.
@@ -260,13 +272,17 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       }
       onDone(okMessage(req.id, { signedTransactions: signed.map((s) => Buffer.from(s.serialize()).toString("base64")), signatures: signed.map((s) => base58Encode(s.signatures[0]!)) }));
     } catch (e) {
+      claims.release(req.id);
+      if (approvalExpired(pending.createdAt)) setExpired(true);
       setError(await mainnetErrText(e));
       setBusy(false);
       setAttempt((a) => a + 1);
     }
   }
 
-  const reject = () => onDone(rejectMessage(req.id));
+  const reject = () => {
+    if (claims.tryClaim(req.id)) onDone(rejectMessage(req.id));
+  };
   const title =
     req.method === "standard:connect"
       ? "Connect to your Mainnet Wallet"
@@ -375,7 +391,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
               onConfirm={() => void approve()}
             />
           ) : (
-            <PrimaryButton disabled={!net.unlocked || busy || !domainOk || (msgCheck !== null && !msgCheck.ok)} onClick={() => void approve()}>
+            <PrimaryButton disabled={!net.unlocked || busy || expired || !domainOk || (msgCheck !== null && !msgCheck.ok)} onClick={() => void approve()}>
               {req.method === "standard:connect" ? "Connect" : "Sign"}
             </PrimaryButton>
           )}
