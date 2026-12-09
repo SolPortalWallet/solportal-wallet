@@ -14,6 +14,7 @@ import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
 import { mainnetVaultPresent, showWalletApp, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
+import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
@@ -48,6 +49,9 @@ export function VelaApp() {
   useEffect(() => {
     void useVela.persist.rehydrate();
   }, []);
+
+  // iOS can leave the window scrolled after the keyboard closes, pushing the back bar under the status bar.
+  useEffect(() => installShellScrollReset(), []);
 
   useEffect(() => {
     if (!toast) return;

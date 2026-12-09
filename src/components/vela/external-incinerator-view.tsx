@@ -183,7 +183,7 @@ export function ExternalIncineratorView() {
         <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
         <div className="app-atmosphere__grain" />
       </div>
-      <header className="sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/80 backdrop-blur-xl">
+      <header className="safe-header sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-3xl items-center justify-between gap-3 px-5">
           <a
             href="/burn"
@@ -199,7 +199,7 @@ export function ExternalIncineratorView() {
           </a>
           <a
             href="/"
-            className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 text-sm font-semibold transition hover:border-accent/60 hover:text-accent"
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 text-sm font-semibold transition hover:border-accent/60 hover:text-accent"
           >
             <ArrowLeft className="size-4" aria-hidden />
             Wallet

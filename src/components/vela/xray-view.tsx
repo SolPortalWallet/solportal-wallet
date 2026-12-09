@@ -117,7 +117,7 @@ function Logo({ className }: { className?: string }) {
 
 function Header() {
   return (
-    <header className="sticky top-0 z-30 border-b border-white/[0.07] bg-[#070605]/80 pt-[env(safe-area-inset-top)] backdrop-blur-xl">
+    <header className="safe-header sticky top-0 z-30 border-b border-white/[0.07] bg-[#070605]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-5">
         <a href="/xray" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Wallet X-ray">
           <Logo className="size-9" />
@@ -127,7 +127,7 @@ function Header() {
         </a>
         <a
           href="/"
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
         >
           <ArrowLeft className="size-4" aria-hidden />
           <span className="sm:hidden">Wallet</span>

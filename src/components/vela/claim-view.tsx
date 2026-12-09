@@ -193,7 +193,7 @@ export function ClaimView() {
   const solscan = (sig: string) => `https://solscan.io/tx/${sig}${network === "devnet" ? "?cluster=devnet" : ""}`;
 
   return (
-    <main className="mx-auto min-h-dvh max-w-md px-5 py-8">
+    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8">
       <BrandBadge label />
       <h1 className="mt-6 text-2xl font-semibold tracking-tight">Claim your crypto</h1>
       <p className="mt-1 text-sm text-muted">

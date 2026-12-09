@@ -114,7 +114,7 @@ export function TokenPicker({
   const xchainHits = tonRows.length + otherRows.length;
 
   return (
-    <div role="dialog" aria-label="Choose token" className="absolute inset-0 z-40 flex flex-col bg-bg">
+    <div role="dialog" aria-label="Choose token" className="safe-header absolute inset-0 z-40 flex flex-col bg-bg">
       <div className="flex items-center justify-between px-5 pt-4">
         <h2 className="text-xl font-semibold">{side === "in" ? "You pay with" : "You receive"}</h2>
         <button type="button" className="h-11 px-2 text-sm text-muted" onClick={onClose}>

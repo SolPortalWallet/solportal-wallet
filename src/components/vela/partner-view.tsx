@@ -100,7 +100,7 @@ export function PartnerView() {
 
   return (
     <div className="app-frame min-h-dvh overflow-x-hidden text-fg">
-      <div className="mx-auto max-w-md px-5 pt-8 pb-12">
+      <div className="safe-page-top mx-auto max-w-md px-5 pb-12">
         <p className="font-mono text-[10px] tracking-widest uppercase" style={{ color: GOLD }}>
           SolPortal partners
         </p>

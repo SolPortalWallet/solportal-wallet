@@ -85,7 +85,7 @@ export function WrappedView({ initialAddress }: { initialAddress?: string }) {
         <div className="app-atmosphere__grain" />
       </div>
 
-      <header className="sticky top-0 z-30 border-b border-white/[0.08] bg-[#070605]/80 backdrop-blur-xl">
+      <header className="safe-header sticky top-0 z-30 border-b border-white/[0.08] bg-[#070605]/80 backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-5xl items-center justify-between gap-3 px-5">
           <a href="/wrapped" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Wallet Wrapped">
             <span className="relative block size-9 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-accent/40">
@@ -96,7 +96,7 @@ export function WrappedView({ initialAddress }: { initialAddress?: string }) {
           </a>
           <a
             href="/"
-            className="flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white transition hover:border-accent/60 hover:text-accent"
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white transition hover:border-accent/60 hover:text-accent"
           >
             <ArrowLeft className="size-4" aria-hidden />
             Wallet

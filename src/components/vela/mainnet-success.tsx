@@ -76,7 +76,7 @@ export function MainnetSuccessSheet({
 
   return (
     <div
-      className="absolute inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-sm"
+      className="safe-header absolute inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Transaction succeeded"
