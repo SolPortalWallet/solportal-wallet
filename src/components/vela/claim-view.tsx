@@ -8,16 +8,38 @@
  * key, and sweeps everything to the address the receiver picks. Nothing about the secret is sent
  * to SolPortal's servers.
  *
+ * Destination: the receiver picks SolPortal, Phantom or Solflare (Wallet Standard, public address
+ * only, never a signature; see claim-wallets.ts), pastes an address, or creates a SolPortal wallet.
+ * On a phone without Phantom/Solflare, the wallet's browse deep link reopens this page inside it;
+ * that link is built from the in-memory secret only when tapped.
+ *
  * Devnet-only for now: a mainnet link (c1m…) is refused before any RPC call unless
  * VITE_CLAIM_LINKS_MAINNET=true (claim-flags.ts); claim-client.ts refuses it again in code.
  */
 import { useEffect, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
+import type { Wallet } from "@wallet-standard/base";
 import { BrandBadge, GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, encodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
+import { isMobileBrowser } from "@/lib/vela/wallet-browse";
+import {
+  WALLET_DOWNLOAD_URLS,
+  claimBrowseDeepLink,
+  connectForAddress,
+  devnetWalletHint,
+  disconnectQuietly,
+  fullClaimUrl,
+  shortAddress,
+  watchClaimWallets,
+  type ClaimWalletName,
+  type ClaimWallets,
+} from "@/lib/vela/claim-wallets";
+
+type Destination = { address: string; label: string; source: ClaimWalletName | "paste"; wallet: Wallet | null };
+const NO_WALLETS: ClaimWallets = { SolPortal: null, Phantom: null, Solflare: null };
 
 type Phase =
   | { kind: "loading" }
@@ -49,6 +71,11 @@ export function ClaimView() {
   const [other, setOther] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const [wallets, setWallets] = useState<ClaimWallets>(NO_WALLETS);
+  const [dest, setDest] = useState<Destination | null>(null);
+  const [connecting, setConnecting] = useState<ClaimWalletName | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
+  const [mobile, setMobile] = useState(false);
 
   async function readMine(net: ClaimNetwork) {
     try {
@@ -85,8 +112,58 @@ export function ClaimView() {
     void load(secret);
     const onStorage = () => void readMine(secret.network);
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    setMobile(isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0));
+    const stopWatching = watchClaimWallets(setWallets);
+    return () => {
+      window.removeEventListener("storage", onStorage);
+      stopWatching();
+    };
   }, []);
+
+  /** Only reads the wallet's public address (standard:connect). Never asks it to sign. */
+  async function connectTo(name: ClaimWalletName) {
+    if (busy || connecting) return;
+    setErr(null);
+    const installed = wallets[name];
+    if (installed) {
+      setConnecting(name);
+      try {
+        const address = await connectForAddress(installed);
+        if (!validAddress(address)) throw new Error(`${name} shared an address that isn't a Solana address.`);
+        setDest({ address, label: name, source: name, wallet: installed });
+        setShowCreate(false);
+      } catch (e) {
+        setErr(e instanceof Error && e.message ? `${name}: ${e.message}` : `${name} didn't connect.`);
+      } finally {
+        setConnecting(null);
+      }
+      return;
+    }
+    if (name === "SolPortal") {
+      if (mine) {
+        setDest({ address: mine.address, label: mine.label, source: "SolPortal", wallet: null });
+        setShowCreate(false);
+      } else setShowCreate(true);
+      return;
+    }
+    if (!mobile) {
+      window.open(WALLET_DOWNLOAD_URLS[name], "_blank", "noopener,noreferrer");
+      return;
+    }
+    // Phone without the wallet's extension: reopen this claim page inside the wallet's in-app browser.
+    // The secret is rebuilt from memory right now, only for this navigation. Never logged or sent to us.
+    const secret = secretRef.current;
+    if (!secret) return;
+    const origin = window.location.origin;
+    window.location.assign(claimBrowseDeepLink(name, fullClaimUrl(origin, window.location.search, encodeClaimFragment(secret)), origin));
+  }
+
+  function changeDest() {
+    const prev = dest;
+    setDest(null);
+    setErr(null);
+    if (prev?.wallet) void disconnectQuietly(prev.wallet);
+  }
 
   async function claimTo(to: string) {
     const secret = secretRef.current;
@@ -148,35 +225,84 @@ export function ClaimView() {
           <p className="mt-1 text-3xl font-semibold tabular-nums">
             {summary.amount} {summary.token}
           </p>
-          {mine ? (
-            <PrimaryButton type="button" className="mt-5" disabled={busy} onClick={() => void claimTo(mine.address)}>
-              {busy ? "Claiming…" : `Claim to ${mine.label}`}
-            </PrimaryButton>
+          {dest ? (
+            <>
+              <div className="mt-5 flex items-center justify-between gap-3 rounded-control border border-line bg-bg px-3 py-2">
+                <div className="min-w-0">
+                  <p className="text-xs text-muted">Sending to {dest.label}</p>
+                  <p className="font-mono text-sm" title={dest.address}>
+                    {shortAddress(dest.address)}
+                  </p>
+                </div>
+                <button type="button" className="shrink-0 rounded-control border border-line px-3 py-1.5 text-sm text-fg disabled:opacity-40" disabled={busy} onClick={changeDest}>
+                  Change
+                </button>
+              </div>
+              {network === "devnet" && (dest.source === "Phantom" || dest.source === "Solflare" || (dest.source === "SolPortal" && dest.wallet)) ? (
+                <p className="mt-2 text-xs text-muted">{devnetWalletHint(dest.source)}</p>
+              ) : null}
+              <PrimaryButton type="button" className="mt-4" disabled={busy} onClick={() => void claimTo(dest.address)}>
+                {busy ? "Claiming…" : `Claim to ${dest.label}`}
+              </PrimaryButton>
+            </>
           ) : (
             <>
-              <PrimaryButton type="button" className="mt-5" onClick={() => window.open("/", "_blank", "noopener")}>
-                Create a SolPortal wallet
-              </PrimaryButton>
-              <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
-              <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
-                I made my wallet
-              </GhostButton>
+              <p className="mt-5 text-sm text-muted">Where should it go?</p>
+              {network === "devnet" ? <p className="mt-1 text-xs text-muted">This is devnet test SOL. Your wallet must be set to devnet to see it.</p> : null}
+              {(["SolPortal", "Phantom", "Solflare"] as const).map((name) => {
+                const installed = Boolean(wallets[name]);
+                const note =
+                  name === "SolPortal"
+                    ? installed
+                      ? "Extension"
+                      : mine
+                        ? mine.label
+                        : null
+                    : installed
+                      ? null
+                      : mobile
+                        ? `Opens in ${name}`
+                        : "Not installed · get it";
+                return (
+                  <GhostButton key={name} type="button" className="mt-2 w-full justify-between" disabled={busy || connecting !== null} onClick={() => void connectTo(name)}>
+                    <span>{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
+                    {note ? <span className="text-xs text-muted">{note}</span> : null}
+                  </GhostButton>
+                );
+              })}
+              {showCreate || !mine ? (
+                <div className="mt-4">
+                  {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
+                  <PrimaryButton type="button" onClick={() => window.open("/", "_blank", "noopener")}>
+                    Create a SolPortal wallet
+                  </PrimaryButton>
+                  <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
+                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
+                    I made my wallet
+                  </GhostButton>
+                </div>
+              ) : null}
+              <details className="mt-5">
+                <summary className="cursor-pointer text-sm text-muted">Paste another Solana wallet address</summary>
+                <input
+                  value={other}
+                  onChange={(e) => setOther(e.target.value)}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="Solana address"
+                  className="mt-2 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs"
+                />
+                <GhostButton
+                  type="button"
+                  className="mt-2"
+                  disabled={busy || !validAddress(other)}
+                  onClick={() => setDest({ address: other.trim(), label: "this address", source: "paste", wallet: null })}
+                >
+                  Use this address
+                </GhostButton>
+              </details>
             </>
           )}
-          <details className="mt-5">
-            <summary className="cursor-pointer text-sm text-muted">Use another Solana wallet address</summary>
-            <input
-              value={other}
-              onChange={(e) => setOther(e.target.value)}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="Solana address"
-              className="mt-2 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs"
-            />
-            <GhostButton type="button" className="mt-2" disabled={busy || !validAddress(other)} onClick={() => void claimTo(other)}>
-              Claim to this address
-            </GhostButton>
-          </details>
           {err ? <p className="mt-3 text-sm text-danger">{err}</p> : null}
         </section>
       ) : null}
