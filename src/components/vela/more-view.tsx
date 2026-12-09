@@ -5,6 +5,8 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 // After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
+const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-links-page"));
+const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
 // Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
 const MainnetStakePage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetStakePage })));
 const MainnetActivityPage = lazyWithReload(() => import("@/components/vela/mainnet-more").then((m) => ({ default: m.MainnetActivityPage })));
@@ -37,6 +39,9 @@ import {
   WalletCards,
   ScanLine,
   Flame,
+  Send,
+  UserPlus,
+  FileText,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { loadKeypair } from "@/lib/vela/devnet";
@@ -128,6 +133,18 @@ export function MoreView() {
     return (
       <Suspense fallback={<PageBar title="Mainnet Wallet" />}>
         <MainnetPage />
+      </Suspense>
+    );
+  if (more === "claim-links")
+    return (
+      <Suspense fallback={<PageBar title="Claim links" />}>
+        <ClaimLinksPage />
+      </Suspense>
+    );
+  if (more === "invite")
+    return (
+      <Suspense fallback={<PageBar title="Invite friends" />}>
+        <InvitePage />
       </Suspense>
     );
   if (more === "incinerator") return <IncineratorPage />;
@@ -255,6 +272,8 @@ function MoreRoot() {
             value={onMainnet ? "None" : connected.length || "None"}
             onClick={() => setMore("sites")}
           />
+          <SettingsRow icon={Send} tone="emerald" title="Claim links" subtitle="Send SOL or USDC with a link (beta)" onClick={() => setMore("claim-links")} />
+          <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
           <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
@@ -278,6 +297,8 @@ function MoreRoot() {
           <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
           <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
+          <SettingsRow icon={FileText} tone="slate" title="Terms of Service" onClick={() => window.open("/terms.html", "_blank", "noopener")} />
+          <SettingsRow icon={FileText} tone="slate" title="Privacy policy" onClick={() => window.open("/privacy.html", "_blank", "noopener")} />
           {mainnetVault ? (
             <SettingsRow
               art="practice" icon={FlaskConical}
@@ -333,6 +354,11 @@ function MoreRoot() {
             </a>
           ))}
         </nav>
+        <p className="mt-4 text-center text-xs text-muted">
+          <a href="/terms.html" target="_blank" rel="noreferrer" className="hover:text-accent">Terms</a>
+          {" · "}
+          <a href="/privacy.html" target="_blank" rel="noreferrer" className="hover:text-accent">Privacy</a>
+        </p>
       </div>
 
       {learn ? <LearnGuide onClose={() => setLearn(false)} /> : null}

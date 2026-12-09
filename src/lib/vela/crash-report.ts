@@ -1,4 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { scrubSecrets } from "@/lib/vela/claim-scrub";
+
 /** Sends uncaught browser errors to /api/client-error (shows in Vercel logs). */
 export function installCrashReporter(): void {
   if (typeof window === "undefined" || (window as { __spCrash?: boolean }).__spCrash) return;
@@ -6,7 +8,8 @@ export function installCrashReporter(): void {
   let sent = 0;
   const send = (message: string, stack?: string) => {
     if (sent++ > 10) return;
-    const payload = JSON.stringify({ message, stack, url: location.pathname });
+    // Never report a URL fragment or anything shaped like a claim secret.
+    const payload = JSON.stringify({ message: scrubSecrets(message), stack: stack ? scrubSecrets(stack) : stack, url: location.pathname });
     try {
       if (!navigator.sendBeacon?.("/api/client-error", payload)) {
         void fetch("/api/client-error", { method: "POST", body: payload, keepalive: true });

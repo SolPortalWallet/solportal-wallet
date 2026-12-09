@@ -5,6 +5,8 @@ import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { useEffect } from "react";
 import { startTelegramMiniApp } from "@/lib/telegram/mini-app";
 import { capturePartnerRef } from "@/lib/vela/partner-ref";
+import { captureWalletRef } from "@/lib/vela/wallet-ref";
+import { CLAIM_FRAGMENT_GUARD_JS } from "@/lib/vela/claim-scrub";
 import { installCrashReporter } from "@/lib/vela/crash-report";
 import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
 import { installUpdateCheck } from "@/lib/vela/update-check";
@@ -43,6 +45,9 @@ export const Route = createRootRoute({
       { rel: "apple-touch-icon", href: "/apple-touch-icon.png" },
     ],
     scripts: [
+      // Claim links: lift the secret out of the address bar before anything else runs, and keep URL
+      // fragments out of analytics (src/lib/vela/claim-scrub.ts). Must stay first.
+      { children: CLAIM_FRAGMENT_GUARD_JS },
       { children: "window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)};" },
       { src: "/_vercel/insights/script.js", defer: true },
     ],
@@ -57,6 +62,8 @@ function CrashReporter() {
   // Partner ref (?ref=<code> or Telegram start param), kept on the device for SOL -> GRAM swaps.
   useEffect(() => {
     capturePartnerRef();
+    // Wallet referral (?ref=sp-…), kept on this device only.
+    captureWalletRef();
   }, []);
   // Stale-deploy guard (one reload on a missing chunk) + the light "Update available" check.
   useEffect(() => {

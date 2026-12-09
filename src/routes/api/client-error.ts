@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
+import { scrubSecrets } from "@/lib/vela/claim-scrub";
 
 /** Client crash reports. Logged to Vercel runtime logs only; nothing is stored. */
 const hits = new Map<string, { n: number; t: number }>();
@@ -12,6 +13,16 @@ function text(value: unknown, max: number): string {
     out += code === 10 || code >= 32 ? ch : " ";
   }
   return out;
+}
+
+/** The one log line for a report. Fragments and claim-link secrets are scrubbed from every field. */
+export function clientErrorLine(body: Record<string, unknown>, ua: string | null): string {
+  return JSON.stringify({
+    message: scrubSecrets(text(body.message, 500)),
+    stack: scrubSecrets(text(body.stack, 2000)),
+    url: scrubSecrets(text(body.url, 300)),
+    ua: text(ua, 200),
+  });
 }
 
 export const Route = createFileRoute("/api/client-error")({
@@ -30,15 +41,7 @@ export const Route = createFileRoute("/api/client-error")({
         } catch {
           return new Response(null, { status: 204 });
         }
-        console.error(
-          "[client-error]",
-          JSON.stringify({
-            message: text(body.message, 500),
-            stack: text(body.stack, 2000),
-            url: text(body.url, 300),
-            ua: text(request.headers.get("user-agent"), 200),
-          }),
-        );
+        console.error("[client-error]", clientErrorLine(body, request.headers.get("user-agent")));
         return new Response(null, { status: 204 });
       },
     },
