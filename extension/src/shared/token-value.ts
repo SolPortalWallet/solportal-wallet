@@ -2,8 +2,8 @@
 /**
  * Values the SPL tokens a transaction sends out of the wallet, in SOL, so the mainnet beta cap
  * covers token drains and not only native SOL. Prices come from SolPortal's /api/prices
- * (Jupiter, server-side); a token that can't be priced is reported as unpriced, and the caller
- * treats it like a failed simulation (explicit confirm) instead of letting it through silently.
+ * (Jupiter, server-side); a token that can't be priced is reported as unpriced, and on mainnet
+ * betaCheck refuses the transaction (fail closed; no confirm box can override it).
  */
 import type { TokenChange, TxSummary } from "./summary.ts";
 

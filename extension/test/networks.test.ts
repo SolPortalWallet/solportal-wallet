@@ -79,9 +79,10 @@ test("popup Send cap applies on mainnet only, strictly above 1 SOL", () => {
 
 test("dApp signing cap stays 0.5 SOL even though popup Send allows 1 SOL", () => {
   const fee = 0.000005;
-  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5 - fee, feeSol: fee } }, "mainnet");
+  // Audit H1: the fee the wallet pays counts toward the 0.5 SOL total.
+  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: fee } }, "mainnet");
   assert.equal(at.overCap, false);
-  const just = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5000001 - fee, feeSol: fee } }, "mainnet");
+  const just = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5000001, feeSol: fee } }, "mainnet");
   assert.equal(just.overCap, true);
   // 1 SOL is a valid popup Send but over the dApp cap.
   assert.equal(sendOverCap(1, "mainnet"), false);
@@ -89,22 +90,22 @@ test("dApp signing cap stays 0.5 SOL even though popup Send allows 1 SOL", () =>
   assert.equal(capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -1 - fee, feeSol: fee } }, "mainnet").overCap, true);
 });
 
-test("dApp cap uses the simulated SOL change excluding the fee", () => {
+test("dApp cap: simulated SOL change split into value out (outSol) and fee (feeSol); both count (audit H1)", () => {
   const fee = 0.000005;
-  // 0.5 SOL out + fee: exactly at the cap -> allowed
-  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5 - fee, feeSol: fee } }, "mainnet");
+  // 0.5 SOL - fee out + fee: exactly at the cap -> allowed
+  const at = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: fee } }, "mainnet");
   assert.equal(at.overCap, false);
-  assert.ok(Math.abs(at.outSol - 0.5) < 1e-9);
-  // 0.5000001 SOL out -> over
+  assert.ok(Math.abs(at.outSol - (0.5 - fee)) < 1e-9);
+  assert.ok(Math.abs(at.feeSol - fee) < 1e-12);
+  // 0.5 SOL out + fee -> over (the fee used to be excluded)
   assert.equal(
-    capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5000001 - fee, feeSol: fee } }, "mainnet").overCap,
+    capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5 - fee, feeSol: fee } }, "mainnet").overCap,
     true,
   );
-  // fee paid by someone else: fee not added back
-  assert.equal(
-    capStatus({ signerIsFeePayer: false, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: fee } }, "mainnet").overCap,
-    false,
-  );
+  // fee paid by someone else: no fee counted for the wallet
+  const other = capStatus({ signerIsFeePayer: false, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: fee } }, "mainnet");
+  assert.equal(other.overCap, false);
+  assert.equal(other.feeSol, 0);
   // incoming SOL is never capped
   const incoming = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: 3, feeSol: fee } }, "mainnet");
   assert.equal(incoming.overCap, false);
@@ -117,7 +118,7 @@ test("dApp cap uses the simulated SOL change excluding the fee", () => {
 
 test("failed simulation on mainnet needs an extra confirm; decoded transfers still enforce the cap", () => {
   const small = capStatus({ signerIsFeePayer: true, decodedOutSol: 0.1, simulation: { ok: false } }, "mainnet");
-  assert.deepEqual(small, { outSol: 0.1, overCap: false, needsSimAck: true });
+  assert.deepEqual(small, { outSol: 0.1, feeSol: 0.000005, overCap: false, needsSimAck: true });
   const big = capStatus({ signerIsFeePayer: true, decodedOutSol: 0.75, simulation: { ok: false } }, "mainnet");
   assert.equal(big.overCap, true);
   // decoded transfers above the cap win even if the simulation shows a smaller net change

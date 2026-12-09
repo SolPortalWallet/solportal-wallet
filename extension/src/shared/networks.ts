@@ -11,6 +11,13 @@
  */
 
 import type { TxRisk } from "./tx-risk.ts";
+import {
+  assertPriorityWithinCap,
+  BASE_FEE_LAMPORTS_PER_SIGNATURE,
+  DAPP_PRIORITY_MAX_LAMPORTS,
+  maxPriorityLamports,
+  type ComputeBudgetRead,
+} from "../../../src/lib/vela/priority-fee.ts";
 
 export type Network = "devnet" | "mainnet";
 
@@ -33,7 +40,8 @@ export const SUPPORTED_CHAINS = ["solana:mainnet", "solana:devnet"] as const;
 
 /**
  * Beta safety limit for dApp / site signing: the most SOL of value one mainnet transaction a
- * site asks to sign may send out of the wallet (simulated SOL loss excluding fees, plus tokens).
+ * site asks to sign may send out of the wallet (simulated SOL loss, the network + priority fee the
+ * wallet pays, plus tokens; audit H1 counts the fee).
  * Used by capStatus, batchCap and betaCheck (extension approvals and the web app's bridge).
  */
 export const MAINNET_DAPP_CAP_SOL = 0.5;
@@ -102,8 +110,25 @@ export type CapInput = {
   decodedOutSol: number;
   /** Every instruction is a decoded System Transfer, Compute Budget or Memo (see TxSummary). */
   onlyDecodedTransfers?: boolean;
-  simulation: { ok: true; solDelta: number; feeSol: number } | { ok: false };
+  simulation: { ok: true; solDelta: number; feeSol: number; stakeOutSol?: number } | { ok: false };
+  /**
+   * Compute budget read from the transaction's own instructions (audit H1). Counts toward the cap
+   * as the worst-case priority fee, and on mainnet a site's priority fee is capped at
+   * DAPP_PRIORITY_MAX_LAMPORTS.
+   */
+  computeBudget?: ComputeBudgetRead;
+  /** Signatures the transaction needs (base fee = 5,000 lamports each). */
+  numSignatures?: number;
+  /**
+   * Audit H2: some writable accounts could not be resolved or watched in the simulation, so token
+   * movement out of the wallet may be invisible. Mainnet refuses to sign.
+   */
+  watchIncomplete?: boolean;
 };
+
+export const PRIORITY_FEE_MESSAGE = `this site set a priority fee above the ${DAPP_PRIORITY_MAX_LAMPORTS / 1e9} SOL beta limit for sites`;
+export const WATCH_INCOMPLETE_MESSAGE =
+  "this transaction touches more accounts than SolPortal could check, so it can't see every token leaving your wallet";
 
 export const SIM_BLIND_MESSAGE =
   "The simulation failed and this transaction calls programs SolPortal can't read, so it can't check what leaves your wallet. Mainnet beta won't sign it";
@@ -111,24 +136,68 @@ export const SIM_BLIND_MESSAGE =
 export type CapStatus = {
   /** Native SOL leaving the wallet, excluding the network fee (the larger of the simulation and the decoded transfers). */
   outSol: number;
+  /**
+   * Network + priority fee the wallet pays (0 when someone else pays). The larger of the RPC's
+   * fee and the worst case read from the compute budget. Counts toward the cap (audit H1).
+   */
+  feeSol: number;
   overCap: boolean;
   /** Simulation failed or was unavailable: on mainnet the user must tick an extra confirm box. */
   needsSimAck: boolean;
 };
 
+/** Worst-case fee the wallet pays for one transaction, in SOL: base fee per signature + max priority fee. */
+export function worstCaseFeeSol(s: Pick<CapInput, "computeBudget" | "numSignatures">): number {
+  const sigs = Math.max(1, s.numSignatures ?? 1);
+  const priority = s.computeBudget ? maxPriorityLamports(s.computeBudget) : 0;
+  return (sigs * BASE_FEE_LAMPORTS_PER_SIGNATURE + priority) / 1e9;
+}
+
 /**
- * Mainnet beta checks for one dApp transaction. The simulated SOL change already has
- * the fee taken off when the wallet pays it, so the fee is added back before comparing.
+ * Mainnet beta checks for one dApp transaction. The simulated SOL change already has the fee
+ * taken off when the wallet pays it; the fee is split out (outSol) and then counted toward the cap
+ * on its own (feeSol, audit H1), using the larger of the RPC's fee and the worst case read from the
+ * compute budget, so a huge priority fee can't hide behind a ~0 simulated outflow.
+ * SOL that leaves stake accounts the signer controls (simulation.stakeOutSol, audit H3) counts too.
  * Decoded System transfers are a second check that also works when simulation fails.
  * On devnet nothing is capped and no extra confirm is needed.
  */
 export function capStatus(s: CapInput, network: Network): CapStatus {
-  const simOut = s.simulation.ok
-    ? Math.max(0, -(s.simulation.solDelta + (s.signerIsFeePayer ? s.simulation.feeSol : 0)))
-    : 0;
+  const simFee = s.simulation.ok && s.signerIsFeePayer ? s.simulation.feeSol : 0;
+  const simOut = s.simulation.ok ? Math.max(0, -(s.simulation.solDelta + simFee) + (s.simulation.stakeOutSol ?? 0)) : 0;
   const outSol = Math.max(simOut, s.decodedOutSol);
-  if (network !== "mainnet") return { outSol, overCap: false, needsSimAck: false };
-  return { outSol, overCap: outSol > MAINNET_DAPP_CAP_SOL + 1e-12, needsSimAck: !s.simulation.ok };
+  const feeSol = s.signerIsFeePayer ? Math.max(simFee, worstCaseFeeSol(s)) : 0;
+  if (network !== "mainnet") return { outSol, feeSol, overCap: false, needsSimAck: false };
+  return { outSol, feeSol, overCap: outSol + feeSol > MAINNET_DAPP_CAP_SOL + 1e-12, needsSimAck: !s.simulation.ok };
+}
+
+/**
+ * Audit H1: a site's priority fee must stay within DAPP_PRIORITY_MAX_LAMPORTS (0.001 SOL), and
+ * compute budget instructions SolPortal can't read are refused. Returns the blocking risk or null.
+ */
+export function sitePriorityRisk(cb: ComputeBudgetRead | undefined): TxRisk | null {
+  if (!cb) return null;
+  try {
+    assertPriorityWithinCap(cb, DAPP_PRIORITY_MAX_LAMPORTS);
+    return null;
+  } catch {
+    const fee = maxPriorityLamports(cb);
+    return {
+      level: "danger",
+      kind: "priority-fee",
+      message: cb.unknown
+        ? "this transaction has a compute budget instruction SolPortal can't read"
+        : `${PRIORITY_FEE_MESSAGE} (${(fee / 1e9).toFixed(6)} SOL)`,
+      amount: String(fee),
+    };
+  }
+}
+
+/** Throws before signing when a site's transaction pays more priority fee than the site cap (audit H1). */
+export function assertSitePriority(cb: ComputeBudgetRead, network: Network): void {
+  if (network !== "mainnet") return;
+  const risk = sitePriorityRisk(cb);
+  if (risk) throw new Error(`Blocked for your safety: ${risk.message}. Nothing was signed.`);
 }
 
 /** Turn RPC failures (rate limits, blocks, network errors) into a readable message. */
@@ -167,7 +236,7 @@ export type BetaCheckInput = CapInput & { risks?: TxRisk[] };
 export type BetaCheck = CapStatus & {
   /** SOL value of SPL tokens leaving the wallet (priced outflows only). */
   tokenOutSol: number;
-  /** Native SOL plus token value, compared against the beta cap on mainnet. */
+  /** Native SOL plus the fee the wallet pays plus token value, compared against the beta cap on mainnet. */
   totalOutSol: number;
   /** Tokens leaving the wallet that couldn't be priced: they need the explicit confirm. */
   unpricedMints: string[];
@@ -197,7 +266,7 @@ export function batchCap(checks: ReadonlyArray<Pick<BetaCheck, "totalOutSol">>, 
     totalOutSol,
     overCap,
     reason: overCap
-      ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL and tokens).`
+      ? `${OVER_CAP_MESSAGE}: these ${checks.length} transactions together send about ${totalOutSol.toFixed(4)} SOL of value out (SOL, fees and tokens).`
       : null,
   };
 }
@@ -213,11 +282,16 @@ export const UNPRICED_MESSAGE = "a token leaving your wallet has no market price
 export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol: number; unpriced: string[] } = { outSol: 0, unpriced: [] }): BetaCheck {
   const base = capStatus(s, network);
   const risks = s.risks ?? [];
-  const totalOutSol = base.outSol + tokens.outSol;
+  const totalOutSol = base.outSol + base.feeSol + tokens.outSol;
   if (network !== "mainnet") {
     return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null };
   }
   const blocked = risks.filter((r) => r.level === "danger");
+  // Audit H1: hard cap on the priority fee a site can make the wallet pay.
+  const priority = sitePriorityRisk(s.computeBudget);
+  if (priority) blocked.push(priority);
+  // Audit H2: writable accounts that couldn't be watched may hide tokens leaving the wallet.
+  if (s.watchIncomplete) blocked.push({ level: "danger", kind: "unverifiable", message: WATCH_INCOMPLETE_MESSAGE });
   // Audit M2: with no simulation, only decoded System transfers are counted against the cap, so a
   // site could fail simulation on purpose and move funds through its own program. Refuse that.
   if (!s.simulation.ok && !s.onlyDecodedTransfers) {
@@ -233,7 +307,7 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   const reason = blocked.length
     ? `Blocked for your safety: ${blocked[0]!.message}`
     : overCap
-      ? `${OVER_CAP_MESSAGE}: this sends about ${totalOutSol.toFixed(4)} SOL of value out (SOL and tokens).`
+      ? `${OVER_CAP_MESSAGE}: this sends about ${totalOutSol.toFixed(4)} SOL of value out (SOL, fees and tokens).`
       : null;
-  return { outSol: base.outSol, overCap, needsSimAck, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked, reason };
+  return { outSol: base.outSol, feeSol: base.feeSol, overCap, needsSimAck, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked, reason };
 }
