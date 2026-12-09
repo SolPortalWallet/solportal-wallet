@@ -531,8 +531,9 @@ describe("Telegram /start chk_, /checkup, /stop", () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const rec = recorder();
     await handleTelegramWebhook(
-      new Request(`${WEBHOOK_URL}?setup=1`, { method: "POST", body: "{}" }),
-      { fetch: rec.f, now: 99 },
+      // Audit M7: setup needs the admin header (test-only secret via deps.env).
+      new Request(`${WEBHOOK_URL}?setup=1`, { method: "POST", body: "{}", headers: { authorization: "Bearer test-cron-secret" } }),
+      { fetch: rec.f, now: 99, env: { CRON_SECRET: "test-cron-secret" } },
     );
     const cmds = rec.calls
       .find((c) => c.url.endsWith("/setMyCommands"))!

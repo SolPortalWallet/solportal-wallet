@@ -5,12 +5,15 @@ import { handleTelegramWebhook, webhookSecret, replyFor, miniAppUrlFor, parseTip
 
 const TOKEN = "123456:TEST-token";
 const update = (text: string, type = "private") => ({ update_id: 1, message: { message_id: 1, chat: { id: 42, type }, text } });
-const req = (body: unknown, secret?: string, qs = "") =>
+const req = (body: unknown, secret?: string, qs = "", admin?: string) =>
   new Request(`${WEBHOOK_URL}${qs}`, {
     method: "POST",
-    headers: { "content-type": "application/json", ...(secret ? { "x-telegram-bot-api-secret-token": secret } : {}) },
+    headers: { "content-type": "application/json", ...(secret ? { "x-telegram-bot-api-secret-token": secret } : {}), ...(admin ? { authorization: `Bearer ${admin}` } : {}) },
     body: JSON.stringify(body),
   });
+// Test-only admin secret for ?setup=1 (audit M7); passed via deps.env, never the real one.
+const ADMIN = "test-cron-secret";
+const ADMIN_ENV = { CRON_SECRET: ADMIN };
 const recorder = () => {
   const calls: { url: string; body: any }[] = [];
   const f = (async (u: string, init: RequestInit) => {
@@ -54,10 +57,22 @@ describe("/api/telegram-webhook", () => {
     assert.equal(calls.length, 0);
   });
 
+  it("M7 attack: ?setup=1 without the admin secret does nothing (no Telegram call, no rate-limit use)", async () => {
+    process.env.TELEGRAM_BOT_TOKEN = TOKEN;
+    const { calls, f } = recorder();
+    assert.equal((await handleTelegramWebhook(req({}, undefined, "?setup=1"), { fetch: f, now: 5, env: ADMIN_ENV })).status, 401);
+    assert.equal((await handleTelegramWebhook(req({}, undefined, "?setup=1", "wrong"), { fetch: f, now: 5, env: ADMIN_ENV })).status, 401);
+    // The Telegram webhook secret is not the admin secret.
+    assert.equal((await handleTelegramWebhook(req({}, webhookSecret(TOKEN), "?setup=1"), { fetch: f, now: 5, env: ADMIN_ENV })).status, 401);
+    // No CRON_SECRET configured on the server: setup is off.
+    assert.equal((await handleTelegramWebhook(req({}, undefined, "?setup=1", ADMIN), { fetch: f, now: 5, env: {} })).status, 503);
+    assert.equal(calls.length, 0);
+  });
+
   it("setup registers only this URL with the derived secret", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    const res = await handleTelegramWebhook(req({}, undefined, "?setup=1"), { fetch: f, now: 1 });
+    const res = await handleTelegramWebhook(req({}, undefined, "?setup=1", ADMIN), { fetch: f, now: 1, env: ADMIN_ENV });
     assert.equal(res.status, 200);
     const hook = calls.find((c) => c.url.endsWith("/setWebhook"))!;
     assert.equal(hook.body.url, WEBHOOK_URL);
@@ -134,7 +149,7 @@ describe("/api/telegram-webhook", () => {
   it("setup subscribes to payment updates", async () => {
     process.env.TELEGRAM_BOT_TOKEN = TOKEN;
     const { calls, f } = recorder();
-    await handleTelegramWebhook(req({}, undefined, "?setup=1"), { fetch: f, now: 999_999_999 });
+    await handleTelegramWebhook(req({}, undefined, "?setup=1", ADMIN), { fetch: f, now: 999_999_999, env: ADMIN_ENV });
     const hook = calls.find((c) => c.url.endsWith("/setWebhook"))!;
     assert.deepEqual(hook.body.allowed_updates, ["message", "callback_query", "pre_checkout_query"]);
     assert.equal(parseTip(tipPayload(250)), 250);

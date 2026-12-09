@@ -6,7 +6,7 @@ import { refFromStartParam } from "@/lib/vela/xchain";
 import { partnerRefFor, statsForRef } from "@/lib/vela/partner-stats.server";
 import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
 import { checkupTokenFromStart } from "@/lib/vela/checkup";
-import { checkupNow, startCheckup, stopCheckup } from "@/lib/vela/checkup.server";
+import { checkupNow, cronAuthorized, startCheckup, stopCheckup } from "@/lib/vela/checkup.server";
 
 /**
  * Telegram bot webhook for @SolPortalWalletbot.
@@ -23,7 +23,12 @@ import { checkupNow, startCheckup, stopCheckup } from "@/lib/vela/checkup.server
  *                                      /support offers an optional tip in Telegram Stars (XTR); /terms and
  *                                      /paysupport answer as Telegram's Stars checklist requires.
  *  POST /api/telegram-webhook?setup=1  Registers this URL with Telegram (setWebhook + setMyCommands).
- *                                      Idempotent: it can only ever point the bot at this same URL. 3 per 10 min.
+ *                                      Admin only (audit M7): requires the header
+ *                                        Authorization: Bearer <CRON_SECRET>
+ *                                      (the same CRON_SECRET env var /api/cron/checkup uses; value lives in Vercel
+ *                                      env only). Missing CRON_SECRET on the server -> 503; wrong/missing header -> 401,
+ *                                      checked before anything else, so no one else can drop queued updates or use
+ *                                      up the setup rate limit. Idempotent: only ever this same URL. 3 per 10 min.
  *
  * The webhook secret is derived from TELEGRAM_BOT_TOKEN, so no extra env var is needed and rotating the
  * token rotates the secret (re-run setup after a rotation). The token is never logged or returned.
@@ -61,7 +66,7 @@ export function parseTip(payload: unknown): number | null {
   return (TIP_AMOUNTS as readonly number[]).includes(n) ? n : null;
 }
 
-type Deps = { fetch?: typeof fetch; now?: number };
+type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
 
 const START_TEXT =
   "Welcome to SolPortal.\n\nYour Solana wallet, right inside Telegram. Check balances, swap, and reclaim rent without leaving the chat.\n\nTap below to open it.";
@@ -125,6 +130,10 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
 
   const url = new URL(request.url);
   if (url.searchParams.get("setup") === "1") {
+    // Audit M7: admin secret first, before the rate limit or any Telegram call.
+    const auth = cronAuthorized(request, deps.env ?? process.env);
+    if (auth === "unconfigured") return Response.json({ ok: false, error: "setup not configured" }, { status: 503 });
+    if (!auth) return Response.json({ ok: false }, { status: 401 });
     const rate = await getRateStore().consume(now, [{ key: "tgwebhook:setup", limit: 3, windowMs: 600_000 }]);
     if (!rate.ok) return Response.json({ ok: false, error: "slow down" }, { status: 429 });
     const hook = await tg(token, "setWebhook", {
