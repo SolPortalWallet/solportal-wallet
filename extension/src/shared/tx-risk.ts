@@ -8,6 +8,10 @@
  * - Instruction risks: decodes SPL Token / Token-2022 and System instructions the signer authorises
  *   and flags the ones that hand over control of funds (SetAuthority, Approve, CloseAccount to
  *   someone else, System Assign, durable-nonce transactions) or move tokens out.
+ * - Stake program (audit H3): Withdraw to someone else, Authorize* / SetLockup* handing a stake
+ *   account's authority or custody to someone else, and funding a stake account someone else
+ *   controls are `danger`; Deactivate, Split, Merge, Delegate and moves between stake accounts the
+ *   user already controls are shown as warnings.
  *
  * Pure functions over bytes and keys: no RPC, so they also work when simulation fails.
  */
@@ -16,6 +20,7 @@ import { PublicKey, SystemProgram, VersionedMessage, VersionedTransaction, type 
 
 export const TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM_ID = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+export const STAKE_PROGRAM_ID = "Stake11111111111111111111111111111111111111";
 const SYSTEM_PROGRAM_ID = SystemProgram.programId.toBase58();
 
 /* ---------------- signMessage guard ---------------- */
@@ -98,7 +103,12 @@ export type RiskKind =
   | "durable-nonce"
   | "nonce-authority"
   | "unverifiable"
-  | "unpriced";
+  | "unpriced"
+  | "stake-withdraw"
+  | "stake-authority"
+  | "stake-lockup"
+  | "stake-change"
+  | "priority-fee";
 
 export type TxRisk = {
   level: RiskLevel;
@@ -137,6 +147,204 @@ export function instructionsOf(tx: VersionedTransaction, keys?: MessageAccountKe
   }));
 }
 
+function pubkeyAt(d: Uint8Array, offset: number): string | null {
+  if (d.length < offset + 32) return null;
+  return new PublicKey(d.slice(offset, offset + 32)).toBase58();
+}
+
+/** Reads a bincode Option<T> tag at `offset`; returns the offset after it, and whether it is Some. */
+function option(d: Uint8Array, offset: number, size: number): { some: boolean; next: number } | null {
+  if (d.length < offset + 1) return null;
+  if (d[offset] === 0) return { some: false, next: offset + 1 };
+  if (d[offset] === 1 && d.length >= offset + 1 + size) return { some: true, next: offset + 1 + size };
+  return null;
+}
+
+/** Accounts that receive SOL from the signer in this transaction (CreateAccount, CreateAccountWithSeed, Transfer). */
+function fundedBy(ixs: Ix[], me: string): Set<string> {
+  const out = new Set<string>();
+  for (const ix of ixs) {
+    if (ix.programId !== SYSTEM_PROGRAM_ID || ix.data.length < 4) continue;
+    const type = Buffer.from(ix.data).readUInt32LE(0);
+    // CreateAccount (0), Transfer (2), CreateAccountWithSeed (3): [from, to, ...]
+    if ((type === 0 || type === 2 || type === 3) && ix.accounts[0] === me && ix.accounts[1]) out.add(ix.accounts[1]);
+  }
+  return out;
+}
+
+/** Stake program instructions the signer authorises (audit H3). */
+function stakeRisks(ix: Ix, me: string, funded: Set<string>): TxRisk[] {
+  const d = ix.data;
+  const a = ix.accounts;
+  if (d.length < 4) return [];
+  const tag = Buffer.from(d).readUInt32LE(0);
+  const stake = a[0] ?? "";
+  const authorityRisk = (next: string | null, kindIdx: number | null): TxRisk[] =>
+    next === me
+      ? []
+      : [
+          {
+            level: "danger",
+            kind: "stake-authority",
+            message: next
+              ? `Gives ${short(next)} the right to ${kindIdx === 1 ? "withdraw" : kindIdx === 0 ? "manage" : "control"} your stake account ${short(stake)}. This hands over control of the staked SOL.`
+              : `Changes who controls your stake account ${short(stake)}.`,
+            account: stake,
+            to: next ?? undefined,
+          },
+        ];
+  switch (tag) {
+    case 0: {
+      // Initialize(Authorized { staker, withdrawer }, Lockup { unix_timestamp, epoch, custodian }): [stake, rent]
+      if (!funded.has(stake)) return [];
+      const staker = pubkeyAt(d, 4);
+      const withdrawer = pubkeyAt(d, 36);
+      if (withdrawer !== me) {
+        return [{ level: "danger", kind: "stake-authority", message: `Puts SOL from your wallet into stake account ${short(stake)} that ${short(withdrawer ?? "")} can withdraw, not you.`, account: stake, to: withdrawer ?? undefined }];
+      }
+      const ts = d.length >= 76 ? Buffer.from(d).readBigInt64LE(68) : 0n;
+      const epoch = d.length >= 84 ? Buffer.from(d).readBigUInt64LE(76) : 0n;
+      const custodian = pubkeyAt(d, 84);
+      if ((ts > 0n || epoch > 0n) && custodian && custodian !== me && custodian !== SYSTEM_PROGRAM_ID) {
+        return [{ level: "danger", kind: "stake-lockup", message: `Locks SOL from your wallet in stake account ${short(stake)} with ${short(custodian)} as custodian.`, account: stake, to: custodian }];
+      }
+      if (staker !== me) {
+        return [{ level: "warning", kind: "stake-change", message: `Lets ${short(staker ?? "")} delegate or unstake stake account ${short(stake)} (you keep the right to withdraw).`, account: stake, to: staker ?? undefined }];
+      }
+      return [];
+    }
+    case 9: {
+      // InitializeChecked: [stake, rent, staker, withdrawer]
+      if (!funded.has(stake)) return [];
+      if (a[3] !== me) {
+        return [{ level: "danger", kind: "stake-authority", message: `Puts SOL from your wallet into stake account ${short(stake)} that ${short(a[3] ?? "")} can withdraw, not you.`, account: stake, to: a[3] }];
+      }
+      return [];
+    }
+    case 1: {
+      // Authorize(new_authorized: Pubkey, StakeAuthorize u32): [stake, clock, authority, custodian?]
+      if (a[2] !== me) return [];
+      const kindIdx = d.length >= 40 ? Buffer.from(d).readUInt32LE(36) : null;
+      return authorityRisk(pubkeyAt(d, 4), kindIdx);
+    }
+    case 10: {
+      // AuthorizeChecked(StakeAuthorize): [stake, clock, authority, new_authority, custodian?]
+      if (a[2] !== me) return [];
+      const kindIdx = d.length >= 8 ? Buffer.from(d).readUInt32LE(4) : null;
+      return authorityRisk(a[3] ?? null, kindIdx);
+    }
+    case 8: {
+      // AuthorizeWithSeed { new_authorized, stake_authorize, seed, owner }: [stake, base, clock, custodian?]
+      if (a[1] !== me) return [];
+      const kindIdx = d.length >= 40 ? Buffer.from(d).readUInt32LE(36) : null;
+      return authorityRisk(pubkeyAt(d, 4), kindIdx);
+    }
+    case 11: {
+      // AuthorizeCheckedWithSeed { stake_authorize, seed, owner }: [stake, base, clock, new_authority, custodian?]
+      if (a[1] !== me) return [];
+      const kindIdx = d.length >= 8 ? Buffer.from(d).readUInt32LE(4) : null;
+      return authorityRisk(a[3] ?? null, kindIdx);
+    }
+    case 4: {
+      // Withdraw(u64): [stake, recipient, clock, stake_history, withdraw_authority, custodian?]
+      if (a[4] !== me) return [];
+      const amount = u64(d, 4);
+      if (a[1] === me) return [];
+      return [
+        {
+          level: "danger",
+          kind: "stake-withdraw",
+          message: `Withdraws ${amount !== null ? `${Number(amount) / 1e9} SOL` : "SOL"} from your stake account ${short(stake)} to ${short(a[1] ?? "")}.`,
+          account: stake,
+          amount: amount?.toString(),
+          to: a[1],
+        },
+      ];
+    }
+    case 6: {
+      // SetLockup(LockupArgs { Option<i64>, Option<u64>, Option<Pubkey> }): [stake, lockup_or_withdraw_authority]
+      if (a[1] !== me) return [];
+      const ts = option(d, 4, 8);
+      const ep = ts && option(d, ts.next, 8);
+      const cu = ep && option(d, ep.next, 32);
+      const custodian = cu?.some ? pubkeyAt(d, ep!.next + 1) : null;
+      if (!cu || (custodian && custodian !== me)) {
+        return [{ level: "danger", kind: "stake-lockup", message: custodian ? `Makes ${short(custodian)} the custodian of your stake account ${short(stake)}; it could keep your SOL locked.` : `Changes the lockup of your stake account ${short(stake)} in a way SolPortal can't read.`, account: stake, to: custodian ?? undefined }];
+      }
+      return [{ level: "warning", kind: "stake-lockup", message: `Changes the lockup of your stake account ${short(stake)}.`, account: stake }];
+    }
+    case 12: {
+      // SetLockupChecked(Option<i64>, Option<u64>): [stake, lockup_or_withdraw_authority, new_custodian?]
+      if (a[1] !== me) return [];
+      if (a[2] !== undefined && a[2] !== me) {
+        return [{ level: "danger", kind: "stake-lockup", message: `Makes ${short(a[2])} the custodian of your stake account ${short(stake)}; it could keep your SOL locked.`, account: stake, to: a[2] }];
+      }
+      return [{ level: "warning", kind: "stake-lockup", message: `Changes the lockup of your stake account ${short(stake)}.`, account: stake }];
+    }
+    case 5:
+      // Deactivate: [stake, clock, stake_authority]
+      if (a[2] !== me) return [];
+      return [{ level: "warning", kind: "stake-change", message: `Starts unstaking stake account ${short(stake)}.`, account: stake }];
+    case 2:
+      // DelegateStake: [stake, vote, clock, stake_history, config, stake_authority]
+      if (a[5] !== me) return [];
+      return [{ level: "warning", kind: "stake-change", message: `Delegates stake account ${short(stake)} to validator ${short(a[1] ?? "")}.`, account: stake, to: a[1] }];
+    case 3:
+      // Split(u64): [stake, split_stake, stake_authority]; the new account keeps the same authorities.
+      if (a[2] !== me) return [];
+      return [{ level: "warning", kind: "stake-change", message: `Splits stake account ${short(stake)} into ${short(a[1] ?? "")} (same authorities).`, account: stake, to: a[1] }];
+    case 7:
+      // Merge: [destination, source, clock, stake_history, stake_authority]; both must share authorities.
+      if (a[4] !== me) return [];
+      return [{ level: "warning", kind: "stake-change", message: `Merges stake account ${short(a[1] ?? "")} into ${short(stake)}.`, account: a[1], to: stake }];
+    case 15:
+    case 16:
+    case 17: {
+      // Redelegate: [stake, uninitialized, vote, config, auth]; MoveStake / MoveLamports(u64): [source, dest, auth]
+      const auth = tag === 15 ? a[4] : a[2];
+      if (auth !== me) return [];
+      return [{ level: "warning", kind: "stake-change", message: `Moves stake from ${short(stake)} to ${short(a[1] ?? "")} (same authorities).`, account: stake, to: a[1] }];
+    }
+    default:
+      return [];
+  }
+}
+
+/** Stake account meta (StakeStateV2 Initialized / Stake): authorities and lockup custodian. */
+export type StakeMeta = { staker: string; withdrawer: string; custodian: string };
+
+export function parseStakeMeta(data: Uint8Array): StakeMeta | null {
+  if (data.length < 124) return null;
+  const tag = Buffer.from(data).readUInt32LE(0);
+  if (tag !== 1 && tag !== 2) return null;
+  return {
+    staker: new PublicKey(data.slice(12, 44)).toBase58(),
+    withdrawer: new PublicKey(data.slice(44, 76)).toBase58(),
+    custodian: new PublicKey(data.slice(92, 124)).toBase58(),
+  };
+}
+
+/** True when the signer holds either authority of this stake account. */
+export function stakeIsMine(meta: StakeMeta | null, me: string): boolean {
+  return !!meta && (meta.staker === me || meta.withdrawer === me);
+}
+
+/** Authority / custody changes to a stake account the signer controlled, seen in the simulated post-state (catches CPI). */
+export function stakeStateRisks(account: string, before: StakeMeta | null, after: StakeMeta | null, me: string): TxRisk[] {
+  if (!before || !after || !stakeIsMine(before, me)) return [];
+  const out: TxRisk[] = [];
+  if (before.withdrawer === me && after.withdrawer !== me) {
+    out.push({ level: "danger", kind: "stake-authority", message: `After this transaction ${short(after.withdrawer)} could withdraw your stake account ${short(account)}.`, account, to: after.withdrawer });
+  }
+  if (before.staker === me && after.staker !== me) {
+    out.push({ level: "danger", kind: "stake-authority", message: `After this transaction ${short(after.staker)} would manage your stake account ${short(account)}.`, account, to: after.staker });
+  }
+  if (after.custodian !== before.custodian && after.custodian !== me) {
+    out.push({ level: "danger", kind: "stake-lockup", message: `After this transaction ${short(after.custodian)} would be the custodian of your stake account ${short(account)}.`, account, to: after.custodian });
+  }
+  return out;
+}
+
 /**
  * Decodes what the signer authorises in this transaction. `keys` resolves v0 lookup-table accounts;
  * without it, accounts loaded from tables show as "" and are treated as foreign (stricter).
@@ -145,9 +353,14 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
   const me = typeof signer === "string" ? signer : signer.toBase58();
   const risks: TxRisk[] = [];
   const ixs = instructionsOf(tx, keys);
+  const funded = fundedBy(ixs, me);
   ixs.forEach((ix, index) => {
     const d = ix.data;
     const a = ix.accounts;
+    if (ix.programId === STAKE_PROGRAM_ID) {
+      risks.push(...stakeRisks(ix, me, funded));
+      return;
+    }
     if (ix.programId === SYSTEM_PROGRAM_ID) {
       const type = d.length >= 4 ? Buffer.from(d).readUInt32LE(0) : -1;
       if (type === 4 && index === 0) {

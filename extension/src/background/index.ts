@@ -39,13 +39,14 @@ import {
   normalizePhrase,
   type StoredSecret,
 } from "../shared/keys.ts";
-import { summarizeTx, type TxSummary } from "../shared/summary.ts";
+import { computeBudgetOf, decodeTx, summarizeTx, type TxSummary } from "../shared/summary.ts";
 import { signMessage, signTx } from "../shared/sign.ts";
 import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, isLocalDevHost, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
 import {
+  assertSitePriority,
   batchCap,
   betaCheck,
   type BetaCheck,
@@ -331,8 +332,19 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
     m !== "solana:signAndSendTransaction"
   )
     return;
+  // Audit H1: the site priority-fee cap, read straight from the exact bytes about to be signed
+  // (independent of any cached preview).
+  const sp = p.params;
+  const raw =
+    sp.method === "solana:signAndSendTransaction"
+      ? [sp.transaction]
+      : sp.method === "solana:signTransaction" || sp.method === "solana:signAllTransactions"
+        ? sp.transactions
+        : [];
+  for (const t of raw) assertSitePriority(computeBudgetOf(decodeTx(fromB64(t))), p.network);
   let summaries = p.summaries;
-  if (!summaries) {
+  // Previews cached before the H1-H3 fields existed are re-done rather than trusted.
+  if (!summaries || summaries.some((s) => !s.computeBudget)) {
     try {
       summaries = (await summarize(p)) ?? [];
     } catch (err) {

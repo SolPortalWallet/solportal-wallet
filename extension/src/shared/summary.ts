@@ -15,12 +15,32 @@ import {
   type MessageAccountKeys,
 } from "@solana/web3.js";
 import { friendlyRpcError, NETWORKS, type Network } from "./networks.ts";
-import { decodeTxRisks, mergeRisks, parseTokenAccountState, stateChangeRisks, type TokenAccountState, type TxRisk } from "./tx-risk.ts";
+import {
+  decodeTxRisks,
+  instructionsOf,
+  mergeRisks,
+  parseStakeMeta,
+  parseTokenAccountState,
+  stakeIsMine,
+  stakeStateRisks,
+  STAKE_PROGRAM_ID,
+  stateChangeRisks,
+  type StakeMeta,
+  type TokenAccountState,
+  type TxRisk,
+} from "./tx-risk.ts";
+import { readComputeBudget, type ComputeBudgetRead } from "../../../src/lib/vela/priority-fee.ts";
 
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 export const TOKEN_2022_PROGRAM = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
 export const COMPUTE_BUDGET_PROGRAM = "ComputeBudget111111111111111111111111111111";
 export const MEMO_PROGRAMS = new Set(["MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo"]);
+/** Accounts one simulateTransaction call reports (the RPC proxy allows 64; 40 keeps headroom). */
+export const SIM_WATCH_CHUNK = 40;
+/** Most simulations one preview runs to watch the signer's accounts (4 x 40 covers any real transaction). */
+export const MAX_SIM_RUNS = 4;
+/** getMultipleAccounts limit per call (RPC proxy RPC_MAX_ACCOUNT_KEYS). */
+const MULTIPLE_ACCOUNTS_CHUNK = 100;
 
 export type TokenChange = {
   mint: string;
@@ -47,8 +67,26 @@ export type TxSummary = {
   onlyDecodedTransfers?: boolean;
   lookupTables: string[];
   simulation:
-    | { ok: true; solDelta: number; feeSol: number; tokenChanges: TokenChange[]; logs: string[]; unitsConsumed?: number }
+    | {
+        ok: true;
+        solDelta: number;
+        feeSol: number;
+        tokenChanges: TokenChange[];
+        logs: string[];
+        unitsConsumed?: number;
+        /** Net SOL that left stake accounts the signer controls to somewhere other than the signer (audit H3). */
+        stakeOutSol?: number;
+      }
     | { ok: false; error: string; logs: string[]; unavailable?: boolean };
+  /** Compute unit limit / price read from the transaction's own instructions (audit H1). */
+  computeBudget: ComputeBudgetRead;
+  /** Signatures the transaction needs (each pays the 5,000 lamport base fee). */
+  numSignatures: number;
+  /**
+   * Audit H2: true when a writable account could not be resolved, so the simulation may not see
+   * every token account of the signer. Mainnet refuses to sign.
+   */
+  watchIncomplete?: boolean;
   warnings: string[];
   /**
    * What the signer authorises that can hand over funds or control: decoded from the instructions
@@ -57,6 +95,15 @@ export type TxSummary = {
    */
   risks: TxRisk[];
 };
+
+/**
+ * Compute budget (unit limit / unit price) of a transaction (audit H1). Program ids are always
+ * static keys, so no lookup-table resolution is needed. Kept here, not in tx-risk.ts, so the
+ * key-handling modules (sign.ts -> tx-risk.ts) stay free of app modules.
+ */
+export function computeBudgetOf(tx: VersionedTransaction): ComputeBudgetRead {
+  return readComputeBudget(instructionsOf(tx).map((ix) => ({ programId: ix.programId, data: ix.data })));
+}
 
 export function decodeTx(bytes: Uint8Array): VersionedTransaction {
   // VersionedTransaction.deserialize handles both legacy and v0 wire formats.
@@ -153,13 +200,12 @@ export async function summarizeTx(
     .filter((t) => t.from === signerB58 && t.to !== signerB58)
     .reduce((n, t) => n + t.sol, 0);
 
-  // Writable accounts we care about: the signer + token accounts that may belong to the signer.
-  const writable = all.filter((_, i) => msg.isAccountWritable(i));
-  const watch = [signer, ...writable.filter((k) => !k.equals(signer))].slice(0, 40);
-  let pre: Awaited<ReturnType<Connection["getMultipleAccountsInfo"]>>;
-  try {
-    pre = await connection.getMultipleAccountsInfo(watch);
-  } catch (err) {
+  const computeBudget = computeBudgetOf(tx);
+  const numSignatures = msg.header.numRequiredSignatures;
+
+  // Audit H2: every writable account, static or loaded from a lookup table (`all` includes both).
+  const writable = all.filter((k, i) => msg.isAccountWritable(i) && !k.equals(signer));
+  const unavailable = (err: unknown): TxSummary => {
     warnings.push(`Simulation unavailable: the ${label} RPC returned an error.`);
     return {
       version: tx.version === "legacy" ? "legacy" : 0,
@@ -171,10 +217,56 @@ export async function summarizeTx(
       onlyDecodedTransfers,
       lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
       simulation: { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] },
+      computeBudget,
+      numSignatures,
       warnings,
       risks: mergeRisks(decodedRisks),
     };
+  };
+
+  // Resolve the pre-state of the signer and every writable account first (chunked), so the
+  // signer's own token and stake accounts are always watched, however many padding accounts a
+  // site puts in front of them.
+  const toResolve = [signer, ...writable];
+  const preAll: Awaited<ReturnType<Connection["getMultipleAccountsInfo"]>> = [];
+  try {
+    for (let i = 0; i < toResolve.length; i += MULTIPLE_ACCOUNTS_CHUNK) {
+      const part = toResolve.slice(i, i + MULTIPLE_ACCOUNTS_CHUNK);
+      const got = await connection.getMultipleAccountsInfo(part);
+      preAll.push(...part.map((_, j) => got?.[j] ?? null));
+      if (!Array.isArray(got) || got.length !== part.length) throw new Error("incomplete account read");
+    }
+  } catch (err) {
+    return unavailable(err);
   }
+  const ownerPrograms = [TOKEN_PROGRAM, TOKEN_2022_PROGRAM];
+  const preTokenOf = (i: number): TokenAccountState | null => {
+    const info = preAll[i];
+    return info && ownerPrograms.includes(info.owner.toBase58()) ? parseTokenAccountState(new Uint8Array(info.data)) : null;
+  };
+  const preStakeOf = (i: number): StakeMeta | null => {
+    const info = preAll[i];
+    return info && info.owner.toBase58() === STAKE_PROGRAM_ID ? parseStakeMeta(new Uint8Array(info.data)) : null;
+  };
+  // Indexes into toResolve: signer-controlled accounts first, then the rest (shown, not needed for the cap).
+  const mineIdx: number[] = [];
+  const otherIdx: number[] = [];
+  for (let i = 1; i < toResolve.length; i++) {
+    const tok = preTokenOf(i);
+    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58)) mineIdx.push(i);
+    else otherIdx.push(i);
+  }
+  // Fill the first simulation with other writable accounts while there is room (inflows, new
+  // accounts); every signer-controlled account is watched even when that takes more simulations.
+  const room = Math.max(0, SIM_WATCH_CHUNK - 1 - mineIdx.length);
+  const watchIdx = [0, ...mineIdx, ...otherIdx.slice(0, room)].slice(0, SIM_WATCH_CHUNK * MAX_SIM_RUNS);
+  const watch = watchIdx.map((i) => toResolve[i]!);
+  const pre = watchIdx.map((i) => preAll[i] ?? null);
+  const preStake = watchIdx.map((i) => preStakeOf(i));
+  // Unwatched accounts were resolved and are not the signer's token/stake accounts, so they can't
+  // carry an outflow from the wallet. Anything unresolved already returned "unavailable" above;
+  // a signer account left out of the watch list (over MAX_SIM_RUNS) makes mainnet refuse.
+  const watchIncomplete = mineIdx.some((i) => !watchIdx.includes(i));
 
   let feeSol = 0;
   try {
@@ -187,32 +279,53 @@ export async function summarizeTx(
   let simulation: TxSummary["simulation"];
   const simRisks: TxRisk[] = [];
   try {
-    const sim = await connection.simulateTransaction(tx, {
-      sigVerify: false,
-      replaceRecentBlockhash: true,
-      commitment: "confirmed",
-      accounts: { encoding: "base64", addresses: watch.map((k) => k.toBase58()) },
-    });
-    const v = sim.value;
-    if (v.err) {
-      simulation = { ok: false, error: JSON.stringify(v.err), logs: v.logs ?? [] };
+    type SimValue = Awaited<ReturnType<Connection["simulateTransaction"]>>["value"];
+    const runs: SimValue[] = [];
+    for (let i = 0; i < watch.length; i += SIM_WATCH_CHUNK) {
+      const sim = await connection.simulateTransaction(tx, {
+        sigVerify: false,
+        replaceRecentBlockhash: true,
+        commitment: "confirmed",
+        accounts: { encoding: "base64", addresses: watch.slice(i, i + SIM_WATCH_CHUNK).map((k) => k.toBase58()) },
+      });
+      runs.push(sim.value);
+      if (sim.value.err) break;
+    }
+    const v = runs[0]!;
+    const failed = runs.find((r) => r.err);
+    if (failed) {
+      simulation = { ok: false, error: JSON.stringify(failed.err), logs: failed.logs ?? [] };
       warnings.push(`Simulation failed: this transaction would probably fail on ${label}.`);
     } else {
-      const postAccounts = v.accounts ?? [];
+      const postAccounts = runs.flatMap((r, ri) => {
+        const want = Math.min(SIM_WATCH_CHUNK, watch.length - ri * SIM_WATCH_CHUNK);
+        const got = r.accounts ?? [];
+        return Array.from({ length: want }, (_, j) => got[j] ?? null);
+      });
       const preLamports = pre[0]?.lamports ?? 0;
       const postLamports = postAccounts[0]?.lamports ?? preLamports;
       const tokenChanges: TokenChange[] = [];
-      const ownerPrograms = [TOKEN_PROGRAM, TOKEN_2022_PROGRAM];
+      let stakeDown = 0;
+      let stakeUp = 0;
       watch.forEach((key, i) => {
         if (i === 0) return;
         const before = pre[i];
         const after = postAccounts[i];
+        const afterBytes = after && Array.isArray(after.data) ? Uint8Array.from(atob(after.data[0] as string), (c) => c.charCodeAt(0)) : null;
+        // Stake accounts the signer controls (audit H3): authority changes and SOL leaving them.
+        const beforeStake = preStake[i] ?? null;
+        const afterStake = after && after.owner === STAKE_PROGRAM_ID && afterBytes ? parseStakeMeta(afterBytes) : null;
+        if (stakeIsMine(beforeStake, signerB58) || stakeIsMine(afterStake, signerB58)) {
+          simRisks.push(...stakeStateRisks(key.toBase58(), beforeStake, afterStake, signerB58));
+          const b = beforeStake?.withdrawer === signerB58 ? (before?.lamports ?? 0) : 0;
+          const a = afterStake?.withdrawer === signerB58 ? (after?.lamports ?? 0) : 0;
+          if (a < b) stakeDown += b - a;
+          else stakeUp += a - b;
+          return;
+        }
         const beforeTok: TokenAccountState | null =
           before && ownerPrograms.includes(before.owner.toBase58()) ? parseTokenAccountState(new Uint8Array(before.data)) : null;
-        const afterTok: TokenAccountState | null =
-          after && ownerPrograms.includes(after.owner) && Array.isArray(after.data)
-            ? parseTokenAccountState(Uint8Array.from(atob(after.data[0] as string), (c) => c.charCodeAt(0)))
-            : null;
+        const afterTok: TokenAccountState | null = after && ownerPrograms.includes(after.owner) && afterBytes ? parseTokenAccountState(afterBytes) : null;
         // An account that was ours before counts even if the transaction hands it to someone else.
         const mine = beforeTok?.owner === signerB58 || afterTok?.owner === signerB58;
         const tok = beforeTok ?? afterTok;
@@ -227,7 +340,10 @@ export async function summarizeTx(
       await addDecimals(connection, tokenChanges);
       // The simulated post-state already has the network fee deducted (verified on devnet).
       const solDelta = (postLamports - preLamports) / 1e9;
-      simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed };
+      // SOL that left the signer's stake accounts net of what moved into its other stake accounts.
+      // Withdrawals to the signer itself show up as a positive solDelta and cancel out in capStatus.
+      const stakeOutSol = Math.max(0, stakeDown - stakeUp) / 1e9;
+      simulation = { ok: true, solDelta, feeSol, tokenChanges, logs: v.logs ?? [], unitsConsumed: v.unitsConsumed, stakeOutSol };
     }
   } catch (err) {
     simulation = { ok: false, unavailable: true, error: friendlyRpcError(err, network), logs: [] };
@@ -244,6 +360,9 @@ export async function summarizeTx(
     onlyDecodedTransfers,
     lookupTables: msg.addressTableLookups.map((l) => l.accountKey.toBase58()),
     simulation,
+    computeBudget,
+    numSignatures,
+    watchIncomplete,
     warnings,
     risks: mergeRisks(decodedRisks, simRisks),
   };

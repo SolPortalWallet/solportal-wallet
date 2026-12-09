@@ -43,9 +43,11 @@ test("message preview: readable text as text, binary as hex", () => {
   assert.equal(originOf("javascript:alert(1)"), null);
 });
 
-test("dApp outflow cap (shared with the extension): 0.5 SOL out of the wallet, fee excluded", () => {
-  const under = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.500005, feeSol: 0.000005 } }, "mainnet");
+test("dApp outflow cap (shared with the extension): 0.5 SOL out of the wallet, fee included (audit H1)", () => {
+  const under = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.5, feeSol: 0.000005 } }, "mainnet");
   assert.equal(under.overCap, false);
+  const withFee = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.500005, feeSol: 0.000005 } }, "mainnet");
+  assert.equal(withFee.overCap, true);
   const over = capStatus({ signerIsFeePayer: true, decodedOutSol: 0, simulation: { ok: true, solDelta: -0.6, feeSol: 0.000005 } }, "mainnet");
   assert.equal(over.overCap, true);
   const decoded = capStatus({ signerIsFeePayer: true, decodedOutSol: MAINNET_BETA_CAP_SOL + 0.1, simulation: { ok: false } }, "mainnet");

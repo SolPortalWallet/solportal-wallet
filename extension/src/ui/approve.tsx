@@ -77,11 +77,16 @@ function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: 
           {r.message}
         </p>
       ))}
-      {cap.blocked.some((r) => r.kind === "unverifiable") && <p className="err" data-testid="sim-blind">{SIM_BLIND_MESSAGE}.</p>}
+      {cap.blocked.some((r) => r.message === SIM_BLIND_MESSAGE) && <p className="err" data-testid="sim-blind">{SIM_BLIND_MESSAGE}.</p>}
+      {cap.blocked
+        .filter((r) => r.kind === "priority-fee" || (r.kind === "unverifiable" && r.message !== SIM_BLIND_MESSAGE))
+        .map((r) => (
+          <p className="limit" key={`cap-${r.kind}`} data-testid="cap-block">⚠ Blocked: {r.message}.</p>
+        ))}
       {cap.blocked.length > 0 && <p className="limit">Approve is disabled on Mainnet for this transaction.</p>}
       {cap.overCap && (
         <p className="limit">
-          {OVER_CAP_MESSAGE}: this sends about {cap.totalOutSol.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} SOL of value (SOL and tokens) out of your wallet.
+          {OVER_CAP_MESSAGE}: this sends about {cap.totalOutSol.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")} SOL of value (SOL, fees and tokens) out of your wallet.
         </p>
       )}
       {cap.unpricedMints.length > 0 && <p className="err">Tokens leaving your wallet without a price: {cap.unpricedMints.map((m) => short(m)).join(", ")}.</p>}

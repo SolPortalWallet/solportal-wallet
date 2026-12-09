@@ -206,7 +206,7 @@ test("H1: betaCheck adds token value to the SOL cap, blocks danger on mainnet, n
   const withTokens = betaCheck(draining, "mainnet", { outSol: 0.3, unpriced: [] });
   assert.equal(withTokens.overCap, true);
   assert.ok(withTokens.totalOutSol > MAINNET_BETA_CAP_SOL);
-  assert.match(withTokens.reason!, /SOL and tokens/);
+  assert.match(withTokens.reason!, /SOL, fees and tokens/);
   const unpriced = betaCheck(summary(), "mainnet", { outSol: 0, unpriced: ["X"] });
   assert.equal(unpriced.needsSimAck, false);
   assert.ok(unpriced.blocked.some((r) => r.kind === "unpriced"));

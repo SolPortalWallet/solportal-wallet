@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState, type RefObject } from "react"
 import { Buffer } from "buffer";
 import { ShieldAlert, X } from "lucide-react";
 import { VersionedTransaction } from "@solana/web3.js";
-import { betaCheck, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
+import { assertSitePriority, betaCheck, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
@@ -173,10 +173,21 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
 
   const summaries = !analysis.loading ? analysis.summaries : [];
   const tokenValues = !analysis.loading ? analysis.tokens : [];
-  // H1: SOL + token value against the cap; SetAuthority/Approve/foreign close/nonce etc. block.
+  // H1: SOL + fee + token value against the cap; SetAuthority/Approve/foreign close/nonce, stake
+  // hand-overs, priority fees over the site cap etc. block.
   const caps = summaries.map((s, i) =>
     betaCheck(
-      { signerIsFeePayer: s.signerIsFeePayer, decodedOutSol: s.decodedOutSol, onlyDecodedTransfers: s.onlyDecodedTransfers, risks: s.risks, simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol } : { ok: false } },
+      {
+        signerIsFeePayer: s.signerIsFeePayer,
+        decodedOutSol: s.decodedOutSol,
+        onlyDecodedTransfers: s.onlyDecodedTransfers,
+        risks: s.risks,
+        // Audit H1-H3: the fee and priority cap, the watch-list check and stake outflows.
+        computeBudget: s.computeBudget,
+        numSignatures: s.numSignatures,
+        watchIncomplete: s.watchIncomplete,
+        simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol, stakeOutSol: s.simulation.stakeOutSol } : { ok: false },
+      },
       "mainnet",
       tokenValues[i],
     ),
@@ -223,8 +234,15 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       const guard = () => {
         if (blockedReason) throw new Error(blockedReason);
         if (overCap) throw new Error(OVER_CAP_MESSAGE);
+        if (!summaries.length || summaries.length !== txs.length) throw new Error("This transaction hasn't been checked yet. Nothing was signed.");
       };
-      const signed = txs.map((t) => m.signVersionedOnly(VersionedTransaction.deserialize(Buffer.from(t, "base64")), guard));
+      const { computeBudgetOf } = await importFresh(() => import("../../../extension/src/shared/summary.ts"));
+      const signed = txs.map((t) => {
+        const tx = VersionedTransaction.deserialize(Buffer.from(t, "base64"));
+        // Audit H1: site priority-fee cap on the exact bytes being signed.
+        assertSitePriority(computeBudgetOf(tx), "mainnet");
+        return m.signVersionedOnly(tx, guard);
+      });
       if (req.method === "solana:signAndSendTransaction") {
         const sig = await m.mainnetConnection().sendRawTransaction(signed[0]!.serialize(), { skipPreflight: false, preflightCommitment: "confirmed", maxRetries: 5 });
         onDone(okMessage(req.id, { signature: sig, signatureBase64: Buffer.from(signed[0]!.signatures[0]!).toString("base64") }));
@@ -322,7 +340,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
             ))}
             {!analysis.loading && !analysisError ? (
               <p className={`mt-2 text-xs ${overCap || blockedReason ? "font-semibold text-danger" : "text-muted"}`}>
-                {blockedReason ?? (overCap ? `${OVER_CAP_MESSAGE}: this sends about ${sol(outSol)} SOL of value out (SOL and tokens).` : `Value leaving your wallet: about ${sol(outSol)} SOL (SOL and tokens) of ${MAINNET_DAPP_CAP_SOL} SOL beta limit.`)}
+                {blockedReason ?? (overCap ? `${OVER_CAP_MESSAGE}: this sends about ${sol(outSol)} SOL of value out (SOL, fees and tokens).` : `Value leaving your wallet: about ${sol(outSol)} SOL (SOL, fees and tokens) of ${MAINNET_DAPP_CAP_SOL} SOL beta limit.`)}
               </p>
             ) : null}
             {needsAck && !overCap && !blockedReason ? (

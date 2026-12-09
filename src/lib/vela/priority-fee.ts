@@ -25,6 +25,16 @@ export const SEND_PRIORITY_MAX_MICRO_LAMPORTS = 2_000_000;
 /** Most a Send or Incinerator transaction pays in priority fee: 0.00005 SOL. */
 export const SEND_PRIORITY_MAX_LAMPORTS = 50_000;
 
+/**
+ * dApp / site transactions (extension approvals and the web app's mainnet bridge): the most
+ * priority fee a site may make the wallet pay, 0.001 SOL (audit H1). Without it a site could send
+ * a no-op transaction with a huge SetComputeUnitPrice x limit that simulates ~0 outflow and
+ * still drains SOL as fees.
+ */
+export const DAPP_PRIORITY_MAX_LAMPORTS = 1_000_000;
+/** Base network fee per signature (Solana's lamports_per_signature). */
+export const BASE_FEE_LAMPORTS_PER_SIGNATURE = 5_000;
+
 /** The value at percentile p (0..1) of the non-negative samples; 0 for none. */
 export function percentile(samples: number[], p: number): number {
   const v = samples.filter((n) => Number.isFinite(n) && n >= 0).sort((a, b) => a - b);

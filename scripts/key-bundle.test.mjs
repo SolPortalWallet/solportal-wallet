@@ -71,6 +71,8 @@ const KEY_HELPERS = new Set([
   "extension/src/shared/vault-error.ts",
   "extension/src/shared/summary.ts",
   "extension/src/shared/tx-risk.ts",
+  // Audit H1: dependency-free compute-budget reader + priority caps used by the dApp beta check.
+  "src/lib/vela/priority-fee.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
