@@ -127,7 +127,7 @@ function Header() {
         </a>
         <a
           href="/"
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
+          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
         >
           <ArrowLeft className="size-4" aria-hidden />
           <span className="sm:hidden">Wallet</span>
