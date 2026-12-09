@@ -4,7 +4,17 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { DEVNET_SETUP_COPY, devnetSetupStep, faucetErrorText } from "./claim-devnet-setup.ts";
+import {
+  DEVNET_SETUP_COPY,
+  PUBLIC_FAUCET,
+  balanceRefreshNote,
+  devnetSetupStep,
+  faucetErrorText,
+  formatSol,
+  readBalance,
+  startBalancePoll,
+  type BalanceRead,
+} from "./claim-devnet-setup.ts";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const claimPage = read("../../components/vela/claim-links-page.tsx");
@@ -75,4 +85,86 @@ test("Claim links row in More uses existing gold emblem art", () => {
   const art = row.match(/art="([a-z]+)"/)?.[1];
   assert.ok(art, "Claim links row has art");
   assert.ok(statSync(fileURLToPath(new URL(`../../../public/more-art/${art}.webp`, import.meta.url))).isFile());
+});
+
+/* ---------------- Balance refresh ---------------- */
+
+test("readBalance returns the balance, or a readable error instead of throwing", async () => {
+  assert.deepEqual(await readBalance(async () => 1.5), { ok: true, sol: 1.5 });
+  assert.deepEqual(await readBalance(async () => 0), { ok: true, sol: 0 });
+  const busy = await readBalance(async () => {
+    throw new Error("429 Too Many Requests");
+  });
+  assert.equal(busy.ok, false);
+  assert.match((busy as { error: string }).error, /busy/);
+  const dropped = await readBalance(async () => {
+    throw new TypeError("Load failed");
+  });
+  assert.match((dropped as { error: string }).error, /Connection dropped/);
+  assert.equal((await readBalance(async () => Number.NaN)).ok, false);
+});
+
+test("refresh note: arrived, still zero, or the error", () => {
+  assert.equal(balanceRefreshNote({ ok: true, sol: 2 }), "Test SOL arrived: 2 SOL.");
+  assert.match(balanceRefreshNote({ ok: true, sol: 0 }), /Still 0 SOL/);
+  assert.match(balanceRefreshNote({ ok: false, error: "boom" }), /Couldn't check the balance: boom/);
+  assert.equal(formatSol(0), "0");
+  assert.equal(formatSol(1.25), "1.25");
+  assert.equal(formatSol(10), "10");
+});
+
+function manualScheduler() {
+  const queue: Array<{ fn: () => void; ms: number; cancelled: boolean }> = [];
+  const schedule = (fn: () => void, ms: number) => {
+    const job = { fn, ms, cancelled: false };
+    queue.push(job);
+    return () => {
+      job.cancelled = true;
+    };
+  };
+  const runNext = async () => {
+    const job = queue.shift();
+    if (!job) return false;
+    if (!job.cancelled) job.fn();
+    await new Promise((r) => setImmediate(r));
+    return true;
+  };
+  return { queue, schedule, runNext };
+}
+
+test("faucet poll: every 5 s, stops when SOL arrives", async () => {
+  const s = manualScheduler();
+  const reads: BalanceRead[] = [{ ok: true, sol: 0 }, { ok: false, error: "x" }, { ok: true, sol: 1 }, { ok: true, sol: 5 }];
+  const seen: BalanceRead[] = [];
+  startBalancePoll({ read: async () => reads.shift()!, onResult: (r) => seen.push(r), schedule: s.schedule });
+  assert.equal(s.queue[0].ms, 5_000);
+  while (await s.runNext());
+  assert.deepEqual(seen, [{ ok: true, sol: 0 }, { ok: false, error: "x" }, { ok: true, sol: 1 }]);
+  assert.equal(reads.length, 1, "no read after SOL arrived");
+});
+
+test("faucet poll: gives up after 60 s (12 reads at 5 s) and stop() cancels", async () => {
+  const s = manualScheduler();
+  let n = 0;
+  startBalancePoll({ read: async () => (n++, { ok: true, sol: 0 }), onResult: () => undefined, schedule: s.schedule });
+  while (await s.runNext());
+  assert.equal(n, 12);
+
+  const s2 = manualScheduler();
+  let m = 0;
+  const stop = startBalancePoll({ read: async () => (m++, { ok: true, sol: 0 }), onResult: () => undefined, schedule: s2.schedule });
+  await s2.runNext();
+  stop();
+  while (await s2.runNext());
+  assert.equal(m, 1);
+});
+
+test("Claim links page: refresh shows a spinner and the result, polls after the faucet opens", () => {
+  assert.equal(PUBLIC_FAUCET, "https://faucet.solana.com");
+  assert.match(claimPage, /animate-spin/);
+  assert.match(claimPage, /balanceRefreshNote\(r\)/);
+  assert.match(claimPage, /startBalancePoll\(/);
+  assert.match(claimPage, /visibilitychange/);
+  assert.match(claimPage, /setFaucetHint\(false\)/, "faucet steps hide once SOL arrives");
+  assert.ok(!/Your address is copied/.test(DEVNET_SETUP_COPY.faucetHint), "hint doesn't claim a copy that may have failed");
 });
