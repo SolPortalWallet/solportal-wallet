@@ -61,6 +61,15 @@ export type SwapCapInput = {
   solPriceUsd: number | null;
   /** -(simulated SOL change + network fee), in lamports; null when simulation failed. */
   simulatedOutflowLamports: number | null;
+  /**
+   * Audit M2: the input token's USD price from SolPortal's own price feed (not the quote), with its
+   * decimals. `null` means the caller looked and found none: a non-SOL input is then refused.
+   * Leave undefined only where no independent check applies (older callers, tests of the quote path).
+   */
+  inputUsdPrice?: number | null;
+  inputDecimals?: number | null;
+  /** Audit M3: the cap for this flow in lamports (stake 0.5 SOL); defaults to the 2 SOL swap cap. */
+  capLamports?: number;
 };
 
 export type SwapCapResult =
@@ -81,6 +90,22 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
     value = Math.round((s.swapUsdValue / s.solPriceUsd) * LAMPORTS);
     basis = "USD value converted at the live SOL price";
   }
+  // Audit M2: value the input independently of the quote and take the larger of the two.
+  if (s.inputMint !== WSOL_MINT && s.inputUsdPrice !== undefined) {
+    const dec = s.inputDecimals;
+    if (s.inputUsdPrice === null || !(s.inputUsdPrice > 0) || dec === null || dec === undefined || s.solPriceUsd === null || !(s.solPriceUsd > 0)) {
+      return {
+        ok: false,
+        spendLamports: sim || null,
+        reason: `Can't check this token's price right now, so the beta limit can't be checked. Try again in a moment, or swap a token with a known price.`,
+      };
+    }
+    const independent = Math.round(((Number(BigInt(s.inAmount)) / 10 ** dec) * s.inputUsdPrice / s.solPriceUsd) * LAMPORTS);
+    if (value === null || independent > value) {
+      value = independent;
+      basis = "SOL value of what you pay (SolPortal price)";
+    }
+  }
   if (value === null) {
     return {
       ok: false,
@@ -90,8 +115,13 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
   }
   const spend = Math.max(value, sim);
   if (sim > value) basis = "simulated SOL leaving your wallet";
-  if (spend > SWAP_CAP_LAMPORTS) {
-    return { ok: false, spendLamports: spend, reason: `Over the beta swap limit: this swap is worth about ${(spend / LAMPORTS).toFixed(4)} SOL (max ${MAINNET_SWAP_CAP_SOL} SOL).` };
+  const cap = s.capLamports ?? SWAP_CAP_LAMPORTS;
+  if (spend > cap) {
+    const reason =
+      s.capLamports === undefined
+        ? `Over the beta swap limit: this swap is worth about ${(spend / LAMPORTS).toFixed(4)} SOL (max ${MAINNET_SWAP_CAP_SOL} SOL).`
+        : `Over the beta limit: this is worth about ${(spend / LAMPORTS).toFixed(4)} SOL (max ${cap / LAMPORTS} SOL).`;
+    return { ok: false, spendLamports: spend, reason };
   }
   return { ok: true, spendLamports: spend, basis };
 }
