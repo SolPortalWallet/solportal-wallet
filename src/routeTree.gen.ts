@@ -53,9 +53,11 @@ import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-sess
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
+import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
 import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
@@ -284,6 +286,11 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PartnerLinkRoute = PartnerLinkRouteImport.update({
+  id: '/partner_/link',
+  path: '/partner/link',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
   id: '/api/checkup/token',
   path: '/api/checkup/token',
@@ -297,6 +304,11 @@ const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
 const ApiPartnerConfigRoute = ApiPartnerConfigRouteImport.update({
   id: '/api/partner/config',
   path: '/api/partner/config',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPartnerLinkStatsRoute = ApiPartnerLinkStatsRouteImport.update({
+  id: '/api/partner/link-stats',
+  path: '/api/partner/link-stats',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
@@ -380,9 +392,11 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -436,9 +450,11 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -493,9 +509,11 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
+  '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
@@ -551,9 +569,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/partner/link'
     | '/api/checkup/token'
     | '/api/cron/checkup'
     | '/api/partner/config'
+    | '/api/partner/link-stats'
     | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -607,9 +627,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/partner/link'
     | '/api/checkup/token'
     | '/api/cron/checkup'
     | '/api/partner/config'
+    | '/api/partner/link-stats'
     | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -663,9 +685,11 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/partner_/link'
     | '/api/checkup/token'
     | '/api/cron/checkup'
     | '/api/partner/config'
+    | '/api/partner/link-stats'
     | '/api/partner/stats'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
@@ -720,9 +744,11 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
+  ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
   ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
@@ -1042,6 +1068,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/partner_/link': {
+      id: '/partner_/link'
+      path: '/partner/link'
+      fullPath: '/partner/link'
+      preLoaderRoute: typeof PartnerLinkRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/checkup/token': {
       id: '/api/checkup/token'
       path: '/api/checkup/token'
@@ -1061,6 +1094,13 @@ declare module '@tanstack/react-router' {
       path: '/api/partner/config'
       fullPath: '/api/partner/config'
       preLoaderRoute: typeof ApiPartnerConfigRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/partner/link-stats': {
+      id: '/api/partner/link-stats'
+      path: '/api/partner/link-stats'
+      fullPath: '/api/partner/link-stats'
+      preLoaderRoute: typeof ApiPartnerLinkStatsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/partner/stats': {
@@ -1160,9 +1200,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
+  ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
   ApiXchainQuoteRoute: ApiXchainQuoteRoute,
