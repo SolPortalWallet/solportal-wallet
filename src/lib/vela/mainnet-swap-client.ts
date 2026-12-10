@@ -12,6 +12,7 @@ import { VersionedTransaction } from "@solana/web3.js";
 import { resolveKeys, summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkResimulation, checkSwapFeeTerms, swapWatchAccounts, swapWatchList, verifySwapTx } from "@/lib/vela/swap-verify";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
+import { pricesFetcher, type PriceFetcher } from "../../../extension/src/shared/token-value.ts";
 import { mainnetConnection, signAndSendVersioned } from "@/lib/vela/mainnet";
 import {
   checkRebuiltSwap,
@@ -36,7 +37,37 @@ export type SwapRequest = {
   slippageBps: number;
   user: string;
   solPriceUsd: number | null;
+  /** Audit M3: a tighter cap for this flow (stake uses the 0.5 SOL beta cap). Default: the swap cap. */
+  capLamports?: number;
 };
+
+/** Audit M2: the input token's price from SolPortal's own feed and its decimals read on-chain. */
+export type InputValuation = { inputUsdPrice: number | null; inputDecimals: number | null };
+
+export async function valueSwapInput(inputMint: string, deps: { getPrices?: PriceFetcher; getMint?: (mint: string) => Promise<Uint8Array | null> } = {}): Promise<InputValuation | null> {
+  if (inputMint === WSOL_MINT) return null;
+  let inputUsdPrice: number | null = null;
+  let inputDecimals: number | null = null;
+  try {
+    const prices = await (deps.getPrices ?? pricesFetcher(""))([inputMint]);
+    const p = prices[inputMint];
+    inputUsdPrice = typeof p === "number" && p > 0 ? p : null;
+  } catch {
+    inputUsdPrice = null;
+  }
+  try {
+    const data = deps.getMint
+      ? await deps.getMint(inputMint)
+      : await mainnetConnection()
+          .getAccountInfo(new PublicKey(inputMint), "confirmed")
+          .then((a) => (a ? new Uint8Array(a.data) : null));
+    // SPL Token and Token-2022 mints keep decimals at byte 44.
+    inputDecimals = data && data.length >= 45 ? data[44]! : null;
+  } catch {
+    inputDecimals = null;
+  }
+  return { inputUsdPrice, inputDecimals };
+}
 
 export type PreparedSwap = {
   /** What was asked, so the swipe can rebuild the same swap. */
@@ -53,6 +84,8 @@ export type PreparedSwap = {
   setupRentLamports: number;
   /** Simulated SOL leaving the wallet, excluding the network fee (null when simulation failed). */
   simulatedOutflowLamports: number | null;
+  /** Audit M2: independent valuation of the input (null for SOL input). */
+  valuation?: InputValuation | null;
   preparedAt: number;
 };
 
@@ -111,7 +144,10 @@ export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwa
   }
   const simulatedOutflowLamports = summary.simulation.ok ? Math.max(0, Math.round(-(summary.simulation.solDelta + summary.simulation.feeSol) * LAMPORTS)) : null;
   const feeRaw = platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.platformFeeAmount);
+  const valuation = await valueSwapInput(body.quote.inputMint);
   const cap = swapCapCheck({
+    ...(valuation ?? {}),
+    capLamports: args.capLamports,
     inputMint: body.quote.inputMint,
     outputMint: body.quote.outputMint,
     inAmount: body.quote.inAmount,
@@ -133,6 +169,7 @@ export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwa
     networkFeeEstimated,
     setupRentLamports: body.createsFeeAccount ? TOKEN_ACCOUNT_RENT : 0,
     simulatedOutflowLamports,
+    valuation,
     preparedAt: Date.now(),
   };
 }
@@ -175,6 +212,8 @@ export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) =
   if (!check.ok) throw new SwapNeedsReviewError(check.reason);
   // Cap on the rebuilt quote; SOL outflow from the reviewed simulation (same input amount, same accounts).
   const cap = swapCapCheck({
+    ...(p.valuation ?? {}),
+    capLamports: p.request.capLamports,
     inputMint: body.quote.inputMint,
     outputMint: body.quote.outputMint,
     inAmount: body.quote.inAmount,

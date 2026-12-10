@@ -164,6 +164,8 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
         slippageBps: STAKE_SLIPPAGE_BPS,
         user: net.keypair.publicKey.toBase58(),
         solPriceUsd: solPriceUsd && solPriceUsd > 0 ? solPriceUsd : null,
+        // Audit M3: stake and unstake are held to the 0.5 SOL beta cap on the signing path too.
+        capLamports: CAP_LAMPORTS,
       });
       if (!stakeBuildMatches(p.build, direction, lst)) throw new Error("The quote came back for a different pair. Nothing was signed.");
       const feeRefusal = stakeFeeRefusal(p.build);
