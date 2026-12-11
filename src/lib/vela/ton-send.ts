@@ -1,26 +1,22 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy for native TON sending in Telegram (PR B). Dependency-free on purpose: the
- * keystore signer (mainnet-multichain.ts) imports this so the cap is enforced on the exact
- * message being signed, not only in the UI, and the keystore chunk stays small.
+ * Pure policy for native TON sending in Telegram (PR B), for the panel and tests. The cap and
+ * comment checks the keystore signer enforces live in mainnet-core.ts with the SOL caps, not
+ * here: this module is reached only from the lazy TON panel, so a keystore import of it created
+ * a keystore -> mainnet -> keystore chunk cycle (scripts/keystore-chunk.test.mjs).
  *
- * Cap semantics: 75 TON is the TRANSFER amount per send (chosen by the owner to roughly match
- * the 1 SOL send cap). The TON network fee is paid separately, on top (send mode 3:
- * PAY_GAS_SEPARATELY | IGNORE_ERRORS, paired with landed-transaction verification), so the total debit can be slightly above 75 TON. There is no
- * send-all / carry-remaining-balance mode anywhere in this flow.
+ * Cap semantics: 75 TON is the TRANSFER amount per send. The TON network fee is paid
+ * separately, on top (send mode 3: PAY_GAS_SEPARATELY | IGNORE_ERRORS, paired with
+ * landed-transaction verification), so the total debit can be slightly above 75 TON.
  */
+export { TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 
-/** Beta cap: 75 TON of transfer amount per send, in nanotons. Network fee sits on top. */
-export const TON_SEND_CAP_TON = 75;
-export const TON_SEND_CAP_NANO = 75_000_000_000n;
 /**
  * Balance headroom required above the amount for the network fee (and a first wallet deploy).
  * A plain v4R2 transfer costs far less than this; if a fee estimate ever comes back above the
  * reserve the send is refused before broadcast rather than guessed at.
  */
 export const TON_FEE_RESERVE_NANO = 50_000_000n; // 0.05 TON
-/** Comments are public and permanent. Bounded well under cell/snake limits. */
-export const TON_COMMENT_MAX_BYTES = 256;
 /** Signed message lifetime. Short, so an ambiguous broadcast resolves by expiry, not by retry. */
 export const TON_VALID_SECONDS = 120;
 
@@ -34,25 +30,6 @@ export function parseTonAmount(input: unknown): bigint | null {
   const [whole = "", frac = ""] = s.split(".");
   const nano = BigInt(whole || "0") * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
   return nano > 0n ? nano : null;
-}
-
-/** The cap check the signer runs on the exact nanotons it is about to sign. Throws, never clamps. */
-export function assertTonSendCap(amountNano: bigint): void {
-  if (amountNano <= 0n) throw new Error("Enter an amount above zero.");
-  if (amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
-}
-
-/** Optional comment: trimmed, or null when empty. Refuses over-long and control-character text. */
-export function checkTonComment(input: unknown): { ok: true; comment: string | null } | { ok: false; error: string } {
-  if (input === undefined || input === null || input === "") return { ok: true, comment: null };
-  if (typeof input !== "string") return { ok: false, error: "That comment can't be sent." };
-  const comment = input.trim();
-  if (!comment) return { ok: true, comment: null };
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(comment)) return { ok: false, error: "That comment has characters TON can't carry." };
-  if (new TextEncoder().encode(comment).length > TON_COMMENT_MAX_BYTES)
-    return { ok: false, error: `Keep the comment under ${TON_COMMENT_MAX_BYTES} bytes.` };
-  return { ok: true, comment };
 }
 
 /**

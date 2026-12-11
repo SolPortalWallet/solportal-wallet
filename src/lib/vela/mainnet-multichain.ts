@@ -28,7 +28,7 @@ import { ripemd160 } from "@noble/hashes/legacy.js";
 import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
-import { assertTonSendCap, checkTonComment } from "./ton-send.ts";
+import { assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";

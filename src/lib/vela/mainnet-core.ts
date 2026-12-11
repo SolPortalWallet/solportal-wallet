@@ -54,6 +54,38 @@ export const SWAP_CAP_LAMPORTS = Math.round(MAINNET_SWAP_CAP_SOL * LAMPORTS);
 /** The swap path's over-cap message. */
 export const OVER_SWAP_CAP_MESSAGE = `Over the beta swap limit (${MAINNET_SWAP_CAP_SOL} SOL)`;
 
+/**
+ * Native TON send policy the keystore signer enforces (PR B). It lives here, with the SOL caps,
+ * because this module is already shared by startup UI and key-handling code: a separate module
+ * imported only by the lazy TON panel and the keystore was assigned to the lazy mainnet chunk,
+ * making keystore -> mainnet -> keystore. 75 TON is the TRANSFER amount per send (roughly the
+ * 1 SOL send cap); the network fee is paid separately, on top, so total debit can be slightly
+ * above 75. There is no send-all / carry-remaining-balance mode.
+ */
+export const TON_SEND_CAP_TON = 75;
+export const TON_SEND_CAP_NANO = 75_000_000_000n;
+/** Comments are public and permanent. Bounded well under cell/snake limits. */
+export const TON_COMMENT_MAX_BYTES = 256;
+
+/** The cap check the signer runs on the exact nanotons it is about to sign. Throws, never clamps. */
+export function assertTonSendCap(amountNano: bigint): void {
+  if (amountNano <= 0n) throw new Error("Enter an amount above zero.");
+  if (amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
+}
+
+/** Optional comment: trimmed, or null when empty. Refuses over-long and control-character text. */
+export function checkTonComment(input: unknown): { ok: true; comment: string | null } | { ok: false; error: string } {
+  if (input === undefined || input === null || input === "") return { ok: true, comment: null };
+  if (typeof input !== "string") return { ok: false, error: "That comment can't be sent." };
+  const comment = input.trim();
+  if (!comment) return { ok: true, comment: null };
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(comment)) return { ok: false, error: "That comment has characters TON can't carry." };
+  if (new TextEncoder().encode(comment).length > TON_COMMENT_MAX_BYTES)
+    return { ok: false, error: `Keep the comment under ${TON_COMMENT_MAX_BYTES} bytes.` };
+  return { ok: true, comment };
+}
+
 export type VaultRecord = {
   v: 1;
   address: string;
