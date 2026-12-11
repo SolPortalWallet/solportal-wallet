@@ -418,6 +418,15 @@ export function tonProofDigest(message: Uint8Array): Uint8Array {
 
 export type TonProofReply = { timestamp: number; domain: { lengthBytes: number; value: string }; signature: string; payload: string };
 
+/** A plain https hostname, at most 128 bytes: the only domain ton_proof / SignData bind. */
+function checkTonConnectDomain(domain: string): number {
+  const bytes = new TextEncoder().encode(domain).length;
+  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(domain) || /^[\d.]+$/.test(domain) || bytes > 128)
+    throw tonConnectPolicyError(1, "That app's domain can't be used for signing.");
+  return bytes;
+}
+const b64 = (bytes: Uint8Array) => { let bin = ""; for (const b of bytes) bin += String.fromCharCode(b); return btoa(bin); };
+
 /**
  * Sign one ton_proof. Bounds are enforced here, in the keystore, not only in the parser:
  * a plain https hostname (the caller derived it from manifest.url), at most 128 bytes of
@@ -426,19 +435,70 @@ export type TonProofReply = { timestamp: number; domain: { lengthBytes: number; 
  */
 export function signTonProofWithKey(privateKey: Uint8Array, args: { domain: string; payload: string; timestamp: number }): TonProofReply {
   const enc = new TextEncoder();
-  const domainBytes = enc.encode(args.domain).length;
-  if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/.test(args.domain) || /^[\d.]+$/.test(args.domain) || domainBytes > 128)
-    throw tonConnectPolicyError(1, "That app's domain can't be used for a TON proof.");
+  const domainBytes = checkTonConnectDomain(args.domain);
   if (enc.encode(args.payload).length > 128) throw tonConnectPolicyError(1, "That app's proof payload is too long.");
   if (!Number.isSafeInteger(args.timestamp) || args.timestamp <= 0) throw tonConnectPolicyError(1, "Bad proof time.");
   const accountId = tonV4R2AccountId(ed25519.getPublicKey(privateKey));
   const message = tonProofMessageBytes({ workchain: 0, accountId, domain: args.domain, timestamp: args.timestamp, payload: args.payload });
   const signature = ed25519.sign(tonProofDigest(message), privateKey);
-  let bin = "";
-  for (const b of signature) bin += String.fromCharCode(b);
   // Timestamp is a NUMBER: the spec text says string, the SDK and verifiers use a number
   // (TON_PROOF_TIMESTAMP_IS_NUMBER in ton-connect.ts is where that conflict is decided).
-  return { timestamp: args.timestamp, domain: { lengthBytes: domainBytes, value: args.domain }, signature: btoa(bin), payload: args.payload };
+  return { timestamp: args.timestamp, domain: { lengthBytes: domainBytes, value: args.domain }, signature: b64(signature), payload: args.payload };
+}
+
+/* SignData text (docs.ton.org/applications/ton-connect/how-to/sign-data, checked 2026-12-11):
+ * 0xFF 0xFF ++ utf8("ton-connect/sign-data/") ++ int32BE(workchain) ++ 32B hash ++
+ * uint32BE(domain bytes) ++ domain ++ uint64BE(unix seconds) ++ utf8("txt") ++
+ * uint32BE(text bytes) ++ text, sha256, ed25519-signed. Note every integer is BIG-endian
+ * here, unlike ton_proof's little-endian domain length and timestamp above. */
+export function tonSignDataTextMessageBytes(args: { workchain: number; accountId: Uint8Array; domain: string; timestamp: number; text: string }): Uint8Array {
+  const enc = new TextEncoder();
+  const domain = enc.encode(args.domain);
+  const text = enc.encode(args.text);
+  const wc = new Uint8Array(4); new DataView(wc.buffer).setInt32(0, args.workchain, false);
+  const domLen = new Uint8Array(4); new DataView(domLen.buffer).setUint32(0, domain.length, false);
+  const time = new Uint8Array(8); new DataView(time.buffer).setBigUint64(0, BigInt(args.timestamp), false);
+  const textLen = new Uint8Array(4); new DataView(textLen.buffer).setUint32(0, text.length, false);
+  return concat(Uint8Array.of(0xff, 0xff), enc.encode("ton-connect/sign-data/"), wc, args.accountId, domLen, domain, time, enc.encode("txt"), textLen, text);
+}
+export const tonSignDataTextDigest = (message: Uint8Array): Uint8Array => sha256(message);
+
+export type TonSignDataTextReply = { signature: string; address: string; timestamp: number; domain: string };
+
+/**
+ * Sign one SignData TEXT request. The keystore builds the digest itself — the UI never
+ * supplies bytes to sign — and repeats every parser bound: plain domain (from the session
+ * manifest, never the request), the session's own wallet, a timestamp at signing time
+ * (no back- or future-dating), at most 1,024 UTF-8 bytes, no hidden/bidi characters, no
+ * unpaired surrogates. Binary and cell have no code path here at all.
+ */
+export function signTonConnectTextWithKey(
+  privateKey: Uint8Array,
+  args: { domain: string; text: string; timestamp: number; expectedAddress: string },
+): TonSignDataTextReply {
+  checkTonConnectDomain(args.domain);
+  if (typeof args.text !== "string" || args.text.length === 0) throw tonConnectPolicyError(1, "That sign request has no text.");
+  if (new TextEncoder().encode(args.text).length > 1024)
+    throw tonConnectPolicyError(400, "SolPortal beta signs at most 1024 bytes of text, and never truncates it.");
+  // Keep in step with checkSignDataText in ton-connect.ts (the parser's early refusal).
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/.test(args.text))
+    throw tonConnectPolicyError(400, "That text has hidden or direction-changing characters, so SolPortal won't sign it.");
+  if (/(?:^|[^\ud800-\udbff])[\udc00-\udfff]|[\ud800-\udbff](?![\udc00-\udfff])/.test(args.text))
+    throw tonConnectPolicyError(1, "That sign request isn't valid text.");
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(args.timestamp) || Math.abs(args.timestamp - now) > 300)
+    throw tonConnectPolicyError(1, "That sign request's time isn't now. Ask the app for a new one.");
+  const accountId = tonV4R2AccountId(ed25519.getPublicKey(privateKey));
+  if (tonFriendlyAddress(accountId) !== args.expectedAddress)
+    throw tonConnectPolicyError(1, "That sign request is for a different wallet.");
+  const message = tonSignDataTextMessageBytes({ workchain: 0, accountId, domain: args.domain, timestamp: args.timestamp, text: args.text });
+  return {
+    signature: b64(ed25519.sign(tonSignDataTextDigest(message), privateKey)),
+    address: `0:${hex(accountId)}`,
+    timestamp: args.timestamp,
+    domain: args.domain,
+  };
 }
 
 export type TonConnectSignerMessage = { address: string; amountNano: bigint; payload: string | null };
@@ -465,6 +525,75 @@ function parseFriendlyWc0(ton: TonCore, value: string) {
 
 type TonSlice = ReturnType<InstanceType<TonCore["Cell"]>["beginParse"]>;
 
+/**
+ * Known DEX swap opcodes, identified only to refuse them plainly — an opcode proves
+ * nothing about the contract on the other end, and none of these is ever signed:
+ * DeDust native-vault swap#ea06185d and jetton forward swap#e3a0d482
+ * (hub.dedust.io/contracts/v2/reference/core/common), STON.fi v2 swap 0x6664de2a and
+ * legacy v1 0x25938561 (docs.ston.fi router reference), checked 2026-12-11.
+ */
+const DEX_SWAP_OPS = new Set([0xea06185d, 0xe3a0d482, 0x6664de2a, 0x25938561]);
+const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign DEX swaps. Plain TON, comments and USDT transfers only.");
+
+/**
+ * A BoC must be exactly the bytes its own header declares. @ton/core silently ignores
+ * trailing bytes when there is no CRC; they would not be signed, but a payload that is
+ * not exactly one well-formed BoC is refused rather than tidied. Standard and legacy
+ * magics, with or without index/CRC, are all measured, never re-serialised.
+ */
+function checkExactBoc(bytes: Uint8Array): void {
+  const bad = () => { throw tonConnectPolicyError(1, "That transaction payload couldn't be read."); };
+  if (bytes.length < 10) bad();
+  let at = 0;
+  const read = (n: number) => { if (n < 1 || n > 4 || at + n > bytes.length) bad(); let v = 0; for (let i = 0; i < n; i++) v = v * 256 + bytes[at++]!; return v; };
+  const magic = read(4);
+  let hasIdx: boolean, hasCrc: boolean, size: number, offBytes: number, standard = false;
+  if (magic === 0xb5ee9c72) {
+    standard = true;
+    const flags = read(1);
+    if (flags & 0x18) bad(); // the two reserved flag bits must be zero
+    hasIdx = !!(flags & 0x80); hasCrc = !!(flags & 0x40); size = flags & 7; offBytes = read(1);
+  } else if (magic === 0x68ff65f3 || magic === 0xacc3a728) {
+    hasIdx = true; hasCrc = magic === 0xacc3a728; size = read(1); offBytes = read(1);
+  } else bad();
+  const cells = read(size!), roots = read(size!), absent = read(size!), totalCellSize = read(offBytes!);
+  if (cells < 1 || roots !== 1 || absent !== 0) bad();
+  const expected = at + (standard ? roots * size! : 0) + (hasIdx! ? cells * offBytes! : 0) + totalCellSize + (hasCrc! ? 4 : 0);
+  if (expected !== bytes.length) bad();
+}
+
+/** Bounded cell tree: no exotic cells anywhere, at most 16 cells, depth at most 8. */
+function checkBoundedCell(root: InstanceType<TonCore["Cell"]>): void {
+  const stack: [InstanceType<TonCore["Cell"]>, number][] = [[root, 0]];
+  let count = 0;
+  while (stack.length) {
+    const [cell, depth] = stack.pop()!;
+    if (cell.isExotic || depth > 8 || ++count > 16) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that payload.");
+    for (const ref of cell.refs) stack.push([ref, depth + 1]);
+  }
+}
+
+/**
+ * One addr_std with NO anycast: @ton/core rewrites an anycast prefix into the hash it
+ * returns, so the sheet would show a different address from the cell being signed.
+ */
+function loadStdAddress(slice: TonSlice, allowNone = false) {
+  if (slice.remainingBits < 3) throw new Error("short address");
+  const type = slice.preloadUint(2);
+  if (type === 0 && allowNone) { slice.loadUint(2); return null; }
+  if (type !== 2) throw tonConnectPolicyError(400, "SolPortal beta signs regular TON addresses only.");
+  if (slice.preloadUint(3) !== 4) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign anycast addresses.");
+  return slice.loadAddress();
+}
+
+/** VarUInteger 16, canonical: a leading zero byte is refused, not normalised. */
+function loadStrictCoins(slice: TonSlice): bigint {
+  const len = slice.loadUint(4);
+  if (len === 0) return 0n;
+  if (slice.remainingBits < len * 8 || slice.preloadUint(8) === 0) throw tonConnectPolicyError(1, "That transaction payload couldn't be read.");
+  return slice.loadUintBig(len * 8);
+}
+
 /** Snake-format bytes, fully consumed: byte-aligned bits, at most one tail ref per cell. */
 function readSnake(slice: TonSlice): Uint8Array {
   if (slice.remainingBits % 8 !== 0 || slice.remainingRefs > 1) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that payload.");
@@ -488,6 +617,42 @@ function decodeComment(slice: TonSlice): string | null {
   return text;
 }
 
+/** A jetton forward payload: empty or a text comment, nothing else. DEX ops say so. */
+function decodeForwardComment(slice: TonSlice): string | null {
+  if (slice.remainingBits === 0 && slice.remainingRefs === 0) return null;
+  if (slice.remainingBits >= 32) {
+    const op = slice.preloadUint(32);
+    if (DEX_SWAP_OPS.has(op)) throw dexRefusal();
+    if (op !== 0) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign jetton forward payloads beyond a comment.");
+  }
+  return decodeComment(slice);
+}
+
+/**
+ * TEP-62 NFT transfer, decoded exactly and then refused either way:
+ * transfer#5fcc3d14 query_id new_owner response_destination custom_payload:(Maybe ^Cell)
+ * forward_amount forward_payload:(Either Cell ^Cell). Decoding proves no collection,
+ * ownership or value — an NFT can exceed every beta cap — so signing stays refused;
+ * the exact parse only separates "an NFT transfer" from "unreadable".
+ */
+function refuseNftTransfer(slice: TonSlice): never {
+  try {
+    slice.loadUint(32);
+    slice.loadUintBig(64); // query_id
+    loadStdAddress(slice); // new_owner
+    loadStdAddress(slice, true); // response_destination may be none
+    if (slice.loadBit()) slice.loadRef(); // custom_payload
+    loadStrictCoins(slice); // forward_amount
+    if (slice.loadBit()) {
+      slice.loadRef();
+      if (slice.remainingBits !== 0 || slice.remainingRefs !== 0) throw new Error("trailing");
+    } // inline: the rest of the cell IS the forward payload, by definition
+  } catch {
+    throw tonConnectPolicyError(1, "That NFT transfer couldn't be read.");
+  }
+  throw tonConnectPolicyError(400, "SolPortal beta doesn't sign NFT transfers. Plain TON, comments and USDT transfers only.");
+}
+
 async function decodeMessages(
   messages: TonConnectSignerMessage[],
   ctx: { ownAddress: string; usdtJettonWallet: string | null },
@@ -508,18 +673,25 @@ async function decodeMessages(
     // refusing them): the money comes back here, the same caps and approval sheet apply,
     // and the sheet says "your own wallet". A USDT transfer to self stays refused below.
     if (!m.payload) return { ...base, kind: "plain" as const, comment: null, usdt: null, cell: null };
+    // The signer bounds the payload itself, whatever the parser already checked.
+    if (typeof m.payload !== "string" || m.payload.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(m.payload))
+      throw tonConnectPolicyError(1, "That transaction payload couldn't be read.");
+    const boc = Buffer.from(m.payload, "base64");
+    checkExactBoc(boc);
     let cells;
-    try { cells = ton.Cell.fromBoc(Buffer.from(m.payload, "base64")); }
+    try { cells = ton.Cell.fromBoc(boc); }
     catch { throw tonConnectPolicyError(1, "That transaction payload couldn't be read."); }
     if (cells.length !== 1) throw tonConnectPolicyError(1, "That transaction payload couldn't be read.");
     const cell = cells[0]!;
-    if (cell.isExotic) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that payload.");
+    checkBoundedCell(cell);
     const slice = cell.beginParse();
     if (slice.remainingBits < 32) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads.");
     const op = slice.preloadUint(32);
     if (op === 0) return { ...base, kind: "comment" as const, comment: decodeComment(slice), usdt: null, cell };
+    if (DEX_SWAP_OPS.has(op)) throw dexRefusal();
+    if (op === 0x5fcc3d14) refuseNftTransfer(slice);
     if (op !== 0x0f8a7ea5)
-      throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls, swaps or unknown payloads. Plain TON, comments and USDT transfers only.");
+      throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads. Plain TON, comments and USDT transfers only.");
     // TEP-74 transfer, and only to THIS wallet's verified USDT jetton wallet (derived by
     // /api/ton-send through the pinned Tether master; the same server-trust residual as the
     // in-app USDT send — a lying server could name another contract, which is why the
@@ -531,17 +703,17 @@ async function decodeMessages(
     try {
       slice.loadUint(32);
       slice.loadUintBig(64); // query_id: the app's own, any value
-      units = slice.loadCoins();
-      recipient = slice.loadAddress();
-      response = slice.loadAddress();
+      units = loadStrictCoins(slice);
+      recipient = loadStdAddress(slice)!;
+      response = loadStdAddress(slice)!;
       if (slice.loadBit()) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign custom jetton payloads.");
-      forwardNano = slice.loadCoins();
+      forwardNano = loadStrictCoins(slice);
       if (slice.loadBit()) {
         const ref = slice.loadRef();
         if (slice.remainingBits !== 0 || slice.remainingRefs !== 0) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that payload.");
-        comment = ref.bits.length === 0 && ref.refs.length === 0 ? null : decodeComment(ref.beginParse());
+        comment = decodeForwardComment(ref.beginParse());
       } else {
-        comment = slice.remainingBits === 0 && slice.remainingRefs === 0 ? null : decodeComment(slice);
+        comment = decodeForwardComment(slice);
       }
     } catch (e) {
       if (e instanceof Error && "code" in e) throw e;
@@ -634,5 +806,7 @@ async function withTonKey<T>(phrase: string, fn: (key: Uint8Array) => Promise<T>
 export const tonConnectAccountFromPhrase = (phrase: string) => withTonKey(phrase, tonConnectAccountWithKey);
 export const signTonProofFromPhrase = (phrase: string, args: { domain: string; payload: string; timestamp: number }) =>
   withTonKey(phrase, (key) => signTonProofWithKey(key, args));
+export const signTonConnectTextFromPhrase = (phrase: string, args: { domain: string; text: string; timestamp: number; expectedAddress: string }) =>
+  withTonKey(phrase, (key) => signTonConnectTextWithKey(key, args));
 export const signTonConnectFromPhrase = (phrase: string, args: TonConnectSignArgs) =>
   withTonKey(phrase, (key) => signTonConnectWithKey(key, args));

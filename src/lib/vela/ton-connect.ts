@@ -9,16 +9,17 @@
  * signer and the one payload policy both the sheet and the signer use) lives in the keystore
  * chunk, mainnet-multichain.ts.
  *
- * Beta scope, on purpose: connect (+ ton_proof), disconnect, and sendTransaction with at most
+ * Beta scope, on purpose: connect (+ ton_proof), disconnect, sendTransaction with at most
  * 4 messages under the existing signer caps (75 TON total, 50 USDT total) carrying no payload,
- * a text comment, or a USDT transfer to this wallet's own jetton wallet. No SignData, no
- * SignMessage, no EmbeddedRequest, no contract calls, no other jettons or NFTs. SolPortal is
- * open beta and not independently audited; the caps are the point, not a detail.
+ * a text comment, or a USDT transfer to this wallet's own jetton wallet, and SignData for
+ * bounded plain TEXT only (shown verbatim; binary and cell stay refused). No SignMessage, no
+ * EmbeddedRequest, no contract calls, no other jettons or NFTs. SolPortal is open beta and
+ * not independently audited; the caps are the point, not a detail.
  *
  * Error codes (spec): 0 unknown, 1 bad request, 2 manifest not found, 3 manifest content,
  * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule:
  * malformed or mismatched input is 1; a well-formed thing this beta does not do (testnet,
- * items, stateInit, extra_currency, signData/signMessage, an opaque payload) is 400.
+ * items, stateInit, extra_currency, binary/cell SignData, signMessage, an opaque payload) is 400.
  */
 import { tonAddressIdentity } from "./ton-parse.ts";
 
@@ -31,7 +32,13 @@ export const TON_CONNECT_NETWORK = "-239"; // mainnet, a STRING in the protocol;
 export const TON_CONNECT_MAX_MESSAGES = 4;
 export const TON_CONNECT_MAX_SESSIONS = 10;
 export const TON_CONNECT_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
-export const TON_CONNECT_FEATURES = [{ name: "SendTransaction", maxMessages: TON_CONNECT_MAX_MESSAGES, extraCurrencySupported: false }] as const;
+export const TON_CONNECT_FEATURES = [
+  { name: "SendTransaction", maxMessages: TON_CONNECT_MAX_MESSAGES, extraCurrencySupported: false },
+  // Text ONLY: binary is opaque and a cell's dApp-supplied TL-B schema can label fields
+  // misleadingly, so neither is advertised or signed in this beta.
+  { name: "SignData", types: ["text"] },
+] as const;
+export const TON_CONNECT_SIGN_DATA_MAX_TEXT_BYTES = 1024;
 /**
  * The spec text calls ton_proof `timestamp` a string; the SDK and every wallet in the wild
  * send a number, and verifiers read a number. SolPortal sends a NUMBER. This constant is the
@@ -241,7 +248,7 @@ export function tonProofDomain(manifestUrlValue: string): string {
   try { u = new URL(manifestUrlValue); } catch { throw bad("That app's address isn't valid."); }
   const host = u.hostname.toLowerCase();
   if (u.protocol !== "https:" || (u.port !== "" && u.port !== "443") || !host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":") || host.startsWith("["))
-    throw bad("That app's address can't be used for a TON proof.");
+    throw bad("That app's domain can't be used for signing.");
   if (new TextEncoder().encode(host).length > TON_PROOF_MAX_DOMAIN_BYTES) throw bad("That app's domain is too long.");
   return host;
 }
@@ -356,6 +363,59 @@ export function signedValidUntil(requested: number | null, nowSeconds: number): 
   const until = Math.min(requested ?? nowSeconds + 120, nowSeconds + 120);
   if (until <= nowSeconds + 15) throw bad("That transaction request has expired. Ask the app for a new one.");
   return until;
+}
+
+/* ---------------- signData (text only; the keystore re-checks and builds the digest) ---------------- */
+
+export type TonConnectSignDataTextPayload = { type: "text"; text: string; network?: string; from?: string };
+export type TonConnectSignDataRequest = { text: string; payload: TonConnectSignDataTextPayload };
+
+/**
+ * Text a person can actually review, exactly as signed. Rejected: empty, over 1,024 UTF-8
+ * bytes (never truncated), controls other than tab/newline, CR, zero-width / bidi / line-
+ * separator tricks that make the sheet read differently from the bytes, and unpaired
+ * surrogates (UTF-8 encoding would silently replace them). The keystore repeats this check
+ * (mainnet-multichain.ts) so a caller cannot route around the parser.
+ */
+export function checkSignDataText(text: unknown): string {
+  if (typeof text !== "string" || text.length === 0) throw bad("That sign request has no text.");
+  if (new TextEncoder().encode(text).length > TON_CONNECT_SIGN_DATA_MAX_TEXT_BYTES)
+    throw unsupported(`SolPortal beta signs at most ${TON_CONNECT_SIGN_DATA_MAX_TEXT_BYTES} bytes of text, and never truncates it.`);
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/.test(text))
+    throw unsupported("That text has hidden or direction-changing characters, so SolPortal won't sign it.");
+  if (/(?:^|[^\ud800-\udbff])[\udc00-\udfff]|[\ud800-\udbff](?![\udc00-\udfff])/.test(text))
+    throw bad("That sign request isn't valid text.");
+  return text;
+}
+
+/**
+ * One signData params[0] (a JSON-stringified payload, per the RPC spec). Text only, mainnet
+ * only, and `from`, when present, must be the session's own wallet. Unknown fields refuse
+ * rather than ride along unreviewed; the returned payload is the request's own allowed
+ * fields, echoed verbatim in the result.
+ */
+export function parseSignData(params: string[], ownTonAddress: string): TonConnectSignDataRequest {
+  if (params.length !== 1) throw bad("That sign request couldn't be read.");
+  let j: unknown;
+  try { j = JSON.parse(params[0]!); } catch { throw bad("That sign request couldn't be read."); }
+  const t = j as Record<string, unknown> | null;
+  if (!t || typeof t !== "object" || Array.isArray(t)) throw bad("That sign request couldn't be read.");
+  if (t.type === "binary") throw unsupported("SolPortal beta doesn't sign opaque binary data. Plain text only.");
+  if (t.type === "cell") throw unsupported("SolPortal beta doesn't sign TON cells. Plain text only.");
+  if (t.type !== "text") throw bad("That sign request couldn't be read.");
+  if (Object.keys(t).some((k) => !["type", "text", "network", "from"].includes(k)))
+    throw bad("That sign request has fields SolPortal doesn't recognise.");
+  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw unsupported("SolPortal connects to TON mainnet only.");
+  if (t.from !== undefined) {
+    if (typeof t.from !== "string" || !tonAddressIdentity(t.from) || tonAddressIdentity(t.from) !== tonAddressIdentity(ownTonAddress))
+      throw bad("That sign request is for a different wallet.");
+  }
+  const text = checkSignDataText(t.text);
+  const payload: TonConnectSignDataTextPayload = { type: "text", text };
+  if (t.network !== undefined) payload.network = t.network as string;
+  if (t.from !== undefined) payload.from = t.from as string;
+  return { text, payload };
 }
 
 /* ---------------- sessions (shape only; sealing is the client's job) ---------------- */

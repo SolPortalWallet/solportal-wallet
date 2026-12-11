@@ -50,10 +50,28 @@ Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 
 - Payloads: none, a text comment (≤256 bytes, shown exactly as signed), or a TEP-74 USDT
   transfer **only** to this wallet's own verified USDT jetton wallet (derived through the pinned
   Tether master), leftover gas back to this wallet, no custom payload, forward amount within
-  the attached TON, comment-or-empty forward payload.
-- Everything else refuses with a plain error: contract calls, swaps, other jettons, NFTs,
-  `stateInit` deploys, `extra_currency`, structured `items`, SignData, SignMessage.
-- Features advertised: `SendTransaction`, `maxMessages: 4`, `extraCurrencySupported: false`. Nothing else.
+  the attached TON, comment-or-empty forward payload. The decoder is exact and bounded: a BoC
+  must be exactly the bytes its header declares (trailing bytes refuse), at most 16 cells /
+  depth 8, no exotic cells, no anycast addresses (the sheet must never show a rewritten
+  address), canonical coin amounts, and no trailing bits or refs.
+- Everything else refuses with a plain error that says what it was: a TEP-62 NFT transfer is
+  decoded exactly and refused as an NFT (decoding proves no collection, ownership or value),
+  known DeDust/STON.fi swap opcodes refuse as DEX swaps at the top and inside a jetton forward
+  payload, and contract calls, other jettons, unknown payloads, `stateInit` deploys,
+  `extra_currency`, structured `items` and SignMessage stay refused.
+- **SignData, text only.** At most 1,024 UTF-8 bytes, never truncated, shown verbatim in
+  monospace with the app, domain and wallet; controls, zero-width/bidi tricks and unpaired
+  surrogates refuse. The domain is the session manifest's (never the request's), `from` must
+  be the session wallet, mainnet only, timestamp at approval, and the keystore builds the
+  official big-endian digest itself. Binary (opaque) and cell (a dApp-supplied TL-B schema can
+  label fields misleadingly) have no code path. No funds move, but the sheet says plainly that
+  a signature can prove off-chain agreement.
+- Features advertised: `SendTransaction` (`maxMessages: 4`, `extraCurrencySupported: false`)
+  and `SignData` with `types: ["text"]`. Nothing else.
+- Advisory emulation (Toncenter `emulateTonConnect`) was deliberately **not** built in this
+  batch: predicted actions are an indexer's interpretation, and a second opinion that can
+  only ever display must not be rushed next to the signer. The local decoder remains the
+  only authority; nothing refused locally can be allowed by a server.
 - Error codes: malformed or mismatched is 1, well-formed-but-not-in-this-beta is 400, declined
   is 300, manifest 2/3.
 
@@ -102,7 +120,7 @@ manifest validation and the proxy's SSRF/redirect/size/https rules, ton_proof ex
 signature verify + bounds, session crypto tamper/wrong-peer, connect reply shapes, RPC id
 monotonicity, signer caps on sums, 5 messages, raw/testnet, opaque/NFT payloads, other jetton
 wallet, USDT sum/response/custom/forward, comments, expired, wrong network/from,
-items/stateInit/extra_currency, sealed session round trip, one-broadcast execution.
+items/stateInit/extra_currency, sealed session round trip, one-broadcast execution. Decoder/SignData: pinned comment/TEP-74/TEP-62 byte fixtures, DEX opcodes top and forward, trailing bits/refs/BoC bytes, anycast, non-canonical coins, depth bound, SignData digest against an independently computed vector, byte bounds, hidden characters, wallet/domain/time binding, binary/cell 400.
 
 Demo / device (owed, owner): the demo game now exists — `/ton-connect-demo`, official SDK,
 see `docs/ton-connect-demo.md` for the BotFather check and the phone checklist (decline,
@@ -118,6 +136,7 @@ wallets, iOS and Android. Tiny mainnet amounts only, and only with the owner's g
 - No mainnet TON Connect transaction (plain, comment, USDT, multi-message or first deploy).
 - No phone check: startapp delivery, sheets, SSE in the Telegram WebView, unlock-then-resume.
 - ton_proof has not been accepted by any third-party verifier.
+- No SignData request from a real dApp/SDK, and no third-party verifier has accepted a SolPortal text signature; the sheet has not been seen on a phone.
 - The multi-message v4 body is pinned byte-for-byte to the plain-send signer for one message;
   several messages are the documented v4 layout, unproven on-chain.
 - No wallets-list or partner submission, no BotFather direct-link verification.

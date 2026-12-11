@@ -18,10 +18,10 @@ import { useVela } from "@/lib/vela/store";
 import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
-  TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction,
+  TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction, parseSignData,
   parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectLaunchFromLocation, tonConnectLaunchStep, tonConnectPlatform,
   tonProofDomain, type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
-  type TonConnectTxRequest,
+  type TonConnectSignDataRequest, type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
 import { b64Of, newTonConnectKeyPair, type TonConnectKeyPair } from "@/lib/vela/ton-connect-crypto";
 import {
@@ -32,6 +32,13 @@ import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
 
 type Wallet = { kind: "loading" | "locked" | "no-phrase" } | { kind: "ok"; sol: string; ton: string };
 type PendingConnect = { dAppId: string; proofPayload: string | null; unknownItems: string[]; manifestUrl: string; manifest: TonConnectManifest; keyPair: TonConnectKeyPair };
+type PendingSign = {
+  session: TonConnectSession;
+  request: TonConnectSignDataRequest;
+  domain: string;
+  phase: "review" | "signing";
+  decide: (approved: boolean) => void;
+};
 type PendingTx = {
   session: TonConnectSession;
   request: TonConnectTxRequest;
@@ -61,6 +68,7 @@ export function TonConnectHost() {
   const [loadedFor, setLoadedFor] = useState<string | null>(null);
   const [pendingConnect, setPendingConnect] = useState<PendingConnect | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingTx | null>(null);
+  const [pendingSign, setPendingSign] = useState<PendingSign | null>(null);
   const [busy, setBusy] = useState(false);
   // A failed connect stays on screen until dismissed: a 2-second toast read as "nothing happened".
   const [connectError, setConnectError] = useState<string | null>(null);
@@ -125,8 +133,44 @@ export function TonConnectHost() {
       setToast(`${session.manifest.name} disconnected`);
       return;
     }
+    if (rpc.method === "signData") {
+      let request: TonConnectSignDataRequest;
+      let domain: string;
+      try {
+        request = parseSignData(rpc.params, session.tonAddress);
+        // The domain bound into the signature is the SESSION manifest's, never the request's.
+        domain = tonProofDomain(session.manifest.url);
+      } catch (e) {
+        await reply(rpcError(rpc.id, errCode(e) || 1, errMsg(e)));
+        setToast(errMsg(e));
+        return;
+      }
+      const approved = await new Promise<boolean>((decide) => {
+        setPendingSign({ session, request, domain, phase: "review", decide });
+      });
+      if (!approved) {
+        setPendingSign(null);
+        await reply(rpcError(rpc.id, 300, "Declined in SolPortal."));
+        return;
+      }
+      setPendingSign((p) => (p ? { ...p, phase: "signing" } : p));
+      try {
+        // The session may have been disconnected (or the wallet switched) under the sheet.
+        if (!currentSessions().some((x) => x.walletClientId === walletClientId))
+          throw new TonConnectError(100, "That app is no longer connected to this wallet. Nothing was signed.");
+        const signed = await (await loadMainnet()).signTonConnectText({
+          domain, text: request.text, timestamp: Math.floor(Date.now() / 1000), expectedAddress: session.tonAddress,
+        });
+        await reply(rpcResult(rpc.id, { ...signed, payload: request.payload }));
+        setToast("Text signed. No funds moved.");
+      } catch (e) {
+        await reply(rpcError(rpc.id, errCode(e), errMsg(e)));
+        setToast(errMsg(e));
+      } finally { setPendingSign(null); }
+      return;
+    }
     if (rpc.method !== "sendTransaction") {
-      await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain TON, comments and USDT transfers only."));
+      await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain TON, comments, USDT transfers and plain-text signing only."));
       return;
     }
     let request: TonConnectTxRequest;
@@ -325,7 +369,7 @@ export function TonConnectHost() {
           </span>
         </div>
         <Engraved className="mt-4">
-          <p className="text-sm text-pretty">This app will see your TON address and public key{p.proofPayload !== null ? ", plus a signed proof that this wallet is yours" : ""}. Never your recovery phrase, password or keys. It can ask for transactions later; each one needs your approval here.</p>
+          <p className="text-sm text-pretty">This app will see your TON address and public key{p.proofPayload !== null ? ", plus a signed proof that this wallet is yours" : ""}. Never your recovery phrase, password or keys. It can ask for transactions or a plain-text signature later; each one needs your approval here.</p>
           <p className="mt-2 font-mono text-xs break-all text-muted">{wallet.kind === "ok" ? wallet.ton : ""}</p>
         </Engraved>
         <p className="mt-3 text-xs text-pretty text-muted">
@@ -386,6 +430,36 @@ export function TonConnectHost() {
             <GhostButton className="mt-2" disabled={p.phase === "sending"} onClick={() => p.decide(false)}>Decline</GhostButton>
           </>
         )}
+      </Overlay>
+    );
+  }
+  if (pendingSign) {
+    const p = pendingSign;
+    return (
+      <Overlay
+        label={`Sign text for ${p.session.manifest.name}`}
+        surface="plain"
+        onClose={() => { if (p.phase === "review") p.decide(false); }}
+      >
+        <SectionLabel>TON Connect · sign text · mainnet</SectionLabel>
+        <div className="mt-3 flex items-center gap-3">
+          <AppIcon src={p.session.manifest.iconUrl} name={p.session.manifest.name} />
+          <span className="min-w-0">
+            <span className="block truncate text-lg font-semibold">{p.session.manifest.name}</span>
+            <span className="block truncate text-sm text-muted">{p.domain}</span>
+          </span>
+        </div>
+        <p className="mt-4 text-sm text-pretty">This app asks you to sign exactly this text — all of it, nothing trimmed:</p>
+        <pre className="mt-2 rounded-card border border-line bg-surface px-4 py-3 font-mono text-sm break-all whitespace-pre-wrap">{p.request.text}</pre>
+        <p className="mt-3 font-mono text-xs break-all text-muted">Wallet {p.session.tonAddress}</p>
+        <p className="mt-2 text-xs text-pretty text-muted">
+          A signature only: no funds move and no transaction is sent. But a signature can prove
+          you agreed to something off-chain — a login, a confirmation, a change to an account —
+          so only sign text you understand, for {p.domain}. The signature is bound to this
+          wallet, that domain and the time you approve it.
+        </p>
+        <PrimaryButton className="mt-4" disabled={p.phase === "signing"} onClick={() => p.decide(true)}>{p.phase === "signing" ? "Signing…" : "Sign this text"}</PrimaryButton>
+        <GhostButton className="mt-2" disabled={p.phase === "signing"} onClick={() => p.decide(false)}>Decline</GhostButton>
       </Overlay>
     );
   }
