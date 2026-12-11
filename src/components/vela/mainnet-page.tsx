@@ -31,11 +31,13 @@ import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mai
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
 import {
   MAINNET_IMPORT_EVENT,
+  PHRASE_WALLET_EVENT,
   clearSwapAfterUnlock,
   hasSwapAfterUnlock,
   requestSwapAfterUnlock,
   takeFaceIdSetupRequest,
   takeMainnetImportRequest,
+  takePhraseWalletRequest,
   takeSwapAfterUnlock,
 } from "@/lib/vela/mainnet-intent";
 import {
@@ -80,7 +82,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
-import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { TON_NO_PHRASE_NOTE, telegramPrivateKeyWallet, useTelegramMode, useVisibility, walletActivationNavigation } from "@/lib/telegram/mode";
 import { OutLink } from "@/components/vela/out-link";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { mainnetWalletNotes, solanaReceiveChains } from "@/components/vela/mainnet-wallet-text";
@@ -127,6 +129,9 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
   const [active, setActive] = useState<MainnetWallet | null>(null);
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [adding, setAdding] = useState<AddStart | null>(null);
+  /** TON Home's private-key state asked for Add, recovery phrase only. */
+  const [addingPhrase, setAddingPhrase] = useState(false);
+  const telegram = useTelegramMode();
   const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, appUnlocked: false, waiting: [] });
 
   useEffect(() => {
@@ -154,10 +159,16 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
     };
     takeImport();
     window.addEventListener(MAINNET_IMPORT_EVENT, takeImport);
+    const takePhrase = () => {
+      if (takePhraseWalletRequest()) setAddingPhrase(true);
+    };
+    takePhrase();
+    window.addEventListener(PHRASE_WALLET_EVENT, takePhrase);
     const off = onSessionChange(sync);
     return () => {
       off();
       window.removeEventListener(MAINNET_IMPORT_EVENT, takeImport);
+      window.removeEventListener(PHRASE_WALLET_EVENT, takePhrase);
     };
   }, []);
 
@@ -170,6 +181,13 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
       window.removeEventListener("keydown", mark);
     };
   }, []);
+
+  // A private-key wallet becoming active in Telegram lands on TON Home (TON unavailable),
+  // never on this full Solana screen as if Home had flipped chains (mode.ts).
+  const landAfterActivation = (kind: string) => {
+    const nav = walletActivationNavigation(telegram, kind);
+    if (nav) useVela.setState(nav);
+  };
 
   // "key" only ever comes from the private-key import intent; a stale one is ignored in TON-first.
   const pendingStart = tonFirst && adding === "key" ? null : adding;
@@ -200,6 +218,26 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         save={async (secret, _name, password) => {
           await createFirstWallet(secret, password);
           setAdding(null);
+          landAfterActivation(secret.kind);
+        }}
+      />
+    );
+  if (addingPhrase)
+    return (
+      <Setup
+        key="add-phrase-wallet"
+        mode="add"
+        start="choose"
+        phraseOnly
+        wallets={wallets}
+        passwordMode={sec.appUnlocked ? "none" : "existing"}
+        faceId={sec.faceId}
+        onCancel={() => setAddingPhrase(false)}
+        save={async (secret, name, password) => {
+          await addMainnetWallet(name, secret, password || undefined);
+          setAddingPhrase(false);
+          // Asked for from TON Home: the new phrase wallet's TON address is shown there.
+          useVela.setState({ tab: "home", more: "root" });
         }}
       />
     );
@@ -216,13 +254,14 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
           setAdding(null);
+          landAfterActivation(secret.kind);
         }}
       />
     );
   const onAdd = () => setAdding("choose");
   const switcher = <WalletSwitcher wallets={wallets} active={active} sec={sec} onAdd={onAdd} />;
   if (!keypair || keypair.publicKey.toBase58() !== active.address) return <Unlock key={active.id} wallet={active} switcher={switcher} sec={sec} />;
-  return <WalletScreen key={active.id} wallet={active} keypair={keypair} onAdd={onAdd} sec={sec} wallets={wallets} />;
+  return <WalletScreen key={active.id} wallet={active} keypair={keypair} onAdd={onAdd} onAddPhrase={() => setAddingPhrase(true)} sec={sec} wallets={wallets} />;
 }
 
 /* ---------------- wallet switcher ---------------- */
@@ -241,6 +280,7 @@ function WalletSwitcher({
   variant?: "card" | "pill";
 }) {
   const [open, setOpen] = useState(false);
+  const telegram = useTelegramMode();
   const full = wallets.length >= MAX_MAINNET_WALLETS;
   // Before the one-password setup has run, a new wallet would have nothing to be sealed under.
   const addBlocked = !sec.keyring;
@@ -254,7 +294,14 @@ function WalletSwitcher({
       quiet={variant === "pill"}
       onPick={(id) => {
         setOpen(false);
-        if (id !== active.id) void switchWallet(id);
+        if (id === active.id) return;
+        const target = wallets.find((w) => w.id === id);
+        void switchWallet(id).then(() => {
+          // Telegram + private key: TON Home's unavailable state, not this Solana screen.
+          // Phrase wallets and the web stay exactly where they were.
+          const nav = target ? walletActivationNavigation(telegram, target.kind) : null;
+          if (nav) useVela.setState(nav);
+        });
       }}
       onAdd={() => {
         setOpen(false);
@@ -527,11 +574,14 @@ function Setup({
   onExit,
   faceId = false,
   tonFirst = false,
+  phraseOnly = false,
 }: {
   /** Face ID is on: a locked SolPortal can be unlocked here instead of typing the password. */
   faceId?: boolean;
   /** Telegram first run only: recovery phrase only, since TON is derived from the phrase. */
   tonFirst?: boolean;
+  /** Add from TON Home's private-key state: recovery phrase only, same forcing as the TON first run. */
+  phraseOnly?: boolean;
   mode: "first" | "add";
   start: AddStart;
   wallets: MainnetWallet[];
@@ -544,7 +594,7 @@ function Setup({
   onExit?: () => void;
 }) {
   const adding = mode === "add";
-  const tonFirstRun = tonFirst && !adding;
+  const tonFirstRun = (tonFirst && !adding) || phraseOnly;
   const [step, setStep] = useState<SetupStep>(start === "choose" || (tonFirstRun && start === "key") ? { kind: "choose" } : { kind: "import" });
   const [pickedImportMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
   // Forced, not just hidden: a stale private-key choice can never be what the first run imports.
@@ -762,7 +812,9 @@ function Setup({
           <>
             <h2 className="mt-3 text-2xl font-semibold text-balance">{adding ? "Add another mainnet wallet" : tonFirstRun ? "Set up your TON wallet" : "Set up your mainnet wallet"}</h2>
             <p className="mt-2 text-sm text-pretty text-muted">
-              {adding
+              {adding && phraseOnly
+                ? `Create a new wallet with a 12-word recovery phrase, or import a recovery phrase you already have. The same phrase gives you your TON wallet on Home and a Solana wallet under Assets. Up to ${MAX_MAINNET_WALLETS} wallets.`
+                : adding
                 ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device under your SolPortal password. Up to ${MAX_MAINNET_WALLETS} wallets.`
                 : tonFirstRun
                   ? "Create a new wallet with a 12-word recovery phrase, or import a recovery phrase you already have. The same phrase gives you your TON wallet here and a Solana wallet under Assets."
@@ -1135,12 +1187,14 @@ function WalletScreen({
   wallet,
   keypair,
   onAdd,
+  onAddPhrase,
   sec,
   wallets,
 }: {
   wallet: MainnetWallet;
   keypair: Keypair;
   onAdd: () => void;
+  onAddPhrase: () => void;
   sec: SecurityState;
   wallets: MainnetWallet[];
 }) {
@@ -1279,6 +1333,25 @@ function WalletScreen({
       <div className="px-5 pt-5 pb-10">
         <PasswordUpgradeNotice unlocked={sec.keyring && sec.appUnlocked} />
         <FaceIdOffer sec={sec} />
+        {telegramPrivateKeyWallet(telegram, wallet.kind) ? (
+          <>
+            {/* Reached on purpose through Assets / Manage wallets: TON still comes first.
+                No TON address or balance is faked and TON is never derived from the Solana
+                private key; everything Solana below is the secondary section. The wallet
+                switcher is the pill in the bar above. */}
+            <div className="mt-1 rounded-card border border-[#5fb4f4]/50 bg-surface px-4 py-4" data-testid="ton-unavailable">
+              <p className="text-base font-semibold">TON unavailable for this wallet</p>
+              <p className="mt-1.5 text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
+              <p className="mt-2 text-xs text-pretty text-muted">Tap the wallet name above to switch wallet.</p>
+              <GhostButton className="mt-3 w-full" data-testid="ton-no-phrase-add" onClick={onAddPhrase}>
+                Create or import a phrase wallet
+              </GhostButton>
+            </div>
+            <div className="mt-6 mb-3">
+              <SectionLabel>Solana wallet</SectionLabel>
+            </div>
+          </>
+        ) : null}
         <div className="mt-1">
           {/* Telegram has no Solana Home, so this page is where the Solana balance lives there:
               it gets the same engraved card, in the card style already picked, as the web Home.

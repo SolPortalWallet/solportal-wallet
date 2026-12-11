@@ -8,7 +8,8 @@ import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
-import { tonWalletState } from "@/lib/telegram/mode";
+import { TON_NO_PHRASE_NOTE, tonWalletState } from "@/lib/telegram/mode";
+import { requestPhraseWallet } from "@/lib/vela/mainnet-intent";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -25,10 +26,6 @@ import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balan
 import { formatUsd } from "@/lib/telegram/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
-
-/** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
-export const TON_NO_PHRASE_NOTE =
-  "TON needs a wallet made from a recovery phrase. This wallet was imported from a private key, so it has no TON address. Create or import a recovery-phrase wallet to use TON.";
 
 /** The address is derived by SolPortal (m/44'/607'/0', wallet v4R2), which not every TON wallet uses. */
 export const TON_OWN_ADDRESS_NOTE =
@@ -123,10 +120,26 @@ export function TonHome() {
         </Engraved>
       ) : state === "no-phrase" ? (
         <Engraved>
-          <p className="text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
-          <GhostButton className="mt-3 w-full" onClick={() => setMore("mainnet")}>
-            Manage wallets
-          </GhostButton>
+          {/* No TON address, balance or graph is faked, and TON is never derived from the
+              Solana private key. Solana stays secondary, in Assets / More. */}
+          <p className="text-base font-semibold" data-testid="ton-unavailable">TON unavailable for this wallet</p>
+          <p className="mt-1.5 text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
+          <div className="mt-3 space-y-2">
+            <GhostButton className="w-full" data-testid="ton-no-phrase-switch" onClick={() => setMore("mainnet")}>
+              Switch wallet
+            </GhostButton>
+            <GhostButton
+              className="w-full"
+              data-testid="ton-no-phrase-add"
+              onClick={() => {
+                requestPhraseWallet();
+                setMore("mainnet");
+              }}
+            >
+              Create or import a phrase wallet
+            </GhostButton>
+          </div>
+          <p className="mt-3 text-xs text-pretty text-muted">This wallet&apos;s Solana balance and tools are under Assets in More.</p>
         </Engraved>
       ) : state === "locked" ? (
         <>

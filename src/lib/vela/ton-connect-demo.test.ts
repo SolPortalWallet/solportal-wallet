@@ -122,6 +122,9 @@ describe("the official SDK, offline", () => {
       assert.equal(tonConnectLaunchStep(real, "loading", false), "wait");
       assert.equal(tonConnectLaunchStep(real, "ok", false), "wait");
       assert.equal(tonConnectLaunchStep(real, "ok", true), "handle");
+      // A private-key wallet has no TON key: refused cleanly, never handled or waited on.
+      assert.equal(tonConnectLaunchStep(real, "no-phrase", false), "no-phrase");
+      assert.equal(tonConnectLaunchStep(real, "no-phrase", true), "no-phrase");
       assert.deepEqual(calls, [TON_DEMO_WALLETS_LIST], "same-origin list only: no analytics.ton.org, no config.ton.org");
     } finally {
       globalThis.fetch = realFetch;

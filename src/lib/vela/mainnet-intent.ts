@@ -79,3 +79,21 @@ export function takeSwapAfterUnlock(now: number = Date.now()): { prefill: SwapPr
 export function clearSwapAfterUnlock(): void {
   swapIntent = null;
 }
+
+/* ---------------- "add a recovery-phrase wallet" hand-off (memory only) ---------------- */
+
+let phraseWalletRequested = false;
+export const PHRASE_WALLET_EVENT = "solportal:phrase-wallet";
+
+/** Asks the Mainnet Wallet page to open Add, recovery phrase only (TON Home's private-key state: TON is derived from the phrase). */
+export function requestPhraseWallet(): void {
+  phraseWalletRequested = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(PHRASE_WALLET_EVENT));
+}
+
+/** Read once by the Mainnet Wallet page. */
+export function takePhraseWalletRequest(): boolean {
+  const r = phraseWalletRequested;
+  phraseWalletRequested = false;
+  return r;
+}

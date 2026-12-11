@@ -199,7 +199,27 @@ export function sheetAllowed(sheet: Sheet, telegram: boolean): boolean {
   return sheet.kind === "card-skin";
 }
 
+/** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
+export const TON_NO_PHRASE_NOTE =
+  "TON needs a wallet made from a recovery phrase. This wallet was imported from a private key, so it has no TON address. Create or import a recovery-phrase wallet to use TON.";
+
 export type TonWalletState = "loading" | "ready" | "locked" | "no-phrase";
+
+/** Pure rule: this active wallet cannot have TON in Telegram (a Solana private key has no phrase to derive it from; TON is never derived from that key). */
+export function telegramPrivateKeyWallet(telegram: boolean, kind: string): boolean {
+  return telegram && kind !== "mnemonic";
+}
+
+/**
+ * Where activating a wallet (switching to it, or saving it as the active one) lands.
+ * A private-key wallet in Telegram goes to TON Home, which shows TON unavailable with
+ * switch / phrase-wallet actions, instead of stranding the user on the full Solana
+ * wallet screen as if Home had flipped chains. Phrase wallets and the web stay put
+ * (null); the Solana screen is still reachable on purpose through Assets / More.
+ */
+export function walletActivationNavigation(telegram: boolean, kind: string): { tab: Tab; more: MoreRoute } | null {
+  return telegramPrivateKeyWallet(telegram, kind) ? { tab: "home", more: "root" } : null;
+}
 
 /**
  * Pure rule for the TON Home, from how the wallet's phrase-derived addresses came back: still being
