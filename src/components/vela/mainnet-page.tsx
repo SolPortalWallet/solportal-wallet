@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { Keypair } from "@solana/web3.js";
-import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, Plus, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
+import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   DEFAULT_FEE_LAMPORTS,
   MAINNET_DAPP_CAP_SOL,
@@ -32,6 +32,7 @@ import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wall
 import {
   MAINNET_IMPORT_EVENT,
   PHRASE_WALLET_EVENT,
+  TON_HOME_ADD_EVENT,
   clearSwapAfterUnlock,
   hasSwapAfterUnlock,
   requestSwapAfterUnlock,
@@ -39,6 +40,7 @@ import {
   takeMainnetImportRequest,
   takePhraseWalletRequest,
   takeSwapAfterUnlock,
+  takeTonHomeAddWalletRequest,
 } from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
@@ -100,6 +102,7 @@ import { PasswordMeter } from "@/components/vela/password-meter";
 import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { WRONG_PASSWORD_ADD_TEXT, recoverDoneText } from "@/components/vela/mainnet-recover-text";
 import { PhraseQuiz } from "@/components/vela/phrase-quiz";
+import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
 
@@ -131,6 +134,8 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
   const [adding, setAdding] = useState<AddStart | null>(null);
   /** TON Home's private-key state asked for Add, recovery phrase only. */
   const [addingPhrase, setAddingPhrase] = useState(false);
+  /** The add flow was asked for from TON Home: saving or cancelling returns there. */
+  const [addReturnHome, setAddReturnHome] = useState(false);
   const telegram = useTelegramMode();
   const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, appUnlocked: false, waiting: [] });
 
@@ -160,15 +165,29 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
     takeImport();
     window.addEventListener(MAINNET_IMPORT_EVENT, takeImport);
     const takePhrase = () => {
-      if (takePhraseWalletRequest()) setAddingPhrase(true);
+      if (takePhraseWalletRequest()) {
+        setAddReturnHome(true);
+        setAddingPhrase(true);
+      }
     };
     takePhrase();
     window.addEventListener(PHRASE_WALLET_EVENT, takePhrase);
+    // TON Home's switcher sheet asked for Add: open the add flow itself, never the Solana
+    // screen as a detour, and remember to return home either way.
+    const takeTonHomeAdd = () => {
+      if (takeTonHomeAddWalletRequest()) {
+        setAddReturnHome(true);
+        setAdding("choose");
+      }
+    };
+    takeTonHomeAdd();
+    window.addEventListener(TON_HOME_ADD_EVENT, takeTonHomeAdd);
     const off = onSessionChange(sync);
     return () => {
       off();
       window.removeEventListener(MAINNET_IMPORT_EVENT, takeImport);
       window.removeEventListener(PHRASE_WALLET_EVENT, takePhrase);
+      window.removeEventListener(TON_HOME_ADD_EVENT, takeTonHomeAdd);
     };
   }, []);
 
@@ -187,6 +206,10 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
   const landAfterActivation = (kind: string) => {
     const nav = walletActivationNavigation(telegram, kind);
     if (nav) useVela.setState(nav);
+  };
+  const returnToTonHome = () => {
+    setAddReturnHome(false);
+    useVela.setState({ tab: "home", more: "root" });
   };
 
   // "key" only ever comes from the private-key import intent; a stale one is ignored in TON-first.
@@ -232,7 +255,10 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         wallets={wallets}
         passwordMode={sec.appUnlocked ? "none" : "existing"}
         faceId={sec.faceId}
-        onCancel={() => setAddingPhrase(false)}
+        onCancel={() => {
+          setAddingPhrase(false);
+          if (addReturnHome) returnToTonHome();
+        }}
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
           setAddingPhrase(false);
@@ -250,187 +276,38 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         wallets={wallets}
         passwordMode={sec.appUnlocked ? "none" : "existing"}
         faceId={sec.faceId}
-        onCancel={() => setAdding(null)}
+        onCancel={() => {
+          setAdding(null);
+          if (addReturnHome) returnToTonHome();
+        }}
         save={async (secret, name, password) => {
           await addMainnetWallet(name, secret, password || undefined);
           setAdding(null);
-          landAfterActivation(secret.kind);
+          // Asked for from TON Home: both kinds land there (TON, or TON unavailable).
+          if (addReturnHome) returnToTonHome();
+          else landAfterActivation(secret.kind);
         }}
       />
     );
-  const onAdd = () => setAdding("choose");
+  const onAdd = () => {
+    setAddReturnHome(false);
+    setAdding("choose");
+  };
   const switcher = <WalletSwitcher wallets={wallets} active={active} sec={sec} onAdd={onAdd} />;
   if (!keypair || keypair.publicKey.toBase58() !== active.address) return <Unlock key={active.id} wallet={active} switcher={switcher} sec={sec} />;
-  return <WalletScreen key={active.id} wallet={active} keypair={keypair} onAdd={onAdd} onAddPhrase={() => setAddingPhrase(true)} sec={sec} wallets={wallets} />;
-}
-
-/* ---------------- wallet switcher ---------------- */
-
-function WalletSwitcher({
-  wallets,
-  active,
-  sec,
-  onAdd,
-  variant = "card",
-}: {
-  wallets: MainnetWallet[];
-  active: MainnetWallet;
-  sec: SecurityState;
-  onAdd: () => void;
-  variant?: "card" | "pill";
-}) {
-  const [open, setOpen] = useState(false);
-  const telegram = useTelegramMode();
-  const full = wallets.length >= MAX_MAINNET_WALLETS;
-  // Before the one-password setup has run, a new wallet would have nothing to be sealed under.
-  const addBlocked = !sec.keyring;
-  const menu = (
-    <WalletMenu
-      wallets={wallets}
-      active={active}
+  return (
+    <WalletScreen
+      key={active.id}
+      wallet={active}
+      keypair={keypair}
+      onAdd={onAdd}
+      onAddPhrase={() => {
+        setAddReturnHome(false);
+        setAddingPhrase(true);
+      }}
       sec={sec}
-      full={full}
-      addBlocked={addBlocked}
-      quiet={variant === "pill"}
-      onPick={(id) => {
-        setOpen(false);
-        if (id === active.id) return;
-        const target = wallets.find((w) => w.id === id);
-        void switchWallet(id).then(() => {
-          // Telegram + private key: TON Home's unavailable state, not this Solana screen.
-          // Phrase wallets and the web stay exactly where they were.
-          const nav = target ? walletActivationNavigation(telegram, target.kind) : null;
-          if (nav) useVela.setState(nav);
-        });
-      }}
-      onAdd={() => {
-        setOpen(false);
-        onAdd();
-      }}
+      wallets={wallets}
     />
-  );
-  if (variant === "pill") {
-    return (
-      <div className="relative w-full min-w-0" data-testid="wallet-switcher">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-haspopup="listbox"
-          aria-label={`Mainnet wallet: ${active.name}. Switch wallet`}
-          onClick={() => setOpen((o) => !o)}
-          className={`mx-auto flex h-11 max-w-full items-center gap-1.5 rounded-full px-3.5 text-left ${
-            open ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"
-          }`}
-        >
-          <span className="truncate text-[15px] font-semibold">{active.name}</span>
-          <ChevronDown className={`size-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
-        </button>
-        {open ? (
-          <div className="absolute top-[calc(100%+8px)] right-0 left-0 z-30 overflow-hidden rounded-2xl border border-white/10 bg-[#18181B] shadow-[0_16px_40px_rgb(0_0_0/0.5)]">
-            {menu}
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-  return (
-    <div className="relative" data-testid="wallet-switcher">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`Mainnet wallet: ${active.name}. Switch wallet`}
-        onClick={() => setOpen((o) => !o)}
-        className="flex w-full items-center gap-3 rounded-card border border-[#e0b86a]/50 bg-[#e0b86a]/8 px-3 py-2.5 text-left active:bg-[#e0b86a]/15"
-      >
-        <span className="grid size-9 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 bg-[#15130f] font-mono text-xs font-semibold text-[#e0b86a]">
-          {active.name.slice(0, 1).toUpperCase()}
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className="truncate font-semibold">{active.name}</span>
-            <span className="shrink-0 rounded-full border border-[#e0b86a]/60 px-1.5 py-px font-mono text-[9px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
-          </span>
-          <span className="block font-mono text-xs text-muted">{shortAddr(active.address)}</span>
-        </span>
-        <span className="flex shrink-0 items-center gap-1 text-xs text-[#e0b86a]">
-          {wallets.length > 1 ? `${wallets.length} wallets` : "Wallets"}
-          <ChevronDown className={`size-4 transition-transform ${open ? "rotate-180" : ""}`} aria-hidden />
-        </span>
-      </button>
-      {open ? <div className="mt-2 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-surface">{menu}</div> : null}
-    </div>
-  );
-}
-
-function WalletMenu({
-  wallets,
-  active,
-  sec,
-  full,
-  addBlocked,
-  quiet,
-  onPick,
-  onAdd,
-}: {
-  wallets: MainnetWallet[];
-  active: MainnetWallet;
-  sec: SecurityState;
-  full: boolean;
-  addBlocked: boolean;
-  quiet: boolean;
-  onPick: (id: string) => void;
-  onAdd: () => void;
-}) {
-  return (
-    <>
-      <ul className={quiet ? "divide-y divide-white/10" : "divide-y divide-line"}>
-        {wallets.map((w) => {
-          const isActive = w.id === active.id;
-          return (
-            <li key={w.id}>
-              <button
-                type="button"
-                aria-current={isActive}
-                onClick={() => onPick(w.id)}
-                className="flex min-h-11 w-full items-center gap-3 px-3 py-3 text-left active:bg-white/5"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{w.name}</span>
-                  <span className="block font-mono text-xs text-muted">
-                    {shortAddr(w.address)} · {w.kind === "mnemonic" ? "phrase" : "private key"}
-                  </span>
-                  {sec.keyring && sec.waiting.includes(w.address) ? (
-                    <span className="mt-0.5 block text-[11px] font-medium text-[#e0b86a]">Needs its old password once</span>
-                  ) : null}
-                </span>
-                {isActive ? (
-                  <Check className="size-4 shrink-0 text-[#e0b86a]" aria-label="Active" />
-                ) : sec.appUnlocked && !sec.waiting.includes(w.address) ? null : (
-                  <Lock className="size-3.5 shrink-0 text-muted" aria-hidden />
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
-      <button
-        type="button"
-        disabled={full || addBlocked}
-        onClick={onAdd}
-        className={`flex min-h-11 w-full items-center gap-2 border-t px-3 py-3 text-sm font-semibold text-[#e0b86a] disabled:opacity-40 ${quiet ? "border-white/10" : "border-[#e0b86a]/30"}`}
-      >
-        <Plus className="size-4" aria-hidden /> Add mainnet wallet
-      </button>
-      <p className="px-3 pb-3 text-[11px] text-pretty text-muted">
-        {full
-          ? `Up to ${MAX_MAINNET_WALLETS} mainnet wallets per device. Remove one to add another.`
-          : addBlocked
-            ? "Unlock first to set your one SolPortal password, then add wallets without a new password."
-            : sec.appUnlocked
-              ? "One password unlocks all your wallets. Switching needs no password while SolPortal is unlocked."
-              : "One password unlocks all your wallets."}
-      </p>
-    </>
   );
 }
 

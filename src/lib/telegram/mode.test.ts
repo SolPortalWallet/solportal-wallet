@@ -13,6 +13,7 @@ import {
   tonWalletState,
   visibleTab,
   walletActivationNavigation,
+  walletSwitcherNavigation,
   type Visibility,
 } from "./mode.ts";
 import type { MoreRoute, Sheet } from "@/lib/vela/store";
@@ -179,8 +180,9 @@ describe("telegram mode visibility", () => {
   it("private-key wiring: switch and save use the rule, TON unavailable comes first, phrase add is phrase-only", () => {
     const page = readFileSync(new URL("../../components/vela/mainnet-page.tsx", import.meta.url), "utf8");
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    const switcher = readFileSync(new URL("../../components/vela/mainnet-wallet-switcher.tsx", import.meta.url), "utf8");
     // Switcher and both save paths (first wallet, added wallet) go through the one rule.
-    assert.match(page, /walletActivationNavigation\(telegram, target\.kind\)/);
+    assert.match(switcher, /walletSwitcherNavigation\(telegram, target\.kind, fromTonHome\)/);
     assert.equal(page.match(/landAfterActivation\(secret\.kind\)/g)?.length, 2);
     // Reached on purpose through Assets, TON unavailable is drawn before the Solana card,
     // with Solana labelled as the secondary section.
@@ -196,6 +198,40 @@ describe("telegram mode visibility", () => {
     assert.match(home, /data-testid="ton-no-phrase-switch"/);
     assert.match(home, /requestPhraseWallet\(\);/);
     assert.ok(home.indexOf('state === "no-phrase"') < home.indexOf("<BalanceCard"));
+  });
+
+  it("TON Home switcher: both directions stay on TON Home; elsewhere and the web are unchanged", () => {
+    assert.deepEqual(walletSwitcherNavigation(true, "secretKey", true), { tab: "home", more: "root" }, "phrase to private key: TON unavailable on Home");
+    assert.deepEqual(walletSwitcherNavigation(true, "mnemonic", true), { tab: "home", more: "root" }, "private key to phrase: TON on Home");
+    assert.deepEqual(walletSwitcherNavigation(true, "secretKey", false), { tab: "home", more: "root" }, "#193 Solana-screen pick unchanged");
+    assert.equal(walletSwitcherNavigation(true, "mnemonic", false), null, "phrase pick on the Solana screen stays put");
+    assert.equal(walletSwitcherNavigation(false, "secretKey", true), null, "web unchanged");
+    assert.equal(walletSwitcherNavigation(false, "mnemonic", false), null);
+  });
+
+  it("TON Home switcher wiring: name tap and Switch wallet open the sheet in place, close navigates nowhere, web card unchanged", () => {
+    const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    const switcher = readFileSync(new URL("../../components/vela/mainnet-wallet-switcher.tsx", import.meta.url), "utf8");
+    const page = readFileSync(new URL("../../components/vela/mainnet-page.tsx", import.meta.url), "utf8");
+    const web = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
+    // The dropdown tap and the private-key state's Switch wallet only open the sheet;
+    // the Solana route is left to the deliberate add hand-offs.
+    assert.match(home, /label: "Switch wallet", onClick: \(\) => setSwitching\(true\)/);
+    assert.match(home, /data-testid="ton-no-phrase-switch" onClick=\{\(\) => setSwitching\(true\)\}/);
+    assert.doesNotMatch(home, /label: "(Manage|Switch) wallets?", onClick: \(\) => setMore/);
+    assert.match(home, /<TonHomeWalletSwitcherSheet/);
+    assert.match(home, /onClose=\{\(\) => setSwitching\(false\)\}/);
+    // One shared switcher and keyring call; the sheet is its menu, closing on any pick.
+    assert.match(switcher, /void switchWallet\(id\)/);
+    assert.match(switcher, /<WalletSwitcher variant="menu" fromTonHome/);
+    assert.match(switcher, /onDone=\{onClose\}/);
+    assert.match(page, /import \{ WalletSwitcher \} from "@\/components\/vela\/mainnet-wallet-switcher";/);
+    // Add from the sheet opens the add flow itself and returns home on save or cancel.
+    assert.match(home, /requestTonHomeAddWallet\(\);/);
+    assert.match(page, /takeTonHomeAddWalletRequest\(\)/);
+    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 3);
+    // Web regression: its balance card still opens the Mainnet Wallet page.
+    assert.match(web, /label: "Open Mainnet Wallet", onClick: \(\) => setMore\("mainnet"\)/);
   });
 
   it("isTelegramMode is false without a window (SSR / node)", () => {

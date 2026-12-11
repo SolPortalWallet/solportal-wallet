@@ -97,3 +97,25 @@ export function takePhraseWalletRequest(): boolean {
   phraseWalletRequested = false;
   return r;
 }
+
+/* ---------------- "add a wallet, from TON Home" hand-off (memory only) ---------------- */
+
+let tonHomeAddRequested = false;
+export const TON_HOME_ADD_EVENT = "solportal:ton-home-add-wallet";
+
+/**
+ * Asks the Mainnet Wallet page to open straight on Add (every option, as its own switcher
+ * offers), asked for from TON Home's switcher sheet: saving or cancelling returns to TON
+ * Home instead of stranding the user on the Solana screen.
+ */
+export function requestTonHomeAddWallet(): void {
+  tonHomeAddRequested = true;
+  if (typeof window !== "undefined") window.dispatchEvent(new Event(TON_HOME_ADD_EVENT));
+}
+
+/** Read once by the Mainnet Wallet page. */
+export function takeTonHomeAddWalletRequest(): boolean {
+  const r = tonHomeAddRequested;
+  tonHomeAddRequested = false;
+  return r;
+}

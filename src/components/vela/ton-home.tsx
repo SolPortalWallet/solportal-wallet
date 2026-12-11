@@ -9,7 +9,7 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
 import { TON_NO_PHRASE_NOTE, tonWalletState } from "@/lib/telegram/mode";
-import { requestPhraseWallet } from "@/lib/vela/mainnet-intent";
+import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet-intent";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -26,6 +26,7 @@ import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balan
 import { formatUsd } from "@/lib/telegram/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
+import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-switcher";
 
 /** The address is derived by SolPortal (m/44'/607'/0', wallet v4R2), which not every TON wallet uses. */
 export const TON_OWN_ADDRESS_NOTE =
@@ -64,6 +65,7 @@ export function TonHome() {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendingUsdt, setSendingUsdt] = useState(false);
+  const [switching, setSwitching] = useState(false);
   const [usdt, setUsdt] = useState<{ key: string; wallet: UsdtWallet | null } | null>(null);
 
   const [balance, setBalance] = useState<{ key: string; value: string | null } | null>(null);
@@ -125,7 +127,7 @@ export function TonHome() {
           <p className="text-base font-semibold" data-testid="ton-unavailable">TON unavailable for this wallet</p>
           <p className="mt-1.5 text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
           <div className="mt-3 space-y-2">
-            <GhostButton className="w-full" data-testid="ton-no-phrase-switch" onClick={() => setMore("mainnet")}>
+            <GhostButton className="w-full" data-testid="ton-no-phrase-switch" onClick={() => setSwitching(true)}>
               Switch wallet
             </GhostButton>
             <GhostButton
@@ -157,7 +159,7 @@ export function TonHome() {
             address={ton}
             onCopy={copy}
             copyLabel="Copy TON address"
-            identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Manage wallets", onClick: () => setMore("mainnet") }}
+            identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Switch wallet", onClick: () => setSwitching(true) }}
             badge={
               <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#5fb4f4]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">
                 <span className="size-1.5 rounded-full bg-[#5fb4f4]" aria-hidden /> TON
@@ -273,6 +275,19 @@ export function TonHome() {
           Ready wallets get the Market under the banners. */}
       {state === "locked" || state === "no-phrase" ? (
         <TonHomeMarket unlocked={state === "no-phrase" && net.unlocked} solAddress={net.mainnetAddress} />
+      ) : null}
+      {/* The wallet name and the private-key state's Switch wallet open the switcher here,
+          in place: switching never detours through the Solana screen, and closing the
+          sheet navigates nowhere. Add alone hands off to the add flow, which returns here. */}
+      {switching ? (
+        <TonHomeWalletSwitcherSheet
+          onClose={() => setSwitching(false)}
+          onAdd={() => {
+            setSwitching(false);
+            requestTonHomeAddWallet();
+            setMore("mainnet");
+          }}
+        />
       ) : null}
     </div>
   );
