@@ -80,7 +80,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
-import { useVisibility } from "@/lib/telegram/mode";
+import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { OutLink } from "@/components/vela/out-link";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
@@ -115,8 +115,10 @@ const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text
 /**
  * `onExit`: where Back goes from the first-run screens (warning, set up). Onboarding passes it so
  * Back returns to the Mainnet / Playground choice instead of More.
+ * `tonFirst`: Telegram first run. TON-first warning and set up, recovery phrase only (TON is derived
+ * from the phrase); adding another wallet later keeps every option.
  */
-export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
+export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () => void; tonFirst?: boolean } = {}) {
   const [acked, setAckedState] = useState<boolean | null>(null);
   const [wallets, setWallets] = useState<MainnetWallet[]>([]);
   const [active, setActive] = useState<MainnetWallet | null>(null);
@@ -166,10 +168,14 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
     };
   }, []);
 
-  if (acked === null) return <PageBar title={TITLE} />;
+  // "key" only ever comes from the private-key import intent; a stale one is ignored in TON-first.
+  const pendingStart = tonFirst && adding === "key" ? null : adding;
+
+  if (acked === null) return <PageBar title={tonFirst ? "TON Wallet" : TITLE} />;
   if (!acked)
     return (
       <Warning
+        tonFirst={tonFirst}
         onBack={onExit}
         onAccept={() => {
           setAcked();
@@ -180,9 +186,10 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
   if (!active)
     return (
       <Setup
-        key={`first-${adding ?? "choose"}`}
+        key={`first-${pendingStart ?? "choose"}`}
         mode="first"
-        start={adding ?? "choose"}
+        tonFirst={tonFirst}
+        start={pendingStart ?? "choose"}
         onExit={onExit}
         wallets={[]}
         passwordMode={sec.keyring && !sec.appUnlocked ? "existing" : sec.keyring ? "none" : "new"}
@@ -193,12 +200,12 @@ export default function MainnetPage({ onExit }: { onExit?: () => void } = {}) {
         }}
       />
     );
-  if (adding)
+  if (pendingStart)
     return (
       <Setup
-        key={`add-${adding}`}
+        key={`add-${pendingStart}`}
         mode="add"
-        start={adding}
+        start={pendingStart}
         wallets={wallets}
         passwordMode={sec.appUnlocked ? "none" : "existing"}
         faceId={sec.faceId}
@@ -379,11 +386,11 @@ function WalletMenu({
 
 /* ---------------- 1. warning ---------------- */
 
-function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => void }) {
+function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void; onBack?: () => void; tonFirst?: boolean }) {
   const [checked, setChecked] = useState(false);
   return (
     <div>
-      <PageBar title={TITLE} onBack={onBack} />
+      <PageBar title={tonFirst ? "TON Wallet" : TITLE} onBack={onBack} />
       <div className="px-5 pt-5 pb-10">
         <div className="grid size-14 place-items-center rounded-full border border-[#e0b86a]/50 bg-[#e0b86a]/10">
           <AlertTriangle className="size-6 text-[#e0b86a]" aria-hidden />
@@ -391,17 +398,31 @@ function Warning({ onAccept, onBack }: { onAccept: () => void; onBack?: () => vo
         <div className="mt-4">
           <MainnetBadge />
         </div>
-        <h2 className="mt-3 text-2xl font-semibold text-balance">Before you use Mainnet</h2>
+        <h2 className="mt-3 text-2xl font-semibold text-balance">{tonFirst ? "Before you set up your TON wallet" : "Before you use Mainnet"}</h2>
         <ul className="mt-4 space-y-2.5 text-sm text-pretty">
-          <li>• This wallet holds real SOL on Solana mainnet. Transactions are final once confirmed.</li>
-          <li>• SolPortal is in beta. We suggest starting with small amounts.</li>
-          <li>• Each send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
-          <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
-          <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
+          {tonFirst ? (
+            <>
+              <li>• This is a real TON wallet in Telegram. The same recovery phrase also gives you a Solana wallet, under Assets. Transactions are final once confirmed.</li>
+              <li>• SolPortal is in beta and has not had an independent security audit. Start with small amounts.</li>
+              <li>• Each Solana send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
+              <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
+              <li>• Receive TON and see your balance and history here. TON sending is coming soon.</li>
+            </>
+          ) : (
+            <>
+              <li>• This wallet holds real SOL on Solana mainnet. Transactions are final once confirmed.</li>
+              <li>• SolPortal is in beta. We suggest starting with small amounts.</li>
+              <li>• Each send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
+              <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
+              <li>• Send, receive and swap on mainnet. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later) once it exists.</li>
+            </>
+          )}
         </ul>
-        <div className="mt-4">
-          <SecurityGradeBadge />
-        </div>
+        {tonFirst ? null : (
+          <div className="mt-4">
+            <SecurityGradeBadge />
+          </div>
+        )}
         <label className="mt-6 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
           <input
             type="checkbox"
@@ -502,9 +523,12 @@ function Setup({
   onCancel,
   onExit,
   faceId = false,
+  tonFirst = false,
 }: {
   /** Face ID is on: a locked SolPortal can be unlocked here instead of typing the password. */
   faceId?: boolean;
+  /** Telegram first run only: recovery phrase only, since TON is derived from the phrase. */
+  tonFirst?: boolean;
   mode: "first" | "add";
   start: AddStart;
   wallets: MainnetWallet[];
@@ -516,8 +540,12 @@ function Setup({
   /** First run only: Back from the page bar (onboarding returns to its choice screen). */
   onExit?: () => void;
 }) {
-  const [step, setStep] = useState<SetupStep>(start === "choose" ? { kind: "choose" } : { kind: "import" });
-  const [importMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
+  const adding = mode === "add";
+  const tonFirstRun = tonFirst && !adding;
+  const [step, setStep] = useState<SetupStep>(start === "choose" || (tonFirstRun && start === "key") ? { kind: "choose" } : { kind: "import" });
+  const [pickedImportMode, setImportMode] = useState<ImportMode>(start === "key" ? "key" : "phrase");
+  // Forced, not just hidden: a stale private-key choice can never be what the first run imports.
+  const importMode: ImportMode = tonFirstRun ? "phrase" : pickedImportMode;
   const [saved, setSaved] = useState(false);
   /** "Skip for now" on the backup step: Home shows "Back up now" until the phrase check passes. */
   const [skipBackup, setSkipBackup] = useState(false);
@@ -533,7 +561,19 @@ function Setup({
   const [recoverNote, setRecoverNote] = useState<string | null>(null);
   /** A reset is running in ForgotPassword: Back is held so its result (or error) isn't lost to an unmount. */
   const [recoverBusy, setRecoverBusy] = useState(false);
-  const adding = mode === "add";
+
+  // TON-first can turn on after mount: anything typed for a private-key import goes, and a private
+  // key already checked is dropped back to the choice screen instead of being saved.
+  useEffect(() => {
+    if (tonFirstRun) setSecretInput("");
+  }, [tonFirstRun]);
+  useEffect(() => {
+    if (tonFirstRun && step.kind === "confirmImport" && step.secret.kind !== "mnemonic") {
+      setSecretInput("");
+      setError(null);
+      setStep({ kind: "choose" });
+    }
+  }, [tonFirstRun, step]);
 
   function reset() {
     setSecretInput("");
@@ -560,6 +600,7 @@ function Setup({
   }
 
   async function finish(secret: StoredSecret) {
+    if (tonFirstRun && secret.kind !== "mnemonic") return;
     setError(null);
     if (passwordMode === "new") {
       const pwError = checkPassword(password, confirm);
@@ -585,7 +626,7 @@ function Setup({
 
   /** Face ID instead of the password: the prompt must open inside the tap, then the wallet saves with no password. */
   function finishWithFaceId(secret: StoredSecret) {
-    if (busy) return;
+    if (busy || (tonFirstRun && secret.kind !== "mnemonic")) return;
     setError(null);
     const call = unlockWithFaceIdNow(); // navigator.credentials.get() runs here, within the tap
     setBusy(true);
@@ -617,7 +658,7 @@ function Setup({
           <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
         </Field>
         <p className="mt-2 text-xs text-pretty text-muted">
-          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. If you forget it, you can reset it with your recovery phrase or private key from the unlock screen.
+          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. If you forget it, you can reset it with your recovery phrase{tonFirstRun ? "" : " or private key"} from the unlock screen.
         </p>
       </>
     ) : passwordMode === "existing" ? (
@@ -702,7 +743,7 @@ function Setup({
   return (
     <div>
       <PageBar
-        title={adding ? "Add mainnet wallet" : TITLE}
+        title={adding ? "Add mainnet wallet" : tonFirstRun ? "TON Wallet" : TITLE}
         onBack={
           cancelOut
             ? () => {
@@ -716,11 +757,13 @@ function Setup({
         <MainnetBadge />
         {step.kind === "choose" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold text-balance">{adding ? "Add another mainnet wallet" : "Set up your mainnet wallet"}</h2>
+            <h2 className="mt-3 text-2xl font-semibold text-balance">{adding ? "Add another mainnet wallet" : tonFirstRun ? "Set up your TON wallet" : "Set up your mainnet wallet"}</h2>
             <p className="mt-2 text-sm text-pretty text-muted">
               {adding
                 ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device under your SolPortal password. Up to ${MAX_MAINNET_WALLETS} wallets.`
-                : "Create a new wallet with a 12-word recovery phrase, or import one you already have."}
+                : tonFirstRun
+                  ? "Create a new wallet with a 12-word recovery phrase, or import a recovery phrase you already have. The same phrase gives you your TON wallet here and a Solana wallet under Assets. TON sending is coming soon."
+                  : "Create a new wallet with a 12-word recovery phrase, or import one you already have."}
             </p>
             <div className="mt-6 space-y-3">
               <PrimaryButton
@@ -740,15 +783,17 @@ function Setup({
               >
                 Import recovery phrase
               </GhostButton>
-              <GhostButton
-                onClick={() => {
-                  setImportMode("key");
-                  setStep({ kind: "import" });
-                }}
-                className="border-[#e0b86a]/40"
-              >
-                <KeyRound className="mr-1.5 size-4 text-[#e0b86a]" aria-hidden /> Import private key
-              </GhostButton>
+              {tonFirstRun ? null : (
+                <GhostButton
+                  onClick={() => {
+                    setImportMode("key");
+                    setStep({ kind: "import" });
+                  }}
+                  className="border-[#e0b86a]/40"
+                >
+                  <KeyRound className="mr-1.5 size-4 text-[#e0b86a]" aria-hidden /> Import private key
+                </GhostButton>
+              )}
               {cancelOut ? <GhostButton onClick={cancelOut}>Cancel</GhostButton> : null}
             </div>
           </>
@@ -842,7 +887,8 @@ function Setup({
 
         {step.kind === "import" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold">Import a wallet</h2>
+            <h2 className="mt-3 text-2xl font-semibold">{tonFirstRun ? "Import a recovery phrase" : "Import a wallet"}</h2>
+            {tonFirstRun ? null : (
             <div role="tablist" aria-label="Import with" className="mt-4 grid grid-cols-2 rounded-control border border-line bg-surface p-1 text-sm font-semibold">
               {(
                 [
@@ -866,6 +912,7 @@ function Setup({
                 </button>
               ))}
             </div>
+            )}
             {importMode === "key" ? (
               <>
                 <Field label="Private key (base58)">
@@ -904,6 +951,11 @@ function Setup({
                   />
                 </Field>
                 <p className="mt-1 text-xs text-muted">Phrases use the standard Solana path (m/44'/501'/0'/0'), the same as Phantom and Solflare.</p>
+                {tonFirstRun ? (
+                  <p className="mt-2 text-xs text-pretty text-muted">
+                    Your TON address is SolPortal&apos;s own (wallet v4R2), made from this phrase on this device. Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address SolPortal shows on Home.
+                  </p>
+                ) : null}
               </>
             )}
             <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
@@ -924,10 +976,12 @@ function Setup({
           <>
             <h2 className="mt-3 text-2xl font-semibold">Is this your wallet?</h2>
             <p className="mt-2 text-sm text-pretty text-muted">
-              This {step.secret.kind === "mnemonic" ? "recovery phrase" : "private key"} controls the address below. Check it matches the wallet you expect before saving.
+              {tonFirstRun
+                ? "This recovery phrase controls the Solana address below. Check it matches the wallet you expect before saving. Your TON address will be shown on Home."
+                : `This ${step.secret.kind === "mnemonic" ? "recovery phrase" : "private key"} controls the address below. Check it matches the wallet you expect before saving.`}
             </p>
             <Engraved className="mt-4">
-              <p className="font-mono text-[10px] tracking-[0.2em] text-[#e0b86a] uppercase">Address</p>
+              <p className="font-mono text-[10px] tracking-[0.2em] text-[#e0b86a] uppercase">{tonFirstRun ? "Solana address" : "Address"}</p>
               <p className="mt-1 text-2xl font-semibold tracking-tight">{shortAddr(step.address)}</p>
               <p data-testid="import-address" className="mt-2 font-mono text-xs break-all text-fg/85">
                 {step.address}
@@ -1093,6 +1147,7 @@ function WalletScreen({
   // Telegram mode: Swap, Burn (in-app cleanup) and SOL → TON stay (in-app features are allowed); links out
   // to Solscan become "copy transaction ID" (see OutLink).
   const show = useVisibility();
+  const telegram = useTelegramMode();
   const actionCols = ACTION_COLS[2 + (show.solanaSwap ? 1 : 0) + (show.solanaCleanup ? 1 : 0)];
   const market = useMarket();
   const address = keypair.publicKey.toBase58();
@@ -1266,7 +1321,7 @@ function WalletScreen({
             }`}
           >
             <Gem className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-            <span className="min-w-0 flex-1 text-sm font-medium">Swap to other chains</span>
+            <span className="min-w-0 flex-1 text-sm font-medium">{telegram ? "SOL → TON" : "Swap to other chains"}</span>
             <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
           </button>
           ) : null}
@@ -1319,11 +1374,12 @@ function WalletScreen({
         ) : null}
 
         {gram ? (
-          <Overlay label="Swap to other chains" surface="plain" onClose={() => setGram(false)}>
+          <Overlay label={telegram ? "SOL → TON" : "Swap to other chains"} surface="plain" onClose={() => setGram(false)}>
             <SolToGramPanel
               address={address}
               balance={balance}
               rentMin={rentMin}
+              tonOnly={telegram}
               initialTarget={gramTarget}
               onClose={() => setGram(false)}
               onDone={() => {

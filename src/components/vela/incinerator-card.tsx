@@ -7,11 +7,16 @@ import { useMarket } from "@/lib/vela/use-market";
 import { useIncinerator } from "@/lib/vela/use-incinerator";
 import { PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { useTelegramMode } from "@/lib/telegram/mode";
 import { NetworkPill } from "@/components/vela/mainnet-ui";
 import { MainnetIncinerator } from "@/components/vela/mainnet-incinerator";
 
 export function IncineratorCard(props: { address?: string | null; holdings?: Record<string, number> | null; viewOnly?: boolean }) {
   const net = useWalletNetwork();
+  const telegram = useTelegramMode();
+  // Telegram: only the Mainnet Wallet's own cleanup, and only once it is read. A watched address,
+  // a still-loading vault or no Mainnet Wallet shows nothing, never the sandbox card.
+  if (telegram && (props.viewOnly || !net.ready || net.network !== "mainnet" || !net.mainnetAddress)) return null;
   // The watched-wallet view stays read-only; the user's own home uses the Mainnet Wallet when it's active.
   if (!props.viewOnly && net.network === "mainnet" && net.mainnetAddress) return <MainnetIncinerator net={net} />;
   return <SandboxIncineratorCard {...props} net={net} />;

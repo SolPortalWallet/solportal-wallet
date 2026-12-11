@@ -25,6 +25,8 @@ import {
   targetSymbol,
   targetsOnChain,
   validateXchainRecipient,
+  xchainPanelDestination,
+  xchainPanelIdAllowed,
   type XchainChainId,
   type XchainDestination,
   type XchainQuote,
@@ -84,7 +86,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 
 type Stage =
   | { kind: "form" }
-  | { kind: "creating" }
+  | { kind: "creating"; to: string }
   | { kind: "confirm"; swap: LocalSwap; p: Prepared; lamports: number; quote: XchainQuote; remaining: number; minReceived: number }
   | { kind: "sending"; swap: LocalSwap; sig: string | null }
   | { kind: "track"; swap: LocalSwap };
@@ -137,6 +139,7 @@ export function SolToGramPanel({
   balance,
   rentMin,
   initialTarget,
+  tonOnly = false,
   onClose,
   onDone,
 }: {
@@ -145,10 +148,17 @@ export function SolToGramPanel({
   rentMin: number;
   /** Coin to receive; set when opened from the Swap token picker or the Market. Defaults to GRAM on TON. */
   initialTarget?: XchainDestination;
+  /** Telegram: SOL → native TON only. No chain or coin choice, whatever was handed over. */
+  tonOnly?: boolean;
   onClose: () => void;
   onDone: () => void;
 }) {
-  const [target, setTarget] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
+  const [picked, setPicked] = useState<XchainDestination>(initialTarget ?? destinationForTarget(DEFAULT_XCHAIN_TARGET));
+  // Derived every render, so a stale pick or hand-over can never reach a quote or an order in TON-only mode.
+  const target = xchainPanelDestination(picked, tonOnly);
+  /** Latest mode, for the checks after an await (the closure still holds the mode the tap started in). */
+  const tonOnlyRef = useRef(tonOnly);
+  tonOnlyRef.current = tonOnly;
   const sym = target.symbol;
   const chain = target.chain;
   const net = XCHAIN_CHAINS[chain];
@@ -172,10 +182,22 @@ export function SolToGramPanel({
   const [recent, setRecent] = useState<LocalSwap[]>([]);
   const sendingRef = useRef(false);
   useEffect(() => setRecent(readLocalSwaps()), [stage.kind]);
-  // Opened again from the picker with another coin while already open.
+  // Opened again from the picker with another coin while already open. TON-only ignores the hand-over.
   useEffect(() => {
-    if (initialTarget) setTarget(initialTarget);
-  }, [initialTarget]);
+    if (initialTarget && !tonOnly) setPicked(initialTarget);
+  }, [initialTarget, tonOnly]);
+  // Turning TON-only on is a different route: the recipient acknowledgement doesn't carry over.
+  useEffect(() => {
+    if (tonOnly) setAck(false);
+  }, [tonOnly]);
+  // A stage built for another coin (mode flipped after mount) goes back to the form. Sending is left
+  // alone: that SOL send is already under way, and its tracking stage is dropped here when it lands.
+  useEffect(() => {
+    if (!tonOnly) return;
+    if ((stage.kind === "confirm" || stage.kind === "track") && !xchainPanelIdAllowed(stage.swap.to, tonOnly)) setStage({ kind: "form" });
+    // Creating carries no swap yet, only the derived destination the order was started for.
+    else if (stage.kind === "creating" && !xchainPanelIdAllowed(stage.to, tonOnly)) setStage({ kind: "form" });
+  }, [tonOnly, stage]);
   // A different coin is a different route: its minimum doesn't carry over.
   useEffect(() => setMinSol(null), [target]);
   // Recipient starts as this wallet's own address on the target's network (when it has a recovery phrase).
@@ -226,21 +248,21 @@ export function SolToGramPanel({
 
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
-  const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form");
+  const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form" && xchainPanelIdAllowed(target.id, tonOnly));
 
   function pickChain(c: XchainChainId) {
-    if (c === chain) return;
-    setTarget(destinationForTarget(targetsOnChain(c)[0]!.id));
+    if (tonOnly || c === chain) return;
+    setPicked(destinationForTarget(targetsOnChain(c)[0]!.id));
     setAck(false);
   }
 
   async function review() {
-    if (!amt || lamports === null || !recipientCheck?.ok) return;
+    if (!amt || lamports === null || !recipientCheck?.ok || !xchainPanelIdAllowed(target.id, tonOnlyRef.current)) return;
     // The quote on screen right now is what the user approves; a quote for another amount is stale.
     const approved = quote;
     if (!approved || approved.amountSol !== amt) return;
     setError(null);
-    setStage({ kind: "creating" });
+    setStage({ kind: "creating", to: target.id });
     try {
       const ref = readPartnerRef()?.code ?? null;
       const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target.id, expectedOut: approved.estimatedOut });
@@ -251,6 +273,8 @@ export function SolToGramPanel({
         { swap: r.swap, to: r.to, recipientAddress: r.recipientAddress, quote: r.quote },
       );
       if (!guard.ok) throw new Error(guard.error);
+      // The mode may have turned TON-only while the order was being created: fail closed, sign nothing.
+      if (!xchainPanelIdAllowed(target.id, tonOnlyRef.current) || !xchainPanelIdAllowed(r.to, tonOnlyRef.current)) throw new Error("That swap isn't available here. Nothing was sent.");
       const local: LocalSwap = {
         id: r.swap.id,
         ref: r.ref,
@@ -274,6 +298,7 @@ export function SolToGramPanel({
       if (!recheck.ok) throw new Error(recheck.reason);
       // Same path as Send: cap check, simulation, real fee. Throws over the per-send cap.
       const p = await prepareTransfer(address, r.swap.depositAddress, exact);
+      if (!xchainPanelIdAllowed(local.to, tonOnlyRef.current)) throw new Error("That swap isn't available here. Nothing was sent.");
       setStage({ kind: "confirm", swap: local, p, lamports: exact, quote: r.quote, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports), minReceived: guard.minReceived });
     } catch (e) {
       setError(e instanceof XchainError ? e.message : errText(e));
@@ -282,7 +307,7 @@ export function SolToGramPanel({
   }
 
   async function send(s: Extract<Stage, { kind: "confirm" }>) {
-    if (sendingRef.current || s.swap.depositMemo || expired(s.swap.expiresAt)) return;
+    if (sendingRef.current || s.swap.depositMemo || expired(s.swap.expiresAt) || !xchainPanelIdAllowed(target.id, tonOnlyRef.current) || !xchainPanelIdAllowed(s.swap.to, tonOnlyRef.current)) return;
     sendingRef.current = true;
     setError(null);
     setStage({ kind: "sending", swap: s.swap, sig: null });
@@ -304,12 +329,14 @@ export function SolToGramPanel({
   return (
     <div>
       <div className="flex items-center justify-between gap-3">
-        <h3 className="font-semibold">Swap to other chains</h3>
+        <h3 className="font-semibold">{tonOnly ? "SOL → TON" : "Swap to other chains"}</h3>
         <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">Solana → {net.name}</span>
       </div>
 
       {stage.kind === "form" || stage.kind === "creating" ? (
         <>
+          {tonOnly ? null : (
+            <>
           <HScrollFade role="radiogroup" aria-label="Network to receive on" fadeFrom="#0E0E10" className="mt-3 pb-1">
             {XCHAIN_CHAIN_IDS.map((id) => {
               const on = id === chain;
@@ -340,7 +367,7 @@ export function SolToGramPanel({
                   aria-checked={on}
                   aria-label={targetLabel(dest.id)}
                   disabled={stage.kind === "creating"}
-                  onClick={() => setTarget(dest)}
+                  onClick={() => setPicked(dest)}
                   className={`h-11 rounded-control text-sm font-semibold ${on ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}
                 >
                   {dest.symbol}
@@ -348,6 +375,8 @@ export function SolToGramPanel({
               );
             })}
           </div>
+            </>
+          )}
           <p className="mt-2 text-xs text-muted">
             Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. You only sign a SOL send, up to {XCHAIN_MAX_SOL} SOL per swap. Powered by Instaswap.
           </p>
@@ -492,7 +521,7 @@ export function SolToGramPanel({
             </PrimaryButton>
           </div>
 
-          <RecentSwaps list={recent} onOpen={(s) => setStage({ kind: "track", swap: s })} />
+          <RecentSwaps list={recent.filter((s) => xchainPanelIdAllowed(s.to, tonOnly))} tonOnly={tonOnly} onOpen={(s) => setStage({ kind: "track", swap: s })} />
         </>
       ) : null}
 
@@ -527,7 +556,7 @@ export function SolToGramPanel({
               label={`Swipe to send ${formatSol(stage.lamports)} SOL for ${targetSymbol(stage.swap.to)}. Press Enter or Space to send.`}
               idleText="Swipe to swap"
               busyText="Sending…"
-              disabled={!stage.p.sim.ok || overCap(stage.lamports) || Boolean(stage.swap.depositMemo) || expired(stage.swap.expiresAt)}
+              disabled={!stage.p.sim.ok || overCap(stage.lamports) || Boolean(stage.swap.depositMemo) || expired(stage.swap.expiresAt) || !xchainPanelIdAllowed(stage.swap.to, tonOnly)}
               onConfirm={() => void send(stage)}
             />
           </div>
@@ -585,11 +614,11 @@ function QuoteRows({ quote, sym }: { quote: XchainQuote; sym: string }) {
   );
 }
 
-function RecentSwaps({ list, onOpen }: { list: LocalSwap[]; onOpen: (s: LocalSwap) => void }) {
+function RecentSwaps({ list, tonOnly = false, onOpen }: { list: LocalSwap[]; tonOnly?: boolean; onOpen: (s: LocalSwap) => void }) {
   if (!list.length) return null;
   return (
     <div className="mt-4">
-      <p className="text-xs font-medium text-muted">Recent swaps to other chains on this device</p>
+      <p className="text-xs font-medium text-muted">{tonOnly ? "Recent SOL → TON swaps on this device" : "Recent swaps to other chains on this device"}</p>
       <ul className="mt-2 divide-y divide-white/10 overflow-hidden rounded-control bg-[#18181B]">
         {list.slice(0, 5).map((s) => (
           <li key={s.id}>

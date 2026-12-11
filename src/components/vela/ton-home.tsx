@@ -8,7 +8,9 @@ import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
+import { tonWalletState } from "@/lib/telegram/mode";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
+import { MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 
 /** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
@@ -30,6 +32,7 @@ export function TonHome() {
   const setMore = useVela((s) => s.setMore);
   const setToast = useVela((s) => s.setToast);
   const multi = useMultichainAddresses(solAddress);
+  const state = tonWalletState(multi?.kind);
   const ton = multi?.kind === "ok" ? multi.addresses.ton : null;
   const [refresh, setRefresh] = useState(0);
   const [receiving, setReceiving] = useState(false);
@@ -64,26 +67,26 @@ export function TonHome() {
         <span className="rounded-full border border-[#5fb4f4]/60 bg-[#5fb4f4]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">TON</span>
       </div>
 
-      {multi === null ? (
+      {state === "loading" ? (
         <Card>
           <p className="text-sm text-muted">Making your TON address on this device…</p>
         </Card>
-      ) : multi.kind === "no-phrase" ? (
+      ) : state === "no-phrase" ? (
         <Card>
           <p className="text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
           <GhostButton className="mt-3 w-full" onClick={() => setMore("mainnet")}>
             Manage wallets
           </GhostButton>
         </Card>
-      ) : multi.kind === "locked" ? (
-        <Card>
+      ) : state === "locked" ? (
+        <>
           <p className="flex items-center gap-2 text-sm text-fg">
             <Lock className="size-4 shrink-0" aria-hidden /> Unlock your wallet to show its TON address and balance.
           </p>
-          <GhostButton className="mt-3 w-full" onClick={() => setMore("mainnet")}>
-            Unlock
-          </GhostButton>
-        </Card>
+          {/* The one unlock, on the spot: no detour through the Solana wallet page. The page
+              variant names no Solana address. */}
+          <MainnetUnlock variant="page" purpose="show your TON wallet" />
+        </>
       ) : (
         <>
           <Card>

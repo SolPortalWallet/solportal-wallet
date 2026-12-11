@@ -7,12 +7,12 @@ import { ExploreView } from "@/components/vela/explore-view";
 import { HomeView } from "@/components/vela/home";
 import { MarketView } from "@/components/vela/market-view";
 import { MoreView } from "@/components/vela/more-view";
-import { Onboarding } from "@/components/vela/onboarding";
+import { Onboarding, TelegramOnboarding } from "@/components/vela/onboarding";
 import { Sheets } from "@/components/vela/sheets";
 import { SwapView } from "@/components/vela/swap-view";
 import { UpdateBar } from "@/components/vela/update-bar";
 import { useVela, type Tab } from "@/lib/vela/store";
-import { mainnetVaultPresent, showWalletApp, useWalletNetwork } from "@/lib/vela/network";
+import { appGate, mainnetVaultPresent, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { telegramVisibility, useTelegramMode, visibleTab } from "@/lib/telegram/mode";
@@ -40,8 +40,9 @@ export function VelaApp() {
   const shownTab: Tab = visibleTab(tab, telegram);
   const net = useWalletNetwork();
   // Synchronous read of the vault list (addresses only, no keys) so a mainnet-only user doesn't see
-  // onboarding flash while the mainnet module loads. Read after mount to keep SSR markup stable.
-  const [vaultHint, setVaultHint] = useState(false);
+  // onboarding flash while the mainnet module loads. Read after mount to keep SSR markup stable;
+  // null until that read, so Telegram can stay blank rather than guess.
+  const [vaultHint, setVaultHint] = useState<boolean | null>(null);
   useEffect(() => {
     try {
       setVaultHint(hasAnyMainnetWallet(localStorage));
@@ -49,8 +50,13 @@ export function VelaApp() {
       setVaultHint(false);
     }
   }, []);
-  const mainnetVault = mainnetVaultPresent({ ready: net.ready, vault: Boolean(net.vault), hint: vaultHint });
-  const inApp = showWalletApp({ sandboxWallet: Boolean(wallet), watching: Boolean(watchAddress), mainnetVault });
+  const mainnetVault = mainnetVaultPresent({ ready: net.ready, vault: Boolean(net.vault), hint: vaultHint ?? false });
+  // Telegram opens the app only for a real Mainnet Wallet (never a Playground wallet or a watched
+  // address the web left here) and otherwise gets TON-first set up; the web gate is unchanged.
+  const gate = appGate({ telegram, sandboxWallet: Boolean(wallet), watching: Boolean(watchAddress), mainnetVault });
+  const inApp = gate === "app";
+  // Telegram before the vault list has been read at all: blank, so neither set up nor the app flashes.
+  const blank = telegram && vaultHint === null && !net.ready;
 
   useEffect(() => {
     void useVela.persist.rehydrate();
@@ -70,10 +76,19 @@ export function VelaApp() {
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {inApp ? <WalletBody tab={shownTab} swapFromAssets={telegram && shownTab === "swap"} /> : <Onboarding />}
+          {blank ? (
+            <div className="px-5 pt-5 pb-6" />
+          ) : inApp ? (
+            <WalletBody tab={shownTab} swapFromAssets={telegram && shownTab === "swap"} />
+          ) : gate === "telegram-setup" ? (
+            <TelegramOnboarding />
+          ) : (
+            <Onboarding />
+          )}
         </div>
         {inApp && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
-        <Sheets />
+        {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
+        {!telegram || inApp ? <Sheets /> : null}
         <UpdateBar />
         {inApp && show.dappConnections ? <BrowserView /> : null}
         {toast ? (
@@ -82,9 +97,12 @@ export function VelaApp() {
           </div>
         ) : null}
       </section>
-      <aside className="relative z-10 hidden min-h-0 flex-1 overflow-y-auto lg:block">
-        <Blueprint />
-      </aside>
+      {/* The wide-screen Flight manual is web only: Telegram never shows it, even full width. */}
+      {telegram ? null : (
+        <aside className="relative z-10 hidden min-h-0 flex-1 overflow-y-auto lg:block">
+          <Blueprint />
+        </aside>
+      )}
     </div>
   );
 }

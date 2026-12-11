@@ -2,7 +2,7 @@
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
-import { matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
+import { TON_ONLY_XCHAIN_ID, matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
 
 export type PickerToken = {
   mint: string;
@@ -145,9 +145,11 @@ export function pickerRowToToken(row: PickerRow, taken: (key: string) => Token |
  * (static whitelist, no extra API). Receive side only, since the pay side of that route is always SOL.
  * These rows never enter the Jupiter swap; the picker hands them to the Swap to other chains screen.
  */
-export function tonPickerRows(side: "in" | "out", query: string): XchainTarget[] {
+export function tonPickerRows(side: "in" | "out", query: string, tonOnly = false): XchainTarget[] {
   if (side !== "out") return [];
-  return matchTonCoins(query);
+  const rows = matchTonCoins(query);
+  // TON-only (Telegram): native TON itself, never GRAM or USDT on TON.
+  return tonOnly ? rows.filter((row) => row.id === TON_ONLY_XCHAIN_ID) : rows;
 }
 
 /**
@@ -155,7 +157,7 @@ export function tonPickerRows(side: "in" | "out", query: string): XchainTarget[]
  * ETH on Base, matched by symbol, name, network or alias (eth, ethereum, bnb, btc, bitcoin, usdt, usdc…).
  * Receive side only; tapping one opens Swap to other chains on that coin, never the Jupiter swap.
  */
-export function otherChainPickerRows(side: "in" | "out", query: string): XchainTarget[] {
-  if (side !== "out") return [];
+export function otherChainPickerRows(side: "in" | "out", query: string, tonOnly = false): XchainTarget[] {
+  if (side !== "out" || tonOnly) return [];
   return matchOtherChainCoins(query);
 }

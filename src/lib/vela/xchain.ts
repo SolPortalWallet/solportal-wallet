@@ -16,6 +16,7 @@ import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
 
 export {
   DEFAULT_XCHAIN_TARGET,
+  TON_ONLY_XCHAIN_ID,
   XCHAIN_CHAINS,
   XCHAIN_CHAIN_IDS,
   XCHAIN_FROM_ID,
@@ -34,6 +35,8 @@ export {
   targetLabel,
   targetSymbol,
   targetsOnChain,
+  xchainPanelDestination,
+  xchainPanelIdAllowed,
   type AddressKind,
   type XchainChain,
   type XchainChainId,

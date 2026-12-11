@@ -16,7 +16,7 @@
  */
 import { useEffect, useState } from "react";
 import { openedInTelegram } from "@/lib/telegram/mini-app";
-import type { MoreRoute, Tab } from "@/lib/vela/store";
+import type { MoreRoute, Sheet, Tab } from "@/lib/vela/store";
 
 /** The rules this mode follows. */
 export const TELEGRAM_BLOCKCHAIN_GUIDELINES_URL = "https://core.telegram.org/bots/blockchain-guidelines";
@@ -28,12 +28,21 @@ export function isTelegramMode(): boolean {
 }
 
 /**
- * React view of isTelegramMode(). False during SSR and the first client render (so hydration matches),
- * then the real value right after mount.
+ * Detected once, remembered for the rest of the page load: a screen mounted later (a tab switch, a
+ * lazy chunk) starts from the real value instead of flashing the web version for one render.
+ */
+let detectedTelegram = false;
+
+/**
+ * React view of isTelegramMode(). False during SSR and the first client render of the page (so hydration
+ * matches), then the real value right after mount; later mounts start from the remembered value.
  */
 export function useTelegramMode(): boolean {
-  const [on, setOn] = useState(false);
-  useEffect(() => setOn(isTelegramMode()), []);
+  const [on, setOn] = useState(detectedTelegram);
+  useEffect(() => {
+    detectedTelegram = isTelegramMode();
+    setOn(detectedTelegram);
+  }, []);
   return on;
 }
 
@@ -144,13 +153,40 @@ export function visibleTab(tab: Tab, telegram: boolean): Tab {
   return "home";
 }
 
-/** More pages that never open in Telegram (their entry points are hidden too). */
-const TELEGRAM_HIDDEN_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["sites", "buy", "invite", "watch", "collectibles", "claim-links", "activity"]);
+/**
+ * The only More pages Telegram opens: More itself, the in-app Assets section and the Mainnet pages
+ * reached from it (wallet, cleanup, stake), Recovery & security, and Support. An allowlist, not a
+ * denylist, so a page added later (or a Playground, devnet or promo page reached by a stale route)
+ * stays shut in Telegram until someone deliberately lets it in.
+ */
+const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "mainnet", "incinerator", "stake", "security", "support"]);
 
-/** Pure rule: may this More page open in this mode? A refused one shows More's root instead. */
+/** Pure rule: may this More page open in this mode? A refused one shows More's root instead. Outside Telegram everything opens except Assets, which is Telegram's own section. */
 export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
-  if (route === "assets") return telegram;
-  return telegram ? !TELEGRAM_HIDDEN_ROUTES.has(route) : true;
+  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets";
+}
+
+/**
+ * Pure rule: may this sheet open in this mode? No sheet is always fine, and outside Telegram every
+ * sheet is unchanged. In Telegram only Card style opens: the rest are Playground sheets (simulated
+ * send / receive / sign, demo wallets, the demo phrase backup, collectibles), a dApp connect or
+ * link sheet, or the Solana coin sheet, none of which belong in the Mini App.
+ */
+export function sheetAllowed(sheet: Sheet, telegram: boolean): boolean {
+  if (!sheet || !telegram) return true;
+  return sheet.kind === "card-skin";
+}
+
+export type TonWalletState = "loading" | "ready" | "locked" | "no-phrase";
+
+/**
+ * Pure rule for the TON Home, from how the wallet's phrase-derived addresses came back: still being
+ * read, ready to show, locked (unlock on the spot), or a private-key wallet with no TON address.
+ */
+export function tonWalletState(kind: "ok" | "locked" | "no-phrase" | null | undefined): TonWalletState {
+  if (kind === "ok") return "ready";
+  if (kind === "locked" || kind === "no-phrase") return kind;
+  return "loading";
 }
 
 /** True for a TON explorer link (tonviewer / tonscan), which Telegram mode may still open. */

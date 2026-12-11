@@ -22,12 +22,15 @@ export function TokenPicker({
   side,
   onSelect,
   onPickTon,
+  tonOnly = false,
   onClose,
 }: {
   side: "in" | "out";
   onSelect: (row: PickerRow) => void;
   /** A real coin on TON or another network was tapped: open Swap to other chains (Instaswap) instead of the Jupiter swap. */
   onPickTon?: (target: XchainDestination) => void;
+  /** Telegram: native TON is the only cross-chain row. */
+  tonOnly?: boolean;
   onClose: () => void;
 }) {
   const holdings = useVela((state) => state.holdings);
@@ -109,8 +112,8 @@ export function TokenPicker({
   }
 
   const q = query.trim();
-  const tonRows = onPickTon ? tonPickerRows(side, q) : [];
-  const otherRows = onPickTon ? otherChainPickerRows(side, q) : [];
+  const tonRows = onPickTon ? tonPickerRows(side, q, tonOnly) : [];
+  const otherRows = onPickTon ? otherChainPickerRows(side, q, tonOnly) : [];
   const xchainHits = tonRows.length + otherRows.length;
 
   return (
@@ -169,7 +172,7 @@ export function TokenPicker({
             <p className="mb-2 text-xs text-fg/80">Received on TON — needs a TON wallet address. Paid with SOL, routed by Instaswap.</p>
             <ul className="divide-y divide-line rounded-card border border-[#e0b86a]/40 bg-surface">
               {tonRows.map((coin) => (
-                <XchainItem key={coin.id} coin={coin} onPick={onPickTon} />
+                <XchainItem key={coin.id} coin={coin} tonOnly={tonOnly} onPick={onPickTon} />
               ))}
             </ul>
           </section>
@@ -234,11 +237,11 @@ export function TokenPicker({
   );
 }
 
-function XchainItem({ coin, onPick }: { coin: XchainTarget; onPick: (target: XchainDestination) => void }) {
+function XchainItem({ coin, tonOnly = false, onPick }: { coin: XchainTarget; tonOnly?: boolean; onPick: (target: XchainDestination) => void }) {
   const net = XCHAIN_CHAINS[coin.chain];
   return (
     <li>
-      <button type="button" onClick={() => onPick(destinationForTarget(coin.id))} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens Swap to other chains`}>
+      <button type="button" onClick={() => onPick(destinationForTarget(coin.id))} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens ${tonOnly ? "SOL → TON" : "Swap to other chains"}`}>
         <TokenMark symbol={`${coin.symbol}·${net.tag}`} src={coin.icon} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">

@@ -6,11 +6,13 @@ import {
   isTonExplorerUrl,
   moreRouteAllowed,
   outboundLinkAllowed,
+  sheetAllowed,
   telegramVisibility,
+  tonWalletState,
   visibleTab,
   type Visibility,
 } from "./mode.ts";
-import type { MoreRoute } from "@/lib/vela/store";
+import type { MoreRoute, Sheet } from "@/lib/vela/store";
 
 const FLAGS = [
   "solanaHome",
@@ -104,9 +106,42 @@ describe("telegram mode visibility", () => {
     for (const t of ["home", "market", "swap", "explore", "more"] as const) assert.equal(visibleTab(t, false), t);
   });
 
-  it("More pages in Telegram: Assets and the in-app Solana pages open; Sites, Buy, Invite and extras don't", () => {
-    for (const r of ["assets", "mainnet", "stake", "incinerator", "security", "support", "root"] as const) assert.equal(moreRouteAllowed(r, true), true, r);
-    for (const r of ["sites", "buy", "invite", "watch", "collectibles", "claim-links", "activity"] as const) assert.equal(moreRouteAllowed(r, true), false, r);
+  it("More pages in Telegram: only the allowlist opens, every other route is refused", () => {
+    const allowed: MoreRoute[] = ["root", "assets", "mainnet", "incinerator", "stake", "security", "support"];
+    for (const r of allowed) assert.equal(moreRouteAllowed(r, true), true, r);
+    // Not a denylist: pages outside the allowlist stay shut even when nothing names them as hidden.
+    for (const r of ALL_ROUTES.filter((route) => !allowed.includes(route))) assert.equal(moreRouteAllowed(r, true), false, r);
+    for (const r of ["devnet", "activity", "buy", "sites", "pro", "blueprint", "collectibles", "watch", "revenue", "rewards", "claim-links", "invite"] as const) {
+      assert.equal(moreRouteAllowed(r, true), false, r);
+    }
+  });
+
+  it("sheets in Telegram: only Card style opens; outside Telegram every sheet is unchanged", () => {
+    const sheets: Sheet[] = [
+      null,
+      { kind: "card-skin" },
+      { kind: "send" },
+      { kind: "receive" },
+      { kind: "url" },
+      { kind: "wallets" },
+      { kind: "add-wallet" },
+      { kind: "backup" },
+      { kind: "nft", id: "nft-1" },
+      { kind: "connect", dappId: "dapp-1", next: null },
+      { kind: "asset", token: { symbol: "SOL", name: "Solana", mint: "mint-1", decimals: 9, priceUsd: null }, amount: 1 },
+    ];
+    for (const sheet of sheets) assert.equal(sheetAllowed(sheet, false), true, sheet?.kind ?? "null");
+    assert.equal(sheetAllowed(null, true), true, "no sheet is always fine");
+    assert.equal(sheetAllowed({ kind: "card-skin" }, true), true);
+    for (const sheet of sheets.slice(2)) assert.equal(sheetAllowed(sheet, true), false, sheet?.kind);
+  });
+
+  it("TON wallet state: a phrase wallet is ready, a locked one stays locked, a private-key one has no phrase", () => {
+    assert.equal(tonWalletState("ok"), "ready");
+    assert.equal(tonWalletState("locked"), "locked");
+    assert.equal(tonWalletState("no-phrase"), "no-phrase");
+    assert.equal(tonWalletState(null), "loading");
+    assert.equal(tonWalletState(undefined), "loading");
   });
 
   it("links out in Telegram: Solana explorers, jup.ag, other chains' explorers and X are blocked; TON explorers open", () => {

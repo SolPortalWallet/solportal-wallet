@@ -2,6 +2,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  appGate,
+  homeScreen,
   isMainnetRoute,
   isPlaygroundOnlyRoute,
   mainnetVaultPresent,
@@ -142,4 +144,75 @@ test("More routing: Practice mode with a Playground wallet still opens the Playg
 test("Practice link only shows when there is a Playground wallet to land on", () => {
   assert.equal(showPracticeLink({ hasPlayground: false }), false);
   assert.equal(showPracticeLink({ hasPlayground: true }), true);
+});
+
+test("Telegram network: a Mainnet Wallet is always on Mainnet, a stored sandbox pick cannot move it", () => {
+  for (const preference of [null, "mainnet", "sandbox"] as const) {
+    assert.equal(resolveNetwork({ vaultExists: true, preference, telegram: true }), "mainnet", String(preference));
+  }
+  // The pages that have both versions follow: Stake and Security are the Mainnet ones in Telegram,
+  // even on a device that also has a Playground wallet and last picked the sandbox on the web.
+  const network = resolveNetwork({ vaultExists: true, preference: "sandbox", telegram: true });
+  for (const route of ["stake", "security"]) {
+    assert.equal(moreRouteView(route, { network, hasPlayground: true, vaultExists: true }), "mainnet", route);
+    assert.equal(moreRouteView(route, { network, hasPlayground: false, vaultExists: true }), "mainnet", route);
+  }
+  // Outside Telegram the same pick still means Practice mode and the Playground pages.
+  const web = resolveNetwork({ vaultExists: true, preference: "sandbox", telegram: false });
+  assert.equal(web, "sandbox");
+  for (const route of ["stake", "security"]) {
+    assert.equal(moreRouteView(route, { network: web, hasPlayground: true, vaultExists: true }), "open", route);
+  }
+});
+
+test("app gate in Telegram: only a Mainnet Wallet opens the app, anything else is Telegram setup", () => {
+  // No wallet at all, a Playground wallet only, a watched address only, or both of those.
+  for (const input of [
+    { sandboxWallet: false, watching: false },
+    { sandboxWallet: true, watching: false },
+    { sandboxWallet: false, watching: true },
+    { sandboxWallet: true, watching: true },
+  ]) {
+    assert.equal(appGate({ telegram: true, ...input, mainnetVault: false }), "telegram-setup", JSON.stringify(input));
+    assert.equal(appGate({ telegram: true, ...input, mainnetVault: true }), "app", JSON.stringify(input));
+  }
+});
+
+test("app gate on the web is unchanged: anything to show opens the tabs, nothing sees onboarding", () => {
+  assert.equal(appGate({ telegram: false, sandboxWallet: false, watching: false, mainnetVault: false }), "onboarding");
+  assert.equal(appGate({ telegram: false, sandboxWallet: true, watching: false, mainnetVault: false }), "app");
+  assert.equal(appGate({ telegram: false, sandboxWallet: false, watching: true, mainnetVault: false }), "app");
+  assert.equal(appGate({ telegram: false, sandboxWallet: false, watching: false, mainnetVault: true }), "app");
+  assert.equal(appGate({ telegram: false, sandboxWallet: true, watching: true, mainnetVault: true }), "app");
+});
+
+const home = (input: Partial<Parameters<typeof homeScreen>[0]> = {}) =>
+  homeScreen({ telegram: false, mainnetAddress: false, watching: false, network: "sandbox", ready: true, vaultHint: false, sandboxWallet: false, ...input });
+
+test("Home in Telegram: TON for a Mainnet Wallet, blank without one, never Playground or watched", () => {
+  // No wallet, a Playground wallet only, a watched address only, or both: setup owns the screen,
+  // so Home itself shows nothing rather than a Solana Playground or watched portfolio.
+  assert.equal(home({ telegram: true }), "blank");
+  assert.equal(home({ telegram: true, sandboxWallet: true }), "blank");
+  assert.equal(home({ telegram: true, watching: true }), "blank");
+  assert.equal(home({ telegram: true, sandboxWallet: true, watching: true }), "blank");
+  assert.equal(home({ telegram: true, ready: false, vaultHint: true }), "blank", "still reading the vault");
+  assert.equal(home({ telegram: true, mainnetAddress: true, network: "mainnet" }), "ton");
+  // A watched address or Playground wallet left over from the web cannot take Home back.
+  assert.equal(home({ telegram: true, mainnetAddress: true, network: "mainnet", watching: true, sandboxWallet: true }), "ton");
+});
+
+test("Home on the web keeps its order: watched, Mainnet, blank while loading, Playground prompt, Playground", () => {
+  assert.equal(home({ watching: true, mainnetAddress: true, network: "mainnet", sandboxWallet: true }), "watch", "watched wins");
+  assert.equal(home({ watching: true, ready: false, vaultHint: true }), "watch");
+  assert.equal(home({ mainnetAddress: true, network: "mainnet", sandboxWallet: true }), "mainnet");
+  assert.equal(home({ mainnetAddress: true, network: "mainnet", ready: false, vaultHint: true }), "mainnet");
+  // No flashing sandbox balances while the Mainnet Wallet is still being read.
+  assert.equal(home({ ready: false, vaultHint: true, sandboxWallet: true }), "blank");
+  assert.equal(home({ ready: false, vaultHint: true }), "blank", "blank before the Playground prompt");
+  assert.equal(home({ mainnetAddress: true }), "playground-empty", "sandbox picked, no Playground wallet");
+  assert.equal(home({}), "playground-empty");
+  assert.equal(home({ sandboxWallet: true }), "sandbox");
+  assert.equal(home({ mainnetAddress: true, sandboxWallet: true }), "sandbox", "Practice mode");
+  assert.equal(home({ ready: false, sandboxWallet: true }), "sandbox", "no vault hint, nothing to wait for");
 });
