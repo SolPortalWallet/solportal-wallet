@@ -9,6 +9,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
+import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
@@ -155,9 +156,15 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   let b: Record<string, unknown>;
   try { b = JSON.parse(text) as Record<string, unknown>; } catch { return json({ error: "Bad request." }, 400); }
   const now = deps.now ?? Date.now();
+  // Shared Toncenter budget at the send tier: reads/quotes can never take
+  // this headroom (upstream-budget.server.ts). Cost is the action's worst
+  // case upstream calls; a denial here is before any broadcast, so nothing
+  // was sent and the client may safely retry later.
+  const toncenterCost = b.action === "fee" || b.action === "broadcast" ? 1 : 3;
   const rate = await getRateStore().consume(now, [
     { key: "tonsend:global", limit: 600, windowMs: 60_000 },
     { key: `tonsend:${clientIp(request)}`, limit: 60, windowMs: 60_000 },
+    ...toncenterBudgetOps("send", toncenterCost),
   ]);
   if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
   const addr = (v: unknown) => { const c = validateTonAddress(v); return c.ok && c.address.length === 48 ? c.address : null; };

@@ -4,6 +4,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { parseMintList } from "@/lib/vela/market-tickers";
 import { mapJupiterSearch, SEARCH_LIMIT, type PickerToken } from "@/lib/vela/token-picker";
+import { limitPerIp } from "@/lib/api-guard.server";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 const TTL_MS = 60_000;
 const SEARCH_URL = `${JUP_BASE}/tokens/v2/search`;
@@ -28,7 +30,13 @@ export const Route = createFileRoute("/api/token-search")({
         if (hit && now - hit.at < TTL_MS) {
           return Response.json({ tokens: hit.tokens }, { headers: { "cache-control": "public, max-age=60" } });
         }
+        // Audit C-M2: this spent the Jupiter key with no limit at all. Cache
+        // hits above stay free; a miss is per-IP limited and spends the
+        // shared Jupiter minute/hour/day budget like every other caller.
+        const limited = await limitPerIp(request, "token-search", 30, 400, now);
+        if (limited) return hit ? Response.json({ tokens: hit.tokens, stale: true }) : limited;
         try {
+          await requireUpstream(SEARCH_URL);
           const res = await fetch(`${SEARCH_URL}?query=${encodeURIComponent(q)}`, {
             headers: jupHeaders({ accept: "application/json" }),
             signal: AbortSignal.timeout(8_000),

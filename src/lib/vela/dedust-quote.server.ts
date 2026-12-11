@@ -28,6 +28,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
+import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
   DEDUST_FACTORY, DEDUST_POOL_TYPE_VOLATILE, USDT_MASTER, checkPoolAssets, directionAssets,
@@ -200,10 +201,14 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
   const parsed = parseDedustQuoteRequest(body);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
   const now = deps.now ?? Date.now();
-  // Each quote is several upstream get-methods, so limits are tighter than ton-send.
+  // Each quote is 4-9 upstream get-methods and no UI calls this yet (audit
+  // C-M1: the live API was the best Toncenter amplifier), so single digits
+  // per minute globally, charged at worst-case cost to the optional tier,
+  // which can never take the send/read headroom. Raise when a UI ships.
   const rate = await getRateStore().consume(now, [
-    { key: "dedustquote:global", limit: 120, windowMs: 60_000 },
-    { key: `dedustquote:${clientIp(request)}`, limit: 12, windowMs: 60_000 },
+    { key: "dedustquote:global", limit: 8, windowMs: 60_000 },
+    { key: `dedustquote:${clientIp(request)}`, limit: 4, windowMs: 60_000 },
+    ...toncenterBudgetOps("optional", 9),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
   const quote = await readDedustQuote(deps, parsed.request);

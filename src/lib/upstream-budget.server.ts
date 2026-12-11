@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { getRateStore } from "@/lib/rate-store";
+import { getRateStore, type RateConsume } from "@/lib/rate-store";
 
 /**
  * One shared per-minute budget per paid upstream (Helius, Jupiter), across every route that
@@ -10,6 +10,24 @@ import { getRateStore } from "@/lib/rate-store";
 export type Upstream = "helius" | "jupiter";
 
 const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600 };
+/**
+ * Sustained-burn ceilings (audit 2026-12-11 C-M4): minute limits alone let a
+ * distributed caller sit at the ceiling all day. These hour/day defaults are
+ * far above beta use (hundreds of visitors in two weeks) but cut worst-case
+ * sustained spend by roughly 7-10x. They are spend ceilings, not plan facts:
+ * tune with UPSTREAM_<NAME>_PER_HOUR / _PER_DAY when the real plan is known.
+ * Counters are shared only when Redis/KV is configured (rate-store.ts);
+ * without it they are per-instance, which is a documented residual.
+ */
+const HOUR_DEFAULTS: Record<Upstream, number> = { helius: 30_000, jupiter: 12_000 };
+const DAY_DEFAULTS: Record<Upstream, number> = { helius: 300_000, jupiter: 120_000 };
+export const UPSTREAM_HOUR_MS = 60 * 60_000;
+export const UPSTREAM_DAY_MS = 24 * UPSTREAM_HOUR_MS;
+
+function envLimit(raw: string | undefined, fallback: number): number {
+  const n = Number(raw);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : fallback;
+}
 
 export function upstreamOf(url: string): Upstream | null {
   let host: string;
@@ -24,8 +42,47 @@ export function upstreamOf(url: string): Upstream | null {
 }
 
 export function upstreamLimit(u: Upstream, env: Record<string, string | undefined> = process.env): number {
-  const raw = Number(env[u === "helius" ? "UPSTREAM_HELIUS_PER_MIN" : "UPSTREAM_JUPITER_PER_MIN"]);
-  return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : DEFAULTS[u];
+  return envLimit(env[`UPSTREAM_${u.toUpperCase()}_PER_MIN`], DEFAULTS[u]);
+}
+
+/** Minute + hour + day ops for one paid upstream, for one atomic rate-store consume. */
+export function upstreamBudgetOps(u: Upstream, n = 1, env: Record<string, string | undefined> = process.env): RateConsume[] {
+  const name = u.toUpperCase();
+  return [
+    { key: `upstream:${u}`, limit: upstreamLimit(u, env), windowMs: 60_000, n },
+    { key: `upstream:hour:${u}`, limit: envLimit(env[`UPSTREAM_${name}_PER_HOUR`], HOUR_DEFAULTS[u]), windowMs: UPSTREAM_HOUR_MS, n },
+    { key: `upstream:day:${u}`, limit: envLimit(env[`UPSTREAM_${name}_PER_DAY`], DAY_DEFAULTS[u]), windowMs: UPSTREAM_DAY_MS, n },
+  ];
+}
+
+/**
+ * Shared Toncenter budget (audit 2026-12-11 C-M1). Every Toncenter route used
+ * to carry only its own 300-600/min global against an anonymous ~1 rps tier,
+ * so one script could keep Toncenter 429ing for everyone, send reads included.
+ * Now all routes spend cost-weighted units (about one per upstream call,
+ * retries included) from ONE minute and ONE day counter. The same counter is
+ * consumed with a lower limit by lower tiers, which reserves headroom:
+ * "optional" (DeDust quotes, no UI) may use the first third, "read"
+ * (balance/history/jettons) the first two thirds, and only "send"
+ * (state/fee/broadcast/confirm/USDT) may use the whole budget. Defaults stay
+ * above a single anonymous IP's 60/min because serverless egress and an
+ * optional API key are not one IP, and a hard 60 would deny real beta users
+ * while Toncenter itself would have answered; tune with
+ * UPSTREAM_TONCENTER_PER_MIN / _PER_DAY. No address or user data is in a key.
+ */
+export type ToncenterTier = "send" | "read" | "optional";
+export const TONCENTER_PER_MIN_DEFAULT = 180;
+export const TONCENTER_PER_DAY_DEFAULT = 60_000;
+const TONCENTER_SHARE: Record<ToncenterTier, number> = { send: 1, read: 2 / 3, optional: 1 / 3 };
+
+export function toncenterBudgetOps(tier: ToncenterTier, cost: number, env: Record<string, string | undefined> = process.env): RateConsume[] {
+  const perMin = envLimit(env.UPSTREAM_TONCENTER_PER_MIN, TONCENTER_PER_MIN_DEFAULT);
+  const perDay = envLimit(env.UPSTREAM_TONCENTER_PER_DAY, TONCENTER_PER_DAY_DEFAULT);
+  const share = TONCENTER_SHARE[tier];
+  return [
+    { key: "upstream:toncenter", limit: Math.max(cost, Math.floor(perMin * share)), windowMs: 60_000, n: cost },
+    { key: "upstream:day:toncenter", limit: Math.max(cost, Math.floor(perDay * share)), windowMs: UPSTREAM_DAY_MS, n: cost },
+  ];
 }
 
 export class UpstreamBusyError extends Error {
@@ -40,7 +97,7 @@ export class UpstreamBusyError extends Error {
 export async function spendUpstream(url: string, n = 1, now = Date.now()): Promise<boolean> {
   const u = upstreamOf(url);
   if (!u) return true;
-  const r = await getRateStore().consume(now, [{ key: `upstream:${u}`, limit: upstreamLimit(u), windowMs: 60_000, n }]);
+  const r = await getRateStore().consume(now, upstreamBudgetOps(u, n));
   return r.ok;
 }
 
