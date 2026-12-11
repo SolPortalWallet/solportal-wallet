@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   isTelegramMode,
@@ -7,9 +8,11 @@ import {
   moreRouteAllowed,
   outboundLinkAllowed,
   sheetAllowed,
+  telegramPrivateKeyWallet,
   telegramVisibility,
   tonWalletState,
   visibleTab,
+  walletActivationNavigation,
   type Visibility,
 } from "./mode.ts";
 import type { MoreRoute, Sheet } from "@/lib/vela/store";
@@ -161,6 +164,38 @@ describe("telegram mode visibility", () => {
     assert.equal(outboundLinkAllowed("https://tonviewer.com/transaction/abc", true), true);
     assert.equal(outboundLinkAllowed("https://tonscan.org/tx/abc", true), true);
     assert.equal(isTonExplorerUrl("https://tonviewer.com.evil.example/x"), false);
+  });
+
+  it("private-key wallet in Telegram: activating it lands on TON Home, never the Solana screen; phrase and web stay put", () => {
+    assert.equal(telegramPrivateKeyWallet(true, "secretKey"), true);
+    assert.equal(telegramPrivateKeyWallet(true, "mnemonic"), false);
+    assert.equal(telegramPrivateKeyWallet(false, "secretKey"), false);
+    assert.deepEqual(walletActivationNavigation(true, "secretKey"), { tab: "home", more: "root" });
+    assert.equal(walletActivationNavigation(true, "mnemonic"), null, "phrase wallet in Telegram unchanged");
+    assert.equal(walletActivationNavigation(false, "secretKey"), null, "web unchanged");
+    assert.equal(walletActivationNavigation(false, "mnemonic"), null);
+  });
+
+  it("private-key wiring: switch and save use the rule, TON unavailable comes first, phrase add is phrase-only", () => {
+    const page = readFileSync(new URL("../../components/vela/mainnet-page.tsx", import.meta.url), "utf8");
+    const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    // Switcher and both save paths (first wallet, added wallet) go through the one rule.
+    assert.match(page, /walletActivationNavigation\(telegram, target\.kind\)/);
+    assert.equal(page.match(/landAfterActivation\(secret\.kind\)/g)?.length, 2);
+    // Reached on purpose through Assets, TON unavailable is drawn before the Solana card,
+    // with Solana labelled as the secondary section.
+    assert.ok(page.indexOf('data-testid="ton-unavailable"') < page.indexOf("<BalanceCard"));
+    assert.match(page, /<SectionLabel>Solana wallet<\/SectionLabel>/);
+    // Phrase-only add reuses the TON first run's forcing (no private-key button or tab,
+    // a non-mnemonic secret is refused on save), and lands on TON Home.
+    assert.match(page, /const tonFirstRun = \(tonFirst && !adding\) \|\| phraseOnly;/);
+    assert.match(page, /if \(tonFirstRun && secret\.kind !== "mnemonic"\) return;/);
+    // TON Home: clear unavailable state with switch and phrase-wallet actions, no card,
+    // address, balance or graph for a wallet with no phrase (the ready branch owns those).
+    assert.match(home, /TON unavailable for this wallet/);
+    assert.match(home, /data-testid="ton-no-phrase-switch"/);
+    assert.match(home, /requestPhraseWallet\(\);/);
+    assert.ok(home.indexOf('state === "no-phrase"') < home.indexOf("<BalanceCard"));
   });
 
   it("isTelegramMode is false without a window (SSR / node)", () => {
