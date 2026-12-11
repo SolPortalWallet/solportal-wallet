@@ -69,18 +69,19 @@ describe("telegram mode visibility", () => {
   it("outside Telegram every More page opens as before, Assets doesn't exist, and every link out is allowed", () => {
     for (const r of ALL_ROUTES) assert.equal(moreRouteAllowed(r, false), true, r);
     assert.equal(moreRouteAllowed("assets", false), false);
+    assert.equal(moreRouteAllowed("solana-market", false), false);
     for (const url of ["https://solscan.io/tx/abc", "https://jup.ag/swap/SOL-USDC", "https://etherscan.io/address/0x1", "https://x.com/intent/post"]) {
       assert.equal(outboundLinkAllowed(url, false), true, url);
     }
   });
 
-  it("inside Telegram: TON-first Home, Home + More tabs only, and an Assets entry to the in-app Solana section", () => {
+  it("inside Telegram: TON-first Home, Home + Market + More tabs, and an Assets entry to the in-app Solana section", () => {
     const v = telegramVisibility(true);
-    assert.deepEqual([...v.tabs], ["home", "more"]);
+    assert.deepEqual([...v.tabs], ["home", "market", "more"]);
     assert.equal(v.tonHome, true);
     assert.equal(v.solanaHome, false);
     assert.equal(v.assetsEntry, true);
-    assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore") && !v.tabs.includes("market"));
+    assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore"));
   });
 
   it("inside Telegram the in-app Solana features are on: wallet, SOL → TON, swap, stake, cleanup, X-ray, Token Check", () => {
@@ -97,9 +98,9 @@ describe("telegram mode visibility", () => {
     }
   });
 
-  it("tabs: Explore and Market fall back to Home in Telegram; Swap opens as a screen (from Assets), not a tab", () => {
+  it("tabs: Explore falls back to Home in Telegram; Market is the TON-first screen; Swap opens from Assets, not a tab", () => {
     assert.equal(visibleTab("explore", true), "home");
-    assert.equal(visibleTab("market", true), "home");
+    assert.equal(visibleTab("market", true), "market");
     assert.equal(visibleTab("swap", true), "swap");
     assert.equal(visibleTab("more", true), "more");
     assert.equal(visibleTab("home", true), "home");
@@ -107,7 +108,7 @@ describe("telegram mode visibility", () => {
   });
 
   it("More pages in Telegram: only the allowlist opens, every other route is refused", () => {
-    const allowed: MoreRoute[] = ["root", "assets", "mainnet", "incinerator", "stake", "security", "support"];
+    const allowed: MoreRoute[] = ["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support"];
     for (const r of allowed) assert.equal(moreRouteAllowed(r, true), true, r);
     // Not a denylist: pages outside the allowlist stay shut even when nothing names them as hidden.
     for (const r of ALL_ROUTES.filter((route) => !allowed.includes(route))) assert.equal(moreRouteAllowed(r, true), false, r);

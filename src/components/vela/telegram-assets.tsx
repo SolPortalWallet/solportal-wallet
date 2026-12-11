@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { ArrowLeftRight, Flame, Layers, Repeat, ScanLine, ShieldCheck, WalletCards } from "lucide-react";
+import { ArrowLeftRight, BarChart3, Flame, Layers, Repeat, ScanLine, ShieldCheck, WalletCards } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
@@ -47,6 +47,7 @@ export function TelegramAssetsPage() {
               }}
             />
           ) : null}
+          <SettingsRow art="activity" icon={BarChart3} tone="gold" title="Solana Market" subtitle="Solana token prices, in the app" onClick={() => setMore("solana-market")} />
           {show.solanaStake ? (
             <SettingsRow art="stake" icon={Layers} tone="sky" title="Stake SOL" subtitle="Liquid staking in the app" onClick={() => setMore("stake")} />
           ) : null}

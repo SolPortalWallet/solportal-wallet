@@ -87,7 +87,8 @@ export type MoreRoute =
   | "rewards"
   | "claim-links"
   | "invite"
-  | "assets";
+  | "assets"
+  | "solana-market";
 export type Priority = "low" | "fast" | "protect";
 
 export type BrowserState = {

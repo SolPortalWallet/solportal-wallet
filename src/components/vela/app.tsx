@@ -6,6 +6,7 @@ import { BrowserView } from "@/components/vela/browser-view";
 import { ExploreView } from "@/components/vela/explore-view";
 import { HomeView } from "@/components/vela/home";
 import { MarketView } from "@/components/vela/market-view";
+import { TelegramMarketView } from "@/components/vela/telegram-market";
 import { MoreView } from "@/components/vela/more-view";
 import { Onboarding, TelegramOnboarding } from "@/components/vela/onboarding";
 import { Sheets } from "@/components/vela/sheets";
@@ -36,7 +37,7 @@ export function VelaApp() {
   const browser = useVela((state) => state.browser);
   const telegram = useTelegramMode();
   const show = telegramVisibility(telegram);
-  // Telegram mode: Explore / Market fall back to Home; Swap still opens (from Assets) but isn't a tab.
+  // Telegram mode: Explore falls back to Home, Market is the TON-first screen; Swap opens from Assets, not a tab.
   const shownTab: Tab = visibleTab(tab, telegram);
   const net = useWalletNetwork();
   // Synchronous read of the vault list (addresses only, no keys) so a mainnet-only user doesn't see
@@ -79,7 +80,7 @@ export function VelaApp() {
           {blank ? (
             <div className="px-5 pt-5 pb-6" />
           ) : inApp ? (
-            <WalletBody tab={shownTab} swapFromAssets={telegram && shownTab === "swap"} />
+            <WalletBody tab={shownTab} telegram={telegram} swapFromAssets={telegram && shownTab === "swap"} />
           ) : gate === "telegram-setup" ? (
             <TelegramOnboarding />
           ) : (
@@ -107,12 +108,12 @@ export function VelaApp() {
   );
 }
 
-function WalletBody({ tab, swapFromAssets = false }: { tab: Tab; swapFromAssets?: boolean }) {
+function WalletBody({ tab, telegram = false, swapFromAssets = false }: { tab: Tab; telegram?: boolean; swapFromAssets?: boolean }) {
   if (tab === "home") return <HomeView />;
   if (tab === "explore") return <ExploreView />;
   if (tab === "swap" && swapFromAssets) return <AssetsSwap />;
   if (tab === "swap") return <SwapView />;
-  if (tab === "market") return <MarketView />;
+  if (tab === "market") return telegram ? <TelegramMarketView /> : <MarketView />;
   return <MoreView />;
 }
 
@@ -130,7 +131,7 @@ function AssetsSwap() {
 function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab: Tab) => void }) {
   const items = TABS.filter((item) => tabs.includes(item.id));
   return (
-    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : "grid-cols-2"} border-t border-line bg-surface px-1`}>
+    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : items.length === 3 ? "grid-cols-3" : "grid-cols-2"} border-t border-line bg-surface px-1`}>
       {items.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
