@@ -8,11 +8,11 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_FEE_RESERVE_NANO, TON_VALID_SECONDS, checkTonComment, checkTonRecipient,
-  tonConfirmation, tonMatchingTx, type TonLandedTx,
+  TON_FEE_RESERVE_NANO, checkTonComment, checkTonRecipient,
+  tonConfirmation, tonMatchingTx, tonValidUntil, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 import { USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, usdtBalanceCheck, usdtConfirmation } from "@/lib/vela/ton-jetton";
-import { beginTonSend, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
+import { beginTonSend, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
 
 export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
 
@@ -83,7 +83,7 @@ export async function executeUsdtTransfer(
     const { state, wallet } = await fresh(api, input.from, input.amountUnits);
     if (input.expectedState && (state.seqno !== input.expectedState.seqno || state.state !== input.expectedState.state))
       throw new Error("The wallet changed since review. Nothing was sent — check activity and try again.");
-    const validUntil = (state.syncUtime ?? nowSeconds()) + TON_VALID_SECONDS;
+    const validUntil = tonValidUntil(state.syncUtime, nowSeconds());
     const queryId = deps.queryId?.() ?? (BigInt(Date.now()) << 20n) ^ BigInt(Math.floor(Math.random() * 2 ** 20));
     const sign = deps.sign ?? (async (args) => (await loadMainnet()).signTonJetton(args));
     const signed = await sign({
@@ -91,8 +91,7 @@ export async function executeUsdtTransfer(
       queryId, comment, seqno: state.seqno, validUntil, deploy: state.state === "uninitialized",
     });
     if (signed.from !== input.from) throw new Error("Wallet mismatch. Nothing was sent.");
-    const fee = (await api({ action: "fee", address: input.from, body: signed.body, initCode: signed.initCode, initData: signed.initData }).catch(() => ({ feeNano: null }))) as { feeNano: string | null };
-    if (fee.feeNano !== null && BigInt(fee.feeNano) > TON_FEE_RESERVE_NANO)
+    if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
     input.onPhase?.("sending");
     const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
@@ -101,9 +100,10 @@ export async function executeUsdtTransfer(
     // Jetton credit is asynchronous: allow well past outer expiry before calling unknown.
     const deadline = validUntil + 180;
     for (;;) {
-      const c = (await api({ action: "confirm", address: input.from }).catch(() => ({ seqno: null, txs: [] }))) as { seqno: number | null; txs: TonLandedTx[] };
-      const matched = tonMatchingTx(c.txs, state.lastLt, wallet.jettonWallet, USDT_GAS_NANO);
-      const outer = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds() });
+      const c = (await api({ action: "confirm", address: input.from, baselineLt: state.lastLt }).catch(() => ({ seqno: null, txs: [], windowComplete: false }))) as { seqno: number | null; txs: TonLandedTx[]; windowComplete?: boolean };
+      // Body-hash bound: a concurrent USDT send to someone else cannot match this outer message.
+      const matched = tonMatchingTx(c.txs, state.lastLt, wallet.jettonWallet, USDT_GAS_NANO, signed.bodyHash);
+      const outer = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds(), windowComplete: c.windowComplete === true });
       const current = matched ? await fetchUsdtWallet(input.from, api) : null;
       const status = usdtConfirmation({
         outer, beforeUnits: BigInt(wallet.units), amountUnits: input.amountUnits,

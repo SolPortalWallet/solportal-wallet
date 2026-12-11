@@ -195,7 +195,26 @@ export type TonTransferArgs = {
   /** Include StateInit (account uninitialized). Decided by account state, never seqno alone. */
   deploy: boolean;
 };
-export type SignedTonTransfer = { boc: string; body: string; initCode: string | null; initData: string | null; from: string };
+/**
+ * `estimateBody` is the same wallet body with a 64-byte ZERO signature, for fee estimation
+ * only (Toncenter ignore_chksig) — the signed body never leaves the device before broadcast,
+ * so an estimator/server cannot broadcast an approved-but-aborted send. `bodyHash` is the hex
+ * cell hash of the real signed body, used to bind confirmation to this exact message
+ * (Toncenter in_msg.body_hash); a hash alone cannot be broadcast.
+ */
+export type SignedTonTransfer = { boc: string; estimateBody: string; bodyHash: string; initCode: string | null; initData: string | null; from: string };
+
+/**
+ * Signed-message expiry must sit near DEVICE time, whatever an RPC claimed the time was:
+ * a far-future sync_utime must not mint a long-lived signed message that can be withheld
+ * and broadcast later, and a past one is refused instead of signing a dead message.
+ * Same window as TON Connect (now-30 .. now+300); clients ask for about now+120.
+ */
+function assertTonExpiry(validUntil: number): void {
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(validUntil) || validUntil <= now - 30 || validUntil > now + 300)
+    throw new Error("Bad message expiry. Nothing was sent — check the device clock and try again.");
+}
 
 /** Sign one native transfer with a raw 32-byte TON key. Exported for vectors; app code uses the phrase path. */
 export async function signTonTransferWithKey(privateKey: Uint8Array, args: TonTransferArgs): Promise<SignedTonTransfer> {
@@ -203,7 +222,7 @@ export async function signTonTransferWithKey(privateKey: Uint8Array, args: TonTr
   const c = checkTonComment(args.comment);
   if (!c.ok) throw new Error(c.error);
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
-  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= 0) throw new Error("Bad message expiry.");
+  assertTonExpiry(args.validUntil);
   if (args.destination.trim().length !== 48) throw new Error("Use the full TON wallet address (EQ… or UQ…), not the raw form.");
   const g = globalThis as { Buffer?: unknown };
   if (!g.Buffer) g.Buffer = Buffer;
@@ -237,9 +256,10 @@ export async function signTonTransferWithKey(privateKey: Uint8Array, args: TonTr
     }))));
   const signature = ed25519.sign(signing.endCell().hash(), privateKey);
   const body = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const estimateBody = ton.beginCell().storeBuffer(Buffer.alloc(64)).storeBuilder(signing).endCell(); // zero signature: fee estimate only
   const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: ton.Address.parse(from), init, body }))).endCell();
   return {
-    boc: msg.toBoc().toString("base64"), body: body.toBoc().toString("base64"),
+    boc: msg.toBoc().toString("base64"), estimateBody: estimateBody.toBoc().toString("base64"), bodyHash: body.hash().toString("hex"),
     initCode: init ? code.toBoc().toString("base64") : null,
     initData: init ? data.toBoc().toString("base64") : null, from,
   };
@@ -284,7 +304,7 @@ export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJett
   const c = checkTonComment(args.comment);
   if (!c.ok) throw new Error(c.error);
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
-  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= 0) throw new Error("Bad message expiry.");
+  assertTonExpiry(args.validUntil);
   if (args.queryId < 0n || args.queryId >= 2n ** 64n) throw new Error("Bad query id.");
   const g = globalThis as { Buffer?: unknown };
   if (!g.Buffer) g.Buffer = Buffer;
@@ -335,9 +355,10 @@ export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJett
     }))));
   const signature = ed25519.sign(signing.endCell().hash(), privateKey);
   const body = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const estimateBody = ton.beginCell().storeBuffer(Buffer.alloc(64)).storeBuilder(signing).endCell(); // zero signature: fee estimate only
   const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: own, init, body }))).endCell();
   return {
-    boc: msg.toBoc().toString("base64"), body: body.toBoc().toString("base64"),
+    boc: msg.toBoc().toString("base64"), estimateBody: estimateBody.toBoc().toString("base64"), bodyHash: body.hash().toString("hex"),
     initCode: init ? code.toBoc().toString("base64") : null,
     initData: init ? data.toBoc().toString("base64") : null, from,
   };
@@ -785,9 +806,10 @@ export async function signTonConnectWithKey(privateKey: Uint8Array, args: TonCon
   }
   const signature = ed25519.sign(signing.endCell().hash(), privateKey);
   const body = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const estimateBody = ton.beginCell().storeBuffer(Buffer.alloc(64)).storeBuilder(signing).endCell(); // zero signature: fee estimate only
   const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: ton.Address.parse(from), init, body }))).endCell();
   return {
-    boc: msg.toBoc().toString("base64"), body: body.toBoc().toString("base64"),
+    boc: msg.toBoc().toString("base64"), estimateBody: estimateBody.toBoc().toString("base64"), bodyHash: body.hash().toString("hex"),
     initCode: init ? code.toBoc().toString("base64") : null,
     initData: init ? data.toBoc().toString("base64") : null, from,
   };

@@ -172,7 +172,7 @@ describe("TON Connect signer", () => {
       ],
       usdtJettonWallet: null, seqno: 0, validUntil: now() + 120, deploy: true,
     });
-    assert.equal(ton.Cell.fromBase64(signed.body).refs.length, 2);
+    assert.equal(ton.Cell.fromBase64(signed.estimateBody).refs.length, 2);
     assert.ok(signed.initCode && signed.initData);
     assert.equal(ton.Cell.fromBoc(Buffer.from(signed.boc, "base64")).length, 1);
   });

@@ -83,16 +83,37 @@ export type TonBroadcastOutcome = "accepted" | "rejected" | "unknown";
 
 /**
  * Send mode 3 ignores action-phase errors, so a seqno bump alone is not success: confirmation
- * also requires a landed transaction after the baseline whose out message matches the exact
- * destination and value. Seqno moved with no matching out message is a failed send. An
- * ambiguous broadcast is never rebuilt or retried with a new seqno; the caller polls until
- * confirmed, failed, or the signed message has expired.
+ * requires a landed transaction after the baseline whose incoming body hash is THIS signed
+ * message's body hash (Toncenter in_msg.body_hash, the cell hash of the body) AND whose out
+ * message matches the exact destination and value. A concurrent same-destination/same-value
+ * send from another app therefore cannot confirm this attempt. "Failed" additionally needs a
+ * COMPLETE transaction window back to the baseline: a truncated window (busy wallet, the
+ * landed send pushed out) or a failed transaction read is unknown, never failed, so nobody
+ * is invited to pay twice on a window that may simply not contain the send. An ambiguous
+ * broadcast is never rebuilt or retried with a new seqno; the caller polls until confirmed,
+ * failed, expired or unknown.
  */
-export type TonLandedTx = { lt: string; hash: string; outs: { destination: string; valueNano: string }[] };
-export function tonMatchingTx(txs: TonLandedTx[], baselineLt: string, destination: string, amountNano: bigint): TonLandedTx | null {
+/** Transactions read per confirmation poll (Toncenter maximum). One call, same as before. */
+export const TON_CONFIRM_LIMIT = 100;
+
+/**
+ * A confirmation window is complete only when the read succeeded, nothing malformed was
+ * dropped, and it provably reaches the baseline: the baseline transaction itself is in
+ * the list, or there was no baseline (first send) and the whole short history came back.
+ * Anything else may simply not contain the send, so it can never prove "failed".
+ */
+export function tonWindowComplete(txs: TonLandedTx[], baselineLt: string | null, readOk: boolean): boolean {
+  if (!readOk || baselineLt === null || !/^\d{1,30}$/.test(baselineLt) || txs.length === 0) return false;
+  const baseline = BigInt(baselineLt);
+  if (baseline === 0n) return txs.length < TON_CONFIRM_LIMIT;
+  return txs.some((t) => /^\d+$/.test(t.lt) && BigInt(t.lt) <= baseline);
+}
+
+export type TonLandedTx = { lt: string; hash: string; inBodyHash: string | null; outs: { destination: string; valueNano: string }[] };
+export function tonMatchingTx(txs: TonLandedTx[], baselineLt: string, destination: string, amountNano: bigint, bodyHash: string): TonLandedTx | null {
   const want = tonAddressIdentity(destination);
-  if (!want) return null;
-  return txs.find((t) => /^\d+$/.test(t.lt) && BigInt(t.lt) > BigInt(baselineLt || "0") &&
+  if (!want || !/^[0-9a-f]{64}$/.test(bodyHash)) return null;
+  return txs.find((t) => /^\d+$/.test(t.lt) && BigInt(t.lt) > BigInt(baselineLt || "0") && t.inBodyHash === bodyHash &&
     t.outs.some((o) => tonAddressIdentity(o.destination) === want && o.valueNano === amountNano.toString())) ?? null;
 }
 export function tonConfirmation(args: {
@@ -101,9 +122,12 @@ export function tonConfirmation(args: {
   matched: boolean;
   validUntil: number;
   nowSeconds: number;
+  /** True only when the transaction read succeeded and reached back to the baseline lt. */
+  windowComplete?: boolean;
 }): "confirmed" | "failed" | "pending" | "expired" | "unknown" {
   if (args.matched) return "confirmed";
-  if (args.currentSeqno !== null && args.currentSeqno > args.signedSeqno && args.nowSeconds > args.validUntil + 30) return "failed";
+  if (args.currentSeqno !== null && args.currentSeqno > args.signedSeqno && args.nowSeconds > args.validUntil + 30)
+    return args.windowComplete ? "failed" : "unknown";
   // A small grace past valid_until for clock and indexer lag before calling it expired.
   // Expiry needs proof the seqno never moved: a failed seqno read (null, e.g. a 429,
   // timeout or 5xx) or a stale one below the signed seqno says nothing about whether the
@@ -113,4 +137,16 @@ export function tonConfirmation(args: {
     return args.nowSeconds > args.validUntil + 30 ? "expired" : "pending";
   if (args.currentSeqno !== null && args.currentSeqno > args.signedSeqno) return "pending";
   return args.nowSeconds > args.validUntil + 90 ? "unknown" : "pending";
+}
+
+/**
+ * Message expiry from RPC time, sanity-checked against the device clock. sync_utime is
+ * only used when it is within a minute of device time; a far-off value (malicious or
+ * buggy RPC, or a wrong device clock) refuses before signing rather than minting a
+ * long-lived or already-dead signed message. The signer re-bounds this independently.
+ */
+export function tonValidUntil(syncUtime: number | null, nowSeconds: number): number {
+  if (syncUtime !== null && (!Number.isSafeInteger(syncUtime) || Math.abs(syncUtime - nowSeconds) > 60))
+    throw new Error("TON time and this device's clock disagree. Nothing was sent — check the device clock and try again.");
+  return (syncUtime ?? nowSeconds) + TON_VALID_SECONDS;
 }

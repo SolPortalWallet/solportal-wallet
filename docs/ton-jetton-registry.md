@@ -42,3 +42,18 @@ itself enable sending.
 Beta caps stay 75 TON / 50 USDT until Joe changes them. Toncenter is trusted
 transport for get-methods and the indexer; do not claim a second-RPC cross-check
 until one is built and tested.
+
+**Known residual — jetton-wallet identity (2026-12-11 internal audit, A-M4).**
+Toncenter is trusted for asset identity, not merely availability. The honest path
+derives the sender's USDT wallet through the pinned master's `get_wallet_address`
+and checks `get_wallet_data` owner + master, failing closed on frozen/malformed —
+but every one of those answers comes from Toncenter, and the signer does not
+independently derive the wallet. A lying RPC could name the user's wallet for a
+different jetton and fabricate the checks, moving up to 50,000,000 elementary
+units of that other asset (or the 0.1 TON gas) to the displayed recipient; it
+cannot raise the unit/TON caps or change the recipient. Closing this needs the
+USDT jetton wallet derived locally from pinned wallet code/data constants, proven
+against on-chain vectors recorded here first (code hash, data layout, sample
+owner → wallet addresses from more than one source). Those constants are not yet
+proven in this repo, so none are guessed in; until that review lands, do not claim
+the jetton wallet is independently verified.

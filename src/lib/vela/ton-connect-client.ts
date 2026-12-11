@@ -21,7 +21,7 @@ import {
 } from "@/lib/vela/ton-connect";
 import { bytesOfB64, decryptTonConnectMessage, encryptTonConnectMessage } from "@/lib/vela/ton-connect-crypto";
 import { TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
-import { beginTonSend, endTonSend, tonSendApi, type TonSendApi, type TonWalletState } from "@/lib/vela/ton-send-client";
+import { beginTonSend, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonWalletState } from "@/lib/vela/ton-send-client";
 import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
 
 export const TON_CONNECT_SESSIONS_KEY = "solportal.ton-connect.sessions.v1";
@@ -130,13 +130,14 @@ export async function readUsdt(tonAddress: string, api: TonSendApi = tonSendApi)
 export type TonConnectExecuteDeps = {
   api?: TonSendApi;
   nowSeconds?: () => number;
+  sleep?: (ms: number) => Promise<void>;
   sign?: (args: {
     messages: TonConnectTxRequest["messages"];
     usdtJettonWallet: string | null;
     seqno: number;
     validUntil: number;
     deploy: boolean;
-  }) => Promise<{ boc: string; body: string; initCode: string | null; initData: string | null; from: string }>;
+  }) => Promise<SignedTonMessage>;
 };
 
 /**
@@ -176,8 +177,10 @@ export async function executeTonConnectTx(
       deploy: state.state === "uninitialized",
     });
     if (signed.from !== args.tonAddress) throw new TonConnectError(0, "Wallet mismatch. Nothing was sent.");
-    const fee = (await api({ action: "fee", address: args.tonAddress, body: signed.body, initCode: signed.initCode, initData: signed.initData }).catch(() => ({ feeNano: null }))) as { feeNano: string | null };
-    if (fee.feeNano !== null && (BigInt(fee.feeNano) > TON_CONNECT_MAX_FEE_NANO || balance < total + BigInt(fee.feeNano)))
+    // Zero-signature estimate only, fail-closed: no estimate, no broadcast.
+    const feeNano = await checkedTonFeeNano(api, args.tonAddress, signed, deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))
+      .catch((e: unknown) => { throw new TonConnectError(0, e instanceof Error ? e.message : "Couldn't check the TON network fee, so nothing was sent."); });
+    if (feeNano > TON_CONNECT_MAX_FEE_NANO || balance < total + feeNano)
       throw new TonConnectError(0, "The estimated network fee is unusually high, so nothing was sent.");
     const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
     if (outcome === "rejected") throw new TonConnectError(0, "TON refused the message. Nothing was sent.");

@@ -13,8 +13,8 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, TON_VALID_SECONDS, checkTonComment,
-  checkTonRecipient, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx,
+  TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonComment,
+  checkTonRecipient, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx, tonValidUntil,
   type TonAccountState, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 
@@ -30,7 +30,26 @@ export type TonWalletState = {
 /** One /api/ton-send call. Injectable so tests never touch the network. */
 export type TonSendApi = (body: Record<string, unknown>) => Promise<unknown>;
 
-export type SignedTonMessage = { boc: string; body: string; initCode: string | null; initData: string | null; from: string };
+/** estimateBody carries a zero signature; bodyHash binds confirmation. The signed body itself never leaves the keystore except inside the broadcast BoC. */
+export type SignedTonMessage = { boc: string; estimateBody: string; bodyHash: string; initCode: string | null; initData: string | null; from: string };
+
+/**
+ * The fee estimate, fail-closed. Only the zero-signature estimate body is sent (the server
+ * refuses anything else and estimates with ignore_chksig), so the estimator can never
+ * broadcast the send. A missing/malformed estimate is retried briefly — anonymous
+ * Toncenter is about 1 rps and the state reads just spent calls — then the send is refused
+ * before broadcast rather than skipping the fee ceiling the review screen promised.
+ */
+export async function checkedTonFeeNano(
+  api: TonSendApi, address: string, signed: SignedTonMessage, sleep: (ms: number) => Promise<void>,
+): Promise<bigint> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt) await sleep(1_100);
+    const fee = (await api({ action: "fee", address, body: signed.estimateBody, initCode: signed.initCode, initData: signed.initData }).catch(() => null)) as { feeNano?: unknown } | null;
+    if (typeof fee?.feeNano === "string" && /^\d{1,40}$/.test(fee.feeNano)) return BigInt(fee.feeNano);
+  }
+  throw new Error("Couldn't check the TON network fee, so nothing was sent. Try again in a minute.");
+}
 
 export type TonTransferDeps = {
   api?: TonSendApi;
@@ -150,7 +169,7 @@ export async function executeTonTransfer(
     if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send.");
     const bal = tonBalanceCheck(input.amountNano, BigInt(state.balanceNano));
     if (!bal.ok) throw new Error(bal.error);
-    const validUntil = (state.syncUtime ?? nowSeconds()) + TON_VALID_SECONDS;
+    const validUntil = tonValidUntil(state.syncUtime, nowSeconds());
     const sign = deps.sign ?? (async (args) => (await loadMainnet()).signTonTransfer(args));
     const signed = await sign({
       destination: to,
@@ -162,8 +181,7 @@ export async function executeTonTransfer(
       deploy: state.state === "uninitialized",
     });
     if (signed.from !== input.from) throw new Error("Wallet mismatch. Nothing was sent.");
-    const fee = (await api({ action: "fee", address: input.from, body: signed.body, initCode: signed.initCode, initData: signed.initData }).catch(() => ({ feeNano: null }))) as { feeNano: string | null };
-    if (fee.feeNano !== null && BigInt(fee.feeNano) > TON_FEE_RESERVE_NANO)
+    if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
     input.onPhase?.("sending");
     const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
@@ -171,9 +189,9 @@ export async function executeTonTransfer(
     if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     for (;;) {
-      const c = (await api({ action: "confirm", address: input.from }).catch(() => ({ seqno: null, txs: [] }))) as { seqno: number | null; txs: TonLandedTx[] };
-      const matched = tonMatchingTx(c.txs, state.lastLt, to, input.amountNano);
-      const status = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds() });
+      const c = (await api({ action: "confirm", address: input.from, baselineLt: state.lastLt }).catch(() => ({ seqno: null, txs: [], windowComplete: false }))) as { seqno: number | null; txs: TonLandedTx[]; windowComplete?: boolean };
+      const matched = tonMatchingTx(c.txs, state.lastLt, to, input.amountNano, signed.bodyHash);
+      const status = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds(), windowComplete: c.windowComplete === true });
       if (status === "confirmed") return { status, hash: matched!.hash, lt: matched!.lt, tx: matched! };
       if (status !== "pending") return { status };
       await sleep(4_000); // pending, including the extra minute while the seqno read keeps failing

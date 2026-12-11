@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** USDT jetton: pure policy, signer vectors decoded back, server read with a fake
  * Toncenter (live-captured v3 shape), client with a fake API. No network, no funds. */
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Address, Cell, beginCell, loadMessage, loadMessageRelaxed } from "@ton/core";
 import { USDT_MASTER, USDT_SEND_CAP_UNITS, formatUsdt, parseUsdtAmount, usdtBalanceCheck, usdtConfirmation } from "./ton-jetton.ts";
@@ -40,6 +40,10 @@ describe("USDT policy", () => {
 describe("USDT signer", () => {
   const key = new Uint8Array(32).fill(1);
   const base = { jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1", seqno: 3, validUntil: 2_000_000_000, deploy: false };
+  // The signer bounds expiry to device time; pin the clock to the vector's moment.
+  const realNow = Date.now;
+  before(() => { Date.now = () => (2_000_000_000 - 120) * 1000; });
+  after(() => { Date.now = realNow; });
   it("cap enforced in the signer, boundary exact", async () => {
     await assert.rejects(signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS + 1n }), /50 USDT/);
     assert.ok((await signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS })).boc);
@@ -75,6 +79,7 @@ describe("USDT signer", () => {
     assert.ok(s.boc);
     await assert.rejects(signTonJettonWithKey(key, { ...base, destination: s.from }), /own TON/);
     await assert.rejects(signTonJettonWithKey(key, { ...base, jettonWallet: "0:" + "a".repeat(64) }), /full TON/);
+    await assert.rejects(signTonJettonWithKey(key, { ...base, validUntil: base.validUntil + 86_400 }), /Bad message expiry/);
   });
 });
 
@@ -120,7 +125,7 @@ describe("executeUsdtTransfer", () => {
       usdt: (n) => ({ jettonWallet: JW, units: n === 1 ? "40000000" : "27500000", deployed: true }),
       fee: () => ({ feeNano: "5000000" }),
       broadcast: () => ({ outcome: "accepted" }),
-      confirm: () => ({ seqno: 4, txs: [{ lt: "11", hash: "b".repeat(64), outs: [{ destination: JW, valueNano: "100000000" }] }] }),
+      confirm: () => ({ seqno: 4, windowComplete: true, txs: [{ lt: "11", hash: "b".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "100000000" }] }] }),
       ...over,
     };
     return {
@@ -130,7 +135,7 @@ describe("executeUsdtTransfer", () => {
           const a = String(body.action); const n = (counts.get(a) ?? 0) + 1; counts.set(a, n);
           return replies[a]!(n);
         },
-        sign: async () => ({ boc: "BOC", body: "BODY", initCode: null, initData: null, from: FROM }),
+        sign: async () => ({ boc: "BOC", estimateBody: "UNSIGNED", bodyHash: "c".repeat(64), initCode: null, initData: null, from: FROM }),
         sleep: async (ms: number) => { now += ms / 1000; },
         nowSeconds: () => now,
         queryId: () => 7n,
@@ -152,6 +157,17 @@ describe("executeUsdtTransfer", () => {
     const r = await executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, h.deps);
     assert.equal(r.status, "unknown");
     assert.equal(h.count("broadcast"), 1);
+  });
+  it("no fee estimate means no broadcast; a concurrent USDT send cannot confirm this one", async () => {
+    const missing = harness({ fee: () => ({ feeNano: null }) });
+    await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, missing.deps), /Couldn't check the TON network fee/);
+    assert.equal(missing.count("broadcast"), 0);
+    const concurrent = harness({
+      confirm: () => ({ seqno: 4, windowComplete: true, txs: [
+        { lt: "11", hash: "b".repeat(64), inBodyHash: "e".repeat(64), outs: [{ destination: JW, valueNano: "100000000" }] },
+        { lt: "10", hash: "d".repeat(64), inBodyHash: null, outs: [] }] }),
+    });
+    assert.equal((await executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, concurrent.deps)).status, "failed");
   });
   it("insufficient USDT or gas throws before signing", async () => {
     const low = harness({ usdt: () => ({ jettonWallet: JW, units: "1", deployed: true }) });

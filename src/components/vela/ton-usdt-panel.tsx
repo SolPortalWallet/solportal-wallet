@@ -66,7 +66,7 @@ export function TonUsdtPanel({ from, onDone }: { from: string; onDone: () => voi
         <div><dt className="text-xs text-muted">To</dt><dd className="font-mono text-xs break-all">{review.to}</dd></div>
         <div><dt className="text-xs text-muted">Amount</dt><dd className="font-semibold">{formatUsdt(review.amountUnits.toString())} USDT on TON</dd></div>
         {review.comment ? <div><dt className="text-xs text-muted">Comment (public)</dt><dd className="break-words">{review.comment}</dd></div> : null}
-        <div><dt className="text-xs text-muted">Gas and fee</dt><dd>0.1 TON attached for jetton gas, unused gas comes back. The network fee is checked before broadcast and the send is refused if the estimate is over 0.05 TON.</dd></div>
+        <div><dt className="text-xs text-muted">Gas and fee</dt><dd>0.1 TON attached for jetton gas, unused gas comes back. The network fee is estimated before broadcast and the send is refused if the estimate is over 0.05 TON or can't be checked.</dd></div>
         <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {USDT_SEND_CAP} USDT per send.</dd></div>
       </dl>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}

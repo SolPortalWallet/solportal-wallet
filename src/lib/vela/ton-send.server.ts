@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * POST /api/ton-send: uncached Toncenter v2 proxy for native TON sending (state/seqno, fee
- * estimate, broadcast, confirmation). Signing happens on the device; the only thing that passes
- * through here is a signed public message, which this server can withhold but not alter.
+ * estimate, broadcast, confirmation). Signing happens on the device; a signed message passes
+ * through here only as the broadcast BoC (fee estimates are zero-signature bodies, enforced
+ * below), which this server can withhold but not alter.
  * No secrets, no comments or addresses logged, bounded inputs, own rate limits. The optional
  * TONCENTER_API_KEY is read if the owner has set it (anonymous Toncenter is 1 rps, so polling
  * can be slow without it); this code never changes environment or hosting settings.
@@ -13,7 +14,7 @@ import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { pinnedJetton, type PinnedJetton } from "@/lib/vela/ton-jetton-registry";
-import type { TonAccountState, TonBroadcastOutcome, TonLandedTx } from "@/lib/vela/ton-send";
+import { TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -70,8 +71,8 @@ export function parseLandedTxs(json: unknown): TonLandedTx[] {
   const j = json as { ok?: unknown; result?: unknown } | null;
   if (j?.ok !== true || !Array.isArray(j.result)) return [];
   const out: TonLandedTx[] = [];
-  for (const raw of j.result.slice(0, 10)) {
-    const t = raw as { transaction_id?: { lt?: unknown; hash?: unknown }; out_msgs?: unknown };
+  for (const raw of j.result.slice(0, TON_CONFIRM_LIMIT)) {
+    const t = raw as { transaction_id?: { lt?: unknown; hash?: unknown }; in_msg?: { body_hash?: unknown }; out_msgs?: unknown };
     const lt = typeof t?.transaction_id?.lt === "string" && /^\d{1,30}$/.test(t.transaction_id.lt) ? t.transaction_id.lt : null;
     const hash = typeof t?.transaction_id?.hash === "string" ? base64ToHex(t.transaction_id.hash) : null;
     if (!lt || !hash) continue;
@@ -81,9 +82,29 @@ export function parseLandedTxs(json: unknown): TonLandedTx[] {
       return typeof o?.destination === "string" && o.destination.length <= 80 && valueNano !== null
         ? [{ destination: o.destination, valueNano }] : [];
     });
-    out.push({ lt, hash, outs });
+    // in_msg.body_hash is the cell hash of the incoming body (verified against live
+    // Toncenter answers 2026-12-11): it binds a landed tx to the exact signed message.
+    const inBodyHash = typeof t?.in_msg?.body_hash === "string" ? base64ToHex(t.in_msg.body_hash) : null;
+    out.push({ lt, hash, inBodyHash, outs });
   }
   return out;
+}
+
+/**
+ * True only for a wallet body whose first 64 bytes (the v4 signature slot) are all zero.
+ * Fee estimation must never receive a signed body: signed body + address + init cells are
+ * enough to reconstruct and broadcast the message, so a signed-looking body is refused
+ * here even if a client bug sent one. Malformed cells are refused too.
+ */
+export async function isUnsignedTonBody(bodyB64: string): Promise<boolean> {
+  try {
+    const ton = await import("@ton/core");
+    const cells = ton.Cell.fromBoc(Buffer.from(bodyB64, "base64"));
+    if (cells.length !== 1) return false;
+    const slice = cells[0]!.beginParse();
+    if (slice.remainingBits < 512) return false;
+    return slice.loadBuffer(64).every((b) => b === 0);
+  } catch { return false; }
 }
 
 /** Only an explicit upstream refusal is rejected; timeouts/5xx/429 are unknown and must be polled, never rebuilt. */
@@ -178,9 +199,11 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     return json({ ...own, seqno, destinationState });
   }
   if (b.action === "fee" && address && typeof b.body === "string" && b.body.length <= 4096 && B64.test(b.body)) {
+    if (!(await isUnsignedTonBody(b.body))) return json({ error: "Fee estimates take an unsigned message only." }, 400);
     const cell = (v: unknown) => (typeof v === "string" && v.length <= 4096 && B64.test(v) ? v : undefined);
     const r = result(await toncenter(deps, "estimateFee", {
-      address, body: b.body, init_code: cell(b.initCode), init_data: cell(b.initData), ignore_chksig: false,
+      // ignore_chksig: the body carries a zero signature by design (checked above).
+      address, body: b.body, init_code: cell(b.initCode), init_data: cell(b.initData), ignore_chksig: true,
     }));
     const fees = r?.source_fees as Record<string, unknown> | undefined;
     const parts = fees ? ["in_fwd_fee", "storage_fee", "gas_fee", "fwd_fee"].map((k) => nano(fees[k])) : [];
@@ -191,11 +214,16 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   }
   if (b.action === "confirm" && address) {
     const own = await account(deps, address);
-    const txs = await toncenter(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=10&archival=false`);
+    const raw = await toncenter(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
+    const txs = parseLandedTxs(raw?.json);
+    const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
+    // Complete only on a good read with nothing malformed dropped, reaching the baseline.
+    const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;
+    const baselineLt = typeof b.baselineLt === "string" && /^\d{1,30}$/.test(b.baselineLt) ? b.baselineLt : null;
     return json({
       seqno: own ? await seqnoOf(deps, address, own.state) : null,
       state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,
-      txs: parseLandedTxs(txs?.json),
+      txs, windowComplete: tonWindowComplete(txs, baselineLt, readOk),
     });
   }
   if (b.action === "usdt" && address) {

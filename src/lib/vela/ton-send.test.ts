@@ -1,12 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   TON_SEND_CAP_NANO, assertTonSendCap, checkTonComment, checkTonRecipient, parseTonAmount, tonBalanceCheck,
-  tonBounceFlag, tonConfirmation, tonMatchingTx,
+  tonBounceFlag, tonConfirmation, tonMatchingTx, tonValidUntil, tonWindowComplete,
 } from "./ton-send.ts";
 import { signTonTransferWithKey } from "./mainnet-multichain.ts";
-import { broadcastOutcome, parseLandedTxs, parseTonState } from "./ton-send.server.ts";
+import { broadcastOutcome, isUnsignedTonBody, parseLandedTxs, parseTonState } from "./ton-send.server.ts";
 
 const DEST = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY"; // public abandon-phrase vector
 describe("TON send policy", () => {
@@ -61,10 +61,15 @@ describe("TON send policy", () => {
     assert.equal(tonBalanceCheck(1_000_000_000n, 1_050_000_000n).ok, true);
   });
   it("confirmation needs the landed out message, not just a seqno bump", () => {
-    const txs = [{ lt: "11", hash: "a".repeat(64), outs: [{ destination: DEST, valueNano: "1500000000" }] }];
-    assert.ok(tonMatchingTx(txs, "10", DEST, 1_500_000_000n));
-    assert.equal(tonMatchingTx(txs, "11", DEST, 1_500_000_000n), null); // baseline
-    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200 }), "failed");
+    const bodyHash = "c".repeat(64);
+    const txs = [{ lt: "11", hash: "a".repeat(64), inBodyHash: bodyHash, outs: [{ destination: DEST, valueNano: "1500000000" }] }];
+    assert.ok(tonMatchingTx(txs, "10", DEST, 1_500_000_000n, bodyHash));
+    assert.equal(tonMatchingTx(txs, "11", DEST, 1_500_000_000n, bodyHash), null); // baseline
+    assert.equal(tonMatchingTx(txs, "10", DEST, 1_500_000_000n, "e".repeat(64)), null, "another message, same destination and value");
+    assert.equal(tonMatchingTx([{ ...txs[0]!, inBodyHash: null }], "10", DEST, 1_500_000_000n, bodyHash), null, "no body hash, no confirmation");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200, windowComplete: true }), "failed");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200, windowComplete: false }), "unknown", "truncated window is never failed");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200 }), "unknown", "completeness must be proven");
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 1, matched: false, validUntil: 100, nowSeconds: 200 }), "expired");
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: true, validUntil: 100, nowSeconds: 90 }), "confirmed");
   });
@@ -76,7 +81,7 @@ describe("TON send policy", () => {
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: false, validUntil: 100, nowSeconds: 200 }), "unknown");
     // Only a successful read showing the seqno never moved is expired.
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 1, matched: false, validUntil: 100, nowSeconds: 200 }), "expired");
-    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200 }), "failed");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200, windowComplete: true }), "failed");
     // A landed matching transaction confirms even when the seqno read failed.
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: true, validUntil: 100, nowSeconds: 200 }), "confirmed");
   });
@@ -88,7 +93,22 @@ describe("TON send policy", () => {
     assert.equal(broadcastOutcome({ status: 200, json: { ok: true } }), "accepted");
     assert.equal(parseTonState("nonexist"), "uninitialized");
     assert.deepEqual(parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, out_msgs: [{ destination: DEST, value: "7" }] }] }),
-      [{ lt: "5", hash: "0".repeat(64), outs: [{ destination: DEST, valueNano: "7" }] }]);
+      [{ lt: "5", hash: "0".repeat(64), inBodyHash: null, outs: [{ destination: DEST, valueNano: "7" }] }]);
+    const bodyHash = Buffer.alloc(32, 3);
+    assert.equal(parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, in_msg: { body_hash: bodyHash.toString("base64") }, out_msgs: [] }] })[0]!.inBodyHash, bodyHash.toString("hex"));
+  });
+  it("window completeness needs the baseline; RPC time is sanity-checked", () => {
+    const tx = (lt: string) => ({ lt, hash: "a".repeat(64), inBodyHash: null, outs: [] });
+    assert.equal(tonWindowComplete([tx("11"), tx("10")], "10", true), true);
+    assert.equal(tonWindowComplete([tx("11")], "10", true), false, "never reached the baseline");
+    assert.equal(tonWindowComplete([tx("11"), tx("10")], "10", false), false, "failed read");
+    assert.equal(tonWindowComplete([], "0", true), false, "empty proves nothing");
+    assert.equal(tonWindowComplete([tx("11")], "0", true), true, "first send, short history");
+    assert.equal(tonWindowComplete([tx("11")], null, true), false);
+    assert.equal(tonValidUntil(1_030, 1_000), 1_150);
+    assert.equal(tonValidUntil(null, 1_000), 1_120);
+    assert.throws(() => tonValidUntil(1_000 + 86_400, 1_000), /clock disagree/);
+    assert.throws(() => tonValidUntil(1_000 - 61, 1_000), /clock disagree/);
   });
 });
 
@@ -97,6 +117,10 @@ describe("v4R2 signed message vectors", () => {
   // 0x01, walletId 698983191, mode 3, 1.5 TON, comment "hi ✓", valid_until 1800000000).
   const key = new Uint8Array(32).fill(1);
   const base = { destination: DEST, amountNano: 1_500_000_000n, bounce: false, comment: "hi ✓", validUntil: 1_800_000_000 };
+  // The signer bounds expiry to device time; pin the clock to the vector's moment.
+  const realNow = Date.now;
+  before(() => { Date.now = () => (1_800_000_000 - 120) * 1000; });
+  after(() => { Date.now = realNow; });
   it("active wallet, seqno 7, no StateInit", async () => {
     const s = await signTonTransferWithKey(key, { ...base, seqno: 7, deploy: false });
     assert.equal(s.from, "UQDvr_S6wiD4iy6Y6x2c_8yjv-O2bs4xp9bFiQ0w39evpYZV");
@@ -111,5 +135,23 @@ describe("v4R2 signed message vectors", () => {
   it("signer refuses over-cap, raw and testnet-shaped input", async () => {
     await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, amountNano: TON_SEND_CAP_NANO + 1n }), /75 TON/);
     await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, destination: "0:" + "a".repeat(64) }), /full TON/);
+  });
+  it("signer refuses far-future and past expiry, whatever the RPC said", async () => {
+    const now = 1_800_000_000 - 120;
+    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, validUntil: now + 86_400 }), /Bad message expiry/);
+    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, validUntil: now - 600 }), /Bad message expiry/);
+    assert.ok((await signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, validUntil: now + 300 })).boc);
+  });
+  it("the estimate body is unsigned and the server refuses a signed one", async () => {
+    const s = await signTonTransferWithKey(key, { ...base, seqno: 7, deploy: false });
+    const { Cell, loadMessage } = await import("@ton/core");
+    const signedBody = loadMessage(Cell.fromBase64(s.boc).beginParse()).body;
+    assert.equal(s.bodyHash, signedBody.hash().toString("hex"), "confirmation binds to the real body");
+    const estimate = Cell.fromBase64(s.estimateBody);
+    assert.ok(estimate.beginParse().loadBuffer(64).every((b) => b === 0), "zero signature");
+    assert.deepEqual(estimate.refs.map((c) => c.hash().toString("hex")), signedBody.refs.map((c) => c.hash().toString("hex")), "same messages, so the estimate is for this send");
+    assert.equal(await isUnsignedTonBody(s.estimateBody), true);
+    assert.equal(await isUnsignedTonBody(signedBody.toBoc().toString("base64")), false, "a signed body never reaches the estimator");
+    assert.equal(await isUnsignedTonBody("bm90IGEgY2VsbA=="), false);
   });
 });
