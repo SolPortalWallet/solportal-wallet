@@ -330,6 +330,7 @@ describe("/api/xchain handlers", () => {
     const body = await res.json();
     assert.equal(body.to, "ton.gram");
     assert.equal(body.recipientAddress, TON);
+    assert.equal(body.refundAddress, SOL_SELF);
     assert.equal(body.swap.estimatedOut, 52.4);
     assert.equal(body.swap.depositNetwork, "sol");
     assert.ok(Math.abs(body.minReceived - 52.5 * 0.99) < 1e-9);

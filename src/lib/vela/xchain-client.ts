@@ -36,8 +36,10 @@ export type LocalSwap = {
   amountTon?: string;
   /** Reverse: the Solana recipient. Forward records carry theirs in tonAddress. */
   recipientAddress?: string;
-  /** Reverse: the TON refund address. */
+  /** Reverse: the TON refund address. External forward: the named Solana sending address. */
   refundAddress?: string;
+  /** Telegram forward order paid from another Solana wallet: no local signature will ever exist. */
+  external?: boolean;
   /** Reverse: the SOL floor the order was checked against. */
   minReceived?: number;
   /** Reverse: logical time of the landed TON deposit (sig holds its hash). */
@@ -151,7 +153,7 @@ export function createXchainSwap(input: {
   ref: string | null;
   to?: string;
   expectedOut: number;
-}): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; minReceived?: number }> {
+}): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; refundAddress?: string; minReceived?: number }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 }
 
