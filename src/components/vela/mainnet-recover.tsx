@@ -7,7 +7,7 @@ import { shortAddr } from "@/lib/vela/format";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { PasswordMeter } from "@/components/vela/password-meter";
-import { recoverStep1Text, type RecoverContext } from "@/components/vela/mainnet-recover-text";
+import { RECOVER_UNAVAILABLE_TEXT, recoverStep1Text, type RecoverContext } from "@/components/vela/mainnet-recover-text";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 type Mode = "phrase" | "key";
@@ -34,14 +34,19 @@ function errMsg(err: unknown, fallback: string): string {
 export function ForgotPassword({
   onDone,
   onCancel,
+  onBusyChange,
   context = "unlock",
 }: {
   onDone: (message: string) => void;
   onCancel: () => void;
+  /** Told when a reset starts and ends (and false on unmount), so the host can hold its own Back while it runs. */
+  onBusyChange?: (busy: boolean) => void;
   /** add: opened from Add mainnet wallet, so step 1 also says it isn't the wallet being added. */
   context?: RecoverContext;
 }) {
   const [info, setInfo] = useState<Info | null>(null);
+  /** recoveryInfo() has been read; if info is still null there's no active wallet to reset against. */
+  const [loaded, setLoaded] = useState(false);
   const [step, setStep] = useState<"enter" | "password">("enter");
   const [mode, setMode] = useState<Mode>("phrase");
   const [input, setInput] = useState("");
@@ -63,12 +68,20 @@ export function ForgotPassword({
       const i = m.recoveryInfo();
       setInfo(i);
       setUseFace(Boolean(i?.faceIdCanKeepAll));
+      setLoaded(true);
     });
     return () => {
       live = false;
       secretRef.current = null;
     };
   }, []);
+
+  const busyChangeRef = useRef(onBusyChange);
+  busyChangeRef.current = onBusyChange;
+  useEffect(() => {
+    busyChangeRef.current?.(busy);
+  }, [busy]);
+  useEffect(() => () => busyChangeRef.current?.(false), []);
 
   function clearAll() {
     secretRef.current = null;
@@ -147,7 +160,22 @@ export function ForgotPassword({
     );
   }
 
-  if (!info) return null;
+  if (!info) {
+    if (!loaded) return null;
+    return (
+      <div data-testid="mainnet-forgot" data-step="unavailable">
+        <p className="mt-3 flex items-center gap-2 font-semibold">
+          <KeyRound className="size-4 shrink-0 text-[#e0b86a]" aria-hidden /> Reset your SolPortal password
+        </p>
+        <p data-testid="forgot-unavailable" role="alert" className="mt-1 text-xs text-pretty text-muted">
+          {RECOVER_UNAVAILABLE_TEXT}
+        </p>
+        <button type="button" onClick={cancel} className="mt-3 h-10 w-full rounded-control border border-line text-sm">
+          Cancel
+        </button>
+      </div>
+    );
+  }
   const kept = info.others.filter((o) => o.keepsOldCopy);
   const removed = info.others.filter((o) => !o.keepsOldCopy);
   const faceMode = useFace && info.faceIdCanKeepAll;
