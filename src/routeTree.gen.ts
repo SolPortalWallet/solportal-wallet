@@ -50,6 +50,7 @@ import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
+import { Route as ApiTonSendRouteImport } from './routes/api/ton-send'
 import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
@@ -272,6 +273,11 @@ const ApiTonHistoryRoute = ApiTonHistoryRouteImport.update({
   path: '/api/ton-history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonSendRoute = ApiTonSendRouteImport.update({
+  id: '/api/ton-send',
+  path: '/api/ton-send',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTransakSessionRoute = ApiTransakSessionRouteImport.update({
   id: '/api/transak-session',
   path: '/api/transak-session',
@@ -395,6 +401,7 @@ export interface FileRoutesByFullPath {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -454,6 +461,7 @@ export interface FileRoutesByTo {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -514,6 +522,7 @@ export interface FileRoutesById {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -575,6 +584,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-history'
+    | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -634,6 +644,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-history'
+    | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -693,6 +704,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-history'
+    | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -1060,6 +1072,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTonHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-send': {
+      id: '/api/ton-send'
+      path: '/api/ton-send'
+      fullPath: '/api/ton-send'
+      preLoaderRoute: typeof ApiTonSendRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transak-session': {
       id: '/api/transak-session'
       path: '/api/transak-session'
@@ -1217,6 +1236,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiTonHistoryRoute: ApiTonHistoryRoute,
+  ApiTonSendRoute: ApiTonSendRoute,
   ApiTransakSessionRoute: ApiTransakSessionRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,

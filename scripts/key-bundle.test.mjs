@@ -58,6 +58,8 @@ const KEY_PACKAGES = new Set([
   "micro-ed25519-hdkey",
   "@solana/web3.js",
   "buffer",
+  // PR B: TON cells, lazily loaded by the keystore signer only.
+  "@ton/core",
 ]);
 /** Small app helpers the key-handling modules may load (no UI, no network, no storage of their own). */
 const KEY_HELPERS = new Set([
@@ -73,6 +75,8 @@ const KEY_HELPERS = new Set([
   "extension/src/shared/tx-risk.ts",
   // Audit H1: dependency-free compute-budget reader + priority caps used by the dApp beta check.
   "src/lib/vela/priority-fee.ts",
+  // PR B: dependency-free TON cap/comment/bounce policy the signer enforces.
+  "src/lib/vela/ton-send.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
@@ -238,6 +242,7 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
     // Only the multichain receive-address derivation (src/lib/vela/mainnet-multichain.ts) imports these.
     "node_modules/@scure/bip32/index.js",
     "node_modules/@scure/base/index.js",
+    "node_modules/@ton/core/dist/index.js",
   ];
   for (const id of KEY_ONLY)
     assert.ok(isKeystoreModule(join(root, id)), `${id} is not in the keystore chunk`);

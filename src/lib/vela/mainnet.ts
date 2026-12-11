@@ -50,6 +50,7 @@ import {
   sealSecret,
   sealedFor,
   sealedMultichainAddresses,
+  sealedSignTonTransfer,
   startKeyring,
   unlockWithFaceId,
   unwrapWithPassword,
@@ -63,7 +64,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import type { MultichainAddresses } from "@/lib/vela/mainnet-multichain";
+import type { MultichainAddresses, SignedTonTransfer, TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
 export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
@@ -684,6 +685,20 @@ export async function getMultichainAddresses(): Promise<MultichainResult> {
   if (getSession()?.publicKey.toBase58() !== active.address) return { kind: "locked" };
   multichain = { sol: active.address, addresses };
   return { kind: "ok", addresses };
+}
+
+/** Sign a TON transfer for the unlocked phrase wallet only. Locked, switched or private-key state never signs. */
+export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonTransfer> {
+  const kp = getSession();
+  const active = activeWallet(localStorage);
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
+  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
+  const mk = getMasterKey();
+  const sealed = mk ? sealedFor(localStorage, active.address) : null;
+  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
+  const signed = await sealedSignTonTransfer(mk, sealed, args);
+  if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
+  return signed;
 }
 
 /* ---------------- RPC ---------------- */

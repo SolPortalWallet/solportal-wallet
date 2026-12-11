@@ -22,7 +22,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
-import { deriveMultichainAddresses, type MultichainAddresses } from "@/lib/vela/mainnet-multichain";
+import { deriveMultichainAddresses, signTonTransferFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -270,6 +270,21 @@ export async function sealedMultichainAddresses(mk: Uint8Array, sealed: SealedWa
   } finally {
     secret.phrase = "";
   }
+}
+
+/** Sign one TON transfer inside the keystore boundary. Private-key wallets have no TON key. */
+export async function sealedSignTonTransfer(mk: Uint8Array, sealed: SealedWallet, args: TonTransferArgs): Promise<SignedTonTransfer> {
+  const secret = await openSealedSecret(mk, sealed);
+  if (secret.kind !== "mnemonic") {
+    secret.secretKey = "";
+    throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
+  }
+  const kp = keypairFromStored(secret);
+  const matches = kp.publicKey.toBase58() === sealed.address;
+  kp.secretKey.fill(0);
+  if (!matches) throw new Error("This wallet doesn't match its address. Nothing was sent.");
+  try { return await signTonTransferFromPhrase(secret.phrase, args); }
+  finally { secret.phrase = ""; }
 }
 
 /** Encrypts a secret under MK and proves it decrypts back to the same address before returning it. */

@@ -1,0 +1,81 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import {
+  TON_SEND_CAP_NANO, assertTonSendCap, checkTonComment, parseTonAmount, tonBalanceCheck,
+  tonBounceFlag, tonConfirmation, tonMatchingTx,
+} from "./ton-send.ts";
+import { signTonTransferWithKey } from "./mainnet-multichain.ts";
+import { broadcastOutcome, parseLandedTxs, parseTonState } from "./ton-send.server.ts";
+
+const DEST = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY"; // public abandon-phrase vector
+describe("TON send policy", () => {
+  it("parses nanotons exactly and refuses junk", () => {
+    assert.equal(parseTonAmount("75"), TON_SEND_CAP_NANO);
+    assert.equal(parseTonAmount("0.000000001"), 1n);
+    assert.equal(parseTonAmount(".5"), 500_000_000n);
+    for (const bad of ["0", "-1", "1e3", "1.0000000001", "", "abc", "1,5"]) assert.equal(parseTonAmount(bad), null, bad);
+  });
+  it("cap is 75 TON of transfer amount, boundary exact", () => {
+    assert.doesNotThrow(() => assertTonSendCap(TON_SEND_CAP_NANO));
+    assert.throws(() => assertTonSendCap(TON_SEND_CAP_NANO + 1n), /75 TON/);
+    assert.throws(() => assertTonSendCap(0n));
+  });
+  it("comment limits count UTF-8 bytes and refuse controls", () => {
+    assert.deepEqual(checkTonComment("  memo  "), { ok: true, comment: "memo" });
+    assert.equal(checkTonComment("é".repeat(129)).ok, false); // 258 bytes
+    assert.equal(checkTonComment("a\u0001b").ok, false);
+    assert.deepEqual(checkTonComment(""), { ok: true, comment: null });
+  });
+  it("official bounce table", () => {
+    assert.equal(tonBounceFlag(true, "uninitialized"), true);
+    assert.equal(tonBounceFlag(true, "active"), true);
+    assert.equal(tonBounceFlag(false, "uninitialized"), false);
+    assert.equal(tonBounceFlag(false, "active"), true);
+    assert.equal(tonBounceFlag(false, "frozen"), true);
+  });
+  it("balance needs amount plus fee reserve", () => {
+    assert.equal(tonBalanceCheck(100n, 100n).ok, false);
+    assert.equal(tonBalanceCheck(1_000_000_000n, 1_050_000_000n).ok, true);
+  });
+  it("confirmation needs the landed out message, not just a seqno bump", () => {
+    const txs = [{ lt: "11", hash: "a".repeat(64), outs: [{ destination: DEST, valueNano: "1500000000" }] }];
+    assert.ok(tonMatchingTx(txs, "10", DEST, 1_500_000_000n));
+    assert.equal(tonMatchingTx(txs, "11", DEST, 1_500_000_000n), null); // baseline
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200 }), "failed");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 1, matched: false, validUntil: 100, nowSeconds: 200 }), "expired");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: true, validUntil: 100, nowSeconds: 90 }), "confirmed");
+  });
+  it("ambiguous broadcasts are unknown, only explicit refusal is rejected", () => {
+    assert.equal(broadcastOutcome(null), "unknown");
+    assert.equal(broadcastOutcome({ status: 429, json: { ok: false } }), "unknown");
+    assert.equal(broadcastOutcome({ status: 500, json: null }), "unknown");
+    assert.equal(broadcastOutcome({ status: 400, json: { ok: false } }), "rejected");
+    assert.equal(broadcastOutcome({ status: 200, json: { ok: true } }), "accepted");
+    assert.equal(parseTonState("nonexist"), "uninitialized");
+    assert.deepEqual(parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, out_msgs: [{ destination: DEST, value: "7" }] }] }),
+      [{ lt: "5", hash: "0".repeat(64), outs: [{ destination: DEST, valueNano: "7" }] }]);
+  });
+});
+
+describe("v4R2 signed message vectors", () => {
+  // Byte-for-byte @ton/ton 16.3.0 WalletContractV4.createTransfer output (key = 32 bytes of
+  // 0x01, walletId 698983191, mode 3, 1.5 TON, comment "hi ✓", valid_until 1800000000).
+  const key = new Uint8Array(32).fill(1);
+  const base = { destination: DEST, amountNano: 1_500_000_000n, bounce: false, comment: "hi ✓", validUntil: 1_800_000_000 };
+  it("active wallet, seqno 7, no StateInit", async () => {
+    const s = await signTonTransferWithKey(key, { ...base, seqno: 7, deploy: false });
+    assert.equal(s.from, "UQDvr_S6wiD4iy6Y6x2c_8yjv-O2bs4xp9bFiQ0w39evpYZV");
+    assert.equal(s.initCode, null);
+    assert.equal(s.boc, "te6cckEBAgEAtAAB4YgB31/pdYRB8RZdMdY7Of+ZR3/HbN2cY0+tixIaYb+vX0oDTjtgn9iJN4JTEKD/yVsUo+jC3rUSKh6Oyt5xmg9szsZslWRaYIwVXcq51ipvLTHfTy1YPuLZyv+4cyCLylbAOU1NGLtaTpAAAAAAOAAcAQB8QgAZrMtdTmczEvX+64DOdqhJPg0EWMI1FE0q9+G+AOu+/KLLQXgAAAAAAAAAAAAAAAAAAAAAAABoaSDinJNtNiQT");
+  });
+  it("first send deploys with StateInit, seqno 0", async () => {
+    const s = await signTonTransferWithKey(key, { ...base, seqno: 0, deploy: true });
+    assert.ok(s.initCode && s.initData);
+    assert.equal(s.boc, "te6cckECFwEAA7YAA+OIAd9f6XWEQfEWXTHWOzn/mUd/x2zdnGNPrYsSGmG/r19KEY+6BfgHbvRqrkb6FUHEgYcPBP3qdW7Ogu27Gnw3o3Ydrj4q9nv5T0FN8MvWGcbXn9Z+T0EBxIeBU+8QM9lia0HFNTRi7Wk6QAAAAAAAAHABFRYBFP8A9KQT9LzyyAsCAgEgAxACAUgEBwLm0AHQ0wMhcbCSXwTgItdJwSCSXwTgAtMfIYIQcGx1Z70ighBkc3RyvbCSXwXgA/pAMCD6RAHIygfL/8nQ7UTQgQFA1yH0BDBcgQEI9ApvoTGzkl8H4AXTP8glghBwbHVnupI4MOMNA4IQZHN0crqSXwbjDQUGAHgB+gD0BDD4J28iMFAKoSG+8uBQghBwbHVngx6xcIAYUATLBSbPFlj6Ahn0AMtpF8sfUmDLPyDJgED7AAYAilAEgQEI9Fkw7UTQgQFA1yDIAc8W9ADJ7VQBcrCOI4IQZHN0coMesXCAGFAFywVQA88WI/oCE8tqyx/LP8mAQPsAkl8D4gIBIAgPAgEgCQ4CAVgKCwA9sp37UTQgQFA1yH0BDACyMoHy//J0AGBAQj0Cm+hMYAIBIAwNABmtznaiaEAga5Drhf/AABmvHfaiaEAQa5DrhY/AABG4yX7UTQ1wsfgAWb0kK29qJoQICga5D6AhhHDUCAhHpJN9KZEM5pA+n/mDeBKAG3gQFImHFZ8xhAT48oMI1xgg0x/TH9MfAvgju/Jk7UTQ0x/TH9P/9ATRUUO68qFRUbryogX5AVQQZPkQ8qP4ACSkyMsfUkDLH1Iwy/9SEPQAye1U+A8B0wchwACfbFGTINdKltMH1AL7AOgw4CHAAeMAIcAC4wABwAORMOMNA6TIyx8Syx/L/xESExQAbtIH+gDU1CL5AAXIygcVy//J0Hd0gBjIywXLAiLPFlAF+gIUy2sSzMzJc/sAyEAUgQEI9FHypwIAcIEBCNcY+gDTP8hUIEeBAQj0UfKnghBub3RlcHSAGMjLBcsCUAbPFlAE+gIUy2oSyx/LP8lz+wACAGyBAQjXGPoA0z8wUiSBAQj0WfKnghBkc3RycHSAGMjLBcsCUAXPFlAD+gITy2rLHxLLP8lz+wAACvQAye1UAFEAAAAAKamjF4qI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cQAB8QgAZrMtdTmczEvX+64DOdqhJPg0EWMI1FE0q9+G+AOu+/KLLQXgAAAAAAAAAAAAAAAAAAAAAAABoaSDinJMyUVu8");
+  });
+  it("signer refuses over-cap, raw and testnet-shaped input", async () => {
+    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, amountNano: TON_SEND_CAP_NANO + 1n }), /75 TON/);
+    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, destination: "0:" + "a".repeat(64) }), /full TON/);
+  });
+});
