@@ -9,7 +9,7 @@ import {
   formatUsd,
   graphCoords,
   graphPath,
-  parseBalanceHistory,
+  fetchBalanceHistory,
   type BalanceHistoryReply,
   type BalancePoint,
   type BalanceRange,
@@ -33,6 +33,8 @@ export type TonBalanceGraphState = {
   valueUsd: number | null;
   /** Always present, so the card never changes height when history lands. */
   change: { text: string; up: boolean | null };
+  /** Fetch the day again after an unavailable answer, without a full Home refresh. */
+  retry: () => void;
 };
 
 /**
@@ -47,16 +49,20 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
   const [range, setRange] = useState<BalanceRange>("1d");
   const [cache, setCache] = useState<Record<string, BalanceHistoryReply | undefined>>({});
   const [failed, setFailed] = useState<Record<string, boolean | undefined>>({});
+  const [attempt, setAttempt] = useState(0);
   const first = useRef(true);
+  // A retry is a new key, like a refresh: a failed or unavailable answer
+  // recorded under the old attempt never blocks it.
+  const key = `${refreshKey}#${attempt}`;
   // Refresh is in every key, so tapping it always fetches again: a recorded
   // failure, unavailable or too_many answer only ever blocks its own refresh.
   // The plan (pure, tested) fetches the day first, reuses it under every pill
   // for a proven new wallet, and never refetches a loaded range.
   const plan = address
-    ? balanceGraphPlan(cache, failed, address, refreshKey, range)
+    ? balanceGraphPlan(cache, failed, address, key, range)
     : { reply: undefined, shownRange: range, fetchRange: null, failed: false };
   const { reply, shownRange, fetchRange } = plan;
-  const fetchKey = address && fetchRange ? `${address}|${refreshKey}|${fetchRange}` : null;
+  const fetchKey = address && fetchRange ? `${address}|${key}|${fetchRange}` : null;
 
   useEffect(() => {
     if (!address || !fetchRange || !fetchKey) return;
@@ -65,14 +71,13 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
     const delay = first.current ? 1_200 : 0;
     first.current = false;
     const timer = window.setTimeout(() => {
-      void fetch(`/api/ton-balance-history?address=${encodeURIComponent(address)}&range=${fetchRange}`, { cache: "no-store", signal: ctrl.signal })
-        .then(async (res) => (res.ok ? parseBalanceHistory(await res.json(), fetchRange) : null))
-        .then((data) => {
-          if (ctrl.signal.aborted) return;
-          if (data) setCache((c) => ({ ...c, [fetchKey]: data }));
-          else setFailed((f) => ({ ...f, [fetchKey]: true }));
-        })
-        .catch(() => { if (!ctrl.signal.aborted) setFailed((f) => ({ ...f, [fetchKey]: true })); });
+      // Hard timeout inside: a stalled connection answers unavailable with
+      // a retry, never endless loading (phone, 2026-12-11).
+      void fetchBalanceHistory(address, fetchRange, { signal: ctrl.signal }).then((data) => {
+        if (ctrl.signal.aborted) return;
+        if (data) setCache((c) => ({ ...c, [fetchKey]: data }));
+        else setFailed((f) => ({ ...f, [fetchKey]: true }));
+      });
     }, delay);
     return () => { window.clearTimeout(timer); ctrl.abort(); };
     // Keyed by the fetch itself, so tapping another pill while the day loads
@@ -88,7 +93,7 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
   const lastRead =
     status === "loading"
       ? Object.entries(cache)
-          .filter(([k, r]) => k.startsWith(`${address}|${refreshKey}|`) && (r?.status === "ok" || r?.status === "empty"))
+          .filter(([k, r]) => k.startsWith(`${address}|${key}|`) && (r?.status === "ok" || r?.status === "empty"))
           .at(-1)?.[1]
       : undefined;
   const valueUsd =
@@ -106,7 +111,7 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
           ? { text: "History unavailable right now", up: null }
           : (describeBalanceChange(points, shownRange) ?? { text: `$0.00 ${BALANCE_RANGE_WORD[shownRange]}`, up: null });
 
-  return { range, shownRange, setRange, status, points, valueUsd, change };
+  return { range, shownRange, setRange, status, points, valueUsd, change, retry: () => setAttempt((a) => a + 1) };
 }
 
 function label(t: number, range: BalanceRange): string {
@@ -126,7 +131,7 @@ function label(t: number, range: BalanceRange): string {
  * the big number stays the current value.
  */
 export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState; theme: ChartTheme }) {
-  const { range, shownRange, setRange, status, points } = graph;
+  const { range, shownRange, setRange, status, points, retry } = graph;
   const [scrub, setScrub] = useState<number | null>(null);
   const gradientId = `tonbal-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   useEffect(() => setScrub(null), [range]);
@@ -186,7 +191,20 @@ export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState;
             className="grid h-full place-items-center rounded-card border border-dashed px-3 text-center text-xs"
             style={{ borderColor: theme.tabBorder, color: theme.tabFg }}
           >
-            {status === "loading" ? "Loading chart…" : status === "empty" ? "No balance yet" : "Graph unavailable"}
+            {status === "loading" ? (
+              "Loading chart…"
+            ) : status === "empty" ? (
+              "No balance yet"
+            ) : status === "too_many" ? (
+              "Too much activity for this range"
+            ) : (
+              <span>
+                Graph unavailable{" "}
+                <button type="button" onClick={retry} className="font-semibold underline underline-offset-2">
+                  Retry
+                </button>
+              </span>
+            )}
           </div>
         )}
       </div>

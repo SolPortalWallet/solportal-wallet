@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { BALANCE_RANGES, balanceChange, balanceGraphPlan, describeBalanceChange, formatUsd, graphCoords, parseBalanceHistory, type BalanceHistoryReply, type BalanceRange } from "./ton-balance-graph.ts";
+import { BALANCE_RANGES, balanceChange, balanceGraphPlan, describeBalanceChange, fetchBalanceHistory, formatUsd, graphCoords, parseBalanceHistory, type BalanceHistoryReply, type BalanceRange } from "./ton-balance-graph.ts";
 
 describe("ton balance graph helpers", () => {
   it("strictly parses our API", () => {
@@ -109,14 +109,34 @@ describe("ton balance graph helpers", () => {
     assert.match(home, /label="TON · real TON · sends are final"/);
     // Refresh is part of the fetch key: a failure or too_many answer is recorded
     // under its own refresh only, so tapping refresh fetches again.
-    assert.match(graph, /balanceGraphPlan\(cache, failed, address, refreshKey, range\)/);
-    assert.match(graph, /const fetchKey = address && fetchRange \? `\$\{address\}\|\$\{refreshKey\}\|\$\{fetchRange\}` : null/);
+    assert.match(graph, /balanceGraphPlan\(cache, failed, address, key, range\)/);
+    assert.match(graph, /const fetchKey = address && fetchRange \? `\$\{address\}\|\$\{key\}\|\$\{fetchRange\}` : null/);
     // Wording, aria and scrub labels read the shown series, not the pill tapped.
     assert.match(graph, /describeBalanceChange\(points, shownRange\)/);
     assert.match(graph, /label\(shown\.t, shownRange\)/);
     assert.match(home, /useTonBalanceGraph\(ton, String\(refresh\)\)/);
+    // A retry is a new attempt key, and the unavailable card offers it.
+    assert.match(graph, /const key = `\$\{refreshKey\}#\$\{attempt\}`/);
+    assert.match(graph, /onClick=\{retry\}/);
+    assert.match(graph, /fetchBalanceHistory\(address, fetchRange/);
     // Ranges stay 1D/1W/1M/YTD; nothing is stored.
     assert.match(graph, /ytd: "YTD"/);
     assert.doesNotMatch(graph, /localStorage|sessionStorage/);
+  });
+
+  it("history fetch times out to null, never endless loading", async () => {
+    // A connection that never answers (the phone sat over a minute): the
+    // hard timeout aborts it and the card can say unavailable + retry.
+    const hang = ((_url: string, init?: RequestInit) =>
+      new Promise((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted"))))) as typeof fetch;
+    const began = Date.now();
+    assert.equal(await fetchBalanceHistory("A", "1d", { fetch: hang, timeoutMs: 30 }), null);
+    assert.ok(Date.now() - began < 1_000);
+    // Non-OK, bad body and a good answer.
+    const reply = (body: unknown, status = 200) => (async () => new Response(JSON.stringify(body), { status })) as typeof fetch;
+    assert.equal(await fetchBalanceHistory("A", "1d", { fetch: reply({}, 504) }), null);
+    assert.equal(await fetchBalanceHistory("A", "1d", { fetch: reply({ nope: true }) }), null);
+    const empty = { range: "1d", status: "empty", points: [{ t: 1, v: 0 }, { t: 2, v: 0 }], at: 3, priceAt: null, newWallet: true };
+    assert.deepEqual(await fetchBalanceHistory("A", "1d", { fetch: reply(empty) }), empty);
   });
 });
