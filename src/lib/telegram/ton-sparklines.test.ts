@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "./ton-sparklines.server.ts";
+import { cachedTonSparklines, clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, TON_SPARK_UPSTREAM_PER_MIN, validTonPools } from "./ton-sparklines.server.ts";
 import { expandedTonJettons, nativeTonPoolAddress } from "./ton-market.ts";
 
 const pool = (n: number) => `0:${n.toString(16).padStart(64, "0")}`;
@@ -52,5 +52,30 @@ describe("telegram TON sparklines", () => {
     const none = { get: async () => { empty++; return { status: 200, body: { data: { attributes: { ohlcv_list: [] } } } }; } };
     assert.equal((await loadTonSparklinesDetailed([pool(2)], none)).retryMs, 0);
     await loadTonSparklinesDetailed([pool(2)], none); assert.equal(empty, 1);
+  });
+  it("shared store serves a cold instance with no upstream; cache-only never fetches", async () => {
+    clearTonSparkCache();
+    const pts = [{ t: 1, p: 1 }, { t: 2, p: 2 }];
+    const mem = new Map([[pool(1), pts]]);
+    const store = { get: async (ps: string[]) => Object.fromEntries(ps.filter((x) => mem.has(x)).map((x) => [x, mem.get(x)!])), set: async (x: string, v: typeof pts) => { mem.set(x, v); } };
+    let calls = 0;
+    const deps = { store, get: async () => { calls++; return { status: 200, body: ohlcv }; } };
+    assert.deepEqual((await loadTonSparklinesDetailed([pool(1)], deps)).sparks[pool(1)], pts);
+    assert.equal(calls, 0); // warm in Redis = instant, no GeckoTerminal
+    assert.deepEqual(Object.keys(await cachedTonSparklines([pool(1), pool(2)], { store })), [pool(1)]); // feed carries warm only
+    await loadTonSparklinesDetailed([pool(2)], deps);
+    assert.equal(calls, 1); assert.ok(mem.has(pool(2))); // written through for the next instance
+  });
+  it("upstream budget stays under the free limit and says when to retry", async () => {
+    clearTonSparkCache();
+    let calls = 0; let now = 1_000_000;
+    const deps = { now: () => now, get: async () => { calls++; return { status: 200, body: ohlcv }; } };
+    for (let i = 0; i < TON_SPARK_UPSTREAM_PER_MIN; i += TON_SPARK_BATCH_SIZE)
+      await loadTonSparklinesDetailed(Array.from({ length: TON_SPARK_BATCH_SIZE }, (_, j) => pool(i + j + 1)), deps);
+    assert.equal(calls, TON_SPARK_UPSTREAM_PER_MIN);
+    const blocked = await loadTonSparklinesDetailed([pool(99)], deps);
+    assert.equal(calls, TON_SPARK_UPSTREAM_PER_MIN); assert.ok(blocked.retryMs > 0 && blocked.retryMs <= 60_000);
+    now += 61_000;
+    assert.equal(Object.keys((await loadTonSparklinesDetailed([pool(99)], deps)).sparks).length, 1);
   });
 });

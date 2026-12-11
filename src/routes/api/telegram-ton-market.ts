@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
 import { loadTelegramTonMarket } from "@/lib/telegram/ton-market.server";
+import { cachedTonSparklines } from "@/lib/telegram/ton-sparklines.server";
 
 /**
  * GET /api/telegram-ton-market?tab=trending|top|surge
@@ -22,7 +23,9 @@ export async function handleTelegramTonMarket(request: Request, now = Date.now()
   const url = new URL(request.url);
   try {
     const feed = await loadTelegramTonMarket(url.searchParams.get("tab") ?? "trending");
-    return Response.json(feed, {
+    // Warm graphs ride along cache-only (no upstream call, list never waits on charts).
+    const sparks = await cachedTonSparklines(feed.coins.map((c) => c.poolAddress ?? "")).catch(() => ({}));
+    return Response.json({ ...feed, sparks }, {
       headers: { "cache-control": "public, max-age=30, s-maxage=60, stale-while-revalidate=120" },
     });
   } catch {

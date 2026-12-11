@@ -25,7 +25,8 @@ import {
 } from "@/lib/telegram/market";
 import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
-import { TonSparkline } from "@/components/vela/ton-sparkline";
+import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
+import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 
@@ -37,7 +38,7 @@ import { SOL_HOME_MINT } from "@/lib/telegram/market";
  * taps go to TON Home, which already shows unlock or the no-phrase note.
  */
 
-type Feed = { coins: MarketCoin[]; stale?: boolean; unavailable?: boolean; sources?: string[]; updatedAt?: number };
+type Feed = { coins: MarketCoin[]; stale?: boolean; unavailable?: boolean; sources?: string[]; updatedAt?: number; sparks?: Record<string, SparkPoint[]> };
 
 const TABS: Array<{ id: MarketTab; label: string }> = [
   { id: "trending", label: "Trending" },
@@ -73,7 +74,11 @@ function loadFeed(url: string): Promise<Feed> {
     .then((body: Feed | null) => {
       const feed: Feed =
         body && Array.isArray(body.coins) ? body : { coins: [], unavailable: true };
-      if (!feed.unavailable) feedCache.set(url, { at: Date.now(), feed });
+      if (!feed.unavailable) {
+        feedCache.set(url, { at: Date.now(), feed });
+        // TON feed only (Solana rows carry no pool): cached graphs render now, the rest warm in the background from Home.
+        seedTonSparks(feed.sparks); prewarmTonSparks(feed.coins.map((c) => c.poolAddress));
+      }
       return feed;
     })
     .catch(() => ({ coins: [], unavailable: true }) as Feed)
