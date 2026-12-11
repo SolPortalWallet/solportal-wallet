@@ -69,6 +69,7 @@ import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/ve
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
+import { useVisibility } from "@/lib/telegram/mode";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -182,6 +183,8 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
+  // Telegram mode: TON-first, so Solana dapp connections, swap/stake/buy and Solana-only tools are hidden.
+  const show = useVisibility();
   const { network: buyNetwork, vault: mainnetVault, mainnetName, practice, setNetwork } = useWalletNetwork();
   const onMainnet = buyNetwork === "mainnet";
   // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden.
@@ -197,16 +200,17 @@ function MoreRoot() {
   }, [holdings, market.tokens, nativeStakes, watching]);
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
-  const actions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void }> = [
-    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy") },
-    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake") },
-    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray") },
-    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity") },
-    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch") },
-    { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites") },
-    { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support") },
-    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true) },
+  const allActions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void; on: boolean }> = [
+    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.solanaEarnBuy },
+    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaEarnBuy },
+    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.solanaTools },
+    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity"), on: show.solanaTools },
+    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch"), on: show.solanaTools },
+    { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites"), on: show.dappConnections },
+    { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support"), on: true },
+    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: true },
   ];
+  const actions = allActions.filter((a) => a.on);
 
   return (
     <div className="pb-10">
@@ -254,7 +258,10 @@ function MoreRoot() {
         </div>
 
 
+        {show.solanaTools || show.dappConnections ? (
         <SettingsGroup title="Wallet">
+          {show.solanaTools ? (
+          <>
           <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           <SettingsRow
             art="activity" icon={History}
@@ -265,6 +272,9 @@ function MoreRoot() {
             onClick={() => setMore("activity")}
           />
           <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
+          </>
+          ) : null}
+          {show.dappConnections ? (
           <SettingsRow
             art="sites" icon={Link2}
             tone="blue"
@@ -273,6 +283,9 @@ function MoreRoot() {
             value={onMainnet ? "None" : connected.length || "None"}
             onClick={() => setMore("sites")}
           />
+          ) : null}
+          {show.solanaTools ? (
+          <>
           <SettingsRow
             art="claimlinks" icon={Send}
             tone="emerald"
@@ -287,8 +300,12 @@ function MoreRoot() {
           <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
           <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          </>
+          ) : null}
         </SettingsGroup>
+        ) : null}
 
+        {show.solanaEarnBuy ? (
         <SettingsGroup title="Earn & Buy">
           <SettingsRow
             art="stake" icon={Layers}
@@ -300,13 +317,14 @@ function MoreRoot() {
           />
           <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
         </SettingsGroup>
+        ) : null}
 
         <SettingsGroup title="Help">
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
           <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
           <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
-          {mainnetVault ? (
+          {mainnetVault && show.practiceMode ? (
             <SettingsRow
               art="practice" icon={FlaskConical}
               tone="lime"

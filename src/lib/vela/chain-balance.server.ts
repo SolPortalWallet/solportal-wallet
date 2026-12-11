@@ -15,6 +15,7 @@ import { getRateStore } from "@/lib/rate-store";
 import { validateBtcAddress, validateEvmAddress } from "@/lib/vela/chain-address";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
+import { parseToncenterBalance } from "@/lib/vela/ton-parse";
 
 export const BALANCE_CHAINS = ["eth", "bsc", "btc", "ton"] as const;
 export type BalanceChain = (typeof BALANCE_CHAINS)[number];
@@ -70,11 +71,7 @@ export async function fetchNativeUnits(chain: BalanceChain, address: string, dep
       return cf! - cs! + mf! - ms!;
     }
     const key = env.TONCENTER_API_KEY?.trim();
-    const j = (await getJson(f, `https://toncenter.com/api/v2/getAddressBalance?address=${encodeURIComponent(address)}`, key ? { headers: { "X-API-Key": key } } : undefined)) as {
-      ok?: unknown;
-      result?: unknown;
-    };
-    return j?.ok === true && typeof j.result === "string" && /^\d{1,40}$/.test(j.result) ? BigInt(j.result) : null;
+    return parseToncenterBalance(await getJson(f, `https://toncenter.com/api/v2/getAddressBalance?address=${encodeURIComponent(address)}`, key ? { headers: { "X-API-Key": key } } : undefined));
   } catch {
     return null;
   }
