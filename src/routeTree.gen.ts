@@ -47,6 +47,7 @@ import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
 import { Route as ApiTelegramTonMarketRouteImport } from './routes/api/telegram-ton-market'
+import { Route as ApiTelegramTonSparklinesRouteImport } from './routes/api/telegram-ton-sparklines'
 import { Route as ApiTelegramWebhookRouteImport } from './routes/api/telegram-webhook'
 import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
@@ -263,6 +264,12 @@ const ApiTelegramTonMarketRoute = ApiTelegramTonMarketRouteImport.update({
   path: '/api/telegram-ton-market',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTelegramTonSparklinesRoute =
+  ApiTelegramTonSparklinesRouteImport.update({
+    id: '/api/telegram-ton-sparklines',
+    path: '/api/telegram-ton-sparklines',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiTelegramWebhookRoute = ApiTelegramWebhookRouteImport.update({
   id: '/api/telegram-webhook',
   path: '/api/telegram-webhook',
@@ -428,6 +435,7 @@ export interface FileRoutesByFullPath {
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-ton-market': typeof ApiTelegramTonMarketRoute
+  '/api/telegram-ton-sparklines': typeof ApiTelegramTonSparklinesRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -493,6 +501,7 @@ export interface FileRoutesByTo {
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-ton-market': typeof ApiTelegramTonMarketRoute
+  '/api/telegram-ton-sparklines': typeof ApiTelegramTonSparklinesRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -559,6 +568,7 @@ export interface FileRoutesById {
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
   '/api/telegram-ton-market': typeof ApiTelegramTonMarketRoute
+  '/api/telegram-ton-sparklines': typeof ApiTelegramTonSparklinesRoute
   '/api/telegram-webhook': typeof ApiTelegramWebhookRoute
   '/api/token': typeof ApiTokenRoute
   '/api/token-check': typeof ApiTokenCheckRoute
@@ -626,6 +636,7 @@ export interface FileRouteTypes {
     | '/api/telegram-auth'
     | '/api/telegram-stats'
     | '/api/telegram-ton-market'
+    | '/api/telegram-ton-sparklines'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -691,6 +702,7 @@ export interface FileRouteTypes {
     | '/api/telegram-auth'
     | '/api/telegram-stats'
     | '/api/telegram-ton-market'
+    | '/api/telegram-ton-sparklines'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -756,6 +768,7 @@ export interface FileRouteTypes {
     | '/api/telegram-auth'
     | '/api/telegram-stats'
     | '/api/telegram-ton-market'
+    | '/api/telegram-ton-sparklines'
     | '/api/telegram-webhook'
     | '/api/token'
     | '/api/token-check'
@@ -822,6 +835,7 @@ export interface RootRouteChildren {
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
   ApiTelegramTonMarketRoute: typeof ApiTelegramTonMarketRoute
+  ApiTelegramTonSparklinesRoute: typeof ApiTelegramTonSparklinesRoute
   ApiTelegramWebhookRoute: typeof ApiTelegramWebhookRoute
   ApiTokenRoute: typeof ApiTokenRoute
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
@@ -1117,6 +1131,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTelegramTonMarketRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/telegram-ton-sparklines': {
+      id: '/api/telegram-ton-sparklines'
+      path: '/api/telegram-ton-sparklines'
+      fullPath: '/api/telegram-ton-sparklines'
+      preLoaderRoute: typeof ApiTelegramTonSparklinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/telegram-webhook': {
       id: '/api/telegram-webhook'
       path: '/api/telegram-webhook'
@@ -1334,6 +1355,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTelegramStatsRoute: ApiTelegramStatsRoute,
   ApiTelegramTonMarketRoute: ApiTelegramTonMarketRoute,
+  ApiTelegramTonSparklinesRoute: ApiTelegramTonSparklinesRoute,
   ApiTelegramWebhookRoute: ApiTelegramWebhookRoute,
   ApiTokenRoute: ApiTokenRoute,
   ApiTokenCheckRoute: ApiTokenCheckRoute,

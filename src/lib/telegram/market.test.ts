@@ -127,12 +127,12 @@ describe("telegram market", () => {
   it("TON front page: gold primary actions; Solana tools and Recovery only in More", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const banners = readFileSync(new URL("../../components/vela/explore-banners.tsx", import.meta.url), "utf8");
-    // Exactly the three primary actions use the local gold button; USDT Send stays plain.
-    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 3);
+    // Three primary actions plus compact USDT Send use the local gold button.
+    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 4);
     assert.match(home, /#e0b86a/);
     assert.match(home, /text-black/);
     assert.match(home, /focus-visible:outline-2/);
-    assert.match(home, /data-testid="ton-usdt-send-entry" className="min-h-10 shrink-0 rounded-control border border-line/);
+    assert.match(home, /<TonPrimaryButton compact.*data-testid="ton-usdt-send-entry"/);
     // Neither card is advertised on TON Home.
     assert.doesNotMatch(home, /Tools for Solana|ton-assets-entry/);
     assert.doesNotMatch(banners, /Your keys stay on your phone|ton-safety-banner|TON_SAFETY_BANNER/);

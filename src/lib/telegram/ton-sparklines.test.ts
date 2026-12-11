@@ -1,0 +1,44 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { clearTonSparkCache, loadTonSparklines, TON_SPARK_BATCH_SIZE, validTonPools } from "./ton-sparklines.server.ts";
+import { expandedTonJettons, nativeTonPoolAddress } from "./ton-market.ts";
+
+const pool = (n: number) => `0:${n.toString(16).padStart(64, "0")}`;
+const ohlcv = { data: { attributes: { ohlcv_list: [[2000, 1, 1, 1, 2, 5], [1000, 1, 1, 1, 1, 5]] } } };
+
+describe("telegram TON sparklines", () => {
+  it("valid pools only, exact pool OHLCV, cached, batch bounded", async () => {
+    clearTonSparkCache();
+    const urls: string[] = [];
+    const deps = { get: async (u: string) => { urls.push(u); return { status: 200, body: ohlcv }; } };
+    assert.deepEqual(validTonPools(["TON", pool(1), pool(1), "https://evil"]), [pool(1)]);
+    const many = Array.from({ length: 60 }, (_, i) => pool(i + 1));
+    const out = await loadTonSparklines(many, deps);
+    assert.equal(Object.keys(out).length, TON_SPARK_BATCH_SIZE); // never 60 upstream calls
+    assert.equal(urls.length, TON_SPARK_BATCH_SIZE);
+    assert.match(urls[0]!, /networks\/ton\/pools\/.+\/ohlcv\/minute\?aggregate=15.+token=base/);
+    assert.deepEqual(out[pool(1)]?.map((p) => p.p), [1, 2]);
+    await loadTonSparklines([pool(1)], deps);
+    assert.equal(urls.length, TON_SPARK_BATCH_SIZE); // cache
+  });
+  it("429 is a hard stop until cooldown; no candles means no series", async () => {
+    clearTonSparkCache();
+    let calls = 0; let now = 1000;
+    const deps = { now: () => now, get: async () => { calls++; return calls === 1 ? { status: 429, body: null, retryAfter: "60" } : { status: 200, body: ohlcv }; } };
+    assert.deepEqual(await loadTonSparklines([pool(1)], deps), {});
+    assert.deepEqual(await loadTonSparklines([pool(2), pool(3)], deps), {});
+    assert.equal(calls, 1);
+    now += 61_000;
+    assert.equal(Object.keys(await loadTonSparklines([pool(2)], deps)).length, 1);
+  });
+  it("row carries its most liquid pool; native pool by zero-address contract, not symbol", () => {
+    const page = (rows: Array<[string, string, string, string]>) => ({
+      data: rows.map(([_a, , reserve, p], i) => ({ id: `ton_${p}`, attributes: { address: p, base_token_price_usd: "1", reserve_in_usd: reserve, volume_usd: { h24: "9000" }, price_change_percentage: { h24: "1" } }, relationships: { base_token: { data: { id: `t${i}` } } } })),
+      included: rows.map(([a, s], i) => ({ type: "token", id: `t${i}`, attributes: { address: a, symbol: s, name: s } })),
+    });
+    const pages = [page([[pool(9), "JET", "5000", pool(1)], [`0:${"0".repeat(64)}`, "TON", "8000", pool(3)], [pool(8), "TON", "99999", pool(4)]]), page([[pool(9), "JET", "90000", pool(2)]])];
+    assert.equal(expandedTonJettons(pages).find((c) => c.symbol === "JET")?.poolAddress, pool(2));
+    assert.equal(nativeTonPoolAddress(pages), pool(3)); // copycat's bigger pool never wins
+  });
+});
