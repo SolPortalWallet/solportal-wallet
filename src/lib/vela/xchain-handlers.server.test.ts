@@ -15,16 +15,41 @@ const TON = "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm";
 const SOL_SELF = "11111111111111111111111111111111";
 const DEPOSIT = "So11111111111111111111111111111111111111112";
 
-const post = (path: string, body: unknown, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) =>
-  new Request(`${ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+// The app always sends expectedOut (the approved estimate) on a forward swap, and the server
+// now requires it; the harness supplies the QUOTE figure unless a test says otherwise (null = missing).
+const post = (path: string, body: unknown, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => {
+  const b = body && typeof body === "object" ? (body as Record<string, unknown>) : body;
+  const withQuote = path === "/api/xchain/swap" && b && typeof b === "object" && !("expectedOut" in b) && !("direction" in b) ? { ...b, expectedOut: 52.5 } : b;
+  return new Request(`${ORIGIN}${path}`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(withQuote) });
+};
 const get = (path: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) => new Request(`${ORIGIN}${path}`, { headers });
 
 type Call = { url: string; body: Record<string, unknown> | null; headers: Record<string, string> };
-function upstream(replies: Record<string, { status?: number; json: unknown; retryAfter?: string }>) {
+function upstream(replies: Record<string, { status?: number; json: unknown; retryAfter?: string }>, opts: { verify?: { status?: number; json: unknown } } = {}) {
   const calls: Call[] = [];
+  let verified = false;
   const f = (async (url: string | URL, init?: RequestInit) => {
     const u = String(url);
     calls.push({ url: u, body: init?.body ? JSON.parse(String(init.body)) : null, headers: { ...(init?.headers as Record<string, string>) } });
+    // The first status-lite read after a creation is the owner-token proof. By default the mock
+    // proves the order that was just asked for (recipient/route from the swap-lite call, deposit
+    // and figures from its reply), mirroring the reverse route's verified live shape; a test can
+    // hand in its own proof reply, and later status polls use `replies` as before.
+    if (u.includes("/status-lite") && !verified && calls.some((c) => c.url.endsWith("/swap-lite"))) {
+      verified = true;
+      if (opts.verify) return new Response(JSON.stringify(opts.verify.json), { status: opts.verify.status ?? 200, headers: { "content-type": "application/json" } });
+      const asked = calls.find((c) => c.url.endsWith("/swap-lite"))!.body!;
+      const order = (replies["/swap-lite"]?.json ?? SWAP) as Record<string, unknown>;
+      const [toNetwork, toToken] = String(asked.to).split(".");
+      const proof = {
+        state: "awaiting_deposit", expired: false, depositSeen: false,
+        deposit_address: order.depositAddress, recipient_address: asked.recipientAddress,
+        expected_output: Number(order.estimatedOut), from_token: "SOL", to_token: String(toToken).toUpperCase(),
+        assets: { fromToken: "sol", fromNetwork: "sol", toToken, toNetwork },
+        expires_at: order.expiresAt,
+      };
+      return new Response(JSON.stringify(proof), { status: 200, headers: { "content-type": "application/json" } });
+    }
     const key = Object.keys(replies).find((k) => u.includes(k));
     const r = key ? replies[key]! : { status: 404, json: { error: "nope" } };
     return new Response(JSON.stringify(r.json), { status: r.status ?? 200, headers: { "content-type": "application/json", ...(r.retryAfter ? { "retry-after": r.retryAfter } : {}) } });
@@ -304,15 +329,18 @@ describe("/api/xchain handlers", () => {
     assert.equal((await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: "EQbad", refundAddress: SOL_SELF }), { fetch: f, env })).status, 400);
     assert.equal((await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: "nope" }), { fetch: f, env })).status, 400);
     assert.equal(calls.length, 0);
-    const ok = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "<x>" }), { fetch: f, env });
+    const ok = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "<x>" }), { fetch: f, env, now: 10 });
     assert.equal((await ok.json()).ref, null);
   });
 
-  it("swap: passes a deposit memo through to the screen (which blocks sending)", async () => {
-    const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: { ...SWAP, depositMemo: "991" } } });
-    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: f, env });
-    assert.equal(res.status, 200);
-    assert.equal((await res.json()).swap.depositMemo, "991");
+  it("swap: a deposit memo refuses the order server-side; no deposit address is handed out", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: { ...SWAP, depositMemo: "991" } } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: f, env, now: 10 });
+    assert.equal(res.status, 409);
+    const body = await res.json();
+    assert.equal(body.reason, "mismatch_deposit");
+    assert.ok(!JSON.stringify(body).includes(DEPOSIT));
+    assert.ok(!calls.some((c) => c.url.includes("/status-lite")), "a refused order is not even verified");
   });
 
   it("swap: refuses below the route minimum from minMaxInfo without creating an order", async () => {
@@ -325,7 +353,7 @@ describe("/api/xchain handlers", () => {
 
   it("swap (M8 guard): returns the binding minimum and echoes coin + recipient for the browser's re-check", async () => {
     const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
-    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env, now: 10 });
     assert.equal(res.status, 200);
     const body = await res.json();
     assert.equal(body.to, "ton.gram");
@@ -356,18 +384,18 @@ describe("/api/xchain handlers", () => {
   });
 
   it("swap (M8 guard): refuses (409, not logged) when the created order pays worse, omits estimatedOut, or echoes another recipient", async () => {
-    const cases: [Record<string, unknown>, string][] = [
-      [{ ...SWAP, estimatedOut: "40" }, "worse_rate"],
-      [{ ...SWAP, estimatedOut: undefined }, "missing_fields"],
-      [{ ...SWAP, recipientAddress: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" }, "mismatch_recipient"],
-      [{ ...SWAP, ens: { recipient: { name: "x.eth", address: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" } } }, "mismatch_recipient"],
+    const cases: [Record<string, unknown>, string, number][] = [
+      [{ ...SWAP, estimatedOut: "40" }, "worse_rate", 409],
+      [{ ...SWAP, estimatedOut: undefined }, "order_refused", 502],
+      [{ ...SWAP, recipientAddress: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" }, "order_refused", 502],
+      [{ ...SWAP, ens: { recipient: { name: "x.eth", address: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" } } }, "order_refused", 502],
     ];
-    for (const [reply, reason] of cases) {
+    for (const [reply, reason, status] of cases) {
       clearXchainCaches();
       setRateStore(new MemoryRateStore());
       const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: reply } });
-      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env });
-      assert.equal(res.status, 409, reason);
+      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env, now: 10 });
+      assert.equal(res.status, status, reason);
       const body = await res.json();
       assert.equal(body.reason, reason);
       assert.match(body.error, /Nothing was sent/);
@@ -383,12 +411,73 @@ describe("/api/xchain handlers", () => {
     assert.equal((await res.json()).reason, "too_many_open_swaps");
   });
 
+  it("swap (B-M2): one owner-token status proof before hand-out; wrong recipient/route or a down read hands out nothing", async () => {
+    const proof = (over: Record<string, unknown> = {}) => ({
+      state: "awaiting_deposit", expired: false, depositSeen: false, deposit_address: DEPOSIT, recipient_address: TON,
+      expected_output: 52.4, from_token: "SOL", to_token: "GRAM",
+      assets: { fromToken: "sol", fromNetwork: "sol", toToken: "gram", toNetwork: "ton" },
+      expires_at: SWAP.expiresAt, ...over,
+    });
+    const good = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } }, { verify: { json: proof() } });
+    const ok = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: good.f, env, now: 10 });
+    assert.equal(ok.status, 200);
+    const proofCalls = good.calls.filter((c) => c.url.includes("/status-lite"));
+    assert.equal(proofCalls.length, 1, "exactly one status read");
+    assert.equal(proofCalls[0]!.headers["X-Swap-Token"], "OWNER_TOKEN_1");
+    const bad: { status?: number; json: unknown }[] = [
+      { json: proof({ recipient_address: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" }) },
+      { json: proof({ assets: { fromToken: "sol", fromNetwork: "sol", toToken: "usdt", toNetwork: "ton" }, to_token: "USDT" }) },
+      { json: proof({ deposit_address: SOL_SELF }) },
+      { json: proof({ state: "swapping" }) },
+      { json: proof({ expected_output: 40 }) },
+      { json: {} },
+      { status: 500, json: {} },
+    ];
+    for (const verify of bad) {
+      clearXchainCaches();
+      setRateStore(new MemoryRateStore());
+      ledger = new MemoryLedger();
+      setLedger(ledger);
+      const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } }, { verify });
+      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: f, env, now: 10 });
+      assert.equal(res.status, 502, JSON.stringify(verify.json).slice(0, 80));
+      const body = await res.json();
+      assert.equal(body.reason, "order_unverified");
+      assert.ok(!JSON.stringify(body).includes(DEPOSIT), "no deposit address on an unproven order");
+      assert.equal(await ledger.get("SWAP1234"), null);
+    }
+  });
+
+  it("swap (B-M6/B-M4): ledger failure, missing expectedOut, unpriced fees and no ownerToken all refuse", async () => {
+    setLedger({ put: async () => { throw new Error("redis down"); }, get: async () => null, setState: async () => {}, month: async () => [] });
+    const down = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: down.f, env, now: 10 });
+    assert.equal(res.status, 502);
+    assert.ok(!JSON.stringify(await res.json()).includes(DEPOSIT), "an untrackable swap is never handed out");
+    setLedger(ledger);
+    const noQuote = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    assert.equal((await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: null }), { fetch: noQuote.f, env, now: 10 })).status, 400);
+    assert.equal(noQuote.calls.length, 0);
+    clearXchainCaches();
+    const unpriced = upstream({ "/quote-lite": { json: { estimatedOut: "52.5", etaSeconds: 300 } }, "/swap-lite": { json: SWAP } });
+    const fees = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: unpriced.f, env, now: 10 });
+    assert.equal(fees.status, 422);
+    assert.equal((await fees.json()).reason, "fees_unpriced");
+    assert.ok(!unpriced.calls.some((c) => c.url.endsWith("/swap-lite")), "no order created on unpriced fees");
+    clearXchainCaches();
+    setRateStore(new MemoryRateStore());
+    const noToken = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: { ...SWAP, ownerToken: undefined } } });
+    const refused = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: noToken.f, env, now: 10 });
+    assert.equal(refused.status, 502);
+    assert.ok(!JSON.stringify(await refused.json()).includes(DEPOSIT));
+  });
+
   it("sub-affiliates: a mapped ref sends X-Sub-Affiliate-Id on quote, swap and status", async () => {
     const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP }, "/status-lite": { json: { state: "swapping" } } });
     await handleQuote(post("/api/xchain/quote", { amount: "0.5", ref: "GameA" }), { fetch: f, env });
-    await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "gamea" }), { fetch: f, env });
+    await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, ref: "gamea" }), { fetch: f, env, now: 10 });
     await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env });
-    assert.equal(calls.length, 3, "swap reused the cached sub-affiliate quote");
+    assert.equal(calls.length, 4, "swap reused the cached sub-affiliate quote; the extra call is the owner-token proof");
     for (const c of calls) assert.equal(c.headers["X-Sub-Affiliate-Id"], "SUBTOKEN_A", c.url);
     assert.equal((await ledger.get("SWAP1234"))!.subAffiliateId, "SUBTOKEN_A");
   });

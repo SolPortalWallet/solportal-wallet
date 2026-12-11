@@ -33,8 +33,9 @@ import {
   type XchainQuote,
   type XchainState,
   type XchainStatus,
+  type XchainSwap,
 } from "@/lib/vela/xchain";
-import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
+import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, isTonToSolLocalSwap, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, solDepositOutcome, type LocalSwap } from "@/lib/vela/xchain-client";
 import { XchainCountdown as Countdown, XchainRow as Row } from "@/components/vela/xchain-panel-ui";
 import { XCHAIN_GOLD as GOLD, xchainEtaText as etaText, xchainExpired as expired } from "@/components/vela/xchain-panel-format";
 import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwapVisible, reverseBlockedReason, xchainDisplaySymbol, xchainStepLabel } from "@/components/vela/telegram-xchain-ui";
@@ -93,7 +94,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 type Stage =
   | { kind: "form" }
   | { kind: "creating"; to: string }
-  | { kind: "confirm"; swap: LocalSwap; p: Prepared; lamports: number; quote: XchainQuote; remaining: number; minReceived: number }
+  | { kind: "confirm"; swap: LocalSwap; order: XchainSwap; p: Prepared; lamports: number; quote: XchainQuote; approved: XchainQuote; remaining: number; minReceived: number }
   | { kind: "sending"; swap: LocalSwap; sig: string | null }
   | { kind: "track"; swap: LocalSwap };
 
@@ -349,7 +350,7 @@ export function SolToGramPanel({
       // Same path as Send: cap check, simulation, real fee. Throws over the per-send cap.
       const p = await prepareTransfer(address, r.swap.depositAddress, exact);
       if (!forwardPanelIdAllowed(local.to, tonOnlyRef.current)) throw new Error("That swap isn't available here. Nothing was sent.");
-      setStage({ kind: "confirm", swap: local, p, lamports: exact, quote: r.quote, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports), minReceived: guard.minReceived });
+      setStage({ kind: "confirm", swap: local, order: r.swap, p, lamports: exact, quote: r.quote, approved, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports), minReceived: guard.minReceived });
     } catch (e) {
       setError(e instanceof XchainError ? e.message : errText(e));
       setStage({ kind: "form" });
@@ -358,18 +359,50 @@ export function SolToGramPanel({
 
   async function send(s: Extract<Stage, { kind: "confirm" }>) {
     if (sendingRef.current || s.swap.depositMemo || expired(s.swap.expiresAt) || !forwardPanelIdAllowed(target.id, tonOnlyRef.current) || !forwardPanelIdAllowed(s.swap.to, tonOnlyRef.current)) return;
+    // Signing-time re-guard (audit B-M3): the whole order check again at `now`, so a review
+    // screen left open into the expiry margin — or any field that no longer matches what was
+    // approved — signs nothing instead of depositing into a dying order.
+    const reguard = checkXchainOrder(
+      { amountSol: s.swap.amountSol, to: s.swap.to ?? target.id, recipientAddress: s.swap.tonAddress, estimatedOut: s.approved.estimatedOut, quote: s.approved },
+      { swap: s.order, to: s.swap.to, recipientAddress: s.swap.tonAddress, quote: s.quote },
+    );
+    if (!reguard.ok) {
+      setError(reguard.error);
+      setStage({ kind: "form" });
+      return;
+    }
     sendingRef.current = true;
     setError(null);
     setStage({ kind: "sending", swap: s.swap, sig: null });
+    let sentSig: string | null = null;
     try {
-      const sig = await runCritical(() => signAndSend(s.p, (sg) => setStage({ kind: "sending", swap: s.swap, sig: sg })));
-      const swap = { ...s.swap, sig };
-      patchLocalSwap(swap.id, { sig });
+      const sig = await runCritical(() =>
+        signAndSend(s.p, (sg) => {
+          // Persist the signature the moment the network takes the bytes, before polling: a
+          // timeout or a closed app after this must still leave a tracked deposit (B-M5).
+          sentSig = sg;
+          patchLocalSwap(s.swap.id, { sig: sg, depositOutcome: "unknown" });
+          setStage({ kind: "sending", swap: { ...s.swap, sig: sg, depositOutcome: "unknown" }, sig: sg });
+        }),
+      );
+      const swap: LocalSwap = { ...s.swap, sig, depositOutcome: undefined };
+      patchLocalSwap(swap.id, { sig, depositOutcome: undefined });
       setStage({ kind: "track", swap });
       onDone();
     } catch (e) {
-      setError(errText(e));
-      setStage({ kind: "form" });
+      const outcome = solDepositOutcome(e);
+      if (outcome === null) {
+        // Provably pre-broadcast (locked, cap, plain-transfer check): a plain error is honest.
+        setError(errText(e));
+        setStage({ kind: "form" });
+      } else {
+        // Unknown may have landed; failed/expired are evidence it did not. Either way the
+        // record is kept and tracked, with no resend for this order — never a bare error
+        // back on the form inviting a second swap.
+        const swap: LocalSwap = { ...s.swap, sig: sentSig, depositOutcome: outcome };
+        patchLocalSwap(swap.id, { sig: sentSig, depositOutcome: outcome });
+        setStage({ kind: "track", swap });
+      }
       onDone();
     } finally {
       sendingRef.current = false;
@@ -600,7 +633,7 @@ export function SolToGramPanel({
                 </output>
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
-                <span className="truncate">Estimated · live Instaswap quote</span>
+                <span className="truncate">Estimated, not guaranteed · live Instaswap quote</span>
                 <span className="shrink-0 tabular-nums">{quote?.estimatedOutUsd != null ? `≈ ${formatUsd(quote.estimatedOutUsd)}` : ""}</span>
               </div>
             </div>
@@ -693,7 +726,7 @@ export function SolToGramPanel({
           <dl className="mt-3 space-y-2.5 rounded-control bg-[#18181B] px-3 py-3 text-sm">
             <Row k="You send (exact)" v={`${formatSol(stage.lamports)} SOL`} strong />
             <Row k="You get (est.)" v={`${formatAmt(stage.swap.estimatedOut ?? stage.quote.estimatedOut)} ${xchainDisplaySymbol(stage.swap.to, tonOnly)}`} strong gold />
-            <Row k="Minimum you'll receive" v={`${formatAmt(stage.minReceived)} ${xchainDisplaySymbol(stage.swap.to, tonOnly)}`} strong />
+            <Row k="Minimum order check" v={`${formatAmt(stage.minReceived)} ${xchainDisplaySymbol(stage.swap.to, tonOnly)}`} strong />
             <Row k={`To (${targetChain(stage.swap.to).name})`} v={shortAddr(stage.swap.tonAddress)} mono />
             <Row k="Deposit address" v={shortAddr(stage.swap.depositAddress)} mono />
             {stage.swap.depositMemo ? <Row k="Deposit memo" v={stage.swap.depositMemo} mono /> : null}
@@ -712,7 +745,7 @@ export function SolToGramPanel({
           ) : null}
           {expired(stage.swap.expiresAt) ? <p className="mt-2 text-xs text-danger">This deposit address has expired. Go back and start a new swap.</p> : null}
           <p className="mt-2 text-xs text-muted">
-            SolPortal checked Instaswap's order against the quote you approved and won't send if it pays less than the minimum above (your quote less {XCHAIN_OUT_TOLERANCE * 100}%). The delivered {xchainDisplaySymbol(stage.swap.to, tonOnly)} can still move with the market while the swap runs. The SOL send is final once made; if the swap fails, Instaswap refunds SOL to this wallet.
+            SolPortal checked Instaswap's order against your quote and won't send if its estimate is under the check above (the quote less {XCHAIN_OUT_TOLERANCE * 100}%). That is an estimate check, not a guaranteed minimum: Instaswap holds your SOL while the swap runs and the {xchainDisplaySymbol(stage.swap.to, tonOnly)} delivered can come in under it as the market moves. The SOL send is final once made; if the swap fails, Instaswap refunds SOL to this wallet.
           </p>
           <div className="mt-3">
             <SwipeToConfirm
@@ -780,7 +813,7 @@ function RecentSwaps({ list, tonOnly = false, onOpen }: { list: LocalSwap[]; ton
               <button type="button" onClick={() => onOpen(s)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm">
                 <span className="tabular-nums">{localSwapLabel(s, tonOnly)}</span>
                 <span className="shrink-0 text-xs text-muted">
-                  {s.sig || s.external ? stateText(s.state, paySym, outSym) : s.depositOutcome === "unknown" ? "Deposit unconfirmed" : "Not sent"}
+                  {s.depositOutcome === "unknown" ? "Deposit unconfirmed" : s.sig || s.external ? stateText(s.state, paySym, outSym) : "Not sent"}
                 </span>
               </button>
             </li>
@@ -847,9 +880,9 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
   const paySym = rev ? "GRAM" : "SOL";
   const sym = rev ? "SOL" : xchainDisplaySymbol(swap.to, tonOnly);
   const refundTo = rev ? "your TON address" : "your SOL wallet";
-  const unknownDeposit = !swap.sig && swap.depositOutcome === "unknown";
+  const unknownDeposit = swap.depositOutcome === "unknown";
   const badText = unknownDeposit && !status?.depositSeen && state !== "refund"
-    ? `Instaswap says this swap ${state === "expired" ? "expired" : "failed"} without seeing a deposit, and your GRAM send was never confirmed here. Check your TON activity before starting a new swap.`
+    ? `Instaswap says this swap ${state === "expired" ? "expired" : "failed"} without seeing a deposit, and your ${paySym} send was never confirmed here. Check your ${rev ? "TON" : "Solana"} activity before starting a new swap.`
     : state === "refund"
       ? `This swap was refunded to ${refundTo}.`
       : state === "expired"
@@ -869,16 +902,16 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
         <span className="block font-mono text-[11px] text-muted">to {shortAddr(rev ? swap.recipientAddress : swap.tonAddress)} · id {swap.id}</span>
       </p>
       {unknownDeposit && !bad && !status?.depositSeen ? (
-        <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid="ton-to-sol-unknown">
-          Couldn't confirm your GRAM send. It may have gone through, so don't send again — this screen keeps checking with Instaswap. Check your TON activity too.
+        <p className="mt-2 rounded-control border border-amber-300/40 bg-amber-300/5 px-3 py-2.5 text-xs text-amber-200" data-testid={rev ? "ton-to-sol-unknown" : "sol-deposit-unknown"}>
+          Couldn't confirm your {paySym} send. It may have gone through, so don't send again — this screen keeps checking with Instaswap. Check your {rev ? "TON" : "Solana"} activity too.
         </p>
       ) : null}
-      {!swap.sig && !unknownDeposit && swap.external !== true ? (
+      {!unknownDeposit && swap.external !== true && (swap.depositOutcome === "failed" || swap.depositOutcome === "expired" || !swap.sig) ? (
         <p className="mt-2 text-xs text-amber-300">
           {swap.depositOutcome === "failed"
-            ? "The transfer didn't go out, so no GRAM was sent for this swap. It will expire on its own."
+            ? `The transfer didn't land, so no ${paySym} was deposited for this swap. It will expire on its own.`
             : swap.depositOutcome === "expired"
-              ? "The signed message expired without landing, so no GRAM was sent for this swap. It will expire on its own."
+              ? `The signed ${rev ? "message" : "transaction"} expired without landing, so no ${paySym} was deposited for this swap. It will expire on its own.`
               : `No ${paySym} was sent from this device for this swap. It will expire on its own.`}
         </p>
       ) : null}

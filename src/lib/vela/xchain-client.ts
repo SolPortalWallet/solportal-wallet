@@ -45,10 +45,10 @@ export type LocalSwap = {
   /** Reverse: logical time of the landed TON deposit (sig holds its hash). */
   tonTxLt?: string | null;
   /**
-   * Reverse: how the TON deposit attempt ended when no landed hash came back. "unknown" may
-   * have gone through, so the record must never read as "not sent" or be resent; "failed" /
-   * "expired" are evidence the transfer did not land. Kept apart from `state`, which status
-   * polling overwrites with the provider's view.
+   * How the deposit attempt ended when no confirmed landing came back (either direction).
+   * "unknown" may have gone through, so the record must never read as "not sent" or be resent;
+   * "failed" / "expired" are evidence the transfer did not land. Kept apart from `state`, which
+   * status polling overwrites with the provider's view.
    */
   depositOutcome?: "unknown" | "failed" | "expired";
 };
@@ -289,4 +289,22 @@ export function saveLocalSwap(swap: LocalSwap): void {
 export function patchLocalSwap(id: string, patch: Partial<LocalSwap>): void {
   const cur = readLocalSwaps().find((s) => s.id === id);
   if (cur) saveLocalSwap({ ...cur, ...patch });
+}
+
+/**
+ * Classify a throw from the internal SOL deposit send (audit B-M5). Only evidence counts:
+ * a provably expired blockhash is "expired", an on-chain failure is "failed", and the
+ * pre-broadcast refusals that say so (locked wallet, wrong sender, cap/plain-transfer checks —
+ * all thrown before anything is submitted) return null, meaning nothing was sent. Everything
+ * else is "unknown": the first send can drop its answer after the network took the bytes, and
+ * the landing loop can time out after broadcast, so an unclassified error may well be a landed
+ * deposit. Unknown is tracked and never resent; it must never read as a plain error that
+ * invites a second swap.
+ */
+export function solDepositOutcome(error: unknown): "unknown" | "failed" | "expired" | null {
+  const msg = error instanceof Error ? error.message : String(error ?? "");
+  if (/blockhash expired/i.test(msg)) return "expired";
+  if (/^Transaction failed on mainnet:/.test(msg)) return "failed";
+  if (/nothing was sent\.?$/i.test(msg.trim()) || /^Over the beta send limit/.test(msg)) return null;
+  return "unknown";
 }

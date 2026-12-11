@@ -26,7 +26,7 @@ const swap = (over: Record<string, unknown> = {}) => ({
   depositToken: "sol",
   estimatedOut: 52.4,
   etaSeconds: 300,
-  expiresAt: null,
+  expiresAt: new Date(Date.now() + 60 * 60_000).toISOString(),
   ...over,
 });
 const created = (over: Partial<XchainCreated> = {}, swapOver: Record<string, unknown> = {}): XchainCreated => ({ swap: swap(swapOver), to: "ton.gram", recipientAddress: TON, quote: QUOTE, ...over });
@@ -95,7 +95,7 @@ describe("xchain min-received guard (audit M8)", () => {
     assert.equal(((r) => (r.ok ? null : r.reason))(checkXchainOrder(approved({ amountSol: "1" }), created({}, { depositAmount: "1.005", estimatedOut: 200 }))), "mismatch_amount", "never over the 1 SOL cap");
   });
 
-  it("caps the service fee where the quote prices it, and skips the cap when it doesn't", () => {
+  it("caps the service fee, and refuses a quote that doesn't price it", () => {
     assert.equal(XCHAIN_MAX_SERVICE_FEE, 0.05);
     const pricey = { depositAmountUsd: 100, estimatedOutUsd: 90, fees: [{ type: "network", asset: "ETH", amountUsd: 2 }, { type: "affiliate", asset: "SOL", amountUsd: 1 }] };
     // fee lines say 1%, but the implied spread is (100 - 90 - 2) / 100 = 8%.
@@ -109,7 +109,30 @@ describe("xchain min-received guard (audit M8)", () => {
     const unpriced = { depositAmountUsd: null, estimatedOutUsd: null, fees: [] };
     assert.equal(serviceFeeFraction(unpriced), null);
     const r = checkXchainOrder(approved({ quote: unpriced }), created({ quote: unpriced }));
-    assert.equal(r.ok, true);
-    if (r.ok) assert.equal(r.serviceFee, null);
+    assert.equal(r.ok ? null : r.reason, "missing_fields", "unpriced fees are refused, not skipped");
+  });
+
+  it("fails closed on a memo, a missing/near expiry, and a base58 lookalike that isn't 32 bytes", () => {
+    const now = Date.now();
+    const at = (over: Record<string, unknown>) => checkXchainOrder(approved(), created({}, over), now);
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ depositMemo: "991" })), "mismatch_deposit");
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ depositMemo: undefined })), "mismatch_deposit");
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ expiresAt: null })), "expiry_too_soon");
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ expiresAt: "soon" })), "expiry_too_soon");
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ expiresAt: new Date(now + 4 * 60_000).toISOString() })), "expiry_too_soon");
+    assert.equal(at({ expiresAt: new Date(now + 6 * 60_000).toISOString() }).ok, true);
+    // 44 base58 chars, but decodes past 32 bytes: the old regex accepted this.
+    assert.equal(((r) => (r.ok ? null : r.reason))(at({ depositAddress: "z".repeat(44) })), "mismatch_deposit");
+  });
+
+  it("the floor comes from the higher of the approved and the server's fresh quote (stale-low quote)", () => {
+    // Approved 52.5 while the market rose: the fresh re-quote says 60, so an order at 52.4 —
+    // fine against the stale quote alone — is more than 1% under the honest baseline.
+    const fresh = { ...QUOTE, estimatedOut: 60 };
+    const r = checkXchainOrder(approved(), created({ quote: fresh }));
+    assert.equal(r.ok ? null : r.reason, "worse_rate");
+    const ok = checkXchainOrder(approved(), created({ quote: fresh }, { estimatedOut: 59.5 }));
+    assert.equal(ok.ok, true);
+    if (ok.ok) assert.ok(Math.abs(ok.minReceived - 60 * 0.99) < 1e-9);
   });
 });

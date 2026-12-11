@@ -67,6 +67,7 @@ describe("external Solana wallet pay", () => {
   it("deposit instructions only while awaiting, unseen and unexpired; tracker polls without sig", () => {
     assert.equal(externalDepositUsable(local, "awaiting_deposit", false, NOW), true);
     assert.equal(externalDepositUsable(local, "awaiting_deposit", false, NOW + 61 * 60_000), false);
+    assert.equal(externalDepositUsable(local, "awaiting_deposit", false, NOW + 56 * 60_000), false, "instructions hide inside the five-minute margin, not at the last second");
     assert.equal(externalDepositUsable(local, "deposit_detected", true, NOW), false);
     assert.equal(externalDepositUsable(local, "swapping", true, NOW), false);
     assert.equal(externalDepositUsable(local, "complete", true, NOW), false);

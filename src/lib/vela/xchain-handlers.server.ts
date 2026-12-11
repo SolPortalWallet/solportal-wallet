@@ -54,6 +54,7 @@ import {
   upstreamError,
   validateTonAddress,
   validateXchainRecipient,
+  verifyForwardStatus,
   verifyTonToSolStatus,
   PARTNER_SHARE,
   type XchainDirection,
@@ -256,15 +257,20 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
 /* ---------------- swap ---------------- */
 
 /**
- * POST /api/xchain/swap {amount, to?, recipientAddress (on the target's network), refundAddress (the user's SOL address), ref?, expectedOut?}
+ * POST /api/xchain/swap {amount, to?, recipientAddress (on the target's network), refundAddress (the user's SOL address), ref?, expectedOut}
  * Creates the Instaswap order and returns its id, deposit address, exact deposit amount, memo and expiry.
  * The ownerToken is stored server-side with the swap log entry and never returned.
  *
- * Min-received guard (audit M8): expectedOut is the estimate the user approved. Before creating the order the
- * server's own quote must be within XCHAIN_OUT_TOLERANCE of it and under the XCHAIN_MAX_SERVICE_FEE cap (else
- * 409/422, no order). After swap-lite answers, checkXchainOrder compares the created order with the approved
- * figure (or the server quote when the client sent none); a mismatch answers 409 and the unfunded order expires.
- * The browser runs the same check again before it prepares the SOL send.
+ * Order check (audit M8 + B-M2/B-M3/B-M4/B-M6): expectedOut, the estimate the user approved, is
+ * required. Before creating the order the server's own quote must be within XCHAIN_OUT_TOLERANCE
+ * of it, priced, and under the XCHAIN_MAX_SERVICE_FEE cap (else 409/422, no order). After
+ * swap-lite answers, the strict trimSwap and checkXchainOrder compare the created order with the
+ * higher of the approved and fresh quotes, then one owner-token status-lite read proves the
+ * recipient and route swap-lite may never echo (verifyForwardStatus), and the ledger write must
+ * land — it holds the ownerToken later status reads need. Any refusal hands out no deposit
+ * address and the unfunded order expires. The browser runs the same guard again before it
+ * prepares the SOL send, and again at signing. The floor is an estimate check only: Instaswap
+ * takes no min-out, holds the deposit, and delivery can still come in under it.
  */
 export async function handleSwap(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
@@ -293,8 +299,8 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const ref = parseRefCode(body.ref);
   const sub = subAffiliateFor(ref, deps.env);
 
-  const approvedOutRaw = body.expectedOut === undefined || body.expectedOut === null ? null : toNum(body.expectedOut);
-  if (body.expectedOut !== undefined && body.expectedOut !== null && !(approvedOutRaw !== null && approvedOutRaw > 0)) return json({ error: "Bad quote. Get a fresh quote.", reason: "bad_quote" }, 400);
+  const approvedOut = toNum(body.expectedOut);
+  if (approvedOut === null || !(approvedOut > 0)) return json({ error: "Bad quote. Get a fresh quote.", reason: "bad_quote" }, 400);
 
   // Quote first (cached up to 15 s): the log's fee/affiliate figures come from the server's own quote, never the client.
   const q = await fetchQuote(aff, to, amount, sub, deps);
@@ -303,11 +309,14 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     return json({ error: `Minimum for this route is about ${formatXchainMinimumSol(q.quote.minAmountSol)} SOL.`, reason: "minimum" }, 422);
   }
   // Refuse before creating any order when the price already moved past the tolerance or the fees are over the cap.
-  if (approvedOutRaw !== null && q.quote.estimatedOut < approvedOutRaw * (1 - XCHAIN_OUT_TOLERANCE)) {
+  if (q.quote.estimatedOut < approvedOut * (1 - XCHAIN_OUT_TOLERANCE)) {
     return json({ error: "The price moved since your quote. Review the new quote. Nothing was sent.", reason: "quote_moved" }, 409);
   }
   const fee = serviceFeeFraction(q.quote);
-  if (fee !== null && fee > XCHAIN_MAX_SERVICE_FEE) {
+  if (fee === null) {
+    return json({ error: "The quote doesn't price this route's fees, so SolPortal can't check them. Get a fresh quote. Nothing was sent.", reason: "fees_unpriced" }, 422);
+  }
+  if (fee > XCHAIN_MAX_SERVICE_FEE) {
     return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your SOL, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
   }
 
@@ -324,25 +333,42 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     deps.fetch,
   );
   if (!u.ok) return upstreamFail(u, "Couldn't create the swap. Nothing was sent.");
-  const t = trimSwap(amount, u.json);
-  if (!t.ok) return json({ error: t.error }, 502);
-  // Instaswap may echo the recipient (ENS resolution: ens.recipient.address, or recipientAddress). An echo that
-  // differs from the address we sent means the order delivers elsewhere: refuse.
-  const echoed = upstreamRecipient(u.json);
+  const t = trimSwap(amount, u.json, now, { to, recipientAddress: recipient.address, refundAddress: refund.address });
+  if (!t.ok) return json({ error: `${t.error} The unfunded order expires on its own.`, reason: "order_refused" }, 502);
   const guard = checkXchainOrder(
-    { amountSol: amount, to, recipientAddress: recipient.address, estimatedOut: approvedOutRaw ?? q.quote.estimatedOut, quote: q.quote },
-    { swap: t.swap, to, recipientAddress: echoed ?? recipient.address, quote: q.quote },
+    { amountSol: amount, to, recipientAddress: recipient.address, estimatedOut: approvedOut, quote: q.quote },
+    { swap: t.swap, to, recipientAddress: recipient.address, quote: q.quote },
+    now,
   );
   if (!guard.ok) {
-    console.warn(`[xchain] order refused by min-received guard: ${guard.reason}`);
+    console.warn(`[xchain] order refused by order-check guard: ${guard.reason}`);
     return json({ error: `${guard.error} The unfunded order expires on its own.`, reason: guard.reason }, 409);
   }
 
+  // swap-lite may echo neither the recipient nor the route, so the order is not handed out until
+  // this one owner-token status read proves both (the guard above only had our own request values
+  // for those two fields). No retry: an unproven order simply expires.
+  const unverified = () => json({ error: "The swap order couldn't be verified. Nothing was sent. The unfunded order expires on its own.", reason: "order_unverified" }, 502);
+  if (!(await spendInstaswap(deps.now ?? Date.now(), deps.env))) return unverified();
+  const st = await instaswap(
+    `/swap/${encodeURIComponent(t.swap.id)}/status-lite`,
+    { method: "GET", headers: { "X-Swap-Token": t.ownerToken, "X-Sub-Affiliate-Id": sub } },
+    deps.fetch,
+  );
+  if (!st.ok) return unverified();
+  const verified = verifyForwardStatus(
+    { swap: t.swap, to, recipientAddress: recipient.address, refundAddress: refund.address, minReceived: guard.minReceived },
+    st.json,
+    deps.now ?? Date.now(),
+  );
+  if (!verified.ok) return json({ error: `${verified.error} The unfunded order expires on its own.`, reason: "order_unverified" }, 502);
+  const swap = { ...t.swap, expiresAt: verified.expiresAt };
+
   try {
     await getLedger().put({
-      id: t.swap.id,
+      id: swap.id,
       ref,
-      amountSol: Number(t.swap.depositAmount),
+      amountSol: Number(swap.depositAmount),
       depositUsd: q.quote.depositAmountUsd,
       feeUsd: q.quote.feeUsd,
       affiliateUsd: q.quote.affiliateUsd,
@@ -357,17 +383,20 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
       to,
     });
   } catch {
-    // Logging must never block a user's swap; the Instaswap Partners Dashboard is the source of truth for payouts.
+    // This cannot be waved through (audit B-M6): without the stored ownerToken a funded swap
+    // could not be tracked or proven in-app, so the deposit address is never handed out.
     console.warn("[xchain] ledger write failed");
+    return unverified();
   }
   // estimatedOut is the created order's own figure (the guard refused a reply without one), never the quote's.
   return json({
-    swap: { ...t.swap, estimatedOut: guard.expectedOut, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds },
+    swap: { ...swap, estimatedOut: guard.expectedOut, etaSeconds: swap.etaSeconds ?? q.quote.etaSeconds },
     quote: q.quote,
     ref,
     to,
     recipientAddress: recipient.address,
-    // Echoed so the external-pay screen can prove refunds go to the named sender before showing a deposit address.
+    // Recipient/route above were proven by the status read, not echoed from the request. The
+    // refund is the address sent (and checked against any provider echo), for the external screen.
     refundAddress: refund.address,
     minReceived: guard.minReceived,
   });
@@ -491,14 +520,6 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
     refundAddress: refund.address,
     minReceived: guard.minReceived,
   });
-}
-
-/** The recipient Instaswap says the order pays (ens.recipient.address or recipientAddress), when it echoes one. */
-function upstreamRecipient(raw: unknown): string | null {
-  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const ens = r.ens && typeof r.ens === "object" ? ((r.ens as Record<string, unknown>).recipient as Record<string, unknown> | undefined) : undefined;
-  const v = (ens && typeof ens === "object" ? ens.address : undefined) ?? r.recipientAddress;
-  return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
 /* ---------------- status ---------------- */

@@ -3,10 +3,11 @@
 
 export const XCHAIN_GOLD = "#e0b86a";
 
+/** Missing or unparseable expiry counts as expired: an order whose life can't be checked is never signable. */
 export function xchainExpired(iso: string | null): boolean {
-  if (!iso) return false;
+  if (!iso) return true;
   const t = new Date(iso).getTime();
-  return Number.isFinite(t) && t <= Date.now();
+  return !Number.isFinite(t) || t <= Date.now();
 }
 
 export function xchainEtaText(sec: number | null): string {

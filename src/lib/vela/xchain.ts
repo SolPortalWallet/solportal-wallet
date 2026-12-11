@@ -4,15 +4,16 @@
  * Ethereum, BNB / USDT / USDC on BNB Chain, BTC and ETH on Base) through the Instaswap walletless API.
  *
  * Pure helpers shared by the /api/xchain/* routes, the "Swap to other chains" screen and the tests.
- * Non-custodial: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
- * transfer to it through the normal Send path (same per-send cap), and Instaswap delivers the coin
- * to the user's own address on that chain. The refund address is the user's own SOL address.
+ * Custodial in the middle: Instaswap hands out a one-time Solana deposit address, SolPortal signs a plain SOL
+ * transfer to it through the normal Send path (same per-send cap), and Instaswap holds the deposit and delivers
+ * the coin to the user's own address on that chain. The refund address is the user's own SOL address.
  *
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
 import { DEFAULT_XCHAIN_TARGET, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_CHAINS, type XchainChainId, type XchainDirection } from "./xchain-targets.ts";
 import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
+import { isSolanaAddress } from "./address.ts";
 
 export {
   DEFAULT_XCHAIN_TARGET,
@@ -378,16 +379,28 @@ export type XchainSwap = {
   depositAmount: string;
   /** Non-null means the deposit must carry this memo. The beta send path can't attach one, so the screen shows it and blocks sending. */
   depositMemo: string | null;
-  /** Deposit network / token, always "sol" after trimSwap (Instaswap's depositInfo; absent upstream = sol, since the address must be Solana base58). */
+  /**
+   * Deposit network / token, normalized "sol". Any network/token the reply carries must say SOL;
+   * when the reply omits them (the documented v1.15 top-level shape) they are NOT proof on their
+   * own — the owner-token status read (verifyForwardStatus) must prove sol/sol before hand-out.
+   */
   depositNetwork: string;
   depositToken: string;
-  estimatedOut: number | null;
+  estimatedOut: number;
   etaSeconds: number | null;
-  /** ISO time the deposit address expires (Instaswap: 60 min). */
-  expiresAt: string | null;
+  /** ISO time the deposit address expires (Instaswap: about 60 min). Required, with margin. */
+  expiresAt: string;
 };
 
-export type SwapTrim = { ok: true; swap: XchainSwap; ownerToken: string | null } | { ok: false; error: string };
+export type SwapTrim = { ok: true; swap: XchainSwap; ownerToken: string } | { ok: false; error: string };
+
+/**
+ * How much life a deposit address must still have before SolPortal will hand it out or sign
+ * against it, either direction. The user still has a review screen (or a wallet switch, for
+ * external pay) in between; Instaswap gives about an hour, so five minutes costs nothing and
+ * keeps a deposit from landing on an expired order.
+ */
+export const XCHAIN_EXPIRY_MARGIN_MS = 5 * 60_000;
 
 /** Largest drift allowed between the amount asked and depositAmountExact (route rounding), as a fraction. */
 export const DEPOSIT_DRIFT = 0.01;
@@ -398,34 +411,74 @@ function isoOrNull(v: unknown): string | null {
   return Number.isFinite(t) ? new Date(t).toISOString() : null;
 }
 
+/** EVM case differences are the same address; every other chain compares exactly. */
+export function sameRecipientAddress(a: string, b: string): boolean {
+  return a === b || (/^0x/i.test(a) && a.toLowerCase() === b.toLowerCase());
+}
+
+/** What the caller asked Instaswap for, so any echo in the reply can be checked against it. */
+export type ForwardOrderExpected = { to?: string; recipientAddress?: string; refundAddress?: string };
+
 /**
- * Validates a swap-lite reply: txid, one Solana deposit address (top level, or a single depositInfo
- * entry), depositAmountExact within DEPOSIT_DRIFT of the ask and within the send cap, memo surfaced.
+ * Validates a forward swap-lite reply, fail-closed (audit B-M2/B-M3, mirroring trimTonSwap
+ * where the documented shape allows it). Nothing the order needs is defaulted: the exact
+ * deposit amount, a real expiry still carrying the full margin, a positive estimatedOut, the
+ * memo field and the ownerToken must all be present; the deposit address must decode as a
+ * 32-byte Solana key (not just look base58) and not be the refund address; at most one
+ * depositInfo entry, and top level and entry must agree on every field both carry; any
+ * network/token, route, recipient or refund echo that appears must match what was asked for.
+ *
+ * Two things this reply cannot prove by itself, because the documented v1.15 shape may omit
+ * them: the recipient/route, and sol/sol when no network/token is echoed. That is what the
+ * owner-token status read (verifyForwardStatus) is for — an order is never handed out on
+ * trimSwap alone.
  */
-export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
-  if (!raw || typeof raw !== "object") return { ok: false, error: "Swap provider sent an empty reply." };
+export function trimSwap(amountSol: string, raw: unknown, now = Date.now(), expected: ForwardOrderExpected = {}): SwapTrim {
+  const fail = (error: string): SwapTrim => ({ ok: false, error: `${error} Nothing was sent.` });
+  if (!raw || typeof raw !== "object") return fail("Swap provider sent an empty reply.");
   const r = raw as Record<string, unknown>;
   const id = typeof r.txid === "string" ? r.txid : typeof r.id === "string" ? r.id : "";
-  if (!isSwapId(id)) return { ok: false, error: "Swap provider didn't return a swap id." };
-  const infos = Array.isArray(r.depositInfo) ? r.depositInfo : [];
-  if (infos.length > 1) return { ok: false, error: "Swap provider returned more than one deposit address." };
-  const info = (infos[0] && typeof infos[0] === "object" ? infos[0] : {}) as Record<string, unknown>;
-  const pick = (k: string) => (r[k] !== undefined && r[k] !== null ? r[k] : info[k]);
-  const depositAddress = String(pick("depositAddress") ?? "").trim();
-  if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(depositAddress)) return { ok: false, error: "Swap provider returned an invalid Solana deposit address." };
-  const netRaw = pick("depositNetwork");
-  const tokRaw = pick("depositToken");
-  const net = typeof netRaw === "string" ? netRaw.toLowerCase() : "sol";
-  const tok = typeof tokRaw === "string" ? tokRaw.toLowerCase() : "sol";
-  if (net !== "sol" || tok !== "sol") return { ok: false, error: "Swap provider asked for a deposit that isn't SOL on Solana." };
-  const exact = solDecimal(pick("depositAmountExact") ?? pick("depositAmount")) ?? amountSol;
+  if (!isSwapId(id)) return fail("Swap provider didn't return a swap id.");
+  if (r.depositInfo !== undefined && (!Array.isArray(r.depositInfo) || r.depositInfo.length !== 1 || !r.depositInfo[0] || typeof r.depositInfo[0] !== "object"))
+    return fail("Swap provider didn't return exactly one deposit address.");
+  const info = (Array.isArray(r.depositInfo) ? r.depositInfo[0] : {}) as Record<string, unknown>;
+  for (const k of ["depositAddress", "depositNetwork", "expiresAt", "refundAddress"]) {
+    if (r[k] !== undefined && info[k] !== undefined && r[k] !== info[k]) return fail("Swap provider's order details don't agree.");
+  }
+  if (r.depositAmountExact !== undefined && info.depositAmountExact !== undefined && solDecimal(r.depositAmountExact) !== solDecimal(info.depositAmountExact))
+    return fail("Swap provider's deposit amounts don't agree.");
+  const pick = (k: string) => (r[k] !== undefined ? r[k] : info[k]);
+  const depositAddress = typeof pick("depositAddress") === "string" ? (pick("depositAddress") as string).trim() : "";
+  if (!isSolanaAddress(depositAddress)) return fail("Swap provider returned an invalid Solana deposit address.");
+  if (expected.refundAddress && depositAddress === expected.refundAddress) return fail("Swap provider returned your own address as the deposit address.");
+  for (const v of [r.depositNetwork, info.depositNetwork, r.depositToken, info.depositToken, r.depositTokenSymbol]) {
+    if (v !== undefined && (typeof v !== "string" || v.toLowerCase() !== "sol")) return fail("Swap provider asked for a deposit that isn't SOL on Solana.");
+  }
+  const exact = solDecimal(pick("depositAmountExact"));
+  if (!exact) return fail("Swap provider's order is missing its exact deposit amount.");
   const asked = Number(amountSol);
   if (Math.abs(Number(exact) - asked) > asked * DEPOSIT_DRIFT || Number(exact) > XCHAIN_MAX_SOL + 1e-12) {
-    return { ok: false, error: "Swap provider asked for a different deposit amount. Nothing was sent." };
+    return fail("Swap provider asked for a different deposit amount.");
   }
-  const memoRaw = pick("depositMemo");
-  const depositMemo = memoRaw === undefined || memoRaw === null || String(memoRaw).trim() === "" ? null : String(memoRaw).slice(0, 128);
-  const ownerToken = typeof r.ownerToken === "string" && r.ownerToken.length <= 512 ? r.ownerToken : null;
+  if (r.depositMemo === undefined && info.depositMemo === undefined) return fail("Swap provider's order is missing details we need to check it.");
+  const memoOf = (v: unknown) => (v === null || String(v).trim() === "" ? null : String(v).trim().slice(0, 128));
+  const memos = [r.depositMemo, r.memo, info.depositMemo, info.memo].filter((v) => v !== undefined).map(memoOf);
+  if (new Set(memos).size > 1) return fail("Swap provider's order details don't agree.");
+  const expiresAt = isoOrNull(pick("expiresAt"));
+  if (!expiresAt || new Date(expiresAt).getTime() <= now + XCHAIN_EXPIRY_MARGIN_MS)
+    return fail("The deposit address expires too soon. Get a fresh quote.");
+  const estimatedOut = toNum(r.estimatedOut);
+  if (estimatedOut === null || estimatedOut <= 0) return fail("Swap provider's order is missing its estimated amount.");
+  const ownerToken = typeof r.ownerToken === "string" && r.ownerToken && r.ownerToken.length <= 512 ? r.ownerToken : null;
+  if (!ownerToken) return fail("Swap provider's order can't be verified.");
+  if (r.from !== undefined && r.from !== XCHAIN_FROM) return fail("The order is for a different route than you chose.");
+  if (r.to !== undefined && expected.to && String(r.to).toLowerCase() !== expected.to.toLowerCase()) return fail("The order is for a different route than you chose.");
+  const refundEcho = pick("refundAddress");
+  if (refundEcho !== undefined && expected.refundAddress && refundEcho !== expected.refundAddress) return fail("Swap provider's refund address isn't yours.");
+  const ens = r.ens && typeof r.ens === "object" ? ((r.ens as Record<string, unknown>).recipient as Record<string, unknown> | undefined) : undefined;
+  const recipientEchoes = [r.recipientAddress, ens && typeof ens === "object" ? ens.address : undefined].filter((v) => v !== undefined && v !== null);
+  if (expected.recipientAddress && recipientEchoes.some((v) => typeof v !== "string" || !sameRecipientAddress(v.trim(), expected.recipientAddress!)))
+    return fail("The order would deliver to a different address than yours.");
   return {
     ok: true,
     ownerToken,
@@ -433,25 +486,70 @@ export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
       id,
       depositAddress,
       depositAmount: exact,
-      depositMemo,
-      depositNetwork: net,
-      depositToken: tok,
-      estimatedOut: toNum(r.estimatedOut),
+      depositMemo: memos[0] ?? null,
+      depositNetwork: "sol",
+      depositToken: "sol",
+      estimatedOut,
       etaSeconds: toNum(r.etaSeconds),
-      expiresAt: isoOrNull(pick("expiresAt") ?? r.expires_at),
+      expiresAt,
     },
   };
 }
 
-/* ---------------- reverse order (ton.ton -> sol.sol) ---------------- */
+export type ForwardStatusCheck = { ok: true; /** Earlier of the two expiries. */ expiresAt: string; expectedOut: number } | { ok: false; error: string };
 
 /**
- * How much life a reverse deposit address must still have before SolPortal will hand it out or
- * sign against it. The TON send itself is signed for 120 seconds and then polled, and the user
- * still has a review screen in between; Instaswap gives about an hour, so five minutes of
- * margin costs nothing and keeps a deposit from landing on an expired order.
+ * The one owner-token status-lite read that proves a forward order before any deposit address
+ * reaches a client (audit B-M2) — the mirror of verifyTonToSolStatus. swap-lite may echo
+ * neither the recipient nor the route, so without this the browser was checking SolPortal's
+ * own request values against themselves. OK only for an unexpired awaiting_deposit order
+ * paying the exact recipient (EVM case aside), assets sol/sol -> exactly the token id asked
+ * for, the same deposit address, a refund echo that matches when one is carried, and an
+ * expected_output that both matches the created order and clears the order-check floor. The
+ * expiry kept is the earlier of the order's and this read's, with the full margin still on it.
+ *
+ * This catches provider mix-ups and substituted fields. It cannot remove custodial trust:
+ * Instaswap still holds the deposit and chooses whether and what to deliver.
  */
-export const XCHAIN_REVERSE_EXPIRY_MARGIN_MS = 5 * 60_000;
+export function verifyForwardStatus(
+  args: { swap: XchainSwap; to: string; recipientAddress: string; refundAddress: string; minReceived: number },
+  raw: unknown,
+  now = Date.now(),
+): ForwardStatusCheck {
+  const fail = (error: string): ForwardStatusCheck => ({ ok: false, error: `${error} Nothing was sent.` });
+  if (!raw || typeof raw !== "object") return fail("The swap order couldn't be verified.");
+  const r = raw as Record<string, unknown>;
+  if (r.state !== "awaiting_deposit" || r.expired !== false || r.depositSeen === true)
+    return fail("The swap order isn't waiting for a deposit.");
+  if (typeof r.recipient_address !== "string" || !sameRecipientAddress(r.recipient_address.trim(), args.recipientAddress))
+    return fail("The order would deliver to a different address than yours.");
+  if (r.deposit_address !== args.swap.depositAddress) return fail("Swap provider's deposit addresses don't agree.");
+  if (r.refund_address !== undefined && r.refund_address !== null && r.refund_address !== args.refundAddress)
+    return fail("Swap provider's refund address isn't yours.");
+  const [toNetwork, ...toRest] = args.to.toLowerCase().split(".");
+  const toToken = toRest.join(".");
+  const a = r.assets && typeof r.assets === "object" ? (r.assets as Record<string, unknown>) : {};
+  if (a.fromToken !== "sol" || a.fromNetwork !== "sol" || a.toToken !== toToken || a.toNetwork !== toNetwork)
+    return fail("The order is for a different route than you chose.");
+  if ((r.from_token !== undefined && String(r.from_token).toLowerCase() !== "sol") || (r.to_token !== undefined && String(r.to_token).toLowerCase() !== toToken))
+    return fail("The order is for a different route than you chose.");
+  const expectedOut = toNum(r.expected_output);
+  if (expectedOut === null || expectedOut <= 0 || expectedOut < args.minReceived)
+    return fail("The order would pay less than the quote you approved. Get a fresh quote.");
+  if (Math.abs(expectedOut - args.swap.estimatedOut) > args.swap.estimatedOut * XCHAIN_STATUS_OUT_MATCH)
+    return fail("Swap provider's figures for this order don't agree.");
+  const statusExpiry = isoOrNull(r.expires_at);
+  if (!statusExpiry) return fail("The swap order couldn't be verified.");
+  const expiresAt = new Date(statusExpiry).getTime() < new Date(args.swap.expiresAt).getTime() ? statusExpiry : args.swap.expiresAt;
+  if (new Date(expiresAt).getTime() <= now + XCHAIN_EXPIRY_MARGIN_MS)
+    return fail("The deposit address expires too soon. Get a fresh quote.");
+  return { ok: true, expiresAt, expectedOut };
+}
+
+/* ---------------- reverse order (ton.ton -> sol.sol) ---------------- */
+
+/** The reverse name for XCHAIN_EXPIRY_MARGIN_MS, kept for existing callers. */
+export const XCHAIN_REVERSE_EXPIRY_MARGIN_MS = XCHAIN_EXPIRY_MARGIN_MS;
 
 /** What the client gets back for a reverse order. The ownerToken stays on the server. */
 export type XchainTonSwap = {
