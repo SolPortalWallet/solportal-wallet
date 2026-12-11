@@ -17,7 +17,7 @@ import {
   TON_DEMO_UNIVERSAL_LINK, TON_DEMO_WALLETS_LIST, TON_DEMO_WALLET_SOURCE, buildTonDemoTransaction,
   newTonDemoProofPayload, tonDemoConnectorOptions, verifyTonDemoProof, type TonDemoProof,
 } from "./ton-connect-demo.ts";
-import { TON_CONNECT_APP_NAME, TON_CONNECT_BRIDGE, TON_CONNECT_FEATURES, tonConnectLaunchFromLocation, tonProofDomain, validateTonConnectManifest } from "./ton-connect.ts";
+import { TON_CONNECT_APP_NAME, TON_CONNECT_BRIDGE, TON_CONNECT_FEATURES, tonConnectLaunchFromLocation, tonConnectLaunchStep, tonProofDomain, validateTonConnectManifest } from "./ton-connect.ts";
 import { decodeTonConnectMessages, signTonProofWithKey, tonConnectAccountWithKey } from "./mainnet-multichain.ts";
 import { TON_SEND_CAP_NANO } from "./mainnet-core.ts";
 
@@ -105,6 +105,29 @@ describe("the official SDK, offline", () => {
         assert.equal(launch.request.manifestUrl, TON_DEMO_MANIFEST_URL);
         assert.equal(launch.request.proofPayload, payload);
         assert.deepEqual(launch.request.unknownItems, []);
+      }
+      // How Telegram REALLY delivers it on a phone (core.telegram.org/bots/webapps):
+      // tgWebAppStartParam is a GET parameter, and start_param rides inside the signed
+      // init data in the hash. The first wallet build read only the hash copy, so a real
+      // iPhone connect opened the Mini App and silently showed TON Home. Both real spots,
+      // each alone, must give the same connect launch as the hash shape above.
+      const initData = new URLSearchParams({ start_param: startapp, auth_date: "1", hash: "x" }).toString();
+      const tgHash = `#tgWebAppData=${encodeURIComponent(initData)}&tgWebAppVersion=9.0&tgWebAppPlatform=ios`;
+      for (const loc of [
+        { search: `?tgWebAppStartParam=${encodeURIComponent(startapp)}`, hash: tgHash },
+        { search: "", hash: tgHash },
+      ]) {
+        const real = tonConnectLaunchFromLocation(loc);
+        assert.equal(real?.kind, "connect", JSON.stringify(loc).slice(0, 60));
+        if (real?.kind === "connect") {
+          assert.equal(real.request.manifestUrl, TON_DEMO_MANIFEST_URL);
+          assert.equal(real.request.proofPayload, payload);
+        }
+        // Locked on arrival: the request waits, never drops; unlocked + sessions: handled.
+        assert.equal(tonConnectLaunchStep(real, "locked", false), "wait");
+        assert.equal(tonConnectLaunchStep(real, "loading", false), "wait");
+        assert.equal(tonConnectLaunchStep(real, "ok", false), "wait");
+        assert.equal(tonConnectLaunchStep(real, "ok", true), "handle");
       }
       assert.deepEqual(calls, [TON_DEMO_WALLETS_LIST], "same-origin list only: no analytics.ton.org, no config.ton.org");
     } finally {

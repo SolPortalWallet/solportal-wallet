@@ -35,6 +35,12 @@ describe("TON Connect launch links", () => {
     assert.equal(unpackTonConnectStartParam("ref-code"), null);
   });
 
+  it("a broken tonconnect start param is a visible error, other start params are not TON Connect", () => {
+    assert.equal(tonConnectLaunchFromLocation({ search: "?tgWebAppStartParam=tonconnect-v__9", hash: "" })?.kind, "error");
+    assert.equal(tonConnectLaunchFromLocation({ search: "?tgWebAppStartParam=ref-code", hash: "#tgWebAppPlatform=ios" }), null);
+    assert.equal(tonConnectLaunchFromLocation({ search: "", hash: "#tgWebAppPlatform=ios" }), null);
+  });
+
   it("parses a direct query and an existing-session open link", () => {
     const q = new URLSearchParams({ v: "2", id: ID, r: request(), trace_id: "x", e: "ignored" });
     assert.equal(parseTonConnectParams(q)?.kind, "connect");
