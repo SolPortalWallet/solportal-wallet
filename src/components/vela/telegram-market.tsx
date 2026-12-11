@@ -7,7 +7,7 @@ import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
-  JETTON_READ_ONLY_COPY,
+  jettonSheetCopy,
   SOL_HOME_LOGO,
   loadSolHomeQuote,
   telegramCoinLogo,
@@ -63,7 +63,9 @@ function loadFeed(url: string): Promise<Feed> {
   if (hit && Date.now() - hit.at < FEED_TTL_MS) return Promise.resolve(hit.feed);
   const pending = feedInFlight.get(url);
   if (pending) return pending;
-  const request = fetch(url)
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 25_000); // server retries are bounded; never spin forever
+  const request = fetch(url, { signal: controller.signal })
     .then((res) => (res.ok ? res.json() : null))
     .then((body: Feed | null) => {
       const feed: Feed =
@@ -72,7 +74,7 @@ function loadFeed(url: string): Promise<Feed> {
       return feed;
     })
     .catch(() => ({ coins: [], unavailable: true }) as Feed)
-    .finally(() => feedInFlight.delete(url));
+    .finally(() => { clearTimeout(timer); feedInFlight.delete(url); });
   feedInFlight.set(url, request);
   return request;
 }
@@ -145,7 +147,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           <IconTile art="activity" icon={BarChart3} tone="gold" size="lg" />
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-            <p className="text-sm text-muted">TON first. Token prices are read-only for now.</p>
+            <p className="text-sm text-muted">TON first. Prices here; TON and USDT are on Home.</p>
           </div>
         </div>
       ) : null}
@@ -267,7 +269,7 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
           <span className="text-sm font-normal text-muted">{telegramPriceText(coin.priceUsd)}</span>
         </h2>
         <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
-        <p className="mt-3 text-[15px] leading-relaxed text-muted">{JETTON_READ_ONLY_COPY}</p>
+        <p className="mt-3 text-[15px] leading-relaxed text-muted">{jettonSheetCopy(coin)}</p>
         <button type="button" onClick={onClose} className="mt-4 h-11 w-full text-sm text-muted">
           Close
         </button>

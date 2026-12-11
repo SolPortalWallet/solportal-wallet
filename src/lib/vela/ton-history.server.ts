@@ -11,13 +11,14 @@ import { getRateStore } from "@/lib/rate-store";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { parseToncenterTransactions, type TonTx } from "@/lib/vela/ton-parse";
+import { withTransientRetry } from "@/lib/retry-429.server";
 
-const TIMEOUT_MS = 6_000;
+const TIMEOUT_MS = 4_000; // per attempt; bounded retries below
 const CACHE_MS = 30_000;
 const LIMIT = 20;
 const NO_STORE = { "cache-control": "no-store" } as const;
 
-export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; sleep?: (ms: number) => Promise<void> };
 export type TonHistoryReply = { txs: TonTx[] | null; at: number };
 
 export async function fetchTonHistory(address: string, deps: Deps = {}): Promise<TonTx[] | null> {
@@ -26,7 +27,13 @@ export async function fetchTonHistory(address: string, deps: Deps = {}): Promise
   try {
     const key = env.TONCENTER_API_KEY?.trim();
     const url = `https://toncenter.com/api/v2/getTransactions?address=${encodeURIComponent(address)}&limit=${LIMIT}&archival=false`;
-    const res = await f(url, { ...(key ? { headers: { "X-API-Key": key } } : {}), signal: AbortSignal.timeout(TIMEOUT_MS) });
+    // Home fires balance + USDT + history at once against toncenter's 1 rps anonymous
+    // tier, so one unretried call routinely lost to a 429 (phone, 2026-12-11). Read-only,
+    // so a bounded 429/5xx/network retry is safe; backoff clears the 1-second window.
+    const res = await withTransientRetry(
+      () => f(url, { ...(key ? { headers: { "X-API-Key": key } } : {}), signal: AbortSignal.timeout(TIMEOUT_MS) }),
+      { backoffMs: [700, 1_600], sleep: deps.sleep },
+    );
     if (!res.ok) return null;
     return parseToncenterTransactions(await res.json(), LIMIT);
   } catch {
@@ -54,8 +61,10 @@ export async function handleTonHistory(request: Request, deps: Deps = {}): Promi
   ]);
   if (!rate.ok) return json({ txs: null, at: now } satisfies TonHistoryReply);
   const txs = await fetchTonHistory(address, deps);
-  // Cache failures briefly too, so a flaky upstream isn't hammered by retries.
-  cache.set(address, { at: txs === null ? now - CACHE_MS + 10_000 : now, txs });
+  // Failures are not cached: "tap refresh to try again" must really try again. The
+  // bounded retry above plus the per-IP/global rate limits keep upstream load in check,
+  // and no long-lived address-keyed last-good copy is kept either.
+  if (txs !== null) cache.set(address, { at: now, txs });
   if (cache.size > 2_000) cache.delete(cache.keys().next().value!);
   return json({ txs, at: now } satisfies TonHistoryReply);
 }

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { RETRY_429_ATTEMPTS, RETRY_429_BACKOFF_MS, with429Retry } from "./retry-429.server.ts";
+import { RETRY_429_ATTEMPTS, RETRY_429_BACKOFF_MS, with429Retry, withTransientRetry } from "./retry-429.server.ts";
 
 const noSleep = async (_ms: number) => {};
 
@@ -41,5 +41,24 @@ describe("with429Retry", () => {
     }, noSleep);
     assert.equal(res.status, 500);
     assert.equal(attempts, 1);
+  });
+});
+
+describe("withTransientRetry (read-only GETs)", () => {
+  it("retries 429/5xx/throws, bounded, and returns the first success", async () => {
+    let n = 0;
+    const res = await withTransientRetry(async () => { n++; if (n === 1) throw new Error("net"); return new Response("{}", { status: n === 2 ? 503 : 200 }); }, { sleep: noSleep });
+    assert.equal(res.status, 200); assert.equal(n, 3);
+  });
+  it("never retries other 4xx, respects a long Retry-After, gives up bounded", async () => {
+    let n = 0;
+    assert.equal((await withTransientRetry(async () => { n++; return new Response("{}", { status: 400 }); }, { sleep: noSleep })).status, 400);
+    assert.equal(n, 1);
+    n = 0;
+    assert.equal((await withTransientRetry(async () => { n++; return new Response("{}", { status: 429, headers: { "retry-after": "60" } }); }, { sleep: noSleep })).status, 429);
+    assert.equal(n, 1);
+    n = 0;
+    assert.equal((await withTransientRetry(async () => { n++; return new Response("{}", { status: 429 }); }, { sleep: noSleep })).status, 429);
+    assert.equal(n, 3);
   });
 });

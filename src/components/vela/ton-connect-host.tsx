@@ -264,7 +264,7 @@ export function TonConnectHost() {
       const proof = p.proofPayload !== null
         ? await m.signTonProof({ domain: tonProofDomain(p.manifest.url), payload: p.proofPayload, timestamp: Math.floor(Date.now() / 1000) })
         : null;
-      const others = sessionsRef.current.filter((s) => s.dAppId !== p.dAppId);
+      const others = sessionsRef.current.filter((s) => s.dAppId !== p.dAppId && !(s.solAddress === wallet.sol && s.tonAddress === wallet.ton && s.manifestUrl === p.manifestUrl));
       if (others.length >= TON_CONNECT_MAX_SESSIONS) throw new TonConnectError(0, `SolPortal beta keeps at most ${TON_CONNECT_MAX_SESSIONS} connected apps. Disconnect one first.`);
       const session: TonConnectSession = {
         v: 1, walletClientId: p.keyPair.clientId, sessionSecretB64: b64Of(p.keyPair.secretKey), dAppId: p.dAppId,

@@ -71,13 +71,13 @@ export function localSwapLabel(s: LocalSwap, tonOnly = false): string {
 
 /**
  * Why a coin cannot run in reverse, or null when it can. Only the native coin can: USDT on
- * TON is a jetton, and jetton sending is not built yet, so the panel says so plainly and
+ * TON is a jetton and the provider's jetton deposit terms are not proven, so the panel says so plainly and
  * makes no quote or order call for it.
  */
 export function reverseBlockedReason(id: unknown): string | null {
   if (telegramXchainIdAllowed(id, "ton_to_sol")) return null;
   if (id === "ton.usdt")
-    return "USDT → SOL isn't available yet. USDT on TON is a jetton, and jetton sending isn't built yet — only GRAM (prev. TON) can swap back to SOL for now. SOL → USDT still works.";
+    return "USDT → SOL isn't available yet — only GRAM (prev. TON) can swap back to SOL for now. You can send USDT from Home, and SOL → USDT still works.";
   return "That swap isn't available here.";
 }
 

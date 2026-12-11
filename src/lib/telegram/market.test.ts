@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   JETTON_READ_ONLY_COPY,
+  USDT_SHEET_COPY,
+  jettonSheetCopy,
   TELEGRAM_MARKET_DEFAULT,
   searchTelegramMarket,
   sortTelegramMarket,
@@ -64,8 +66,11 @@ describe("telegram market", () => {
 
   it("jettons are read-only with plain copy; native TON goes Home; Solana opens the in-app swap", () => {
     assert.equal(telegramMarketAction(usdtTon), "read-only");
-    assert.match(JETTON_READ_ONLY_COPY, /can't buy or swap this token in Market/);
-    assert.match(JETTON_READ_ONLY_COPY, /USDT balance and sending are on Home; other jettons aren't supported yet/);
+    assert.match(JETTON_READ_ONLY_COPY, /Prices only for this token/);
+    assert.equal(jettonSheetCopy(coin({ address: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", symbol: "USDT" })), USDT_SHEET_COPY);
+    assert.match(USDT_SHEET_COPY, /balance and sending are on Home/);
+    assert.match(USDT_SHEET_COPY, /SOL → USDT/);
+    assert.equal(jettonSheetCopy(usdtTon), JETTON_READ_ONLY_COPY); // copycat symbol, wrong contract
     assert.doesNotMatch(JETTON_READ_ONLY_COPY, /doesn't hold or swap TON tokens/);
     assert.equal(telegramMarketAction(ton), "ton-home");
     assert.equal(telegramMarketAction(coin({ network: "sol", address: "Mint1" })), "solana-swap");

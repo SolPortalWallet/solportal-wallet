@@ -29,14 +29,14 @@ describe("/api/ton-history", () => {
 
   it("reads toncenter v2 getTransactions and caches for 30 s", async () => {
     const { calls, f } = fake(() => ({ json: { ok: true, result: [tx] } }));
-    const res = await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {} });
+    const res = await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {}, sleep: async () => {} });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { txs: Array<{ direction: string; amountNano: string }> };
     assert.equal(body.txs.length, 1);
     assert.equal(body.txs[0]!.direction, "in");
     assert.equal(body.txs[0]!.amountNano, "1000000000");
     assert.match(calls[0]!, /^https:\/\/toncenter\.com\/api\/v2\/getTransactions\?address=.+&limit=20&archival=false$/);
-    await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {} });
+    await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {}, sleep: async () => {} });
     assert.equal(calls.length, 1);
   });
 
@@ -44,16 +44,29 @@ describe("/api/ton-history", () => {
     for (const r of ["throw", { status: 500, json: {} }, { json: { ok: false } }] as const) {
       clearTonHistoryCache();
       const { f } = fake(() => r);
-      const res = await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {} });
+      const res = await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {}, sleep: async () => {} });
       assert.equal(res.status, 200);
       assert.equal(((await res.json()) as { txs: unknown }).txs, null);
     }
   });
 
+  it("retries a 429 burst and never caches a failure, so refresh really tries again", async () => {
+    let n = 0;
+    const { f } = fake(() => (++n < 3 ? { status: 429, json: {} } : { json: { ok: true, result: [tx] } }));
+    const body = (await (await handleTonHistory(get(`address=${TON}`), { fetch: f, env: {}, sleep: async () => {} })).json()) as { txs: unknown[] };
+    assert.equal(body.txs.length, 1);
+    clearTonHistoryCache();
+    let down = true;
+    const g = fake(() => (down ? { status: 500, json: {} } : { json: { ok: true, result: [] } }));
+    assert.equal(((await (await handleTonHistory(get(`address=${TON}`), { fetch: g.f, env: {}, sleep: async () => {} })).json()) as { txs: unknown }).txs, null);
+    down = false;
+    assert.deepEqual(((await (await handleTonHistory(get(`address=${TON}`), { fetch: g.f, env: {}, sleep: async () => {} })).json()) as { txs: unknown }).txs, []);
+  });
+
   it("rejects bad addresses and cross-site callers", async () => {
     const { calls, f } = fake(() => ({ json: { ok: true, result: [] } }));
-    assert.equal((await handleTonHistory(get("address=nope"), { fetch: f, env: {} })).status, 400);
-    assert.equal((await handleTonHistory(get(`address=${TON}`, { "sec-fetch-site": "cross-site" }), { fetch: f, env: {} })).status, 403);
+    assert.equal((await handleTonHistory(get("address=nope"), { fetch: f, env: {}, sleep: async () => {} })).status, 400);
+    assert.equal((await handleTonHistory(get(`address=${TON}`, { "sec-fetch-site": "cross-site" }), { fetch: f, env: {}, sleep: async () => {} })).status, 403);
     assert.equal(calls.length, 0);
   });
 });

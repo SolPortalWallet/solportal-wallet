@@ -166,6 +166,14 @@ describe("TON Connect session crypto and storage", () => {
     const now = 100 * 24 * 60 * 60 * 1000;
     assert.equal(pruneTonConnectSessions([{ ...base, lastUsedAt: now }], now).length, 1);
     assert.equal(pruneTonConnectSessions([base], now).length, 0);
-    assert.equal(pruneTonConnectSessions(Array.from({ length: 12 }, () => ({ ...base, lastUsedAt: now })), now).length, 10);
+    assert.equal(pruneTonConnectSessions(Array.from({ length: 12 }, (_, i) => ({ ...base, lastUsedAt: now, manifestUrl: `https://a${i}.example/m.json` })), now).length, 10);
+    // Same wallet + manifest, new client id per attempt: one row, newest wins; another wallet keeps its own.
+    const app = { ...base, solAddress: "S", tonAddress: "T", manifestUrl: "https://app.example/m.json" };
+    const deduped = pruneTonConnectSessions([
+      { ...app, dAppId: "old", lastUsedAt: now - 1000 },
+      { ...app, dAppId: "new", lastUsedAt: now },
+      { ...app, dAppId: "other", solAddress: "S2", lastUsedAt: now },
+    ], now);
+    assert.deepEqual(deduped.map((s) => s.dAppId).sort(), ["new", "other"]);
   });
 });
