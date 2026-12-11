@@ -19,6 +19,7 @@ import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
+import { Route as ApiDedustQuoteRouteImport } from './routes/api/dedust-quote'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
 import { Route as ApiDomainBlocklistRouteImport } from './routes/api/domain-blocklist'
@@ -119,6 +120,11 @@ const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
   id: '/api/client-error',
   path: '/api/client-error',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDedustQuoteRoute = ApiDedustQuoteRouteImport.update({
+  id: '/api/dedust-quote',
+  path: '/api/dedust-quote',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDevnetRoute = ApiDevnetRouteImport.update({
@@ -388,6 +394,7 @@ export interface FileRoutesByFullPath {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -451,6 +458,7 @@ export interface FileRoutesByTo {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -515,6 +523,7 @@ export interface FileRoutesById {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
   '/api/domain-blocklist': typeof ApiDomainBlocklistRoute
@@ -580,6 +589,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -643,6 +653,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -706,6 +717,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
     | '/api/domain-blocklist'
@@ -770,6 +782,7 @@ export interface RootRouteChildren {
   XrayRoute: typeof XrayRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
+  ApiDedustQuoteRoute: typeof ApiDedustQuoteRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
   ApiDomainBlocklistRoute: typeof ApiDomainBlocklistRoute
@@ -893,6 +906,13 @@ declare module '@tanstack/react-router' {
       path: '/api/client-error'
       fullPath: '/api/client-error'
       preLoaderRoute: typeof ApiClientErrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/dedust-quote': {
+      id: '/api/dedust-quote'
+      path: '/api/dedust-quote'
+      fullPath: '/api/dedust-quote'
+      preLoaderRoute: typeof ApiDedustQuoteRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/devnet': {
@@ -1266,6 +1286,7 @@ const rootRouteChildren: RootRouteChildren = {
   XrayRoute: XrayRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
+  ApiDedustQuoteRoute: ApiDedustQuoteRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,
   ApiDomainBlocklistRoute: ApiDomainBlocklistRoute,
