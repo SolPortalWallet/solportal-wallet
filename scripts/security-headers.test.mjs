@@ -44,7 +44,13 @@ test("H2: CSP locks down scripts and plugins, keeps what the app loads", () => {
 
 test("H2: the headers are wired into the Vercel output for every path, and routing continues", () => {
   const [route, ...rest] = securityVercelRoutes();
-  assert.equal(rest.length, 0);
+  // Plus no-store for the service worker and static HTML only: a WebView holding
+  // either across a deploy asks for hashed chunks that no longer exist.
+  assert.deepEqual(rest.map((r) => r.src), ["/sw\\.js", "/(.*\\.html)"]);
+  for (const r of rest) {
+    assert.equal(r.continue, true);
+    assert.deepEqual(r.headers, { "Cache-Control": "no-store" });
+  }
   assert.equal(route.src, "/(.*)");
   assert.equal(route.continue, true, "without continue Vercel would stop before the server function");
   assert.equal(route.headers["Content-Security-Policy"], csp);

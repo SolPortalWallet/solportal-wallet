@@ -143,12 +143,43 @@ function writeStamp(now: number) {
   }
 }
 
-/** User tapped Reload (banner). Not rate limited, but never mid-send. */
+/**
+ * Cache-busting recovery URL. A plain reload() can be answered from the same
+ * Telegram/WebView HTTP cache that held the old document, so the document URL
+ * itself changes. Everything else is kept byte for byte: existing query
+ * segments are not re-encoded and the fragment is never parsed or moved into
+ * the query — Telegram's signed launch data lives in that fragment, is not
+ * sent to the server, and must survive the reload exactly.
+ */
+export function recoveryUrl(href: string, now: number): string {
+  const hashAt = href.indexOf("#");
+  const base = hashAt === -1 ? href : href.slice(0, hashAt);
+  const hash = hashAt === -1 ? "" : href.slice(hashAt);
+  const qAt = base.indexOf("?");
+  const path = qAt === -1 ? base : base.slice(0, qAt);
+  const kept = qAt === -1 ? [] : base.slice(qAt + 1).split("&").filter((seg) => seg && !seg.startsWith("sp-updated="));
+  return `${path}?${[...kept, `sp-updated=${now}`].join("&")}${hash}`;
+}
+
+function performReload(): void {
+  const loc = window.location;
+  try {
+    if (typeof loc.replace === "function" && typeof loc.href === "string" && loc.href) {
+      loc.replace(recoveryUrl(loc.href, Date.now()));
+      return;
+    }
+  } catch {
+    /* fall through to a plain reload */
+  }
+  loc.reload();
+}
+
+/** User tapped Reload (banner or update screen). Not rate limited, but never mid-send. */
 export function reloadNow(): void {
   if (typeof window === "undefined" || isCriticalInFlight()) return;
   reloading = true;
   writeStamp(Date.now());
-  window.location.reload();
+  performReload();
 }
 
 /**
@@ -167,7 +198,7 @@ export function handleChunkError(error: unknown, opts: { fromImport?: boolean } 
   writeStamp(Date.now());
   publish({ state: "required" });
   // A beat so "SolPortal just updated. Reloading…" is readable before the page goes.
-  window.setTimeout(() => window.location.reload(), 600);
+  window.setTimeout(performReload, 600);
   return true;
 }
 

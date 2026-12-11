@@ -17,6 +17,10 @@ import { isPartnerLinkPath } from "@/lib/vela/partner-link";
 
 const handler = defineHandlerCallback((ctx) => {
   const nonce = ctx.router.options.ssr?.nonce;
+  // Documents name hashed chunks: a cached document after a deploy asks for
+  // chunks that no longer exist (Telegram iOS, 2026-12-11). Never store HTML.
+  // API routes never reach this handler, so their own caching is untouched.
+  ctx.responseHeaders.set("Cache-Control", "no-store");
   if (isValidCspNonce(nonce)) {
     ctx.responseHeaders.set("Content-Security-Policy", documentContentSecurityPolicy(nonce));
   }
