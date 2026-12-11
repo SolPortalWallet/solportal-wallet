@@ -257,6 +257,9 @@ export type XchainSwap = {
   depositAmount: string;
   /** Non-null means the deposit must carry this memo. The beta send path can't attach one, so the screen shows it and blocks sending. */
   depositMemo: string | null;
+  /** Deposit network / token, always "sol" after trimSwap (Instaswap's depositInfo; absent upstream = sol, since the address must be Solana base58). */
+  depositNetwork: string;
+  depositToken: string;
   estimatedOut: number | null;
   etaSeconds: number | null;
   /** ISO time the deposit address expires (Instaswap: 60 min). */
@@ -289,8 +292,10 @@ export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
   const pick = (k: string) => (r[k] !== undefined && r[k] !== null ? r[k] : info[k]);
   const depositAddress = String(pick("depositAddress") ?? "").trim();
   if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(depositAddress)) return { ok: false, error: "Swap provider returned an invalid Solana deposit address." };
-  const net = typeof info.depositNetwork === "string" ? info.depositNetwork.toLowerCase() : "sol";
-  const tok = typeof info.depositToken === "string" ? info.depositToken.toLowerCase() : "sol";
+  const netRaw = pick("depositNetwork");
+  const tokRaw = pick("depositToken");
+  const net = typeof netRaw === "string" ? netRaw.toLowerCase() : "sol";
+  const tok = typeof tokRaw === "string" ? tokRaw.toLowerCase() : "sol";
   if (net !== "sol" || tok !== "sol") return { ok: false, error: "Swap provider asked for a deposit that isn't SOL on Solana." };
   const exact = solDecimal(pick("depositAmountExact") ?? pick("depositAmount")) ?? amountSol;
   const asked = Number(amountSol);
@@ -308,6 +313,8 @@ export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
       depositAddress,
       depositAmount: exact,
       depositMemo,
+      depositNetwork: net,
+      depositToken: tok,
       estimatedOut: toNum(r.estimatedOut),
       etaSeconds: toNum(r.etaSeconds),
       expiresAt: isoOrNull(pick("expiresAt") ?? r.expires_at),

@@ -31,6 +31,7 @@ import {
   type XchainStatus,
 } from "@/lib/vela/xchain";
 import { XchainError, createXchainSwap, fetchXchainQuoteRetrying, fetchXchainStatus, quoteErrorText, patchLocalSwap, readLocalSwaps, saveLocalSwap, type LocalSwap } from "@/lib/vela/xchain-client";
+import { XCHAIN_OUT_TOLERANCE, checkXchainOrder } from "@/lib/vela/xchain-guard";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -83,7 +84,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 type Stage =
   | { kind: "form" }
   | { kind: "creating" }
-  | { kind: "confirm"; swap: LocalSwap; p: Prepared; lamports: number; quote: XchainQuote; remaining: number }
+  | { kind: "confirm"; swap: LocalSwap; p: Prepared; lamports: number; quote: XchainQuote; remaining: number; minReceived: number }
   | { kind: "sending"; swap: LocalSwap; sig: string | null }
   | { kind: "track"; swap: LocalSwap };
 
@@ -234,11 +235,21 @@ export function SolToGramPanel({
 
   async function review() {
     if (!amt || lamports === null || !recipientCheck?.ok) return;
+    // The quote on screen right now is what the user approves; a quote for another amount is stale.
+    const approved = quote;
+    if (!approved || approved.amountSol !== amt) return;
     setError(null);
     setStage({ kind: "creating" });
     try {
       const ref = readPartnerRef()?.code ?? null;
-      const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target.id });
+      const r = await createXchainSwap({ amount: amt, recipientAddress: recipientCheck.address, refundAddress: address, ref, to: target.id, expectedOut: approved.estimatedOut });
+      // Min-received guard (audit M8), fail-closed, BEFORE anything is prepared or signed: the created order must
+      // match the approved coin, recipient, SOL deposit and amount, and pay no worse than the approved quote allows.
+      const guard = checkXchainOrder(
+        { amountSol: amt, to: target.id, recipientAddress: recipientCheck.address, estimatedOut: approved.estimatedOut, quote: approved },
+        { swap: r.swap, to: r.to, recipientAddress: r.recipientAddress, quote: r.quote },
+      );
+      if (!guard.ok) throw new Error(guard.error);
       const local: LocalSwap = {
         id: r.swap.id,
         ref: r.ref,
@@ -248,7 +259,7 @@ export function SolToGramPanel({
         depositAmount: r.swap.depositAmount,
         depositMemo: r.swap.depositMemo,
         expiresAt: r.swap.expiresAt,
-        estimatedOut: r.swap.estimatedOut,
+        estimatedOut: guard.expectedOut,
         createdAt: Date.now(),
         sig: null,
         state: "awaiting_deposit",
@@ -262,7 +273,7 @@ export function SolToGramPanel({
       if (!recheck.ok) throw new Error(recheck.reason);
       // Same path as Send: cap check, simulation, real fee. Throws over the per-send cap.
       const p = await prepareTransfer(address, r.swap.depositAddress, exact);
-      setStage({ kind: "confirm", swap: local, p, lamports: exact, quote: r.quote, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports) });
+      setStage({ kind: "confirm", swap: local, p, lamports: exact, quote: r.quote, remaining: balance === null ? 0 : remainingAfterSend(balance, exact, p.feeLamports), minReceived: guard.minReceived });
     } catch (e) {
       setError(e instanceof XchainError ? e.message : errText(e));
       setStage({ kind: "form" });
@@ -489,6 +500,7 @@ export function SolToGramPanel({
           <dl className="mt-3 space-y-2.5 rounded-control bg-[#18181B] px-3 py-3 text-sm">
             <Row k="You send (exact)" v={`${formatSol(stage.lamports)} SOL`} strong />
             <Row k="You get (est.)" v={`${formatAmt(stage.swap.estimatedOut ?? stage.quote.estimatedOut)} ${targetSymbol(stage.swap.to)}`} strong gold />
+            <Row k="Minimum you'll receive" v={`${formatAmt(stage.minReceived)} ${targetSymbol(stage.swap.to)}`} strong />
             <Row k={`To (${targetChain(stage.swap.to).name})`} v={shortAddr(stage.swap.tonAddress)} mono />
             <Row k="Deposit address" v={shortAddr(stage.swap.depositAddress)} mono />
             {stage.swap.depositMemo ? <Row k="Deposit memo" v={stage.swap.depositMemo} mono /> : null}
@@ -506,7 +518,9 @@ export function SolToGramPanel({
             </p>
           ) : null}
           {expired(stage.swap.expiresAt) ? <p className="mt-2 text-xs text-danger">This deposit address has expired. Go back and start a new swap.</p> : null}
-          <p className="mt-2 text-xs text-muted">The {targetSymbol(stage.swap.to)} amount is an estimate and can move with the market. The SOL send is final once made; if the swap fails, Instaswap refunds SOL to this wallet.</p>
+          <p className="mt-2 text-xs text-muted">
+            SolPortal checked Instaswap's order against the quote you approved and won't send if it pays less than the minimum above (your quote less {XCHAIN_OUT_TOLERANCE * 100}%). The delivered {targetSymbol(stage.swap.to)} can still move with the market while the swap runs. The SOL send is final once made; if the swap fails, Instaswap refunds SOL to this wallet.
+          </p>
           <div className="mt-3">
             <SwipeToConfirm
               label={`Swipe to send ${formatSol(stage.lamports)} SOL for ${targetSymbol(stage.swap.to)}. Press Enter or Space to send.`}
