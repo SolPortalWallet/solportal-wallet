@@ -1,0 +1,277 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/** Read-only jettons: registry sanity, Toncenter v3 parsers (live-captured shapes),
+ *  and the proxy with a fake upstream. No network, no funds, no sending path. */
+import { beforeEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { Address } from "@ton/core";
+import {
+  PINNED_JETTONS,
+  formatPinnedUnits,
+  pinnedJetton,
+  registryProblems,
+} from "./ton-jetton-registry.ts";
+import { USDT_MASTER } from "./ton-jetton.ts";
+import { tonAddressIdentity } from "./ton-parse.ts";
+import {
+  parseClientTonJettons,
+  parseOtherJettons,
+  parsePinnedJettonTransfers,
+  sanitizeJettonText,
+} from "./ton-jettons.ts";
+import { MemoryRateStore, resetRateStoreCache, setRateStore } from "../rate-store.ts";
+import { clearTonJettonsCache, handleTonJettons } from "./ton-jettons.server.ts";
+
+const addr = (n: number) => new Address(0, Buffer.alloc(32, n));
+const OWNER = addr(1).toString({ bounceable: false });
+const OWNER_RAW = tonAddressIdentity(OWNER)!;
+const COPYCAT = tonAddressIdentity(addr(2).toString())!;
+const OTHER = tonAddressIdentity(addr(3).toString())!;
+const USDT_RAW = tonAddressIdentity(USDT_MASTER)!;
+
+describe("pinned registry", () => {
+  it("USDT only, valid, capped, with provenance", () => {
+    assert.deepEqual(registryProblems(PINNED_JETTONS), []);
+    assert.equal(PINNED_JETTONS.length, 1);
+    assert.equal(pinnedJetton("usdt")!.master, USDT_MASTER);
+    assert.equal(pinnedJetton("usdt")!.sendCapUnits, 50_000_000n);
+    assert.equal(pinnedJetton("not"), null);
+  });
+  it("duplicate master/id, bad decimals, missing provenance and cap/status mismatches are problems", () => {
+    const usdt = PINNED_JETTONS[0]!;
+    assert.ok(registryProblems([usdt, usdt]).length >= 2);
+    assert.ok(registryProblems([{ ...usdt, decimals: 99 }]).some((p) => p.includes("decimals")));
+    assert.ok(registryProblems([{ ...usdt, sources: [] }]).some((p) => p.includes("provenance")));
+    assert.ok(registryProblems([{ ...usdt, sendCapUnits: null }]).some((p) => p.includes("cap")));
+    assert.ok(
+      registryProblems([{ ...usdt, status: "read-only" }]).some((p) => p.includes("read-only")),
+    );
+    assert.ok(registryProblems([{ ...usdt, master: USDT_RAW }]).some((p) => p.includes("master")));
+  });
+  it("formats with registry decimals only", () => {
+    assert.equal(formatPinnedUnits("12500000", 6), "12.5");
+    assert.equal(formatPinnedUnits("1000000000", 9), "1");
+    assert.equal(formatPinnedUnits("7", 0), "7");
+    assert.equal(formatPinnedUnits("1.5", 6), "—");
+  });
+});
+
+const walletRow = (jetton: string, balance: string, owner = OWNER_RAW) => ({
+  address: tonAddressIdentity(addr(9).toString()),
+  balance,
+  owner,
+  jetton,
+  last_transaction_lt: "5",
+  code_hash: "x".repeat(44),
+  data_hash: "y".repeat(44),
+});
+
+describe("unverified discovery", () => {
+  it("copycat USDT stays unverified raw units with full master; pinned/zero/foreign/duplicate dropped", () => {
+    const rows = parseOtherJettons(
+      {
+        jetton_wallets: [
+          walletRow(COPYCAT, "999000000"),
+          walletRow(USDT_RAW, "5000000"), // pinned: read through its own contract
+          walletRow(OTHER, "0"),
+          walletRow(OTHER, "10", tonAddressIdentity(addr(4).toString())!),
+          walletRow(COPYCAT, "1"), // duplicate master
+          walletRow(OTHER, "not-digits"),
+        ],
+        metadata: {
+          [COPYCAT]: {
+            is_indexed: true,
+            token_info: [
+              {
+                type: "jetton_masters",
+                name: "Tether USD",
+                symbol: "USDT",
+                is_scam: true,
+                extra: { decimals: "6" },
+              },
+            ],
+          },
+        },
+        address_book: {
+          [COPYCAT]: { user_friendly: addr(2).toString(), domain: null, interfaces: [] },
+        },
+      },
+      OWNER,
+    )!;
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0]!.master, addr(2).toString()); // full address, not the pinned one
+    assert.notEqual(rows[0]!.master, USDT_MASTER);
+    assert.equal(rows[0]!.units, "999000000"); // raw: indexer decimals ignored
+    assert.equal(rows[0]!.indexerScam, true);
+  });
+  it("address book cannot rename a master to a different account; malformed answer is null", () => {
+    const rows = parseOtherJettons(
+      {
+        jetton_wallets: [walletRow(COPYCAT, "5")],
+        metadata: {},
+        address_book: { [COPYCAT]: { user_friendly: USDT_MASTER } },
+      },
+      OWNER,
+    )!;
+    assert.equal(rows[0]!.master, COPYCAT);
+    assert.equal(parseOtherJettons({ jetton_wallets: "nope" }, OWNER), null);
+    assert.equal(parseOtherJettons(null, OWNER), null);
+    assert.deepEqual(parseOtherJettons({ jetton_wallets: [] }, OWNER), []);
+  });
+  it("row cap applies", () => {
+    const many = Array.from({ length: 60 }, (_, i) =>
+      walletRow(tonAddressIdentity(addr(10 + i).toString())!, "1"),
+    );
+    assert.equal(parseOtherJettons({ jetton_wallets: many }, OWNER)!.length, 25);
+  });
+  it("sanitizes bidi/control/zero-width text and caps length", () => {
+    assert.equal(sanitizeJettonText("US\u202eDT\u200b\u0007", 16), "USDT");
+    assert.equal(sanitizeJettonText("  a \n b  ", 16), "a b");
+    assert.equal(sanitizeJettonText("\u202e\u200b", 16), null);
+    assert.equal(sanitizeJettonText(42, 16), null);
+    assert.equal([...sanitizeJettonText("x".repeat(100), 16)!].length, 16);
+  });
+});
+
+const transfer = (over: Record<string, unknown> = {}) => ({
+  query_id: "1",
+  source: tonAddressIdentity(addr(5).toString()),
+  destination: OWNER_RAW,
+  amount: "12500000",
+  source_wallet: tonAddressIdentity(addr(6).toString()),
+  jetton_master: USDT_RAW,
+  transaction_hash: Buffer.alloc(32, 7).toString("base64"),
+  transaction_lt: "100",
+  transaction_now: 1_765_000_000,
+  transaction_aborted: false,
+  response_destination: OWNER_RAW,
+  custom_payload: null,
+  decoded_custom_payload: null,
+  forward_ton_amount: "1",
+  forward_payload: null,
+  decoded_forward_payload: null,
+  trace_id: "t".repeat(44),
+  ...over,
+});
+
+describe("pinned jetton history", () => {
+  const usdt = pinnedJetton("usdt")!;
+  it("direction, units and counterparty; aborted/wrong-master/foreign/dup dropped, comments never pass", () => {
+    const rows = parsePinnedJettonTransfers(
+      {
+        jetton_transfers: [
+          transfer({ decoded_forward_payload: { comment: "https://phish.example" } }),
+          transfer(), // duplicate
+          transfer({
+            transaction_lt: "101",
+            transaction_hash: Buffer.alloc(32, 8).toString("base64"),
+            source: OWNER_RAW,
+            destination: tonAddressIdentity(addr(5).toString()),
+            amount: "1000000",
+          }),
+          transfer({ transaction_lt: "102", transaction_aborted: true }),
+          transfer({ transaction_lt: "103", jetton_master: COPYCAT }),
+          transfer({ transaction_lt: "104", destination: tonAddressIdentity(addr(4).toString()) }),
+        ],
+        address_book: {},
+      },
+      OWNER,
+      usdt,
+    )!;
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((r) => r.direction).sort(), ["in", "out"]);
+    assert.ok(!JSON.stringify(rows).includes("phish"));
+    assert.equal(rows.find((r) => r.direction === "in")!.units, "12500000");
+  });
+  it("malformed answer is null, empty is empty", () => {
+    assert.equal(parsePinnedJettonTransfers({}, OWNER, usdt), null);
+    assert.deepEqual(parsePinnedJettonTransfers({ jetton_transfers: [] }, OWNER, usdt), []);
+  });
+  it("client keeps only well-formed rows", () => {
+    const reply = parseClientTonJettons({
+      other: [
+        { master: COPYCAT, symbol: "X", name: null, units: "5", indexerScam: false },
+        { master: "nope" },
+      ],
+      history: "nope",
+    });
+    assert.equal(reply.other!.length, 1);
+    assert.equal(reply.history, null);
+  });
+});
+
+describe("/api/ton-jettons", () => {
+  beforeEach(() => {
+    resetRateStoreCache();
+    setRateStore(new MemoryRateStore());
+    clearTonJettonsCache();
+  });
+  const get = (q: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin" }) =>
+    new Request(`https://app.solportalwallet.com/api/ton-jettons?${q}`, { headers });
+  function fake(mode: "ok" | "429" | "throw") {
+    const calls: string[] = [];
+    const f = (async (url: string | URL) => {
+      calls.push(String(url));
+      if (mode === "throw") throw new Error("down");
+      if (mode === "429") return new Response("{}", { status: 429 });
+      const body = String(url).includes("/jetton/wallets")
+        ? { jetton_wallets: [walletRow(COPYCAT, "5")], metadata: {}, address_book: {} }
+        : { jetton_transfers: [transfer()], address_book: {} };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }) as typeof fetch;
+    return { calls, f };
+  }
+  it("sequential v3 reads for the owner and pinned master, cached", async () => {
+    const { calls, f } = fake("ok");
+    const res = await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} });
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { other: unknown[]; history: unknown[] };
+    assert.equal(body.other.length, 1);
+    assert.equal(body.history.length, 1);
+    assert.match(
+      calls[0]!,
+      /\/api\/v3\/jetton\/wallets\?owner_address=.+&exclude_zero_balance=true&limit=100/,
+    );
+    assert.match(
+      calls[1]!,
+      /\/api\/v3\/jetton\/transfers\?owner_address=.+&jetton_master=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&/,
+    );
+    await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} });
+    assert.equal(calls.length, 2);
+  });
+  it("429/failure is null parts, never zero or empty", async () => {
+    for (const mode of ["429", "throw"] as const) {
+      clearTonJettonsCache();
+      const { f } = fake(mode);
+      const body = (await (
+        await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} })
+      ).json()) as Record<string, unknown>;
+      assert.equal(body.other, null);
+      assert.equal(body.history, null);
+    }
+  });
+  it("rejects bad/raw addresses and cross-site callers without upstream calls", async () => {
+    const { calls, f } = fake("ok");
+    assert.equal((await handleTonJettons(get("address=nope"), { fetch: f, env: {} })).status, 400);
+    assert.equal(
+      (
+        await handleTonJettons(get(`address=${OWNER}`, { "sec-fetch-site": "cross-site" }), {
+          fetch: f,
+          env: {},
+        })
+      ).status,
+      403,
+    );
+    assert.equal(calls.length, 0);
+  });
+  it("UI is collapsed, view-only and indexer-labelled", async () => {
+    const ui = await readFile(
+      new URL("../../components/vela/ton-jettons-section.tsx", import.meta.url),
+      "utf8",
+    );
+    assert.ok(ui.includes("<details"));
+    assert.ok(ui.includes("Other tokens — unverified"));
+    assert.ok(ui.includes("from the Toncenter indexer"));
+    assert.ok(!/>Send</.test(ui) && !ui.includes("onClick"));
+  });
+});

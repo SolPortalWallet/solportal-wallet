@@ -21,6 +21,7 @@ import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
+import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
 
@@ -170,6 +171,8 @@ export function TonHome() {
             </span>
             <button type="button" onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry" className="min-h-10 shrink-0 rounded-control border border-line px-3 text-sm font-medium">Send</button>
           </div>
+
+          <TonJettonsSection address={ton!} refreshKey={String(refresh)} />
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 

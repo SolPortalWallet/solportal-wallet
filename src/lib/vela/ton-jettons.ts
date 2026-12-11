@@ -1,0 +1,238 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Pure parsers for Toncenter v3 jetton indexer answers (read-only display only).
+ * Schema confirmed 2026-12-11 against the official TON docs for
+ * GET /api/v3/jetton/wallets and /jetton/transfers, plus bounded live read-only
+ * shape checks (fields/formats only): wallet rows {address, balance, owner, jetton,
+ * last_transaction_lt, code_hash, data_hash} with raw "0:<hex>" addresses and digit
+ * balances; transfer rows {query_id, source, destination, amount, source_wallet,
+ * jetton_master, transaction_hash (base64), transaction_lt, transaction_now,
+ * transaction_aborted, ...}; metadata keyed by raw address with token_info entries
+ * (type "jetton_masters" carries name/symbol/is_scam); address_book keyed by raw
+ * address with user_friendly.
+ *
+ * Trust rules: the indexer only discovers and labels. Unverified rows are never
+ * sendable, never priced into a USD total, and their metadata decimals are ignored
+ * outright (raw elementary units are shown) because a copycat controls its own
+ * name, symbol and decimals. Pinned masters are excluded from discovery — they are
+ * read through their own contract instead. Anything malformed is dropped; a
+ * malformed top-level answer is null (unavailable), never an empty/zero wallet.
+ */
+import { base64ToHex, tonAddressIdentity } from "./ton-parse.ts";
+import { pinnedMasterIdentities, type PinnedJetton } from "./ton-jetton-registry.ts";
+
+export const MAX_OTHER_JETTONS = 25;
+export const MAX_JETTON_HISTORY = 20;
+
+export type OtherJetton = {
+  /** Full master address (friendly when the address book agrees with the raw form, else raw). */
+  master: string;
+  /** Indexer metadata, sanitized and untrusted. Null when absent/empty after sanitizing. */
+  symbol: string | null;
+  name: string | null;
+  /** Raw elementary units, decimal string. No decimals are applied: they would be untrusted. */
+  units: string;
+  /** The indexer itself flags this master as scam. */
+  indexerScam: boolean;
+};
+
+export type JettonTransfer = {
+  jettonId: string;
+  hash: string;
+  lt: string;
+  utime: number;
+  direction: "in" | "out" | "self";
+  /** Elementary units; format with the pinned registry decimals only. */
+  units: string;
+  /** The other owner (full raw/friendly address), null for self-transfers. */
+  counterparty: string | null;
+};
+
+const DIGITS = /^\d{1,40}$/;
+
+/**
+ * Untrusted metadata text -> display-safe text or null. NFKC, control/format/bidi
+ * characters removed (so a symbol cannot visually reorder the row or hide inside
+ * it), whitespace collapsed, hard length cap. Confusable letters are NOT rewritten:
+ * the row stays labelled unverified with the full master, which is the identity.
+ */
+export function sanitizeJettonText(value: unknown, maxLength: number): string | null {
+  if (typeof value !== "string") return null;
+  const cleaned = value
+    .normalize("NFKC")
+    .replace(
+      // eslint-disable-next-line no-control-regex
+      /[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g,
+      "",
+    )
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return null;
+  return [...cleaned].slice(0, maxLength).join("");
+}
+
+type Book = Record<string, { user_friendly?: unknown } | undefined>;
+
+/** Full address for display: friendly only when it is the same account as the raw form. */
+function fullAddress(raw: string, book: Book): string {
+  const friendly = book[raw]?.user_friendly;
+  return typeof friendly === "string" &&
+    friendly.length === 48 &&
+    tonAddressIdentity(friendly) === raw
+    ? friendly
+    : raw;
+}
+
+const rawOf = (v: unknown): string | null => (typeof v === "string" ? tonAddressIdentity(v) : null);
+
+/**
+ * /jetton/wallets answer -> unverified non-zero balances for this owner, or null
+ * when the answer is not usable. Rows naming a different owner, a pinned master,
+ * a zero/malformed balance or a duplicate master are dropped.
+ */
+export function parseOtherJettons(
+  json: unknown,
+  owner: string,
+  limit = MAX_OTHER_JETTONS,
+): OtherJetton[] | null {
+  const j = json as { jetton_wallets?: unknown; metadata?: unknown; address_book?: unknown } | null;
+  const ownerId = tonAddressIdentity(owner);
+  if (!j || !Array.isArray(j.jetton_wallets) || !ownerId) return null;
+  const metadata = (j.metadata && typeof j.metadata === "object" ? j.metadata : {}) as Record<
+    string,
+    { token_info?: unknown } | undefined
+  >;
+  const book = (j.address_book && typeof j.address_book === "object" ? j.address_book : {}) as Book;
+  const pinned = pinnedMasterIdentities();
+  const seen = new Set<string>();
+  const out: OtherJetton[] = [];
+  for (const raw of j.jetton_wallets.slice(0, 200)) {
+    const w = raw as { balance?: unknown; owner?: unknown; jetton?: unknown } | null;
+    const master = rawOf(w?.jetton);
+    if (!w || !master || rawOf(w.owner) !== ownerId || pinned.has(master) || seen.has(master))
+      continue;
+    if (typeof w.balance !== "string" || !DIGITS.test(w.balance) || BigInt(w.balance) === 0n)
+      continue;
+    seen.add(master);
+    const infos = metadata[master]?.token_info;
+    const info = (Array.isArray(infos) ? infos : []).find(
+      (t) => (t as { type?: unknown } | null)?.type === "jetton_masters",
+    ) as { name?: unknown; symbol?: unknown; is_scam?: unknown } | undefined;
+    out.push({
+      master: fullAddress(master, book),
+      symbol: sanitizeJettonText(info?.symbol, 16),
+      name: sanitizeJettonText(info?.name, 40),
+      units: w.balance,
+      indexerScam: info?.is_scam === true,
+    });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/**
+ * /jetton/transfers answer for ONE pinned jetton -> indexer-derived history, or
+ * null when unusable. Rows must name the pinned master and this owner on one side;
+ * aborted transactions moved nothing and are dropped. Comments/payloads are never
+ * passed through (phishing surface, same as TON history).
+ */
+export function parsePinnedJettonTransfers(
+  json: unknown,
+  owner: string,
+  entry: PinnedJetton,
+  limit = MAX_JETTON_HISTORY,
+): JettonTransfer[] | null {
+  const j = json as { jetton_transfers?: unknown; address_book?: unknown } | null;
+  const ownerId = tonAddressIdentity(owner);
+  const masterId = tonAddressIdentity(entry.master);
+  if (!j || !Array.isArray(j.jetton_transfers) || !ownerId || !masterId) return null;
+  const book = (j.address_book && typeof j.address_book === "object" ? j.address_book : {}) as Book;
+  const seen = new Set<string>();
+  const out: JettonTransfer[] = [];
+  for (const raw of j.jetton_transfers.slice(0, 200)) {
+    const t = raw as Record<string, unknown> | null;
+    if (!t || rawOf(t.jetton_master) !== masterId || t.transaction_aborted === true) continue;
+    const source = rawOf(t.source);
+    const destination = rawOf(t.destination);
+    if (!source || !destination || (source !== ownerId && destination !== ownerId)) continue;
+    if (typeof t.amount !== "string" || !DIGITS.test(t.amount)) continue;
+    const lt =
+      typeof t.transaction_lt === "string" && /^\d{1,30}$/.test(t.transaction_lt)
+        ? t.transaction_lt
+        : null;
+    const utime =
+      typeof t.transaction_now === "number" &&
+      Number.isSafeInteger(t.transaction_now) &&
+      t.transaction_now > 0
+        ? t.transaction_now
+        : null;
+    const hash = typeof t.transaction_hash === "string" ? base64ToHex(t.transaction_hash) : null;
+    if (!lt || utime === null || !hash) continue;
+    const direction =
+      source === ownerId && destination === ownerId ? "self" : source === ownerId ? "out" : "in";
+    const dedupe = `${lt}|${hash}|${masterId}|${direction}|${t.amount}`;
+    if (seen.has(dedupe)) continue;
+    seen.add(dedupe);
+    out.push({
+      jettonId: entry.id,
+      hash,
+      lt,
+      utime,
+      direction,
+      units: t.amount,
+      counterparty:
+        direction === "self" ? null : fullAddress(direction === "out" ? destination : source, book),
+    });
+  }
+  out.sort(
+    (a, b) =>
+      b.utime - a.utime ||
+      (BigInt(b.lt) === BigInt(a.lt) ? 0 : BigInt(b.lt) > BigInt(a.lt) ? 1 : -1),
+  );
+  return out.slice(0, limit);
+}
+
+/** The browser's check of our own /api/ton-jettons answer: keep only well-formed rows. */
+export type TonJettonsReply = { other: OtherJetton[] | null; history: JettonTransfer[] | null };
+const ADDRESS = /^([A-Za-z0-9_-]{48}|0:[0-9a-f]{64})$/;
+export function parseClientTonJettons(json: unknown): TonJettonsReply {
+  const j = json as { other?: unknown; history?: unknown } | null;
+  const other = Array.isArray(j?.other)
+    ? j.other
+        .filter(
+          (r): r is OtherJetton =>
+            !!r &&
+            typeof r === "object" &&
+            typeof (r as OtherJetton).master === "string" &&
+            ADDRESS.test((r as OtherJetton).master) &&
+            typeof (r as OtherJetton).units === "string" &&
+            DIGITS.test((r as OtherJetton).units) &&
+            typeof (r as OtherJetton).indexerScam === "boolean" &&
+            ((r as OtherJetton).symbol === null || typeof (r as OtherJetton).symbol === "string") &&
+            ((r as OtherJetton).name === null || typeof (r as OtherJetton).name === "string"),
+        )
+        .slice(0, MAX_OTHER_JETTONS)
+    : null;
+  const history = Array.isArray(j?.history)
+    ? j.history
+        .filter(
+          (r): r is JettonTransfer =>
+            !!r &&
+            typeof r === "object" &&
+            typeof (r as JettonTransfer).jettonId === "string" &&
+            typeof (r as JettonTransfer).hash === "string" &&
+            /^[0-9a-f]{64}$/.test((r as JettonTransfer).hash) &&
+            typeof (r as JettonTransfer).lt === "string" &&
+            /^\d{1,30}$/.test((r as JettonTransfer).lt) &&
+            typeof (r as JettonTransfer).utime === "number" &&
+            ["in", "out", "self"].includes((r as JettonTransfer).direction) &&
+            typeof (r as JettonTransfer).units === "string" &&
+            DIGITS.test((r as JettonTransfer).units) &&
+            ((r as JettonTransfer).counterparty === null ||
+              (typeof (r as JettonTransfer).counterparty === "string" &&
+                ADDRESS.test((r as JettonTransfer).counterparty!))),
+        )
+        .slice(0, MAX_JETTON_HISTORY)
+    : null;
+  return { other, history };
+}
