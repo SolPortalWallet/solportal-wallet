@@ -27,6 +27,23 @@ export const TON_MARKET_MAX_CHANGE_24H_PCT = 10_000;
 /** Hard cap on rows one feed answer carries (native TON plus jettons). */
 export const TON_MARKET_LIMIT = 60;
 
+/**
+ * GeckoTerminal represents the native coin in TON pools with the zero address
+ * (EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c), not a jetton master.
+ * Telegram already gets its one native row from the shared feed, so that exact
+ * canonical identity is dropped here. Every other contract stays, including
+ * liquid-staking TON and TON-symbol copycats: identity, never symbol.
+ */
+const TON_NATIVE_PLACEHOLDER_IDENTITY = `0:${"0".repeat(64)}`;
+/** Official Tether USD jetton master on TON (docs.ton.org). Its on-chain symbol is USD₮. */
+export const TON_USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs";
+const TON_USDT_IDENTITY = tonAddressIdentity(TON_USDT_MASTER);
+
+/** Display symbol by verified contract: only the official USDT master is renamed from USD₮. */
+function telegramTonSymbol(identity: string | null, symbol: string): string {
+  return identity !== null && identity === TON_USDT_IDENTITY ? "USDT" : symbol;
+}
+
 function num(value: unknown): number | null {
   const n = asNumber(value);
   return n !== null && Number.isFinite(n) ? n : null;
@@ -69,6 +86,7 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     // is the canonical workchain + hash; an address that does not parse keeps its own
     // lowercased string, so nothing is ever merged by symbol.
     const identity = tonAddressIdentity(address) ?? address.toLowerCase();
+    if (identity === TON_NATIVE_PLACEHOLDER_IDENTITY) continue;
     const priceUsd = num(attrs.base_token_price_usd);
     const liquidityUsd = num(attrs.reserve_in_usd);
     const vol = asRecord(attrs.volume_usd);
@@ -79,7 +97,7 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     if (liquidityUsd === null || liquidityUsd < TON_MARKET_MIN_LIQUIDITY_USD) continue;
     if (volume24hUsd === null || volume24hUsd < TON_MARKET_MIN_VOLUME_24H_USD) continue;
     if (change24hPct !== null && Math.abs(change24hPct) > TON_MARKET_MAX_CHANGE_24H_PCT) continue;
-    const symbol = (asString(token?.symbol) ?? "?").toUpperCase();
+    const symbol = telegramTonSymbol(identity, (asString(token?.symbol) ?? "?").toUpperCase());
     const tx = asRecord(attrs.transactions);
     rows.push({
       liquidityUsd,
@@ -145,7 +163,14 @@ export function telegramNativeTon(coins: readonly MarketCoin[]): MarketCoin | nu
  * jettons. A jetton can never take the native slot, whatever its symbol says.
  */
 export function telegramTonMarketCoins(native: MarketCoin | null, jettons: readonly MarketCoin[]): MarketCoin[] {
-  const rows = jettons.filter((coin) => coin.network === "ton" && !coin.native && coin.address);
+  // Same contract rules for any source, so the shared fallback cannot re-add the
+  // native placeholder or the USD₮ spelling either.
+  const rows = jettons.flatMap((coin) => {
+    if (coin.network !== "ton" || coin.native || !coin.address) return [];
+    const identity = tonAddressIdentity(coin.address);
+    if (identity === TON_NATIVE_PLACEHOLDER_IDENTITY) return [];
+    return [{ ...coin, symbol: telegramTonSymbol(identity, coin.symbol), xchainTarget: null }];
+  });
   const head =
     native && native.network === "ton" && native.native && native.xchainTarget === "ton.ton"
       ? [{ ...native, xchainTarget: null }]
