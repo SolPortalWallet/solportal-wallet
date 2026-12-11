@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useId, useSyncExternalStore } from "react";
 import { sparkStore, type SparkState } from "@/lib/vela/spark-store";
-import { sparkTrendUp } from "@/lib/vela/sparklines";
+import { sparkTrendUp, type SparkPoint } from "@/lib/vela/sparklines";
 
 const SERVER_STATE: SparkState = { status: "loading", points: [] };
 /** How often a mounted chart re-asks the store; the store only fetches when its cache is stale or a miss has aged out. */
@@ -29,7 +29,6 @@ export function Sparkline({
   const store = sparkStore();
   const subscribe = useCallback((fn: () => void) => store.subscribe(mint, fn), [store, mint]);
   const state = useSyncExternalStore(subscribe, () => store.get(mint), () => SERVER_STATE);
-  const gradientId = `spark-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
 
   useEffect(() => {
     store.request(mint);
@@ -61,6 +60,12 @@ export function Sparkline({
     );
   }
 
+  return <SparklineChart points={points} width={width} height={height} change24hPct={change24hPct} />;
+}
+
+/** The chart itself, shared by Solana mints and Telegram TON pools. Points must be a real series. */
+export function SparklineChart({ points, width = 72, height = 28, change24hPct }: { points: SparkPoint[]; width?: number; height?: number; change24hPct?: number | null }) {
+  const gradientId = `spark-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const values = points.map((point) => point.p);
   const min = Math.min(...values);
   const max = Math.max(...values);

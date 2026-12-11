@@ -12,7 +12,7 @@
  *
  * Identity is network + contract, never symbol. One row per contract, from its
  * most liquid pool. No row is marked verified, no cross-chain target is ever set,
- * and there is no sparkline series: real icon, price and 24h change only.
+ * and each row carries the exact pool it was priced from, so its chart is that pool's real OHLCV.
  */
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import type { MarketCoin } from "@/lib/vela/market-coins";
@@ -57,7 +57,7 @@ function txnCount(node: Record<string, unknown> | null): number | null {
   return (buys ?? 0) + (sells ?? 0);
 }
 
-type PoolRow = { coin: MarketCoin; liquidityUsd: number };
+type PoolRow = { coin: MarketCoin; liquidityUsd: number; identity: string };
 
 /** One GeckoTerminal pools page (`include=base_token`) as quality-checked TON rows, before de-duplication. */
 function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
@@ -86,7 +86,6 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     // is the canonical workchain + hash; an address that does not parse keeps its own
     // lowercased string, so nothing is ever merged by symbol.
     const identity = tonAddressIdentity(address) ?? address.toLowerCase();
-    if (identity === TON_NATIVE_PLACEHOLDER_IDENTITY) continue;
     const priceUsd = num(attrs.base_token_price_usd);
     const liquidityUsd = num(attrs.reserve_in_usd);
     const vol = asRecord(attrs.volume_usd);
@@ -99,8 +98,11 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     if (change24hPct !== null && Math.abs(change24hPct) > TON_MARKET_MAX_CHANGE_24H_PCT) continue;
     const symbol = telegramTonSymbol(identity, (asString(token?.symbol) ?? "?").toUpperCase());
     const tx = asRecord(attrs.transactions);
+    const poolId = asString(asRecord(item)?.id);
+    const poolAddress = asString(attrs.address) ?? (poolId?.startsWith("ton_") ? poolId.slice(4) : null);
     rows.push({
       liquidityUsd,
+      identity,
       coin: {
         id: `ton:${identity}`,
         network: "ton",
@@ -121,6 +123,7 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
         xchainTarget: null,
         native: false,
         rank: rank - 1,
+        poolAddress: poolAddress && tonAddressIdentity(poolAddress) ? poolAddress : null,
       },
     });
   }
@@ -136,6 +139,7 @@ export function expandedTonJettons(payloads: readonly unknown[]): MarketCoin[] {
   const best = new Map<string, PoolRow>();
   payloads.forEach((payload, page) => {
     for (const row of parseTonPoolsPage(payload, page * 100)) {
+      if (row.identity === TON_NATIVE_PLACEHOLDER_IDENTITY) continue;
       const prev = best.get(row.coin.id);
       if (!prev) best.set(row.coin.id, row);
       else if (row.liquidityUsd > prev.liquidityUsd) {
@@ -144,6 +148,17 @@ export function expandedTonJettons(payloads: readonly unknown[]): MarketCoin[] {
     }
   });
   return [...best.values()].map((row) => row.coin).sort((a, b) => a.rank - b.rank);
+}
+
+/** Most liquid pool where GeckoTerminal's zero-address native TON is the base token, if the pages carry one. */
+export function nativeTonPoolAddress(payloads: readonly unknown[]): string | null {
+  let best: PoolRow | null = null;
+  payloads.forEach((payload, page) => {
+    for (const row of parseTonPoolsPage(payload, page * 100)) {
+      if (row.identity === TON_NATIVE_PLACEHOLDER_IDENTITY && row.coin.poolAddress && (!best || row.liquidityUsd > best.liquidityUsd)) best = row;
+    }
+  });
+  return (best as PoolRow | null)?.coin.poolAddress ?? null;
 }
 
 /**
@@ -162,7 +177,7 @@ export function telegramNativeTon(coins: readonly MarketCoin[]): MarketCoin | nu
  * cross-chain target stripped, like every Telegram row), then the expanded
  * jettons. A jetton can never take the native slot, whatever its symbol says.
  */
-export function telegramTonMarketCoins(native: MarketCoin | null, jettons: readonly MarketCoin[]): MarketCoin[] {
+export function telegramTonMarketCoins(native: MarketCoin | null, jettons: readonly MarketCoin[], nativePoolAddress: string | null = null): MarketCoin[] {
   // Same contract rules for any source, so the shared fallback cannot re-add the
   // native placeholder or the USD₮ spelling either.
   const rows = jettons.flatMap((coin) => {
@@ -173,7 +188,7 @@ export function telegramTonMarketCoins(native: MarketCoin | null, jettons: reado
   });
   const head =
     native && native.network === "ton" && native.native && native.xchainTarget === "ton.ton"
-      ? [{ ...native, xchainTarget: null }]
+      ? [{ ...native, xchainTarget: null, poolAddress: nativePoolAddress }]
       : [];
   return [...head, ...rows].slice(0, TON_MARKET_LIMIT);
 }

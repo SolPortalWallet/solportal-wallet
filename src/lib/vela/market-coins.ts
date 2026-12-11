@@ -33,6 +33,8 @@ export type MarketCoin = {
   xchainTarget: string | null;
   native: boolean;
   rank: number;
+  /** Telegram TON only: exact GeckoTerminal pool this row was priced from, for its real OHLCV chart. */
+  poolAddress?: string | null;
 };
 
 export function isMarketTab(value: string | null): value is MarketTab {

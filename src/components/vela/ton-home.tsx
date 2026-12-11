@@ -32,13 +32,13 @@ export const TON_NO_PHRASE_NOTE =
 export const TON_OWN_ADDRESS_NOTE =
   "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address above.";
 
-/** Telegram TON Home's three primary actions only: brand gold, black label and icon. */
-function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+/** Telegram TON Home's gold actions: brand gold, black label and icon. */
+function TonPrimaryButton({ className, compact = false, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { compact?: boolean }) {
   return (
     <button
       type="button"
       {...props}
-      className={`flex h-12 w-full items-center justify-center rounded-control border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] px-4 text-base font-semibold text-black shadow-[0_1px_0_rgb(255_255_255/0.35)_inset,0_8px_20px_-10px_rgb(224_184_106/0.65)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-40 ${className ?? ""}`}
+      className={`flex ${compact ? "h-10 shrink-0 px-3 text-sm" : "h-12 w-full px-4 text-base"} items-center justify-center rounded-control border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-semibold text-black shadow-[0_1px_0_rgb(255_255_255/0.35)_inset,0_8px_20px_-10px_rgb(224_184_106/0.65)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-40 ${className ?? ""}`}
     />
   );
 }
@@ -179,7 +179,7 @@ export function TonHome() {
             <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid="ton-usdt-balance">
               {usdtWallet === undefined ? "…" : usdtWallet === null ? "—" : `${formatUsdt(usdtWallet.units)} USDT`}
             </span>
-            <button type="button" onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry" className="min-h-10 shrink-0 rounded-control border border-line px-3 text-sm font-medium">Send</button>
+            <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
           </div>
 
           <TonJettonsSection address={ton!} refreshKey={String(refresh)} />

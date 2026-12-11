@@ -25,6 +25,9 @@ import {
 } from "@/lib/telegram/market";
 import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
+import { TonSparkline } from "@/components/vela/ton-sparkline";
+import { Sparkline } from "@/components/vela/sparkline";
+import { SOL_HOME_MINT } from "@/lib/telegram/market";
 
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
@@ -231,6 +234,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
                   </span>
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
+                {network === "ton" ? <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} /> : null}
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span className={`block text-xs tabular-nums ${(coin.change24hPct ?? 0) < 0 ? "text-danger" : "text-muted"}`}>
@@ -284,8 +288,8 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
  * is near the screen. Prices are public, so locked and private-key wallets read them too.
  * Below the TON rows, an unlocked wallet also gets one secondary "Your other assets" SOL
  * row (own balance, tap to Tools for Solana); locked, loading and search states never draw it.
- * No sparkline: the app's 24h series are Solana mints
- * only, and a made-up line for TON would be a fake chart. Jettons stay read-only, native
+ * Charts are the exact pool's real GeckoTerminal OHLCV, lazy per visible row;
+ * no candles means no line. Jettons stay read-only, native
  * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
  */
 export function TonHomeMarket({
@@ -413,6 +417,7 @@ export function TonHomeMarket({
                   </span>
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
+                <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span
@@ -443,6 +448,7 @@ export function TonHomeMarket({
                     <span className="block truncate font-medium">SOL</span>
                     <span className="block truncate text-xs text-muted">Solana · {sol.balanceText}</span>
                   </span>
+                  <Sparkline mint={SOL_HOME_MINT} width={64} change24hPct={sol.quote.change24hPct} />
                   <span className="shrink-0 text-right">
                     <span className="block text-sm tabular-nums">
                       {sol.quoteLoading ? "Loading price…" : sol.quote.priceUsd === null ? "Price unavailable" : telegramPriceText(sol.quote.priceUsd)}

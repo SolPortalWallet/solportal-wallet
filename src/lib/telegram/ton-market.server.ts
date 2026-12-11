@@ -20,7 +20,7 @@
  */
 import { isMarketTab, type MarketTab } from "@/lib/vela/market-coins";
 import { geckoUrl, loadGeckoFirstPage, loadMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
-import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
+import { expandedTonJettons, nativeTonPoolAddress, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
 import { withTransientRetry } from "@/lib/retry-429.server";
 
 const FEED_TTL_MS = 120_000;
@@ -90,13 +90,14 @@ async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<Marke
     deps.secondPage(tab).catch(() => null),
     deps.shared(tab).catch(() => null),
   ]);
-  const jettons = expandedTonJettons([first, second].filter((page) => page !== null));
+  const pages = [first, second].filter((page) => page !== null);
+  const jettons = expandedTonJettons(pages);
   const native = telegramNativeTon(shared?.coins ?? []);
   if (jettons.length) {
     return {
       network: "ton",
       tab,
-      coins: telegramTonMarketCoins(native, jettons),
+      coins: telegramTonMarketCoins(native, jettons, nativeTonPoolAddress(pages)),
       networks: [],
       updatedAt: Date.now(),
       // Second page alone can be up to PAGE_TTL_MS old: never dress it as live.
