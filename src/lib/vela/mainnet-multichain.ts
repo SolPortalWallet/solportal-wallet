@@ -509,8 +509,20 @@ export type DecodedTonConnectMessage = {
   bounce: boolean;
   kind: "plain" | "comment" | "usdt";
   comment: string | null;
-  usdt: { units: bigint; recipient: string; forwardNano: bigint } | null;
+  usdt: { units: bigint; recipient: string; forwardNano: bigint; response: string } | null;
 };
+
+/**
+ * Connect USDT TON caps, per message, on top of the 75 TON / 50 USDT batch caps. A plain
+ * TEP-74 transfer attaches about 0.1 TON (the official example; this wallet's own USDT
+ * send fixes 0.1) and forwards a notification amount around 0.02 TON or less to the
+ * recipient. Without these, "1 USDT" could carry 75 TON with nearly all of it forwarded
+ * to the recipient as a payment dressed as gas. 1 TON attached / 0.2 TON forwarded is
+ * generous headroom for a comment-only transfer (DEX and custom payloads are refused
+ * outright); an app that needs more is not asking for a plain USDT transfer.
+ */
+export const TON_CONNECT_USDT_ATTACHED_CAP_NANO = 1_000_000_000n; // 1 TON per USDT message
+export const TON_CONNECT_USDT_FORWARD_CAP_NANO = 200_000_000n; // 0.2 TON forwarded to the recipient
 
 function parseFriendlyWc0(ton: TonCore, value: string) {
   if (typeof value !== "string" || value.trim().length !== 48)
@@ -725,9 +737,13 @@ async function decodeMessages(
     if (recipient.equals(own)) throw tonConnectPolicyError(1, "That USDT transfer sends to this wallet itself.");
     if (!response.equals(own)) throw tonConnectPolicyError(400, "That USDT transfer sends the leftover gas somewhere else, so SolPortal won't sign it.");
     if (forwardNano > m.amountNano) throw tonConnectPolicyError(1, "That USDT transfer forwards more TON than it carries.");
+    if (m.amountNano > TON_CONNECT_USDT_ATTACHED_CAP_NANO)
+      throw tonConnectPolicyError(400, "Beta cap: up to 1 TON attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
+    if (forwardNano > TON_CONNECT_USDT_FORWARD_CAP_NANO)
+      throw tonConnectPolicyError(400, "Beta cap: up to 0.2 TON forwarded to the USDT recipient. Forwarded TON is a payment to them, not refundable gas.");
     return {
       ...base, kind: "usdt" as const, comment,
-      usdt: { units, recipient: recipient.toString({ bounceable: false, testOnly: false }), forwardNano },
+      usdt: { units, recipient: recipient.toString({ bounceable: false, testOnly: false }), forwardNano, response: ctx.ownAddress },
       cell,
     };
   });
