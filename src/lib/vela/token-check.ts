@@ -185,7 +185,7 @@ export const TOP10_WARN_PCT = 45;
 export const VOLUME_THIN_USD = 1_000;
 /** Below this many 24h trades, buy/sell counts are too few to read anything into. */
 export const MIN_TXNS_FOR_PRESSURE = 30;
-/** Listed tokens with at least this much liquidity skip the buy/sell pressure check. */
+/** Listed tokens with at least this much liquidity skip the buy/sell pressure check, and a recent top pool isn't read as a new token. */
 export const DEEP_LISTED_USD = 1_000_000;
 
 // ---------- verdict ----------
@@ -268,13 +268,26 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     add("holder-count", "warn", `Only ${d.holderCount.toLocaleString("en-US")} holders`, "Very few people hold this token, so there may be few buyers when you want to sell.");
   }
 
-  // Age of the oldest pool.
+  // Deep, listed tokens (stablecoins, majors): see the age and sell-pressure checks below.
+  const deepListed = listed && liq !== null && liq >= DEEP_LISTED_USD;
+
+  // Age of the oldest pool CoinGecko returned. That list is ranked by trading activity, not
+  // age, and capped at one page, so for a deep listed token a young oldest-in-list pool only
+  // means its busiest pools are recent (new USDC pools open constantly) — not that the token
+  // is new. Say so plainly instead of warning; unlisted or thin tokens keep the warning.
   const first = firstPoolAt(d.pools);
   if (first !== null) {
     const age = Math.max(0, now - first);
-    if (age < AGE_DANGER_MS) add("age", "danger", `Pool is ${ageText(age)} old`, "Brand-new tokens are where most rug pulls happen. Waiting a few days costs little.");
-    else if (age < AGE_WARN_MS) add("age", "warn", `Pool is ${ageText(age)} old`, "This token is still new. Prices of young tokens swing hard.");
-    else add("age", "good", `Main pool is ${ageText(age)} old`, "Its oldest top pool has been trading a while, so this isn't a brand-new launch.");
+    if (age >= AGE_WARN_MS) add("age", "good", `Main pool is ${ageText(age)} old`, "Its oldest top pool has been trading a while, so this isn't a brand-new launch.");
+    else if (deepListed)
+      add(
+        "age",
+        "info",
+        "Busiest pools are recent",
+        `The oldest of CoinGecko's top pools is ${ageText(age)} old, but that list is ranked by trading activity, not age. New pools open for listed, deeply traded tokens all the time, so this doesn't mean the token itself is new.`,
+      );
+    else if (age < AGE_DANGER_MS) add("age", "danger", `Pool is ${ageText(age)} old`, "Brand-new tokens are where most rug pulls happen. Waiting a few days costs little.");
+    else add("age", "warn", `Pool is ${ageText(age)} old`, "This token is still new. Prices of young tokens swing hard.");
   }
 
   // Activity and sell pressure.
@@ -285,7 +298,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     add("volume", "warn", `Almost no trading: ${usdShort(vol)} in 24h`, "Little trading means it can be hard to sell at a fair price.");
   }
   // Deep, listed tokens (stablecoins, majors) see two-way flow all day; sell counts only mean something for the long tail.
-  const pressureMatters = !(listed && liq !== null && liq >= DEEP_LISTED_USD);
+  const pressureMatters = !deepListed;
   if (pressureMatters && buys !== null && sells !== null && buys + sells >= MIN_TXNS_FOR_PRESSURE && sells > buys * 1.25) {
     add(
       "pressure",

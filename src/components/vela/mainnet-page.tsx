@@ -83,6 +83,7 @@ import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
 import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { OutLink } from "@/components/vela/out-link";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
+import { mainnetWalletNotes, solanaReceiveChains } from "@/components/vela/mainnet-wallet-text";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
@@ -1148,6 +1149,15 @@ function WalletScreen({
   // to Solscan become "copy transaction ID" (see OutLink).
   const show = useVisibility();
   const telegram = useTelegramMode();
+  // Telegram: Receive here is Solana only (TON is on TON Home) and the notes name only what the
+  // Mini App shows; a private-key wallet's backup is its key, in either mode.
+  const notes = mainnetWalletNotes({
+    telegram,
+    phraseWallet: wallet.kind === "mnemonic",
+    sendCapSol: MAINNET_SEND_CAP_SOL,
+    swapCapSol: MAINNET_SWAP_CAP_SOL,
+    dappCapSol: MAINNET_DAPP_CAP_SOL,
+  });
   const actionCols = ACTION_COLS[2 + (show.solanaSwap ? 1 : 0) + (show.solanaCleanup ? 1 : 0)];
   const market = useMarket();
   const address = keypair.publicKey.toBase58();
@@ -1329,7 +1339,7 @@ function WalletScreen({
 
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} initial={show.tonHome ? "ton" : undefined} /> : null}
+        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} chains={solanaReceiveChains(telegram)} /> : null}
 
         {sending ? (
           <SendPanel
@@ -1350,7 +1360,7 @@ function WalletScreen({
 
         {homeSheet === "receive" ? (
           <Overlay label="Receive" surface="plain" onClose={closeHomeSheet}>
-            <ReceivePanel solAddress={address} onCopySol={copy} initial={show.tonHome ? "ton" : undefined} />
+            <ReceivePanel solAddress={address} onCopySol={copy} chains={solanaReceiveChains(telegram)} />
           </Overlay>
         ) : null}
 
@@ -1392,11 +1402,9 @@ function WalletScreen({
 
         <p className="mt-4 flex items-start gap-2 rounded-2xl bg-[#18181B] px-3 py-3 text-xs text-pretty text-muted">
           <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
-          <span>Your recovery phrase is your backup. Deleting the Home Screen app or clearing Safari data removes this wallet from this device.</span>
+          <span>{notes.backup}</span>
         </p>
-        <p className="mt-2 rounded-2xl bg-[#18181B] px-3 py-3 text-xs text-muted">
-          Beta: up to {MAINNET_SEND_CAP_SOL} SOL per send, {MAINNET_SWAP_CAP_SOL} SOL per swap and {MAINNET_DAPP_CAP_SOL} SOL per site approval. Swap, Incinerator and the in-app browser use this wallet (Buy is coming later). To practice with test SOL, turn on Practice mode in More › Help.
-        </p>
+        <p className="mt-2 rounded-2xl bg-[#18181B] px-3 py-3 text-xs text-muted">{notes.beta}</p>
 
         <TokenList address={address} refreshKey={txs?.[0]?.signature ?? ""} />
 

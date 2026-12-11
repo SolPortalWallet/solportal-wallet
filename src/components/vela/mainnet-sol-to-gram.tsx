@@ -18,6 +18,7 @@ import {
   XCHAIN_STEPS,
   XCHAIN_TARGETS,
   destinationForTarget,
+  formatXchainMinimumSol,
   isFinalState,
   isXchainTarget,
   parseXchainAmount,
@@ -234,7 +235,13 @@ export function SolToGramPanel({
           setQuoteErr(null);
           if (r.quote.minAmountSol !== null) setMinSol(r.quote.minAmountSol);
         },
-        (e: unknown) => live && !ctrl.signal.aborted && setQuoteErr(quoteErrorText(e)),
+        (e: unknown) => {
+          if (!live || ctrl.signal.aborted) return;
+          // A too-small refusal may carry the route minimum even though no quote came back: remember it
+          // for this route, so the minimum line shows the figure and later amounts are judged against it.
+          if (e instanceof XchainError && e.minAmountSol !== null) setMinSol(e.minAmountSol);
+          setQuoteErr(quoteErrorText(e));
+        },
       ).finally(() => live && setQuoting(false));
     };
     const first = window.setTimeout(run, 500);
@@ -250,7 +257,11 @@ export function SolToGramPanel({
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
   const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form" && xchainPanelIdAllowed(target.id, tonOnly));
-  const quoteStatus = xchainQuoteStatusText({ input: amount, amount: amt, quoteError: quoteErr, hasQuote: Boolean(quote) });
+  // No quote for an amount already known to be under the minimum: the minimum line is the explanation,
+  // so the call's own error (a refusal repeating it, or a dropped connection) is not shown as the cause.
+  // The quote still refreshes on its interval, so a minimum that moves is picked up.
+  const shownQuoteErr = belowMin && !quote ? null : quoteErr;
+  const quoteStatus = xchainQuoteStatusText({ input: amount, amount: amt, quoteError: shownQuoteErr, hasQuote: Boolean(quote), belowMinimum: belowMin });
 
   function pickChain(c: XchainChainId) {
     if (tonOnly || c === chain) return;
@@ -463,17 +474,17 @@ export function SolToGramPanel({
           {quoteStatus !== null ? (
             <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
               <span className="inline-flex min-w-0 items-center gap-2">
-                <span className={`size-2 shrink-0 rounded-full ${quote && !quoteErr ? "animate-pulse bg-emerald-400" : quoteErr ? "bg-danger" : "bg-muted"}`} />
-                <span className={quoteErr ? "text-danger" : "text-muted"}>{quoteStatus}</span>
+                <span className={`size-2 shrink-0 rounded-full ${quote && !shownQuoteErr ? "animate-pulse bg-emerald-400" : shownQuoteErr || belowMin ? "bg-danger" : "bg-muted"}`} />
+                <span className={shownQuoteErr || (belowMin && !quote) ? "text-danger" : "text-muted"}>{quoteStatus}</span>
                 {quote && Number(quote.amountSol) > 0 ? <span className="truncate text-fg">{rateLine("SOL", sym, quote.estimatedOut / Number(quote.amountSol))}</span> : null}
               </span>
               {amt && (quoting || (!quote && !quoteErr)) ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Refreshing quote" /> : null}
             </div>
           ) : null}
-          {quoteErr ? <p className="mt-1 px-1 text-xs text-danger">{quoteErr}</p> : null}
+          {shownQuoteErr ? <p className="mt-1 px-1 text-xs text-danger">{shownQuoteErr}</p> : null}
           {belowMin && minNow !== null ? (
             <p className="mt-1 px-1 text-xs text-danger">
-              Minimum for this route is about {minNow.toFixed(4)} SOL{quote?.minAmountUsd != null ? ` (${formatUsd(quote.minAmountUsd)})` : ""}.
+              Minimum for this route is about {formatXchainMinimumSol(minNow)} SOL{quote?.minAmountUsd != null ? ` (${formatUsd(quote.minAmountUsd)})` : ""}.
             </p>
           ) : null}
           {quote ? <QuoteRows quote={quote} sym={sym} /> : null}
@@ -611,7 +622,7 @@ function QuoteRows({ quote, sym }: { quote: XchainQuote; sym: string }) {
       <Row k="You get (est.)" v={`${formatAmt(quote.estimatedOut)} ${sym}`} strong gold />
       <Row k="Fees" v={quote.feeUsd === null ? "Included" : `≈ ${formatUsd(quote.feeUsd)}${feePct !== null ? ` (${feePct.toFixed(2)}%)` : ""}`} />
       <Row k="Arrives in" v={etaText(quote.etaSeconds)} />
-      {quote.minAmountSol !== null ? <Row k="Minimum" v={`${quote.minAmountSol.toFixed(4)} SOL`} /> : null}
+      {quote.minAmountSol !== null ? <Row k="Minimum" v={`${formatXchainMinimumSol(quote.minAmountSol)} SOL`} /> : null}
     </dl>
   );
 }

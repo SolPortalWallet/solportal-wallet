@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   NO_REF,
+  classifyXchainQuoteFailure,
+  formatXchainMinimumSol,
   isFinalState,
   monthKey,
   normalizeState,
@@ -14,6 +16,7 @@ import {
   trimStatus,
   trimSwap,
   validateTonAddress,
+  xchainMinimum,
   type SwapRecord,
 } from "./xchain.ts";
 import { capturePartnerRef, readPartnerRef, refFromLocation, PARTNER_REF_KEY } from "./partner-ref.ts";
@@ -225,5 +228,66 @@ describe("monthly partner totals", () => {
     assert.equal(totals.affiliateUsd, 0.7);
     assert.equal(totals.partnerShareUsd, 0.15);
     assert.equal(monthKey(Date.UTC(2026, 11, 31, 23, 59)), "2026-12");
+  });
+});
+
+describe("quote failures that are about the amount", () => {
+  const MIN = { minMaxInfo: { minimum: 0.17276303486612915, minimumUsd: 10.71, maximum: "unlimited" } };
+
+  it("reads only minMaxInfo.minimum as the SOL minimum", () => {
+    assert.deepEqual(xchainMinimum(MIN), { minAmountSol: 0.17276303486612915, minAmountUsd: 10.71 });
+    assert.equal(xchainMinimum({ minimum: 10.71 }), null, "a bare minimum could be USD or the other coin");
+    assert.equal(xchainMinimum({ minMaxInfo: { minimum: 0 } }), null);
+    assert.equal(xchainMinimum({ minMaxInfo: { minimum: "unlimited" } }), null);
+    assert.equal(formatXchainMinimumSol(0.17276303486612915), "0.1728", "rounded up, never under the real minimum");
+    assert.equal(formatXchainMinimumSol(0.17), "0.1700");
+  });
+
+  it("calls a too-small amount too small, with the minimum this answer carried", () => {
+    // No usable estimate came back, only the route metadata.
+    assert.deepEqual(classifyXchainQuoteFailure("0.001", 200, { estimatedOut: 0, ...MIN }), {
+      error: "That amount is too small for this route. Minimum for this route is about 0.1728 SOL.",
+      reason: "minimum",
+      minAmountSol: 0.17276303486612915,
+      minAmountUsd: 10.71,
+    });
+    assert.equal(classifyXchainQuoteFailure("0.001", 400, { error: "Amount below minimum", reason: "min_amount", ...MIN })!.minAmountSol, 0.17276303486612915);
+    // A no-route answer for an amount under the supplied minimum is explained by the minimum.
+    assert.equal(classifyXchainQuoteFailure("0.001", 404, { error: "No route found", ...MIN })!.reason, "minimum");
+  });
+
+  it("invents no figure when Instaswap names the problem but not the minimum", () => {
+    for (const raw of [{ error: "Amount below minimum", reason: "min_amount" }, { error: "Amount too small" }, { reason: "amount_too_low" }]) {
+      const f = classifyXchainQuoteFailure("0.001", 422, raw)!;
+      assert.equal(f.reason, "minimum", JSON.stringify(raw));
+      assert.equal(f.error, "That amount is too small for this route. Try a larger amount.");
+      assert.equal(f.minAmountSol, null);
+    }
+    // A supplied minimum at or under the ask contradicts the refusal, so it is not shown.
+    assert.equal(classifyXchainQuoteFailure("0.5", 400, { error: "Amount below minimum", ...MIN })!.minAmountSol, null);
+    assert.deepEqual(classifyXchainQuoteFailure("0.5", 404, { error: "No route available", reason: "no_route" }), {
+      error: "No route for this amount right now. Try a larger amount or another coin.",
+      reason: "no_route",
+      minAmountSol: null,
+      minAmountUsd: null,
+    });
+  });
+
+  it("says when the route minimum is over the beta limit", () => {
+    const f = classifyXchainQuoteFailure("1", 200, { minMaxInfo: { minimum: 2.5 } })!;
+    assert.equal(f.error, "That amount is too small for this route. Minimum for this route is about 2.5000 SOL, over SolPortal's 1 SOL beta limit, so this route can't be used right now.");
+  });
+
+  it("never relabels a connection, busy, upstream or unrelated refusal", () => {
+    assert.equal(classifyXchainQuoteFailure("0.001", 0, null), null, "our call never landed");
+    assert.equal(classifyXchainQuoteFailure("0.001", 0, MIN), null);
+    assert.equal(classifyXchainQuoteFailure("0.001", 503, { error: "Route is temporarily busy. Please try again in a few seconds.", reason: "route_busy_upstream" }), null);
+    assert.equal(classifyXchainQuoteFailure("0.001", 400, { error: "Route is temporarily busy.", reason: "route_busy_upstream", ...MIN }), null);
+    assert.equal(classifyXchainQuoteFailure("0.001", 429, { error: "Too many requests" }), null);
+    assert.equal(classifyXchainQuoteFailure("0.001", 500, { error: "Amount below minimum", ...MIN }), null, "a 5xx keeps its own error");
+    assert.equal(classifyXchainQuoteFailure("0.001", 400, { error: "Pair is disabled", reason: "pair_disabled" }), null);
+    assert.equal(classifyXchainQuoteFailure("0.001", 400, { error: "Invalid recipient address", reason: "bad_address" }), null);
+    assert.equal(classifyXchainQuoteFailure("0.5", 200, { estimatedOut: 0, ...MIN }), null, "no estimate, but the amount is over the minimum");
+    assert.equal(classifyXchainQuoteFailure("0.001", 200, { estimatedOut: 0 }), null, "no evidence it was the amount");
   });
 });

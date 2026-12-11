@@ -99,11 +99,52 @@ describe("/api/xchain handlers", () => {
     assert.equal(calls.length, 0);
   });
 
-  it("quote: passes upstream errors through as 422 with reason", async () => {
-    const { f } = upstream({ "/quote-lite": { status: 400, json: { error: "Amount below minimum", reason: "min_amount" } } });
+  it("quote: passes upstream refusals that are not about the amount through as 422 with reason", async () => {
+    const { f } = upstream({ "/quote-lite": { status: 400, json: { error: "Pair is disabled", reason: "pair_disabled" } } });
     const res = await handleQuote(post("/api/xchain/quote", { amount: "0.001" }), { fetch: f, env });
     assert.equal(res.status, 422);
-    assert.deepEqual(await res.json(), { error: "Amount below minimum", reason: "min_amount" });
+    assert.deepEqual(await res.json(), { error: "Pair is disabled", reason: "pair_disabled" });
+  });
+
+  it("quote: an amount under the route minimum is 422 in plain words, never a connection error", async () => {
+    // The shape that used to lose the minimum: no usable estimate, so trimQuote dropped minMaxInfo too.
+    const noEstimate = upstream({ "/quote-lite": { json: { estimatedOut: 0, minMaxInfo: { minimum: 0.17276303486612915, minimumUsd: 10.71 } } } });
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.001", to: "ton.ton" }), { fetch: noEstimate.f, env });
+    assert.equal(res.status, 422);
+    assert.deepEqual(await res.json(), {
+      error: "That amount is too small for this route. Minimum for this route is about 0.1728 SOL.",
+      reason: "minimum",
+      minAmountSol: 0.17276303486612915,
+      minAmountUsd: 10.71,
+    });
+    assert.equal(noEstimate.calls.length, 1, "no extra quote was made to go looking for the minimum");
+    // Named but not figured: still the amount, with no invented number.
+    const named = upstream({ "/quote-lite": { status: 400, json: { error: "Amount below minimum", reason: "min_amount" } } });
+    const namedRes = await handleQuote(post("/api/xchain/quote", { amount: "0.002", to: "ton.ton" }), { fetch: named.f, env });
+    assert.equal(namedRes.status, 422);
+    assert.deepEqual(await namedRes.json(), { error: "That amount is too small for this route. Try a larger amount.", reason: "minimum", minAmountSol: null, minAmountUsd: null });
+    const noRoute = upstream({ "/quote-lite": { status: 404, json: { error: "No route found", reason: "no_route" } } });
+    const noRouteRes = await handleQuote(post("/api/xchain/quote", { amount: "0.003", to: "ton.ton" }), { fetch: noRoute.f, env });
+    assert.equal(noRouteRes.status, 422);
+    assert.equal((await noRouteRes.json()).reason, "no_route");
+  });
+
+  it("quote: a usable quote under the minimum still comes back as a quote carrying it", async () => {
+    const { f } = upstream({ "/quote-lite": { json: { ...QUOTE, minMaxInfo: { minimum: 0.17276303486612915, minimumUsd: 10.71 } } } });
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.001", to: "ton.ton" }), { fetch: f, env, now: 1 });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.quote.estimatedOut, 52.5);
+    assert.equal(body.quote.minAmountSol, 0.17276303486612915);
+  });
+
+  it("quote: a call that never lands stays an upstream failure, not a too-small amount", async () => {
+    const f = (async () => {
+      throw new TypeError("fetch failed");
+    }) as typeof fetch;
+    const res = await handleQuote(post("/api/xchain/quote", { amount: "0.001", to: "ton.ton" }), { fetch: f, env });
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: "Quote unavailable. Try again shortly.", reason: null });
   });
 
   it("quote: rate-limits one IP", async () => {

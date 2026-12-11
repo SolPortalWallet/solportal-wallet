@@ -9,6 +9,8 @@ import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
 import { NO_PHRASE_NOTE } from "@/lib/vela/mainnet-portfolio";
+import { useTelegramMode } from "@/lib/telegram/mode";
+import { receivePhraseNote } from "@/components/vela/mainnet-wallet-text";
 
 export function QrSvg({ value }: { value: string }) {
   const qr = useMemo(() => encode(value, { ecc: "M", border: 2 }), [value]);
@@ -40,7 +42,7 @@ const RECEIVE_CHAINS: ReadonlyArray<{ id: ReceiveChain; name: string }> = [{ id:
 /**
  * Receive screen: Solana plus the same recovery phrase's addresses on Ethereum, BNB Chain, Bitcoin and TON
  * (derived on this device, never stored). Each shows its QR, a copy button, a read-only native balance
- * ("—" when unavailable) and which network may be sent there. Sending on the other chains isn't built yet.
+ * ("—" when unavailable) and which network may be sent there. Of the other chains only TON can send, and only in Telegram.
  */
 export function ReceivePanel({
   solAddress,
@@ -50,12 +52,13 @@ export function ReceivePanel({
 }: {
   solAddress: string;
   onCopySol: () => void;
-  /** Networks offered (default all). Telegram mode passes ["ton"]. */
+  /** Networks offered (default all). Telegram passes ["ton"] on TON Home and ["sol"] in the Solana section. */
   chains?: readonly ReceiveChain[];
   /** Network shown first (default the first offered). */
   initial?: ReceiveChain;
 }) {
   const setToast = useVela((s) => s.setToast);
+  const telegram = useTelegramMode();
   const offered = chains ? RECEIVE_CHAINS.filter((c) => chains.includes(c.id)) : RECEIVE_CHAINS;
   const [chain, setChain] = useState<ReceiveChain>(() => (initial && offered.some((c) => c.id === initial) ? initial : (offered[0]?.id ?? "sol")));
   const multi = useMultichainAddresses(solAddress, chain !== "sol");
@@ -129,7 +132,7 @@ export function ReceivePanel({
               {info?.note ? ` ${info.note}` : ""}
             </span>
           </p>
-          {chain !== "sol" ? <p className="mt-2 w-full text-xs text-muted">Made from your recovery phrase on this device. Sending from {info?.name} in SolPortal is coming soon; your phrase also opens this address in other wallets.</p> : null}
+          {chain !== "sol" && info ? <p className="mt-2 w-full text-xs text-muted">{receivePhraseNote(telegram, chain, info.name)}</p> : null}
           <div className="mt-3 grid w-full grid-cols-1 gap-2">
             <GhostButton onClick={copy}>
               <Copy className="mr-1 size-4" aria-hidden /> Copy address

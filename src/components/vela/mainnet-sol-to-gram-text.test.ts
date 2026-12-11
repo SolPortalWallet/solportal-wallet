@@ -24,4 +24,11 @@ describe("cross-chain quote status line", () => {
     assert.equal(status("0.25", "Instaswap is busy."), "Quote unavailable");
     assert.equal(status("1", null, true), "Live");
   });
+  it("calls an amount under a known minimum too small, not unavailable", () => {
+    const below = (quoteError: string | null, hasQuote = false) =>
+      xchainQuoteStatusText({ input: "0.001", amount: parseXchainAmount("0.001"), quoteError, hasQuote, belowMinimum: true });
+    assert.equal(below(null), "Amount too small");
+    assert.equal(below("Network error. Check your connection."), "Amount too small", "a dropped call for a known too-small amount is not the cause shown");
+    assert.equal(below(null, true), "Live", "a usable quote under the minimum keeps its live quote and minimum line");
+  });
 });

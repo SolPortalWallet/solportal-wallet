@@ -32,7 +32,10 @@ import {
 export const TOKEN_CHECK_CACHE_MS = 120_000;
 export const TOKEN_CHECK_CACHE_MAX = 500;
 export const TOKEN_CHECK_UPSTREAM_TIMEOUT_MS = 7_000;
-const MAX_POOLS = 5;
+// CoinGecko returns up to 20 pools per page, ranked by 24h volume + liquidity — not by age.
+// Keep the whole page: truncating to the busiest few can drop a token's long-lived pools and
+// make an established token (USDC's top pools churn weekly) look brand-new. The UI shows 3.
+const MAX_POOLS = 20;
 
 export type CoinGeckoPlan = "pro" | "demo" | "keyless";
 

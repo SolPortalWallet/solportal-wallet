@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  TON_SEND_CAP_NANO, assertTonSendCap, checkTonComment, parseTonAmount, tonBalanceCheck,
+  TON_SEND_CAP_NANO, assertTonSendCap, checkTonComment, checkTonRecipient, parseTonAmount, tonBalanceCheck,
   tonBounceFlag, tonConfirmation, tonMatchingTx,
 } from "./ton-send.ts";
 import { signTonTransferWithKey } from "./mainnet-multichain.ts";
@@ -20,6 +20,28 @@ describe("TON send policy", () => {
     assert.doesNotThrow(() => assertTonSendCap(TON_SEND_CAP_NANO));
     assert.throws(() => assertTonSendCap(TON_SEND_CAP_NANO + 1n), /75 TON/);
     assert.throws(() => assertTonSendCap(0n));
+  });
+  it("recipient errors name the recipient, never your own wallet (the cross-chain check's wording)", () => {
+    assert.deepEqual(checkTonRecipient(""), { ok: false, error: "Enter the recipient's TON address." });
+    assert.deepEqual(checkTonRecipient("   "), { ok: false, error: "Enter the recipient's TON address." });
+    // Last character changed: the checksum no longer matches.
+    assert.deepEqual(checkTonRecipient(`${DEST.slice(0, -1)}A`), {
+      ok: false, error: "That TON address has a typo (checksum failed). Copy the recipient's address again.",
+    });
+    // DEST with the testnet tag bit set and a fresh checksum.
+    assert.deepEqual(checkTonRecipient("0QAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-akS"), {
+      ok: false, error: "That's a TON testnet address. Use the recipient's mainnet TON address.",
+    });
+    assert.deepEqual(checkTonRecipient(`0:${"a".repeat(64)}`), {
+      ok: false, error: "Use the recipient's full TON address (EQ… or UQ…), not the raw form.",
+    });
+    // Owner-neutral errors pass through, and a good address keeps its bounce tag.
+    assert.deepEqual(checkTonRecipient("nope"), { ok: false, error: "That isn't a valid TON address." });
+    assert.deepEqual(checkTonRecipient(DEST), { ok: true, address: DEST, bounceable: false });
+    for (const bad of ["", "nope", `${DEST.slice(0, -1)}A`, `0:${"a".repeat(64)}`]) {
+      const r = checkTonRecipient(bad);
+      assert.ok(!r.ok && !r.error.includes("your"), bad);
+    }
   });
   it("comment limits count UTF-8 bytes and refuse controls", () => {
     assert.deepEqual(checkTonComment("  memo  "), { ok: true, comment: "memo" });

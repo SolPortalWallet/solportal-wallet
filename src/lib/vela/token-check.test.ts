@@ -195,3 +195,64 @@ test("deep listed tokens skip the sell-pressure warning", () => {
   const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", pools: [pool({ liquidityUsd: 5e9, buys24h: 100, sells24h: 300 })] }), NOW);
   assert.equal(v.level, "ok");
 });
+
+test("parsePools keeps the whole page, so an older pool past the busiest few sets the age", () => {
+  // CoinGecko ranks top pools by volume + liquidity: USDC-like churn can put five pools from
+  // the last week first, with the long-lived pool further down the same page.
+  const item = (address: string, created: string, reserve: string) => ({
+    attributes: {
+      address,
+      name: "USDC / SOL",
+      reserve_in_usd: reserve,
+      pool_created_at: created,
+      volume_usd: { h24: "500000" },
+      transactions: { h24: { buys: 1000, sells: 900 } },
+    },
+  });
+  const body = {
+    data: [
+      ...Array.from({ length: 5 }, (_, i) => item(`New${i}`, "2026-11-27T12:00:00Z", "2000000")),
+      item("Old", "2023-12-03T12:00:00Z", "50000000"),
+    ],
+  };
+  const out = parsePools(body, MINT);
+  assert.equal(out.pools.length, 6);
+  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: out.pools }), NOW);
+  assert.equal(v.level, "ok");
+  const age = v.reasons.find((r) => r.key === "age")!;
+  assert.equal(age.severity, "good");
+  assert.match(age.title, /Main pool is 3 years old/);
+});
+
+test("deep listed token whose top pools are all recent is explained, not warned", () => {
+  const v = buildVerdict(
+    data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: [pool({ liquidityUsd: 5e8, createdAt: NOW - 6 * DAY })] }),
+    NOW,
+  );
+  assert.equal(v.level, "ok");
+  const age = v.reasons.find((r) => r.key === "age")!;
+  assert.equal(age.severity, "info");
+  assert.match(age.detail, /ranked by trading activity, not age/);
+  // Real issuer facts still show.
+  assert.ok(v.reasons.some((r) => r.key === "mint" && r.severity === "info"));
+  assert.ok(v.reasons.some((r) => r.key === "freeze" && r.severity === "info"));
+});
+
+test("genuinely new tokens still get the age warning", () => {
+  // Deep but unlisted: liquidity alone doesn't buy an exemption.
+  const unlisted = buildVerdict(data({ pools: [pool({ liquidityUsd: 5e6, createdAt: NOW - 6 * DAY }), pool({ createdAt: NOW - 2 * DAY })] }), NOW);
+  assert.equal(unlisted.level, "careful");
+  assert.ok(unlisted.reasons.some((r) => r.key === "age" && r.severity === "warn" && /6 days old/.test(r.title)));
+  // Listed but not deep.
+  const thin = buildVerdict(data({ coingeckoCoinId: "some-coin", pools: [pool({ liquidityUsd: 500_000, createdAt: NOW - 6 * DAY })] }), NOW);
+  assert.equal(thin.level, "careful");
+  assert.ok(thin.reasons.some((r) => r.key === "age" && r.severity === "warn"));
+  // Brand-new stays danger.
+  const fresh = buildVerdict(data({ pools: [pool({ createdAt: NOW - 1 * DAY })] }), NOW);
+  assert.ok(fresh.reasons.some((r) => r.key === "age" && r.severity === "danger"));
+});
+
+test("missing pool age adds no age reason either way", () => {
+  const v = buildVerdict(data({ pools: [pool({ createdAt: null })] }), NOW);
+  assert.ok(!v.reasons.some((r) => r.key === "age"));
+});
