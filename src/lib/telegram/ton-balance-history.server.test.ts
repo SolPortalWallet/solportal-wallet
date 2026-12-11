@@ -4,7 +4,7 @@ import { beforeEach, describe, it } from "node:test";
 import { FakeRateStore, MemoryRateStore, resetRateStoreCache, setRateStore } from "../rate-store.ts";
 import { tonAddressIdentity } from "../vela/ton-parse.ts";
 import { PINNED_JETTONS } from "../vela/ton-jetton-registry.ts";
-import { buildPoints, clearBalancePriceCache, downsamplePoints, handleTonBalanceHistory, pacedToncenterFetch, parseTonBalanceTxs, parseUsdtMoves, rangeStart } from "./ton-balance-history.server.ts";
+import { buildPoints, clearBalancePriceCache, downsamplePoints, handleTonBalanceHistory, isProvenNewWallet, pacedToncenterFetch, parseFirstTonActivity, parseFirstUsdtActivity, parseTonBalanceTxs, parseUsdtMoves, rangeStart } from "./ton-balance-history.server.ts";
 
 const TON = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
 const RAW = tonAddressIdentity(TON)!;
@@ -18,18 +18,29 @@ const tx = (lt: string, before: string, after: string, now = MID) => ({
   account: RAW, lt, now, account_state_before: { balance: before }, account_state_after: { balance: after },
 });
 
-function fake(opts: { txs?: unknown[]; moves?: unknown[] } = {}) {
+function fake(opts: { txs?: unknown[]; moves?: unknown[]; firstTxs?: unknown[]; firstMoves?: unknown[]; probeFails?: boolean } = {}) {
   const calls: string[] = [];
   const f = (async (url: string | URL) => {
     const u = String(url); calls.push(u);
-    const json = u.includes("/transactions?") ? { transactions: opts.txs ?? [] }
-      : u.includes("jetton/transfers") ? { jetton_transfers: opts.moves ?? [] }
+    // The new-wallet probes are the limit=1 earliest-row calls; by default the
+    // earliest row is the range's first, as it is for a wallet born in range.
+    const probe = u.includes("&limit=1&");
+    if (probe && opts.probeFails) return new Response("busy", { status: 429 });
+    const json = u.includes("/transactions?") ? { transactions: probe ? (opts.firstTxs ?? (opts.txs ?? []).slice(0, 1)) : (opts.txs ?? []) }
+      : u.includes("jetton/transfers") ? { jetton_transfers: probe ? (opts.firstMoves ?? (opts.moves ?? []).slice(0, 1)) : (opts.moves ?? []) }
       : u.includes("the-open-network") ? { prices: [[START, 2], [NOW, 3]] }
       : { prices: [[START, 1], [NOW, 1]] };
     return new Response(JSON.stringify(json), { status: 200 });
   }) as typeof fetch;
   return { calls, f };
 }
+const moveAt = (now: number, extra: Record<string, unknown> = {}) => ({
+  jetton_master: tonAddressIdentity(PINNED_JETTONS[0]!.master), source: OTHER, destination: RAW,
+  amount: "5000000", transaction_lt: "9", transaction_now: now,
+  transaction_hash: Buffer.alloc(32, 3).toString("base64"), transaction_aborted: false, ...extra,
+});
+const DAY_SEC = 86_400;
+const NOW_SEC = Math.floor(NOW / 1000);
 const deps = (f: typeof fetch, ton = 0n, usdt = 0n) => ({
   fetch: f, now: NOW, env: {}, sleep: async () => {}, tonUnits: async () => ton, usdtUnits: async () => usdt,
 });
@@ -143,9 +154,10 @@ describe("ton balance history", () => {
     const r = req(undefined, { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.7" });
     assert.equal((await (await handleTonBalanceHistory(r, deps(f))).json() as { status: string }).status, "empty");
     const ops = store.calls[0]!.ops!;
-    assert.ok(ops.some((o) => o.key === "upstream:toncenter:ip:203.0.113.7" && o.n === 12));
-    assert.ok(ops.some((o) => o.key === "upstream:day:toncenter:ip:203.0.113.7" && o.n === 12));
-    assert.ok(ops.some((o) => o.key === "upstream:toncenter" && o.n === 12));
+    // 1d charges its two new-wallet probes too: 8 base + 6 retries.
+    assert.ok(ops.some((o) => o.key === "upstream:toncenter:ip:203.0.113.7" && o.n === 14));
+    assert.ok(ops.some((o) => o.key === "upstream:day:toncenter:ip:203.0.113.7" && o.n === 14));
+    assert.ok(ops.some((o) => o.key === "upstream:toncenter" && o.n === 14));
   });
 
   it("busy wallet: points capped at the client's 1,000, first/last and big jumps kept", () => {
@@ -191,6 +203,82 @@ describe("ton balance history", () => {
     const body = await (await handleTonBalanceHistory(req(), { ...deps(slow, 1_000_000_000n), budgetMs: 120 })).json() as { status: string };
     assert.equal(body.status, "unavailable");
     assert.ok(Date.now() - began < 500);
+  });
+
+
+  it("new wallet: empty and under a week proven, exactly a week and older not", async () => {
+    type Body = { status: string; newWallet?: true; points: Array<{ v: number }> };
+    const run = async (opts: Parameters<typeof fake>[0], ton = 0n, usdt = 0n, range = "1d") => {
+      setRateStore(new MemoryRateStore()); // each wallet gets its own minute
+      const { calls, f } = fake(opts);
+      const body = await (await handleTonBalanceHistory(req(`address=${TON}&range=${range}`), deps(f, ton, usdt))).json() as Body;
+      return { body, probes: calls.filter((u) => u.includes("&limit=1&")) };
+    };
+    // No history at all: both earliest-row probes empty, flat real $0.
+    const empty = await run({});
+    assert.equal(empty.body.status, "empty");
+    assert.equal(empty.body.newWallet, true);
+    assert.equal(empty.probes.length, 2);
+    assert.ok(empty.probes.every((u) => u.includes("sort=asc") && !u.includes("start_utime")));
+    // Funded 3 days ago, quiet today: still new, day series is the real one.
+    const young = await run({ firstTxs: [tx("5", "0", "1000000000", NOW_SEC - 3 * DAY_SEC)], firstMoves: [] }, 1_000_000_000n);
+    assert.equal(young.body.status, "ok");
+    assert.equal(young.body.newWallet, true);
+    // First activity exactly 7 days ago is older, and TON alone settles it:
+    // no USDT probe is spent.
+    const week = await run({ firstTxs: [tx("5", "0", "1000000000", NOW_SEC - 7 * DAY_SEC)] }, 1_000_000_000n);
+    assert.equal(week.body.newWallet, undefined);
+    assert.equal(week.probes.length, 1);
+    // Imported old wallet: local age is never consulted, first tx decides.
+    const imported = await run({ firstTxs: [tx("5", "0", "1000000000", NOW_SEC - 400 * DAY_SEC)] }, 1_000_000_000n);
+    assert.equal(imported.body.newWallet, undefined);
+    // Zero now with old history is older, not an empty new wallet.
+    const spent = await run({ firstTxs: [tx("5", "0", "1000000000", NOW_SEC - 90 * DAY_SEC)] });
+    assert.equal(spent.body.status, "empty");
+    assert.equal(spent.body.newWallet, undefined);
+    // USDT-only old activity counts even with no TON transaction.
+    const usdtOld = await run({ firstTxs: [], firstMoves: [moveAt(NOW_SEC - 30 * DAY_SEC)] }, 0n, 5_000_000n);
+    assert.equal(usdtOld.body.newWallet, undefined);
+    // USDT-only recent activity is new.
+    const usdtYoung = await run({ firstTxs: [], firstMoves: [moveAt(NOW_SEC - 2 * DAY_SEC)] }, 0n, 5_000_000n);
+    assert.equal(usdtYoung.body.newWallet, true);
+    // Other ranges never probe and never carry the flag.
+    const month = await run({}, 0n, 0n, "1m");
+    assert.equal(month.body.newWallet, undefined);
+    assert.equal(month.probes.length, 0);
+  });
+
+  it("unproven age fails toward older and never blanks the day", async () => {
+    type Body = { status: string; newWallet?: true };
+    // Probes rate-limited past their retries: the day still answers.
+    const busy = fake({ probeFails: true });
+    const body = await (await handleTonBalanceHistory(req(), deps(busy.f))).json() as Body;
+    assert.equal(body.status, "empty");
+    assert.equal(body.newWallet, undefined);
+    // Malformed or someone else's earliest row proves nothing.
+    assert.equal(parseFirstTonActivity({ transactions: [{ ...tx("5", "0", "1"), account: OTHER }] }, TON), "unknown");
+    assert.equal(parseFirstTonActivity({ transactions: "no" }, TON), "unknown");
+    assert.equal(parseFirstTonActivity({ transactions: [tx("5", "0", "1"), tx("6", "1", "1")] }, TON), "unknown");
+    assert.equal(parseFirstTonActivity({ transactions: [] }, TON), null);
+    assert.equal(parseFirstUsdtActivity({ jetton_transfers: [moveAt(NOW_SEC, { destination: OTHER })] }, TON), "unknown");
+    assert.equal(parseFirstUsdtActivity({ jetton_transfers: [moveAt(NOW_SEC, { jetton_master: OTHER })] }, TON), "unknown");
+    assert.equal(parseFirstUsdtActivity({ jetton_transfers: [] }, TON), null);
+    // An aborted earliest USDT transfer still counts: older is the safe side.
+    assert.equal(parseFirstUsdtActivity({ jetton_transfers: [moveAt(NOW_SEC - 30 * DAY_SEC, { transaction_aborted: true })] }, TON), (NOW_SEC - 30 * DAY_SEC) * 1000);
+    assert.equal(isProvenNewWallet(null, null, NOW), true);
+    assert.equal(isProvenNewWallet(NOW - 7 * 86_400_000 + 1, null, NOW), true);
+    assert.equal(isProvenNewWallet(NOW - 7 * 86_400_000, null, NOW), false);
+    assert.equal(isProvenNewWallet("unknown", null, NOW), false);
+    assert.equal(isProvenNewWallet(null, "unknown", NOW), false);
+  });
+
+  it("charges 12 on a non-day range, which makes no probes", async () => {
+    const store = new FakeRateStore();
+    setRateStore(store);
+    const { f } = fake();
+    const r = req(`address=${TON}&range=1w`, { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.7" });
+    assert.equal((await (await handleTonBalanceHistory(r, deps(f))).json() as { status: string }).status, "empty");
+    assert.ok(store.calls[0]!.ops!.some((o) => o.key === "upstream:toncenter" && o.n === 12));
   });
 
   it("guard and validation", async () => {

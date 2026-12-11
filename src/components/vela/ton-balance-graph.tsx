@@ -4,6 +4,7 @@ import {
   BALANCE_RANGES,
   BALANCE_RANGE_WORD,
   balanceChange,
+  balanceGraphPlan,
   describeBalanceChange,
   formatUsd,
   graphCoords,
@@ -23,6 +24,8 @@ const GRAPH_NOTE =
 
 export type TonBalanceGraphState = {
   range: BalanceRange;
+  /** Range the drawn series covers; a proven new wallet draws the day under every pill. */
+  shownRange: BalanceRange;
   setRange: (range: BalanceRange) => void;
   status: "loading" | BalanceHistoryReply["status"];
   points: BalancePoint[];
@@ -45,32 +48,39 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
   const [cache, setCache] = useState<Record<string, BalanceHistoryReply | undefined>>({});
   const [failed, setFailed] = useState<Record<string, boolean | undefined>>({});
   const first = useRef(true);
-  // Refresh is in the key, so tapping it always fetches again: a recorded
+  // Refresh is in every key, so tapping it always fetches again: a recorded
   // failure, unavailable or too_many answer only ever blocks its own refresh.
-  const key = `${address}|${refreshKey}|${range}`;
-  const reply: BalanceHistoryReply | undefined = cache[key];
+  // The plan (pure, tested) fetches the day first, reuses it under every pill
+  // for a proven new wallet, and never refetches a loaded range.
+  const plan = address
+    ? balanceGraphPlan(cache, failed, address, refreshKey, range)
+    : { reply: undefined, shownRange: range, fetchRange: null, failed: false };
+  const { reply, shownRange, fetchRange } = plan;
+  const fetchKey = address && fetchRange ? `${address}|${refreshKey}|${fetchRange}` : null;
 
   useEffect(() => {
-    if (!address || cache[key] || failed[key]) return;
+    if (!address || !fetchRange || !fetchKey) return;
     const ctrl = new AbortController();
     // Home already fires balance/history/jetton reads at once; let those land first.
     const delay = first.current ? 1_200 : 0;
     first.current = false;
     const timer = window.setTimeout(() => {
-      void fetch(`/api/ton-balance-history?address=${encodeURIComponent(address)}&range=${range}`, { cache: "no-store", signal: ctrl.signal })
-        .then(async (res) => (res.ok ? parseBalanceHistory(await res.json(), range) : null))
+      void fetch(`/api/ton-balance-history?address=${encodeURIComponent(address)}&range=${fetchRange}`, { cache: "no-store", signal: ctrl.signal })
+        .then(async (res) => (res.ok ? parseBalanceHistory(await res.json(), fetchRange) : null))
         .then((data) => {
           if (ctrl.signal.aborted) return;
-          if (data) setCache((c) => ({ ...c, [key]: data }));
-          else setFailed((f) => ({ ...f, [key]: true }));
+          if (data) setCache((c) => ({ ...c, [fetchKey]: data }));
+          else setFailed((f) => ({ ...f, [fetchKey]: true }));
         })
-        .catch(() => { if (!ctrl.signal.aborted) setFailed((f) => ({ ...f, [key]: true })); });
+        .catch(() => { if (!ctrl.signal.aborted) setFailed((f) => ({ ...f, [fetchKey]: true })); });
     }, delay);
     return () => { window.clearTimeout(timer); ctrl.abort(); };
+    // Keyed by the fetch itself, so tapping another pill while the day loads
+    // does not abort the day fetch that decides whether that pill needs one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
+  }, [fetchKey]);
 
-  const status: TonBalanceGraphState["status"] = failed[key] ? "unavailable" : (reply?.status ?? "loading");
+  const status: TonBalanceGraphState["status"] = plan.failed ? "unavailable" : (reply?.status ?? "loading");
   const points = status === "ok" || status === "empty" ? (reply?.points ?? []) : [];
   // While another range loads, the dollar value already read for this wallet and
   // refresh stays up instead of flashing back to TON. Never across a refresh,
@@ -94,9 +104,9 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
         ? { text: "Too much activity for this range", up: null }
         : status === "unavailable"
           ? { text: "History unavailable right now", up: null }
-          : (describeBalanceChange(points, range) ?? { text: `$0.00 ${BALANCE_RANGE_WORD[range]}`, up: null });
+          : (describeBalanceChange(points, shownRange) ?? { text: `$0.00 ${BALANCE_RANGE_WORD[shownRange]}`, up: null });
 
-  return { range, setRange, status, points, valueUsd, change };
+  return { range, shownRange, setRange, status, points, valueUsd, change };
 }
 
 function label(t: number, range: BalanceRange): string {
@@ -116,7 +126,7 @@ function label(t: number, range: BalanceRange): string {
  * the big number stays the current value.
  */
 export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState; theme: ChartTheme }) {
-  const { range, setRange, status, points } = graph;
+  const { range, shownRange, setRange, status, points } = graph;
   const [scrub, setScrub] = useState<number | null>(null);
   const gradientId = `tonbal-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   useEffect(() => setScrub(null), [range]);
@@ -144,7 +154,7 @@ export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState;
           <>
             <svg
               viewBox="0 0 320 60" className="h-full w-full touch-pan-y" preserveAspectRatio="none" role="img"
-              aria-label={`Wallet value (TON + USDT) ${LABELS[range]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
+              aria-label={`Wallet value (TON + USDT) ${LABELS[shownRange]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
               onPointerDown={onScrub} onPointerMove={(e) => { if (e.buttons) onScrub(e); }} onPointerLeave={() => setScrub(null)} onPointerUp={() => setScrub(null)} onPointerCancel={() => setScrub(null)}
             >
               <defs>
@@ -167,7 +177,7 @@ export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState;
                 className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-xl border border-line bg-surface-2 px-2.5 py-1 text-[11px] whitespace-nowrap text-muted tabular-nums"
                 style={{ left: `${Math.min(82, Math.max(18, (coords[scrub][0] / 320) * 100))}%` }}
               >
-                {label(shown.t, range)} · <span className="font-semibold text-accent">{formatUsd(shown.v)}</span>
+                {label(shown.t, shownRange)} · <span className="font-semibold text-accent">{formatUsd(shown.v)}</span>
               </span>
             ) : null}
           </>
