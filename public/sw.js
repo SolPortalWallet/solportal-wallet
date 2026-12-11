@@ -1,9 +1,25 @@
-/* SolPortal service worker: installable app + offline shell. Never caches API calls. */
-const VERSION = "sp-v2";
+/* SolPortal service worker: installable app + offline shell. Never caches API calls.
+   Documents are never taken from the HTTP cache: a document held across a deploy names
+   hashed chunks that no longer exist. Only this worker's own app-shell cache is managed
+   here; wallet storage (localStorage / IndexedDB) is never touched. */
+const VERSION = "sp-v3";
 const SHELL = ["/", "/icons/icon-192.png", "/icons/icon-512.png", "/__grok/icon-180.png"];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(VERSION).then((cache) => cache.addAll(SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(
+    caches
+      .open(VERSION)
+      .then((cache) =>
+        Promise.all(
+          SHELL.map((path) =>
+            fetch(path, { cache: "no-store", credentials: "same-origin" })
+              .then((res) => (res.ok ? cache.put(path, res) : undefined))
+              .catch(() => undefined),
+          ),
+        ),
+      )
+      .then(() => self.skipWaiting()),
+  );
 });
 
 self.addEventListener("activate", (event) => {
@@ -21,13 +37,16 @@ self.addEventListener("fetch", (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/_vercel/")) return;
 
-  // Pages: network first so deploys show up at once; cached shell when offline.
+  // Pages: network only, bypassing the HTTP cache, so deploys show up at once;
+  // cached shell when offline. A failed or non-ok response never replaces it.
   if (req.mode === "navigate") {
     event.respondWith(
-      fetch(req)
+      fetch(req.url, { cache: "no-store", credentials: "same-origin" })
         .then((res) => {
-          const copy = res.clone();
-          caches.open(VERSION).then((cache) => cache.put("/", copy));
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(VERSION).then((cache) => cache.put("/", copy));
+          }
           return res;
         })
         .catch(() => caches.match("/").then((hit) => hit || Response.error())),

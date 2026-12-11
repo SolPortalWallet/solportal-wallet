@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   ChunkUpdateError,
   RELOAD_NEEDED_MESSAGE,
@@ -13,6 +14,7 @@ import {
   isCriticalInFlight,
   isNewerBuild,
   parseStamp,
+  recoveryUrl,
   runCritical,
   shouldAutoReload,
 } from "@/lib/vela/chunk-reload";
@@ -147,4 +149,38 @@ test("handleChunkError: banner mid-send, no loop inside 30 s, else one reload", 
   } finally {
     delete g.window;
   }
+});
+
+test("recovery URL busts the document cache and keeps the Telegram fragment byte for byte", () => {
+  const hash = "#tgWebAppData=query_id%3DAA%26user%3D%257B%2522id%2522%253A1%257D%26start_param%3Dtonconnect-x__y%26hash%3Dabc&tgWebAppPlatform=ios";
+  const out = recoveryUrl(`https://app.solportalwallet.com/${hash}`, 123);
+  assert.equal(out, `https://app.solportalwallet.com/?sp-updated=123${hash}`);
+  // Signed launch data stays in the fragment: never in the query the server sees.
+  assert.ok(!out.slice(0, out.indexOf("#")).includes("tgWebAppData"));
+  // Existing query segments are not re-encoded; an old stamp is replaced, not stacked.
+  assert.equal(
+    recoveryUrl("https://x.app/?tgWebAppStartParam=tonconnect-a__b-c&sp-updated=1&ref=a%2Fb#h", 9),
+    "https://x.app/?tgWebAppStartParam=tonconnect-a__b-c&ref=a%2Fb&sp-updated=9#h",
+  );
+  assert.equal(recoveryUrl("https://x.app/xray", 9), "https://x.app/xray?sp-updated=9");
+});
+
+test("stale route chunks recover in the error screen; ordinary errors never auto-reload", () => {
+  const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+  const err = read("../error-component.tsx");
+  assert.match(err, /isChunkLoadError\(error\)/);
+  assert.match(err, /if \(stale\) handleChunkError\(error\)/);
+  assert.match(err, /onClick=\{reloadNow\}/);
+  assert.match(err, /SolPortal just updated/);
+  // Guard installed when the router is created, before any route chunk loads.
+  assert.match(read("../../router.tsx"), /installChunkReloadGuard\(\);\n {2}\/\/ Server:/);
+  // Documents never stored; API caching is a different handler.
+  assert.match(read("../../server.ts"), /responseHeaders\.set\("Cache-Control", "no-store"\)/);
+  const sw = read("../../../public/sw.js");
+  assert.match(sw, /sp-v3/);
+  assert.match(sw, /cache: "no-store"/);
+  assert.match(sw, /if \(res\.ok\)/);
+  assert.doesNotMatch(sw, /localStorage\.|indexedDB\./);
+  // The reload path itself clears no storage at all.
+  assert.doesNotMatch(read("./chunk-reload.ts"), /\.clear\(\)|removeItem|indexedDB|caches\.delete/);
 });

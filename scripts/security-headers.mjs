@@ -110,7 +110,14 @@ export const SECURITY_HEADERS = {
   "Permissions-Policy": PERMISSIONS_POLICY,
 };
 
-/** Vercel Build Output routes, placed before Nitro's own: headers on every path, then keep routing. */
+/** Vercel Build Output routes, placed before Nitro's own: headers on every path, then keep routing.
+ *  The service worker and static HTML also get no-store: either one held in a WebView cache
+ *  across a deploy can keep asking for hashed chunks that no longer exist. Hashed /assets/
+ *  and API caching are deliberately untouched. */
 export function securityVercelRoutes() {
-  return [{ src: "/(.*)", headers: { ...SECURITY_HEADERS }, continue: true }];
+  return [
+    { src: "/(.*)", headers: { ...SECURITY_HEADERS }, continue: true },
+    { src: "/sw\\.js", headers: { "Cache-Control": "no-store" }, continue: true },
+    { src: "/(.*\\.html)", headers: { "Cache-Control": "no-store" }, continue: true },
+  ];
 }
