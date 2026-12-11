@@ -27,6 +27,19 @@
  * never a function timeout. No address
  * cache, logging, tracking or retention; only public prices are cached.
  * Other jettons are not included. YTD starts Jan 1 00:00 UTC.
+ *
+ * A successful 1d answer also carries `newWallet: true` when the wallet is
+ * PROVEN new on-chain — no TON transaction and no official-USDT transfer at
+ * all, or the first of either less than 7 days ago (one bounded limit=1
+ * earliest-row probe each, the USDT one skipped when TON already answers
+ * older or unknown). The client then draws that one real day series under
+ * every pill instead of spending a fresh set of paced Toncenter calls per tap
+ * on a wallet with nothing older to show (phone, 2026-12-11: an empty
+ * wallet's 1D loaded, then 1M hit "Graph unavailable"). Anything unproven —
+ * a probe that fails, rate-limits, or answers a malformed row — is treated as
+ * older, so a wallet is never falsely claimed new; the day series itself
+ * still answers. On-chain first activity, not a local creation date, so an
+ * imported old wallet is older and a zero-now wallet with old history too.
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
@@ -280,8 +293,9 @@ async function byDeadline<T>(job: Promise<T>, deadlineAt: number): Promise<T | n
  * 1-second window; 429/5xx/network answers retry with a backoff that
  * clears it (a Retry-After over 3 s is respected by not retrying), at most
  * 3 attempts per call and at most 6 retries across the whole request, so
- * the worst case is the 6 base calls + 6 retries = the 12 units charged
- * below. Read-only GETs and get-methods only — nothing here can send.
+ * the worst case is the base calls (6, or 8 on a 1d request with its two
+ * new-wallet probes) + 6 retries = the 12 or 14 units charged below.
+ * Read-only GETs and get-methods only — nothing here can send.
  * Each attempt gets a fresh timeout signal (a caller's signal that already
  * timed out would abort every retry instantly). Non-Toncenter URLs
  * (CoinGecko prices) pass through untouched.
@@ -338,6 +352,59 @@ async function toncenter(deps: Deps, path: string): Promise<unknown | null> {
   } catch { return null; }
 }
 
+/** Earliest activity in ms, null for provably none, "unknown" for anything unproven. */
+export type FirstActivity = number | null | "unknown";
+
+/** One earliest-row (sort=asc, limit=1) transactions answer, parsed as strictly as the range rows. */
+export function parseFirstTonActivity(json: unknown, owner: string): FirstActivity {
+  const txs = parseTonBalanceTxs(json, owner);
+  if (!txs || txs === "too_many" || txs.length > 1) return "unknown";
+  return txs[0]?.t ?? null;
+}
+
+/**
+ * One earliest-row pinned-USDT transfers answer. An aborted transfer moved
+ * nothing, but as the earliest row it still counts here: counting it can only
+ * make a wallet look older, and older is the safe direction. Identity, pinned
+ * master and time are checked; a row for anyone else proves nothing.
+ */
+export function parseFirstUsdtActivity(json: unknown, owner: string): FirstActivity {
+  const rows = (json as { jetton_transfers?: unknown } | null)?.jetton_transfers;
+  const ownerId = tonAddressIdentity(owner);
+  const masterId = tonAddressIdentity(PINNED_JETTONS[0]!.master);
+  if (!Array.isArray(rows) || !ownerId || !masterId || rows.length > 1) return "unknown";
+  if (!rows.length) return null;
+  const t = rows[0] as Record<string, unknown> | null;
+  const source = typeof t?.source === "string" ? tonAddressIdentity(t.source) : null;
+  const dest = typeof t?.destination === "string" ? tonAddressIdentity(t.destination) : null;
+  if (!t || typeof t.jetton_master !== "string" || tonAddressIdentity(t.jetton_master) !== masterId) return "unknown";
+  if (!source || !dest || (source !== ownerId && dest !== ownerId)) return "unknown";
+  if (typeof t.transaction_now !== "number" || !Number.isSafeInteger(t.transaction_now) || t.transaction_now <= 0) return "unknown";
+  return t.transaction_now * 1000;
+}
+
+/** New only when both histories are proven absent or first seen under 7 days ago. Exactly 7 days is older. */
+export function isProvenNewWallet(firstTon: FirstActivity, firstUsdt: FirstActivity, now: number): boolean {
+  return [firstTon, firstUsdt].every((t) => t === null || (typeof t === "number" && t > now - 7 * DAY));
+}
+
+/**
+ * The two bounded probes, through the same paced, retrying, budget-charged
+ * fetch as everything else. The USDT probe is skipped when TON alone already
+ * rules new out (older, or unknown), so an established wallet pays one extra
+ * call on its day request and only a possibly-new one pays two. A probe that
+ * fails or runs out of request budget answers unknown, never an error: the
+ * day series is already proven and must not be lost to the age check.
+ */
+async function provenNewWallet(live: Deps, address: string, now: number): Promise<boolean> {
+  const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&limit=1&offset=0&sort=asc`);
+  const firstTon = txJson === null ? "unknown" : parseFirstTonActivity(txJson, address);
+  if (!isProvenNewWallet(firstTon, null, now)) return false;
+  const moveJson = await toncenter(live, `jetton/transfers?owner_address=${encodeURIComponent(address)}&jetton_master=${encodeURIComponent(PINNED_JETTONS[0]!.master)}&limit=1&offset=0&sort=asc`);
+  const firstUsdt = moveJson === null ? "unknown" : parseFirstUsdtActivity(moveJson, address);
+  return isProvenNewWallet(firstTon, firstUsdt, now);
+}
+
 export async function handleTonBalanceHistory(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
@@ -348,17 +415,18 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   if (!range || !(BALANCE_RANGES as readonly string[]).includes(range)) return json({ error: "Bad range." }, 400);
   const now = deps.now ?? Date.now();
   const start = rangeStart(range, now);
-  const reply = (status: BalanceHistoryReply["status"], points: BalancePoint[] = [], priceAtMs: number | null = null) =>
-    json({ range, status, points, at: now, priceAt: priceAtMs } satisfies BalanceHistoryReply);
+  const reply = (status: BalanceHistoryReply["status"], points: BalancePoint[] = [], priceAtMs: number | null = null, newWallet = false) =>
+    json({ range, status, points, at: now, priceAt: priceAtMs, ...(newWallet ? { newWallet: true as const } : {}) } satisfies BalanceHistoryReply);
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "tonbalhist:global", limit: 120, windowMs: 60_000 },
     { key: `tonbalhist:${ip}`, limit: 20, windowMs: 60_000 },
     // Worst case: txs + transfers + TON balance + USDT contract (3) = 6 base
-    // calls, plus the paced fetch's request-wide cap of 6 retries. The IP is
-    // passed so this route also spends the shared per-IP Toncenter counters
-    // (#187), like every other Toncenter route.
-    ...toncenterBudgetOps("read", 12, process.env, ip),
+    // calls, plus on 1d the two earliest-row new-wallet probes, plus the paced
+    // fetch's request-wide cap of 6 retries either way. The IP is passed so
+    // this route also spends the shared per-IP Toncenter counters (#187), like
+    // every other Toncenter route.
+    ...toncenterBudgetOps("read", range === "1d" ? 14 : 12, process.env, ip),
   ]);
   if (!rate.ok) return reply("unavailable");
 
@@ -382,7 +450,7 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const usdtCurrent = deps.usdtUnits ? await deps.usdtUnits() : await readUsdtWallet(live, address).then((w) => (w ? BigInt(w.units) : null));
   if (usdtCurrent === null) return reply("unavailable");
   if (tonCurrent === 0n && usdtCurrent === 0n && !txs.length && !moves.length)
-    return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }]);
+    return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, range === "1d" && (await provenNewWallet(live, address, now)));
 
   const tonZero = tonCurrent === 0n && txs.every((t) => t.before === 0n && t.after === 0n);
   const usdtZero = usdtCurrent === 0n && !moves.length;
@@ -394,5 +462,7 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const points = buildPoints({ start, now, tonCurrent, usdtCurrent, txs, moves, tonPrices, usdtPrices });
   if (!points) return reply("unavailable");
   const fresh = [tonPrices, usdtPrices].filter((p): p is BalancePoint[] => Boolean(p)).map((p) => p[p.length - 1]!.t);
-  return reply("ok", points, fresh.length ? Math.min(...fresh) : null);
+  // Age last, only on a proven day series: a slow or rate-limited probe can
+  // only leave the wallet unproven (real per-range fetches), never blank it.
+  return reply("ok", points, fresh.length ? Math.min(...fresh) : null, range === "1d" && (await provenNewWallet(live, address, now)));
 }

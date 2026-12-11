@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { balanceChange, describeBalanceChange, formatUsd, graphCoords, parseBalanceHistory } from "./ton-balance-graph.ts";
+import { BALANCE_RANGES, balanceChange, balanceGraphPlan, describeBalanceChange, formatUsd, graphCoords, parseBalanceHistory, type BalanceHistoryReply, type BalanceRange } from "./ton-balance-graph.ts";
 
 describe("ton balance graph helpers", () => {
   it("strictly parses our API", () => {
@@ -37,6 +37,69 @@ describe("ton balance graph helpers", () => {
     assert.deepEqual(describeBalanceChange(pts(1, 1.00001), "1d"), { text: "$0.00 today", up: null });
     assert.equal(describeBalanceChange([{ t: 1, v: 5 }], "1d"), null);
   });
+
+  it("new wallet: every pill reuses the day, no fetch, change still says today", () => {
+    const reply = (range: BalanceRange, extra: Partial<BalanceHistoryReply> = {}): BalanceHistoryReply => ({
+      range, status: "ok", points: [{ t: 1, v: 10 }, { t: 2, v: 15 }], at: 3, priceAt: 2, ...extra,
+    });
+    const day = reply("1d", { newWallet: true });
+    const cache = { "A|1|1d": day };
+    for (const range of BALANCE_RANGES) {
+      const plan = balanceGraphPlan(cache, {}, "A", "1", range);
+      assert.equal(plan.reply, day, range);
+      assert.equal(plan.fetchRange, null, range); // no extra upstream call per tap
+      assert.equal(plan.shownRange, "1d", range);
+      // Never a day change dressed as past week/month or year to date.
+      assert.equal(describeBalanceChange(plan.reply!.points, plan.shownRange)!.text, "+$5.00 (+50.00%) today");
+    }
+    // Empty new wallet the same: real flat $0 everywhere, plainly today.
+    const empty = reply("1d", { status: "empty", points: [{ t: 1, v: 0 }, { t: 2, v: 0 }], priceAt: null, newWallet: true });
+    const plan = balanceGraphPlan({ "A|1|1d": empty }, {}, "A", "1", "ytd");
+    assert.equal(plan.fetchRange, null);
+    assert.equal(describeBalanceChange(plan.reply!.points, plan.shownRange)!.text, "$0.00 today");
+    // The flag only ever parses on a successful day answer.
+    assert.deepEqual(parseBalanceHistory(day, "1d"), day);
+    assert.equal(parseBalanceHistory({ ...reply("1m"), newWallet: true }, "1m"), null);
+    assert.equal(parseBalanceHistory({ ...reply("1d", { status: "unavailable", points: [] }), newWallet: true }, "1d"), null);
+    assert.equal(parseBalanceHistory({ ...reply("1d"), newWallet: "yes" }, "1d"), null);
+  });
+
+  it("older wallet: day first, real ranges, loaded ranges never refetched, refresh retries", () => {
+    const reply = (range: BalanceRange, extra: Partial<BalanceHistoryReply> = {}): BalanceHistoryReply => ({
+      range, status: "ok", points: [{ t: 1, v: 10 }, { t: 2, v: 15 }], at: 3, priceAt: 2, ...extra,
+    });
+    // Tapping 1M before anything loads fetches the day, not the month: the
+    // day answer is what decides whether the month needs a fetch at all.
+    assert.equal(balanceGraphPlan({}, {}, "A", "1", "1m").fetchRange, "1d");
+    // Older day in: the month is its own real fetch, shown as the month.
+    const cache: Record<string, BalanceHistoryReply | undefined> = { "A|1|1d": reply("1d") };
+    const month = balanceGraphPlan(cache, {}, "A", "1", "1m");
+    assert.equal(month.fetchRange, "1m");
+    assert.equal(month.shownRange, "1m");
+    // Loaded, it is kept in component state: tapping away and back refetches nothing.
+    cache["A|1|1m"] = reply("1m");
+    assert.equal(balanceGraphPlan(cache, {}, "A", "1", "1d").fetchRange, null);
+    assert.equal(balanceGraphPlan(cache, {}, "A", "1", "1m").fetchRange, null);
+    assert.equal(balanceGraphPlan(cache, {}, "A", "1", "1m").reply!.range, "1m");
+    // A failed range stays failed under this refresh; refresh starts over.
+    const failed = { "A|1|1w": true };
+    assert.deepEqual(
+      (({ fetchRange, failed: f }) => ({ fetchRange, f }))(balanceGraphPlan(cache, failed, "A", "1", "1w")),
+      { fetchRange: null, f: true },
+    );
+    assert.equal(balanceGraphPlan(cache, failed, "A", "2", "1w").fetchRange, "1d"); // refresh: day first again
+    assert.equal(balanceGraphPlan({ ...cache, "A|2|1d": reply("1d") }, failed, "A", "2", "1w").fetchRange, "1w");
+    // Another wallet never borrows this one's answers or new-wallet proof.
+    const young = { "A|1|1d": reply("1d", { newWallet: true }) };
+    assert.equal(balanceGraphPlan(young, {}, "B", "1", "1m").fetchRange, "1d");
+    // A day that failed or answered unavailable proves nothing: other pills
+    // may still try their own real fetch.
+    assert.equal(balanceGraphPlan({}, { "A|1|1d": true }, "A", "1", "1w").fetchRange, "1w");
+    const down = { "A|1|1d": reply("1d", { status: "unavailable", points: [], priceAt: null }) };
+    assert.equal(balanceGraphPlan(down, {}, "A", "1", "1w").fetchRange, "1w");
+    assert.equal(balanceGraphPlan(down, {}, "A", "1", "1d").reply!.status, "unavailable");
+  });
+
   it("graph is drawn inside the balance card, and refresh always retries", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const graph = readFileSync(new URL("../../components/vela/ton-balance-graph.tsx", import.meta.url), "utf8");
@@ -46,7 +109,11 @@ describe("ton balance graph helpers", () => {
     assert.match(home, /label="TON · real TON · sends are final"/);
     // Refresh is part of the fetch key: a failure or too_many answer is recorded
     // under its own refresh only, so tapping refresh fetches again.
-    assert.match(graph, /const key = `\$\{address\}\|\$\{refreshKey\}\|\$\{range\}`/);
+    assert.match(graph, /balanceGraphPlan\(cache, failed, address, refreshKey, range\)/);
+    assert.match(graph, /const fetchKey = address && fetchRange \? `\$\{address\}\|\$\{refreshKey\}\|\$\{fetchRange\}` : null/);
+    // Wording, aria and scrub labels read the shown series, not the pill tapped.
+    assert.match(graph, /describeBalanceChange\(points, shownRange\)/);
+    assert.match(graph, /label\(shown\.t, shownRange\)/);
     assert.match(home, /useTonBalanceGraph\(ton, String\(refresh\)\)/);
     // Ranges stay 1D/1W/1M/YTD; nothing is stored.
     assert.match(graph, /ytd: "YTD"/);

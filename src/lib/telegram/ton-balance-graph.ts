@@ -9,6 +9,13 @@ export type BalanceHistoryReply = {
   points: BalancePoint[];
   at: number;
   priceAt: number | null;
+  /**
+   * Present only on a 1d ok/empty answer the server PROVED is a new wallet:
+   * no on-chain TON or official-USDT activity at all, or the first of either
+   * less than 7 days ago. Absent means older or unproven, never "probably
+   * new" — those wallets keep real per-range fetches.
+   */
+  newWallet?: true;
 };
 
 export function parseBalanceHistory(json: unknown, range: BalanceRange): BalanceHistoryReply | null {
@@ -25,7 +32,59 @@ export function parseBalanceHistory(json: unknown, range: BalanceRange): Balance
     points.push({ t: p.t, v: p.v });
   }
   if (j.status === "ok" && points.length < 2) return null;
-  return { range, status: j.status as BalanceHistoryReply["status"], points, at: j.at, priceAt: j.priceAt as number | null };
+  // The new-wallet proof only ever rides a successful day answer.
+  if (j.newWallet !== undefined && (j.newWallet !== true || range !== "1d" || (j.status !== "ok" && j.status !== "empty"))) return null;
+  return {
+    range, status: j.status as BalanceHistoryReply["status"], points, at: j.at, priceAt: j.priceAt as number | null,
+    ...(j.newWallet === true ? { newWallet: true as const } : {}),
+  };
+}
+
+export type BalanceGraphPlan = {
+  /** Answer to draw, if one is already in component state. */
+  reply: BalanceHistoryReply | undefined;
+  /** Range the drawn series actually covers; wording and scrub labels use this, never the pill tapped. */
+  shownRange: BalanceRange;
+  /** The one range to fetch now, or null when state already answers this pill. */
+  fetchRange: BalanceRange | null;
+  /** This pill's own fetch already failed under this refresh. */
+  failed: boolean;
+};
+
+/**
+ * Which answer a pill shows and what (if anything) to fetch, given only the
+ * component-state answers for this wallet and refresh.
+ *
+ * The day is always fetched first, even if another pill is tapped while it
+ * loads: the day answer carries the server's new-wallet proof, and a proven
+ * new wallet (no on-chain history, or first activity under a week ago) shows
+ * that one real day series under every pill with no further upstream calls —
+ * repeat 1W/1M/YTD fetches for a wallet with nothing older to show were
+ * exactly what ran into Toncenter rate limiting on the phone. The change
+ * line stays honest because `shownRange` stays "1d": a day change is never
+ * relabelled past month or year to date.
+ *
+ * Older or unproven wallets keep real per-range data, and a range already
+ * loaded (or failed) under this refresh is never refetched by tapping back
+ * to it. Refresh changes the key, so it always starts over from the day. A
+ * day that failed or answered unavailable/too_many proves nothing, so other
+ * pills may still try their own real fetch.
+ */
+export function balanceGraphPlan(
+  cache: Record<string, BalanceHistoryReply | undefined>,
+  failed: Record<string, boolean | undefined>,
+  address: string,
+  refreshKey: string,
+  range: BalanceRange,
+): BalanceGraphPlan {
+  const key = (r: BalanceRange) => `${address}|${refreshKey}|${r}`;
+  const day = cache[key("1d")];
+  if (day?.newWallet) return { reply: day, shownRange: "1d", fetchRange: null, failed: false };
+  if (range !== "1d" && !day && !failed[key("1d")]) return { reply: undefined, shownRange: range, fetchRange: "1d", failed: false };
+  const reply = cache[key(range)];
+  if (reply) return { reply, shownRange: range, fetchRange: null, failed: false };
+  if (failed[key(range)]) return { reply: undefined, shownRange: range, fetchRange: null, failed: true };
+  return { reply: undefined, shownRange: range, fetchRange: range, failed: false };
 }
 
 /** Same digits as the Solana card's USD (lib/vela/format.ts), kept local so this stays pure. */
