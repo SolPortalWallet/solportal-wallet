@@ -46,6 +46,18 @@ describe("TON send policy", () => {
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 1, matched: false, validUntil: 100, nowSeconds: 200 }), "expired");
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: true, validUntil: 100, nowSeconds: 90 }), "confirmed");
   });
+  it("a failed seqno read is unknown past expiry, never expired", () => {
+    // Null seqno: still polling through the extra minute past valid_until + 30, then unknown.
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: false, validUntil: 100, nowSeconds: 131 }), "pending");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: false, validUntil: 100, nowSeconds: 190 }), "pending");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: false, validUntil: 100, nowSeconds: 191 }), "unknown");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: false, validUntil: 100, nowSeconds: 200 }), "unknown");
+    // Only a successful read showing the seqno never moved is expired.
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 1, matched: false, validUntil: 100, nowSeconds: 200 }), "expired");
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: 2, matched: false, validUntil: 100, nowSeconds: 200 }), "failed");
+    // A landed matching transaction confirms even when the seqno read failed.
+    assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: true, validUntil: 100, nowSeconds: 200 }), "confirmed");
+  });
   it("ambiguous broadcasts are unknown, only explicit refusal is rejected", () => {
     assert.equal(broadcastOutcome(null), "unknown");
     assert.equal(broadcastOutcome({ status: 429, json: { ok: false } }), "unknown");

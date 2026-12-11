@@ -34,9 +34,12 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<{ to: string; bounceable: boolean; nano: bigint; comment: string | null; state: State } | null>(null);
   const [result, setResult] = useState<string | null>(null);
+  // Set when a send could not be confirmed: this panel starts no new send until the
+  // user refreshes TON activity, because the send may have gone through.
+  const [sendUnknown, setSendUnknown] = useState(false);
 
   async function prepare() {
-    if (busy) return;
+    if (busy || sendUnknown) return;
     setError(null);
     const check = validateTonAddress(to);
     if (!check.ok) return setError(check.error);
@@ -59,7 +62,7 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
   }
 
   async function send() {
-    if (!review || busy || inFlight) return;
+    if (!review || busy || inFlight || sendUnknown) return;
     inFlight = true;
     setError(null);
     setBusy("Signing on this device…");
@@ -94,13 +97,29 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
         if (status === "confirmed") { setResult(`Sent ${formatTon(review.nano.toString())} TON. Transaction ${matched!.hash.slice(0, 12)}…`); onDone(); break; }
         if (status === "failed") { setResult("The wallet processed the message but the transfer didn't go out. Check activity before trying again."); onDone(); break; }
         if (status === "expired") { setResult("The signed message expired without landing. Check activity, then you can try again."); onDone(); break; }
-        await sleep(4_000);
+        // No onDone here: activity is refreshed only by the user's own tap below, which
+        // is also what unblocks this panel. Never a try-again message on no evidence.
+        if (status === "unknown") { setSendUnknown(true); setResult("Couldn't confirm this send. It may have gone through. Check your TON activity before sending again."); break; }
+        await sleep(4_000); // pending, including the extra minute while the seqno read keeps failing
       }
     } catch (e) { setError(await mainnetErrText(e)); }
     finally { inFlight = false; setBusy(null); }
   }
 
-  if (result) return <div className="pb-2"><p className="text-sm text-pretty" data-testid="ton-send-result">{result}</p></div>;
+  function refreshActivity() {
+    onDone(); // TON Home refetches balance and recent activity
+    setSendUnknown(false);
+    setReview(null);
+    setAmount(""); // no prefilled resend of a send that may have gone through
+    setResult(null);
+  }
+
+  if (result) return (
+    <div className="pb-2">
+      <p className="text-sm text-pretty" data-testid="ton-send-result">{result}</p>
+      {sendUnknown ? <PrimaryButton className="mt-4" onClick={refreshActivity}>Refresh TON activity</PrimaryButton> : null}
+    </div>
+  );
   if (review) return (
     <div className="pb-2" data-testid="ton-send-review">
       <h2 className="text-lg font-semibold">Review TON send</h2>

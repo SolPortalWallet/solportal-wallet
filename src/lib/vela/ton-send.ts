@@ -88,9 +88,16 @@ export function tonConfirmation(args: {
   matched: boolean;
   validUntil: number;
   nowSeconds: number;
-}): "confirmed" | "failed" | "pending" | "expired" {
+}): "confirmed" | "failed" | "pending" | "expired" | "unknown" {
   if (args.matched) return "confirmed";
   if (args.currentSeqno !== null && args.currentSeqno > args.signedSeqno && args.nowSeconds > args.validUntil + 30) return "failed";
   // A small grace past valid_until for clock and indexer lag before calling it expired.
-  return args.nowSeconds > args.validUntil + 30 ? "expired" : "pending";
+  // Expiry needs proof the seqno never moved: a failed seqno read (null, e.g. a 429,
+  // timeout or 5xx) or a stale one below the signed seqno says nothing about whether the
+  // send landed. Keep polling for about 60 more seconds, then call it unknown, never
+  // expired, so nobody is invited to send again on no evidence.
+  if (args.currentSeqno === args.signedSeqno)
+    return args.nowSeconds > args.validUntil + 30 ? "expired" : "pending";
+  if (args.currentSeqno !== null && args.currentSeqno > args.signedSeqno) return "pending";
+  return args.nowSeconds > args.validUntil + 90 ? "unknown" : "pending";
 }
