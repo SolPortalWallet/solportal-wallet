@@ -45,6 +45,8 @@ Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 
 - Mainnet, workchain 0, friendly `EQ…`/`UQ…` addresses only (bounce is the address tag, exactly).
 - At most **4 messages**, **75 TON in total** (fees on top), **50 USDT in total** — sums, so
   splitting a send across messages buys nothing.
+- Plain and comment sends to this wallet itself are allowed (same caps, the sheet says
+  "your own wallet"); a USDT transfer to self refuses. Found by the demo game, below.
 - Payloads: none, a text comment (≤256 bytes, shown exactly as signed), or a TEP-74 USDT
   transfer **only** to this wallet's own verified USDT jetton wallet (derived through the pinned
   Tether master), leftover gas back to this wallet, no custom payload, forward amount within
@@ -81,9 +83,12 @@ checks below pass. Nothing has been submitted anywhere.
 
 Flags before anyone submits this:
 
-- **Image TODO:** the list wants a 288×288 PNG. The repo has `public/icons/icon-512.png` (512)
-  and `icon-192.png`, no 288; make one and confirm which domain actually serves `public/`
-  (app vs main site) before using the URL above.
+- **Image TODO:** the list wants a 288×288 non-transparent PNG. The repo has
+  `public/icons/icon-512.png` (512), `icon-192.png` and a 180×180 `apple-touch-icon.png`
+  (the demo manifest icon), no 288; make one and confirm which domain actually serves
+  `public/` (app vs main site) before using the URL above.
+- **Schema flags:** check the list's current `deepLink` and Telegram-eligibility fields and
+  rules before submitting; a Telegram-only wallet may need them stated a particular way.
 - **Universal URL:** verify in BotFather that the bot's main Mini App / direct link is set up so
   an SDK `startapp=tonconnect-…` link lands in the Mini App with `tgWebAppStartParam` intact,
   on a real device, iOS and Android. A bot link without a main Mini App may open the chat
@@ -99,11 +104,12 @@ monotonicity, signer caps on sums, 5 messages, raw/testnet, opaque/NFT payloads,
 wallet, USDT sum/response/custom/forward, comments, expired, wrong network/from,
 items/stateInit/extra_currency, sealed session round trip, one-broadcast execution.
 
-Demo / device (owed, owner): a TON Connect demo dApp or a partner's test page pointed at
-SolPortal manually — connect, ton_proof accepted by their verifier, decline, a tiny plain TON
-transaction, a comment, a tiny USDT transfer, an opaque contract call refused, disconnect from
-both sides, reopening the app to a queued request, locked and private-key wallets, iOS and
-Android. Tiny mainnet amounts only, and only with the owner's go.
+Demo / device (owed, owner): the demo game now exists — `/ton-connect-demo`, official SDK,
+see `docs/ton-connect-demo.md` for the BotFather check and the phone checklist (decline,
+connect + independently verified ton_proof, restore, opaque/over-cap refusals, tiny plain
+and comment sends to yourself, disconnect both ways). Still owed beyond it: a partner's test
+page and a third-party ton_proof verifier, a tiny USDT transfer, locked and private-key
+wallets, iOS and Android. Tiny mainnet amounts only, and only with the owner's go.
 
 ## Not proven
 

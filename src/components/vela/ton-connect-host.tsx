@@ -15,7 +15,7 @@ import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { useVela } from "@/lib/vela/store";
-import { formatTon } from "@/lib/vela/ton-parse";
+import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
   TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction,
@@ -349,7 +349,7 @@ export function TonConnectHost() {
                 {m.usdt ? `${formatUsdt(m.usdt.units.toString())} USDT` : `${formatTon(m.amountNano.toString())} TON`}
                 {m.usdt ? <span className="text-sm font-normal text-muted"> · {formatTon(m.amountNano.toString())} TON attached for gas, leftover back to you</span> : null}
               </p>
-              <p className="mt-1 text-xs text-muted">To</p>
+              <p className="mt-1 text-xs text-muted">To{!m.usdt && tonAddressIdentity(m.address) === tonAddressIdentity(p.session.tonAddress) ? " — your own wallet (the TON comes back here; you pay the network fee)" : ""}</p>
               <p className="font-mono text-xs break-all">{m.usdt ? m.usdt.recipient : m.address}</p>
               {m.usdt ? <p className="mt-1 font-mono text-[11px] break-all text-muted">via your USDT wallet {m.address}</p> : null}
               {m.comment ? <p className="mt-2 text-sm text-pretty">Comment (public): “{m.comment}”</p> : null}

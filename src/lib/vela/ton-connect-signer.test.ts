@@ -114,13 +114,16 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: 0n, payload: null }], ctx)), 1);
   });
 
-  it("refuses raw and testnet addresses, self-sends and opaque payloads", async () => {
+  it("refuses raw and testnet addresses and opaque payloads; plain/comment self-sends pass", async () => {
     const { ton, account } = await fixtures();
     const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: `0:${"d".repeat(64)}`, amountNano: TON, payload: null }], ctx)), 1, "raw form");
     const testnet = ton.Address.parse(OTHER).toString({ testOnly: true });
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: testnet, amountNano: TON, payload: null }], ctx)), 400);
-    assert.equal(await codeOf(decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: null }], ctx)), 1, "self");
+    // Self plain/comment: allowed under the same caps (the demo game's only destination).
+    assert.equal((await decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: null }], ctx))[0]!.kind, "plain", "self plain");
+    assert.equal((await decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: ton.comment("me").toBoc().toString("base64") }], ctx))[0]!.comment, "me", "self comment");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: account.friendly, amountNano: 76n * TON, payload: null }], ctx)), 400, "self is still capped");
     const opaque = ton.beginCell().storeUint(0x25938561, 32).storeUint(1, 64).endCell().toBoc().toString("base64"); // a swap-shaped op
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: opaque }], ctx)), 400, "contract call");
     const nft = ton.beginCell().storeUint(0x5fcc3d14, 32).storeUint(1, 64).endCell().toBoc().toString("base64");
