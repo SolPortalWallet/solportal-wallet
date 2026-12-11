@@ -2,35 +2,56 @@
 import { useEffect, useId, useRef, useState } from "react";
 import {
   BALANCE_RANGES,
+  BALANCE_RANGE_WORD,
   balanceChange,
+  describeBalanceChange,
   formatUsd,
   graphCoords,
   graphPath,
   parseBalanceHistory,
   type BalanceHistoryReply,
+  type BalancePoint,
   type BalanceRange,
 } from "@/lib/telegram/ton-balance-graph";
+import type { ChartTheme } from "@/lib/vela/use-portfolio-history";
 
 const LABELS: Record<BalanceRange, string> = { "1d": "1D", "1w": "1W", "1m": "1M", ytd: "YTD" };
+
+/** What the line is, kept off the card face: chart title and screen-reader text only. */
+const GRAPH_NOTE =
+  "TON + USDT only — other tokens not included. Deposits and withdrawals show as jumps; this is wallet value, not profit.";
+
+export type TonBalanceGraphState = {
+  range: BalanceRange;
+  setRange: (range: BalanceRange) => void;
+  status: "loading" | BalanceHistoryReply["status"];
+  points: BalancePoint[];
+  /** Big number on the card: last graph point. `null` = no honest dollar value, show TON. */
+  valueUsd: number | null;
+  /** Always present, so the card never changes height when history lands. */
+  change: { text: string; up: boolean | null };
+};
 
 /**
  * Telegram TON Home wallet-value graph: real TON + official USDT balances over
  * time at real prices (server reconstruction). This is wallet value, not
  * profit: deposits and withdrawals honestly show as jumps. Range answers are
  * kept only in component state; nothing is stored on the device or server.
+ * State lives in a hook, as the Solana card's `usePortfolioHistory` does, so
+ * the balance card itself can show the dollar amount and change line.
  */
-export function TonBalanceGraph({ address, refreshKey }: { address: string; refreshKey: string }) {
+export function useTonBalanceGraph(address: string | null, refreshKey: string): TonBalanceGraphState {
   const [range, setRange] = useState<BalanceRange>("1d");
-  const [cache, setCache] = useState<Record<string, BalanceHistoryReply>>({});
-  const [failed, setFailed] = useState<Record<string, boolean>>({});
-  const [scrub, setScrub] = useState<number | null>(null);
+  const [cache, setCache] = useState<Record<string, BalanceHistoryReply | undefined>>({});
+  const [failed, setFailed] = useState<Record<string, boolean | undefined>>({});
   const first = useRef(true);
-  const gradientId = `tonbal-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  // Refresh is in the key, so tapping it always fetches again: a recorded
+  // failure, unavailable or too_many answer only ever blocks its own refresh.
   const key = `${address}|${refreshKey}|${range}`;
-  const reply = cache[key];
+  const reply: BalanceHistoryReply | undefined = cache[key];
 
   useEffect(() => {
-    if (cache[key] || failed[key]) return;
+    if (!address || cache[key] || failed[key]) return;
     const ctrl = new AbortController();
     // Home already fires balance/history/jetton reads at once; let those land first.
     const delay = first.current ? 1_200 : 0;
@@ -49,10 +70,62 @@ export function TonBalanceGraph({ address, refreshKey }: { address: string; refr
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key]);
 
-  const points = reply?.status === "ok" || reply?.status === "empty" ? reply.points : [];
-  const shown = scrub !== null && points[scrub] ? points[scrub] : points[points.length - 1];
-  const change = balanceChange(points);
-  const coords = graphCoords(points);
+  const status: TonBalanceGraphState["status"] = failed[key] ? "unavailable" : (reply?.status ?? "loading");
+  const points = status === "ok" || status === "empty" ? (reply?.points ?? []) : [];
+  // While another range loads, the dollar value already read for this wallet and
+  // refresh stays up instead of flashing back to TON. Never across a refresh,
+  // and never once a range answers unavailable: then the card shows TON.
+  const lastRead =
+    status === "loading"
+      ? Object.entries(cache)
+          .filter(([k, r]) => k.startsWith(`${address}|${refreshKey}|`) && (r?.status === "ok" || r?.status === "empty"))
+          .at(-1)?.[1]
+      : undefined;
+  const valueUsd =
+    status === "ok" || status === "empty"
+      ? (points[points.length - 1]?.v ?? 0)
+      : status === "loading" && lastRead
+        ? (lastRead.points[lastRead.points.length - 1]?.v ?? 0)
+        : null;
+  const change: TonBalanceGraphState["change"] =
+    status === "loading"
+      ? { text: "Loading history…", up: null }
+      : status === "too_many"
+        ? { text: "Too much activity for this range", up: null }
+        : status === "unavailable"
+          ? { text: "History unavailable right now", up: null }
+          : (describeBalanceChange(points, range) ?? { text: `$0.00 ${BALANCE_RANGE_WORD[range]}`, up: null });
+
+  return { range, setRange, status, points, valueUsd, change };
+}
+
+function label(t: number, range: BalanceRange): string {
+  const d = new Date(t);
+  if (range === "1d") return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  if (range === "1w") return d.toLocaleString("en-US", { weekday: "short", hour: "numeric" });
+  if (range === "1m") return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+/**
+ * Line + range pills inside the balance card, drawn exactly as the Solana
+ * card's `PortfolioChart` is: 60px of line across the card over the artwork,
+ * skin colors (dark gold on light art, bright gold on dark, gold/red on
+ * Classic), then the pills. Only the ranges differ: YTD, not 1Y. Scrubbing
+ * shows that moment's value in a small tooltip, like the Solana chart's;
+ * the big number stays the current value.
+ */
+export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState; theme: ChartTheme }) {
+  const { range, setRange, status, points } = graph;
+  const [scrub, setScrub] = useState<number | null>(null);
+  const gradientId = `tonbal-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  useEffect(() => setScrub(null), [range]);
+
+  const up = (balanceChange(points)?.dollars ?? 0) >= 0;
+  const color = theme.line ?? (up ? "var(--color-accent)" : "var(--color-danger)");
+  const coords = graphCoords(points, 320, 60);
+  const path = graphPath(points, 320, 60);
+  const shown = scrub !== null ? points[scrub] : undefined;
 
   function onScrub(e: React.PointerEvent<SVGSVGElement>) {
     if (points.length < 2) return;
@@ -64,64 +137,67 @@ export function TonBalanceGraph({ address, refreshKey }: { address: string; refr
   }
 
   return (
-    <section className="mt-3 overflow-hidden rounded-card border border-[#e0b86a]/25 bg-[linear-gradient(180deg,#171410,#100e0b)] px-4 pt-3 pb-3" data-testid="ton-balance-graph" aria-label="Wallet value graph">
-      <div className="flex min-h-10 items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="text-[10px] font-semibold tracking-widest text-muted uppercase">Wallet value · TON + USDT</p>
-          <p className="truncate text-lg leading-tight font-semibold tabular-nums">
-            {shown ? formatUsd(shown.v) : reply?.status === "empty" ? "$0.00" : "—"}
-            {change && scrub === null ? (
-              <span className={`ml-2 text-xs font-medium ${change.dollars >= 0 ? "text-[#5fd4c4]" : "text-[#f08a7a]"}`}>
-                {change.dollars >= 0 ? "+" : "−"}{formatUsd(Math.abs(change.dollars))}{change.pct !== null ? ` (${change.pct >= 0 ? "+" : ""}${change.pct.toFixed(1)}%)` : ""}
+    <div data-testid="ton-balance-graph" title={GRAPH_NOTE}>
+      <p className="sr-only">{GRAPH_NOTE}</p>
+      <div className="relative -mx-1 h-[60px]">
+        {points.length > 1 ? (
+          <>
+            <svg
+              viewBox="0 0 320 60" className="h-full w-full touch-pan-y" preserveAspectRatio="none" role="img"
+              aria-label={`Wallet value (TON + USDT) ${LABELS[range]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
+              onPointerDown={onScrub} onPointerMove={(e) => { if (e.buttons) onScrub(e); }} onPointerLeave={() => setScrub(null)} onPointerUp={() => setScrub(null)} onPointerCancel={() => setScrub(null)}
+            >
+              <defs>
+                <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor={color} stopOpacity={theme.fillOpacity} />
+                  <stop offset="100%" stopColor={color} stopOpacity="0" />
+                </linearGradient>
+              </defs>
+              <path d={`${path} L320,60 L0,60 Z`} fill={`url(#${gradientId})`} />
+              <path d={path} fill="none" stroke={color} strokeWidth="2.25" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" style={{ filter: theme.lineShadow }} />
+              {scrub !== null && coords[scrub] ? (
+                <>
+                  <line x1={coords[scrub][0]} y1="0" x2={coords[scrub][0]} y2="60" stroke={color} strokeOpacity="0.5" strokeDasharray="3 3" vectorEffect="non-scaling-stroke" />
+                  <circle cx={coords[scrub][0]} cy={coords[scrub][1]} r="4" fill={color} stroke={theme.tabActiveBg} strokeWidth="2" />
+                </>
+              ) : null}
+            </svg>
+            {shown && scrub !== null && coords[scrub] ? (
+              <span
+                className="pointer-events-none absolute top-0 z-10 -translate-x-1/2 rounded-xl border border-line bg-surface-2 px-2.5 py-1 text-[11px] whitespace-nowrap text-muted tabular-nums"
+                style={{ left: `${Math.min(82, Math.max(18, (coords[scrub][0] / 320) * 100))}%` }}
+              >
+                {label(shown.t, range)} · <span className="font-semibold text-accent">{formatUsd(shown.v)}</span>
               </span>
             ) : null}
-          </p>
-          <p className="h-4 text-[11px] text-muted">
-            {scrub !== null && shown ? new Date(shown.t).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "Deposits and withdrawals show as jumps"}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-1 h-24">
-        {!reply && !failed[key] ? (
-          <p className="grid h-full place-items-center text-sm text-muted">Loading graph…</p>
-        ) : failed[key] || reply?.status === "unavailable" ? (
-          <p className="grid h-full place-items-center px-3 text-center text-sm text-muted">Graph unavailable right now. Your balances above are unaffected.</p>
-        ) : reply?.status === "too_many" ? (
-          <p className="grid h-full place-items-center px-3 text-center text-sm text-muted">Too much activity to chart this range yet.</p>
-        ) : points.length < 2 ? (
-          <p className="grid h-full place-items-center text-sm text-muted">No balance yet.</p>
+          </>
         ) : (
-          <svg
-            viewBox="0 0 320 96" className="h-full w-full touch-pan-y" preserveAspectRatio="none" role="img"
-            aria-label={`Wallet value ${LABELS[range]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
-            onPointerDown={onScrub} onPointerMove={(e) => { if (e.buttons) onScrub(e); }} onPointerLeave={() => setScrub(null)} onPointerUp={() => setScrub(null)}
+          <div
+            className="grid h-full place-items-center rounded-card border border-dashed px-3 text-center text-xs"
+            style={{ borderColor: theme.tabBorder, color: theme.tabFg }}
           >
-            <defs>
-              <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#e0b86a" stopOpacity="0.32" />
-                <stop offset="100%" stopColor="#e0b86a" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <path d={`${graphPath(points)} L320,96 L0,96 Z`} fill={`url(#${gradientId})`} />
-            <path d={graphPath(points)} fill="none" stroke="#e0b86a" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
-            {scrub !== null && coords[scrub] ? <circle cx={coords[scrub][0]} cy={coords[scrub][1]} r="4" fill="#100e0b" stroke="#e0b86a" strokeWidth="2" /> : null}
-          </svg>
+            {status === "loading" ? "Loading chart…" : status === "empty" ? "No balance yet" : "Graph unavailable"}
+          </div>
         )}
       </div>
-
-      <div className="mt-2 flex items-center justify-between gap-2">
-        <div className="flex gap-1" role="group" aria-label="Graph range">
-          {BALANCE_RANGES.map((r) => (
-            <button
-              key={r} type="button" aria-pressed={range === r}
-              onClick={() => { setRange(r); setScrub(null); }}
-              className={`min-h-9 min-w-11 rounded-full px-3 text-xs font-semibold ${range === r ? "bg-[#e0b86a] text-black" : "border border-line text-muted"}`}
-            >{LABELS[r]}</button>
-          ))}
-        </div>
-        <span className="text-[10px] text-muted">Other tokens not included</span>
+      <div className="mt-1.5 flex justify-between gap-2" role="group" aria-label="Graph range">
+        {BALANCE_RANGES.map((item) => (
+          <button
+            key={item}
+            type="button"
+            onClick={() => setRange(item)}
+            aria-pressed={range === item}
+            className="h-7 flex-1 rounded-full border font-mono text-xs backdrop-blur-sm"
+            style={
+              range === item
+                ? { background: theme.tabActiveBg, color: theme.tabActiveFg, borderColor: theme.tabActiveBg }
+                : { background: theme.tabBg, color: theme.tabFg, borderColor: theme.tabBorder }
+            }
+          >
+            {LABELS[item]}
+          </button>
+        ))}
       </div>
-    </section>
+    </div>
   );
 }

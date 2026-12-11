@@ -28,8 +28,39 @@ export function parseBalanceHistory(json: unknown, range: BalanceRange): Balance
   return { range, status: j.status as BalanceHistoryReply["status"], points, at: j.at, priceAt: j.priceAt as number | null };
 }
 
+/** Same digits as the Solana card's USD (lib/vela/format.ts), kept local so this stays pure. */
 export function formatUsd(v: number): string {
-  return new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: v !== 0 && Math.abs(v) < 1 ? 4 : 2 }).format(v);
+  const abs = Math.abs(v);
+  return v.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: abs > 0 && abs < 0.01 ? 4 : 2,
+  });
+}
+
+/** Solana card wording (use-portfolio-history.ts), with year to date for our YTD range. */
+export const BALANCE_RANGE_WORD: Record<BalanceRange, string> = {
+  "1d": "today",
+  "1w": "past week",
+  "1m": "past month",
+  ytd: "year to date",
+};
+
+/**
+ * Change line for the balance card ("−$0.03 (−7.45%) today"), mirroring the Solana card.
+ * Percent only when the range did not start at zero; flat (or too small to show a cent)
+ * is a plain neutral "$0.00 today", never a made-up percent. `up: null` = neutral.
+ */
+export function describeBalanceChange(points: BalancePoint[], range: BalanceRange): { text: string; up: boolean | null } | null {
+  const change = balanceChange(points);
+  if (!change) return null;
+  const dollars = formatUsd(Math.abs(change.dollars));
+  if (dollars === "$0.00") return { text: `$0.00 ${BALANCE_RANGE_WORD[range]}`, up: null };
+  const up = change.dollars > 0;
+  const sign = up ? "+" : "−";
+  const pct = change.pct === null ? "" : ` (${sign}${Math.abs(change.pct).toFixed(2)}%)`;
+  return { text: `${sign}${dollars}${pct} ${BALANCE_RANGE_WORD[range]}`, up };
 }
 
 /** Dollar change always; percent only when the range did not start at zero. */
