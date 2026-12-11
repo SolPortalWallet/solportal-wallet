@@ -281,6 +281,36 @@ describe("ton balance history", () => {
     assert.ok(store.calls[0]!.ops!.some((o) => o.key === "upstream:toncenter" && o.n === 12));
   });
 
+  it("brand-new wallet: four calls, no balance or contract reads", async () => {
+    // Phone, 2026-12-11: empty 1D sat on "Loading chart…" over a minute.
+    // No TON transaction and no USDT transfer ever already proves both
+    // balances zero, so the TON balance and USDT contract reads are skipped.
+    const { calls, f } = fake();
+    let balances = 0;
+    const body = await (await handleTonBalanceHistory(req(), {
+      ...deps(f),
+      tonUnits: async () => { balances++; return 0n; },
+      usdtUnits: async () => { balances++; return 0n; },
+    })).json() as { status: string; newWallet?: true; points: Array<{ v: number }> };
+    assert.equal(body.status, "empty");
+    assert.equal(body.newWallet, true);
+    assert.deepEqual(body.points.map((p) => p.v), [0, 0]);
+    assert.equal(balances, 0);
+    assert.equal(calls.length, 4); // day rows + the two earliest-row probes
+    // Unproven probes never skip the reads: a rate-limited probe still gets
+    // the full balance check before any $0 is claimed.
+    setRateStore(new MemoryRateStore());
+    const busy = fake({ probeFails: true });
+    const again = await (await handleTonBalanceHistory(req(), {
+      ...deps(busy.f),
+      tonUnits: async () => { balances++; return 0n; },
+      usdtUnits: async () => { balances++; return 0n; },
+    })).json() as { status: string; newWallet?: true };
+    assert.equal(again.status, "empty");
+    assert.equal(again.newWallet, undefined);
+    assert.equal(balances, 2);
+  });
+
   it("guard and validation", async () => {
     const { f } = fake();
     assert.equal((await handleTonBalanceHistory(req(undefined, { "sec-fetch-site": "cross-site" }), deps(f))).status, 403);

@@ -396,13 +396,13 @@ export function isProvenNewWallet(firstTon: FirstActivity, firstUsdt: FirstActiv
  * fails or runs out of request budget answers unknown, never an error: the
  * day series is already proven and must not be lost to the age check.
  */
-async function provenNewWallet(live: Deps, address: string, now: number): Promise<boolean> {
+async function provenNewWallet(live: Deps, address: string, now: number): Promise<{ newWallet: boolean; noHistory: boolean }> {
   const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&limit=1&offset=0&sort=asc`);
   const firstTon = txJson === null ? "unknown" : parseFirstTonActivity(txJson, address);
-  if (!isProvenNewWallet(firstTon, null, now)) return false;
+  if (!isProvenNewWallet(firstTon, null, now)) return { newWallet: false, noHistory: false };
   const moveJson = await toncenter(live, `jetton/transfers?owner_address=${encodeURIComponent(address)}&jetton_master=${encodeURIComponent(PINNED_JETTONS[0]!.master)}&limit=1&offset=0&sort=asc`);
   const firstUsdt = moveJson === null ? "unknown" : parseFirstUsdtActivity(moveJson, address);
-  return isProvenNewWallet(firstTon, firstUsdt, now);
+  return { newWallet: isProvenNewWallet(firstTon, firstUsdt, now), noHistory: firstTon === null && firstUsdt === null };
 }
 
 export async function handleTonBalanceHistory(request: Request, deps: Deps = {}): Promise<Response> {
@@ -445,12 +445,26 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const moves = moveJson === null ? null : parseUsdtMoves(moveJson, address);
   if (moves === "too_many") return reply("too_many");
   if (!moves) return reply("unavailable");
+  // Quiet day: age BEFORE the balance reads (phone, 2026-12-11: an empty
+  // wallet sat on "Loading chart…" over a minute). The old order spent seven
+  // sequential paced Toncenter calls on a brand-new wallet — day rows, TON
+  // balance, USDT contract derive + state, then the two probes — each spaced
+  // past the anonymous 1 s window and retrying 429s against Home's own reads,
+  // so the commonest wallet was also the slowest and the likeliest to run the
+  // request budget out. No TON transaction and no official-USDT transfer
+  // EVER already proves both balances zero, so that wallet answers flat $0
+  // in four calls and never touches the contract reads. Anything unproven
+  // (a probe that failed or rate-limited) falls through to the full reads
+  // below, exactly as before; a busy day still probes last, so a slow probe
+  // can never blank a proven series.
+  const age = range === "1d" && !txs.length && !moves.length ? await provenNewWallet(live, address, now) : null;
+  if (age?.noHistory) return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, true);
   const tonCurrent = deps.tonUnits ? await deps.tonUnits() : await fetchNativeUnits("ton", address, live);
   if (tonCurrent === null) return reply("unavailable");
   const usdtCurrent = deps.usdtUnits ? await deps.usdtUnits() : await readUsdtWallet(live, address).then((w) => (w ? BigInt(w.units) : null));
   if (usdtCurrent === null) return reply("unavailable");
   if (tonCurrent === 0n && usdtCurrent === 0n && !txs.length && !moves.length)
-    return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, range === "1d" && (await provenNewWallet(live, address, now)));
+    return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, age?.newWallet ?? false);
 
   const tonZero = tonCurrent === 0n && txs.every((t) => t.before === 0n && t.after === 0n);
   const usdtZero = usdtCurrent === 0n && !moves.length;
@@ -462,7 +476,8 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const points = buildPoints({ start, now, tonCurrent, usdtCurrent, txs, moves, tonPrices, usdtPrices });
   if (!points) return reply("unavailable");
   const fresh = [tonPrices, usdtPrices].filter((p): p is BalancePoint[] => Boolean(p)).map((p) => p[p.length - 1]!.t);
-  // Age last, only on a proven day series: a slow or rate-limited probe can
-  // only leave the wallet unproven (real per-range fetches), never blank it.
-  return reply("ok", points, fresh.length ? Math.min(...fresh) : null, range === "1d" && (await provenNewWallet(live, address, now)));
+  // A busy day probes last, only on a proven series: a slow or rate-limited
+  // probe can only leave the wallet unproven (real per-range fetches), never
+  // blank it. A quiet day already probed above and reuses that answer.
+  return reply("ok", points, fresh.length ? Math.min(...fresh) : null, age?.newWallet ?? (range === "1d" && (await provenNewWallet(live, address, now)).newWallet));
 }

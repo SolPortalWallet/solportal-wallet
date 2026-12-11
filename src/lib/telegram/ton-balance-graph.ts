@@ -40,6 +40,41 @@ export function parseBalanceHistory(json: unknown, range: BalanceRange): Balance
   };
 }
 
+/**
+ * Hard ceiling on one history request, from the moment the fetch starts. The
+ * server works inside a 24 s budget and its function gets 30 s, so anything
+ * still unanswered past this is a stalled connection, not slow data — the
+ * phone sat on "Loading chart…" over a minute (2026-12-11) because this
+ * fetch had no timeout at all. Past it the card says unavailable and offers
+ * a retry; loading is never endless.
+ */
+export const BALANCE_HISTORY_TIMEOUT_MS = 32_000;
+
+/** One history fetch: the parsed reply, or null on timeout, non-OK, bad body or network error. */
+export async function fetchBalanceHistory(
+  address: string,
+  range: BalanceRange,
+  opts: { fetch?: typeof fetch; signal?: AbortSignal; timeoutMs?: number } = {},
+): Promise<BalanceHistoryReply | null> {
+  const ctrl = new AbortController();
+  const abort = () => ctrl.abort();
+  if (opts.signal?.aborted) return null;
+  opts.signal?.addEventListener("abort", abort, { once: true });
+  const timer = setTimeout(abort, opts.timeoutMs ?? BALANCE_HISTORY_TIMEOUT_MS);
+  try {
+    const res = await (opts.fetch ?? fetch)(
+      `/api/ton-balance-history?address=${encodeURIComponent(address)}&range=${range}`,
+      { cache: "no-store", signal: ctrl.signal },
+    );
+    return res.ok ? parseBalanceHistory(await res.json().catch(() => null), range) : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+    opts.signal?.removeEventListener("abort", abort);
+  }
+}
+
 export type BalanceGraphPlan = {
   /** Answer to draw, if one is already in component state. */
   reply: BalanceHistoryReply | undefined;
