@@ -32,7 +32,7 @@ export function TelegramAssetsPage() {
               tone="sky"
               title="SOL → TON"
               subtitle="Instaswap SOL to TON in the app"
-              onClick={() => openXchain(destinationForTarget("ton.ton"))}
+              onClick={() => openXchain(destinationForTarget("ton.ton"), "assets")}
             />
           ) : null}
           {show.solanaSwap ? (

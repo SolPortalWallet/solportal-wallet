@@ -266,3 +266,29 @@ describe("store create and approve", () => {
     assert.equal(browser?.stage, "live");
   });
 });
+
+describe("cross-chain panel return", () => {
+  it("banner, Assets and Solana-wallet opens each close back to their own screen", async () => {
+    const { xchainReturnNavigation } = await import("./store.ts");
+    const { destinationForTarget } = await import("./xchain-targets.ts");
+    const ton = destinationForTarget("ton.ton");
+    // Home primary action and banner both open exactly native TON, never a jetton.
+    assert.deepEqual([ton.id, ton.chain, ton.native], ["ton.ton", "ton", true]);
+    // Phone bug 2026-12-11: TON Home banner -> SOL → TON -> Cancel stranded the user on the
+    // Solana wallet with no banners, because opening switches the screen underneath.
+    useVela.getState().openXchain(ton, "ton-home");
+    assert.equal(useVela.getState().more, "mainnet");
+    assert.equal(useVela.getState().xchainReturn, "ton-home");
+    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "home", more: "root" });
+    useVela.getState().clearXchainTarget();
+    assert.equal(useVela.getState().xchainReturn, null);
+
+    useVela.getState().openXchain(ton, "assets");
+    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "more", more: "assets" });
+
+    // Web and the Solana wallet's own row pass no origin: closing stays exactly where it was.
+    useVela.getState().openXchain(ton);
+    assert.equal(useVela.getState().xchainReturn, null);
+    assert.equal(xchainReturnNavigation(null), null);
+  });
+});

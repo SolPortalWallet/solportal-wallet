@@ -89,6 +89,16 @@ export type MoreRoute =
   | "invite"
   | "assets"
   | "solana-market";
+/** Where closing the cross-chain panel goes back to, when it was not opened from the Solana wallet itself. */
+export type XchainReturn = "ton-home" | "assets";
+
+/** Navigation for a cross-chain close: TON Home (banners), Assets, or stay on the Solana wallet (null). */
+export function xchainReturnNavigation(back: XchainReturn | null): { tab: Tab; more: MoreRoute } | null {
+  if (back === "ton-home") return { tab: "home", more: "root" };
+  if (back === "assets") return { tab: "more", more: "assets" };
+  return null;
+}
+
 export type Priority = "low" | "fast" | "protect";
 
 export type BrowserState = {
@@ -214,6 +224,8 @@ type Ephemeral = {
   swapPrefill: SwapPrefill | null;
   /** Coin on another chain (TON, Ethereum, BNB Chain, Bitcoin, Base) picked in the Swap token picker or the Market: the mainnet wallet opens Swap to other chains on it. */
   xchainTarget: XchainDestination | null;
+  /** Screen that opened that panel, so Cancel/close does not strand the user on the Solana wallet. */
+  xchainReturn: XchainReturn | null;
   /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
   mainnetAction: "send" | "receive" | null;
 };
@@ -252,7 +264,7 @@ type Actions = {
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
   /** Open the mainnet wallet's Swap to other chains (Instaswap) panel with this coin selected. */
-  openXchain: (target: XchainDestination) => void;
+  openXchain: (target: XchainDestination, back?: XchainReturn | null) => void;
   clearXchainTarget: () => void;
   openMainnetAction: (action: "send" | "receive") => void;
   clearMainnetAction: () => void;
@@ -421,6 +433,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       watchAddress: null,
       swapPrefill: null,
       xchainTarget: null,
+      xchainReturn: null,
       mainnetAction: null,
 
       setHydrated: (hydrated) => set({ hydrated }),
@@ -906,8 +919,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         });
       },
       clearSwapPrefill: () => set({ swapPrefill: null }),
-      openXchain: (target) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target }),
-      clearXchainTarget: () => set({ xchainTarget: null }),
+      openXchain: (target, back = null) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target, xchainReturn: back }),
+      clearXchainTarget: () => set({ xchainTarget: null, xchainReturn: null }),
       openMainnetAction: (action) => set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action }),
       clearMainnetAction: () => set({ mainnetAction: null }),
 
