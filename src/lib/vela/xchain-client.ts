@@ -104,7 +104,15 @@ export function quoteErrorText(e: unknown): string {
   return e instanceof Error ? e.message : "Quote unavailable";
 }
 
-export function createXchainSwap(input: { amount: string; recipientAddress: string; refundAddress: string; ref: string | null; to?: string }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null }> {
+/** expectedOut: the estimate on screen when the user tapped Review (the server refuses to create the order if its quote is already worse). */
+export function createXchainSwap(input: {
+  amount: string;
+  recipientAddress: string;
+  refundAddress: string;
+  ref: string | null;
+  to?: string;
+  expectedOut: number;
+}): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; minReceived?: number }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
 }
 

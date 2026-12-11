@@ -32,6 +32,7 @@ import {
   summarizeMonth,
   trimQuote,
   trimStatus,
+  toNum,
   trimSwap,
   upstreamError,
   validateXchainRecipient,
@@ -60,6 +61,7 @@ import {
   type Upstream,
 } from "@/lib/vela/xchain.server";
 import { getRateStore } from "@/lib/rate-store";
+import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
 import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
 
@@ -163,9 +165,15 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
 /* ---------------- swap ---------------- */
 
 /**
- * POST /api/xchain/swap {amount, to?, recipientAddress (on the target's network), refundAddress (the user's SOL address), ref?}
+ * POST /api/xchain/swap {amount, to?, recipientAddress (on the target's network), refundAddress (the user's SOL address), ref?, expectedOut?}
  * Creates the Instaswap order and returns its id, deposit address, exact deposit amount, memo and expiry.
  * The ownerToken is stored server-side with the swap log entry and never returned.
+ *
+ * Min-received guard (audit M8): expectedOut is the estimate the user approved. Before creating the order the
+ * server's own quote must be within XCHAIN_OUT_TOLERANCE of it and under the XCHAIN_MAX_SERVICE_FEE cap (else
+ * 409/422, no order). After swap-lite answers, checkXchainOrder compares the created order with the approved
+ * figure (or the server quote when the client sent none); a mismatch answers 409 and the unfunded order expires.
+ * The browser runs the same check again before it prepares the SOL send.
  */
 export async function handleSwap(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
@@ -191,11 +199,22 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const ref = parseRefCode(body.ref);
   const sub = subAffiliateFor(ref, deps.env);
 
+  const approvedOutRaw = body.expectedOut === undefined || body.expectedOut === null ? null : toNum(body.expectedOut);
+  if (body.expectedOut !== undefined && body.expectedOut !== null && !(approvedOutRaw !== null && approvedOutRaw > 0)) return json({ error: "Bad quote. Get a fresh quote.", reason: "bad_quote" }, 400);
+
   // Quote first (cached up to 15 s): the log's fee/affiliate figures come from the server's own quote, never the client.
   const q = await fetchQuote(aff, to, amount, sub, deps);
   if ("fail" in q) return q.fail;
   if (q.quote.minAmountSol !== null && Number(amount) < q.quote.minAmountSol) {
     return json({ error: `Minimum for this route is about ${q.quote.minAmountSol.toFixed(4)} SOL.`, reason: "minimum" }, 422);
+  }
+  // Refuse before creating any order when the price already moved past the tolerance or the fees are over the cap.
+  if (approvedOutRaw !== null && q.quote.estimatedOut < approvedOutRaw * (1 - XCHAIN_OUT_TOLERANCE)) {
+    return json({ error: "The price moved since your quote. Review the new quote. Nothing was sent.", reason: "quote_moved" }, 409);
+  }
+  const fee = serviceFeeFraction(q.quote);
+  if (fee !== null && fee > XCHAIN_MAX_SERVICE_FEE) {
+    return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your SOL, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
   }
 
   const now = deps.now ?? Date.now();
@@ -213,6 +232,17 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (!u.ok) return upstreamFail(u, "Couldn't create the swap. Nothing was sent.");
   const t = trimSwap(amount, u.json);
   if (!t.ok) return json({ error: t.error }, 502);
+  // Instaswap may echo the recipient (ENS resolution: ens.recipient.address, or recipientAddress). An echo that
+  // differs from the address we sent means the order delivers elsewhere: refuse.
+  const echoed = upstreamRecipient(u.json);
+  const guard = checkXchainOrder(
+    { amountSol: amount, to, recipientAddress: recipient.address, estimatedOut: approvedOutRaw ?? q.quote.estimatedOut, quote: q.quote },
+    { swap: t.swap, to, recipientAddress: echoed ?? recipient.address, quote: q.quote },
+  );
+  if (!guard.ok) {
+    console.warn(`[xchain] order refused by min-received guard: ${guard.reason}`);
+    return json({ error: `${guard.error} The unfunded order expires on its own.`, reason: guard.reason }, 409);
+  }
 
   try {
     await getLedger().put({
@@ -223,7 +253,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
       feeUsd: q.quote.feeUsd,
       affiliateUsd: q.quote.affiliateUsd,
       subFeeUsd: sub ? q.quote.subFeeUsd : null,
-      estimatedOut: t.swap.estimatedOut ?? q.quote.estimatedOut,
+      estimatedOut: guard.expectedOut,
       createdAt: now,
       state: "awaiting_deposit",
       updatedAt: now,
@@ -236,12 +266,23 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     // Logging must never block a user's swap; the Instaswap Partners Dashboard is the source of truth for payouts.
     console.warn("[xchain] ledger write failed");
   }
+  // estimatedOut is the created order's own figure (the guard refused a reply without one), never the quote's.
   return json({
-    swap: { ...t.swap, estimatedOut: t.swap.estimatedOut ?? q.quote.estimatedOut, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds },
+    swap: { ...t.swap, estimatedOut: guard.expectedOut, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds },
     quote: q.quote,
     ref,
     to,
+    recipientAddress: recipient.address,
+    minReceived: guard.minReceived,
   });
+}
+
+/** The recipient Instaswap says the order pays (ens.recipient.address or recipientAddress), when it echoes one. */
+function upstreamRecipient(raw: unknown): string | null {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const ens = r.ens && typeof r.ens === "object" ? ((r.ens as Record<string, unknown>).recipient as Record<string, unknown> | undefined) : undefined;
+  const v = (ens && typeof ens === "object" ? ens.address : undefined) ?? r.recipientAddress;
+  return typeof v === "string" && v.trim() ? v.trim() : null;
 }
 
 /* ---------------- status ---------------- */

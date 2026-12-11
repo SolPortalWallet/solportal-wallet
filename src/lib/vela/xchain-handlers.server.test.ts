@@ -282,6 +282,57 @@ describe("/api/xchain handlers", () => {
     assert.ok(!calls.some((c) => c.url.endsWith("/swap-lite")));
   });
 
+  it("swap (M8 guard): returns the binding minimum and echoes coin + recipient for the browser's re-check", async () => {
+    const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.to, "ton.gram");
+    assert.equal(body.recipientAddress, TON);
+    assert.equal(body.swap.estimatedOut, 52.4);
+    assert.equal(body.swap.depositNetwork, "sol");
+    assert.ok(Math.abs(body.minReceived - 52.5 * 0.99) < 1e-9);
+  });
+
+  it("swap (M8 guard): refuses before creating an order when the server quote is already >1% under the approved one", async () => {
+    const { calls, f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: SWAP } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 60 }), { fetch: f, env });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).reason, "quote_moved");
+    assert.ok(!calls.some((c) => c.url.endsWith("/swap-lite")), "no order created");
+    const bad = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: "abc" }), { fetch: f, env });
+    assert.equal(bad.status, 400);
+  });
+
+  it("swap (M8 guard): refuses before creating an order when the quote's service fee is over the cap", async () => {
+    const pricey = { ...QUOTE, estimatedOutUsd: "38" };
+    const { calls, f } = upstream({ "/quote-lite": { json: pricey }, "/swap-lite": { json: SWAP } });
+    const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: f, env });
+    assert.equal(res.status, 422);
+    assert.equal((await res.json()).reason, "fee_too_high");
+    assert.ok(!calls.some((c) => c.url.endsWith("/swap-lite")));
+  });
+
+  it("swap (M8 guard): refuses (409, not logged) when the created order pays worse, omits estimatedOut, or echoes another recipient", async () => {
+    const cases: [Record<string, unknown>, string][] = [
+      [{ ...SWAP, estimatedOut: "40" }, "worse_rate"],
+      [{ ...SWAP, estimatedOut: undefined }, "missing_fields"],
+      [{ ...SWAP, recipientAddress: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" }, "mismatch_recipient"],
+      [{ ...SWAP, ens: { recipient: { name: "x.eth", address: "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j" } } }, "mismatch_recipient"],
+    ];
+    for (const [reply, reason] of cases) {
+      clearXchainCaches();
+      setRateStore(new MemoryRateStore());
+      const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { json: reply } });
+      const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF, expectedOut: 52.5 }), { fetch: f, env });
+      assert.equal(res.status, 409, reason);
+      const body = await res.json();
+      assert.equal(body.reason, reason);
+      assert.match(body.error, /Nothing was sent/);
+      assert.equal(await ledger.get("SWAP1234"), null, "a refused order is not logged");
+    }
+  });
+
   it("swap: passes Instaswap 429s (too_many_open_swaps) through with Retry-After", async () => {
     const { f } = upstream({ "/quote-lite": { json: QUOTE }, "/swap-lite": { status: 429, json: { error: "Too many open swaps", reason: "too_many_open_swaps", probation: true }, retryAfter: "60" } });
     const res = await handleSwap(post("/api/xchain/swap", { amount: "0.5", recipientAddress: TON, refundAddress: SOL_SELF }), { fetch: f, env });

@@ -140,7 +140,7 @@ describe("Instaswap payload trimming", () => {
     assert.deepEqual(t, {
       ok: true,
       ownerToken: "tok_secret",
-      swap: { id: "GNC34EH4", depositAddress: DEPOSIT, depositAmount: "0.5", depositMemo: null, estimatedOut: 37.8, etaSeconds: 120, expiresAt: "2026-12-07T06:00:00.000Z" },
+      swap: { id: "GNC34EH4", depositAddress: DEPOSIT, depositAmount: "0.5", depositMemo: null, depositNetwork: "sol", depositToken: "sol", estimatedOut: 37.8, etaSeconds: 120, expiresAt: "2026-12-07T06:00:00.000Z" },
     });
     const memo = trimSwap("0.5", { ...v115, depositMemo: "12345" });
     assert.equal(memo.ok && memo.swap.depositMemo, "12345");
