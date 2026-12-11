@@ -16,6 +16,9 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
+import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
+import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
+import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
@@ -50,6 +53,8 @@ export function TonHome() {
   const [refresh, setRefresh] = useState(0);
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
+  const [sendingUsdt, setSendingUsdt] = useState(false);
+  const [usdt, setUsdt] = useState<{ key: string; wallet: UsdtWallet | null } | null>(null);
 
   const [balance, setBalance] = useState<{ key: string; value: string | null } | null>(null);
   const [history, setHistory] = useState<{ key: string; txs: TonTx[] | null } | null>(null);
@@ -60,10 +65,12 @@ export function TonHome() {
     const k = `${ton}|${refresh}`;
     void fetchChainBalance("ton", ton, ctrl.signal).then((value) => !ctrl.signal.aborted && setBalance({ key: k, value }));
     void fetchTonHistory(ton, ctrl.signal).then((txs) => !ctrl.signal.aborted && setHistory({ key: k, txs }));
+    void fetchUsdtWallet(ton).then((wallet) => !ctrl.signal.aborted && setUsdt({ key: k, wallet }));
     return () => ctrl.abort();
   }, [ton, refresh]);
   const bal = balance?.key === key ? balance.value : undefined;
   const txs = history?.key === key ? history.txs : undefined;
+  const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
   const loading = Boolean(ton) && (bal === undefined || txs === undefined);
 
   const amount = bal === undefined ? "…" : bal === null ? "—" : `${bal} TON`;
@@ -150,6 +157,19 @@ export function TonHome() {
             </GhostButton>
           </div>
 
+          {/* The one supported jetton: Tether USD. Unavailable is a dash, never 0.
+              Receive is the same TON address above. No swaps, no other jettons yet. */}
+          <div className="mt-3 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid="ton-usdt-row">
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">USDT</span>
+              <span className="block truncate text-xs text-muted">Tether USD on TON · same address to receive</span>
+            </span>
+            <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid="ton-usdt-balance">
+              {usdtWallet === undefined ? "…" : usdtWallet === null ? "—" : `${formatUsdt(usdtWallet.units)} USDT`}
+            </span>
+            <button type="button" onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry" className="min-h-10 shrink-0 rounded-control border border-line px-3 text-sm font-medium">Send</button>
+          </div>
+
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
           {/* Secondary, but findable: the TON card, actions and banners stay first, then
@@ -202,6 +222,11 @@ export function TonHome() {
           {sending ? (
             <Overlay label="Send TON" surface="plain" onClose={() => setSending(false)}>
               <TonSendPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+            </Overlay>
+          ) : null}
+          {sendingUsdt ? (
+            <Overlay label="Send USDT" surface="plain" onClose={() => setSendingUsdt(false)}>
+              <TonUsdtPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
             </Overlay>
           ) : null}
           {receiving ? (

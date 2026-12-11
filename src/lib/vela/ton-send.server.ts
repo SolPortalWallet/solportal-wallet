@@ -11,7 +11,8 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
-import { base64ToHex } from "@/lib/vela/ton-parse";
+import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { USDT_MASTER } from "@/lib/vela/ton-jetton";
 import type { TonAccountState, TonBroadcastOutcome, TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
@@ -19,11 +20,11 @@ const NO_STORE = { "cache-control": "no-store" } as const;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
 export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
 
-async function toncenter(deps: Deps, path: string, body?: unknown): Promise<{ status: number; json: unknown } | null> {
+async function toncenter(deps: Deps, path: string, body?: unknown, version = "v2"): Promise<{ status: number; json: unknown } | null> {
   const f = deps.fetch ?? fetch;
   const key = (deps.env ?? process.env).TONCENTER_API_KEY?.trim();
   try {
-    const res = await f(`https://toncenter.com/api/v2/${path}`, {
+    const res = await f(`https://toncenter.com/api/${version}/${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { ...(key ? { "X-API-Key": key } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -94,6 +95,50 @@ export function broadcastOutcome(r: { status: number; json: unknown } | null): T
   return "unknown";
 }
 
+
+/**
+ * USDT jetton wallet + balance (jettons PR A), read-only. The wallet is derived through
+ * the pinned Tether master itself (TEP-74 get_wallet_address, Toncenter v3 runGetMethod —
+ * shape captured live 2026-12-11: {exit_code, stack:[{type,value}]}, numbers hex), never
+ * guessed from a symbol or an indexer row. Uninitialized is the only proven zero; frozen
+ * or any malformed answer is unavailable. An active wallet's get_wallet_data must name
+ * this owner and the pinned master before its balance is trusted.
+ */
+export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
+type StackEntry = { type?: unknown; value?: unknown };
+async function runGet(deps: Deps, address: string, method: string, stack: unknown[]): Promise<StackEntry[] | null> {
+  const r = await toncenter(deps, "runGetMethod", { address, method, stack }, "v3");
+  const j = r?.json as { exit_code?: unknown; stack?: unknown } | null;
+  return r && r.status >= 200 && r.status < 300 && j?.exit_code === 0 && Array.isArray(j.stack) ? (j.stack as StackEntry[]) : null;
+}
+export async function readUsdtWallet(deps: Deps, owner: string): Promise<UsdtWallet | null> {
+  const ton = await import("@ton/core");
+  const cellAddress = (e: StackEntry | undefined): string | null => {
+    if (!e || (e.type !== "cell" && e.type !== "slice") || typeof e.value !== "string" || e.value.length > 4096) return null;
+    try { return ton.Cell.fromBase64(e.value).beginParse().loadAddress()?.toString() ?? null; } catch { return null; }
+  };
+  let ownerCell: string;
+  try { ownerCell = ton.beginCell().storeAddress(ton.Address.parse(owner)).endCell().toBoc().toString("base64"); }
+  catch { return null; }
+  const derived = await runGet(deps, USDT_MASTER, "get_wallet_address", [{ type: "slice", value: ownerCell }]);
+  const jettonWallet = derived?.length === 1 ? cellAddress(derived[0]) : null;
+  if (!jettonWallet || jettonWallet.length !== 48) return null;
+  const state = (await account(deps, jettonWallet))?.state;
+  if (state === "uninitialized") return { jettonWallet, units: "0", deployed: false };
+  if (state !== "active") return null; // frozen/unknown is unavailable, never zero
+  const data = await runGet(deps, jettonWallet, "get_wallet_data", []);
+  if (!data || data.length < 3) return null;
+  const num = data[0];
+  const units = num?.type === "num" && typeof num.value === "string" && /^(0x[0-9a-fA-F]{1,64}|\d{1,40})$/.test(num.value)
+    ? BigInt(num.value) : null;
+  const dataOwner = cellAddress(data[1]);
+  const dataMaster = cellAddress(data[2]);
+  if (units === null || !dataOwner || !dataMaster) return null;
+  if (tonAddressIdentity(dataOwner) !== tonAddressIdentity(owner)) return null;
+  if (tonAddressIdentity(dataMaster) !== tonAddressIdentity(USDT_MASTER)) return null;
+  return { jettonWallet, units: units.toString(), deployed: true };
+}
+
 export async function handleTonSend(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
@@ -144,6 +189,11 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
       state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,
       txs: parseLandedTxs(txs?.json),
     });
+  }
+  if (b.action === "usdt" && address) {
+    const wallet = await readUsdtWallet(deps, address);
+    if (!wallet) return json({ error: "Couldn't read the USDT balance. Try again." }, 502);
+    return json(wallet);
   }
   return json({ error: "Bad request." }, 400);
 }

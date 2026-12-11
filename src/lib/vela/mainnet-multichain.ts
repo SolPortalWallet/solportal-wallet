@@ -28,7 +28,7 @@ import { ripemd160 } from "@noble/hashes/legacy.js";
 import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
-import { assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
+import { assertTonSendCap, assertUsdtSendCap, checkTonComment, USDT_GAS_NANO } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";
@@ -253,6 +253,104 @@ export async function signTonTransferFromPhrase(phrase: string, args: TonTransfe
   try {
     const node = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
     try { return await signTonTransferWithKey(node.privateKey, args); }
+    finally { node.privateKey.fill(0); }
+  } finally { seed.fill(0); }
+}
+
+/* ---------------- USDT jetton sending (TEP-74, jettons PR A) ---------------- */
+
+export type TonJettonArgs = {
+  /** Sender's own jetton wallet (friendly form), derived and owner/master-verified by the server proxy. */
+  jettonWallet: string;
+  /** Recipient OWNER wallet, friendly mainnet workchain-0. Their jetton wallet is derived on-chain. */
+  destination: string;
+  /** USDT micro-units (6 decimals). Cap asserted here, on the exact units signed. */
+  amountUnits: bigint;
+  queryId: bigint;
+  comment: string | null;
+  seqno: number;
+  validUntil: number;
+  deploy: boolean;
+};
+
+/**
+ * Sign one TEP-74 jetton transfer. The signer fixes what callers must not raise: the
+ * 50 USDT cap, 0.1 TON attached gas, bounce=true (the jetton wallet is a custom-logic
+ * contract), 1 nanoton forward so the recipient gets the notification/memo, excesses
+ * back to this wallet, no custom payload. Native sending above is untouched.
+ */
+export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJettonArgs): Promise<SignedTonTransfer> {
+  assertUsdtSendCap(args.amountUnits);
+  const c = checkTonComment(args.comment);
+  if (!c.ok) throw new Error(c.error);
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= 0) throw new Error("Bad message expiry.");
+  if (args.queryId < 0n || args.queryId >= 2n ** 64n) throw new Error("Bad query id.");
+  const g = globalThis as { Buffer?: unknown };
+  if (!g.Buffer) g.Buffer = Buffer;
+  const ton = await import("@ton/core");
+  const parse = (value: string) => {
+    if (value.trim().length !== 48) throw new Error("Use the full TON wallet address (EQ… or UQ…), not the raw form.");
+    let a;
+    try {
+      const f = ton.Address.parseFriendly(value.trim());
+      if (f.isTestOnly) throw new Error("That's a TON testnet address.");
+      a = f.address;
+    } catch (e) {
+      throw e instanceof Error && e.message.includes("testnet") ? e : new Error("That isn't a valid TON address.");
+    }
+    if (a.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
+    return a;
+  };
+  const jettonWallet = parse(args.jettonWallet);
+  const dest = parse(args.destination);
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const own = ton.Address.parse(from);
+  if (dest.equals(own)) throw new Error("That's this wallet's own TON address.");
+  if (jettonWallet.equals(own) || jettonWallet.equals(dest)) throw new Error("Jetton wallet mismatch. Nothing was sent.");
+  // transfer#0f8a7ea5 query_id amount destination response_destination
+  // custom_payload:(Maybe ^Cell)=none forward_ton_amount=1 forward_payload:(Either Cell ^Cell)
+  const transfer = ton.beginCell()
+    .storeUint(0x0f8a7ea5, 32)
+    .storeUint(args.queryId, 64)
+    .storeCoins(args.amountUnits)
+    .storeAddress(dest)
+    .storeAddress(own)
+    .storeBit(0)
+    .storeCoins(1n);
+  if (c.comment) transfer.storeBit(1).storeRef(ton.comment(c.comment));
+  else transfer.storeBit(0);
+  const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
+  const data = ton.beginCell().storeUint(0, 32).storeUint(TON_V4_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
+  const init = args.deploy ? { code, data } : undefined;
+  const signing = ton.beginCell()
+    .storeUint(TON_V4_SUBWALLET, 32)
+    .storeUint(args.validUntil, 32)
+    .storeUint(args.seqno, 32)
+    .storeUint(0, 8)
+    .storeUint(3, 8)
+    .storeRef(ton.beginCell().store(ton.storeMessageRelaxed(ton.internal({
+      to: jettonWallet, value: USDT_GAS_NANO, bounce: true, body: transfer.endCell(),
+    }))));
+  const signature = ed25519.sign(signing.endCell().hash(), privateKey);
+  const body = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: own, init, body }))).endCell();
+  return {
+    boc: msg.toBoc().toString("base64"), body: body.toBoc().toString("base64"),
+    initCode: init ? code.toBoc().toString("base64") : null,
+    initData: init ? data.toBoc().toString("base64") : null, from,
+  };
+}
+
+/** Derive the TON key from the phrase, sign one jetton transfer, wipe. */
+export async function signTonJettonFromPhrase(phrase: string, args: TonJettonArgs): Promise<SignedTonTransfer> {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  try {
+    const node = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
+    try { return await signTonJettonWithKey(node.privateKey, args); }
     finally { node.privateKey.fill(0); }
   } finally { seed.fill(0); }
 }

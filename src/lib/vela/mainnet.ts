@@ -50,6 +50,7 @@ import {
   sealSecret,
   sealedFor,
   sealedMultichainAddresses,
+  sealedSignTonJetton,
   sealedSignTonTransfer,
   startKeyring,
   unlockWithFaceId,
@@ -64,7 +65,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import type { MultichainAddresses, SignedTonTransfer, TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import type { MultichainAddresses, SignedTonTransfer, TonJettonArgs, TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
 export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
@@ -697,6 +698,20 @@ export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonT
   const sealed = mk ? sealedFor(localStorage, active.address) : null;
   if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
   const signed = await sealedSignTonTransfer(mk, sealed, args);
+  if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
+  return signed;
+}
+
+/** Sign a USDT jetton transfer for the unlocked phrase wallet only. Same gates as native TON. */
+export async function signTonJetton(args: TonJettonArgs): Promise<SignedTonTransfer> {
+  const kp = getSession();
+  const active = activeWallet(localStorage);
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
+  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
+  const mk = getMasterKey();
+  const sealed = mk ? sealedFor(localStorage, active.address) : null;
+  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
+  const signed = await sealedSignTonJetton(mk, sealed, args);
   if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
   return signed;
 }

@@ -73,6 +73,23 @@ export function assertTonSendCap(amountNano: bigint): void {
   if (amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
 }
 
+/**
+ * USDT jetton send policy the keystore signer enforces (jettons PR A). 50 USDT per send,
+ * in 6-decimal micro-units, roughly the 1 SOL / 75 TON beta caps. The signer also fixes
+ * the attached jetton gas at 0.1 TON (official TON transfer example; covers deploying the
+ * recipient's jetton wallet, excess returned on the successful path) — callers cannot
+ * raise either number.
+ */
+export const USDT_SEND_CAP = 50;
+export const USDT_SEND_CAP_UNITS = 50_000_000n;
+export const USDT_GAS_NANO = 100_000_000n; // 0.1 TON attached to the jetton wallet message
+
+/** The cap check the signer runs on the exact USDT micro-units it is about to sign. Throws, never clamps. */
+export function assertUsdtSendCap(amountUnits: bigint): void {
+  if (amountUnits <= 0n) throw new Error("Enter an amount above zero.");
+  if (amountUnits > USDT_SEND_CAP_UNITS) throw new Error(`Beta cap: up to ${USDT_SEND_CAP} USDT per send.`);
+}
+
 /** Optional comment: trimmed, or null when empty. Refuses over-long and control-character text. */
 export function checkTonComment(input: unknown): { ok: true; comment: string | null } | { ok: false; error: string } {
   if (input === undefined || input === null || input === "") return { ok: true, comment: null };
