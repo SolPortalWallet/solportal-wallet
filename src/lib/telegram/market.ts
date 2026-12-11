@@ -2,7 +2,7 @@
 /**
  * Telegram Market policy. Telegram gets its own TON-first Market, never the web's
  * multichain board: the Market tab is TON only, and Solana prices live secondarily
- * under Assets. TON reads its own expanded feed (/api/telegram-ton-market: the same
+ * under Tools for Solana. TON reads its own expanded feed (/api/telegram-ton-market: the same
  * GeckoTerminal TON pools without the web's Instaswap-swappable filter, because
  * jettons here are read-only); Solana still reads the shared /api/market-coins feed.
  * The web/dApp Market is unchanged. Either way the list is filtered again here by
@@ -15,10 +15,12 @@
  * opens the existing in-app Solana swap, with its Token Check, caps, fees and guards.
  */
 import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow } from "@/lib/vela/market-coins";
+import { tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { formatTiny, formatUsd } from "@/lib/vela/format";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
-/** The Market tab in Telegram always opens on TON. Solana is only reached from Assets. */
+/** The Market tab in Telegram always opens on TON. Solana is only reached from Tools for Solana. */
 export const TELEGRAM_MARKET_DEFAULT: TelegramMarketNetwork = "ton";
 
 /**
@@ -42,7 +44,10 @@ export function telegramMarketCoins(coins: readonly MarketCoin[], network: Teleg
   for (const coin of coins) {
     if (coin.network !== network) continue;
     if (!coin.native && !coin.address) continue;
-    const key = coin.native ? `${network}:native` : `${network}:${coin.address!.toLowerCase()}`;
+    // TON contracts arrive as EQ..., UQ... and raw forms of one account: canonical
+    // identity here too, so even the shared fallback list cannot draw a coin twice.
+    const contract = coin.address ? (network === "ton" ? (tonAddressIdentity(coin.address) ?? coin.address.toLowerCase()) : coin.address.toLowerCase()) : "";
+    const key = coin.native ? `${network}:native` : `${network}:${contract}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ ...coin, xchainTarget: null });
@@ -56,8 +61,14 @@ export function telegramMarketCoins(coins: readonly MarketCoin[], network: Teleg
 export function searchTelegramMarket(coins: readonly MarketCoin[], query: string): MarketCoin[] {
   const q = query.trim().toLowerCase();
   if (!q) return [...coins];
+  const identity = tonAddressIdentity(query.trim());
   return coins.filter(
-    (coin) => coin.symbol.toLowerCase().includes(q) || coin.name.toLowerCase().includes(q) || (coin.address ?? "").toLowerCase() === q,
+    (coin) =>
+      coin.symbol.toLowerCase().includes(q) ||
+      coin.name.toLowerCase().includes(q) ||
+      (coin.address ?? "").toLowerCase() === q ||
+      // A pasted EQ... address finds the row the feed listed as UQ... or raw, and back.
+      (identity !== null && coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === identity),
   );
 }
 
@@ -114,7 +125,7 @@ export function tonHomeMarketRows(coins: readonly MarketCoin[], query: string): 
  * the row sits below a divider, only for an unlocked wallet with a Solana account
  * (a private-key wallet counts, it has one), and never during a TON search. Locked,
  * loading and no-wallet states get no section at all, so no balance or address can
- * leak. A tap goes to Assets, never a swap, a Buy button or a link out.
+ * leak. A tap goes to Tools for Solana, never a swap, a Buy button or a link out.
  */
 export const SOL_HOME_ROW_ACTION = "assets" as const;
 /** Wrapped SOL mint: the price feed is asked by mint, never by symbol. */
@@ -143,4 +154,71 @@ export function solHomeQuote(body: unknown, now = Date.now()): SolHomeQuote {
   if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return none;
   const change = quote?.change24hPct;
   return { priceUsd: price, change24hPct: typeof change === "number" && Number.isFinite(change) ? change : null };
+}
+
+/** Existing in-repo logos. Local files only, never a hotlink or a symbol lookup. */
+export const TON_NATIVE_LOGO = "/tokens/ton.svg";
+export const SOL_HOME_LOGO = "/networks/sol.svg";
+
+/**
+ * Picture for one Telegram Market row. The native TON logo is earned by native
+ * identity on the TON network only, so a jetton calling itself TON or GRAM keeps its
+ * own feed picture (or initials) and can never inherit the real logo.
+ */
+export function telegramCoinLogo(coin: Pick<MarketCoin, "network" | "native" | "image">): string | null {
+  if (coin.network === "ton" && coin.native) return TON_NATIVE_LOGO;
+  return coin.image;
+}
+
+/**
+ * Telegram Market price. A positive price is never shown as zero: the old 8-decimal
+ * cap rendered FISH as $0.00000000 on the phone. Tiny prices use the app's own
+ * formatTiny (significant digits, "< 0.000000001" at the floor). Telegram only;
+ * the web Market keeps its own formatter untouched.
+ */
+export function telegramPriceText(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return "—";
+  if (value === 0) return "$0.00";
+  if (Math.abs(value) >= 0.01) return formatUsd(value);
+  const tiny = formatTiny(value);
+  return tiny.startsWith("< ") ? `< $${tiny.slice(2)}` : `$${tiny}`;
+}
+
+/** The /api/price single-mint answer, read only when it names the SOL mint (or names none, the route default). */
+export function solHomeQuoteSingle(body: unknown, now = Date.now()): SolHomeQuote {
+  const none: SolHomeQuote = { priceUsd: null, change24hPct: null };
+  if (!body || typeof body !== "object") return none;
+  const root = body as { at?: unknown; mint?: unknown; priceUsd?: unknown; change24hPct?: unknown };
+  if (typeof root.mint === "string" && root.mint !== SOL_HOME_MINT) return none;
+  if (typeof root.at === "number" && now - root.at > SOL_HOME_QUOTE_MAX_AGE_MS) return none;
+  if (typeof root.priceUsd !== "number" || !Number.isFinite(root.priceUsd) || root.priceUsd <= 0) return none;
+  return {
+    priceUsd: root.priceUsd,
+    change24hPct: typeof root.change24hPct === "number" && Number.isFinite(root.change24hPct) ? root.change24hPct : null,
+  };
+}
+
+export type SolHomeQuoteDeps = {
+  get: (url: string) => Promise<unknown>;
+  sleep: (ms: number) => Promise<void>;
+  now?: () => number;
+};
+
+/**
+ * One SOL quote with the same two existing routes More uses, bounded: batch prices,
+ * then the single-mint route (a separate cache and Jupiter call), then batch once
+ * more after a short wait. The phone showed "Price unavailable" because the row
+ * asked once and gave up on an empty upstream answer. No polling loop, no RPC, and
+ * a price is only ever a real fresh answer: stale or broken stays unavailable, and
+ * 24h only rides along when the answering route supplied it.
+ */
+export async function loadSolHomeQuote(deps: SolHomeQuoteDeps): Promise<SolHomeQuote> {
+  const now = deps.now ?? Date.now;
+  const batch = async () => solHomeQuote(await deps.get(`/api/prices?mints=${SOL_HOME_MINT}`).catch(() => null), now());
+  const first = await batch();
+  if (first.priceUsd !== null) return first;
+  const single = solHomeQuoteSingle(await deps.get(`/api/price?mint=${SOL_HOME_MINT}`).catch(() => null), now());
+  if (single.priceUsd !== null) return single;
+  await deps.sleep(1_500);
+  return batch();
 }

@@ -218,7 +218,7 @@ function MoreRoot() {
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   const allActions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void; on: boolean }> = [
-    { label: "Assets", art: "wallets", icon: WalletCards, tone: "emerald", run: () => setMore("assets"), on: show.assetsEntry },
+    { label: "Tools for Solana", art: "wallets", icon: WalletCards, tone: "emerald", run: () => setMore("assets"), on: show.assetsEntry },
     { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.buy },
     { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaStake },
     { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.xray },
@@ -283,7 +283,7 @@ function MoreRoot() {
 
         <SettingsGroup title="Wallet">
           {show.assetsEntry ? (
-            <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Assets" subtitle="Solana: wallet, SOL → TON, swap, stake, cleanup" onClick={() => setMore("assets")} />
+            <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
           ) : null}
           {show.xray ? (
           <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
@@ -448,7 +448,7 @@ function MoreRoot() {
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
             {telegram
-              ? "A non-custodial TON wallet in Telegram, in beta. Receive TON and see your balance and activity; sending TON is coming soon. Your keys stay on this phone, and the same recovery phrase opens your Solana wallet under Assets. SolPortal is not independently audited yet, so start small: Solana sends are capped at 1 SOL and swaps at 2 SOL during beta."
+              ? "A non-custodial TON wallet in Telegram, in beta. Receive TON and see your balance and activity; sending TON is coming soon. Your keys stay on this phone, and the same recovery phrase opens your Solana wallet under Tools for Solana. SolPortal is not independently audited yet, so start small: Solana sends are capped at 1 SOL and swaps at 2 SOL during beta."
               : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. The Playground (Demo) lets you practice with test SOL anytime."}
           </p>
           <p className="mt-4 flex gap-4 text-xs">

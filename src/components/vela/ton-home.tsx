@@ -152,8 +152,8 @@ export function TonHome() {
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
-          <TonHomeMarket onNative={() => setReceiving(true)} unlocked={net.unlocked} solAddress={net.mainnetAddress} />
-
+          {/* Secondary, but findable: the TON card, actions and banners stay first, then
+              this one row, then the TON Market. No Solana banner or promotion. */}
           <button
             type="button"
             onClick={() => setMore("assets")}
@@ -162,11 +162,13 @@ export function TonHome() {
           >
             <IconTile icon={WalletCards} tone="emerald" art="wallets" />
             <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">Assets</span>
-              <span className="block truncate text-xs text-muted">Solana wallet, SOL → TON, swap, stake, cleanup</span>
+              <span className="block text-sm font-semibold">Tools for Solana</span>
+              <span className="block truncate text-xs text-muted">Your Solana wallet and tools, inside the app</span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
           </button>
+
+          <TonHomeMarket onNative={() => setReceiving(true)} unlocked={net.unlocked} solAddress={net.mainnetAddress} />
 
           <p className="mt-4 flex gap-2 rounded-control border border-line bg-surface px-3 py-2.5 text-xs text-pretty text-muted" data-testid="ton-own-address-note">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />

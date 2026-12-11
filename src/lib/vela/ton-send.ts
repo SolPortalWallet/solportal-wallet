@@ -11,6 +11,9 @@
  */
 export { TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 import { validateTonAddress } from "./xchain.ts";
+import { tonAddressIdentity } from "./ton-parse.ts";
+
+export { tonAddressIdentity };
 
 /**
  * The recipient of a TON send. Same format check as cross-chain delivery (validateTonAddress),
@@ -66,19 +69,6 @@ export function tonBounceFlag(bounceable: boolean, destinationState: TonAccountS
   return destinationState === "active" || destinationState === "frozen";
 }
 
-/** Friendly or raw TON address -> "0:<hex>" identity, for comparing forms of the same account. */
-export function tonAddressIdentity(value: string): string | null {
-  const v = value.trim();
-  if (/^0:[0-9a-fA-F]{64}$/.test(v)) return v.toLowerCase();
-  if (v.length !== 48) return null;
-  try {
-    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 36 || bin.charCodeAt(1) !== 0) return null;
-    let hex = "";
-    for (let i = 2; i < 34; i++) hex += bin.charCodeAt(i).toString(16).padStart(2, "0");
-    return `0:${hex}`;
-  } catch { return null; }
-}
 
 /** Balance must cover the amount plus the fee reserve. All nanotons, no floats. */
 export function tonBalanceCheck(amountNano: bigint, balanceNano: bigint): { ok: true } | { ok: false; error: string } {

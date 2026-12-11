@@ -1,7 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
+import { imageRetryDelayMs, imageRetrySrc } from "@/lib/vela/image-retry";
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
 
@@ -38,6 +39,36 @@ export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconTyp
   );
 }
 
+
+/**
+ * One decoration picture with bounded retries (lib/vela/image-retry.ts): a single
+ * WebView or service-worker failure is not permanent, a missing picture still fails
+ * soft after two retries. `key` remounts the img per attempt so the browser really
+ * asks again; the box never changes size, so nothing shifts.
+ */
+export function useRetryingImage(src: string | null) {
+  const [attempt, setAttempt] = useState(0);
+  const [failed, setFailed] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    setAttempt(0);
+    setFailed(false);
+    return () => {
+      if (timer.current) clearTimeout(timer.current);
+    };
+  }, [src]);
+  const onError = () => {
+    const delay = imageRetryDelayMs(attempt);
+    if (delay === null) {
+      setFailed(true);
+      return;
+    }
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = setTimeout(() => setAttempt((n) => n + 1), delay);
+  };
+  return { src: src ? imageRetrySrc(src, attempt) : null, attempt, failed, onError };
+}
+
 /**
  * Engraved art tile. Decoration fails soft: if the picture cannot load (seen on device in
  * Telegram's WebView, where the same files had just loaded on the screen before), the row keeps
@@ -46,7 +77,8 @@ export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconTyp
  * onError; currentSrc keeps it from firing on a lazy picture the browser has not asked for yet.
  */
 function ArtTile({ src, icon: Icon, tone, size }: { src: string; icon: IconType; tone: Tone; size: "md" | "lg" }) {
-  const [failed, setFailed] = useState(false);
+  const image = useRetryingImage(src);
+  const failed = image.failed;
   const box = size === "lg" ? "size-14 rounded-2xl" : "size-10 rounded-xl";
   if (failed) {
     return (
@@ -57,17 +89,21 @@ function ArtTile({ src, icon: Icon, tone, size }: { src: string; icon: IconType;
   }
   return (
     <img
-      src={src}
+      key={image.attempt}
+      src={image.src ?? src}
       alt=""
       aria-hidden
       width={size === "lg" ? 56 : 40}
       height={size === "lg" ? 56 : 40}
-      loading="lazy"
+      // Eager, not lazy: these are 5 KB tiles, and a lazy picture below the fold can
+      // report complete with no pixels in a WebView, which read as a failure and left
+      // the Assets row a plain glyph while the same art loaded on visible screens.
+      loading="eager"
       decoding="async"
       draggable={false}
-      onError={() => setFailed(true)}
+      onError={image.onError}
       ref={(node) => {
-        if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailed(true);
+        if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
       }}
       className={`${box} shrink-0 object-cover shadow-[0_2px_10px_rgba(224,184,106,0.18)]`}
     />

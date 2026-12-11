@@ -20,7 +20,7 @@
  */
 import { isMarketTab, type MarketTab } from "@/lib/vela/market-coins";
 import { geckoUrl, loadGeckoFirstPage, loadMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
-import { expandedTonJettons, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
+import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
 
 const FEED_TTL_MS = 120_000;
 const PAGE_TTL_MS = 300_000;
@@ -89,7 +89,7 @@ async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<Marke
     deps.shared(tab).catch(() => null),
   ]);
   const jettons = expandedTonJettons([first, second].filter((page) => page !== null));
-  const native = shared?.coins.find((coin) => coin.network === "ton" && coin.native) ?? null;
+  const native = telegramNativeTon(shared?.coins ?? []);
   if (jettons.length) {
     return {
       network: "ton",
@@ -104,7 +104,7 @@ async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<Marke
   }
   // GeckoTerminal gave nothing usable: the shared filtered TON list is still real prices.
   if (shared && shared.coins.length) {
-    return { ...shared, network: "ton", tab, networks: [], coins: shared.coins.map((coin) => ({ ...coin, xchainTarget: null })) };
+    return { ...shared, network: "ton", tab, networks: [], coins: shared.coins.filter((coin) => !coin.native || coin.xchainTarget === "ton.ton").map((coin) => ({ ...coin, xchainTarget: null })) };
   }
   return { network: "ton", tab, coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] };
 }

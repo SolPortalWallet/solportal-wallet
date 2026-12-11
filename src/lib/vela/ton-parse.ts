@@ -141,3 +141,22 @@ export function parseClientTonTxs(json: unknown): TonTx[] | null {
       (t.counterparty === null || (typeof t.counterparty === "string" && /^[A-Za-z0-9_\-+/:]{1,80}$/.test(t.counterparty))),
   );
 }
+
+/**
+ * Friendly or raw TON address -> "0:<hex>" identity, for comparing forms of the same account.
+ * The same contract legitimately appears as EQ... (bounceable), UQ... (non-bounceable) and
+ * raw 0:<hex>: only the tag byte and checksum differ, so identity is workchain + account hash.
+ * Lives here (pure) so the send panel and the Telegram Market can share it without a chunk cycle.
+ */
+export function tonAddressIdentity(value: string): string | null {
+  const v = value.trim();
+  if (/^0:[0-9a-fA-F]{64}$/.test(v)) return v.toLowerCase();
+  if (v.length !== 48) return null;
+  try {
+    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
+    if (bin.length !== 36 || bin.charCodeAt(1) !== 0) return null;
+    let hex = "";
+    for (let i = 2; i < 34; i++) hex += bin.charCodeAt(i).toString(16).padStart(2, "0");
+    return `0:${hex}`;
+  } catch { return null; }
+}

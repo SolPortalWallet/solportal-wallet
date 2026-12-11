@@ -1,9 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { expandedTonJettons, telegramTonMarketCoins } from "./ton-market.ts";
+import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "./ton-market.ts";
 import { clearTelegramTonMarketCache, loadTelegramTonMarket, type TelegramTonMarketDeps } from "./ton-market.server.ts";
-import { searchTelegramMarket, showSolHomeRow, solHomeQuote, SOL_HOME_MINT, SOL_HOME_ROW_ACTION, telegramMarketAction, telegramMarketUrl } from "./market.ts";
+import { loadSolHomeQuote, searchTelegramMarket, showSolHomeRow, solHomeQuote, SOL_HOME_LOGO, SOL_HOME_MINT, SOL_HOME_ROW_ACTION, telegramCoinLogo, telegramMarketAction, telegramMarketCoins, telegramMarketUrl, telegramPriceText, TON_NATIVE_LOGO } from "./market.ts";
 import { filterSwappable, type MarketCoin } from "@/lib/vela/market-coins";
 import { indexInstaswap } from "@/lib/vela/instaswap-match";
 import type { MarketCoinFeed } from "@/lib/vela/market-feed.server";
@@ -134,5 +134,59 @@ describe("telegram expanded TON market", () => {
     assert.deepEqual(solHomeQuote(null, now), { priceUsd: null, change24hPct: null });
     // Symbol-only answers are never read: the quote is keyed by mint.
     assert.deepEqual(solHomeQuote({ at: now, prices: { SOL: { priceUsd: 1, change24hPct: 1 } } }, now), { priceUsd: null, change24hPct: null });
+  });
+
+  const EQ = "EQChoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhodWi";
+  const UQ = "UQChoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoaGhoYhn";
+  const RAW = "0:a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1";
+
+  it("EQ, UQ and raw forms of one contract are one row; same symbol, other contract stays", () => {
+    const jettons = expandedTonJettons([
+      page([{ address: EQ, symbol: "FISH", price: "0.0000000042", reserve: "5000" }, { address: "EQother", symbol: "FISH" }]),
+      page([{ address: UQ, symbol: "FISH", price: "0.0000000051", reserve: "90000" }, { address: RAW, symbol: "FISH", reserve: "6000" }]),
+    ]);
+    assert.equal(jettons.length, 2);
+    assert.equal(jettons[0]?.priceUsd, 0.0000000051); // most liquid pool
+    assert.equal(jettons[0]?.rank, 0); // earlier source rank
+    assert.equal(telegramMarketCoins(jettons, "ton").length, 2);
+    assert.equal(searchTelegramMarket(jettons, EQ)[0]?.address, UQ); // any encoding finds it
+    assert.equal(searchTelegramMarket(jettons, RAW).length, 1);
+  });
+
+  it("native is ton.ton exactly: GRAM is never renamed or shown, copycats get no logo", () => {
+    const gram = { ...native, id: "ton:native:GRAM", symbol: "GRAM", name: "Gram", xchainTarget: "ton.gram" };
+    assert.equal(telegramNativeTon([gram, native])?.symbol, "TON");
+    assert.equal(telegramNativeTon([gram]), null);
+    assert.deepEqual(telegramTonMarketCoins(gram, []), []);
+    assert.equal(telegramCoinLogo(native), TON_NATIVE_LOGO);
+    assert.equal(telegramCoinLogo({ network: "ton", native: false, image: null }), null);
+    assert.equal(telegramCoinLogo({ network: "ton", native: false, image: "https://img.example/f.png" }), "https://img.example/f.png");
+    assert.equal(SOL_HOME_LOGO, "/networks/sol.svg");
+  });
+
+  it("tiny positive prices never render as zero", () => {
+    assert.equal(telegramPriceText(0.76), "$0.76");
+    assert.ok(!/^\$0\.0+$/.test(telegramPriceText(0.0000000042)));
+    assert.match(telegramPriceText(0.0000000042), /42/);
+    assert.equal(telegramPriceText(1e-12), "< $0.000000001");
+    assert.equal(telegramPriceText(0), "$0.00");
+    assert.equal(telegramPriceText(null), "—");
+  });
+
+  it("SOL quote: batch, then single fallback, then one delayed retry; stale never shown", async () => {
+    const now = 1_000_000;
+    const good = { at: now, prices: { [SOL_HOME_MINT]: { priceUsd: 57.5, change24hPct: -1.2 } } };
+    const run = (answers: unknown[]) => {
+      const urls: string[] = []; let sleeps = 0;
+      return loadSolHomeQuote({ get: async (u) => { urls.push(u); return answers[urls.length - 1] ?? null; },
+        sleep: async () => { sleeps += 1; }, now: () => now }).then((q) => ({ q, urls, sleeps }));
+    };
+    let r = await run([good]); assert.equal(r.q.priceUsd, 57.5); assert.equal(r.urls.length, 1);
+    r = await run([null, { mint: SOL_HOME_MINT, priceUsd: 58, at: now }]);
+    assert.deepEqual(r.q, { priceUsd: 58, change24hPct: null }); assert.match(r.urls[1]!, /\/api\/price\?/);
+    r = await run([null, { mint: "Other", priceUsd: 9, at: now }, good]);
+    assert.equal(r.q.priceUsd, 57.5); assert.equal(r.sleeps, 1); assert.equal(r.urls.length, 3);
+    r = await run([{ at: now - 999999, prices: good.prices }, { mint: SOL_HOME_MINT, priceUsd: 58, at: now - 999999 }, null]);
+    assert.deepEqual(r.q, { priceUsd: null, change24hPct: null });
   });
 });
