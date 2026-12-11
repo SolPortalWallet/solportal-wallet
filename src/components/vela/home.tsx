@@ -20,11 +20,11 @@ import { HomeBanners } from "@/components/vela/explore-banners";
 import { BackupNudge } from "@/components/vela/backup";
 import { MainnetHome } from "@/components/vela/mainnet-home";
 import { CardNetworkBadge, NetworkPill } from "@/components/vela/mainnet-ui";
-import { needsPlaygroundWallet, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
+import { homeScreen, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
-import { useVisibility } from "@/lib/telegram/mode";
+import { useTelegramMode } from "@/lib/telegram/mode";
 
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
@@ -34,19 +34,29 @@ export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
   const wallet = useVela((state) => state.wallet);
   const net = useWalletNetwork();
-  const show = useVisibility();
-  // Telegram mode: TON-first Home for the Mainnet Wallet (Telegram only allows TON in Mini Apps).
-  if (show.tonHome && net.mainnetAddress)
+  const telegram = useTelegramMode();
+  // One pure rule (homeScreen): Telegram is the TON Home or blank, never a watched, Solana or demo
+  // Home; the web keeps its old order, blank included, so sandbox balances never flash while the
+  // Mainnet Wallet is still being read on this device.
+  const screen = homeScreen({
+    telegram,
+    mainnetAddress: Boolean(net.mainnetAddress),
+    watching: Boolean(watchAddress),
+    network: net.network,
+    ready: net.ready,
+    vaultHint: !net.ready ? hasMainnetVault() : false,
+    sandboxWallet: Boolean(wallet),
+  });
+  if (screen === "ton")
     return (
       <Suspense fallback={<div className="px-5 pt-5 pb-6" />}>
         <TonHome />
       </Suspense>
     );
-  if (watchAddress) return <WatchedHome address={watchAddress} />;
-  if (net.network === "mainnet" && net.mainnetAddress) return <MainnetHome net={net} />;
-  // Avoid flashing sandbox balances while the Mainnet Wallet is still being read on this device.
-  if (!net.ready && hasMainnetVault()) return <div className="px-5 pt-5 pb-6" />;
-  if (needsPlaygroundWallet({ network: net.network, sandboxWallet: Boolean(wallet), watching: false })) return <PlaygroundEmptyHome net={net} />;
+  if (screen === "blank") return <div className="px-5 pt-5 pb-6" />;
+  if (screen === "watch" && watchAddress) return <WatchedHome address={watchAddress} />;
+  if (screen === "mainnet") return <MainnetHome net={net} />;
+  if (screen === "playground-empty") return <PlaygroundEmptyHome net={net} />;
   return <SandboxHome net={net} />;
 }
 

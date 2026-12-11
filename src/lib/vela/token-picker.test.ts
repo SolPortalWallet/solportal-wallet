@@ -138,3 +138,33 @@ describe("Other networks section", () => {
     assert.deepEqual(ids("usdt"), ["eth.usdt", "bsc.usdt"]);
   });
 });
+
+describe("TON-only picker", () => {
+  const tonIds = (q: string, side: "in" | "out" = "out") => tonPickerRows(side, q, true).map((t) => t.id);
+  const otherIds = (q: string, side: "in" | "out" = "out") => otherChainPickerRows(side, q, true).map((t) => t.id);
+
+  it("finds native TON by the queries that match it, on the receive side only", () => {
+    // Same matching as matchTonCoins: symbol, name or alias, exact or prefix, 2+ characters.
+    for (const q of ["to", "ton", "TON", "$TON", "toncoin", "Toncoin"]) assert.deepEqual(tonIds(q), ["ton.ton"], q);
+    assert.deepEqual(tonIds("ton", "in"), [], "the pay side of the TON route is always SOL");
+    assert.deepEqual(otherIds("ton"), []);
+  });
+
+  it("gram, usdt, eth and btc offer no cross-chain rows at all", () => {
+    // "gram" / "usdt" match only GRAM / USDT on TON and "eth" / "btc" only other networks,
+    // so none of them may surface a row here, native TON included.
+    for (const q of ["gram", "gr", "usdt", "tether", "eth", "ethereum", "btc", "bitcoin", "bnb", "usdc", "base"]) {
+      assert.deepEqual(tonIds(q), [], `ton ${q}`);
+      assert.deepEqual(otherIds(q), [], `other ${q}`);
+      assert.deepEqual(tonIds(q, "in"), [], `ton pay side ${q}`);
+      assert.deepEqual(otherIds(q, "in"), [], `other pay side ${q}`);
+    }
+  });
+
+  it("leaves the web picker unchanged when TON-only is off", () => {
+    assert.deepEqual(tonPickerRows("out", "gram", false).map((t) => t.id), ["ton.gram"]);
+    assert.deepEqual(tonPickerRows("out", "usdt", false).map((t) => t.id), ["ton.usdt"]);
+    assert.deepEqual(otherChainPickerRows("out", "eth", false).map((t) => t.id), ["eth.eth", "base.eth", "eth.usdc", "eth.usdt"]);
+    assert.deepEqual(otherChainPickerRows("out", "btc", false).map((t) => t.id), ["btc.btc"]);
+  });
+});

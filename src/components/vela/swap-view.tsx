@@ -27,7 +27,7 @@ import { useSwapQuote } from "@/lib/vela/use-swap-quote";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { PracticeXchainPanel } from "@/components/vela/practice-xchain";
-import type { XchainDestination } from "@/lib/vela/xchain-targets";
+import { TON_ONLY_XCHAIN_ID, type XchainDestination } from "@/lib/vela/xchain-targets";
 import { TokenPicker } from "@/components/vela/token-picker";
 import { needsPlaygroundWallet, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
@@ -70,6 +70,7 @@ export function SwapView() {
   const setMore = useVela((state) => state.setMore);
   // Telegram mode: no "Add funds with card" (Buy is hidden there).
   const show = useVisibility();
+  const telegram = show.tonHome;
   const amountRef = useRef<HTMLInputElement>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [inTok, setInTok] = useState<CustomToken>(() => defaultToken("SOL"));
@@ -374,7 +375,8 @@ export function SwapView() {
     status === "live" ? "Live" : status === "estimated" ? "Estimated" : status === "loading" || pending ? "Fetching quote…" : "Enter an amount";
 
   // Playground side with no Playground wallet (mainnet-only device): no demo balances to swap.
-  if (!net.ready && !wallet && !watchAddress) return <div className="px-5 pt-5 pb-6" />;
+  // Telegram waits for the network too, so a sandbox swap screen never flashes there.
+  if (!net.ready && (telegram || (!wallet && !watchAddress))) return <div className="px-5 pt-5 pb-6" />;
   if (needsPlaygroundWallet({ network: net.network, sandboxWallet: Boolean(wallet), watching: Boolean(watchAddress) }))
     return (
       <div className="px-5 pt-5 pb-6">
@@ -423,7 +425,7 @@ export function SwapView() {
         {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
       </p>
 
-      {!onMainnet && wallet && !watchAddress ? (
+      {!telegram && !onMainnet && wallet && !watchAddress ? (
         <button
           type="button"
           data-testid="xchain-practice-open"
@@ -637,7 +639,7 @@ export function SwapView() {
         />
       ) : null}
 
-      {practiceXchain !== undefined && !onMainnet ? (
+      {!telegram && practiceXchain !== undefined && !onMainnet ? (
         <Overlay label="Swap to other chains (practice)" surface="plain" onClose={() => setPracticeXchain(undefined)}>
           <PracticeXchainPanel simulatedSol={holdings.SOL ?? 0} initialTarget={practiceXchain ?? undefined} onClose={() => setPracticeXchain(undefined)} />
         </Overlay>
@@ -659,7 +661,10 @@ export function SwapView() {
         <TokenPicker
           side={picking}
           onSelect={pick}
+          tonOnly={telegram}
           onPickTon={(target) => {
+            // Telegram: mainnet SOL → native TON only; anything else is refused, picker and all.
+            if (telegram && !(onMainnet && target.id === TON_ONLY_XCHAIN_ID)) return;
             // Coins on TON and other networks don't go through Jupiter: hand off to the mainnet wallet's Swap to other chains (Instaswap) screen.
             setPicking(null);
             // Playground: the practice sheet (simulated; never creates an order or sends SOL).

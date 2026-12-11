@@ -13,6 +13,8 @@ import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
 import type { MainnetWalletRef } from "@/lib/vela/mainnet";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+// Detection only (mini-app.ts imports nothing), so this can't cycle back through telegram/mode.ts.
+import { openedInTelegram } from "@/lib/telegram/mini-app";
 
 export type WalletNetwork = "mainnet" | "sandbox";
 export type NetworkPreference = WalletNetwork | null;
@@ -21,9 +23,16 @@ export type NetworkPreference = WalletNetwork | null;
 export const NETWORK_PREF_KEY = "solportal.network.pref.v1";
 const PREF_EVENT = "solportal:network-pref";
 
-/** Pure rule: mainnet whenever a Mainnet Wallet exists, unless the user picked the sandbox. */
-export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference }): WalletNetwork {
+/**
+ * Pure rule: mainnet whenever a Mainnet Wallet exists, unless the user picked the sandbox.
+ * Telegram has no Playground: with a Mainnet Wallet it is always mainnet, whatever preference the
+ * web left on this device (the stored preference itself is never rewritten here, so the web still
+ * finds its own pick). With no Mainnet Wallet this stays "sandbox" internally; the app gate
+ * (appGate) is what keeps Telegram on wallet set up instead of ever showing that sandbox.
+ */
+export function resolveNetwork(input: { vaultExists: boolean; preference: NetworkPreference; telegram?: boolean }): WalletNetwork {
   if (!input.vaultExists) return "sandbox";
+  if (input.telegram) return "mainnet";
   return input.preference === "sandbox" ? "sandbox" : "mainnet";
 }
 
@@ -34,6 +43,19 @@ export function resolveNetwork(input: { vaultExists: boolean; preference: Networ
  */
 export function showWalletApp(input: { sandboxWallet: boolean; watching: boolean; mainnetVault: boolean }): boolean {
   return input.sandboxWallet || input.watching || input.mainnetVault;
+}
+
+export type AppGate = "app" | "telegram-setup" | "onboarding";
+
+/**
+ * Pure rule for the whole app gate. Telegram opens the tabbed app only for a real Mainnet Wallet:
+ * a Playground wallet or a watched address left on this device by the web never opens it there,
+ * and without a Mainnet Wallet Telegram gets its own TON-first set up (no Practice mode, no Watch).
+ * Outside Telegram this is exactly showWalletApp, as before.
+ */
+export function appGate(input: { telegram: boolean; sandboxWallet: boolean; watching: boolean; mainnetVault: boolean }): AppGate {
+  if (input.telegram) return input.mainnetVault ? "app" : "telegram-setup";
+  return showWalletApp(input) ? "app" : "onboarding";
 }
 
 /**
@@ -51,6 +73,33 @@ export function mainnetVaultPresent(input: { ready: boolean; vault: boolean; hin
  */
 export function needsPlaygroundWallet(input: { network: WalletNetwork; sandboxWallet: boolean; watching: boolean }): boolean {
   return input.network === "sandbox" && !input.sandboxWallet && !input.watching;
+}
+
+export type HomeScreen = "ton" | "blank" | "watch" | "mainnet" | "playground-empty" | "sandbox";
+
+/**
+ * Pure rule for which Home renders. Telegram is TON or nothing: the TON Home once the Mainnet
+ * Wallet's address is read, blank until then, so a watched address, a Playground wallet or a
+ * stale sandbox preference can never put a Solana or demo Home inside Telegram. Outside Telegram
+ * this is the order Home always had: watched address, Mainnet Wallet, blank while a Mainnet
+ * Wallet on this device is still being read (`vaultHint`), the no-Playground-wallet prompt, then
+ * the sandbox.
+ */
+export function homeScreen(input: {
+  telegram: boolean;
+  mainnetAddress: boolean;
+  watching: boolean;
+  network: WalletNetwork;
+  ready: boolean;
+  vaultHint: boolean;
+  sandboxWallet: boolean;
+}): HomeScreen {
+  if (input.telegram) return input.mainnetAddress ? "ton" : "blank";
+  if (input.watching) return "watch";
+  if (input.network === "mainnet" && input.mainnetAddress) return "mainnet";
+  if (!input.ready && input.vaultHint) return "blank";
+  if (needsPlaygroundWallet({ network: input.network, sandboxWallet: input.sandboxWallet, watching: false })) return "playground-empty";
+  return "sandbox";
 }
 
 /**
@@ -210,8 +259,12 @@ export function useWalletNetwork(): WalletNetworkState {
   const [keypair, setKeypair] = useState<Keypair | null>(null);
   const [pref, setPref] = useState<NetworkPreference>(null);
   const [ready, setReady] = useState(false);
+  const [telegram, setTelegram] = useState(false);
 
   useEffect(() => {
+    // Read synchronously at the start of the effect, before the lazy mainnet module can resolve,
+    // so the first render that knows about a vault already resolves Telegram to mainnet.
+    setTelegram(openedInTelegram());
     let live = true;
     let off: (() => void) | undefined;
     const readPref = () => setPref(readPreference());
@@ -254,7 +307,8 @@ export function useWalletNetwork(): WalletNetworkState {
     setPref(network);
   }, []);
 
-  const network = resolveNetwork({ vaultExists: Boolean(vault), preference: pref });
+  // Telegram ignores the stored preference (see resolveNetwork) without ever overwriting it.
+  const network = resolveNetwork({ vaultExists: Boolean(vault), preference: pref, telegram });
   return {
     ready,
     network,

@@ -6,6 +6,7 @@ import { dappByHost, dappById, normalizeHost } from "@/lib/vela/dapps";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
+import { sheetAllowed, useTelegramMode } from "@/lib/telegram/mode";
 import { tokenBySymbol, walletTokens } from "@/lib/vela/tokens";
 import { AssetSheet } from "@/components/vela/asset-sheet";
 import { CardSkinSheet } from "@/components/vela/balance-card";
@@ -16,7 +17,11 @@ import { DangerButton, GhostButton, Overlay, PercentChips, percentAmount, Primar
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
   const hasPlayground = useVela((state) => Boolean(state.wallet));
+  const telegram = useTelegramMode();
   if (!sheet) return null;
+  // Telegram: only Card style (see sheetAllowed). A refused sheet renders nothing at all, however
+  // it was opened, so no Playground, dApp or coin sheet can appear in the Mini App.
+  if (!sheetAllowed(sheet, telegram)) return null;
   // Simulated send / receive act on the Playground wallet; a mainnet-only device has none.
   if ((sheet.kind === "send" || sheet.kind === "receive") && !hasPlayground) return <PlaygroundOnlySheet />;
   if (sheet.kind === "sign") return <SignSheet intent={sheet.intent} />;

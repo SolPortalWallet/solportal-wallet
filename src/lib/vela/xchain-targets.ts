@@ -123,6 +123,24 @@ export function destinationForTarget(id: XchainTargetId): XchainDestination {
   return { id: t.id, chain: t.chain, symbol: t.symbol, name: t.name, native: t.native };
 }
 
+/** The only cross-chain destination a TON-only panel (Telegram) may quote, create or show. */
+export const TON_ONLY_XCHAIN_ID = "ton.ton";
+
+const TON_ONLY_DESTINATION: XchainDestination = destinationForTarget(TON_ONLY_XCHAIN_ID);
+
+/**
+ * Destination a cross-chain panel actually works on. TON-only always returns the same TON
+ * destination, whatever was picked or handed over; otherwise the picked destination, untouched.
+ */
+export function xchainPanelDestination(picked: XchainDestination, tonOnly = false): XchainDestination {
+  return tonOnly ? TON_ONLY_DESTINATION : picked;
+}
+
+/** May a panel show or act on this stored destination id? TON-only accepts exactly "ton.ton". */
+export function xchainPanelIdAllowed(id: unknown, tonOnly = false): boolean {
+  return !tonOnly || id === TON_ONLY_XCHAIN_ID;
+}
+
 /** True when the string names one of the destination networks. */
 export function isXchainChainId(v: string): v is XchainChainId {
   return (XCHAIN_CHAIN_IDS as readonly string[]).includes(v);

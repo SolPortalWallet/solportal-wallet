@@ -113,7 +113,11 @@ export function MoreView() {
     if (staleSandbox) setNetwork("mainnet");
   }, [staleSandbox, setNetwork]);
 
-  // Telegram mode: pages it hides (Buy, Sites, Invite…) never open there, even from a deep link; Assets
+  // Telegram until the vault is read: blank, every page. The network still reads "sandbox" then, and
+  // no Playground prompt, demo profile or demo row may flash in the Mini App.
+  if (telegram && !ready) return <div className="px-5 pt-5 pb-6" />;
+
+  // Telegram mode: only its allowlist opens there, even from a deep link or a stale route; Assets
   // opens only there.
   if (!moreRouteAllowed(more, telegram)) return <MoreRoot />;
   if (more === "assets") return <TelegramAssetsPage />;
@@ -193,10 +197,13 @@ function MoreRoot() {
   // Telegram mode: TON-first. Solana lives one tap away under Assets (in-app only); dapp connections, Buy,
   // Invite, the outside-wallet Incinerator and other Solana extras are hidden.
   const show = useVisibility();
-  const { network: buyNetwork, vault: mainnetVault, mainnetName, practice, setNetwork } = useWalletNetwork();
+  const telegram = useTelegramMode();
+  const { network: buyNetwork, ready, vault: mainnetVault, mainnetName, walletCount, practice, setNetwork } = useWalletNetwork();
   const onMainnet = buyNetwork === "mainnet";
-  // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden.
-  const mainnetOnly = !wallet && !watchAddress && Boolean(mainnetVault);
+  // Mainnet-only device: the profile is the Mainnet Wallet and sandbox numbers stay hidden. In
+  // Telegram the profile is the Mainnet Wallet whenever there is one, even if the web also left a
+  // Playground wallet or a watched address on this device.
+  const mainnetOnly = Boolean(mainnetVault) && (telegram || (!wallet && !watchAddress));
 
   const watching = activeAccount?.kind === "watch" || (!activeAccount && Boolean(watchAddress));
   const stakedUsd = useMemo(() => {
@@ -217,9 +224,14 @@ function MoreRoot() {
     { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch"), on: show.solanaExtras },
     { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites"), on: show.dappConnections },
     { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support"), on: true },
-    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: true },
+    // The guide teaches Solana (swaps, dApps, cleanup): web only.
+    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: !telegram },
   ];
   const actions = allActions.filter((a) => a.on);
+
+  // This root reads the vault itself, so it can mount before its own read lands: in Telegram stay
+  // blank until then rather than show a Demo badge, demo profile, Revenue or Erase demo wallet.
+  if (telegram && !ready) return <div className="px-5 pt-5 pb-6" />;
 
   return (
     <div className="pb-10">
@@ -227,7 +239,7 @@ function MoreRoot() {
         <h1 className="text-xl font-semibold tracking-tight">More</h1>
         {buyNetwork === "mainnet" ? (
           <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
-        ) : (
+        ) : telegram ? null : (
           <span className="rounded-full border border-[#5fd4c4]/60 bg-[#5fd4c4]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fd4c4] uppercase">Demo</span>
         )}
       </div>
@@ -343,8 +355,13 @@ function MoreRoot() {
 
         <SettingsGroup title="Help">
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-          <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
+          {/* The Solana guide and the Flight manual are web only (blueprint isn't on Telegram's allowlist either). */}
+          {telegram ? null : (
+            <>
+              <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
+              <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
+            </>
+          )}
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
           {mainnetVault && show.practiceMode ? (
             <SettingsRow
@@ -369,17 +386,26 @@ function MoreRoot() {
             subtitle={onMainnet ? "Password, Face ID, drainer protection" : wallet?.phrase ? "Recovery phrase, drainer preview" : "Passkey recovery, drainer preview"}
             onClick={() => setMore("security")}
           />
-          <SettingsRow art="wallets" icon={WalletCards} tone="slate" title="Manage wallets" subtitle="Switch, add, rename, or remove" value={accounts.length || undefined} onClick={() => setSheet({ kind: "wallets" })} />
+          {/* Telegram: the demo wallets sheet never opens there, so this goes to the Mainnet Wallet
+              page, where the real wallets switch and are added. */}
+          <SettingsRow
+            art="wallets" icon={WalletCards}
+            tone="slate"
+            title="Manage wallets"
+            subtitle={telegram ? "Switch or add a wallet" : "Switch, add, rename, or remove"}
+            value={(telegram ? walletCount : accounts.length) || undefined}
+            onClick={() => (telegram ? setMore("mainnet") : setSheet({ kind: "wallets" }))}
+          />
           <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
         </SettingsGroup>
 
-        {onMainnet ? null : (
+        {onMainnet || telegram ? null : (
           <SettingsGroup title="Owner">
             <SettingsRow art="revenue" icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
           </SettingsGroup>
         )}
 
-        {wallet && !onMainnet ? (
+        {wallet && !onMainnet && !telegram ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
             <SettingsRow icon={Trash2} tone="red" title="Erase demo wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
@@ -408,7 +434,7 @@ function MoreRoot() {
         </p>
       </div>
 
-      {learn ? <LearnGuide onClose={() => setLearn(false)} /> : null}
+      {learn && !telegram ? <LearnGuide onClose={() => setLearn(false)} /> : null}
       {about ? (
         <Overlay label="About SolPortal" onClose={() => setAbout(false)}>
           <div className="flex items-center gap-3">
@@ -419,7 +445,9 @@ function MoreRoot() {
             </div>
           </div>
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
-            A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. The Playground (Demo) lets you practice with test SOL anytime.
+            {telegram
+              ? "A non-custodial TON wallet in Telegram, in beta. Receive TON and see your balance and activity; sending TON is coming soon. Your keys stay on this phone, and the same recovery phrase opens your Solana wallet under Assets. SolPortal is not independently audited yet, so start small: Solana sends are capped at 1 SOL and swaps at 2 SOL during beta."
+              : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. The Playground (Demo) lets you practice with test SOL anytime."}
           </p>
           <p className="mt-4 flex gap-4 text-xs">
             <a href="/terms.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Terms of Service</a>

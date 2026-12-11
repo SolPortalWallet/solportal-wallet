@@ -8,7 +8,6 @@ import { useVela, type WalletMode } from "@/lib/vela/store";
 import { GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { BackupPrompt } from "@/components/vela/backup";
 import { WatchAddressForm } from "@/components/vela/watch-address";
-import { MainnetBadge } from "@/components/vela/mainnet-ui";
 import { PageBar } from "@/components/vela/more-ui";
 
 // The real Mainnet Wallet set up (warning, create / import, password). Same component More → Mainnet
@@ -352,6 +351,65 @@ export function Onboarding() {
           </div>
         </>
       ) : null}
+    </div>
+  );
+}
+
+/**
+ * Set up inside Telegram: TON-first, and only a real wallet. No Practice mode, no Watch, no X-ray
+ * link, because the Mini App opens the app for a Mainnet Wallet alone (see appGate). Creating or
+ * importing is the same lazy MainnetPage the web uses, in its TON-first wording, so keys and vault
+ * logic still live in one place; once the wallet is saved the gate sees the vault and opens Home.
+ */
+export function TelegramOnboarding() {
+  const [started, setStarted] = useState(false);
+
+  if (started) {
+    return (
+      <Suspense fallback={<PageBar title="Set up your TON wallet" onBack={() => setStarted(false)} />}>
+        <MainnetPage tonFirst onExit={() => setStarted(false)} />
+      </Suspense>
+    );
+  }
+
+  return (
+    <div className="flex h-full flex-col overflow-y-auto px-5 pt-8 pb-8">
+      <div className="mb-8 flex items-center gap-3">
+        <Mark className="size-11" />
+        <div>
+          <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
+          <p className="font-mono text-xs text-muted">Non-custodial · TON</p>
+        </div>
+      </div>
+
+      <p className="text-sm font-medium text-[#e0b86a]">Welcome 👋</p>
+      <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">Your TON wallet in Telegram.</h1>
+      <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
+        A non-custodial TON wallet: receive TON, and see your balance and activity. No sign-up, no email, and your keys stay on this phone.
+      </p>
+      <div className="mt-6 flex gap-3 rounded-card border border-line bg-surface p-4">
+        <ShieldAlert className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
+        <p className="text-sm leading-relaxed text-pretty text-fg">
+          SolPortal is in beta and not independently audited yet, so start small. Sending TON is coming soon.
+        </p>
+      </div>
+      <div className="mt-6 flex flex-col gap-3">
+        <ChoiceCard
+          testId="choose-telegram-wallet"
+          gold
+          icon={<Vault className="size-5" aria-hidden />}
+          title="Create or import my wallet"
+          badge={null}
+          detail="Make a new wallet in under a minute, or bring your own recovery phrase."
+          onClick={() => {
+            writePreference("mainnet");
+            setStarted(true);
+          }}
+        />
+      </div>
+      <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
+        The same recovery phrase also opens your Solana wallet, under Assets.
+      </p>
     </div>
   );
 }

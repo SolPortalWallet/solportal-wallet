@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
+import { useVisibility } from "@/lib/telegram/mode";
 import { BrandBadge } from "@/components/vela/ui";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
@@ -98,6 +99,10 @@ function useBanners(): Banner[] {
 // eslint-disable-next-line @typescript-eslint/no-unused-vars
 export function HomeBanners(_props: { mainnet?: boolean } = {}) {
   const banners = useHomeBanners();
+  const visibility = useVisibility();
+  // Promo banners point at Solana cleanup, X-ray and Token Check: never inside Telegram, wherever
+  // a caller mounts them.
+  if (!visibility.homeBanners) return null;
   return (
     <BannerCarousel
       banners={banners}
@@ -110,6 +115,8 @@ export function HomeBanners(_props: { mainnet?: boolean } = {}) {
 
 export function ExploreBanners() {
   const banners = useBanners();
+  const visibility = useVisibility();
+  if (!visibility.homeBanners) return null;
   return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-4" />;
 }
 

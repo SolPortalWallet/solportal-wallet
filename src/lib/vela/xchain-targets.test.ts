@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, XCHAIN_TARGET_IDS, XCHAIN_TARGETS, chainForXchainId, destinationForTarget, isXchainTarget, matchOtherChainCoins, matchTonCoins, parseXchainTarget, parseXchainToId, resolveXchainTo, targetChain, targetLabel, targetSymbol, targetsOnChain } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, TON_ONLY_XCHAIN_ID, XCHAIN_CHAINS, XCHAIN_TARGET_IDS, XCHAIN_TARGETS, chainForXchainId, destinationForTarget, isXchainTarget, matchOtherChainCoins, matchTonCoins, parseXchainTarget, parseXchainToId, resolveXchainTo, targetChain, targetLabel, targetSymbol, targetsOnChain, xchainPanelDestination, xchainPanelIdAllowed } from "./xchain-targets.ts";
 import { XCHAIN_TO, validateXchainRecipient } from "./xchain.ts";
 
 const ids = (q: string) => matchTonCoins(q).map((t) => t.id);
@@ -110,5 +110,40 @@ describe("matchOtherChainCoins", () => {
   });
   it("never returns TON coins and ignores short or unrelated queries", () => {
     for (const q of ["", "e", "ton", "gram", "sol", "bonk", "ethx"]) assert.deepEqual(other(q), [], q);
+  });
+});
+
+describe("TON-only cross-chain panel", () => {
+  const pepe = { id: "eth.pepe", chain: "eth", symbol: "PEPE", name: "Pepe on Ethereum", native: false } as const;
+
+  it("coerces every curated coin and a Market coin to native TON", () => {
+    assert.equal(TON_ONLY_XCHAIN_ID, "ton.ton");
+    const nativeTon = { id: "ton.ton", chain: "ton", symbol: "TON", name: "Toncoin", native: true };
+    for (const id of XCHAIN_TARGET_IDS) {
+      assert.deepEqual(xchainPanelDestination(destinationForTarget(id), true), nativeTon, id);
+    }
+    assert.deepEqual(xchainPanelDestination(pepe, true), nativeTon, "eth.pepe");
+  });
+
+  it("outside TON-only mode the picked destination comes back exactly as given", () => {
+    for (const id of XCHAIN_TARGET_IDS) {
+      const picked = destinationForTarget(id);
+      assert.equal(xchainPanelDestination(picked), picked, id);
+      assert.equal(xchainPanelDestination(picked, false), picked, id);
+    }
+    assert.equal(xchainPanelDestination(pepe), pepe);
+    assert.equal(xchainPanelDestination(pepe, false), pepe);
+  });
+
+  it("history in TON-only mode keeps native TON and refuses GRAM, USDT, ETH, Market and unlabelled swaps", () => {
+    assert.equal(xchainPanelIdAllowed("ton.ton", true), true);
+    for (const id of ["ton.gram", "ton.usdt", "eth.eth", "eth.pepe", undefined]) {
+      assert.equal(xchainPanelIdAllowed(id, true), false, String(id));
+    }
+    // The web panel's history is unchanged, old unlabelled swaps included.
+    for (const id of ["ton.ton", "ton.gram", "ton.usdt", "eth.eth", "eth.pepe", undefined]) {
+      assert.equal(xchainPanelIdAllowed(id), true, String(id));
+      assert.equal(xchainPanelIdAllowed(id, false), true, String(id));
+    }
   });
 });
