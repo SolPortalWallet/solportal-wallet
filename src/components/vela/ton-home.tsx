@@ -21,7 +21,8 @@ import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
-import { TonBalanceGraph } from "@/components/vela/ton-balance-graph";
+import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balance-graph";
+import { formatUsd } from "@/lib/telegram/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
 
@@ -50,7 +51,7 @@ function TonPrimaryButton({ className, compact = false, ...props }: ButtonHTMLAt
  * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
- * opens Card style, the one sheet Telegram allows). TON stays the number on it; below it a wallet-value graph (TON + official USDT only, not profit), and no Solana balance. Locked, loading and private-key wallets get no card at all, so no
+ * opens Card style, the one sheet Telegram allows), and like the Solana card the wallet-value graph (TON + official USDT only, not profit) is drawn inside it: dollar value, change line, TON amount, line over the artwork, range pills. No honest dollar value (loading, unavailable) leaves TON as the big number; no Solana balance. Locked, loading and private-key wallets get no card at all, so no
  * balance or address is drawn before the wallet is unlocked and has a TON address.
  */
 export function TonHome() {
@@ -85,7 +86,21 @@ export function TonHome() {
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
   const loading = Boolean(ton) && (bal === undefined || txs === undefined);
 
-  const amount = bal === undefined ? "…" : bal === null ? "—" : `${bal} TON`;
+  const tonAmount = bal === undefined ? "…" : bal === null ? "— TON" : `${bal} TON`;
+  // Wallet-value graph for the card; no address (locked, private key) means no fetch.
+  const graph = useTonBalanceGraph(ton, String(refresh));
+  const amount = graph.valueUsd !== null ? formatUsd(graph.valueUsd) : tonAmount;
+  const refreshButton = (
+    <button
+      type="button"
+      aria-label="Refresh"
+      disabled={loading}
+      onClick={() => setRefresh((n) => n + 1)}
+      className="grid size-6 shrink-0 place-items-center rounded-full disabled:opacity-50"
+    >
+      <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+    </button>
+  );
 
   function copy() {
     if (!ton) return;
@@ -136,28 +151,29 @@ export function TonHome() {
               </span>
             }
             amount={
-              <span className={balanceCardAmountClass(amount)} data-testid="ton-balance">
+              <span className={balanceCardAmountClass(amount)} data-testid={graph.valueUsd !== null ? "ton-balance-value" : "ton-balance"}>
                 {amount}
               </span>
             }
-            change={null}
+            change={graph.change}
+            chart={(theme) => <TonBalanceChart graph={graph} theme={theme} />}
             footer={
-              <div className="mt-1 flex items-center gap-2 text-xs opacity-80">
-                <span>Wallet v4R2</span>
-                <button
-                  type="button"
-                  aria-label="Refresh"
-                  disabled={loading}
-                  onClick={() => setRefresh((n) => n + 1)}
-                  className="grid size-8 place-items-center rounded-full disabled:opacity-50"
-                >
-                  <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-                </button>
+              <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums opacity-80">
+                {graph.valueUsd !== null ? (
+                  <>
+                    <span data-testid="ton-balance">{tonAmount}</span>
+                    {refreshButton}
+                    <span>Wallet v4R2</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Wallet v4R2</span>
+                    {refreshButton}
+                  </>
+                )}
               </div>
             }
           />
-
-          <TonBalanceGraph address={ton!} refreshKey={String(refresh)} />
 
           <div className="mt-4 grid grid-cols-3 gap-2">
             <TonPrimaryButton onClick={() => setSending(true)} data-testid="ton-send-entry">

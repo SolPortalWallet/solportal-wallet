@@ -130,7 +130,10 @@ export default defineConfig(({ command, isPreview }) => ({
             // (scripts/security-headers.mjs). Merged ahead of Nitro's own routes.
             // /api/cron/checkup (Weekly Checkup, vercel.json cron) stops starting scans after 45s
             // (CHECKUP_RUN_BUDGET_MS); 60s is within every plan's limit.
-            vercel: { functionRules: { "/api/xray": { maxDuration: 20 }, "/api/cron/checkup": { maxDuration: 60 } }, config: { version: 3, routes: securityVercelRoutes() } },
+            // /api/ton-balance-history paces anonymous Toncenter calls past its ~1 rps tier and retries
+            // 429s inside a 24s budget (TON_BALANCE_BUDGET_MS), so the 10s default would kill a funded
+            // wallet's graph mid-retry; 30s gives the budget headroom.
+            vercel: { functionRules: { "/api/xray": { maxDuration: 20 }, "/api/cron/checkup": { maxDuration: 60 }, "/api/ton-balance-history": { maxDuration: 30 } }, config: { version: 3, routes: securityVercelRoutes() } },
           }),
         ]
       : []),

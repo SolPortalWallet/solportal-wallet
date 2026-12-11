@@ -18,13 +18,19 @@
  *   series so daily candles do not leave today blank.
  *
  * Bounded at 1,000 TON transactions and 1,000 USDT transfers per range:
- * more is an explicit too_many, never a silently truncated line. No address
+ * more is an explicit too_many, never a silently truncated line. A busy
+ * wallet under those caps can still sample past the client's 1,000-point
+ * limit (a before/after pair per event plus price samples), so points are
+ * downsampled server-side: first/last always, the largest jumps next, then
+ * an even spread. The whole request works inside a 24 s budget (the route's
+ * function gets 30 s in vite.config.ts): past it the answer is unavailable,
+ * never a function timeout. No address
  * cache, logging, tracking or retention; only public prices are cached.
  * Other jettons are not included. YTD starts Jan 1 00:00 UTC.
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { withTransientRetry } from "@/lib/retry-429.server";
+import { sleepMs } from "@/lib/retry-429.server";
 import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { fetchNativeUnits } from "@/lib/vela/chain-balance.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
@@ -37,6 +43,10 @@ import { BALANCE_RANGES, type BalanceHistoryReply, type BalancePoint, type Balan
 
 const DAY = 86_400_000;
 const MAX_ROWS = 1_000;
+/** The client parser rejects more; buildPoints downsamples to this. */
+const MAX_POINTS = 1_000;
+/** Whole-request budget: paced Toncenter calls, retries and prices. Under the route's 30 s function limit. */
+export const TON_BALANCE_BUDGET_MS = 24_000;
 const PRICE_TTL_MS = 60 * 60_000;
 const DIGITS = /^\d{1,40}$/;
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -46,6 +56,7 @@ export type Deps = {
   now?: number;
   env?: NodeJS.Dict<string>;
   sleep?: (ms: number) => Promise<void>;
+  budgetMs?: number;
   tonUnits?: () => Promise<bigint | null>;
   usdtUnits?: () => Promise<bigint | null>;
 };
@@ -134,6 +145,33 @@ const priceAt = (prices: BalancePoint[] | null, t: number): number | null => {
   return v;
 };
 
+/**
+ * Deterministic cap at MAX_POINTS. First and last always survive (the big
+ * number and the change line read them), then both sides of the largest
+ * jumps — deposits and withdrawals are the story of this line — up to
+ * three quarters of the budget, then an even spread of what is left so
+ * quiet stretches keep their price shape. Values are never averaged or
+ * invented: every kept point is a real sampled point.
+ */
+export function downsamplePoints(points: BalancePoint[], max = MAX_POINTS): BalancePoint[] {
+  if (points.length <= max) return points;
+  const keep = new Set([0, points.length - 1]);
+  const jumps = points
+    .slice(1)
+    .map((p, i) => ({ i: i + 1, size: Math.abs(p.v - points[i]!.v) }))
+    .filter((j) => j.size > 0)
+    .sort((a, b) => b.size - a.size || a.i - b.i);
+  for (const j of jumps) {
+    if (keep.size >= Math.floor(max * 0.75)) break;
+    keep.add(j.i - 1);
+    keep.add(j.i);
+  }
+  const rest = points.map((_, i) => i).filter((i) => !keep.has(i));
+  const room = max - keep.size;
+  for (let j = 0; j < room; j++) keep.add(rest[Math.floor(((j + 0.5) * rest.length) / room)]!);
+  return [...keep].sort((a, b) => a - b).map((i) => points[i]!);
+}
+
 /** Pure reconstruction + sampling. Null when balances cannot be proven. */
 export function buildPoints(input: {
   start: number; now: number; tonCurrent: bigint; usdtCurrent: bigint;
@@ -167,7 +205,7 @@ export function buildPoints(input: {
     if (!Number.isFinite(v) || v < 0) return null;
     points.push({ t, v });
   }
-  return points.length >= 2 ? points : null;
+  return points.length >= 2 ? downsamplePoints(points) : null;
 }
 
 const priceCache = new Map<string, { at: number; points: BalancePoint[] }>();
@@ -210,14 +248,92 @@ async function series(coin: string, range: BalanceRange, deps: Deps, now: number
   return [...main, ...today.filter((p) => p.t > last)];
 }
 
+/** Wait for a shared price load only until the deadline; the load itself keeps running and caches. */
+async function byDeadline<T>(job: Promise<T>, deadlineAt: number): Promise<T | null> {
+  const ms = deadlineAt - Date.now();
+  if (ms <= 0) return null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([job, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
+  } finally { clearTimeout(timer); }
+}
+
+/**
+ * One paced, bounded-retry fetch for EVERY Toncenter call this route makes
+ * (phone, 2026-12-11: an empty 0 TON / 0 USDT wallet showed "Graph
+ * unavailable"). Live checks that day proved every shape the parsers expect
+ * — v3 transactions/jetton transfers for an uninitialized account are
+ * `{transactions: [], address_book: {}}` / `{jetton_transfers: [], …}`,
+ * v2 balance is `{ok: true, result: "0"}`, the derived USDT wallet is
+ * `state: "uninitialized"`, and funded rows carry raw `0:<hex>` accounts,
+ * string lt/amount/balances and numeric times — but only when the calls
+ * were spaced out. As shipped, the two v3 calls retried once while the TON
+ * balance (chain-balance) and the USDT contract reads (ton-send) had no
+ * retry and nothing paced the 5-6 sequential calls, each answering in
+ * ~0.2-0.8 s, against anonymous Toncenter's ~1 rps tier on shared
+ * serverless egress, with Home's balance/history/jetton reads in the same
+ * second. ton-history.server.ts records the same failure: "one unretried
+ * call routinely lost to a 429". Any one 429 here made the whole graph
+ * unavailable, empty wallet included.
+ *
+ * So: without an API key, Toncenter call starts are spaced past the
+ * 1-second window; 429/5xx/network answers retry with a backoff that
+ * clears it (a Retry-After over 3 s is respected by not retrying), at most
+ * 3 attempts per call and at most 6 retries across the whole request, so
+ * the worst case is the 6 base calls + 6 retries = the 12 units charged
+ * below. Read-only GETs and get-methods only — nothing here can send.
+ * Each attempt gets a fresh timeout signal (a caller's signal that already
+ * timed out would abort every retry instantly). Non-Toncenter URLs
+ * (CoinGecko prices) pass through untouched.
+ */
+export function pacedToncenterFetch(deps: Deps, deadlineAt = Number.POSITIVE_INFINITY): typeof fetch {
+  const base = deps.fetch ?? fetch;
+  const sleep = deps.sleep ?? sleepMs;
+  const keyed = Boolean((deps.env ?? process.env).TONCENTER_API_KEY?.trim());
+  let lastStart = 0;
+  let retriesLeft = 6;
+  return (async (input: string | URL | Request, init?: RequestInit) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (!url.startsWith("https://toncenter.com/")) return base(input as never, init);
+    for (let attempt = 0; ; attempt++) {
+      if (!keyed && lastStart) {
+        const wait = lastStart + 1_100 - Date.now();
+        // Never sleep or start a call the budget cannot finish: the callers
+        // all read a throw as unavailable, which beats a function timeout.
+        if (wait > 0) {
+          if (Date.now() + wait >= deadlineAt) throw new Error("ton balance budget");
+          await sleep(wait);
+        }
+      }
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) throw new Error("ton balance budget");
+      lastStart = Date.now();
+      let res: Response;
+      try {
+        res = await base(input as never, { ...init, signal: AbortSignal.timeout(Math.min(8_000, remaining)) });
+      } catch (e) {
+        const backoff = attempt ? 1_800 : 1_200;
+        if (attempt >= 2 || retriesLeft <= 0 || Date.now() + backoff >= deadlineAt) throw e;
+        retriesLeft--;
+        await sleep(backoff);
+        continue;
+      }
+      if (res.status !== 429 && res.status < 500) return res;
+      const retryAfter = Number(res.headers.get("retry-after"));
+      if (Number.isFinite(retryAfter) && retryAfter > 3) return res;
+      const backoff = Math.max(attempt ? 1_800 : 1_200, Number.isFinite(retryAfter) ? retryAfter * 1_000 : 0);
+      if (attempt >= 2 || retriesLeft <= 0 || Date.now() + backoff >= deadlineAt) return res;
+      retriesLeft--;
+      await sleep(backoff);
+    }
+  }) as typeof fetch;
+}
+
 async function toncenter(deps: Deps, path: string): Promise<unknown | null> {
   const f = deps.fetch ?? fetch;
   const key = (deps.env ?? process.env).TONCENTER_API_KEY?.trim();
   try {
-    const res = await withTransientRetry(
-      () => f(`https://toncenter.com/api/v3/${path}`, { ...(key ? { headers: { "X-API-Key": key } } : {}), signal: AbortSignal.timeout(8_000) }),
-      { attempts: 2, backoffMs: [1_100], sleep: deps.sleep },
-    );
+    const res = await f(`https://toncenter.com/api/v3/${path}`, { ...(key ? { headers: { "X-API-Key": key } } : {}), signal: AbortSignal.timeout(8_000) });
     return res.ok ? await res.json().catch(() => null) : null;
   } catch { return null; }
 }
@@ -234,37 +350,46 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const start = rangeStart(range, now);
   const reply = (status: BalanceHistoryReply["status"], points: BalancePoint[] = [], priceAtMs: number | null = null) =>
     json({ range, status, points, at: now, priceAt: priceAtMs } satisfies BalanceHistoryReply);
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "tonbalhist:global", limit: 120, windowMs: 60_000 },
-    { key: `tonbalhist:${clientIp(request)}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 8), // txs+transfers (2 tries each) + TON + USDT contract (3)
+    { key: `tonbalhist:${ip}`, limit: 20, windowMs: 60_000 },
+    // Worst case: txs + transfers + TON balance + USDT contract (3) = 6 base
+    // calls, plus the paced fetch's request-wide cap of 6 retries. The IP is
+    // passed so this route also spends the shared per-IP Toncenter counters
+    // (#187), like every other Toncenter route.
+    ...toncenterBudgetOps("read", 12, process.env, ip),
   ]);
   if (!rate.ok) return reply("unavailable");
 
   const address = check.address;
   const startSec = Math.floor(start / 1000);
   const endSec = Math.floor(now / 1000);
-  // Sequential: anonymous Toncenter is about 1 rps.
-  const txJson = await toncenter(deps, `transactions?account=${encodeURIComponent(address)}&start_utime=${startSec}&end_utime=${endSec}&limit=${MAX_ROWS}&offset=0&sort=asc`);
+  // Sequential, and every Toncenter call — the balance and USDT contract
+  // reads included — goes through the one paced, retrying fetch.
+  const deadlineAt = Date.now() + (deps.budgetMs ?? TON_BALANCE_BUDGET_MS);
+  const live: Deps = { ...deps, fetch: pacedToncenterFetch(deps, deadlineAt) };
+  const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&start_utime=${startSec}&end_utime=${endSec}&limit=${MAX_ROWS}&offset=0&sort=asc`);
   const txs = txJson === null ? null : parseTonBalanceTxs(txJson, address);
   if (txs === "too_many") return reply("too_many");
   if (!txs) return reply("unavailable");
-  const moveJson = await toncenter(deps, `jetton/transfers?owner_address=${encodeURIComponent(address)}&jetton_master=${encodeURIComponent(PINNED_JETTONS[0]!.master)}&start_utime=${startSec}&end_utime=${endSec}&limit=${MAX_ROWS}&offset=0&sort=asc`);
+  const moveJson = await toncenter(live, `jetton/transfers?owner_address=${encodeURIComponent(address)}&jetton_master=${encodeURIComponent(PINNED_JETTONS[0]!.master)}&start_utime=${startSec}&end_utime=${endSec}&limit=${MAX_ROWS}&offset=0&sort=asc`);
   const moves = moveJson === null ? null : parseUsdtMoves(moveJson, address);
   if (moves === "too_many") return reply("too_many");
   if (!moves) return reply("unavailable");
-  const tonCurrent = deps.tonUnits ? await deps.tonUnits() : await fetchNativeUnits("ton", address, deps);
+  const tonCurrent = deps.tonUnits ? await deps.tonUnits() : await fetchNativeUnits("ton", address, live);
   if (tonCurrent === null) return reply("unavailable");
-  const usdtCurrent = deps.usdtUnits ? await deps.usdtUnits() : await readUsdtWallet(deps, address).then((w) => (w ? BigInt(w.units) : null));
+  const usdtCurrent = deps.usdtUnits ? await deps.usdtUnits() : await readUsdtWallet(live, address).then((w) => (w ? BigInt(w.units) : null));
   if (usdtCurrent === null) return reply("unavailable");
   if (tonCurrent === 0n && usdtCurrent === 0n && !txs.length && !moves.length)
     return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }]);
 
   const tonZero = tonCurrent === 0n && txs.every((t) => t.before === 0n && t.after === 0n);
   const usdtZero = usdtCurrent === 0n && !moves.length;
-  const tonPrices = tonZero ? null : await series("the-open-network", range, deps, now);
+  if (Date.now() >= deadlineAt) return reply("unavailable");
+  const tonPrices = tonZero ? null : await byDeadline(series("the-open-network", range, deps, now), deadlineAt);
   if (!tonZero && !tonPrices) return reply("unavailable");
-  const usdtPrices = usdtZero ? null : await series("tether", range, deps, now);
+  const usdtPrices = usdtZero || Date.now() >= deadlineAt ? null : await byDeadline(series("tether", range, deps, now), deadlineAt);
   if (!usdtZero && !usdtPrices) return reply("unavailable");
   const points = buildPoints({ start, now, tonCurrent, usdtCurrent, txs, moves, tonPrices, usdtPrices });
   if (!points) return reply("unavailable");
