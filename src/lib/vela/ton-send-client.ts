@@ -47,7 +47,7 @@ export type TonTransferDeps = {
   nowSeconds?: () => number;
 };
 
-const realApi: TonSendApi = async (body) => {
+export const tonSendApi: TonSendApi = async (body) => {
   const res = await fetch("/api/ton-send", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = (await res.json().catch(() => null)) as { error?: string } | null;
   if (!res.ok || !j) throw new Error(j?.error ?? "TON service didn't answer. Nothing was sent.");
@@ -98,7 +98,7 @@ async function freshState(api: TonSendApi, from: string, destination: string, am
 /** Validate and check fresh state (frozen, balance plus fee reserve) without signing anything. */
 export async function prepareTonTransfer(input: TonTransferInput, deps: TonTransferDeps = {}): Promise<PreparedTonTransfer> {
   const { to, bounceable, comment } = checkedInput(input);
-  const state = await freshState(deps.api ?? realApi, input.from, to, input.amountNano);
+  const state = await freshState(deps.api ?? tonSendApi, input.from, to, input.amountNano);
   return { from: input.from, to, bounceable, amountNano: input.amountNano, comment, state };
 }
 
@@ -112,6 +112,15 @@ let inFlight = false; // one TON transfer at a time, across panels, remounts and
 
 export function tonTransferInFlight(): boolean {
   return inFlight;
+}
+/** Shared with the USDT jetton client: one TON send of any kind at a time. */
+export function beginTonSend(): boolean {
+  if (inFlight) return false;
+  inFlight = true;
+  return true;
+}
+export function endTonSend(): void {
+  inFlight = false;
 }
 
 /**
@@ -128,7 +137,7 @@ export async function executeTonTransfer(
 ): Promise<TonTransferResult> {
   if (inFlight) throw new Error("A TON send is already in progress. Nothing was sent.");
   inFlight = true;
-  const api = deps.api ?? realApi;
+  const api = deps.api ?? tonSendApi;
   const sleep = deps.sleep ?? sleepReal;
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   try {

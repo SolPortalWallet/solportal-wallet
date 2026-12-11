@@ -65,7 +65,7 @@ describe("telegram market", () => {
   it("jettons are read-only with plain copy; native TON goes Home; Solana opens the in-app swap", () => {
     assert.equal(telegramMarketAction(usdtTon), "read-only");
     assert.match(JETTON_READ_ONLY_COPY, /can't buy or swap this token in Market/);
-    assert.match(JETTON_READ_ONLY_COPY, /doesn't show or send jetton balances yet/);
+    assert.match(JETTON_READ_ONLY_COPY, /USDT balance and sending are on Home; other jettons aren't supported yet/);
     assert.doesNotMatch(JETTON_READ_ONLY_COPY, /doesn't hold or swap TON tokens/);
     assert.equal(telegramMarketAction(ton), "ton-home");
     assert.equal(telegramMarketAction(coin({ network: "sol", address: "Mint1" })), "solana-swap");

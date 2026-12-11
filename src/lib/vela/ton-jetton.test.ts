@@ -1,0 +1,174 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/** USDT jetton: pure policy, signer vectors decoded back, server read with a fake
+ * Toncenter (live-captured v3 shape), client with a fake API. No network, no funds. */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { Address, Cell, beginCell, loadMessage, loadMessageRelaxed } from "@ton/core";
+import { USDT_MASTER, USDT_SEND_CAP_UNITS, formatUsdt, parseUsdtAmount, usdtBalanceCheck, usdtConfirmation } from "./ton-jetton.ts";
+import { signTonJettonWithKey } from "./mainnet-multichain.ts";
+import { readUsdtWallet } from "./ton-send.server.ts";
+import { executeUsdtTransfer } from "./ton-jetton-client.ts";
+import type { TonWalletState } from "./ton-send-client.ts";
+
+const DEST = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
+const JW = new Address(0, Buffer.alloc(32, 9)).toString(); // bounceable jetton wallet stand-in
+
+describe("USDT policy", () => {
+  it("6 decimals exact, junk refused", () => {
+    assert.equal(parseUsdtAmount("50"), USDT_SEND_CAP_UNITS);
+    assert.equal(parseUsdtAmount("0.000001"), 1n);
+    assert.equal(parseUsdtAmount(".5"), 500_000n);
+    for (const bad of ["0", "-1", "1e3", "1.0000001", "", "abc"]) assert.equal(parseUsdtAmount(bad), null, bad);
+    assert.equal(formatUsdt("12500000"), "12.5");
+    assert.equal(formatUsdt("0"), "0");
+  });
+  it("needs USDT and 0.15 TON gas+fee", () => {
+    assert.equal(usdtBalanceCheck(10n, 9n, 10n ** 12n).ok, false);
+    assert.equal(usdtBalanceCheck(10n, 10n, 149_999_999n).ok, false);
+    assert.equal(usdtBalanceCheck(10n, 10n, 150_000_000n).ok, true);
+  });
+  it("outer landing alone is never delivered; balance drop confirms; deadline is unknown", () => {
+    const b = { beforeUnits: 100n, amountUnits: 40n, deadlineSeconds: 500, nowSeconds: 100 };
+    assert.equal(usdtConfirmation({ ...b, outer: "confirmed", currentUnits: 100n }), "pending");
+    assert.equal(usdtConfirmation({ ...b, outer: "confirmed", currentUnits: 60n }), "confirmed");
+    assert.equal(usdtConfirmation({ ...b, outer: "confirmed", currentUnits: 100n, nowSeconds: 501 }), "unknown");
+    assert.equal(usdtConfirmation({ ...b, outer: "expired", currentUnits: null }), "expired");
+    assert.equal(usdtConfirmation({ ...b, outer: "pending", currentUnits: 60n }), "pending");
+  });
+});
+
+describe("USDT signer", () => {
+  const key = new Uint8Array(32).fill(1);
+  const base = { jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1", seqno: 3, validUntil: 2_000_000_000, deploy: false };
+  it("cap enforced in the signer, boundary exact", async () => {
+    await assert.rejects(signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS + 1n }), /50 USDT/);
+    assert.ok((await signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS })).boc);
+  });
+  it("TEP-74 body decodes back: op, query, units, dest, own response, no custom, 1 nanoton forward, comment ref; bounce true, 0.1 TON", async () => {
+    const s = await signTonJettonWithKey(key, base);
+    const ext = loadMessage(Cell.fromBase64(s.boc).beginParse());
+    assert.equal(ext.info.type, "external-in");
+    const body = ext.body.beginParse();
+    body.loadBuffer(64); body.loadUint(32); body.loadUint(32); body.loadUint(32); body.loadUint(8);
+    assert.equal(body.loadUint(8), 3); // send mode
+    const inner = loadMessageRelaxed(body.loadRef().beginParse());
+    assert.equal(inner.info.type, "internal");
+    if (inner.info.type !== "internal") return;
+    assert.equal(inner.info.dest.toString(), JW);
+    assert.equal(inner.info.value.coins, 100_000_000n);
+    assert.equal(inner.info.bounce, true);
+    const t = inner.body.beginParse();
+    assert.equal(t.loadUint(32), 0x0f8a7ea5);
+    assert.equal(t.loadUintBig(64), 42n);
+    assert.equal(t.loadCoins(), 12_500_000n);
+    assert.equal(t.loadAddress().toRawString(), Address.parse(DEST).toRawString());
+    assert.equal(t.loadAddress().toRawString(), Address.parse(s.from).toRawString());
+    assert.equal(t.loadBit(), false); // custom payload none
+    assert.equal(t.loadCoins(), 1n); // forward
+    assert.equal(t.loadBit(), true); // forward payload in ref
+    const comment = t.loadRef().beginParse();
+    assert.equal(comment.loadUint(32), 0);
+    assert.equal(comment.loadStringTail(), "memo-1");
+  });
+  it("no comment is inline-empty; self-send and raw addresses refused", async () => {
+    const s = await signTonJettonWithKey(key, { ...base, comment: null });
+    assert.ok(s.boc);
+    await assert.rejects(signTonJettonWithKey(key, { ...base, destination: s.from }), /own TON/);
+    await assert.rejects(signTonJettonWithKey(key, { ...base, jettonWallet: "0:" + "a".repeat(64) }), /full TON/);
+  });
+});
+
+describe("readUsdtWallet", () => {
+  const owner = DEST;
+  const addrCell = (a: string) => ({ type: "cell", value: beginCell().storeAddress(Address.parse(a)).endCell().toBoc().toString("base64") });
+  function fake(state: string, data?: unknown[]) {
+    return (async (url: string, init?: { body?: string }) => {
+      const json = (v: unknown) => ({ status: 200, json: async () => v });
+      if (String(url).includes("getAddressInformation"))
+        return json({ ok: true, result: { state, balance: "0", last_transaction_id: { lt: "0" }, sync_utime: 1 } });
+      const body = JSON.parse(init?.body ?? "{}") as { method: string; address: string };
+      if (body.method === "get_wallet_address") {
+        assert.equal(body.address, USDT_MASTER); // pinned master only
+        return json({ exit_code: 0, stack: [addrCell(JW)] });
+      }
+      return json({ exit_code: 0, stack: data });
+    }) as unknown as typeof fetch;
+  }
+  it("undeployed is proven 0; frozen is unavailable", async () => {
+    assert.deepEqual(await readUsdtWallet({ fetch: fake("uninitialized") }, owner), { jettonWallet: JW, units: "0", deployed: false });
+    assert.equal(await readUsdtWallet({ fetch: fake("frozen") }, owner), null);
+  });
+  it("active balance only when owner and master match; hex numbers", async () => {
+    const good = [{ type: "num", value: "0xbebc20" }, addrCell(owner), addrCell(USDT_MASTER), addrCell(JW)];
+    assert.deepEqual(await readUsdtWallet({ fetch: fake("active", good) }, owner), { jettonWallet: JW, units: "12500000", deployed: true });
+    const wrongOwner = [good[0], addrCell(JW), addrCell(USDT_MASTER)];
+    assert.equal(await readUsdtWallet({ fetch: fake("active", wrongOwner) }, owner), null);
+    const wrongMaster = [good[0], addrCell(owner), addrCell(JW)];
+    assert.equal(await readUsdtWallet({ fetch: fake("active", wrongMaster) }, owner), null);
+    assert.equal(await readUsdtWallet({ fetch: fake("active", [{ type: "num", value: "-0x1" }, addrCell(owner), addrCell(USDT_MASTER)]) }, owner), null);
+  });
+});
+
+describe("executeUsdtTransfer", () => {
+  const FROM = "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm";
+  const STATE: TonWalletState = { state: "active", balanceNano: "1000000000", seqno: 3, lastLt: "10", syncUtime: 1_000, destinationState: null };
+  function harness(over: Partial<Record<string, (n: number) => unknown>> = {}) {
+    let now = 1_000;
+    const counts = new Map<string, number>();
+    const replies: Record<string, (n: number) => unknown> = {
+      state: () => STATE,
+      usdt: (n) => ({ jettonWallet: JW, units: n === 1 ? "40000000" : "27500000", deployed: true }),
+      fee: () => ({ feeNano: "5000000" }),
+      broadcast: () => ({ outcome: "accepted" }),
+      confirm: () => ({ seqno: 4, txs: [{ lt: "11", hash: "b".repeat(64), outs: [{ destination: JW, valueNano: "100000000" }] }] }),
+      ...over,
+    };
+    return {
+      count: (a: string) => counts.get(a) ?? 0,
+      deps: {
+        api: async (body: Record<string, unknown>) => {
+          const a = String(body.action); const n = (counts.get(a) ?? 0) + 1; counts.set(a, n);
+          return replies[a]!(n);
+        },
+        sign: async () => ({ boc: "BOC", body: "BODY", initCode: null, initData: null, from: FROM }),
+        sleep: async (ms: number) => { now += ms / 1000; },
+        nowSeconds: () => now,
+        queryId: () => 7n,
+      },
+    };
+  }
+  it("confirms on landed outer + balance drop, one broadcast", async () => {
+    const h = harness();
+    const r = await executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, h.deps);
+    assert.equal(r.status, "confirmed");
+    assert.equal(h.count("broadcast"), 1);
+  });
+  it("ambiguous broadcast is polled to unknown, never resent", async () => {
+    const h = harness({
+      broadcast: () => ({ outcome: "unknown" }),
+      confirm: () => ({ seqno: null, txs: [] }),
+      usdt: () => ({ jettonWallet: JW, units: "40000000", deployed: true }),
+    });
+    const r = await executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, h.deps);
+    assert.equal(r.status, "unknown");
+    assert.equal(h.count("broadcast"), 1);
+  });
+  it("insufficient USDT or gas throws before signing", async () => {
+    const low = harness({ usdt: () => ({ jettonWallet: JW, units: "1", deployed: true }) });
+    await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, low.deps), /Not enough USDT/);
+    const gas = harness({ state: () => ({ ...STATE, balanceNano: "100000000" }) });
+    await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, gas.deps), /0\.15 TON/);
+    assert.equal(low.count("broadcast") + gas.count("broadcast"), 0);
+  });
+});
+
+describe("Telegram-only gating", () => {
+  it("USDT UI lives only on TON Home, which only Telegram mode renders", async () => {
+    const { readFileSync, readdirSync } = await import("node:fs");
+    const home = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
+    assert.match(home, /telegram/i);
+    const dir = new URL("../../components/vela/", import.meta.url);
+    const users = readdirSync(dir).filter((f) => f.endsWith(".tsx") && readFileSync(new URL(f, dir), "utf8").includes("TonUsdtPanel"));
+    assert.deepEqual(users.sort(), ["ton-home.tsx", "ton-usdt-panel.tsx"]);
+  });
+});

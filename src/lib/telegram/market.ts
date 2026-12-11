@@ -94,7 +94,7 @@ export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native"
 }
 
 export const JETTON_READ_ONLY_COPY =
-  "Prices only here. You can't buy or swap this token in Market, and SolPortal doesn't show or send jetton balances yet. Native TON send and receive are on Home.";
+  "Prices only here. You can't buy or swap this token in Market. USDT balance and sending are on Home; other jettons aren't supported yet.";
 
 /** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
 export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[] } | null): string {
