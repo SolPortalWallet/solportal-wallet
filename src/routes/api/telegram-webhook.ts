@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { refFromStartParam } from "@/lib/vela/xchain";
 import { partnerRefFor, statsForRef } from "@/lib/vela/partner-stats.server";
 import { NOT_A_PARTNER_TEXT, partnerMessage } from "@/lib/vela/partner-stats";
@@ -165,7 +165,7 @@ export async function handleTelegramWebhook(request: Request, deps: Deps = {}): 
   if (!sameSecret(request.headers.get("x-telegram-bot-api-secret-token"), webhookSecret(token))) {
     return Response.json({ ok: false }, { status: 401 });
   }
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgwebhook:${ip}`, limit: 300, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ ok: false }, { status: 429 });
 

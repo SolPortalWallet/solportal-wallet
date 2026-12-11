@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/telegram/verify-init-data.server";
 
 /**
@@ -13,7 +13,7 @@ import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/te
 export async function handleTelegramAuth(request: Request, now = Date.now()): Promise<Response> {
   const token = process.env.TELEGRAM_BOT_TOKEN?.trim();
   if (!token) return Response.json({ ok: false, error: "telegram not configured" }, { status: 503 });
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgauth:${ip}`, limit: 20, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ ok: false, error: "slow down" }, { status: 429 });
   const text = await request.text();

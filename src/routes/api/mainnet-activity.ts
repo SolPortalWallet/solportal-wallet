@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { loadMainnetActivity } from "@/lib/vela/mainnet-activity.server";
 
@@ -13,7 +13,7 @@ export async function handleMainnetActivity(request: Request): Promise<Response>
   const address = new URL(request.url).searchParams.get("address")?.trim() ?? "";
   if (!address) return Response.json({ error: "address is required" }, { status: 400, headers: NO_STORE });
   if (!isSolanaAddress(address)) return Response.json({ error: "invalid Solana address" }, { status: 400, headers: NO_STORE });
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "local");
+  const ip = clientIp(request);
   const limited = await getRateStore().consume(Date.now(), [
     { key: `activity:${ip}`, limit: MAINNET_ACTIVITY_LIMIT_PER_IP, windowMs: MAINNET_ACTIVITY_WINDOW_MS, n: 1, algorithm: "sliding" },
   ]);

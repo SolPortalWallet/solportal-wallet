@@ -53,7 +53,8 @@ export async function statsForRef(ref: string, now = Date.now()): Promise<Partne
 
 /* ---------------- Telegram Login Widget ---------------- */
 
-export const LOGIN_MAX_AGE_SEC = 24 * 60 * 60;
+/** Replay window for a signed Telegram login: 1 h (was 24 h; Manus audit 2026-12-11). Later step: a one-time session so a captured login cannot be replayed at all. */
+export const LOGIN_MAX_AGE_SEC = 60 * 60;
 const LOGIN_FIELDS = ["id", "first_name", "last_name", "username", "photo_url", "auth_date"] as const;
 
 /**

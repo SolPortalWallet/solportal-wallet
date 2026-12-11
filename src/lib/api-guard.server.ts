@@ -12,7 +12,7 @@
  *    upstream spend. Each route has a cost that roughly matches its upstream calls.
  */
 import { APP_ORIGINS, isAllowedOrigin } from "@/lib/rpc-proxy.server";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 
 export type GuardedRoute = "wallet" | "stake-wallet" | "incinerator" | "token";
 
@@ -34,12 +34,6 @@ export const API_GUARD_IP_PER_HOUR = 400;
 export const API_GUARD_GLOBAL_PER_MIN = 900;
 
 const SAME_SITE_FETCH = new Set(["same-origin", "none"]);
-
-function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
-  );
-}
 
 /** True when the request looks like the app's own page calling it. */
 export function isFirstPartyBrowserRequest(request: Request): boolean {

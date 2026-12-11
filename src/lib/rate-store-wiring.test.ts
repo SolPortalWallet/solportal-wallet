@@ -34,7 +34,9 @@ describe("L1 rate-store wiring", () => {
 
   it("client-error stays memory-only and does not use the shared store", () => {
     const src = read("src/routes/api/client-error.ts");
-    assert.equal(/rate-store/.test(src), false, "client-error must not import the shared rate store");
+    // L-01: the pure clientIp helper comes from rate-store; the shared store itself stays out.
+    assert.equal(/getRateStore|createRateStore|Redis/.test(src), false, "client-error must not use the shared rate store");
+    assert.match(src, /clientIp\(request\)/, "client-error uses the shared client-IP helper");
     assert.match(src, /new Map/, "client-error keeps its in-memory counter");
   });
 });

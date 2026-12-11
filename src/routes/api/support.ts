@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { looksLikePhrase, redactPhrases } from "@/lib/vela/support-kb";
 
 /**
@@ -47,7 +47,7 @@ export async function handleSupport(request: Request): Promise<Response> {
   const wallet = field(body.wallet, 64);
   const transcript = field(body.transcript, 4000);
   if (question.length < 5) return Response.json({ ok: false, error: "Please describe the issue." }, { status: 400 });
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   const limited = await getRateStore().consume(Date.now(), [
     { key: `support:${ip}`, limit: SUPPORT_MAX_PER_WINDOW, windowMs: SUPPORT_WINDOW_MS, n: 1, algorithm: "sliding" },
   ]);

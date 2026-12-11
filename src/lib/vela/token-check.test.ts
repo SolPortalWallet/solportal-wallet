@@ -157,6 +157,30 @@ test("config picks pro or demo base and header", () => {
   assert.equal(Object.keys(keyless.headers).length, 1);
 });
 
+test("the CoinGecko key only ever goes to CoinGecko hosts over https (M-02)", () => {
+  const withBase = (base: string, extra: Record<string, string> = {}) =>
+    coingeckoConfig((k) => ({ COINGECKO_API_KEY: "k", COINGECKO_API_BASE_URL: base, ...extra })[k]);
+  // Allowed hosts over https keep the key.
+  assert.equal(withBase("https://api.coingecko.com/api/v3", { NODE_ENV: "production" }).headers["x-cg-demo-api-key"], "k");
+  assert.equal(withBase("https://pro-api.coingecko.com/api/v3/", { NODE_ENV: "production" }).baseUrl, "https://pro-api.coingecko.com/api/v3");
+  // Production: any other host, plain http, a lookalike, or credentials fail the request.
+  for (const base of [
+    "https://evil.example/api/v3",
+    "http://api.coingecko.com/api/v3",
+    "https://api.coingecko.com.evil.example/api/v3",
+    "https://user:pass@api.coingecko.com/api/v3",
+    "https://api.coingecko.com:8443/api/v3",
+  ]) {
+    assert.throws(() => withBase(base, { NODE_ENV: "production" }), /COINGECKO_API_BASE_URL/, base);
+  }
+  assert.throws(() => withBase("not a url", { NODE_ENV: "production" }), /COINGECKO_API_BASE_URL/);
+  // Outside production a local mock may be called, but it is never sent the key.
+  const mock = withBase("http://localhost:9999/api/v3", { NODE_ENV: "development", COINGECKO_API_PLAN: "pro" });
+  assert.equal(mock.baseUrl, "http://localhost:9999/api/v3");
+  assert.equal(mock.plan, "keyless");
+  assert.deepEqual(Object.keys(mock.headers), ["accept"], "no key header for an arbitrary host");
+});
+
 test("loader degrades when plan-gated endpoints refuse, and demo skips paid endpoints", async () => {
   resetTokenCheckCache();
   const asked: string[] = [];

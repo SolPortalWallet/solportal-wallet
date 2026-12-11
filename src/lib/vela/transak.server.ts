@@ -13,7 +13,8 @@
  * Production stays off on purpose until KYB is approved and Joe says go.
  */
 import { PublicKey } from "@solana/web3.js";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
+import { clientIp, getRateStore, rawClientIp } from "@/lib/rate-store";
 
 export const TRANSAK_STAGING = {
   tokenUrl: "https://api-stg.transak.com/partners/api/v2/refresh-token",
@@ -78,6 +79,8 @@ export function handleTransakStatus(deps: TransakDeps = {}): Response {
 
 /** POST /api/transak-session { address, usd } -> { widgetUrl } (single use, 5 minutes). */
 export async function handleTransakSession(request: Request, deps: TransakDeps = {}): Promise<Response> {
+  // Same first-party check as the paid routes, before any Transak work (Manus audit 2026-12-11 M-01).
+  if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
   const cfg = transakConfig(deps.env);
   if (!cfg) return json({ error: "transak-off" }, 503);
   const doFetch = deps.fetch ?? globalThis.fetch;
@@ -94,8 +97,8 @@ export async function handleTransakSession(request: Request, deps: TransakDeps =
   }
   if (!Number.isFinite(usd) || usd < TRANSAK_MIN_USD || usd > TRANSAK_MAX_USD) return json({ error: "bad-amount" }, 400);
 
-  const rawIp = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "";
-  const ip = rateLimitIp(rawIp || "unknown");
+  const rawIp = rawClientIp(request);
+  const ip = clientIp(request);
   const limited = await getRateStore().consume(now, [
     { key: `transak:${ip}`, limit: TRANSAK_RATE_LIMIT, windowMs: TRANSAK_RATE_WINDOW_MS, n: 1 },
   ]);

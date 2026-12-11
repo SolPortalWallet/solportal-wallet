@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "@/lib/telegram/ton-sparklines.server";
 
 /**
@@ -11,7 +11,7 @@ import { loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "
  * miss is no-store and carries retryMs — never a cached blank.
  */
 export async function handleTelegramTonSparklines(request: Request, now = Date.now()): Promise<Response> {
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgtonsparks:${ip}`, limit: 180, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ sparks: {}, retryMs: 15_000 }, { status: 429, headers: { "cache-control": "no-store" } });
   const pools = validTonPools((new URL(request.url).searchParams.get("pools") ?? "").split(","));

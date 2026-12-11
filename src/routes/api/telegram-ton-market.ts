@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { loadTelegramTonMarket } from "@/lib/telegram/ton-market.server";
 import { cachedTonSparklines } from "@/lib/telegram/ton-sparklines.server";
 
@@ -12,7 +12,7 @@ import { cachedTonSparklines } from "@/lib/telegram/ton-sparklines.server";
  * the feed itself is server-cached, so this only stops hammering.
  */
 export async function handleTelegramTonMarket(request: Request, now = Date.now()): Promise<Response> {
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgtonmarket:${ip}`, limit: 60, windowMs: 60_000 }]);
   if (!rate.ok) {
     return Response.json(

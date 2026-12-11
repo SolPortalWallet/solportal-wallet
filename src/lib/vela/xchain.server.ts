@@ -18,7 +18,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
-import { getRateStore, rateLimitIp, redisCredentials } from "@/lib/rate-store";
+import { clientIp, getRateStore, rawClientIp, redisCredentials } from "@/lib/rate-store";
 import { INSTASWAP_API, monthKey, type SwapRecord, type XchainState } from "@/lib/vela/xchain";
 
 export function affiliateId(env: NodeJS.Dict<string> = process.env): string | null {
@@ -43,11 +43,8 @@ export const XCHAIN_LIMITS: Record<XchainRoute, { ipPerMin: number; ipPerHour: n
   status: { ipPerMin: 10, ipPerHour: 240, globalPerMin: 60, globalPerHour: 900 },
 };
 
-export function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
-  );
-}
+/** Shared client-IP helper (rate-store); re-exported for the routes that already import it from here. */
+export { clientIp };
 
 function refuse(status: number, error: string, retryAfter?: number): Response {
   const headers: Record<string, string> = { ...NO_STORE };
@@ -175,7 +172,7 @@ export function subAffiliateFor(ref: string | null, env: NodeJS.Dict<string> = p
 
 /** The end user's real IP for Instaswap's endUserIp (not the /64-grouped rate-limit key). */
 export function endUserIp(request: Request): string | null {
-  const raw = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "";
+  const raw = rawClientIp(request);
   return isIP(raw) ? raw : null;
 }
 

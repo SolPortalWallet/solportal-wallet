@@ -12,10 +12,14 @@
  * Auth (server-only; never exposed to the client):
  *   COINGECKO_API_PLAN=pro → https://pro-api.coingecko.com/api/v3 with x-cg-pro-api-key
  *   otherwise              → https://api.coingecko.com/api/v3 with x-cg-demo-api-key (or keyless when no key)
- *   COINGECKO_API_BASE_URL overrides the base URL (local testing only).
+ *   COINGECKO_API_BASE_URL overrides the base URL, but the API key only ever goes to
+ *   api.coingecko.com / pro-api.coingecko.com over https (Manus audit 2026-12-11 M-02):
+ *   any other host fails the request in production, and outside production (a local mock)
+ *   is called without the key.
  * Every endpoint degrades on its own: a plan-gated or failing call is noted and skipped.
  */
 import { env } from "@/lib/env.server";
+import { isProductionEnv } from "@/lib/rate-store";
 import {
   COINGECKO_ATTRIBUTION,
   TOKEN_CHECK_DISCLAIMER,
@@ -41,10 +45,28 @@ export type CoinGeckoPlan = "pro" | "demo" | "keyless";
 
 export type CoinGeckoConfig = { plan: CoinGeckoPlan; baseUrl: string; headers: Record<string, string> };
 
+/** The only hosts the CoinGecko API key may ever be sent to, and only over https. */
+export const COINGECKO_KEY_HOSTS = new Set(["api.coingecko.com", "pro-api.coingecko.com"]);
+
 export function coingeckoConfig(read: (key: string) => string | undefined = env): CoinGeckoConfig {
-  const key = read("COINGECKO_API_KEY");
-  const pro = read("COINGECKO_API_PLAN")?.toLowerCase() === "pro" && Boolean(key);
   const override = read("COINGECKO_API_BASE_URL")?.replace(/\/+$/, "");
+  let keyAllowed = true;
+  if (override) {
+    let url: URL;
+    try {
+      url = new URL(override);
+    } catch {
+      throw new Error("COINGECKO_API_BASE_URL is not a valid URL");
+    }
+    keyAllowed =
+      url.protocol === "https:" && COINGECKO_KEY_HOSTS.has(url.hostname) && !url.username && !url.password && (url.port === "" || url.port === "443");
+    if (!keyAllowed && isProductionEnv({ NODE_ENV: read("NODE_ENV"), VERCEL_ENV: read("VERCEL_ENV") })) {
+      // Fail the request rather than call (let alone key) an arbitrary host. No env value in the message.
+      throw new Error("COINGECKO_API_BASE_URL must be https://api.coingecko.com or https://pro-api.coingecko.com in production");
+    }
+  }
+  const key = keyAllowed ? read("COINGECKO_API_KEY") : undefined;
+  const pro = read("COINGECKO_API_PLAN")?.toLowerCase() === "pro" && Boolean(key);
   const headers: Record<string, string> = { accept: "application/json" };
   if (key) headers[pro ? "x-cg-pro-api-key" : "x-cg-demo-api-key"] = key;
   return {
