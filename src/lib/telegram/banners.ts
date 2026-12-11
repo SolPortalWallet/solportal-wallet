@@ -12,7 +12,7 @@
  */
 import type { TonWalletState } from "./mode.ts";
 
-export type TonBannerDestination = "ton-receive" | "sol-to-ton" | "ton-market" | "security";
+export type TonBannerDestination = "ton-receive" | "sol-to-ton" | "ton-market";
 
 export type TonBanner = {
   id: string;
@@ -54,13 +54,6 @@ export const TON_HOME_BANNERS: readonly TonBanner[] = [
     destination: "ton-market",
   },
 ];
-
-/** Small safety line under the carousel; taps to Recovery & security. No safe/audited claim. */
-export const TON_SAFETY_BANNER = {
-  title: "Your keys stay on your phone.",
-  body: "Recovery & security",
-  destination: "security" as const,
-};
 
 /** Banners for a TON wallet state: the three highlights when ready, nothing otherwise. */
 export function tonBannersForState(state: TonWalletState | "no-wallet"): readonly TonBanner[] {
