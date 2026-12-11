@@ -1,7 +1,10 @@
 Copyright (c) 2026 SolPortal. All rights reserved.
 
-This repository and all of its contents, including source code, designs,
+This repository and SolPortal's contents of it, including source code, designs,
 graphics, and documentation (the "Software"), are proprietary to SolPortal.
+Third-party components are not SolPortal's and remain under their respective
+licenses and terms; see THIRD_PARTY_NOTICES.md. Nothing here grants rights in
+third-party material beyond what its own license or terms allow.
 
 The source code is made publicly visible for transparency and security
 review only. No license is granted to use, copy, modify, merge, publish,

@@ -25,7 +25,7 @@ We will reply as soon as we can. There is no paid bug bounty at this time.
 
 ## Architecture in one paragraph
 
-SolPortal is a non-custodial Solana wallet. It ships as a web app / PWA at `app.solportalwallet.com` (also opened inside Telegram as a Mini App, which is the same web app) and as a Manifest V3 browser extension (`extension/`). Keys are created and encrypted on your device, and transactions are signed on your device. The web app's server routes (`src/routes/api/`, hosted on Vercel) only ever see public data: wallet addresses, token mints, unsigned transactions they build for you, and signed transactions on their way to the network. They hold API keys for data providers (for example the Helius RPC key) so those keys never ship to the browser.
+SolPortal is a non-custodial Solana wallet. It ships as a web app / PWA at `app.solportalwallet.com` (also opened inside Telegram as a Mini App, which is the same web app) and as a Manifest V3 browser extension (`extension/`). Mainnet keys are created and encrypted on your device, and transactions are signed on your device. Practice modes differ: the devnet keypair is in memory only and never stored, and the sandbox demo phrase is sealed as described below. In every mode, keys and phrases are never sent to SolPortal. The web app's server routes (`src/routes/api/`, hosted on Vercel) only ever see public data: wallet addresses, token mints, unsigned transactions they build for you, and signed transactions on their way to the network. They hold API keys for data providers (for example the Helius RPC key) so those keys never ship to the browser.
 
 ## How keys are created and stored
 
@@ -38,7 +38,8 @@ SolPortal is a non-custodial Solana wallet. It ships as a web app / PWA at `app.
 | While unlocked | Web app: the decrypted key and master key are held in memory only and wiped on lock. Extension: the decrypted key is kept in `chrome.storage.session` (held in memory by the browser, not written to disk, restricted to the extension's own trusted pages) | `src/lib/vela/mainnet.ts:599-606`, `extension/src/background/index.ts:137`, `:168` |
 | Auto-lock | 15 minutes of inactivity in both the web app and the extension | `src/lib/vela/mainnet.ts:97`, `extension/src/shared/protocol.ts:7` |
 | Revealing a secret | Needs your password, with a lockout after repeated wrong tries | `src/lib/vela/mainnet-keyring.ts:438-485` |
-| Devnet practice wallet | Devnet only, test SOL with no value. Its phrase is stored on-device and is not a Mainnet key | `src/lib/vela/devnet.ts`, `src/lib/vela/sandbox-phrase-seal.ts` |
+| Devnet wallet | Devnet only, test SOL with no value. A raw keypair (no phrase), held in memory only for the page load and never written to storage; a reload starts a fresh wallet, and any pre-#191 plaintext record is deleted unread. Not a Mainnet key | `src/lib/vela/devnet.ts` |
+| Sandbox (Playground) demo phrase | Separate from devnet. A demo phrase, not a Mainnet key, sealed with AES-GCM-256 under a non-extractable per-browser key in IndexedDB where IndexedDB/WebCrypto are available; if they are unavailable the old plain-text local storage is kept so the sandbox still works | `src/lib/vela/sandbox-phrase-seal.ts` |
 
 **Do keys ever leave the device?** We checked every client-side network call in `src/` and `extension/src/` and every server route in `src/routes/api/`. None of them sends a recovery phrase, private key, password or master key. No server route accepts one. The Telegram flows (`/api/telegram-auth`, `/api/telegram-webhook`) only verify Telegram's signed launch data and answer bot commands; they never touch wallet keys. The support chat refuses messages that look like a recovery phrase, in the app and again on the server (`src/components/vela/support-chat.tsx:52`, `src/routes/api/support.ts:40`).
 
@@ -56,7 +57,7 @@ SolPortal on Mainnet is a beta with per-transaction limits, enforced in code:
 | In-app swap | 2 SOL of value | `src/lib/vela/mainnet-core.ts:51`, `src/lib/vela/mainnet-swap.ts:92` |
 | Staking | 0.5 SOL | `src/lib/vela/mainnet-stake.ts:99` |
 | dApp / extension approvals | 0.5 SOL of outflow | `extension/src/shared/networks.ts:38`, `extension/src/background/index.ts:344` |
-| Cross-chain (being added) | 1 SOL | `src/lib/vela/xchain.ts:52` |
+| Cross-chain (implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set) | 1 SOL | `src/lib/vela/xchain.ts:52` |
 
 If a transaction's value can't be priced in SOL, the swap or approval is refused rather than let through (`src/lib/vela/mainnet-swap.ts:87`, `extension/src/shared/networks.ts:210`). Any SolPortal fee is an instruction inside the transaction you sign; nothing is taken outside it.
 
@@ -73,7 +74,7 @@ If a transaction's value can't be priced in SOL, the swap or approval is refused
 - Your IP address, for rate limiting. IPv6 addresses are cut to their /64 network first (`src/lib/rate-store.ts:420-430`). Our host (Vercel) also keeps standard request logs.
 - Crash reports: an error message, stack trace and page path, written to our server logs and not stored anywhere else (`src/routes/api/client-error.ts`).
 - If you escalate a support chat: your question, the contact you give, your active public address and the chat so far are emailed to our support inbox (`src/routes/api/support.ts:50-90`).
-- Cross-chain swaps (being added): a swap id, amounts, swap state and any partner referral code you arrived with are logged so partner payouts can be reconciled; your addresses are not part of that log (`src/lib/vela/xchain-handlers.server.ts:192-210`).
+- Cross-chain swaps (implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set; this repo does not state whether any given deployment has it set): a swap id, amounts, swap state and any partner referral code you arrived with are logged so partner payouts can be reconciled; your addresses are not part of that log (`src/lib/vela/xchain-handlers.server.ts:192-210`).
 
 We found no analytics or ad-tracking SDK in the app code.
 
@@ -83,7 +84,7 @@ We found no analytics or ad-tracking SDK in the app code.
 | --- | --- | --- |
 | Helius (RPC and data APIs) | Balances, history, token metadata, sending transactions | Public addresses, mints, signed transactions, via our server (your IP is not forwarded by the RPC proxy) |
 | Jupiter | Swap quotes and swap transactions | Token pair, amount, slippage and your public address, via our server |
-| Instaswap (cross-chain, being added) | SOL to other chains | Amount, the destination address you enter, your Solana address as the refund address, and your IP address (`src/lib/vela/xchain-handlers.server.ts:184`) |
+| Instaswap (cross-chain, implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set) | SOL to other chains | Amount, the destination address you enter, your Solana address as the refund address, and your IP address (`src/lib/vela/xchain-handlers.server.ts:184`) |
 | CoinGecko, DexScreener, GeckoTerminal, Sanctum and similar data APIs | Prices, markets, staking yields | Token mints, from our server |
 | Telegram | Mini App launch and bot | Telegram's signed launch data, checked on our server (`src/routes/api/telegram-auth.ts:23`) |
 | Resend or FormSubmit | Delivering escalated support messages to our inbox | The support message described above |
@@ -132,16 +133,16 @@ That covers 544 packages (361 production). `npm audit` only finds *known, publis
 - **No independent review.** SolPortal has not been reviewed by an outside security firm. This page is a self-review.
 - **Mainnet beta with caps.** The per-transaction limits above are there to cap what a bug could cost. Only use amounts you can afford to lose.
 - **Post-quantum vault is experimental.** It is built and passed its own tests, but it is **not deployed**. The code in `programs/quantum-vault/` targets devnet only and is off unless a build flag turns it on. Its Falcon-512 verifier library is also unreviewed.
-- **Browser storage.** Your encrypted wallet is only as safe as your device and browser. Malware, a malicious extension with access to the page, or a weak password can put it at risk. Use a strong, unique password.
+- **Browser storage.** Your encrypted Mainnet wallet is only as safe as your device and browser. Malware, a malicious extension with access to the page, or a weak password can put it at risk. Use a strong, unique password.
 - **Info site headers.** `solportalwallet.com` (GitHub Pages) doesn't send security headers, as shown above.
-- **Cross-chain is being added.** It relies on Instaswap, a third party, to deliver funds on the other chain.
+- **Cross-chain is implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set.** When enabled in a deployment it relies on Instaswap, a third party, to deliver funds on the other chain.
 
 ## Self-review checklist
 
 | Item | Status |
 | --- | --- |
 | Keys generated on device with a CSPRNG | Done (`extension/src/shared/keys.ts:20`) |
-| Secrets encrypted at rest (AES-256-GCM, PBKDF2 600k) | Done |
+| Mainnet secrets encrypted at rest (AES-256-GCM, PBKDF2 600k); devnet key in memory only, never stored; sandbox demo phrase sealed where supported (see above) | Done |
 | No key, phrase or password sent to any server | Checked in code, 2026-12-07 |
 | Transactions signed only on device | Done |
 | Server-built transactions checked before signing | Done for swaps and the external-wallet Incinerator |
