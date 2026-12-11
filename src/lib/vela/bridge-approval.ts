@@ -23,6 +23,8 @@ export type CapVerdict = {
   overCap: boolean;
   blockedReason: string | null;
   needsAck: boolean;
+  /** Part of needsAck: a transaction calls programs SolPortal doesn't know (audit Dec 11). */
+  unknownPrograms: boolean;
   notSigner: boolean;
   simFailed: boolean;
 };
@@ -39,6 +41,7 @@ export function capVerdict(summaries: TxSummary[], tokens: (TokenOutflow | undef
         computeBudget: s.computeBudget,
         numSignatures: s.numSignatures,
         watchIncomplete: s.watchIncomplete,
+        programs: s.programs,
         simulation: s.simulation.ok ? { ok: true, solDelta: s.simulation.solDelta, feeSol: s.simulation.feeSol, stakeOutSol: s.simulation.stakeOutSol } : { ok: false },
       },
       "mainnet",
@@ -50,7 +53,8 @@ export function capVerdict(summaries: TxSummary[], tokens: (TokenOutflow | undef
     outSol,
     overCap: outSol > MAINNET_DAPP_CAP_SOL + 1e-12,
     blockedReason: caps.find((c) => c.blocked.length)?.reason ?? null,
-    needsAck: caps.some((c) => c.needsSimAck),
+    needsAck: caps.some((c) => c.needsSimAck || c.needsProgramAck),
+    unknownPrograms: caps.some((c) => c.needsProgramAck),
     notSigner: summaries.some((s) => s.warnings.some((w) => /does not ask your wallet/.test(w))),
     simFailed: summaries.some((s) => !s.simulation.ok),
   };

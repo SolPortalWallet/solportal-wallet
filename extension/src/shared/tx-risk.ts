@@ -112,7 +112,8 @@ export type RiskKind =
   | "nonce-withdraw"
   | "vote-withdraw"
   | "vote-authority"
-  | "priority-fee";
+  | "priority-fee"
+  | "unmodeled-outflow";
 
 export type TxRisk = {
   level: RiskLevel;
@@ -355,6 +356,26 @@ export function parseNonceAuthority(data: Uint8Array): string | null {
   return new PublicKey(data.slice(8, 40)).toBase58();
 }
 
+/** True when this is an uninitialized System nonce account (80 bytes, state 0): it has no authority yet. */
+export function isUninitializedNonce(data: Uint8Array): boolean {
+  return data.length === 80 && Buffer.from(data).readUInt32LE(4) === 0;
+}
+
+/**
+ * Authorized withdrawer of a vote account, or null when the layout can't be read. VoteStateVersions
+ * 1 (V1_14_11), 2 (Current) and 3 (V4) start with node_pubkey then authorized_withdrawer; the old
+ * V0_23_5 layout (0) is not parsed, so callers must treat null as "could be yours".
+ */
+export function parseVoteWithdrawer(data: Uint8Array): string | null {
+  if (data.length < 68) return null;
+  const tag = Buffer.from(data).readUInt32LE(0);
+  if (tag !== 1 && tag !== 2 && tag !== 3) return null;
+  return new PublicKey(data.slice(36, 68)).toBase58();
+}
+
+/** Pubkey::default(): an unset lockup custodian. */
+export const DEFAULT_PUBKEY_B58 = "11111111111111111111111111111111";
+
 /** True when this pre-state is an uninitialized stake account (StakeStateV2::Uninitialized). */
 export function isUninitializedStake(data: Uint8Array): boolean {
   return data.length >= 4 && Buffer.from(data).readUInt32LE(0) === 0;
@@ -379,8 +400,22 @@ export function stakeIsMine(meta: StakeMeta | null, me: string): boolean {
   return !!meta && (meta.staker === me || meta.withdrawer === me);
 }
 
+/**
+ * True when the signer alone controls this stake account: staker and withdrawer are the signer and
+ * there is no foreign lockup custodian. Only such accounts may offset SOL leaving other stake or
+ * nonce accounts in the cap (audit Dec 11, stake netting).
+ */
+export function stakeFullyMine(meta: StakeMeta | null, me: string): boolean {
+  return !!meta && meta.staker === me && meta.withdrawer === me && (meta.custodian === me || meta.custodian === DEFAULT_PUBKEY_B58);
+}
+
 /** Authority / custody changes to a stake account the signer controlled, seen in the simulated post-state (catches CPI). */
 export function stakeStateRisks(account: string, before: StakeMeta | null, after: StakeMeta | null, me: string): TxRisk[] {
+  // Audit Dec 11: a stake account that is new to the signer (no initialized state before) set up with a
+  // foreign lockup custodian could keep the SOL put in it locked: danger, like SetLockup to someone else.
+  if (!before && after && stakeIsMine(after, me) && after.custodian !== me && after.custodian !== DEFAULT_PUBKEY_B58) {
+    return [{ level: "danger", kind: "stake-lockup", message: `After this transaction ${short(after.custodian)} would be the lockup custodian of stake account ${short(account)}; it could keep the SOL in it locked.`, account, to: after.custodian }];
+  }
   if (!before || !after || !stakeIsMine(before, me)) return [];
   const out: TxRisk[] = [];
   if (before.withdrawer === me && after.withdrawer !== me) {
@@ -440,6 +475,12 @@ export function decodeTxRisks(tx: VersionedTransaction, signer: PublicKey | stri
         // InitializeNonceAccount(authority): [nonce, recent_blockhashes, rent]
         const auth = pubkeyAt(d, 4);
         if (auth !== me) risks.push({ level: "danger", kind: "nonce-authority", message: `Puts SOL from your wallet into a nonce account (${short(a[0] ?? "")}) that ${short(auth ?? "")} controls.`, account: a[0], to: auth ?? undefined });
+      }
+      if (type === 11 && a[1] === me && a[2] !== me) {
+        // TransferWithSeed { lamports, from_seed, from_owner }: [from (derived from base), base, to].
+        // SOL leaving an account derived from this wallet is not counted by the cap: refuse it.
+        const amount = u64(d, 4);
+        risks.push({ level: "danger", kind: "unmodeled-outflow", message: `Moves ${amount !== null ? `${Number(amount) / 1e9} SOL` : "SOL"} out of an account derived from your wallet (${short(a[0] ?? "")}) to ${short(a[2] ?? "")}.`, account: a[0], amount: amount?.toString(), to: a[2] });
       }
       if (type === 7 && a[1] === me) {
         // AuthorizeNonceAccount by this wallet

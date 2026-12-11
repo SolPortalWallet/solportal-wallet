@@ -12,7 +12,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Droplets, Link2, MessageCircle, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
+import { Copy, Droplets, Link2, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -35,8 +35,6 @@ import {
   fundPlan,
   newClaimSeed,
   parseAmountRaw,
-  sendInXDmUrl,
-  shareOnXUrl,
   tokenDecimals,
   type ClaimNetwork,
   type ClaimToken,
@@ -616,15 +614,9 @@ export default function ClaimLinksPage() {
             <h2 className="text-base font-semibold">Your claim link is ready</h2>
             <p className="mt-1 text-sm text-muted">Anyone with this link can claim it. Send it in a private message to {made.handle ?? "the person you mean"}.</p>
             <p className="mt-3 rounded-control border border-line bg-bg px-3 py-2 font-mono text-xs break-all">{made.url}</p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <GhostButton type="button" onClick={() => void copy(made.url, "Your claim link", "Claim link copied")}>
+            <div className="mt-3">
+              <GhostButton type="button" className="w-full" onClick={() => void copy(made.url, "Your claim link", "Claim link copied")}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy link
-              </GhostButton>
-              <GhostButton type="button" onClick={() => window.open(shareOnXUrl(made.url, made.handle), "_blank", "noopener,noreferrer")}>
-                <Share2 className="mr-2 size-4" aria-hidden /> Share on X
-              </GhostButton>
-              <GhostButton type="button" className="col-span-2" onClick={() => window.open(sendInXDmUrl(made.url), "_blank", "noopener,noreferrer")}>
-                <MessageCircle className="mr-2 size-4" aria-hidden /> Send in X DM
               </GhostButton>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">

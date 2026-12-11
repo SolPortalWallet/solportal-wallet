@@ -124,7 +124,39 @@ export type CapInput = {
    * movement out of the wallet may be invisible. Mainnet refuses to sign.
    */
   watchIncomplete?: boolean;
+  /** Top-level program ids the transaction calls (TxSummary.programs), for the opaque-program check. */
+  programs?: string[];
 };
+
+/**
+ * Audit Dec 11 (opaque programs): programs SolPortal knows. Native / SPL programs it decodes, plus
+ * the main swap programs. A successful simulation of a transaction calling anything else is not
+ * taken on trust from its balance changes alone: on mainnet the user must tick an explicit
+ * danger acknowledgement before approving (the caps still apply).
+ */
+export const KNOWN_PROGRAMS: ReadonlySet<string> = new Set([
+  "11111111111111111111111111111111", // System
+  "ComputeBudget111111111111111111111111111111",
+  "MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr", // Memo v2
+  "Memo1UhkJRfHyvLMcVucJwxXeuD728EqVDDwQDxFMNo", // Memo v1
+  "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", // SPL Token
+  "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", // Token-2022
+  "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL", // Associated Token Account
+  "Stake11111111111111111111111111111111111111", // Stake (decoded)
+  "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4", // Jupiter v6 aggregator
+  "whirLbMiicVdio4qvUfM5KAg6Ct8VwpYzGff3uctyCc", // Orca Whirlpool
+  "675kPX9MHTjS2zt1qfr1NYHuzeLXfQM9H24wFSUt1Mp8", // Raydium AMM v4
+  "CAMMCzo5YL8w4VFF8KVHrK22GGUsp5VTaW7grrKgrWqK", // Raydium CLMM
+  "LBUZKhRxPF3XUpBCjp4YzTKgLccjZhTSDM9YuVaPwxo", // Meteora DLMM
+]);
+
+export const OPAQUE_PROGRAM_MESSAGE =
+  "This transaction calls a program SolPortal doesn't know. The simulation looked fine, but SolPortal can't tell what that program is allowed to do with your accounts";
+
+/** Programs in `programs` that are not on KNOWN_PROGRAMS. */
+export function unknownProgramsOf(programs: readonly string[] | undefined): string[] {
+  return [...new Set((programs ?? []).filter((p) => !KNOWN_PROGRAMS.has(p)))];
+}
 
 export const PRIORITY_FEE_MESSAGE = `this site set a priority fee above the ${DAPP_PRIORITY_MAX_LAMPORTS / 1e9} SOL beta limit for sites`;
 export const WATCH_INCOMPLETE_MESSAGE =
@@ -244,6 +276,10 @@ export type BetaCheck = CapStatus & {
   blocked: TxRisk[];
   /** First reason approval is refused, or null. */
   reason: string | null;
+  /** Top-level programs not on KNOWN_PROGRAMS (audit Dec 11). */
+  unknownPrograms: string[];
+  /** Mainnet, simulation ok, unknown programs called: the user must tick the danger acknowledgement. */
+  needsProgramAck: boolean;
 };
 
 export type BatchCap = {
@@ -283,8 +319,9 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   const base = capStatus(s, network);
   const risks = s.risks ?? [];
   const totalOutSol = base.outSol + base.feeSol + tokens.outSol;
+  const unknownPrograms = unknownProgramsOf(s.programs);
   if (network !== "mainnet") {
-    return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null };
+    return { ...base, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked: [], reason: null, unknownPrograms, needsProgramAck: false };
   }
   const blocked = risks.filter((r) => r.level === "danger");
   // Audit H1: hard cap on the priority fee a site can make the wallet pay.
@@ -304,10 +341,13 @@ export function betaCheck(s: BetaCheckInput, network: Network, tokens: { outSol:
   }
   const overCap = totalOutSol > MAINNET_DAPP_CAP_SOL + 1e-12;
   const needsSimAck = base.needsSimAck;
+  // Audit Dec 11: a simulation that succeeded is not enough on its own for programs SolPortal
+  // doesn't know; the caps and blocks above still apply, and this adds an explicit acknowledgement.
+  const needsProgramAck = s.simulation.ok && unknownPrograms.length > 0;
   const reason = blocked.length
     ? `Blocked for your safety: ${blocked[0]!.message}`
     : overCap
       ? `${OVER_CAP_MESSAGE}: this sends about ${totalOutSol.toFixed(4)} SOL of value out (SOL, fees and tokens).`
       : null;
-  return { outSol: base.outSol, feeSol: base.feeSol, overCap, needsSimAck, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked, reason };
+  return { outSol: base.outSol, feeSol: base.feeSol, overCap, needsSimAck, tokenOutSol: tokens.outSol, totalOutSol, unpricedMints: tokens.unpriced, blocked, reason, unknownPrograms, needsProgramAck };
 }

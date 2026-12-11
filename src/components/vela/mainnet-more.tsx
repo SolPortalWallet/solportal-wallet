@@ -638,7 +638,7 @@ export function MainnetSecurityPage() {
           <li>• Every transaction is simulated first: you see the exact SOL and token changes before you swipe.</li>
           <li>• Requests that hand over token accounts, change an owner or approve a delegate are flagged as danger.</li>
           <li>• Sites on the scam-domain list are blocked from signing on Mainnet.</li>
-          <li>• Sends are capped at {MAINNET_SEND_CAP_SOL} SOL, swaps at {MAINNET_SWAP_CAP_SOL} SOL and site approvals at {MAINNET_DAPP_CAP_SOL} SOL during the beta.</li>
+          <li>• Beta limits: sends {MAINNET_SEND_CAP_SOL} SOL, swaps {MAINNET_SWAP_CAP_SOL} SOL, cross-chain {MAINNET_SEND_CAP_SOL} SOL, staking {MAINNET_BETA_CAP_SOL} SOL, site approvals {MAINNET_DAPP_CAP_SOL} SOL and claim links {MAINNET_BETA_CAP_SOL} SOL (claim links are devnet only for now).</li>
         </ul>
       </div>
 

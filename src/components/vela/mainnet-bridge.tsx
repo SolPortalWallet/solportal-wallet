@@ -190,7 +190,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   // hand-overs, priority fees over the site cap etc. block.
   // Audit H1-H3: the fee and priority cap, the watch-list check and stake outflows (bridge-approval.ts).
   const verdict = capVerdict(summaries, tokenValues);
-  const { outSol, overCap, blockedReason, needsAck, simFailed, notSigner } = verdict;
+  const { outSol, overCap, blockedReason, needsAck, simFailed, notSigner, unknownPrograms } = verdict;
   // Audit M1: the request expires 60 s after it arrived; the site is told and nothing can be signed.
   const [expired, setExpired] = useState(() => approvalExpired(pending.createdAt));
   useEffect(() => {
@@ -372,7 +372,11 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
             {needsAck && !overCap && !blockedReason ? (
               <label className="mt-2 flex items-start gap-2 text-xs text-amber-300">
                 <input type="checkbox" checked={ack} onChange={(e) => setAck(e.target.checked)} className="mt-0.5 size-4 accent-[#e0b86a]" />
-                {simFailed ? "The simulation failed, so I can't see what this does. Sign anyway." : "Some tokens leaving your wallet have no price, so the beta limit can't be checked. Sign anyway."}
+                {simFailed
+                  ? "The simulation failed, so I can't see what this does. Sign anyway."
+                  : unknownPrograms
+                    ? "⚠ This calls a program SolPortal doesn't know, so it can't tell what that program may do with your accounts. I trust this site. Sign anyway."
+                    : "Some tokens leaving your wallet have no price, so the beta limit can't be checked. Sign anyway."}
               </label>
             ) : null}
           </div>
