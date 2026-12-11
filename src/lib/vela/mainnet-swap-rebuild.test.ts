@@ -34,18 +34,25 @@ function build(p: Partial<SwapBuildResponse["quote"]> = {}, extra: Partial<SwapB
   };
 }
 
-test("rebuild guard: same swap, a slightly better or slightly worse minimum within slippage → send", () => {
+test("rebuild guard: same swap with the same or a better minimum → send", () => {
   const confirmed = build();
   assert.deepEqual(checkRebuiltSwap(confirmed, build()), { ok: true });
   assert.deepEqual(checkRebuiltSwap(confirmed, build({ otherAmountThreshold: "349000" })), { ok: true });
-  // floor = 348250 * (1 - 0.005) = 346508 (rounded down)
-  assert.deepEqual(checkRebuiltSwap(confirmed, build({ otherAmountThreshold: "346508" })), { ok: true });
 });
 
-test("rebuild guard: minimum worse than confirmed minus slippage → stop and ask for a new review", () => {
-  const r = checkRebuiltSwap(build(), build({ otherAmountThreshold: "346507" }));
-  assert.equal(r.ok, false);
-  assert.ok(!r.ok && r.review && r.reason === NEW_REVIEW_MESSAGE);
+test("rebuild guard: any minimum below the approved one → stop and ask for a new review (no second slippage haircut)", () => {
+  // Before the fix, 348250 * (1 - 0.005) = 346508 was still accepted.
+  for (const min of ["348249", "346508"]) {
+    const r = checkRebuiltSwap(build(), build({ otherAmountThreshold: min }));
+    assert.ok(!r.ok && r.review && r.reason === NEW_REVIEW_MESSAGE, min);
+  }
+  // At the 10% max slippage the old double haircut let ~19% through: 0.9 * 0.9 = 0.81 of the quote.
+  const tenPct = build({ outAmount: "1000000", otherAmountThreshold: "900000", slippageBps: 1_000 });
+  assert.equal(checkRebuiltSwap(tenPct, build({ outAmount: "1000000", otherAmountThreshold: "810000", slippageBps: 1_000 })).ok, false);
+  assert.equal(checkRebuiltSwap(tenPct, build({ outAmount: "1000000", otherAmountThreshold: "899999", slippageBps: 1_000 })).ok, false);
+  assert.equal(checkRebuiltSwap(tenPct, build({ outAmount: "1000001", otherAmountThreshold: "900000", slippageBps: 1_000 })).ok, true);
+  // A rebuild with different slippage is a different swap.
+  assert.equal(checkRebuiltSwap(build(), build({ slippageBps: 100 })).ok, false);
 });
 
 test("rebuild guard: pair, amount, fee terms, fee account and new setup rent are all checked", () => {
@@ -107,7 +114,7 @@ test("send: rebuilds at swipe time and signs the REBUILT tx with its fresh lastV
       verify: noVerify,
     build: async () => {
       builds++;
-      return { body: build({ otherAmountThreshold: "348000" }, { lastValidBlockHeight: 2_000 }), tx: fresh };
+      return { body: build({ otherAmountThreshold: "348300" }, { lastValidBlockHeight: 2_000 }), tx: fresh };
     },
     signAndSend: async (tx, lvbh, guard) => {
       guard(tx);

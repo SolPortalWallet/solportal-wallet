@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "buffer";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
-import { checkResimulation, checkSwapFeeTerms, JUPITER_V6_PROGRAM_ID, swapWatchAccounts, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
+import { checkResimulation, checkSwapFeeTerms, decodeJupiterRoute, JUPITER_ROUTE_V2_DISCRIMINATOR, JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR, JUPITER_V6_PROGRAM_ID, swapWatchAccounts, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
 import { USDC_MINT, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
@@ -27,7 +27,31 @@ const ataCreate = (ata: PublicKey, owner: PublicKey, mint: string, payer = user)
   new TransactionInstruction({ programId: ATA, keys: [k(payer, true), k(ata), k(owner, false, false), k(new PublicKey(mint), false, false), k(SystemProgram.programId, false, false), k(TOKEN, false, false)], data: Buffer.from([1]) });
 const syncNative = new TransactionInstruction({ programId: TOKEN, keys: [k(userWsol)], data: Buffer.from([17]) });
 const closeWsol = new TransactionInstruction({ programId: TOKEN, keys: [k(userWsol), k(user), k(user, true)], data: Buffer.from([9]) });
-const jupiter = (extra: PublicKey[] = []) => new TransactionInstruction({ programId: JUP, keys: [k(user, true), k(userWsol), k(userUsdc), ...extra.map((p) => k(p))], data: Buffer.from([229, 1, 2, 3]) });
+/** Jupiter v6 route_v2 / shared_accounts_route_v2 data: scalars at fixed offsets, then a route plan. */
+type Route = { inAmount: bigint; quotedOut: bigint; slippageBps: number; feeBps: number; positiveSlippageBps: number; shared: boolean; disc?: string };
+const ROUTE: Route = { inAmount: 10_000_000n, quotedOut: 1_400_000n, slippageBps: 50, feeBps: 0, positiveSlippageBps: 0, shared: false };
+function routeData(over: Partial<Route> = {}): Buffer {
+  const r = { ...ROUTE, ...over };
+  const head = Buffer.from(r.disc ?? (r.shared ? JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR : JUPITER_ROUTE_V2_DISCRIMINATOR), "hex");
+  const scalars = Buffer.alloc(22);
+  scalars.writeBigUInt64LE(r.inAmount, 0);
+  scalars.writeBigUInt64LE(r.quotedOut, 8);
+  scalars.writeUInt16LE(r.slippageBps, 16);
+  scalars.writeUInt16LE(r.feeBps, 18);
+  scalars.writeUInt16LE(r.positiveSlippageBps, 20);
+  const plan = Buffer.from([1, 0, 0, 0, 7, 0x10, 0x27, 0, 1]); // one step (opaque to the verifier)
+  return Buffer.concat([head, r.shared ? Buffer.from([3]) : Buffer.alloc(0), scalars, plan]);
+}
+const WSOL = new PublicKey(WSOL_MINT);
+const USDC = new PublicKey(USDC_MINT);
+const jupiter = (extra: PublicKey[] = [], over: Partial<Route> = {}) =>
+  new TransactionInstruction({
+    programId: JUP,
+    keys: over.shared
+      ? [k(Keypair.generate().publicKey, false, false), k(user, true), k(userWsol), k(Keypair.generate().publicKey), k(Keypair.generate().publicKey), k(userUsdc), k(WSOL, false, false), k(USDC, false, false), k(TOKEN, false, false), k(TOKEN, false, false), ...extra.map((p) => k(p))]
+      : [k(user, true), k(userWsol), k(userUsdc), k(WSOL, false, false), k(USDC, false, false), k(TOKEN, false, false), k(TOKEN, false, false), ...extra.map((p) => k(p))],
+    data: routeData(over),
+  });
 
 function body(over: Partial<SwapBuildResponse> = {}): SwapBuildResponse {
   return {
@@ -82,7 +106,8 @@ test("H3: anything a swap doesn't need is refused", () => {
 
 test("H3: a 2 SOL swap (new swap cap) still passes only with allowlisted programs", () => {
   const big = body({ quote: { ...body().quote, inAmount: "2000000000", outAmount: "280000000", otherAmountThreshold: "278600000" } });
-  assert.deepEqual(verifySwapTx(swapTx(), big, U, undefined, FEES_OFF), { ok: true });
+  const bigRoute = jupiter([], { inAmount: 2_000_000_000n, quotedOut: 280_000_000n });
+  assert.deepEqual(verifySwapTx(swapTx(bigRoute), big, U, undefined, FEES_OFF), { ok: true });
   // An unknown program anywhere in the swap is refused, whatever the amount.
   const unknown = new TransactionInstruction({ programId: Keypair.generate().publicKey, keys: [k(user, true), k(userWsol)], data: Buffer.from([1, 2, 3]) });
   const r = verifySwapTx(swapTx(unknown), big, U, undefined, FEES_OFF);
@@ -117,13 +142,13 @@ test("H3: fee terms are pinned to the client's build config", () => {
 test("H3: with fees on, the Jupiter swap must pay the pinned fee account; its creation must be declared", () => {
   const fee = new PublicKey(feeAta);
   const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
-  assert.deepEqual(verifySwapTx(swapTx(jupiter([fee])), good, U, undefined, FEES_ON), { ok: true });
-  const noFee = verifySwapTx(swapTx(jupiter()), good, U, undefined, FEES_ON);
+  assert.deepEqual(verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), good, U, undefined, FEES_ON), { ok: true });
+  const noFee = verifySwapTx(swapTx(jupiter([], { feeBps: 85 })), good, U, undefined, FEES_ON);
   assert.ok(!noFee.ok && /doesn't pay the fee/.test(noFee.reason));
   const create = ataCreate(fee, new PublicKey(DEFAULT_FEE_WALLET), WSOL_MINT);
-  const undeclared = verifySwapTx(swapTx(create, jupiter([fee])), good, U, undefined, FEES_ON);
+  const undeclared = verifySwapTx(swapTx(create, jupiter([fee], { feeBps: 85 })), good, U, undefined, FEES_ON);
   assert.ok(!undeclared.ok && /without saying so/.test(undeclared.reason));
-  assert.deepEqual(verifySwapTx(swapTx(create, jupiter([fee])), { ...good, createsFeeAccount: true }, U, undefined, FEES_ON), { ok: true });
+  assert.deepEqual(verifySwapTx(swapTx(create, jupiter([fee], { feeBps: 85 })), { ...good, createsFeeAccount: true }, U, undefined, FEES_ON), { ok: true });
 });
 
 /** A watched token account: `before`/`after` null means it didn't exist then. */
@@ -281,11 +306,95 @@ test("H4: the fee account must receive roughly the quoted SolPortal fee", () => 
   assert.ok(!checkResimulation(sim({ watched: out }), feeSide, 10_000_000, w).ok);
 
   // Output-side fee (USDC out): quoted 7,000; real output can move within slippage.
-  const outFee = body({ feeBps: 50, fee: { mint: USDC_MINT, side: "output" }, feeAccount: findAssociatedTokenAddress(DEFAULT_FEE_WALLET, USDC_MINT), quote: { ...body().quote, platformFeeAmount: "7000" } });
+  // Audit M7: the expected fee is recomputed (1,400,000 * 50 / 9,950 = 7,035), not read from platformFeeAmount.
+  const outFee = body({ feeBps: 50, fee: { mint: USDC_MINT, side: "output" }, feeAccount: findAssociatedTokenAddress(DEFAULT_FEE_WALLET, USDC_MINT), quote: { ...body().quote, platformFeeAmount: "100" } });
   const wo = swapWatchAccounts(outFee, U);
   const of = (fee: string) => sim({ watched: [...out, acct(outFee.feeAccount!, USDC_MINT, DEFAULT_FEE_WALLET, "10", String(10 + Number(fee)))] });
+  assert.ok(checkResimulation(of("7035"), outFee, 10_000_000, wo).ok);
   assert.ok(checkResimulation(of("7000"), outFee, 10_000_000, wo).ok);
-  assert.ok(checkResimulation(of("6970"), outFee, 10_000_000, wo).ok);
+  assert.ok(!checkResimulation(of("6990"), outFee, 10_000_000, wo).ok);
   assert.ok(!checkResimulation(of("14000"), outFee, 10_000_000, wo).ok);
   assert.ok(!checkResimulation(of("100"), outFee, 10_000_000, wo).ok);
+});
+
+/* ---------------- audit M6: Jupiter route instruction decode / bind ---------------- */
+
+test("M6: route_v2 and shared_accounts_route_v2 decode at their fixed offsets", () => {
+  const r = decodeJupiterRoute(routeData({ inAmount: 123n, quotedOut: 456n, slippageBps: 75, feeBps: 85, positiveSlippageBps: 0 }))!;
+  assert.equal(r.kind, "route_v2");
+  assert.equal(r.inAmount, 123n);
+  assert.equal(r.quotedOutAmount, 456n);
+  assert.equal(r.slippageBps, 75);
+  assert.equal(r.platformFeeBps, 85);
+  const s = decodeJupiterRoute(routeData({ shared: true, inAmount: 9n, quotedOut: 8n }))!;
+  assert.equal(s.kind, "shared_accounts_route_v2");
+  assert.equal(s.inAmount, 9n);
+  assert.equal(s.quotedOutAmount, 8n);
+  assert.deepEqual([s.authorityIndex, s.sourceMintIndex, s.destinationMintIndex], [1, 6, 7]);
+  // Unknown / V1 / ExactOut discriminators and truncated data fail closed.
+  for (const disc of ["e517cb977ae3ad2a" /* route (V1) */, "c1209b3341d69c81" /* shared_accounts_route (V1) */, "d033ef977b2bed5c" /* exact_out_route */, "0000000000000000"]) {
+    assert.equal(decodeJupiterRoute(routeData({ disc })), null, disc);
+  }
+  assert.equal(decodeJupiterRoute(routeData().subarray(0, 20)), null);
+  assert.equal(decodeJupiterRoute(new Uint8Array([229, 1, 2, 3])), null);
+});
+
+test("M6: the shared-accounts V2 swap passes when it matches what was approved", () => {
+  assert.deepEqual(verifySwapTx(swapTx(jupiter([], { shared: true })), body(), U, undefined, FEES_OFF), { ok: true });
+});
+
+test("M6: the Jupiter instruction must enforce exactly the approved input, minimum and fee", () => {
+  const cases: Array<[Partial<Route>, FeePin, SwapBuildResponse, RegExp]> = [
+    [{ inAmount: 10_000_001n }, FEES_OFF, body(), /different amount/],
+    [{ inAmount: 9_999_999n }, FEES_OFF, body(), /different amount/],
+    // Wider slippage than approved: 1,400,000 * 0.98 = 1,372,000 < 1,393,000 shown.
+    [{ slippageBps: 200 }, FEES_OFF, body(), /less than the minimum you approved/],
+    [{ quotedOut: 1_390_000n }, FEES_OFF, body(), /less than the minimum you approved/],
+    [{ slippageBps: 5_000, quotedOut: 10_000_000n }, FEES_OFF, body(), /more slippage/],
+    [{ feeBps: 85 }, FEES_OFF, body(), /fee \(85 bps\) isn't the 0 bps/],
+    [{ positiveSlippageBps: 50 }, FEES_OFF, body(), /better price/],
+    [{ disc: "e517cb977ae3ad2a" }, FEES_OFF, body(), /can't read/],
+  ];
+  for (const [over, pin, b, re] of cases) {
+    const r = verifySwapTx(swapTx(jupiter([], over)), b, U, undefined, pin);
+    assert.ok(!r.ok && re.test(r.reason), `${JSON.stringify(over, (_k, v) => (typeof v === "bigint" ? String(v) : v))}: ${JSON.stringify(r)}`);
+  }
+  // Fees on: the instruction's bps must be the pinned 85.
+  const fee = new PublicKey(feeAta);
+  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  for (const bps of [0, 84, 86, 255]) {
+    const r = verifySwapTx(swapTx(jupiter([fee], { feeBps: bps })), good, U, undefined, FEES_ON);
+    assert.ok(!r.ok && /isn't the 85 bps/.test(r.reason), `${bps}: ${JSON.stringify(r)}`);
+  }
+  // One rounding unit of slack on the minimum (1,392,999 encoded vs 1,393,000 shown) is allowed; two is not.
+  assert.ok(verifySwapTx(swapTx(jupiter([], { quotedOut: 1_399_999n })), body(), U, undefined, FEES_OFF).ok);
+  assert.ok(!verifySwapTx(swapTx(jupiter([], { quotedOut: 1_399_997n })), body(), U, undefined, FEES_OFF).ok);
+});
+
+test("M6: wrong pair or a different signing authority inside the Jupiter instruction is refused", () => {
+  const swapped = new TransactionInstruction({ programId: JUP, keys: [k(user, true), k(userWsol), k(userUsdc), k(USDC, false, false), k(WSOL, false, false)], data: routeData() });
+  const r = verifySwapTx(swapTx(swapped), body(), U, undefined, FEES_OFF);
+  assert.ok(!r.ok && /different pair/.test(r.reason), JSON.stringify(r));
+  const other = new TransactionInstruction({ programId: JUP, keys: [k(attacker), k(userWsol), k(userUsdc), k(WSOL, false, false), k(USDC, false, false)], data: routeData() });
+  const o = verifySwapTx(swapTx(other), body(), U, undefined, FEES_OFF);
+  assert.ok(!o.ok && /signed by your wallet/.test(o.reason), JSON.stringify(o));
+});
+
+test("M6/#4: at swipe time the instruction is bound to the REVIEWED minimum, not the rebuilt quote's", () => {
+  // The rebuilt quote is internally consistent but lower than what the user approved.
+  const rebuilt = body({ quote: { ...body().quote, outAmount: "1300000", otherAmountThreshold: "1293500" } });
+  const tx = swapTx(jupiter([], { quotedOut: 1_300_000n }));
+  assert.ok(verifySwapTx(tx, rebuilt, U, undefined, FEES_OFF).ok);
+  const r = verifySwapTx(tx, rebuilt, U, undefined, FEES_OFF, body().quote);
+  assert.ok(!r.ok && /minimum you approved/.test(r.reason), JSON.stringify(r));
+});
+
+test("M7: a quote whose threshold or fee doesn't add up is refused before signing", () => {
+  const lowMin = body({ quote: { ...body().quote, otherAmountThreshold: "1000000" } });
+  const r = verifySwapTx(swapTx(), lowMin, U, undefined, FEES_OFF);
+  assert.ok(!r.ok && /minimum received doesn't match/.test(r.reason), JSON.stringify(r));
+  const fee = new PublicKey(feeAta);
+  const inflated = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta, quote: { ...body().quote, platformFeeAmount: "850000" } });
+  const f = verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), inflated, U, undefined, FEES_ON);
+  assert.ok(!f.ok && /fee doesn't match/.test(f.reason), JSON.stringify(f));
 });

@@ -111,3 +111,21 @@ test("the build must be the exact stake pair", () => {
   assert.equal(stakeBuildMatches({ quote }, "unstake", jito), false);
   assert.equal(stakeBuildMatches({ quote: { ...quote, inputMint: jito.mint, outputMint: WSOL_MINT } }, "unstake", jito), true);
 });
+
+test("audit M5: the unstake cap only uses a live SOL-per-token rate", () => {
+  const snap = fallbackStakeMarket(0);
+  // Fallback rows (static table rates) keep their display rate but give no cap rate.
+  const fb = mainnetLstRows(snap);
+  assert.ok(fb.every((r) => r.capSolPerToken === null));
+  const jitoFb = fb.find((r) => r.symbol === "JitoSOL")!;
+  assert.ok(jitoFb.solPerToken !== null);
+  assert.match(stakeCapPrecheck({ direction: "unstake", amountRaw: "1000000", solPerToken: jitoFb.capSolPerToken, decimals: 9 })!, /Can't value this unstake/);
+  assert.equal(maxUnstakeRaw(10n ** 9n, jitoFb.capSolPerToken, 9), 0n);
+  // A row marked "live" for its APY but whose rate is not live still gives no cap rate.
+  const apyOnly = mainnetLstRows({ lsts: snap.lsts.map((r) => ({ ...r, source: "live" as const })) });
+  assert.ok(apyOnly.every((r) => r.capSolPerToken === null));
+  // A live rate is used for the cap.
+  const live = mainnetLstRows({ lsts: snap.lsts.map((r) => ({ ...r, source: "live" as const, solPerToken: 1.2, solPerTokenLive: true })) });
+  assert.equal(live.find((r) => r.symbol === "JitoSOL")!.capSolPerToken, 1.2);
+  assert.equal(stakeCapPrecheck({ direction: "unstake", amountRaw: "100000000", solPerToken: 1.2, decimals: 9 }), null);
+});
