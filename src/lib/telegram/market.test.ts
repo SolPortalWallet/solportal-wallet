@@ -43,7 +43,8 @@ describe("telegram market", () => {
     assert.deepEqual([...telegramVisibility(true).tabs], ["home", "market", "more"]);
     assert.equal(visibleTab("market", true), "market");
     assert.equal(visibleTab("explore", true), "home");
-    assert.equal(telegramMarketUrl("ton", "trending"), "/api/market-coins?network=ton&tab=trending");
+    assert.equal(telegramMarketUrl("ton", "trending"), "/api/telegram-ton-market?tab=trending");
+    assert.equal(telegramMarketUrl("sol", "trending"), "/api/market-coins?network=sol&tab=trending");
     assert.ok(!telegramMarketUrl("sol", "top").includes("all"));
   });
 

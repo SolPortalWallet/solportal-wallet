@@ -152,7 +152,7 @@ export function TonHome() {
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
-          <TonHomeMarket onNative={() => setReceiving(true)} />
+          <TonHomeMarket onNative={() => setReceiving(true)} unlocked={net.unlocked} solAddress={net.mainnetAddress} />
 
           <button
             type="button"
@@ -210,8 +210,12 @@ export function TonHome() {
         </>
       )}
       {/* Public TON prices, like the Market tab: locked and private-key wallets read them
-          below their own card, with no balance or address. Ready wallets get it under the banners. */}
-      {state === "locked" || state === "no-phrase" ? <TonHomeMarket /> : null}
+          below their own card. A locked wallet draws no balance or address; an unlocked
+          private-key wallet still has a Solana account, so its own SOL row may show.
+          Ready wallets get the Market under the banners. */}
+      {state === "locked" || state === "no-phrase" ? (
+        <TonHomeMarket unlocked={state === "no-phrase" && net.unlocked} solAddress={net.mainnetAddress} />
+      ) : null}
     </div>
   );
 }

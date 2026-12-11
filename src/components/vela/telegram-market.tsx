@@ -1,12 +1,17 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Search, X } from "lucide-react";
-import { formatUsd } from "@/lib/vela/format";
+import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
 import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
+import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   JETTON_READ_ONLY_COPY,
+  SOL_HOME_MINT,
+  showSolHomeRow,
+  solHomeQuote,
+  type SolHomeQuote,
   searchTelegramMarket,
   sortTelegramMarket,
   telegramMarketAction,
@@ -280,19 +285,33 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
 /**
  * Market under the TON Home banners, like the web Home: header, search, a few coin rows.
  * TON only, from the Market tab's own cached trending feed, fetched only once the section
- * is near the screen. Prices are public, so locked and private-key wallets read them too;
- * no balance or address is drawn here. No sparkline: the app's 24h series are Solana mints
+ * is near the screen. Prices are public, so locked and private-key wallets read them too.
+ * Below the TON rows, an unlocked wallet also gets one secondary "Your other assets" SOL
+ * row (own balance, tap to Assets); locked, loading and search states never draw it.
+ * No sparkline: the app's 24h series are Solana mints
  * only, and a made-up line for TON would be a fake chart. Jettons stay read-only, native
  * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
  */
-export function TonHomeMarket({ onNative }: { onNative?: () => void }) {
+export function TonHomeMarket({
+  onNative,
+  unlocked = false,
+  solAddress = null,
+}: {
+  onNative?: () => void;
+  /** Only an unlocked wallet may show its own SOL row; locked/loading/no wallet pass false. */
+  unlocked?: boolean;
+  solAddress?: string | null;
+}) {
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const [near, setNear] = useState(false);
   const section = useRef<HTMLElement>(null);
   const setTabNav = useVela((s) => s.setTab);
+  const setMore = useVela((s) => s.setMore);
   const { feed, loading } = useTelegramMarketFeed("ton", "trending", attempt, near);
+  const solVisible = showSolHomeRow({ query, unlocked, solAddress });
+  const sol = useSolHomeRow(near && unlocked ? solAddress : null);
   const rows = useMemo(() => tonHomeMarketRows(feed?.coins ?? [], query), [feed, query]);
 
   useEffect(() => {
@@ -411,6 +430,39 @@ export function TonHomeMarket({ onNative }: { onNative?: () => void }) {
               </button>
             </li>
           ))}
+          {solVisible ? (
+            <>
+              <li className="px-4 pt-3 pb-1 text-[11px] font-semibold tracking-widest text-muted uppercase">
+                Your other assets
+              </li>
+              <li>
+                <button
+                  type="button"
+                  data-testid="ton-home-sol-row"
+                  className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left active:bg-white/5"
+                  onClick={() => setMore("assets")}
+                >
+                  <CoinMark symbol="SOL" src="/networks/sol.svg" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">SOL</span>
+                    <span className="block truncate text-xs text-muted">Solana · {sol.balanceText}</span>
+                  </span>
+                  <span className="shrink-0 text-right">
+                    <span className="block text-sm tabular-nums">
+                      {sol.quote.priceUsd === null ? "Price unavailable" : priceText(sol.quote.priceUsd)}
+                    </span>
+                    <span
+                      className={`block text-xs tabular-nums ${sol.quote.change24hPct === null ? "text-muted" : sol.quote.change24hPct < 0 ? "text-danger" : "text-[#5fd4c4]"}`}
+                    >
+                      {sol.quote.change24hPct === null
+                        ? "—"
+                        : `${sol.quote.change24hPct >= 0 ? "+" : ""}${sol.quote.change24hPct.toFixed(2)}%`}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            </>
+          ) : null}
         </ul>
       )}
 
@@ -418,6 +470,34 @@ export function TonHomeMarket({ onNative }: { onNative?: () => void }) {
       {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
     </section>
   );
+}
+
+/**
+ * The user's own SOL for the secondary Home row: one batched holdings read (the same
+ * hook the Solana wallet uses) and one quote from the existing /api/prices cache, both
+ * only once the section is near the screen and the wallet is unlocked. No polling.
+ */
+function useSolHomeRow(address: string | null): { balanceText: string; quote: SolHomeQuote } {
+  const holdings = useMainnetHoldings(address);
+  const [quote, setQuote] = useState<SolHomeQuote>({ priceUsd: null, change24hPct: null });
+  useEffect(() => {
+    if (!address) return;
+    let live = true;
+    void fetch(`/api/prices?mints=${SOL_HOME_MINT}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body) => live && setQuote(solHomeQuote(body)))
+      .catch(() => undefined);
+    return () => {
+      live = false;
+    };
+  }, [address]);
+  const balanceText =
+    holdings.solLamports !== null
+      ? `${formatAmt(holdings.solLamports / 1e9, 6)} SOL`
+      : holdings.loading
+        ? "Loading balance…"
+        : "Balance unavailable";
+  return { balanceText, quote };
 }
 
 /** Coin picture from the feed row itself, never a symbol lookup: symbols collide across chains. */
