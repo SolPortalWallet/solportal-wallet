@@ -1,10 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { getRateStore, rateLimitIp } from "@/lib/rate-store";
-import { verifyTelegramInitData } from "@/lib/telegram/verify-init-data.server";
+import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/telegram/verify-init-data.server";
 
 /**
- * POST { initData } -> { ok, user } when Telegram signed it. Needs TELEGRAM_BOT_TOKEN (server env only).
+ * POST { initData } -> { ok, user, startParam } when Telegram signed it within the
+ * TON Connect replay window. startParam is read only from inside the signed
+ * initData, so the client can bind a Connect request to this exact launch.
+ * Needs TELEGRAM_BOT_TOKEN (server env only).
  * Same-origin only by nature (no CORS headers). 20/min per IP.
  */
 export async function handleTelegramAuth(request: Request, now = Date.now()): Promise<Response> {
@@ -21,10 +24,11 @@ export async function handleTelegramAuth(request: Request, now = Date.now()): Pr
   } catch {
     return Response.json({ ok: false, error: "bad json" }, { status: 400 });
   }
-  const user = verifyTelegramInitData(initData, token, Math.floor(now / 1000));
-  if (!user) return Response.json({ ok: false, error: "invalid" }, { status: 401 });
+  const verified = verifyTelegramLaunchData(initData, token, Math.floor(now / 1000), TELEGRAM_CONNECT_MAX_AGE_SEC);
+  if (!verified) return Response.json({ ok: false, error: "invalid" }, { status: 401 });
+  const { user, startParam } = verified;
   return Response.json(
-    { ok: true, user: { id: user.id, first_name: user.first_name ?? null, username: user.username ?? null } },
+    { ok: true, user: { id: user.id, first_name: user.first_name ?? null, username: user.username ?? null }, startParam },
     { headers: { "cache-control": "no-store" } },
   );
 }

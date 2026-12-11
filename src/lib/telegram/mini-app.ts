@@ -27,52 +27,61 @@ export function openedInTelegram(): boolean {
 }
 
 /**
- * Verified-launch gate (audit 2026-12-11 B-M1). openedInTelegram() above is
- * only a UI hint: anyone can put tgWebAppPlatform= in a link hash, and it
- * latches for the tab. That is fine for which screens show (unlock, approvals
- * and signer caps still apply, amounts are shown), and changing the whole UI
- * to async verified detection would risk the working iOS flow blind. The one
- * security-relevant surface a spoofed hash used to unlock was TON Connect
- * (a web entry point to connect/signing sheets the design says should not
- * exist), so that host now mounts only on a launch whose signed initData the
- * server verified.
+ * Verified-launch gate (audit 2026-12-11 B-M1, tightened after the re-audit).
+ * openedInTelegram() above is only a UI hint: anyone can put
+ * tgWebAppPlatform= in a link hash, and it latches for the tab. That is fine
+ * for which screens show (unlock, approvals and signer caps still apply,
+ * amounts are shown), and changing the whole UI to async verified detection
+ * would risk the working iOS flow blind. The one security-relevant surface a
+ * spoofed hash used to unlock was TON Connect, so that host now mounts ONLY
+ * on a launch whose signed initData the server verified, and the Connect
+ * request it handles comes only from the start_param inside that signed
+ * data (ton-connect.ts). The unsigned tgWebAppStartParam GET/hash copies are
+ * never read for signing: a replayed genuine launch can at most replay its
+ * own request, never be paired with a different one.
  *
- * Evidence for requiring it: Telegram delivers tgWebAppData in the launch
- * hash for Mini App opens, including the direct-link start_param inside the
- * signed data (core.telegram.org/bots/webapps; see ton-connect.ts, which
- * already relies on that on the phone), and the bot token is in the app
- * server env. What is NOT proven is that verification succeeds on every real
- * phone, so the failure split matters:
- * - "verified": server HMAC ok. Connect may mount.
- * - "invalid": server definitively refused the signature (401). A crafted
- *   link lands here. Connect never mounts and the session latch is cleared,
- *   so a reload is the plain web wallet again.
+ * Telegram delivers tgWebAppData in the launch hash for Mini App opens, and
+ * a direct link's non-empty startapp in the signed start_param field as well
+ * as the unsigned GET parameter (core.telegram.org/bots/webapps). The server
+ * also cuts the accepted initData age to an hour for this route.
+ * - "verified": server HMAC ok, fresh. Connect may mount, bound as above.
+ * - "invalid": the input itself was refused — oversized here or at the
+ *   server (413), bad JSON (400), bad/stale signature (401), any other 4xx
+ *   except rate limiting. Attacker-controlled errors are never an outage:
+ *   the re-audit found a crafted tgWebAppData whose JSON escaping pushed
+ *   the body over the server cap, and 413 used to read as "unavailable" and
+ *   mount Connect. Now it blocks, and the session latch is cleared.
  * - "absent": no signed data in this load (platform-only spoof, or a latched
  *   reload that lost the hash). Connect does not mount; reopening from
  *   Telegram carries a fresh hash. The wallet UI itself is unchanged.
- * - "unavailable": network error, timeout, 429 or server not configured.
- *   Connect may mount, so an auth-route outage cannot brick the real Mini
- *   App. Residual, stated plainly: an attacker who can also make the victim's
- *   verification request fail gets the old behaviour; a plain crafted link
- *   cannot. initData is replayable for its 24h window (audit B-L8), so this
- *   proves "Telegram signed a launch for this bot", not a session.
+ * - "unavailable": network error, timeout, 429, 5xx or a malformed success
+ *   body. Connect does NOT mount either — a signing surface fails closed.
+ *   The wallet stays fully usable; only Connect waits for a reopen once
+ *   the auth route answers. Residuals, plainly: initData is still
+ *   replayable inside its hour (bound to its own request, unlock and
+ *   approval still required), and Telegram UI/mainnet mode remains a
+ *   spoofable UI hint, not a security boundary.
  */
 export type TelegramLaunch = "verified" | "invalid" | "absent" | "unavailable";
-export type TelegramLaunchResult = { state: TelegramLaunch; user: { id: number; first_name: string | null; username: string | null } | null };
+export type TelegramLaunchResult = {
+  state: TelegramLaunch;
+  user: { id: number; first_name: string | null; username: string | null } | null;
+  /** Signed start_param, set only when state is "verified". */
+  startParam: string | null;
+};
 
-/** Signed initData from a launch hash, or null. Pure. */
+/** Signed initData from a launch hash, or null. Pure. Size is judged by the gate. */
 export function telegramInitDataFromHash(hash: string): string | null {
   try {
-    const data = new URLSearchParams(hash.replace(/^#/, "")).get("tgWebAppData");
-    return data && data.length <= 4096 ? data : null;
+    return new URLSearchParams(hash.replace(/^#/, "")).get("tgWebAppData") || null;
   } catch {
     return null;
   }
 }
 
-/** Pure rule: may the Telegram-only signing surface (TON Connect) mount? */
+/** Pure rule: may the Telegram-only signing surface (TON Connect) mount? Verified only. */
 export function telegramSigningAllowed(state: TelegramLaunch): boolean {
-  return state === "verified" || state === "unavailable";
+  return state === "verified";
 }
 
 /** One verification round trip. Pure given fetch, so tests pin the split above. */
@@ -80,7 +89,10 @@ export async function verifyTelegramLaunch(
   initData: string | null,
   f: typeof fetch = fetch,
 ): Promise<TelegramLaunchResult> {
-  if (!initData) return { state: "absent", user: null };
+  if (!initData) return { state: "absent", user: null, startParam: null };
+  // The server refuses over 4,096 too; judging it here means an oversized
+  // crafted hash is invalid without a round trip it could turn into a 413.
+  if (initData.length > 4096) return { state: "invalid", user: null, startParam: null };
   try {
     const res = await f("/api/telegram-auth", {
       method: "POST",
@@ -88,12 +100,19 @@ export async function verifyTelegramLaunch(
       body: JSON.stringify({ initData }),
       signal: AbortSignal.timeout(5_000),
     });
-    if (res.status === 401) return { state: "invalid", user: null };
-    if (!res.ok) return { state: "unavailable", user: null };
-    const body = (await res.json().catch(() => null)) as { ok?: boolean; user?: TelegramLaunchResult["user"] } | null;
-    return body?.ok && body.user ? { state: "verified", user: body.user } : { state: "unavailable", user: null };
+    // 4xx (except 429) is this input being refused, never an outage.
+    if (res.status >= 400 && res.status < 500 && res.status !== 429)
+      return { state: "invalid", user: null, startParam: null };
+    if (!res.ok) return { state: "unavailable", user: null, startParam: null };
+    const body = (await res.json().catch(() => null)) as {
+      ok?: boolean; user?: TelegramLaunchResult["user"]; startParam?: unknown;
+    } | null;
+    if (!body?.ok || !body.user || typeof body.user.id !== "number" ||
+        !(body.startParam === null || (typeof body.startParam === "string" && body.startParam.length <= 4096)))
+      return { state: "unavailable", user: null, startParam: null };
+    return { state: "verified", user: body.user, startParam: body.startParam };
   } catch {
-    return { state: "unavailable", user: null };
+    return { state: "unavailable", user: null, startParam: null };
   }
 }
 
