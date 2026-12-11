@@ -205,10 +205,11 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
   // C-M1: the live API was the best Toncenter amplifier), so single digits
   // per minute globally, charged at worst-case cost to the optional tier,
   // which can never take the send/read headroom. Raise when a UI ships.
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "dedustquote:global", limit: 8, windowMs: 60_000 },
-    { key: `dedustquote:${clientIp(request)}`, limit: 4, windowMs: 60_000 },
-    ...toncenterBudgetOps("optional", 9),
+    { key: `dedustquote:${ip}`, limit: 4, windowMs: 60_000 },
+    ...toncenterBudgetOps("optional", 9, process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
   const quote = await readDedustQuote(deps, parsed.request);

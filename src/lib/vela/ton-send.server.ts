@@ -174,22 +174,71 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
   const text = await request.text().catch(() => "");
   if (text.length > 16_384) return json({ error: "Too large." }, 413);
-  let b: Record<string, unknown>;
-  try { b = JSON.parse(text) as Record<string, unknown>; } catch { return json({ error: "Bad request." }, 400); }
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return json({ error: "Bad request." }, 400); }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Bad request." }, 400);
+  const b = parsed as Record<string, unknown>;
+
+  // Validate the whole request BEFORE charging any budget (re-audit
+  // 2026-12-11 M1): junk actions, bad addresses and malformed bodies used to
+  // cost 3 units of the shared Toncenter budget each, so nonsense alone
+  // could starve real sends. Nothing below this block reaches Toncenter
+  // unless the action and every field it uses are already known good; the
+  // unsigned-fee-body check is part of that, not an afterthought.
+  const addr = (v: unknown) => { const c = validateTonAddress(v); return c.ok && c.address.length === 48 ? c.address : null; };
+  const b64 = (v: unknown, max: number) => (typeof v === "string" && v.length > 0 && v.length <= max && B64.test(v) ? v : null);
+  const address = addr(b.address);
+  let destination: string | null = null;
+  let feeBody: string | null = null;
+  let initCode: string | undefined;
+  let initData: string | undefined;
+  let boc: string | null = null;
+  let baselineLt: string | null = null;
+  let toncenterCost: number;
+  if (b.action === "state" && address) {
+    if (b.destination !== undefined) {
+      destination = addr(b.destination);
+      if (!destination) return json({ error: "Bad destination." }, 400);
+    }
+    toncenterCost = destination ? 3 : 2; // account + seqno (+ destination)
+  } else if (b.action === "fee" && address && (feeBody = b64(b.body, 4096))) {
+    // Init cells are null/absent for a deployed wallet; anything else must
+    // be a bounded base64 cell, never silently dropped into a wrong estimate.
+    for (const v of [b.initCode, b.initData]) {
+      if (v !== undefined && v !== null && !b64(v, 4096)) return json({ error: "Bad request." }, 400);
+    }
+    initCode = b64(b.initCode, 4096) ?? undefined;
+    initData = b64(b.initData, 4096) ?? undefined;
+    if (!(await isUnsignedTonBody(feeBody))) return json({ error: "Fee estimates take an unsigned message only." }, 400);
+    toncenterCost = 1;
+  } else if (b.action === "broadcast" && (boc = b64(b.boc, 8192))) {
+    toncenterCost = 1;
+  } else if (b.action === "confirm" && address) {
+    if (b.baselineLt !== undefined) {
+      if (typeof b.baselineLt !== "string" || !/^\d{1,30}$/.test(b.baselineLt)) return json({ error: "Bad request." }, 400);
+      baselineLt = b.baselineLt;
+    }
+    toncenterCost = 3; // account + transactions + seqno
+  } else if (b.action === "usdt" && address) {
+    toncenterCost = 3; // derive wallet + account + wallet data
+  } else {
+    return json({ error: "Bad request." }, 400);
+  }
+
   const now = deps.now ?? Date.now();
+  const ip = clientIp(request);
   // Shared Toncenter budget at the send tier: reads/quotes can never take
-  // this headroom (upstream-budget.server.ts). Cost is the action's worst
-  // case upstream calls; a denial here is before any broadcast, so nothing
-  // was sent and the client may safely retry later.
-  const toncenterCost = b.action === "fee" || b.action === "broadcast" ? 1 : 3;
+  // this headroom, and the per-IP counter shared by every Toncenter route
+  // means this route alone cannot spend it all either
+  // (upstream-budget.server.ts). Cost is the validated action's worst-case
+  // upstream calls; a denial here is before any broadcast, so nothing was
+  // sent and the client may safely retry later.
   const rate = await getRateStore().consume(now, [
     { key: "tonsend:global", limit: 600, windowMs: 60_000 },
-    { key: `tonsend:${clientIp(request)}`, limit: 60, windowMs: 60_000 },
-    ...toncenterBudgetOps("send", toncenterCost),
+    { key: `tonsend:${ip}`, limit: 60, windowMs: 60_000 },
+    ...toncenterBudgetOps("send", toncenterCost, process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
-  const addr = (v: unknown) => { const c = validateTonAddress(v); return c.ok && c.address.length === 48 ? c.address : null; };
-  const address = addr(b.address);
 
   if (b.action === "state" && address) {
     const own = await account(deps, address);
@@ -197,27 +246,23 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     const seqno = await seqnoOf(deps, address, own.state);
     if (seqno === null) return json({ error: "Couldn't read the TON wallet seqno. Nothing was sent." }, 502);
     let destinationState: TonAccountState | null = null;
-    if (b.destination !== undefined) {
-      const d = addr(b.destination);
-      if (!d) return json({ error: "Bad destination." }, 400);
-      destinationState = (await account(deps, d))?.state ?? null;
+    if (destination) {
+      destinationState = (await account(deps, destination))?.state ?? null;
       if (!destinationState) return json({ error: "Couldn't check the destination. Nothing was sent." }, 502);
     }
     return json({ ...own, seqno, destinationState });
   }
-  if (b.action === "fee" && address && typeof b.body === "string" && b.body.length <= 4096 && B64.test(b.body)) {
-    if (!(await isUnsignedTonBody(b.body))) return json({ error: "Fee estimates take an unsigned message only." }, 400);
-    const cell = (v: unknown) => (typeof v === "string" && v.length <= 4096 && B64.test(v) ? v : undefined);
+  if (b.action === "fee" && address && feeBody) {
     const r = result(await toncenter(deps, "estimateFee", {
       // ignore_chksig: the body carries a zero signature by design (checked above).
-      address, body: b.body, init_code: cell(b.initCode), init_data: cell(b.initData), ignore_chksig: true,
+      address, body: feeBody, init_code: initCode, init_data: initData, ignore_chksig: true,
     }));
     const fees = r?.source_fees as Record<string, unknown> | undefined;
     const parts = fees ? ["in_fwd_fee", "storage_fee", "gas_fee", "fwd_fee"].map((k) => nano(fees[k])) : [];
     return json({ feeNano: parts.length === 4 && parts.every((x) => x !== null) ? parts.reduce((a, x) => a + BigInt(x!), 0n).toString() : null });
   }
-  if (b.action === "broadcast" && typeof b.boc === "string" && b.boc.length <= 8192 && B64.test(b.boc)) {
-    return json({ outcome: broadcastOutcome(await toncenter(deps, "sendBoc", { boc: b.boc })) });
+  if (b.action === "broadcast" && boc) {
+    return json({ outcome: broadcastOutcome(await toncenter(deps, "sendBoc", { boc })) });
   }
   if (b.action === "confirm" && address) {
     const own = await account(deps, address);
@@ -226,7 +271,6 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
     // Complete only on a good read with nothing malformed dropped, reaching the baseline.
     const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;
-    const baselineLt = typeof b.baselineLt === "string" && /^\d{1,30}$/.test(b.baselineLt) ? b.baselineLt : null;
     return json({
       seqno: own ? await seqnoOf(deps, address, own.state) : null,
       state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,

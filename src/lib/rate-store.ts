@@ -290,7 +290,10 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
 
 /**
  * Redis-backed store. On a Redis error or timeout it fails closed (429) by default, since a
- * per-isolate memory counter would turn the global ceilings into per-instance ones (review #4).
+ * per-isolate memory counter would turn the global ceilings into per-instance ones (review #4)
+ * and hand every instance a fresh copy of the shared upstream budget. The outage denial is
+ * never put in the deny cache, so the first request after Redis answers again goes straight
+ * through — a bounded, retryable refusal, not a bricked wallet or an open budget.
  * Set RATE_STORE_FAIL_OPEN=1 (or failOpen: true) to fall back to memory instead during an outage.
  */
 export class RedisRateStore implements RateStore {
@@ -299,7 +302,7 @@ export class RedisRateStore implements RateStore {
   private readonly fallback: RateStore;
   private readonly timeoutMs: number;
   private readonly failOpen: boolean;
-  private readonly blocked = new Map<string, number>();
+  private readonly blocked = new Map<string, { key: string; resetAt: number }>();
 
   constructor(opts: RedisRateStoreOptions = {}) {
     const prefix = opts.prefix ?? RATE_STORE_PREFIX;
@@ -316,7 +319,7 @@ export class RedisRateStore implements RateStore {
     if (cached) return cached;
     try {
       const result = await withTimeout(this.execute(now, ops, "consume"), this.timeoutMs);
-      this.rememberDenied(now, result);
+      this.rememberDenied(now, ops, result);
       return result;
     } catch {
       if (!this.failOpen) return denied("redis-unavailable", 5);
@@ -329,7 +332,7 @@ export class RedisRateStore implements RateStore {
     if (cached) return cached;
     try {
       const result = await withTimeout(this.execute(now, ops, "peek"), this.timeoutMs);
-      this.rememberDenied(now, result);
+      this.rememberDenied(now, ops, result);
       return result;
     } catch {
       if (!this.failOpen) return denied("redis-unavailable", 5);
@@ -339,24 +342,42 @@ export class RedisRateStore implements RateStore {
 
   reset(prefix?: string): void {
     if (!prefix) this.blocked.clear();
-    else for (const key of this.blocked.keys()) if (key.startsWith(prefix)) this.blocked.delete(key);
+    else for (const [id, entry] of this.blocked) if (entry.key.startsWith(prefix)) this.blocked.delete(id);
     this.fallback.reset(prefix);
+  }
+
+  /**
+   * A denial is only a fact about the exact op that was refused. Tiered
+   * budgets deliberately consume ONE counter at several limits (Toncenter:
+   * optional/read/send against the same key), so caching by key alone let a
+   * read-tier denial block sends that still had reserved headroom — for the
+   * rest of the day window, in the day counter's case (re-audit 2026-12-11
+   * M1). Cost is part of the identity too: refused at cost 3 does not prove
+   * cost 1 would be refused. Anything not an exact match asks Redis again.
+   */
+  private static denyId(op: RateConsume): string {
+    return JSON.stringify([op.key, op.limit, op.windowMs, op.algorithm ?? "fixed", incOf(op)]);
   }
 
   private cachedDeny(now: number, ops: RateConsume[]): RateResult | null {
     for (const op of ops) {
-      const resetAt = this.blocked.get(op.key);
-      if (resetAt !== undefined && now < resetAt) {
-        return denied(op.key, Math.max(1, Math.ceil((resetAt - now) / 1000)));
+      const id = RedisRateStore.denyId(op);
+      const entry = this.blocked.get(id);
+      if (entry && now < entry.resetAt) {
+        return denied(op.key, Math.max(1, Math.ceil((entry.resetAt - now) / 1000)));
       }
-      if (resetAt !== undefined && now >= resetAt) this.blocked.delete(op.key);
+      if (entry && now >= entry.resetAt) this.blocked.delete(id);
     }
     return null;
   }
 
-  private rememberDenied(now: number, result: RateResult): void {
+  private rememberDenied(now: number, ops: RateConsume[], result: RateResult): void {
     if (result.ok || !result.failedKey) return;
-    this.blocked.set(result.failedKey, now + result.retryAfterSec * 1000);
+    // The store reports the first failed key; cache that op only. If the key
+    // is not among the ops (a store bug), cache nothing rather than guess.
+    const op = ops.find((o) => o.key === result.failedKey);
+    if (!op) return;
+    this.blocked.set(RedisRateStore.denyId(op), { key: op.key, resetAt: now + result.retryAfterSec * 1000 });
   }
 }
 
