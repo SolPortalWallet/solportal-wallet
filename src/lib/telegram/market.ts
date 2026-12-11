@@ -86,3 +86,18 @@ export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: bool
   const credit = names.length ? `Prices from ${names.join(" and ")}.` : "Prices from the market feed.";
   return feed.stale ? `Showing the last prices we could load. They may be out of date. ${credit}` : credit;
 }
+
+/** Rows on TON Home before a search: enough to feel like the web Home, short enough to scroll past. */
+export const TON_HOME_MARKET_LIMIT = 6;
+/** A search may expand past that, still bounded so one letter cannot render the whole feed. */
+export const TON_HOME_MARKET_SEARCH_LIMIT = 20;
+
+/**
+ * TON Home market rows, from the same cached TON feed as the Market tab. Same rules:
+ * TON only by network + contract, native TON pinned first, cross-chain targets stripped,
+ * local search only. No query shows the first few; a query filters the whole loaded list.
+ */
+export function tonHomeMarketRows(coins: readonly MarketCoin[], query: string): MarketCoin[] {
+  const rows = sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(coins, "ton"), query), "ton", "popularity", "24h");
+  return rows.slice(0, query.trim() ? TON_HOME_MARKET_SEARCH_LIMIT : TON_HOME_MARKET_LIMIT);
+}

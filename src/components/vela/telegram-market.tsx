@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Search, X } from "lucide-react";
 import { formatUsd } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
@@ -13,9 +13,11 @@ import {
   telegramMarketCoins,
   telegramMarketStatus,
   telegramMarketUrl,
+  tonHomeMarketRows,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
 import { IconTile, PageBar } from "@/components/vela/more-ui";
+import { SectionLabel } from "@/components/vela/ui";
 
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
@@ -38,6 +40,52 @@ const SORTS: Array<{ id: MarketSortKey; label: string }> = [
   { id: "volume", label: "Volume" },
   { id: "change", label: "Change" },
 ];
+
+/**
+ * One in-memory feed per URL, shared by TON Home and the Market tab (and de-duplicated while a
+ * request is in flight), so opening Market after Home does not refetch the same trending TON
+ * list. 30s, matching the route's own cache-control. Failures are never cached, so Try again
+ * always really tries again. Nothing is persisted and nothing about the user is sent.
+ */
+const FEED_TTL_MS = 30_000;
+const feedCache = new Map<string, { at: number; feed: Feed }>();
+const feedInFlight = new Map<string, Promise<Feed>>();
+
+function loadFeed(url: string): Promise<Feed> {
+  const hit = feedCache.get(url);
+  if (hit && Date.now() - hit.at < FEED_TTL_MS) return Promise.resolve(hit.feed);
+  const pending = feedInFlight.get(url);
+  if (pending) return pending;
+  const request = fetch(url)
+    .then((res) => (res.ok ? res.json() : null))
+    .then((body: Feed | null) => {
+      const feed: Feed =
+        body && Array.isArray(body.coins) ? body : { coins: [], unavailable: true };
+      if (!feed.unavailable) feedCache.set(url, { at: Date.now(), feed });
+      return feed;
+    })
+    .catch(() => ({ coins: [], unavailable: true }) as Feed)
+    .finally(() => feedInFlight.delete(url));
+  feedInFlight.set(url, request);
+  return request;
+}
+
+function useTelegramMarketFeed(network: TelegramMarketNetwork, tab: string, attempt: number, enabled = true) {
+  const [feed, setFeed] = useState<Feed | null>(null);
+  const [loading, setLoading] = useState(true);
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    setLoading(true);
+    void loadFeed(telegramMarketUrl(network, tab)).then((body) => {
+      if (!live) return;
+      setFeed(body);
+      setLoading(false);
+    });
+    return () => { live = false; };
+  }, [network, tab, attempt, enabled]);
+  return { feed, loading };
+}
 
 function priceText(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
@@ -66,28 +114,11 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   const [tab, setTab] = useState<MarketTab>("trending");
   const [sort, setSort] = useState<MarketSortKey>("popularity");
   const [query, setQuery] = useState("");
-  const [feed, setFeed] = useState<Feed | null>(null);
-  const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const setTabNav = useVela((s) => s.setTab);
   const openSwap = useVela((s) => s.openSwap);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    setLoading(true);
-    void fetch(telegramMarketUrl(network, tab), { signal: controller.signal })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body: Feed | null) => setFeed(body && Array.isArray(body.coins) ? body : { coins: [], unavailable: true }))
-      .catch((err: unknown) => {
-        if (err instanceof DOMException && err.name === "AbortError") return;
-        setFeed({ coins: [], unavailable: true });
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [network, tab, attempt]);
+  const { feed, loading } = useTelegramMarketFeed(network, tab, attempt);
 
   const rows = useMemo(
     () => sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(feed?.coins ?? [], network), query), network, sort, "24h"),
@@ -213,25 +244,179 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
 
       <p className="px-5 pt-3 text-xs text-muted">{telegramMarketStatus(feed)} Not financial advice.</p>
 
-      {readOnly ? (
-        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={readOnly.symbol} onClick={() => setReadOnly(null)}>
-          <div
-            className="w-full rounded-t-[24px] border-t border-line bg-bg px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
-            <h2 className="text-xl font-semibold">
-              {readOnly.symbol} <span className="text-sm font-normal text-muted">{priceText(readOnly.priceUsd)}</span>
-            </h2>
-            <p className="mt-1 truncate text-xs text-muted">{readOnly.address}</p>
-            <p className="mt-3 text-[15px] leading-relaxed text-muted">{JETTON_READ_ONLY_COPY}</p>
-            <button type="button" onClick={() => setReadOnly(null)} className="mt-4 h-11 w-full text-sm text-muted">
-              Close
-            </button>
-          </div>
-        </div>
-      ) : null}
+      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
     </div>
+  );
+}
+
+function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end bg-black/60"
+      role="dialog"
+      aria-modal="true"
+      aria-label={coin.symbol}
+      onClick={onClose}
+    >
+      <div
+        className="w-full rounded-t-[24px] border-t border-line bg-bg px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
+        <h2 className="text-xl font-semibold">
+          {coin.symbol}{" "}
+          <span className="text-sm font-normal text-muted">{priceText(coin.priceUsd)}</span>
+        </h2>
+        <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
+        <p className="mt-3 text-[15px] leading-relaxed text-muted">{JETTON_READ_ONLY_COPY}</p>
+        <button type="button" onClick={onClose} className="mt-4 h-11 w-full text-sm text-muted">
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * Market under the TON Home banners, like the web Home: header, search, a few coin rows.
+ * TON only, from the Market tab's own cached trending feed, fetched only once the section
+ * is near the screen. Prices are public, so locked and private-key wallets read them too;
+ * no balance or address is drawn here. No sparkline: the app's 24h series are Solana mints
+ * only, and a made-up line for TON would be a fake chart. Jettons stay read-only, native
+ * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
+ */
+export function TonHomeMarket({ onNative }: { onNative?: () => void }) {
+  const [query, setQuery] = useState("");
+  const [attempt, setAttempt] = useState(0);
+  const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
+  const [near, setNear] = useState(false);
+  const section = useRef<HTMLElement>(null);
+  const setTabNav = useVela((s) => s.setTab);
+  const { feed, loading } = useTelegramMarketFeed("ton", "trending", attempt, near);
+  const rows = useMemo(() => tonHomeMarketRows(feed?.coins ?? [], query), [feed, query]);
+
+  useEffect(() => {
+    const el = section.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => entries.some((e) => e.isIntersecting) && setNear(true),
+      { rootMargin: "400px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+
+  function open(coin: MarketCoin) {
+    const action = telegramMarketAction(coin);
+    if (action === "read-only") setReadOnly(coin);
+    else if (action === "ton-home")
+      (onNative ?? (() => window.scrollTo({ top: 0, behavior: "smooth" })))();
+  }
+
+  return (
+    <section ref={section} className="mt-6" data-testid="ton-home-market" aria-label="TON market">
+      <div className="flex items-center justify-between gap-2">
+        <SectionLabel>Market</SectionLabel>
+        <button
+          type="button"
+          onClick={() => setTabNav("market")}
+          className="min-h-9 px-1 text-sm font-medium text-accent"
+        >
+          See all
+        </button>
+      </div>
+
+      <label className="mt-2 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent">
+        <Search className="size-4 shrink-0 text-muted" aria-hidden />
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Search name, symbol, or paste token address"
+          aria-label="Search TON tokens"
+          autoComplete="off"
+          spellCheck={false}
+          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+        />
+        {query ? (
+          <button
+            type="button"
+            aria-label="Clear search"
+            className="-mr-1 grid size-8 place-items-center text-muted"
+            onClick={() => setQuery("")}
+          >
+            <X className="size-4" />
+          </button>
+        ) : null}
+      </label>
+
+      {loading && !rows.length ? (
+        <ul className="mt-3" aria-label="Loading markets">
+          {[0, 1, 2].map((key) => (
+            <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-surface" />
+          ))}
+        </ul>
+      ) : !rows.length ? (
+        <div className="mt-3 rounded-card border border-line bg-surface px-4 py-6 text-center">
+          <p className="text-sm text-muted">
+            {query ? `No TON tokens match "${query.trim()}".` : telegramMarketStatus(feed)}
+          </p>
+          {!query ? (
+            <button
+              type="button"
+              className="mt-3 h-10 rounded-control bg-accent px-4 text-sm font-semibold text-on-accent"
+              onClick={() => setAttempt((n) => n + 1)}
+            >
+              Try again
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <ul
+          className="mt-3 divide-y divide-line rounded-card border border-line bg-surface"
+          aria-label="TON tokens"
+        >
+          {rows.map((coin) => (
+            <li key={coin.id}>
+              <button
+                type="button"
+                className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left active:bg-white/5"
+                onClick={() => open(coin)}
+              >
+                <CoinMark symbol={coin.symbol} src={coin.native ? "/tokens/ton.svg" : coin.image} />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-medium">
+                    {coin.symbol}
+                    {coin.native ? (
+                      <span className="ml-2 text-[11px] font-semibold text-accent uppercase">
+                        Native
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="block truncate text-xs text-muted">{coin.name}</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="block text-sm tabular-nums">{priceText(coin.priceUsd)}</span>
+                  <span
+                    className={`block text-xs tabular-nums ${coin.change24hPct === null ? "text-muted" : coin.change24hPct < 0 ? "text-danger" : "text-[#5fd4c4]"}`}
+                  >
+                    {coin.change24hPct === null
+                      ? "—"
+                      : `${coin.change24hPct >= 0 ? "+" : ""}${coin.change24hPct.toFixed(2)}%`}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <p className="pt-3 text-xs text-muted">{telegramMarketStatus(feed)} Not financial advice.</p>
+      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
+    </section>
   );
 }
 

@@ -17,6 +17,7 @@ import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
+import { TonHomeMarket } from "@/components/vela/telegram-market";
 
 /** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
 export const TON_NO_PHRASE_NOTE =
@@ -154,6 +155,8 @@ export function TonHome() {
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
+          <TonHomeMarket onNative={() => setReceiving(true)} />
+
           <button
             type="button"
             onClick={() => setMore("assets")}
@@ -200,6 +203,9 @@ export function TonHome() {
           ) : null}
         </>
       )}
+      {/* Public TON prices, like the Market tab: locked and private-key wallets read them
+          below their own card, with no balance or address. Ready wallets get it under the banners. */}
+      {state === "locked" || state === "no-phrase" ? <TonHomeMarket /> : null}
     </div>
   );
 }
