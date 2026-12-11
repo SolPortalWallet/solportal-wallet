@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import type { CSSProperties, ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Check, ChevronDown, Copy, Palette } from "lucide-react";
-import { CARD_SKINS, resolveCardSkin, type CardSkin } from "@/lib/vela/card-skins";
+import { CARD_SKINS, cardSkinAfterArtError, resolveCardSkin, type CardSkin } from "@/lib/vela/card-skins";
 import { shortAddr } from "@/lib/vela/format";
 import { useVela } from "@/lib/vela/store";
 import type { ChartTheme } from "@/lib/vela/use-portfolio-history";
@@ -106,6 +106,7 @@ export function BalanceCard({
   footer,
   identity,
   badge,
+  copyLabel = "Copy address",
 }: {
   label: string;
   address: string | null;
@@ -116,17 +117,47 @@ export function BalanceCard({
   /** Chart + range tabs, drawn inside the card with the skin's colors. */
   chart?: (theme: ChartTheme) => ReactNode;
   footer?: ReactNode;
-  /** Who the card belongs to when it isn't the Playground account (the Mainnet Wallet). */
-  identity?: { name: string; onClick: () => void; label: string };
+  /** Who the card belongs to when it isn't the Playground account (the Mainnet Wallet). No
+   *  `onClick` when the card already sits on that wallet's own page: the name is then plain
+   *  text, not a button that goes nowhere. */
+  identity?: { name: string; onClick?: () => void; label?: string };
   /** Shown next to the address chip, e.g. the MAINNET badge. */
   badge?: ReactNode;
+  /** What the address chip copies, for screen readers ("Copy TON address"). */
+  copyLabel?: string;
 }) {
-  const skin = useActiveSkin();
+  const picked = useActiveSkin();
+  // Decoration fails soft, as the art tiles in more-ui.tsx do: artwork that cannot load (seen on
+  // device in Telegram's WebView) drops this card to the plain Classic one instead of leaving a
+  // broken picture behind the balance. Remembered by picture, so a new pick starts fresh.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const skin = cardSkinAfterArtError(picked, failedSrc);
   const colors = paletteFor(skin);
   const setSheet = useVela((state) => state.setSheet);
   const sandboxAccount = useVela((state) => state.accounts.find((account) => account.id === state.activeAccountId) ?? null);
   const activeAccount = identity ? { name: identity.name } : sandboxAccount;
   const chip: CSSProperties = { background: colors.chip, borderColor: colors.chipBorder, color: colors.fg };
+  const openIdentity = identity ? identity.onClick : () => setSheet({ kind: "wallets" });
+  const who = (
+    <>
+      {activeAccount ? (
+        <span
+          className="grid size-9 shrink-0 place-items-center rounded-full border-2 text-xs font-semibold"
+          style={{ borderColor: "var(--color-accent)", background: skin.tone === "light" && skin.src ? "#1a1814" : "var(--color-surface-2)", color: "var(--color-accent)" }}
+        >
+          {initials(activeAccount.name)}
+        </span>
+      ) : (
+        <Mark className="size-9" />
+      )}
+      <span className="min-w-0">
+        <span className="flex items-center gap-1 text-sm font-semibold tracking-wide">
+          <span className="truncate">{activeAccount?.name ?? "SolPortal"}</span>
+          {openIdentity ? <ChevronDown className="size-3.5 shrink-0" style={{ color: colors.muted }} /> : null}
+        </span>
+      </span>
+    </>
+  );
 
   return (
     <section
@@ -147,6 +178,11 @@ export function BalanceCard({
             loading="eager"
             fetchPriority="high"
             decoding="async"
+            onError={() => setFailedSrc(skin.src)}
+            ref={(node) => {
+              // A load that already failed before hydration attached onError.
+              if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
+            }}
             className="absolute inset-0 -z-10 size-full object-cover object-right"
           />
           <div aria-hidden className="absolute inset-0 -z-10" style={{ background: colors.scrim }} />
@@ -155,29 +191,18 @@ export function BalanceCard({
 
       <div className={`flex flex-col px-5 pt-3.5 pb-3 ${chart ? "" : "h-[244px]"}`}>
         <div className="flex items-start justify-between gap-2">
-          <button
-            type="button"
-            className="flex min-w-0 items-center gap-2.5 text-left"
-            onClick={identity ? identity.onClick : () => setSheet({ kind: "wallets" })}
-            aria-label={identity ? identity.label : "My wallets"}
-          >
-            {activeAccount ? (
-              <span
-                className="grid size-9 shrink-0 place-items-center rounded-full border-2 text-xs font-semibold"
-                style={{ borderColor: "var(--color-accent)", background: skin.tone === "light" && skin.src ? "#1a1814" : "var(--color-surface-2)", color: "var(--color-accent)" }}
-              >
-                {initials(activeAccount.name)}
-              </span>
-            ) : (
-              <Mark className="size-9" />
-            )}
-            <span className="min-w-0">
-              <span className="flex items-center gap-1 text-sm font-semibold tracking-wide">
-                <span className="truncate">{activeAccount?.name ?? "SolPortal"}</span>
-                <ChevronDown className="size-3.5 shrink-0" style={{ color: colors.muted }} />
-              </span>
-            </span>
-          </button>
+          {openIdentity ? (
+            <button
+              type="button"
+              className="flex min-w-0 items-center gap-2.5 text-left"
+              onClick={openIdentity}
+              aria-label={identity ? identity.label : "My wallets"}
+            >
+              {who}
+            </button>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5">{who}</div>
+          )}
           <div className="flex shrink-0 items-center gap-2">
             <BrandBadge logoClassName="size-9" />
             <button
@@ -197,7 +222,7 @@ export function BalanceCard({
             type="button"
             onClick={onCopy}
             disabled={!address}
-            aria-label="Copy address"
+            aria-label={copyLabel}
             className="inline-flex h-7 w-fit items-center gap-1.5 rounded-full border px-2.5 font-mono text-[11px] backdrop-blur-sm"
             style={chip}
           >
@@ -211,7 +236,9 @@ export function BalanceCard({
           <p className="font-mono text-[11px] tracking-[0.2em] uppercase" style={{ color: colors.muted }}>
             Balance
           </p>
-          <div className="mt-0.5 max-w-[78%] truncate text-[38px] leading-[1.08] font-semibold tracking-tight tabular-nums" style={{ textShadow: colors.halo }}>
+          {/* No truncate: a balance is never cut off with an ellipsis. Long coin balances step
+              down in size (balanceCardAmountClass) and wrap if they still have to. */}
+          <div className="mt-0.5 max-w-[78%] text-[38px] leading-[1.08] font-semibold tracking-tight tabular-nums [overflow-wrap:anywhere]" style={{ textShadow: colors.halo }}>
             {amount}
           </div>
           {change ? (

@@ -91,7 +91,9 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { CardNetworkBadge, Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { BalanceCard } from "@/components/vela/balance-card";
+import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { PasswordMeter } from "@/components/vela/password-meter";
 import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { WRONG_PASSWORD_ADD_TEXT, recoverDoneText } from "@/components/vela/mainnet-recover-text";
@@ -1242,6 +1244,7 @@ function WalletScreen({
 
   const usdText =
     balance === null ? null : solPrice > 0 ? `${formatUsd((balance / 1e9) * solPrice)} USD` : balance === 0 ? "$0.00 USD" : null;
+  const balanceText = balance === null ? (loading ? "…" : "—") : `${formatSol(balance)} SOL`;
 
   return (
     <div className="min-h-full bg-[#0E0E10]">
@@ -1265,33 +1268,64 @@ function WalletScreen({
         <PasswordUpgradeNotice unlocked={sec.keyring && sec.appUnlocked} />
         <FaceIdOffer sec={sec} />
         <div className="mt-1">
-          <div className="flex items-start justify-between gap-3">
-            <div className="min-w-0">
-              <p className="font-mono text-[10px] font-semibold tracking-[0.18em] text-[#e0b86a] uppercase">Mainnet · beta</p>
-              <p className="mt-2 text-[2rem] leading-none font-semibold tracking-tight tabular-nums">
-                {balance === null ? (loading ? "…" : "—") : `${formatSol(balance)} SOL`}
-              </p>
-              {usdText ? <p className="mt-1.5 text-sm text-muted tabular-nums">{usdText}</p> : null}
-            </div>
-            <div className="flex shrink-0 items-center gap-1">
-              <OutLink href={solscanAccount(address)} className="flex h-11 items-center gap-1 px-2 text-xs text-muted">
-                Solscan <ExternalLink className="size-3" aria-hidden />
-              </OutLink>
-              <button
-                type="button"
-                aria-label="Refresh balance"
-                disabled={loading}
-                onClick={() => void refresh()}
-                className="grid size-11 shrink-0 place-items-center rounded-full bg-[#18181B] text-muted disabled:opacity-50"
-              >
-                <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden />
+          {/* Telegram has no Solana Home, so this page is where the Solana balance lives there:
+              it gets the same engraved card, in the card style already picked, as the web Home.
+              The web keeps its plain header here, word for word. Same balance, USD line, copy
+              chip and refresh either way; the name is plain text on the card because the wallet
+              switcher is in the bar above, and Solscan never showed in Telegram. */}
+          {telegram ? (
+            <BalanceCard
+              label="Mainnet · beta · real SOL · sends are final"
+              address={address}
+              onCopy={copy}
+              identity={{ name: wallet.name }}
+              badge={<CardNetworkBadge network="mainnet" />}
+              amount={<span className={balanceCardAmountClass(balanceText)}>{balanceText}</span>}
+              change={null}
+              footer={
+                <div className="mt-1 flex items-center gap-2 text-xs tabular-nums opacity-80">
+                  {usdText ? <span>{usdText}</span> : null}
+                  <button
+                    type="button"
+                    aria-label="Refresh balance"
+                    disabled={loading}
+                    onClick={() => void refresh()}
+                    className="grid size-8 place-items-center rounded-full disabled:opacity-50"
+                  >
+                    <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+                  </button>
+                </div>
+              }
+            />
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-mono text-[10px] font-semibold tracking-[0.18em] text-[#e0b86a] uppercase">Mainnet · beta</p>
+                  <p className="mt-2 text-[2rem] leading-none font-semibold tracking-tight tabular-nums">{balanceText}</p>
+                  {usdText ? <p className="mt-1.5 text-sm text-muted tabular-nums">{usdText}</p> : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <OutLink href={solscanAccount(address)} className="flex h-11 items-center gap-1 px-2 text-xs text-muted">
+                    Solscan <ExternalLink className="size-3" aria-hidden />
+                  </OutLink>
+                  <button
+                    type="button"
+                    aria-label="Refresh balance"
+                    disabled={loading}
+                    onClick={() => void refresh()}
+                    className="grid size-11 shrink-0 place-items-center rounded-full bg-[#18181B] text-muted disabled:opacity-50"
+                  >
+                    <RefreshCw className={`size-4 ${loading ? "animate-spin" : ""}`} aria-hidden />
+                  </button>
+                </div>
+              </div>
+              <button type="button" onClick={copy} aria-label="Copy address" className="mt-3 flex min-h-11 items-center gap-1.5 font-mono text-xs text-muted active:text-fg">
+                {shortAddr(address)} <Copy className="size-3.5" aria-hidden />
               </button>
-            </div>
-          </div>
-          <button type="button" onClick={copy} aria-label="Copy address" className="mt-3 flex min-h-11 items-center gap-1.5 font-mono text-xs text-muted active:text-fg">
-            {shortAddr(address)} <Copy className="size-3.5" aria-hidden />
-          </button>
-          <p className="text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
+            </>
+          )}
+          <p className={`${telegram ? "mt-3 " : ""}text-[11px] text-muted`}>{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
           <div className={`mt-4 grid ${actionCols} gap-1`}>
             <RoundAction
               icon={Send}
