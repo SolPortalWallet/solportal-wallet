@@ -10,6 +10,8 @@ import {
   telegramMarketCoins,
   telegramMarketStatus,
   telegramMarketUrl,
+  TON_HOME_MARKET_LIMIT,
+  tonHomeMarketRows,
 } from "./market.ts";
 import { moreRouteAllowed, telegramVisibility, tonWalletState, visibleTab } from "./mode.ts";
 import { ALL_NETWORK, ALL_NETWORK_PARTS, PINNED_NETWORKS } from "@/lib/vela/market-networks";
@@ -93,5 +95,23 @@ describe("telegram market", () => {
     assert.equal(ALL_NETWORK, "all");
     assert.deepEqual(PINNED_NETWORKS.map((n) => n.id), ["all", "sol", "eth", "bsc", "base", "btc", "ton"]);
     assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "base", "ton", "btc"]);
+  });
+
+  it("Home market: few TON rows, native first, search filters the whole loaded list", () => {
+    const many = [
+      ...mixed,
+      ...Array.from({ length: 12 }, (_, i) => coin({ id: `ton:eq${i}`, address: `EQ${i}`, symbol: `T${i}`, name: `Token ${i}`, rank: i + 2 })),
+      coin({ id: "ton:eqdeep", address: "EQdeep", symbol: "DEEP", name: "Deep token", rank: 99 }),
+    ];
+    const home = tonHomeMarketRows(many, "");
+    assert.equal(home.length, TON_HOME_MARKET_LIMIT);
+    assert.equal(home[0]!.symbol, "TON");
+    assert.ok(home.every((c) => c.network === "ton" && c.xchainTarget === null));
+    // Past the Home limit, still found by name and exact contract; other chains never.
+    assert.deepEqual(tonHomeMarketRows(many, "deep").map((c) => c.symbol), ["DEEP"]);
+    assert.deepEqual(tonHomeMarketRows(many, "EQdeep").map((c) => c.symbol), ["DEEP"]);
+    assert.deepEqual(tonHomeMarketRows(many, "BTC"), []);
+    assert.deepEqual(tonHomeMarketRows(many, "SOLX"), []);
+    assert.ok(tonHomeMarketRows(many, "token").length <= 20);
   });
 });

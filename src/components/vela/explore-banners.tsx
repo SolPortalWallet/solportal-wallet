@@ -140,7 +140,7 @@ export function TonHomeBanners({ state, onReceive }: { state: TonWalletState; on
   const go: Record<TonBannerDestination, () => void> = {
     "ton-receive": onReceive,
     // The same native-TON destination Assets opens; caps and guards live in that panel.
-    "sol-to-ton": () => openXchain(destinationForTarget("ton.ton")),
+    "sol-to-ton": () => openXchain(destinationForTarget("ton.ton"), "ton-home"),
     "ton-market": () => setTab("market"),
     security: () => setMore("security"),
   };

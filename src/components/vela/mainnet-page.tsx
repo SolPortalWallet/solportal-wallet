@@ -75,7 +75,7 @@ import {
 } from "@/lib/vela/mainnet";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
-import { useVela } from "@/lib/vela/store";
+import { useVela, xchainReturnNavigation, type XchainReturn } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
@@ -1184,16 +1184,28 @@ function WalletScreen({
   const [gram, setGram] = useState(false);
   // A coin on another chain tapped in the Swap token picker lands here: open Swap to other chains on that coin.
   const xchainTarget = useVela((state) => state.xchainTarget);
+  const xchainReturn = useVela((state) => state.xchainReturn);
   const clearXchainTarget = useVela((state) => state.clearXchainTarget);
   const [gramTarget, setGramTarget] = useState<XchainDestination | undefined>(undefined);
+  // Who opened the panel. The TON Home banner and Assets switch the screen under it to this
+  // wallet, so without this, Cancel stranded the user here with no banners. A submitted swap
+  // is saved locally before sending (Recent swaps), so closing at any stage can go back safely.
+  const [gramReturn, setGramReturn] = useState<XchainReturn | null>(null);
   useEffect(() => {
     if (!xchainTarget) return;
     setSending(false);
     setShowQr(false);
     setGramTarget(xchainTarget);
+    setGramReturn(xchainReturn);
     setGram(true);
     clearXchainTarget();
-  }, [xchainTarget, clearXchainTarget]);
+  }, [xchainTarget, xchainReturn, clearXchainTarget]);
+  const closeGram = useCallback(() => {
+    setGram(false);
+    const back = xchainReturnNavigation(gramReturn);
+    setGramReturn(null);
+    if (back) useVela.setState(back);
+  }, [gramReturn]);
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
   const mainnetAction = useVela((state) => state.mainnetAction);
   const clearMainnetAction = useVela((state) => state.clearMainnetAction);
@@ -1357,6 +1369,7 @@ function WalletScreen({
               setSending(false);
               setShowQr(false);
               setGramTarget(undefined);
+              setGramReturn(null);
               setGram(true);
             }}
             aria-expanded={gram}
@@ -1418,14 +1431,14 @@ function WalletScreen({
         ) : null}
 
         {gram ? (
-          <Overlay label={telegram ? "SOL → TON" : "Swap to other chains"} surface="plain" onClose={() => setGram(false)}>
+          <Overlay label={telegram ? "SOL → TON" : "Swap to other chains"} surface="plain" onClose={closeGram}>
             <SolToGramPanel
               address={address}
               balance={balance}
               rentMin={rentMin}
               tonOnly={telegram}
               initialTarget={gramTarget}
-              onClose={() => setGram(false)}
+              onClose={closeGram}
               onDone={() => {
                 void refresh();
                 window.setTimeout(() => void refresh(), 4000);

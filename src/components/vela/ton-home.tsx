@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, ExternalLink, Info, Lock, RefreshCw, WalletCards } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, ExternalLink, Info, Lock, RefreshCw, Repeat, WalletCards } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { shortAddr } from "@/lib/vela/format";
@@ -17,6 +17,8 @@ import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
+import { TonHomeMarket } from "@/components/vela/telegram-market";
+import { destinationForTarget } from "@/lib/vela/xchain-targets";
 
 /** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
 export const TON_NO_PHRASE_NOTE =
@@ -40,6 +42,7 @@ export function TonHome() {
   const net = useWalletNetwork();
   const solAddress = net.mainnetAddress ?? "";
   const setMore = useVela((s) => s.setMore);
+  const openXchain = useVela((s) => s.openXchain);
   const setToast = useVela((s) => s.setToast);
   const multi = useMultichainAddresses(solAddress);
   const state = tonWalletState(multi?.kind);
@@ -142,17 +145,14 @@ export function TonHome() {
             <GhostButton onClick={() => setReceiving(true)}>
               <ArrowDownLeft className="mr-1 size-4" aria-hidden /> Receive
             </GhostButton>
-            <a
-              href={`https://tonviewer.com/${ton}`}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex min-h-11 items-center justify-center gap-1 rounded-control border border-line px-4 text-sm font-medium"
-            >
-              Explorer <ExternalLink className="size-3.5" aria-hidden />
-            </a>
+            <GhostButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-2 text-sm whitespace-nowrap">
+              <Repeat className="mr-1 size-4" aria-hidden /> SOL → TON
+            </GhostButton>
           </div>
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
+
+          <TonHomeMarket onNative={() => setReceiving(true)} />
 
           <button
             type="button"
@@ -173,8 +173,17 @@ export function TonHome() {
             <span>{TON_OWN_ADDRESS_NOTE}</span>
           </p>
 
-          <div className="mt-6">
+          <div className="mt-6 flex items-center justify-between gap-2">
             <SectionLabel>Recent activity</SectionLabel>
+            <a
+              href={`https://tonviewer.com/${ton}`}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-flex min-h-9 items-center gap-1 px-1 text-sm font-medium text-accent"
+              data-testid="ton-explorer-entry"
+            >
+              Explorer <ExternalLink className="size-3.5" aria-hidden />
+            </a>
           </div>
           <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface" data-testid="ton-history">
             {txs === undefined ? (
@@ -200,6 +209,9 @@ export function TonHome() {
           ) : null}
         </>
       )}
+      {/* Public TON prices, like the Market tab: locked and private-key wallets read them
+          below their own card, with no balance or address. Ready wallets get it under the banners. */}
+      {state === "locked" || state === "no-phrase" ? <TonHomeMarket /> : null}
     </div>
   );
 }
