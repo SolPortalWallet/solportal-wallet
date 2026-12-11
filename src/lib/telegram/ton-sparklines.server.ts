@@ -32,14 +32,17 @@
 import { mapLimited, parseGeckoOhlcv, SPARK_CANDLES, type SparkPoint } from "@/lib/vela/sparklines";
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { Redis } from "@upstash/redis";
-import { redisCredentials } from "@/lib/rate-store";
+import { getRateStore, redisCredentials } from "@/lib/rate-store";
+import { validateTonAddress } from "@/lib/vela/xchain";
 
 export const TON_SPARK_BATCH_SIZE = 12;
 export const TON_SPARK_TTL_MS = 60 * 60_000;
 const TTL_MS = TON_SPARK_TTL_MS;
 const MISS_TTL_MS = 10 * 60_000;
-/** Upstream chart calls per minute per instance: under GeckoTerminal free (30), leaving room for the feed pages. */
+/** Upstream chart calls per minute, shared across instances when Redis/KV is configured (audit C-M3: it was per-instance): under GeckoTerminal free (30), leaving room for the feed pages. */
 export const TON_SPARK_UPSTREAM_PER_MIN = 24;
+/** Sustained ceiling so junk pools cannot burn the free tier all day; warm pools are cache hits and never spend it. */
+export const TON_SPARK_UPSTREAM_PER_DAY = 12_000;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const GECKO_TON = "https://api.geckoterminal.com/api/v2/networks/ton";
 
@@ -59,18 +62,37 @@ export type TonSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: nu
 const cache = new Map<string, { at: number; points: SparkPoint[] }>();
 const inflight = new Map<string, Promise<{ points: SparkPoint[]; transient: boolean }>>();
 let cooldownUntil = 0;
-const upstreamAt: number[] = [];
 
 export function clearTonSparkCache(): void {
   cache.clear();
   inflight.clear();
   cooldownUntil = 0;
-  upstreamAt.length = 0;
+  getRateStore().reset("gecko:ton-spark");
 }
 
-/** Unique, valid TON pool addresses only (friendly or raw); anything else never reaches a URL. */
+/**
+ * Unique, valid TON pool addresses only (friendly or raw); anything else never
+ * reaches a URL. Friendly forms must pass the same CRC16/tag check as a wallet
+ * address (audit C-M3: identity alone accepted any 48 chars, so one pool had
+ * unbounded aliases), and aliases of one pool collapse to the first string.
+ * The first string is kept, not rewritten to raw form, so the feed's warm
+ * Redis/CDN keys and the client's response keys stay exactly as #178 left
+ * them. Residual: EQ/UQ/raw spellings across separate requests are still
+ * separate cache keys (three, not unbounded), and any real pool may be asked
+ * for, not only feed pools; the shared budget below is what bounds that.
+ */
 export function validTonPools(raw: readonly string[]): string[] {
-  return [...new Set(raw.map((v) => v.trim()).filter((v) => tonAddressIdentity(v) !== null))];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const value of raw) {
+    const check = validateTonAddress(value.trim());
+    if (!check.ok) continue;
+    const identity = tonAddressIdentity(check.address);
+    if (!identity || seen.has(identity)) continue;
+    seen.add(identity);
+    out.push(check.address);
+  }
+  return out;
 }
 
 function cleanPoints(v: unknown): SparkPoint[] {
@@ -96,11 +118,20 @@ const sharedStore: TonSparkStore = {
   },
   set: async (pool, points) => { const r = sharedRedis(); if (r) await timed(r.set(`tgspark:v1:${pool}`, points, { ex: TTL_MS / 1000 })).catch(() => {}); },
 };
-/** Reserve one upstream call, or say how long until the minute frees up. */
-function reserveUpstream(now: number): number {
-  while (upstreamAt.length && now - upstreamAt[0]! >= 60_000) upstreamAt.shift();
-  if (upstreamAt.length >= TON_SPARK_UPSTREAM_PER_MIN) return upstreamAt[0]! + 60_000 - now;
-  upstreamAt.push(now); return 0;
+/**
+ * Reserve one upstream call from the shared rate store, or say how long until
+ * it frees up. Shared across instances when Redis/KV is configured; the route
+ * already consumes that store per request, so this adds no new dependency.
+ * Public counters only: no pool or user data is in a key. The 429 cooldown
+ * stays per-instance (a shared cooldown flag would need a write on the error
+ * path; the shared minute budget already stops the pile-up).
+ */
+async function reserveUpstream(now: number): Promise<number> {
+  const r = await getRateStore().consume(now, [
+    { key: "gecko:ton-spark", limit: TON_SPARK_UPSTREAM_PER_MIN, windowMs: 60_000 },
+    { key: "gecko:ton-spark:day", limit: TON_SPARK_UPSTREAM_PER_DAY, windowMs: 24 * 60 * 60_000 },
+  ]);
+  return r.ok ? 0 : Math.max(1_000, r.retryAfterSec * 1000);
 }
 
 /** Cache-only series (memory, then shared store): never an upstream call, so the feed can carry warm graphs for free. */
@@ -158,7 +189,7 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
     const jobs = mapLimited(todo, 6, async (pool) => {
       const stale = cache.get(pool)?.points ?? [];
       if (now() < cooldownUntil) return { points: stale, transient: stale.length < 2 }; // 429 hard stop
-      const budgetWait = reserveUpstream(now());
+      const budgetWait = await reserveUpstream(now());
       if (budgetWait > 0) { waitMs = Math.max(waitMs, budgetWait); return { points: stale, transient: stale.length < 2 }; }
       try {
         const res = await deps.get(`${GECKO_TON}/pools/${encodeURIComponent(pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=base`);

@@ -13,6 +13,10 @@ describe("telegram TON sparklines", () => {
     const urls: string[] = [];
     const deps = { get: async (u: string) => { urls.push(u); return { status: 200, body: ohlcv }; } };
     assert.deepEqual(validTonPools(["TON", pool(1), pool(1), "https://evil"]), [pool(1)]);
+    // Checksum/tag checked (audit C-M3): a tampered friendly address is not a pool,
+    // and the real string is kept as-is so warm cache keys do not move.
+    const friendly = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
+    assert.deepEqual(validTonPools([friendly, friendly.slice(0, 47) + "A", "E" + "A".repeat(47)]), [friendly]);
     const many = Array.from({ length: 60 }, (_, i) => pool(i + 1));
     const out = await loadTonSparklines(many, deps);
     assert.equal(Object.keys(out).length, TON_SPARK_BATCH_SIZE); // never 60 upstream calls

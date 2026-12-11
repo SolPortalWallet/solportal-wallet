@@ -4,6 +4,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { buildQuoteUrl, JUPITER_LITE_API } from "@/lib/vela/jupiter";
 import { parseQuoteParams, quoteCacheKey, trimJupiterQuote } from "@/lib/vela/swap-quote";
 import { requireUpstream } from "@/lib/upstream-budget.server";
+import { limitPerIp } from "@/lib/api-guard.server";
 
 const TTL_MS = 4_000;
 const cache = new Map<string, { at: number; body: unknown; status: number }>();
@@ -23,6 +24,8 @@ export const Route = createFileRoute("/api/quote")({
         const now = Date.now();
         const hit = cache.get(key);
         if (hit && now - hit.at < TTL_MS) return Response.json(hit.body, { status: hit.status, headers: NO_STORE });
+        const limited = await limitPerIp(request, "quote", 60, 900, now);
+        if (limited) return limited;
         let status = 200;
         let body: unknown;
         try {

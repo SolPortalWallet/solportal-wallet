@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { loadPriceHistory } from "@/lib/vela/helius.server";
 import { combinePortfolio, parseHoldingsParam, PORTFOLIO_RANGES, type PortfolioRange } from "@/lib/vela/portfolio-history";
+import { limitPerIp } from "@/lib/api-guard.server";
 
 const STABLES = new Set([
   "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", // USDC
@@ -20,6 +21,8 @@ export const Route = createFileRoute("/api/portfolio-history")({
         if (!PORTFOLIO_RANGES.includes(range)) return Response.json({ error: "invalid range" }, { status: 400 });
         const holdings = parseHoldingsParam(params.get("h")).filter((item) => isSolanaAddress(item.mint));
         if (!holdings.length) return Response.json({ range, points: [] });
+        const limited = await limitPerIp(request, "portfolio-history", 20, 300);
+        if (limited) return limited;
 
         const ranked = [...holdings].sort((a, b) => b.amount * b.price - a.amount * a.price);
         let lookups = 0;

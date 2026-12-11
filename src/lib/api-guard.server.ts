@@ -92,3 +92,25 @@ export async function guardPaidRoute(request: Request, route: GuardedRoute, now 
 /** Limits for POST /api/incinerator holdings (audit M3): body size, token count and field shape. */
 export const INCINERATOR_MAX_BODY_BYTES = 64 * 1024;
 export const INCINERATOR_MAX_TOKENS = 200;
+
+/**
+ * Per-IP ceiling for public read routes that spend a shared upstream but are
+ * not first-party gated (audit 2026-12-11 C-M2: token-search had no limit at
+ * all; quote/prices/history siblings had no per-IP limit, so one IP could
+ * exhaust the whole app's upstream minute). Call on a cache miss where the
+ * route has a cache, so cached answers stay free. The key is bucket + IP
+ * only: no address, mint, query or user data is recorded.
+ */
+export async function limitPerIp(
+  request: Request,
+  bucket: string,
+  perMin: number,
+  perHour?: number,
+  now = Date.now(),
+): Promise<Response | null> {
+  const ip = clientIp(request);
+  const ops = [{ key: `ip:${bucket}:${ip}`, limit: perMin, windowMs: API_GUARD_WINDOW_MS }];
+  if (perHour) ops.push({ key: `ip:hour:${bucket}:${ip}`, limit: perHour, windowMs: API_GUARD_HOUR_MS });
+  const result = await getRateStore().consume(now, ops);
+  return result.ok ? null : refuse(429, "Too many requests. Slow down and try again shortly.", result.retryAfterSec);
+}

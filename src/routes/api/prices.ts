@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { fetchJupiterPrices } from "@/lib/vela/helius.server";
 import { parseMintList } from "@/lib/vela/market-tickers";
+import { limitPerIp } from "@/lib/api-guard.server";
 
 type Quote = { priceUsd: number | null; change24hPct: number | null };
 const TTL_MS = 10_000;
@@ -19,6 +20,8 @@ export const Route = createFileRoute("/api/prices")({
         const now = Date.now();
         const hit = cache.get(key);
         if (hit && now - hit.at < TTL_MS) return Response.json({ prices: hit.value, at: hit.at });
+        const limited = await limitPerIp(request, "prices", 60, 900, now);
+        if (limited) return hit ? Response.json({ prices: hit.value, at: hit.at }) : limited;
         const quotes = await fetchJupiterPrices(mints).catch(() => []);
         if (!quotes.length && hit) return Response.json({ prices: hit.value, at: hit.at });
         const prices: Record<string, Quote> = {};
