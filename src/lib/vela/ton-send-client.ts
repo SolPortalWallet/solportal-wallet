@@ -1,0 +1,175 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Executing one native TON transfer from the browser: fresh state, one signed broadcast,
+ * poll for the landed transaction. Extracted from the TON send panel so the reverse
+ * cross-chain deposit (ton.ton -> sol.sol) sends through exactly the same path as a plain
+ * send — same 75 TON signer cap, fee reserve, bounce table and confirmation rule.
+ *
+ * The rule that must not bend: an ambiguous broadcast is never retried or rebuilt. The signed
+ * message expires in 120 seconds and the poll resolves it as confirmed, failed, expired or
+ * unknown; unknown means it may have gone through, and only a person looking at activity
+ * decides what happens next. Errors thrown from executeTonTransfer are all pre-broadcast
+ * (or an explicit upstream refusal), so a throw means nothing was sent.
+ */
+import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import {
+  TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, TON_VALID_SECONDS, checkTonComment,
+  checkTonRecipient, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx,
+  type TonAccountState, type TonLandedTx,
+} from "@/lib/vela/ton-send";
+
+export type TonWalletState = {
+  state: TonAccountState;
+  balanceNano: string;
+  seqno: number;
+  lastLt: string;
+  syncUtime: number | null;
+  destinationState: TonAccountState | null;
+};
+
+/** One /api/ton-send call. Injectable so tests never touch the network. */
+export type TonSendApi = (body: Record<string, unknown>) => Promise<unknown>;
+
+export type SignedTonMessage = { boc: string; body: string; initCode: string | null; initData: string | null; from: string };
+
+export type TonTransferDeps = {
+  api?: TonSendApi;
+  sign?: (args: {
+    destination: string;
+    amountNano: bigint;
+    bounce: boolean;
+    comment: string | null;
+    seqno: number;
+    validUntil: number;
+    deploy: boolean;
+  }) => Promise<SignedTonMessage>;
+  sleep?: (ms: number) => Promise<void>;
+  nowSeconds?: () => number;
+};
+
+const realApi: TonSendApi = async (body) => {
+  const res = await fetch("/api/ton-send", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const j = (await res.json().catch(() => null)) as { error?: string } | null;
+  if (!res.ok || !j) throw new Error(j?.error ?? "TON service didn't answer. Nothing was sent.");
+  return j;
+};
+
+const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+export type TonTransferInput = {
+  /** This wallet's friendly TON address. */
+  from: string;
+  /** Friendly (EQ…/UQ…) destination; the raw form is refused. */
+  destination: string;
+  amountNano: bigint;
+  /** Public comment, or null/omitted. The reverse swap deposit passes none: its memo must be null. */
+  comment?: string | null;
+};
+
+/** A transfer checked against fresh wallet state, ready to show on a review screen. */
+export type PreparedTonTransfer = {
+  from: string;
+  to: string;
+  bounceable: boolean;
+  amountNano: bigint;
+  comment: string | null;
+  state: TonWalletState;
+};
+
+function checkedInput(input: TonTransferInput): { to: string; bounceable: boolean; comment: string | null } {
+  const check = checkTonRecipient(input.destination);
+  if (!check.ok) throw new Error(check.error);
+  if (check.address === input.from) throw new Error("That's this wallet's own TON address.");
+  if (input.amountNano <= 0n) throw new Error("Enter an amount in TON, up to 9 decimals.");
+  if (input.amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
+  const c = checkTonComment(input.comment ?? null);
+  if (!c.ok) throw new Error(c.error);
+  return { to: check.address, bounceable: check.bounceable, comment: c.comment };
+}
+
+async function freshState(api: TonSendApi, from: string, destination: string, amountNano: bigint): Promise<TonWalletState> {
+  const state = (await api({ action: "state", address: from, destination })) as TonWalletState;
+  if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send.");
+  const bal = tonBalanceCheck(amountNano, BigInt(state.balanceNano));
+  if (!bal.ok) throw new Error(bal.error);
+  return state;
+}
+
+/** Validate and check fresh state (frozen, balance plus fee reserve) without signing anything. */
+export async function prepareTonTransfer(input: TonTransferInput, deps: TonTransferDeps = {}): Promise<PreparedTonTransfer> {
+  const { to, bounceable, comment } = checkedInput(input);
+  const state = await freshState(deps.api ?? realApi, input.from, to, input.amountNano);
+  return { from: input.from, to, bounceable, amountNano: input.amountNano, comment, state };
+}
+
+export type TonTransferPhase = "signing" | "sending" | "confirming" | "confirming_unknown";
+
+export type TonTransferResult =
+  | { status: "confirmed"; hash: string; lt: string; tx: TonLandedTx }
+  | { status: "failed" | "expired" | "unknown" };
+
+let inFlight = false; // one TON transfer at a time, across panels, remounts and double taps
+
+export function tonTransferInFlight(): boolean {
+  return inFlight;
+}
+
+/**
+ * Sign and broadcast one transfer, then poll until it resolves. `expectedState` is the state a
+ * review screen was built on: a seqno or account state that moved since means another send
+ * happened, and this refuses rather than signing over it. Without one, the fresh state read
+ * here is the baseline. A throw means nothing was sent (validation, changed wallet, fee over
+ * the reserve, explicit refusal); "unknown" means the broadcast may have landed and must
+ * never be resent on this evidence.
+ */
+export async function executeTonTransfer(
+  input: TonTransferInput & { expectedState?: TonWalletState; onPhase?: (phase: TonTransferPhase) => void },
+  deps: TonTransferDeps = {},
+): Promise<TonTransferResult> {
+  if (inFlight) throw new Error("A TON send is already in progress. Nothing was sent.");
+  inFlight = true;
+  const api = deps.api ?? realApi;
+  const sleep = deps.sleep ?? sleepReal;
+  const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  try {
+    const { to, bounceable, comment } = checkedInput(input);
+    input.onPhase?.("signing");
+    // Fresh state again: a seqno that moved since review means another send happened.
+    const state = (await api({ action: "state", address: input.from, destination: to })) as TonWalletState;
+    if (input.expectedState && (state.seqno !== input.expectedState.seqno || state.state !== input.expectedState.state))
+      throw new Error("The wallet changed since review. Nothing was sent — check activity and try again.");
+    if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send.");
+    const bal = tonBalanceCheck(input.amountNano, BigInt(state.balanceNano));
+    if (!bal.ok) throw new Error(bal.error);
+    const validUntil = (state.syncUtime ?? nowSeconds()) + TON_VALID_SECONDS;
+    const sign = deps.sign ?? (async (args) => (await loadMainnet()).signTonTransfer(args));
+    const signed = await sign({
+      destination: to,
+      amountNano: input.amountNano,
+      bounce: tonBounceFlag(bounceable, state.destinationState ?? "uninitialized"),
+      comment,
+      seqno: state.seqno,
+      validUntil,
+      deploy: state.state === "uninitialized",
+    });
+    if (signed.from !== input.from) throw new Error("Wallet mismatch. Nothing was sent.");
+    const fee = (await api({ action: "fee", address: input.from, body: signed.body, initCode: signed.initCode, initData: signed.initData }).catch(() => ({ feeNano: null }))) as { feeNano: string | null };
+    if (fee.feeNano !== null && BigInt(fee.feeNano) > TON_FEE_RESERVE_NANO)
+      throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    input.onPhase?.("sending");
+    const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
+    // A lost answer may still have landed: poll below, never resend.
+    if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
+    input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
+    for (;;) {
+      const c = (await api({ action: "confirm", address: input.from }).catch(() => ({ seqno: null, txs: [] }))) as { seqno: number | null; txs: TonLandedTx[] };
+      const matched = tonMatchingTx(c.txs, state.lastLt, to, input.amountNano);
+      const status = tonConfirmation({ signedSeqno: state.seqno, currentSeqno: c.seqno, matched: Boolean(matched), validUntil, nowSeconds: nowSeconds() });
+      if (status === "confirmed") return { status, hash: matched!.hash, lt: matched!.lt, tx: matched! };
+      if (status !== "pending") return { status };
+      await sleep(4_000); // pending, including the extra minute while the seqno read keeps failing
+    }
+  } finally {
+    inFlight = false;
+  }
+}

@@ -141,6 +141,64 @@ export function xchainPanelIdAllowed(id: unknown, tonOnly = false): boolean {
   return !tonOnly || id === TON_ONLY_XCHAIN_ID;
 }
 
+/* ---------------- directions and the Telegram allowed set ---------------- */
+
+/**
+ * Which way a cross-chain swap runs. "sol_to_other" is the legacy route (sol.sol -> a validated
+ * destination) and is what a request with no `direction` field means. "ton_to_sol" is the one
+ * reverse route: native ton.ton -> sol.sol, fixed on both sides. There is no general reverse:
+ * a jetton source (ton.usdt included) has no deposit contract in Instaswap's reply, so the
+ * server refuses it rather than guessing one.
+ */
+export const XCHAIN_DIRECTIONS = ["sol_to_other", "ton_to_sol"] as const;
+export type XchainDirection = (typeof XCHAIN_DIRECTIONS)[number];
+
+/** Request field -> direction. Missing (undefined / null / "") is the legacy forward route; anything unknown is null. */
+export function parseXchainDirection(v: unknown): XchainDirection | null {
+  if (v === undefined || v === null || v === "") return "sol_to_other";
+  return typeof v === "string" && (XCHAIN_DIRECTIONS as readonly string[]).includes(v) ? (v as XchainDirection) : null;
+}
+
+/** The reverse route's fixed sides. GRAM is TON renamed, so the native coin is ton.ton here — never a second ton.gram entry. */
+export const TON_TO_SOL_FROM_ID = "ton.ton";
+export const TON_TO_SOL_TO_ID = "sol.sol";
+
+/**
+ * What Telegram may offer, per direction. Forward (SOL -> TON network): the native coin and
+ * USDT on TON. Reverse: the native coin only. The web set is unchanged — these helpers only
+ * narrow a Telegram panel, and the older xchainPanelDestination / xchainPanelIdAllowed above
+ * keep their exact TON-only meaning for the panels still using them.
+ */
+export const TELEGRAM_XCHAIN_FORWARD_IDS = ["ton.ton", "ton.usdt"] as const;
+export type TelegramXchainForwardId = (typeof TELEGRAM_XCHAIN_FORWARD_IDS)[number];
+export const TELEGRAM_XCHAIN_REVERSE_FROM_IDS = [TON_TO_SOL_FROM_ID] as const;
+
+export function isTelegramXchainForwardId(id: unknown): id is TelegramXchainForwardId {
+  return typeof id === "string" && (TELEGRAM_XCHAIN_FORWARD_IDS as readonly string[]).includes(id);
+}
+
+export function isTelegramXchainReverseFromId(id: unknown): id is typeof TON_TO_SOL_FROM_ID {
+  return id === TON_TO_SOL_FROM_ID;
+}
+
+/**
+ * May a Telegram panel show or act on this variable-side coin id? Forward reads `id` as the
+ * destination (ton.ton | ton.usdt), reverse as the source (ton.ton only). Stored records:
+ * check the record's direction first, then this with its `to` (forward) or `from` (reverse).
+ */
+export function telegramXchainIdAllowed(id: unknown, direction: XchainDirection): boolean {
+  return direction === "ton_to_sol" ? isTelegramXchainReverseFromId(id) : isTelegramXchainForwardId(id);
+}
+
+/**
+ * Forward destination a Telegram panel actually works on: an allowed pick, canonicalised to
+ * the curated target (so a handed-over name or symbol can't relabel the coin), and the native
+ * coin for anything else. Reverse has no XchainDestination — its destination is sol.sol.
+ */
+export function telegramXchainForwardDestination(picked: XchainDestination): XchainDestination {
+  return isTelegramXchainForwardId(picked.id) ? destinationForTarget(picked.id) : TON_ONLY_DESTINATION;
+}
+
 /** True when the string names one of the destination networks. */
 export function isXchainChainId(v: string): v is XchainChainId {
   return (XCHAIN_CHAIN_IDS as readonly string[]).includes(v);

@@ -14,11 +14,22 @@
  *                        depositAmountExact, depositMemo, expiresAt
  *   GET  /swap/{txid}/status-lite   header X-Swap-Token: ownerToken
  *   Sub-affiliate swaps carry X-Sub-Affiliate-Id on quote, swap AND status (status 403s without it).
+ *
+ * Direction: no `direction` (or "sol_to_other") is that legacy route. "ton_to_sol" is the one
+ * reverse route, fixed ton.ton -> sol.sol (routeDirection, handleTonSwap): native only, a
+ * jetton source is refused, and the created order is proven by an owner-token status read
+ * before its deposit address is handed out. Status and the webhook serve both directions
+ * from the same ledger record.
  */
 import {
+  TON_TO_SOL_FROM_ID,
+  TON_TO_SOL_TO_ID,
   XCHAIN_FROM,
+  XCHAIN_MAX_TON,
   chainForXchainId,
+  classifyTonQuoteFailure,
   classifyXchainQuoteFailure,
+  formatXchainMinimum,
   formatXchainMinimumSol,
   isBusyUpstream,
   isFinalState,
@@ -28,18 +39,26 @@ import {
   monthKey,
   normalizeState,
   parseRefCode,
+  parseXchainDirection,
+  parseXchainTonAmount,
   parseXchainAmount,
   parseXchainToId,
   resolveXchainTo,
   summarizeMonth,
   trimQuote,
+  trimTonQuote,
+  trimTonSwap,
   trimStatus,
   toNum,
   trimSwap,
   upstreamError,
+  validateTonAddress,
   validateXchainRecipient,
+  verifyTonToSolStatus,
   PARTNER_SHARE,
+  type XchainDirection,
   type XchainQuote,
+  type XchainTonQuote,
   type XchainStatus,
 } from "@/lib/vela/xchain";
 import {
@@ -63,7 +82,7 @@ import {
   type Upstream,
 } from "@/lib/vela/xchain.server";
 import { getRateStore } from "@/lib/rate-store";
-import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
+import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkTonToSolOrder, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
 import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
 
@@ -94,19 +113,34 @@ const QUOTE_TTL_MS = 15_000;
 /** Waits before each extra quote-lite try when Instaswap says the route is busy (two extra tries at most). */
 export const QUOTE_BUSY_BACKOFF_MS = [1_500, 3_000] as const;
 const quoteCache = new Map<string, { at: number; quote: XchainQuote }>();
+/** Reverse quotes cache apart from forward ones, and their keys name the direction too: 1 SOL and 1 TON must never meet. */
+const tonQuoteCache = new Map<string, { at: number; quote: XchainTonQuote }>();
 
 export function clearXchainCaches(): void {
   quoteCache.clear();
+  tonQuoteCache.clear();
   statusCache.clear();
   clearInstaswapTokenIds();
 }
 
-type QuoteResult = { quote: XchainQuote } | { fail: Response };
+type QuoteResult<T = XchainQuote> = { quote: T } | { fail: Response };
 
-async function fetchQuote(aff: string, to: string, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
+async function fetchQuoteCached<T>(args: {
+  cache: Map<string, { at: number; quote: T }>;
+  key: string;
+  aff: string;
+  from: string;
+  to: string;
+  amount: string;
+  sub: string | null;
+  deps: Deps;
+  recipientAddress?: string;
+  trim: (amount: string, raw: unknown) => T | null;
+  classify: (amount: string, status: number, raw: unknown) => unknown;
+}): Promise<QuoteResult<T>> {
+  const { cache, key, aff, from, to, amount, sub, deps, recipientAddress } = args;
   const now = deps.now ?? Date.now();
-  const key = `${to}|${amount}|${sub ?? ""}`;
-  const hit = quoteCache.get(key);
+  const hit = cache.get(key);
   if (hit && now - hit.at < QUOTE_TTL_MS) return { quote: hit.quote };
   if (!(await spendInstaswap(now, deps.env))) return { fail: BUSY() };
   const call = () =>
@@ -114,7 +148,7 @@ async function fetchQuote(aff: string, to: string, amount: string, sub: string |
       "/quote-lite",
       {
         method: "POST",
-        body: { affiliateId: aff, from: XCHAIN_FROM, to, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
+        body: { affiliateId: aff, from, to, amount, minMaxInfo: true, ...(recipientAddress ? { recipientAddress } : {}) },
         headers: { "X-Sub-Affiliate-Id": sub },
       },
       deps.fetch,
@@ -130,19 +164,53 @@ async function fetchQuote(aff: string, to: string, amount: string, sub: string |
     if (!(await spendInstaswap(deps.now ?? Date.now(), deps.env))) break;
     u = await call();
   }
-  const quote = u.ok ? trimQuote(amount, u.json) : null;
+  const quote = u.ok ? args.trim(amount, u.json) : null;
   if (!quote) {
     // An amount under the route minimum (or with no route) is the user's amount, not a connection or
     // upstream failure: answer 422 in plain words, with the minimum when this answer carried one. The
-    // estimate a too-small amount gets back may be missing entirely, which is why trimQuote alone
+    // estimate a too-small amount gets back may be missing entirely, which is why the trim alone
     // cannot tell. Anything the classifier doesn't claim keeps its own status and error below.
-    const amountFailure = classifyXchainQuoteFailure(amount, u.status, u.json);
+    const amountFailure = args.classify(amount, u.status, u.json);
     if (amountFailure) return { fail: json(amountFailure, 422) };
     return { fail: u.ok ? json({ error: "Quote unavailable. Try again shortly." }, 502) : upstreamFail(u, "Quote unavailable. Try again shortly.") };
   }
-  quoteCache.set(key, { at: now, quote });
-  if (quoteCache.size > 300) quoteCache.delete(quoteCache.keys().next().value!);
+  cache.set(key, { at: now, quote });
+  if (cache.size > 300) cache.delete(cache.keys().next().value!);
   return { quote };
+}
+
+function fetchQuote(aff: string, to: string, amount: string, sub: string | null, deps: Deps, recipientAddress?: string): Promise<QuoteResult> {
+  return fetchQuoteCached({
+    cache: quoteCache, key: `sol_to_other|${XCHAIN_FROM}|${to}|${amount}|${sub ?? ""}`,
+    aff, from: XCHAIN_FROM, to, amount, sub, deps, recipientAddress,
+    trim: trimQuote, classify: classifyXchainQuoteFailure,
+  });
+}
+
+function fetchTonQuote(aff: string, amount: string, sub: string | null, deps: Deps): Promise<QuoteResult<XchainTonQuote>> {
+  return fetchQuoteCached({
+    cache: tonQuoteCache, key: `ton_to_sol|${TON_TO_SOL_FROM_ID}|${TON_TO_SOL_TO_ID}|${amount}|${sub ?? ""}`,
+    aff, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID, amount, sub, deps,
+    trim: trimTonQuote, classify: classifyTonQuoteFailure,
+  });
+}
+
+/**
+ * The route whitelist, by explicit direction. Forward is the legacy sol.sol -> validated target
+ * (an explicit `from`, when a client sends one, must say sol.sol). Reverse is fixed at
+ * ton.ton -> sol.sol: a `from` or `to` naming anything else — ton.usdt above all, whose order
+ * reply carries no jetton contract to deposit to — is refused, never quietly rewritten.
+ */
+function routeDirection(body: Record<string, unknown> | null): XchainDirection | null {
+  const direction = parseXchainDirection(body?.direction);
+  if (!direction) return null;
+  const id = (v: unknown) => (v === undefined || v === null || v === "" ? null : typeof v === "string" ? v.trim().toLowerCase() : "!bad");
+  const from = id(body?.from);
+  if (direction === "ton_to_sol") {
+    const to = id(body?.to);
+    return (from === null || from === TON_TO_SOL_FROM_ID) && (to === null || to === TON_TO_SOL_TO_ID) ? direction : null;
+  }
+  return from === null || from === XCHAIN_FROM ? direction : null;
 }
 
 const BAD_TARGET = () => json({ error: "That coin isn't supported for this swap.", reason: "bad_target" }, 400);
@@ -155,13 +223,26 @@ async function resolveTo(v: unknown, deps: Deps): Promise<string | null> {
   return resolveXchainTo(raw, await loadInstaswapTokenIds(deps.fetch, deps.now));
 }
 
-/** POST /api/xchain/quote {amount, to?, ref?}: live SOL -> target-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum. */
+/**
+ * POST /api/xchain/quote {amount, to?, ref?}: live SOL -> target-coin estimate (GRAM when `to` is omitted) with fees, ETA and the route minimum.
+ * With {direction:"ton_to_sol", from:"ton.ton", to:"sol.sol"} the one reverse route instead: amount in
+ * TON (<= 75), estimatedOut in SOL, minAmountTon. See routeDirection for the whitelist.
+ */
 export async function handleQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const aff = affiliateId(deps.env);
   if (!aff) return json(NOT_CONFIGURED, 503);
   const denied = await guardXchain(request, "quote", deps.now);
   if (denied) return denied;
   const body = await readJsonBody(request);
+  const direction = routeDirection(body);
+  if (!direction) return BAD_TARGET();
+  if (direction === "ton_to_sol") {
+    const amount = parseXchainTonAmount(body?.amount);
+    if (!amount) return json({ error: `Enter an amount in TON, up to the ${XCHAIN_MAX_TON} TON beta limit.`, reason: "bad_amount" }, 400);
+    const r = await fetchTonQuote(aff, amount, subAffiliateFor(parseRefCode(body?.ref), deps.env), deps);
+    if ("fail" in r) return r.fail;
+    return json({ quote: r.quote, at: deps.now ?? Date.now(), direction, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID });
+  }
   const to = await resolveTo(body?.to, deps);
   if (!to) return BAD_TARGET();
   const amount = parseXchainAmount(body?.amount);
@@ -192,6 +273,9 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   if (denied) return denied;
   const body = await readJsonBody(request);
   if (!body) return json({ error: "Bad request." }, 400);
+  const direction = routeDirection(body);
+  if (!direction) return BAD_TARGET();
+  if (direction === "ton_to_sol") return handleTonSwap(request, aff, body, deps);
   const to = await resolveTo(body.to, deps);
   if (!to) return BAD_TARGET();
   const chain = chainForXchainId(to);
@@ -283,6 +367,126 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     ref,
     to,
     recipientAddress: recipient.address,
+    minReceived: guard.minReceived,
+  });
+}
+
+/**
+ * POST /api/xchain/swap {direction:"ton_to_sol", from:"ton.ton", to:"sol.sol", amount (TON),
+ * recipientAddress (the user's Solana address), refundAddress (their TON address), ref?, expectedOut}
+ *
+ * Fail-closed, in order: fixed route (routeDirection), amount <= 75 TON in nanotons, Solana
+ * recipient and friendly TON refund, the approved estimate required, the server's own re-quote
+ * checked for the route minimum, 1% output and the 5% service-fee cap, then swap-lite, the
+ * strict trimTonSwap, checkTonToSolOrder, and one owner-token status-lite read proving the
+ * recipient and route swap-lite never echoes (verifyTonToSolStatus). The ledger write must
+ * land too — it holds the ownerToken later status reads need, and the token itself never
+ * reaches the client. Any refusal leaves an unfunded order to expire; nothing is signed here.
+ */
+async function handleTonSwap(request: Request, aff: string, body: Record<string, unknown>, deps: Deps): Promise<Response> {
+  const amount = parseXchainTonAmount(body.amount);
+  if (!amount) return json({ error: `Enter an amount in TON, up to the ${XCHAIN_MAX_TON} TON beta limit.`, reason: "bad_amount" }, 400);
+  const recipient = validateRecipient(typeof body.recipientAddress === "string" ? body.recipientAddress : "");
+  if (!recipient.ok) return json({ error: recipient.error, reason: "bad_recipient" }, 400);
+  const refund = validateTonAddress(body.refundAddress);
+  if (!refund.ok || refund.bounceable === null || refund.address.length !== 48)
+    return json({ error: "Refund address must be your full TON wallet address (EQ… or UQ…).", reason: "bad_refund" }, 400);
+  const approvedOut = toNum(body.expectedOut);
+  if (approvedOut === null || !(approvedOut > 0)) return json({ error: "Bad quote. Get a fresh quote.", reason: "bad_quote" }, 400);
+  const ref = parseRefCode(body.ref);
+  const sub = subAffiliateFor(ref, deps.env);
+
+  const q = await fetchTonQuote(aff, amount, sub, deps);
+  if ("fail" in q) return q.fail;
+  if (q.quote.minAmountTon !== null && Number(amount) < q.quote.minAmountTon) {
+    return json(
+      { error: `Minimum for this route is about ${formatXchainMinimum(q.quote.minAmountTon)} TON.`, reason: "minimum", minAmountTon: q.quote.minAmountTon, minAmountUsd: q.quote.minAmountUsd },
+      422,
+    );
+  }
+  if (q.quote.estimatedOut < approvedOut * (1 - XCHAIN_OUT_TOLERANCE)) {
+    return json({ error: "The price moved since your quote. Review the new quote. Nothing was sent.", reason: "quote_moved" }, 409);
+  }
+  const fee = serviceFeeFraction(q.quote);
+  if (fee !== null && fee > XCHAIN_MAX_SERVICE_FEE) {
+    return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your TON, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
+  }
+
+  const now = deps.now ?? Date.now();
+  if (!(await spendInstaswap(now, deps.env))) return BUSY();
+  const ip = endUserIp(request);
+  const u = await instaswap(
+    "/swap-lite",
+    {
+      method: "POST",
+      body: { affiliateId: aff, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID, amount, recipientAddress: recipient.address, refundAddress: refund.address, ...(ip ? { endUserIp: ip } : {}) },
+      headers: { "X-Sub-Affiliate-Id": sub },
+    },
+    deps.fetch,
+  );
+  if (!u.ok) return upstreamFail(u, "Couldn't create the swap. Nothing was sent.");
+  const t = trimTonSwap({ amountTon: amount, recipientAddress: recipient.address, refundAddress: refund.address }, u.json, now);
+  if (!t.ok) return json({ error: `${t.error} The unfunded order expires on its own.`, reason: "order_refused" }, 502);
+  const guard = checkTonToSolOrder(
+    { amountTon: amount, recipientAddress: recipient.address, estimatedOut: approvedOut, quote: q.quote },
+    { swap: t.swap, direction: "ton_to_sol", from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID, recipientAddress: recipient.address, quote: q.quote },
+    now,
+  );
+  if (!guard.ok) {
+    console.warn(`[xchain] reverse order refused by min-received guard: ${guard.reason}`);
+    return json({ error: `${guard.error} The unfunded order expires on its own.`, reason: guard.reason }, 409);
+  }
+
+  // swap-lite echoes neither the recipient nor the route, so the order is not handed out until
+  // this one owner-token status read proves both. No retry: an unproven order simply expires.
+  const unverified = () => json({ error: "The swap order couldn't be verified. Nothing was sent. The unfunded order expires on its own.", reason: "order_unverified" }, 502);
+  if (!(await spendInstaswap(deps.now ?? Date.now(), deps.env))) return unverified();
+  const st = await instaswap(
+    `/swap/${encodeURIComponent(t.swap.id)}/status-lite`,
+    { method: "GET", headers: { "X-Swap-Token": t.ownerToken, "X-Sub-Affiliate-Id": sub } },
+    deps.fetch,
+  );
+  if (!st.ok) return unverified();
+  const verified = verifyTonToSolStatus({ swap: t.swap, recipientAddress: recipient.address, minReceived: guard.minReceived }, st.json, deps.now ?? Date.now());
+  if (!verified.ok) return json({ error: `${verified.error} The unfunded order expires on its own.`, reason: "order_unverified" }, 502);
+  const swap = { ...t.swap, expiresAt: verified.expiresAt, etaSeconds: t.swap.etaSeconds ?? q.quote.etaSeconds };
+
+  try {
+    await getLedger().put({
+      id: swap.id,
+      ref,
+      amountSol: 0,
+      amountTon: Number(swap.depositAmount),
+      direction: "ton_to_sol",
+      from: TON_TO_SOL_FROM_ID,
+      depositUsd: q.quote.depositAmountUsd,
+      feeUsd: q.quote.feeUsd,
+      affiliateUsd: q.quote.affiliateUsd,
+      subFeeUsd: sub ? q.quote.subFeeUsd : null,
+      estimatedOut: guard.expectedOut,
+      createdAt: now,
+      state: "awaiting_deposit",
+      updatedAt: now,
+      ownerToken: t.ownerToken,
+      subAffiliateId: sub,
+      stateSource: "poll",
+      to: TON_TO_SOL_TO_ID,
+    });
+  } catch {
+    // Unlike the forward route this cannot be waved through: without the stored ownerToken the
+    // swap could not be tracked, so the deposit address is never handed out.
+    console.warn("[xchain] reverse ledger write failed");
+    return unverified();
+  }
+  return json({
+    swap,
+    quote: q.quote,
+    ref,
+    direction: "ton_to_sol",
+    from: TON_TO_SOL_FROM_ID,
+    to: TON_TO_SOL_TO_ID,
+    recipientAddress: recipient.address,
+    refundAddress: refund.address,
     minReceived: guard.minReceived,
   });
 }

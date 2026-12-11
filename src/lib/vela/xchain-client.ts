@@ -4,7 +4,7 @@
  * to /api/xchain/* and the on-device swap list. The swap list (including the recipient address) lives only in this
  * device's localStorage.
  */
-import { isRetryableQuoteError, type XchainQuote, type XchainState, type XchainStatus, type XchainSwap } from "@/lib/vela/xchain";
+import { isRetryableQuoteError, type XchainDirection, type XchainQuote, type XchainState, type XchainStatus, type XchainSwap, type XchainTonQuote, type XchainTonSwap } from "@/lib/vela/xchain";
 
 export const XCHAIN_SWAPS_KEY = "solportal.xchain.swaps.v1";
 const MAX_LOCAL = 20;
@@ -23,11 +23,32 @@ export type LocalSwap = {
   expiresAt: string | null;
   estimatedOut: number | null;
   createdAt: number;
-  /** Signature of the SOL deposit, once sent. */
+  /** Signature of the SOL deposit, or hash of the TON deposit on a reverse record, once sent. */
   sig: string | null;
   state: XchainState;
   /** Target coin id ("eth.pepe"). Swaps saved before other targets existed have none: GRAM. */
   to?: string;
+  /** Which way it ran. Swaps saved before the reverse route have none: sol_to_other. */
+  direction?: XchainDirection;
+  /** Source coin id. Older swaps have none: sol.sol. */
+  from?: string;
+  /** Reverse deposit in TON (amountSol stays "0" on a reverse record). */
+  amountTon?: string;
+  /** Reverse: the Solana recipient. Forward records carry theirs in tonAddress. */
+  recipientAddress?: string;
+  /** Reverse: the TON refund address. */
+  refundAddress?: string;
+  /** Reverse: the SOL floor the order was checked against. */
+  minReceived?: number;
+  /** Reverse: logical time of the landed TON deposit (sig holds its hash). */
+  tonTxLt?: string | null;
+  /**
+   * Reverse: how the TON deposit attempt ended when no landed hash came back. "unknown" may
+   * have gone through, so the record must never read as "not sent" or be resent; "failed" /
+   * "expired" are evidence the transfer did not land. Kept apart from `state`, which status
+   * polling overwrites with the provider's view.
+   */
+  depositOutcome?: "unknown" | "failed" | "expired";
 };
 
 export class XchainError extends Error {
@@ -35,11 +56,14 @@ export class XchainError extends Error {
   readonly reason: string | null;
   /** Route minimum in SOL, when the server's refusal carried one (an amount under the minimum). */
   readonly minAmountSol: number | null;
-  constructor(message: string, status: number, reason: string | null, minAmountSol: number | null = null) {
+  /** Route minimum in TON, on a reverse refusal that carried one. Never both. */
+  readonly minAmountTon: number | null;
+  constructor(message: string, status: number, reason: string | null, minAmountSol: number | null = null, minAmountTon: number | null = null) {
     super(message);
     this.status = status;
     this.reason = reason;
     this.minAmountSol = minAmountSol;
+    this.minAmountTon = minAmountTon;
   }
 }
 
@@ -52,10 +76,10 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
     // amount included — keeps its own words below, so this line really does mean the connection.
     throw new XchainError("Network error. Check your connection.", 0, null);
   }
-  const body = (await res.json().catch(() => null)) as (T & { error?: string; reason?: string; minAmountSol?: unknown }) | null;
+  const body = (await res.json().catch(() => null)) as (T & { error?: string; reason?: string; minAmountSol?: unknown; minAmountTon?: unknown }) | null;
   if (!res.ok || !body) {
-    const min = typeof body?.minAmountSol === "number" && Number.isFinite(body.minAmountSol) && body.minAmountSol > 0 ? body.minAmountSol : null;
-    throw new XchainError(body?.error ?? `Request failed (${res.status})`, res.status, body?.reason ?? null, min);
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+    throw new XchainError(body?.error ?? `Request failed (${res.status})`, res.status, body?.reason ?? null, num(body?.minAmountSol), num(body?.minAmountTon));
   }
   return body;
 }
@@ -87,16 +111,23 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
  * times) before it surfaces as an error. `onRetry` lets the sheet keep showing "Getting a quote…" meanwhile.
  * Real errors (bad amount, minimum, rate limit, not configured) are thrown at once. Quote only: never a swap.
  */
-export async function fetchXchainQuoteRetrying(
+export function fetchXchainQuoteRetrying(
   amount: string,
   ref: string | null,
   opts: { signal?: AbortSignal; to?: string; onRetry?: (attempt: number) => void; sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; fetchQuote?: typeof fetchXchainQuote } = {},
 ): Promise<{ quote: XchainQuote; at: number }> {
   const get = opts.fetchQuote ?? fetchXchainQuote;
+  return retryBusyQuote(() => get(amount, ref, opts.signal, opts.to), opts);
+}
+
+async function retryBusyQuote<T>(
+  get: () => Promise<T>,
+  opts: { signal?: AbortSignal; onRetry?: (attempt: number) => void; sleep?: (ms: number, signal?: AbortSignal) => Promise<void> },
+): Promise<T> {
   const sleep = opts.sleep ?? abortableSleep;
   for (let attempt = 0; ; attempt++) {
     try {
-      return await get(amount, ref, opts.signal, opts.to);
+      return await get();
     } catch (e) {
       const last = attempt >= CLIENT_QUOTE_RETRY_MS.length;
       if (last || !(e instanceof XchainError) || !isRetryableQuoteError(e.status, e.reason) || opts.signal?.aborted) throw e;
@@ -122,6 +153,110 @@ export function createXchainSwap(input: {
   expectedOut: number;
 }): Promise<{ swap: XchainSwap; quote: XchainQuote; ref: string | null; to?: string; recipientAddress?: string; minReceived?: number }> {
   return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+}
+
+/* ---------------- reverse route (ton.ton -> sol.sol) ---------------- */
+
+/** The reverse route as every request spells it out. The server refuses any other pairing. */
+export const TON_TO_SOL_ROUTE = { direction: "ton_to_sol", from: "ton.ton", to: "sol.sol" } as const;
+
+export type TonToSolQuoteResponse = { quote: XchainTonQuote; at: number; direction: "ton_to_sol"; from: "ton.ton"; to: "sol.sol" };
+
+export type TonToSolSwapResponse = {
+  swap: XchainTonSwap;
+  quote: XchainTonQuote;
+  ref: string | null;
+  direction: "ton_to_sol";
+  from: "ton.ton";
+  to: "sol.sol";
+  /** Solana recipient, proven by the server's owner-token status read. */
+  recipientAddress: string;
+  /** The user's TON refund address. */
+  refundAddress: string;
+  /** SOL floor: the approved quote less 1%. */
+  minReceived: number;
+};
+
+/** Reverse quote: amount in TON, quote.estimatedOut in SOL, quote.minAmountTon the route minimum. */
+export function fetchTonToSolQuote(amount: string, ref: string | null, signal?: AbortSignal): Promise<TonToSolQuoteResponse> {
+  return call("/api/xchain/quote", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...TON_TO_SOL_ROUTE, amount, ref }), signal });
+}
+
+/** fetchTonToSolQuote with the same quiet busy-route retries as the forward quote. Quote only: never a swap. */
+export function fetchTonToSolQuoteRetrying(
+  amount: string,
+  ref: string | null,
+  opts: { signal?: AbortSignal; onRetry?: (attempt: number) => void; sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; fetchQuote?: typeof fetchTonToSolQuote } = {},
+): Promise<TonToSolQuoteResponse> {
+  const get = opts.fetchQuote ?? fetchTonToSolQuote;
+  return retryBusyQuote(() => get(amount, ref, opts.signal), opts);
+}
+
+/**
+ * Create the reverse order. expectedOut is the SOL estimate on screen when the user tapped
+ * Review; the server re-quotes, refuses a moved price or over-cap fees, and proves the created
+ * order with an owner-token status read before answering. The browser must still run
+ * checkTonToSolOrder (xchain-guard) on this reply before signing the TON deposit.
+ */
+export function createTonToSolSwap(input: {
+  /** TON amount, decimal string. */
+  amount: string;
+  /** The user's Solana address. */
+  recipientAddress: string;
+  /** The user's TON address. */
+  refundAddress: string;
+  ref: string | null;
+  expectedOut: number;
+}): Promise<TonToSolSwapResponse> {
+  return call("/api/xchain/swap", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...TON_TO_SOL_ROUTE, ...input }) });
+}
+
+/**
+ * A reverse swap on this device. It extends LocalSwap so one list holds both directions and
+ * old saved swaps keep reading; the legacy fields are pinned (amountSol "0", tonAddress the
+ * TON refund address, to "sol.sol") and the direction fields carry the truth. A screen must
+ * branch on isTonToSolLocalSwap before rendering a record — the forward row would otherwise
+ * label it "0 SOL".
+ */
+export type LocalTonToSolSwap = LocalSwap & {
+  direction: "ton_to_sol";
+  from: "ton.ton";
+  to: "sol.sol";
+  amountTon: string;
+  /** Solana recipient. */
+  recipientAddress: string;
+  /** TON refund address (also tonAddress). */
+  refundAddress: string;
+  minReceived: number;
+};
+
+export function isTonToSolLocalSwap(s: LocalSwap): s is LocalTonToSolSwap {
+  return s.direction === "ton_to_sol" && s.from === "ton.ton" && s.to === "sol.sol" && typeof s.amountTon === "string";
+}
+
+/** Local record for a just-created reverse order, before the TON deposit is sent (sig null). */
+export function localTonToSolSwap(r: TonToSolSwapResponse, createdAt = Date.now()): LocalTonToSolSwap {
+  return {
+    id: r.swap.id,
+    ref: r.ref,
+    amountSol: "0",
+    tonAddress: r.refundAddress,
+    depositAddress: r.swap.depositAddress,
+    depositAmount: r.swap.depositAmount,
+    depositMemo: null,
+    expiresAt: r.swap.expiresAt,
+    estimatedOut: r.swap.estimatedOut,
+    createdAt,
+    sig: null,
+    state: "awaiting_deposit",
+    direction: "ton_to_sol",
+    from: "ton.ton",
+    to: "sol.sol",
+    amountTon: r.swap.depositAmount,
+    recipientAddress: r.recipientAddress,
+    refundAddress: r.refundAddress,
+    minReceived: r.minReceived,
+  };
 }
 
 export function fetchXchainStatus(id: string): Promise<{ status: XchainStatus }> {

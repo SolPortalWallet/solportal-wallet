@@ -11,11 +11,16 @@
  * API reference: https://instaswap.com/docs#api-integration (base https://walletlessapi.instaswap.com).
  */
 import { MAINNET_SEND_CAP_SOL } from "../../../extension/src/shared/networks.ts";
-import { DEFAULT_XCHAIN_TARGET, XCHAIN_CHAINS, type XchainChainId } from "./xchain-targets.ts";
+import { DEFAULT_XCHAIN_TARGET, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_CHAINS, type XchainChainId, type XchainDirection } from "./xchain-targets.ts";
 import { validateBtcAddress, validateEvmAddress } from "./chain-address.ts";
 
 export {
   DEFAULT_XCHAIN_TARGET,
+  TELEGRAM_XCHAIN_FORWARD_IDS,
+  TELEGRAM_XCHAIN_REVERSE_FROM_IDS,
+  TON_TO_SOL_FROM_ID,
+  TON_TO_SOL_TO_ID,
+  XCHAIN_DIRECTIONS,
   TON_ONLY_XCHAIN_ID,
   XCHAIN_CHAINS,
   XCHAIN_CHAIN_IDS,
@@ -23,11 +28,14 @@ export {
   XCHAIN_TARGETS,
   XCHAIN_TARGET_IDS,
   chainForXchainId,
+  isTelegramXchainForwardId,
+  isTelegramXchainReverseFromId,
   destinationForTarget,
   isXchainChainId,
   isXchainTarget,
   matchOtherChainCoins,
   matchTonCoins,
+  parseXchainDirection,
   parseXchainTarget,
   parseXchainToId,
   resolveXchainTo,
@@ -35,12 +43,16 @@ export {
   targetLabel,
   targetSymbol,
   targetsOnChain,
+  telegramXchainForwardDestination,
+  telegramXchainIdAllowed,
   xchainPanelDestination,
   xchainPanelIdAllowed,
   type AddressKind,
   type XchainChain,
   type XchainChainId,
+  type TelegramXchainForwardId,
   type XchainDestination,
+  type XchainDirection,
   type XchainTarget,
   type XchainTargetId,
 } from "./xchain-targets.ts";
@@ -54,6 +66,13 @@ export const XCHAIN_TO = DEFAULT_XCHAIN_TARGET;
 export const PARTNER_SHARE = 0.5;
 /** Same cap as a plain mainnet Send: the deposit IS a plain Send. */
 export const XCHAIN_MAX_SOL = MAINNET_SEND_CAP_SOL;
+/**
+ * Reverse (ton.ton -> sol.sol) cap: the native TON send cap, because that deposit is a plain
+ * TON send too. Spelled out here rather than imported — the signer's TON_SEND_CAP_TON lives in
+ * mainnet-core.ts, which this light module must not pull in (chunking); a test pins the two equal.
+ */
+export const XCHAIN_MAX_TON = 75;
+export const XCHAIN_MAX_TON_NANO = 75_000_000_000n;
 
 /* ---------------- amounts ---------------- */
 
@@ -68,6 +87,24 @@ export function parseXchainAmount(input: unknown): string | null {
   const w = String(Number(whole || "0"));
   const f = frac.replace(/0+$/, "");
   return f ? `${w}.${f}` : w;
+}
+
+/** Plain decimal string (max 9 decimals) -> exact 1e9 units (nanotons / lamports), else null. No float ever touches it. */
+export function decimalToNano(input: unknown): bigint | null {
+  if (typeof input !== "string" && typeof input !== "number") return null;
+  const s = String(input).trim();
+  if (!/^\d{1,9}(\.\d{1,9})?$/.test(s) && !/^\.\d{1,9}$/.test(s)) return null;
+  const [whole = "", frac = ""] = s.split(".");
+  return BigInt(whole || "0") * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
+}
+
+/** "50.0" -> "50" (normalized TON decimal, max 9 decimals, > 0, <= the 75 TON send cap, checked in nanotons), else null. */
+export function parseXchainTonAmount(input: unknown): string | null {
+  const nano = decimalToNano(input);
+  if (nano === null || nano <= 0n || nano > XCHAIN_MAX_TON_NANO) return null;
+  const whole = nano / 1_000_000_000n;
+  const frac = String(nano % 1_000_000_000n).padStart(9, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : String(whole);
 }
 
 /** Number from a string or number field, else null. */
@@ -234,18 +271,27 @@ export function solDecimal(v: unknown): string | null {
  * the other coin, so it is never shown as SOL. Null when absent or not a sane positive number.
  */
 export function xchainMinimum(raw: unknown): { minAmountSol: number; minAmountUsd: number | null } | null {
+  const m = depositMinimum(raw);
+  return m ? { minAmountSol: m.minimum, minAmountUsd: m.minAmountUsd } : null;
+}
+
+/** minMaxInfo.minimum in whatever coin the deposit is (SOL forward, TON reverse), same sanity rules. */
+function depositMinimum(raw: unknown): { minimum: number; minAmountUsd: number | null } | null {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   const mm = r.minMaxInfo && typeof r.minMaxInfo === "object" ? (r.minMaxInfo as Record<string, unknown>) : {};
   const min = toNum(mm.minimum);
   if (min === null || min <= 0 || min > 1_000) return null;
   const usd = toNum(mm.minimumUsd);
-  return { minAmountSol: min, minAmountUsd: usd !== null && usd > 0 ? usd : null };
+  return { minimum: min, minAmountUsd: usd !== null && usd > 0 ? usd : null };
 }
 
 /** A route minimum for display, rounded UP to 4 decimals so the figure shown is never under the real minimum. */
-export function formatXchainMinimumSol(min: number): string {
+export function formatXchainMinimum(min: number): string {
   return (Math.ceil(min * 10_000 - 1e-6) / 10_000).toFixed(4);
 }
+
+/** Forward name for formatXchainMinimum, kept for existing callers. */
+export const formatXchainMinimumSol = formatXchainMinimum;
 
 /** Keeps only the documented quote-lite fields (minMaxInfo requested). Null when there's no usable estimate. */
 export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
@@ -263,6 +309,59 @@ export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
     depositAmountUsd: toNum(r.depositAmountUsd),
     etaSeconds: toNum(r.etaSeconds),
     minAmountSol: minimum?.minAmountSol ?? null,
+    minAmountUsd: minimum?.minAmountUsd ?? null,
+    fees,
+    feeUsd: sumUsd(fees, () => true),
+    affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
+    subFeeUsd: sumUsd(fees, (f) => isSubFeeType(f.type)),
+  };
+}
+
+/**
+ * Reverse quote (ton.ton -> sol.sol): the same quote-lite fields, named for the coin that is
+ * actually deposited. A separate type on purpose — amountSol / minAmountSol holding TON figures
+ * is exactly how a screen ends up labelling 50 TON as 50 SOL. estimatedOut is SOL.
+ */
+export type XchainTonQuote = {
+  direction: "ton_to_sol";
+  from: typeof TON_TO_SOL_FROM_ID;
+  to: typeof TON_TO_SOL_TO_ID;
+  amountTon: string;
+  /** Estimated SOL delivered. */
+  estimatedOut: number;
+  estimatedOutUsd: number | null;
+  depositAmountExact: string | null;
+  depositAmountUsd: number | null;
+  etaSeconds: number | null;
+  /** Route minimum in TON (minMaxInfo.minimum; the deposit is TON), null when not reported. */
+  minAmountTon: number | null;
+  minAmountUsd: number | null;
+  fees: FeeItem[];
+  feeUsd: number | null;
+  affiliateUsd: number | null;
+  subFeeUsd: number | null;
+};
+
+/** trimQuote for the reverse route. Null when there's no usable estimate. */
+export function trimTonQuote(amountTon: string, raw: unknown): XchainTonQuote | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const estimatedOut = toNum(r.estimatedOut);
+  if (estimatedOut === null || estimatedOut <= 0) return null;
+  const fees = feeItems(r.feeBreakdown);
+  const minimum = depositMinimum(raw);
+  const exact = decimalToNano(r.depositAmountExact ?? r.depositAmount);
+  return {
+    direction: "ton_to_sol",
+    from: TON_TO_SOL_FROM_ID,
+    to: TON_TO_SOL_TO_ID,
+    amountTon,
+    estimatedOut,
+    estimatedOutUsd: toNum(r.estimatedOutUsd),
+    depositAmountExact: exact !== null && exact > 0n ? parseXchainTonAmount(String(r.depositAmountExact ?? r.depositAmount).trim()) : null,
+    depositAmountUsd: toNum(r.depositAmountUsd),
+    etaSeconds: toNum(r.etaSeconds),
+    minAmountTon: minimum?.minimum ?? null,
     minAmountUsd: minimum?.minAmountUsd ?? null,
     fees,
     feeUsd: sumUsd(fees, () => true),
@@ -342,6 +441,162 @@ export function trimSwap(amountSol: string, raw: unknown): SwapTrim {
       expiresAt: isoOrNull(pick("expiresAt") ?? r.expires_at),
     },
   };
+}
+
+/* ---------------- reverse order (ton.ton -> sol.sol) ---------------- */
+
+/**
+ * How much life a reverse deposit address must still have before SolPortal will hand it out or
+ * sign against it. The TON send itself is signed for 120 seconds and then polled, and the user
+ * still has a review screen in between; Instaswap gives about an hour, so five minutes of
+ * margin costs nothing and keeps a deposit from landing on an expired order.
+ */
+export const XCHAIN_REVERSE_EXPIRY_MARGIN_MS = 5 * 60_000;
+
+/** What the client gets back for a reverse order. The ownerToken stays on the server. */
+export type XchainTonSwap = {
+  id: string;
+  direction: "ton_to_sol";
+  from: typeof TON_TO_SOL_FROM_ID;
+  to: typeof TON_TO_SOL_TO_ID;
+  /** Fresh friendly (EQ…/UQ…) TON deposit address, workchain 0. */
+  depositAddress: string;
+  /** depositAmountExact, verified equal to the approved TON amount in nanotons and normalized. */
+  depositAmount: string;
+  /** Always null: a non-null memo anywhere in the reply refuses the order in v1. */
+  depositMemo: null;
+  depositNetwork: "ton";
+  depositToken: "TON";
+  /** Estimated SOL delivered (the created order's own figure). */
+  estimatedOut: number;
+  etaSeconds: number | null;
+  /** ISO expiry — the earlier of the order's and the status read's, once verified. */
+  expiresAt: string;
+};
+
+export type TonSwapTrim = { ok: true; swap: XchainTonSwap; ownerToken: string } | { ok: false; error: string };
+
+const tonTrimFail = (error: string): TonSwapTrim => ({ ok: false, error: `${error} Nothing was sent.` });
+
+/**
+ * Validates a reverse swap-lite reply, fail-closed against the shape verified on a real unfunded
+ * order (50 ton.ton -> sol.sol). Stricter than trimSwap because the reply echoes neither the
+ * recipient nor the route: exactly one depositInfo entry, top level and entry agreeing exactly on
+ * address, network and expiry, network ton with token and symbol TON, every memo field present
+ * and null (a memo we cannot attach would strand the deposit, so v1 refuses rather than sends
+ * without it), a friendly workchain-0 deposit address (no raw form), depositAmountExact present
+ * and EXACTLY the approved amount in nanotons (no drift allowance: the send pays that figure),
+ * the refund address echoed exactly in both places, an expiry still comfortably in the future,
+ * a positive estimatedOut and the ownerToken the status verification needs. Any recipient or
+ * route echo that does appear must match too. The recipient itself is proven by the owner-token
+ * status read (verifyTonToSolStatus) before this order reaches a client.
+ */
+export function trimTonSwap(
+  approved: { amountTon: string; recipientAddress: string; refundAddress: string },
+  raw: unknown,
+  now = Date.now(),
+): TonSwapTrim {
+  if (!raw || typeof raw !== "object") return tonTrimFail("Swap provider sent an empty reply.");
+  const r = raw as Record<string, unknown>;
+  const id = typeof r.txid === "string" ? r.txid : typeof r.id === "string" ? r.id : "";
+  if (!isSwapId(id)) return tonTrimFail("Swap provider didn't return a swap id.");
+  const infos = Array.isArray(r.depositInfo) ? r.depositInfo : [];
+  if (infos.length !== 1 || !infos[0] || typeof infos[0] !== "object")
+    return tonTrimFail("Swap provider didn't return exactly one deposit address.");
+  const info = infos[0] as Record<string, unknown>;
+  if (typeof r.depositAddress !== "string" || r.depositAddress !== info.depositAddress)
+    return tonTrimFail("Swap provider's deposit addresses don't agree.");
+  if (typeof r.depositNetwork !== "string" || r.depositNetwork !== info.depositNetwork || r.depositNetwork.toLowerCase() !== "ton")
+    return tonTrimFail("Swap provider asked for a deposit that isn't on TON.");
+  if (typeof r.expiresAt !== "string" || r.expiresAt !== info.expiresAt)
+    return tonTrimFail("Swap provider's deposit expiries don't agree.");
+  if (info.depositToken !== "TON" || r.depositTokenSymbol !== "TON" || (r.depositToken !== undefined && String(r.depositToken).toUpperCase() !== "TON"))
+    return tonTrimFail("Swap provider asked for a deposit that isn't native TON.");
+  if (r.depositMemo !== null || r.memo !== null || info.depositMemo !== null || info.memo !== null)
+    return tonTrimFail("Swap provider wants a deposit memo this version can't attach.");
+  const deposit = validateTonAddress(r.depositAddress);
+  if (!deposit.ok || deposit.bounceable === null || deposit.address.length !== 48)
+    return tonTrimFail("Swap provider returned an invalid TON deposit address.");
+  if (deposit.address === approved.refundAddress) return tonTrimFail("Swap provider returned your own address as the deposit address.");
+  const approvedNano = decimalToNano(approved.amountTon);
+  const exactNano = decimalToNano(r.depositAmountExact);
+  if (approvedNano === null || exactNano === null || exactNano !== approvedNano || exactNano > XCHAIN_MAX_TON_NANO)
+    return tonTrimFail("Swap provider asked for a different deposit amount than you approved.");
+  if (info.depositAmountExact !== undefined && decimalToNano(info.depositAmountExact) !== approvedNano)
+    return tonTrimFail("Swap provider's deposit amounts don't agree.");
+  if (r.refundAddress !== approved.refundAddress || info.refundAddress !== approved.refundAddress)
+    return tonTrimFail("Swap provider's refund address isn't yours.");
+  if (r.recipientAddress !== undefined && r.recipientAddress !== approved.recipientAddress)
+    return tonTrimFail("The order would deliver to a different address than yours.");
+  if ((r.from !== undefined && r.from !== TON_TO_SOL_FROM_ID) || (r.to !== undefined && r.to !== TON_TO_SOL_TO_ID))
+    return tonTrimFail("The order is for a different route than you chose.");
+  const expiresAt = isoOrNull(r.expiresAt);
+  if (!expiresAt || new Date(expiresAt).getTime() <= now + XCHAIN_REVERSE_EXPIRY_MARGIN_MS)
+    return tonTrimFail("The deposit address expires too soon. Get a fresh quote.");
+  const estimatedOut = toNum(r.estimatedOut);
+  if (estimatedOut === null || estimatedOut <= 0) return tonTrimFail("Swap provider's order is missing its estimated SOL.");
+  const ownerToken = typeof r.ownerToken === "string" && r.ownerToken && r.ownerToken.length <= 512 ? r.ownerToken : null;
+  if (!ownerToken) return tonTrimFail("Swap provider's order can't be verified.");
+  return {
+    ok: true,
+    ownerToken,
+    swap: {
+      id,
+      direction: "ton_to_sol",
+      from: TON_TO_SOL_FROM_ID,
+      to: TON_TO_SOL_TO_ID,
+      depositAddress: deposit.address,
+      depositAmount: approved.amountTon,
+      depositMemo: null,
+      depositNetwork: "ton",
+      depositToken: "TON",
+      estimatedOut,
+      etaSeconds: toNum(r.etaSeconds),
+      expiresAt,
+    },
+  };
+}
+
+/** How far the status read's expected_output may sit from the created order's estimatedOut. */
+export const XCHAIN_STATUS_OUT_MATCH = 0.01;
+
+export type TonStatusCheck = { ok: true; /** Earlier of the two expiries. */ expiresAt: string; expectedOut: number } | { ok: false; error: string };
+
+/**
+ * The one owner-token status-lite read that proves a reverse order before any deposit address
+ * reaches a client — swap-lite echoes neither recipient nor route, this does. OK only for an
+ * unexpired awaiting_deposit order paying the exact Solana recipient, assets ton/ton -> sol/sol
+ * (and the TON/SOL token echoes), the same deposit address, and an expected_output that both
+ * matches the created order and clears the approved quote's floor. The expiry kept is the
+ * earlier of the order's and this read's (the read's ran a few seconds later when verified),
+ * and it must still have the full margin.
+ */
+export function verifyTonToSolStatus(
+  args: { swap: XchainTonSwap; recipientAddress: string; minReceived: number },
+  raw: unknown,
+  now = Date.now(),
+): TonStatusCheck {
+  const fail = (error: string): TonStatusCheck => ({ ok: false, error: `${error} Nothing was sent.` });
+  if (!raw || typeof raw !== "object") return fail("The swap order couldn't be verified.");
+  const r = raw as Record<string, unknown>;
+  if (r.state !== "awaiting_deposit" || r.expired !== false || r.depositSeen === true)
+    return fail("The swap order isn't waiting for a deposit.");
+  if (r.recipient_address !== args.recipientAddress) return fail("The order would deliver to a different address than yours.");
+  if (r.deposit_address !== args.swap.depositAddress) return fail("Swap provider's deposit addresses don't agree.");
+  const a = r.assets && typeof r.assets === "object" ? (r.assets as Record<string, unknown>) : {};
+  if (a.fromToken !== "ton" || a.fromNetwork !== "ton" || a.toToken !== "sol" || a.toNetwork !== "sol" || r.from_token !== "TON" || r.to_token !== "SOL")
+    return fail("The order is for a different route than you chose.");
+  const expectedOut = toNum(r.expected_output);
+  if (expectedOut === null || expectedOut <= 0 || expectedOut < args.minReceived)
+    return fail("The order would pay less SOL than the quote you approved. Get a fresh quote.");
+  if (Math.abs(expectedOut - args.swap.estimatedOut) > args.swap.estimatedOut * XCHAIN_STATUS_OUT_MATCH)
+    return fail("Swap provider's figures for this order don't agree.");
+  const statusExpiry = isoOrNull(r.expires_at);
+  if (!statusExpiry) return fail("The swap order couldn't be verified.");
+  const expiresAt = new Date(statusExpiry).getTime() < new Date(args.swap.expiresAt).getTime() ? statusExpiry : args.swap.expiresAt;
+  if (new Date(expiresAt).getTime() <= now + XCHAIN_REVERSE_EXPIRY_MARGIN_MS)
+    return fail("The deposit address expires too soon. Get a fresh quote.");
+  return { ok: true, expiresAt, expectedOut };
 }
 
 export function isSwapId(id: unknown): id is string {
@@ -461,22 +716,41 @@ const NO_ROUTE_MESSAGE = /\bno (available )?routes?\b|\broute (not found|unavail
  * on the route). A supplied minimum at or under the amount contradicts the refusal, so it is not shown.
  */
 export function classifyXchainQuoteFailure(amountSol: string, status: number, raw: unknown): XchainAmountFailure | null {
+  const f = classifyDepositQuoteFailure(amountSol, status, raw, { symbol: "SOL", cap: XCHAIN_MAX_SOL, noRoute: "No route for this amount right now. Try a larger amount or another coin." });
+  return f ? { error: f.error, reason: f.reason, minAmountSol: f.minimum, minAmountUsd: f.minAmountUsd } : null;
+}
+
+/** The reverse route's amount failure: the minimum is TON, and is named so. */
+export type XchainTonAmountFailure = { error: string; reason: "minimum" | "no_route"; minAmountTon: number | null; minAmountUsd: number | null };
+
+/** classifyXchainQuoteFailure for ton.ton -> sol.sol: same evidence rules, TON figures and the 75 TON cap. */
+export function classifyTonQuoteFailure(amountTon: string, status: number, raw: unknown): XchainTonAmountFailure | null {
+  const f = classifyDepositQuoteFailure(amountTon, status, raw, { symbol: "TON", cap: XCHAIN_MAX_TON, noRoute: "No route for this amount right now. Try a larger amount." });
+  return f ? { error: f.error, reason: f.reason, minAmountTon: f.minimum, minAmountUsd: f.minAmountUsd } : null;
+}
+
+function classifyDepositQuoteFailure(
+  amount: string,
+  status: number,
+  raw: unknown,
+  coin: { symbol: string; cap: number; noRoute: string },
+): { error: string; reason: "minimum" | "no_route"; minimum: number | null; minAmountUsd: number | null } | null {
   if (!(status >= 200 && status < 300) && status !== 400 && status !== 404 && status !== 409 && status !== 422) return null;
   const { error, reason } = upstreamError(raw, "");
   if (reason === ROUTE_BUSY_REASON) return null;
   const code = (reason ?? "").toLowerCase();
-  const supplied = xchainMinimum(raw);
-  const minimum = supplied && Number(amountSol) < supplied.minAmountSol ? supplied : null;
-  const fields = { minAmountSol: minimum?.minAmountSol ?? null, minAmountUsd: minimum?.minAmountUsd ?? null };
+  const supplied = depositMinimum(raw);
+  const minimum = supplied && Number(amount) < supplied.minimum ? supplied : null;
+  const fields = { minimum: minimum?.minimum ?? null, minAmountUsd: minimum?.minAmountUsd ?? null };
   const minimumLine = minimum
-    ? `Minimum for this route is about ${formatXchainMinimumSol(minimum.minAmountSol)} SOL${minimum.minAmountSol > XCHAIN_MAX_SOL ? `, over SolPortal's ${XCHAIN_MAX_SOL} SOL beta limit, so this route can't be used right now` : ""}.`
+    ? `Minimum for this route is about ${formatXchainMinimum(minimum.minimum)} ${coin.symbol}${minimum.minimum > coin.cap ? `, over SolPortal's ${coin.cap} ${coin.symbol} beta limit, so this route can't be used right now` : ""}.`
     : null;
   if (minimum || MINIMUM_REASON.test(code) || MINIMUM_MESSAGE.test(error)) {
     // A minimum above the ask explains a no-route answer too, so it wins over the no-route wording.
     return { error: `That amount is too small for this route. ${minimumLine ?? "Try a larger amount."}`, reason: "minimum", ...fields };
   }
   if (NO_ROUTE_REASON.test(code) || NO_ROUTE_MESSAGE.test(error)) {
-    return { error: "No route for this amount right now. Try a larger amount or another coin.", reason: "no_route", ...fields };
+    return { error: coin.noRoute, reason: "no_route", ...fields };
   }
   return null;
 }
@@ -505,6 +779,15 @@ export type SwapRecord = {
   stateSource?: "poll" | "webhook";
   /** Instaswap target token id (see xchain-targets.ts). Older records have none: ton.gram. */
   to?: string;
+  /** Which way it ran. Older records have none: the legacy sol_to_other route. */
+  direction?: XchainDirection;
+  /** Instaswap source token id. Older records have none: sol.sol. */
+  from?: string;
+  /**
+   * Reverse deposit in TON. A reverse record keeps amountSol 0 — the field older records and
+   * parseRecord require — so no summary can ever count TON as SOL volume.
+   */
+  amountTon?: number | null;
 };
 
 /** "2026-12" in UTC. */
@@ -522,6 +805,9 @@ export type RefTotals = {
   volumeSol: number;
   completedSwaps: number;
   completedVolumeSol: number;
+  /** Reverse deposits in TON, created and completed. Never folded into the SOL figures. */
+  volumeTon: number;
+  completedVolumeTon: number;
   /** USD value of completed deposits (quote at creation). */
   completedVolumeUsd: number;
   /** SolPortal's affiliate fee (USD, from the quote at creation) on completed swaps. */
@@ -544,6 +830,8 @@ const EMPTY = (ref: string): RefTotals => ({
   volumeSol: 0,
   completedSwaps: 0,
   completedVolumeSol: 0,
+  volumeTon: 0,
+  completedVolumeTon: 0,
   completedVolumeUsd: 0,
   affiliateUsd: 0,
   partnerShareUsd: 0,
@@ -558,10 +846,15 @@ export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; tota
     const ref = r.ref ?? NO_REF;
     const t = by.get(ref) ?? EMPTY(ref);
     t.swaps += 1;
-    t.volumeSol += r.amountSol;
+    // Direction decides the coin, not whichever field happens to be filled: a reverse
+    // record's amountSol is 0 by construction, and is ignored here even if it weren't.
+    const reverse = r.direction === "ton_to_sol";
+    if (reverse) t.volumeTon += r.amountTon ?? 0;
+    else t.volumeSol += r.amountSol;
     if (r.state === "complete") {
       t.completedSwaps += 1;
-      t.completedVolumeSol += r.amountSol;
+      if (reverse) t.completedVolumeTon += r.amountTon ?? 0;
+      else t.completedVolumeSol += r.amountSol;
       t.completedVolumeUsd += r.depositUsd ?? 0;
       t.subFeeUsd += r.subFeeUsd ?? 0;
       if (r.affiliateUsd === null) t.unpricedCompleted += 1;
@@ -574,6 +867,8 @@ export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; tota
       ...t,
       volumeSol: round(t.volumeSol, 9),
       completedVolumeSol: round(t.completedVolumeSol, 9),
+      volumeTon: round(t.volumeTon, 9),
+      completedVolumeTon: round(t.completedVolumeTon, 9),
       completedVolumeUsd: round(t.completedVolumeUsd, 2),
       affiliateUsd: round(t.affiliateUsd, 4),
       partnerShareUsd: t.ref === NO_REF ? 0 : round(t.affiliateUsd * PARTNER_SHARE, 4),
@@ -588,6 +883,8 @@ export function summarizeMonth(records: SwapRecord[]): { refs: RefTotals[]; tota
       volumeSol: round(s.volumeSol + t.volumeSol, 9),
       completedSwaps: s.completedSwaps + t.completedSwaps,
       completedVolumeSol: round(s.completedVolumeSol + t.completedVolumeSol, 9),
+      volumeTon: round(s.volumeTon + t.volumeTon, 9),
+      completedVolumeTon: round(s.completedVolumeTon + t.completedVolumeTon, 9),
       completedVolumeUsd: round(s.completedVolumeUsd + t.completedVolumeUsd, 2),
       affiliateUsd: round(s.affiliateUsd + t.affiliateUsd, 4),
       partnerShareUsd: round(s.partnerShareUsd + t.partnerShareUsd, 4),
