@@ -6,6 +6,7 @@ import { VersionedTransaction } from "@solana/web3.js";
 import { assertSitePriority, MAINNET_DAPP_CAP_SOL, OVER_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import { approvalExpired, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TTL_MS, assertFreshVerdict, BridgeClaims, capVerdict, ERR_EXPIRED } from "@/lib/vela/bridge-approval";
 import type { TxSummary } from "../../../extension/src/shared/summary.ts";
+import { approvalAddresses } from "../../../extension/src/shared/approval-addresses.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
 import { assessDomain, blocklistDownloader, checkDomainRisk, domainAllowsApproval, domainBlocksOnMainnet, localBlocklistRisk, recheckDomainBeforeSigning, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
@@ -316,9 +317,10 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
         {!net.unlocked && net.vault ? <MainnetUnlock purpose={`answer ${host}`} /> : null}
 
         {req.method === "standard:connect" ? (
-          <p className="mt-3 rounded-control bg-surface px-3 py-3 text-sm text-pretty">
-            The site will see your Mainnet Wallet address {owner ? `${owner.slice(0, 4)}…${owner.slice(-4)}` : ""} and can ask you to sign. It can't move funds without your approval.
-          </p>
+          <div className="mt-3 rounded-control bg-surface px-3 py-3 text-sm text-pretty">
+            <p>The site will see your Mainnet Wallet address and can ask you to sign. It can&apos;t move funds without your approval.</p>
+            {owner ? <p className="mt-1 font-mono text-xs break-all">{owner}</p> : null}
+          </div>
         ) : null}
 
         {msgCheck && !msgCheck.ok ? <p className="mt-3 rounded-control border border-danger px-3 py-3 text-sm font-semibold text-danger">{msgCheck.error}</p> : null}
@@ -362,6 +364,21 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
                     {w}
                   </p>
                 ))}
+                {s.solTransfers.map((t, j) => (
+                  <div key={j} className="mt-2">
+                    <p className="text-xs text-muted">Sends {t.sol} SOL to</p>
+                    <p className="font-mono text-xs break-all">{t.to}</p>
+                  </div>
+                ))}
+                <details data-testid="full-addresses" className="mt-2">
+                  <summary className="cursor-pointer text-xs text-muted">Full addresses (check every character)</summary>
+                  {approvalAddresses(s).map((a) => (
+                    <div key={`${a.label}${a.address}`} className="mt-2">
+                      <p className="text-[11px] text-muted">{a.label}</p>
+                      <p className="font-mono text-xs break-all">{a.address}</p>
+                    </div>
+                  ))}
+                </details>
               </div>
             ))}
             {!analysis.loading && !analysisError ? (

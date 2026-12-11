@@ -90,6 +90,7 @@ import {
   activeWallet,
   addWallet,
   canAddWallet,
+  legacyVaultOps,
   listWallets,
   recoveryWalletOps,
   removeWallet,
@@ -211,13 +212,20 @@ async function openActiveWithMk(): Promise<UnlockOutcome> {
 }
 
 /**
- * The unlock button. Before the one-password update has run on this device (no keyring), the
- * password that opens the active wallet becomes the SolPortal password and every wallet with the
- * same password moves under it. After that, it unwraps the master key; if that fails, it still
- * accepts the active wallet's OLD password (its legacy vault is kept as a backup), unlocking just it.
- * Throws WrongPasswordError when nothing opens.
+ * The unlock button, under the wrong-password guard (audit M21: 5 wrong in a row pauses password
+ * tries for a minute; Face ID still works, nobody is locked out for good). Before the one-password
+ * update has run on this device (no keyring), the password that opens the active wallet becomes
+ * the SolPortal password and every wallet with the same password moves under it. After that, it
+ * unwraps the master key. Audit M12: a wallet sealed under the keyring has NO legacy fallback, so
+ * an old per-wallet password no longer unlocks it live; only a wallet still waiting to move (its
+ * legacy vault is its only copy) can still open with its old password alone.
+ * Throws WrongPasswordError when nothing opens, PasswordLockedError while paused.
  */
 export async function unlockWithPassword(password: string): Promise<UnlockOutcome> {
+  return withPasswordGuard(localStorage, () => unlockWithPasswordInner(password));
+}
+
+async function unlockWithPasswordInner(password: string): Promise<UnlockOutcome> {
   const store = localStorage;
   const active = activeWallet(store);
   if (!active) throw new Error("No mainnet wallet on this device.");
@@ -242,7 +250,8 @@ export async function unlockWithPassword(password: string): Promise<UnlockOutcom
   try {
     mk = await unwrapWithPassword(store, password);
   } catch (error) {
-    if (!(error instanceof WrongPasswordError) || !active.vault) throw error;
+    // Sealed under the keyring: no legacy fallback (audit M12). Waiting wallet only.
+    if (!(error instanceof WrongPasswordError) || !active.vault || sealedFor(store, active.address)) throw error;
     const kp = await unlockVaultRecord(active.vault, password); // throws WrongPasswordError
     setSessionKey(kp);
     return { kind: "legacy-only" };
@@ -266,7 +275,7 @@ export async function migrateActiveWallet(oldPassword: string): Promise<void> {
   if (!mk) throw new Error("Unlock SolPortal to continue.");
   const active = activeWallet(localStorage);
   if (!active) throw new Error("No mainnet wallet on this device.");
-  const kp = await migrateWallet(localStorage, mk, active, oldPassword);
+  const kp = await withPasswordGuard(localStorage, () => migrateWallet(localStorage, mk, active, oldPassword));
   setSessionKey(kp);
 }
 
@@ -278,7 +287,7 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
   const fresh = !hasKeyring(store);
   if (fresh) mk = newMasterKey();
   // A keyring with no wallets left should not exist (removing the last wallet deletes it); if it does, use it.
-  else if (!mk) mk = await unwrapWithPassword(store, password);
+  else if (!mk) mk = await withPasswordGuard(store, () => unwrapWithPassword(store, password));
   if (!mk) throw new Error("Unlock SolPortal to continue.");
   const sealed = await sealSecret(mk, secret);
   writeSealed(store, sealed);
@@ -303,7 +312,7 @@ export async function addMainnetWallet(name: string, secret: StoredSecret, passw
   let mk = getMasterKey();
   if (!mk) {
     if (!password) throw new Error("Enter your SolPortal password.");
-    mk = await unwrapWithPassword(store, password);
+    mk = await withPasswordGuard(store, () => unwrapWithPassword(store, password));
     setMasterKey(mk);
   }
   const sealed = await sealSecret(mk, secret);
@@ -336,9 +345,11 @@ export async function switchWallet(id: string): Promise<void> {
   }
 }
 
-/** Re-wraps the master key under a new password. The current password is checked under the wrong-password guard. */
+/** Changes the password and revokes the old one's legacy backups (audit M12), under the guard. */
 export async function changeAppPassword(current: string, next: string): Promise<void> {
-  await withPasswordGuard(localStorage, () => changeKeyringPassword(localStorage, current, next));
+  await withPasswordGuard(localStorage, () =>
+    changeKeyringPassword(localStorage, current, next, undefined, { wallets: listWallets(localStorage), ops: legacyVaultOps(localStorage) }),
+  );
   clearPasswordUpgrade(localStorage, sessionStore());
   notify();
 }
@@ -422,7 +433,7 @@ export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, new
   // unlockWithFaceId's first await is the WebAuthn get() itself.
   return unlockWithFaceId(store, auth).then(async (mk) => {
     try {
-      await resetPasswordWithMasterKey(store, mk, { active, secret, mode, newPassword });
+      await resetPasswordWithMasterKey(store, mk, { active, secret, mode, newPassword, legacy: { wallets: listWallets(store), ops: legacyVaultOps(store) } });
     } catch (error) {
       wipe(mk);
       throw error;

@@ -31,6 +31,7 @@ import {
   type VaultBlob,
 } from "../shared/vault.ts";
 import { newPasswordProblem } from "../shared/password-strength.ts";
+import { parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage, UNLOCK_LOCKOUT_MS } from "../shared/password-guard.ts";
 import {
   isValidMnemonic,
   keypairFromBase58,
@@ -139,10 +140,26 @@ async function lock(): Promise<void> {
   await chrome.storage.session.clear();
 }
 
+/** Audit M21: 5 wrong passwords in a row pause unlock tries for a minute (persisted counts only). */
 async function unlock(password: string): Promise<{ address: string }> {
   const { vault } = await local();
   if (!vault) throw new Error("No wallet yet");
-  const secret = JSON.parse(await decryptVault(vault, password)) as StoredSecret;
+  const { unlockGuard } = (await chrome.storage.local.get("unlockGuard")) as { unlockGuard?: unknown };
+  const guard = parseUnlockGuard(unlockGuard);
+  const left = unlockLockRemaining(guard, Date.now());
+  if (left > 0) throw new Error(unlockLockedMessage(left));
+  let secret: StoredSecret;
+  try {
+    secret = JSON.parse(await decryptVault(vault, password)) as StoredSecret;
+  } catch (error) {
+    if (error instanceof WrongPasswordError) {
+      const next = unlockGuardAfterFail(guard, Date.now());
+      await chrome.storage.local.set({ unlockGuard: next });
+      if (next.lockedUntil > 0) throw new Error(unlockLockedMessage(UNLOCK_LOCKOUT_MS));
+    }
+    throw error;
+  }
+  await chrome.storage.local.remove("unlockGuard");
   const kp = keypairFromStored(secret);
   await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
   return { address: kp.publicKey.toBase58() };

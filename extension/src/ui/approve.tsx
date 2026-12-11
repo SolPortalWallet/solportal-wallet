@@ -6,6 +6,7 @@ import type { TxSummary } from "../shared/summary.ts";
 import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, NETWORKS, OPAQUE_PROGRAM_MESSAGE, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
+import { approvalAddresses } from "../shared/approval-addresses.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -91,9 +92,9 @@ function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: 
       )}
       {cap.unpricedMints.length > 0 && <p className="err">Tokens leaving your wallet without a price: {cap.unpricedMints.map((m) => short(m)).join(", ")}.</p>}
       {s.solTransfers.map((t, i) => (
-        <div className="kv" key={i}>
+        <div key={i} style={{ padding: "4px 0" }}>
           <span>Sends {t.sol} SOL to</span>
-          <span className="mono">{short(t.to, 6)}</span>
+          <div className="mono">{t.to}</div>
         </div>
       ))}
       <p className="muted" style={{ marginTop: 6 }}>
@@ -104,6 +105,15 @@ function TxCard({ s, index, total, cap }: { s: TxSummary; index: number; total: 
       {s.warnings.map((w) => (
         <p className="err" key={w}>{w}</p>
       ))}
+      <details data-testid="full-addresses" style={{ marginTop: 8 }}>
+        <summary className="muted" style={{ cursor: "pointer" }}>Full addresses (check every character)</summary>
+        {approvalAddresses(s, cap.unpricedMints).map((a) => (
+          <div key={`${a.label}${a.address}`} style={{ marginTop: 6 }}>
+            <div className="muted">{a.label}</div>
+            <div className="mono">{a.address}</div>
+          </div>
+        ))}
+      </details>
     </div>
   );
 }
@@ -212,7 +222,7 @@ function App() {
         <p className="engraved">{TITLES[p.params.method]}</p>
         <div className="origin">{p.origin}</div>
         <p className="muted">{p.origin.startsWith("https://") ? "Secure connection" : "Not HTTPS. Be careful."} · Solana {net.label}</p>
-        {data.address && <p className="muted">Wallet <span className="mono">{short(data.address, 6)}</span></p>}
+        {data.address && <p className="muted">Wallet <span className="mono">{data.address}</span></p>}
       </div>
       {(data.domainRisk?.level === "warning" || data.domainRisk?.level === "danger") && (
         <div className="card warn" data-testid="domain-risk" role="alert">
@@ -274,7 +284,7 @@ function App() {
         <div className="card warn" data-testid="program-warning" role="alert">
           <p className="limit">⚠ {OPAQUE_PROGRAM_MESSAGE}.</p>
           {unknownPrograms.map((id) => (
-            <p className="muted mono" key={id}>Program {short(id, 6)}</p>
+            <p className="muted mono" key={id}>Program {id}</p>
           ))}
           <label className="check">
             <input type="checkbox" checked={ackPrograms} onChange={(e) => setAckPrograms(e.target.checked)} />

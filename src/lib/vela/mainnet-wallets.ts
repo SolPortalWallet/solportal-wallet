@@ -4,8 +4,11 @@
  *
  * STORAGE CONTRACT
  * - The first wallet is, and stays, the original vault under MAINNET_VAULT_KEY
- *   ("solportal.mainnet.vault.v1"). This module only ever READS that key. It is deleted only by
- *   the user's typed-confirmation "Remove from this device" on that wallet (removeWallet("primary")).
+ *   ("solportal.mainnet.vault.v1"). It is deleted only by the user's typed-confirmation
+ *   "Remove from this device" on that wallet (removeWallet("primary")). The one other write is
+ *   rewriteLegacyVault: the SAME wallet (address and kind checked) re-encrypted under the new
+ *   SolPortal password during a password change/reset, after the keyring proved the new copy
+ *   decrypts, so the old password stops opening the backup copy (audit M12).
  * - Extra wallets live under MAINNET_VAULTS_KEY as a JSON list of {id, name, address, vault}.
  *   Each vault is its own AES-GCM/PBKDF2 blob with its own password (the same password is allowed).
  * - The active wallet id lives under MAINNET_ACTIVE_KEY. Losing it just falls back to the first wallet.
@@ -224,11 +227,54 @@ export function hasAnyMainnetWallet(store: KeyValueStore): boolean {
 /**
  * The wallet-list writes a forgot-password reset makes (mainnet-keyring.ts's RecoveryWalletOps),
  * handed to the keystore module so it never imports this one. The primary wallet is never removed
- * here: its v1 vault ("solportal.mainnet.vault.v1") is left alone by a reset.
+ * here; a reset may only re-encrypt the ACTIVE wallet's own legacy copy under the new password
+ * (rewriteLegacyVault), never delete it or touch another wallet's.
  */
-export function recoveryWalletOps(store: KeyValueStore): { keys: string[]; removeWallet: (id: string) => void; setActive: (id: string) => void } {
+/**
+ * Replaces ONE wallet's legacy password vault with the same wallet re-encrypted under a new
+ * password (audit M12: a password change/reset must revoke the old password's backup copy, not
+ * leave it opening forever). The caller (mainnet-keyring.ts) proves the new record decrypts to
+ * this wallet before calling; this only refuses anything that isn't the same wallet (same id,
+ * address and kind as the stored entry) and reads the write back. Never deletes a vault, never
+ * touches another entry (unknown entries included), and the v1 key stays the v1 key.
+ */
+export function rewriteLegacyVault(store: KeyValueStore, wallet: Pick<MainnetWallet, "id" | "address">, record: VaultRecord): void {
+  if (record.address !== wallet.address) throw new Error("That backup copy is for a different wallet. Nothing was changed.");
+  if (wallet.id === PRIMARY_WALLET_ID) {
+    const current = parseVaultRecord(store.getItem(MAINNET_VAULT_KEY));
+    if (!current || current.address !== record.address || current.kind !== record.kind)
+      throw new Error("The original wallet changed. Nothing was changed.");
+    const json = JSON.stringify(record);
+    store.setItem(MAINNET_VAULT_KEY, json);
+    if (store.getItem(MAINNET_VAULT_KEY) !== json) throw new Error("This browser wouldn't save the wallet (private mode?).");
+    return;
+  }
+  const raw = readRawExtras(store);
+  let found = false;
+  const next = raw.map((item) => {
+    const e = parseEntry(item);
+    if (!e || e.id !== wallet.id) return item;
+    if (!e.vault || e.vault.address !== record.address || e.vault.kind !== record.kind)
+      throw new Error("That wallet changed. Nothing was changed.");
+    found = true;
+    return { ...(item as object), vault: record };
+  });
+  if (!found) throw new Error("That wallet isn't on this device.");
+  writeExtras(store, next);
+}
+
+/** The legacy-vault write a password change/reset may make, handed to the keystore module. */
+export function legacyVaultOps(store: KeyValueStore): { keys: string[]; rewriteVault: (wallet: Pick<MainnetWallet, "id" | "address">, record: VaultRecord) => void } {
   return {
-    keys: [MAINNET_VAULTS_KEY, MAINNET_ACTIVE_KEY],
+    keys: [MAINNET_VAULT_KEY, MAINNET_VAULTS_KEY],
+    rewriteVault: (wallet, record) => rewriteLegacyVault(store, wallet, record),
+  };
+}
+
+export function recoveryWalletOps(store: KeyValueStore): { keys: string[]; removeWallet: (id: string) => void; setActive: (id: string) => void; rewriteVault: (wallet: Pick<MainnetWallet, "id" | "address">, record: VaultRecord) => void } {
+  return {
+    keys: [MAINNET_VAULT_KEY, MAINNET_VAULTS_KEY, MAINNET_ACTIVE_KEY],
+    rewriteVault: (wallet, record) => rewriteLegacyVault(store, wallet, record),
     removeWallet: (id) => {
       if (id === PRIMARY_WALLET_ID) throw new Error("The original wallet is never removed by a password reset.");
       removeWallet(store, id);
