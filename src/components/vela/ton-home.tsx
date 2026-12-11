@@ -21,6 +21,7 @@ import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
+import { TonBalanceGraph } from "@/components/vela/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
 
@@ -49,8 +50,7 @@ function TonPrimaryButton({ className, compact = false, ...props }: ButtonHTMLAt
  * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
- * opens Card style, the one sheet Telegram allows). TON stays the number on it: no USD total, no
- * chart, no Solana balance. Locked, loading and private-key wallets get no card at all, so no
+ * opens Card style, the one sheet Telegram allows). TON stays the number on it; below it a wallet-value graph (TON + official USDT only, not profit), and no Solana balance. Locked, loading and private-key wallets get no card at all, so no
  * balance or address is drawn before the wallet is unlocked and has a TON address.
  */
 export function TonHome() {
@@ -156,6 +156,8 @@ export function TonHome() {
               </div>
             }
           />
+
+          <TonBalanceGraph address={ton!} refreshKey={String(refresh)} />
 
           <div className="mt-4 grid grid-cols-3 gap-2">
             <TonPrimaryButton onClick={() => setSending(true)} data-testid="ton-send-entry">

@@ -53,6 +53,7 @@ import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
+import { Route as ApiTonBalanceHistoryRouteImport } from './routes/api/ton-balance-history'
 import { Route as ApiTonConnectManifestRouteImport } from './routes/api/ton-connect-manifest'
 import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
 import { Route as ApiTonJettonsRouteImport } from './routes/api/ton-jettons'
@@ -295,6 +296,11 @@ const ApiTokenSearchRoute = ApiTokenSearchRouteImport.update({
   path: '/api/token-search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonBalanceHistoryRoute = ApiTonBalanceHistoryRouteImport.update({
+  id: '/api/ton-balance-history',
+  path: '/api/ton-balance-history',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTonConnectManifestRoute = ApiTonConnectManifestRouteImport.update({
   id: '/api/ton-connect-manifest',
   path: '/api/ton-connect-manifest',
@@ -441,6 +447,7 @@ export interface FileRoutesByFullPath {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -507,6 +514,7 @@ export interface FileRoutesByTo {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -574,6 +582,7 @@ export interface FileRoutesById {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -642,6 +651,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-balance-history'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -708,6 +718,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-balance-history'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -774,6 +785,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-balance-history'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -841,6 +853,7 @@ export interface RootRouteChildren {
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
+  ApiTonBalanceHistoryRoute: typeof ApiTonBalanceHistoryRoute
   ApiTonConnectManifestRoute: typeof ApiTonConnectManifestRoute
   ApiTonHistoryRoute: typeof ApiTonHistoryRoute
   ApiTonJettonsRoute: typeof ApiTonJettonsRoute
@@ -1173,6 +1186,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-balance-history': {
+      id: '/api/ton-balance-history'
+      path: '/api/ton-balance-history'
+      fullPath: '/api/ton-balance-history'
+      preLoaderRoute: typeof ApiTonBalanceHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ton-connect-manifest': {
       id: '/api/ton-connect-manifest'
       path: '/api/ton-connect-manifest'
@@ -1361,6 +1381,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenCheckRoute: ApiTokenCheckRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
+  ApiTonBalanceHistoryRoute: ApiTonBalanceHistoryRoute,
   ApiTonConnectManifestRoute: ApiTonConnectManifestRoute,
   ApiTonHistoryRoute: ApiTonHistoryRoute,
   ApiTonJettonsRoute: ApiTonJettonsRoute,
