@@ -367,6 +367,8 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
     ref,
     to,
     recipientAddress: recipient.address,
+    // Echoed so the external-pay screen can prove refunds go to the named sender before showing a deposit address.
+    refundAddress: refund.address,
     minReceived: guard.minReceived,
   });
 }

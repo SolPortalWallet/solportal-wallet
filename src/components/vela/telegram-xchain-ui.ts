@@ -59,6 +59,7 @@ export function localSwapVisible(s: LocalSwap, tonOnly = false): boolean {
   // A record claiming the reverse direction but not shaped like one is shown nowhere:
   // rendering it forward is exactly the "0 SOL" mislabel.
   if (s.direction === "ton_to_sol") return false;
+  if (s.external === true && !tonOnly) return false; // external pay exists only in Telegram
   return forwardPanelIdAllowed(s.to, tonOnly);
 }
 

@@ -41,6 +41,8 @@ import { TELEGRAM_COIN_OPTIONS, forwardPanelIdAllowed, localSwapLabel, localSwap
 import { TonToSolPanel } from "@/components/vela/mainnet-ton-to-sol";
 import { XCHAIN_OUT_TOLERANCE, checkXchainOrder } from "@/lib/vela/xchain-guard";
 import { readPartnerRef } from "@/lib/vela/partner-ref";
+import { QrSvg } from "@/components/vela/mainnet-receive";
+import { checkExternalSender, checkExternalXchainOrder, externalDepositUsable, localSwapNeedsTracking, singleFlight, solanaPayDepositUrl } from "@/lib/vela/external-xchain-pay";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
 
@@ -153,6 +155,13 @@ export function SolToGramPanel({
   const multi = useMultichainAddresses(address);
   const own = ownAddressFor(chain, multi?.kind === "ok" ? multi.addresses : null);
   const [ack, setAck] = useState(false);
+  /** Telegram forward only: pay the Instaswap deposit from another Solana wallet, no connection. */
+  const [payExternal, setPayExternal] = useState(false);
+  const [sender, setSender] = useState("");
+  const [senderAck, setSenderAck] = useState(false);
+  /** A creation call that got no answer may still have made an order: never auto-retry it. */
+  const [creationUnknown, setCreationUnknown] = useState(false);
+  const externalFlight = useRef(singleFlight<void>());
   const [quote, setQuote] = useState<XchainQuote | null>(null);
   const [quoteErr, setQuoteErr] = useState<string | null>(null);
   const [quoting, setQuoting] = useState(false);
@@ -195,6 +204,8 @@ export function SolToGramPanel({
   const lamports = amt ? parseSolToLamports(amt) : null;
   const recipientCheck = recipient.trim() ? validateXchainRecipient(target.chain, recipient) : null;
   const isOwn = Boolean(own && recipientCheck?.ok && sameAddress(recipientCheck.address, own));
+  const external = tonOnly && payExternal && !reverse;
+  const senderCheck = checkExternalSender(sender, address);
   const check = checkSend({ amountLamports: lamports, balanceLamports: balance, feeLamports: DEFAULT_FEE_LAMPORTS, recipientExists: null, rentMinLamports: rentMin });
   const overCapNow = lamports !== null && overCap(lamports);
 
@@ -236,7 +247,10 @@ export function SolToGramPanel({
 
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
-  const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form" && forwardPanelIdAllowed(target.id, tonOnly));
+  const canReview = Boolean(
+    amt && lamports !== null && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form" && forwardPanelIdAllowed(target.id, tonOnly) &&
+      (external ? senderCheck.ok && senderAck && !creationUnknown && !overCapNow : check.ok),
+  );
   // No quote for an amount already known to be under the minimum: the minimum line is the explanation,
   // so the call's own error (a refusal repeating it, or a dropped connection) is not shown as the cause.
   // The quote still refreshes on its interval, so a minimum that moves is picked up.
@@ -249,7 +263,50 @@ export function SolToGramPanel({
     setAck(false);
   }
 
+  async function createExternal() {
+    if (!amt || lamports === null || !recipientCheck?.ok || !senderCheck.ok || !senderAck || creationUnknown || !tonOnlyRef.current || !forwardPanelIdAllowed(target.id, true)) return;
+    const approved = quote;
+    if (!approved || approved.amountSol !== amt) return;
+    const senderAddress = senderCheck.address;
+    const recipientAddress = recipientCheck.address;
+    const to = target.id;
+    // Single flight: a double tap makes no second call.
+    const started = externalFlight.current(async () => {
+      setError(null);
+      setStage({ kind: "creating", to });
+      try {
+        const r = await createXchainSwap({ amount: amt, recipientAddress, refundAddress: senderAddress, ref: readPartnerRef()?.code ?? null, to, expectedOut: approved.estimatedOut });
+        const guard = checkExternalXchainOrder(
+          { amountSol: amt, to, recipientAddress, senderAddress, estimatedOut: approved.estimatedOut, quote: approved },
+          { swap: r.swap, to: r.to, recipientAddress: r.recipientAddress, refundAddress: r.refundAddress, quote: r.quote },
+        );
+        if (!guard.ok) throw new Error(guard.error);
+        if (!tonOnlyRef.current || !forwardPanelIdAllowed(r.to, true)) throw new Error("That swap isn't available here. Nothing was sent.");
+        const local: LocalSwap = {
+          id: r.swap.id, ref: r.ref, amountSol: amt, tonAddress: recipientAddress,
+          depositAddress: r.swap.depositAddress, depositAmount: r.swap.depositAmount,
+          depositMemo: null, expiresAt: r.swap.expiresAt, estimatedOut: guard.expectedOut,
+          createdAt: Date.now(), sig: null, state: "awaiting_deposit", to,
+          external: true, refundAddress: senderAddress, minReceived: guard.minReceived,
+        };
+        // Saved and read back BEFORE any deposit address is shown, so closing Telegram cannot lose it.
+        saveLocalSwap(local);
+        if (!readLocalSwaps().some((x) => x.id === local.id && x.external === true))
+          throw new Error("This device couldn't save the swap, so the deposit address isn't shown. Nothing was sent; the order expires on its own.");
+        setStage({ kind: "track", swap: local });
+      } catch (e) {
+        if (e instanceof XchainError && e.status === 0) {
+          setCreationUnknown(true);
+          setError("The connection dropped while creating the swap. An order may exist, but no deposit address was shown and nothing was sent. Don't create another one in this session.");
+        } else setError(e instanceof XchainError ? e.message : errText(e));
+        setStage({ kind: "form" });
+      }
+    });
+    if (started) await started;
+  }
+
   async function review() {
+    if (external) return createExternal();
     if (!amt || lamports === null || !recipientCheck?.ok || !forwardPanelIdAllowed(target.id, tonOnlyRef.current)) return;
     // The quote on screen right now is what the user approves; a quote for another amount is stale.
     const approved = quote;
@@ -458,8 +515,19 @@ export function SolToGramPanel({
           </div>
             </>
           )}
+          {tonOnly ? (
+            <div role="radiogroup" aria-label="How to pay the SOL" className="mt-3 grid grid-cols-2 gap-1.5">
+              {([false, true] as const).map((ext) => (
+                <button key={String(ext)} type="button" role="radio" aria-checked={payExternal === ext} disabled={stage.kind === "creating"}
+                  onClick={() => { setError(null); setPayExternal(ext); }}
+                  className={`min-h-11 rounded-control px-2 text-sm font-semibold ${payExternal === ext ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}>
+                  {ext ? "Pay from another Solana wallet" : "Pay with SolPortal"}
+                </button>
+              ))}
+            </div>
+          ) : null}
           <p className="mt-2 text-xs text-muted">
-            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. {tonOnly && target.id === "ton.ton" ? "GRAM is TON under its new name — same coin, same TON address. " : ""}You only sign a SOL send, up to {XCHAIN_MAX_SOL} SOL per swap. Powered by Instaswap.
+            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. {tonOnly && target.id === "ton.ton" ? "GRAM is TON under its new name — same coin, same TON address. " : ""}{external ? `No wallet connection: you send the exact SOL yourself, up to ${XCHAIN_MAX_SOL} SOL per swap.` : `You only sign a SOL send, up to ${XCHAIN_MAX_SOL} SOL per swap.`} Powered by Instaswap.
           </p>
 
           <div className="relative mt-3">
@@ -467,7 +535,7 @@ export function SolToGramPanel({
               <div className="flex items-center justify-between">
                 <p className="text-xs text-muted">You pay</p>
                 <div className="flex gap-1.5">
-                  {[25, 50, 75, 100].map((pct) => (
+                  {external ? null : [25, 50, 75, 100].map((pct) => (
                     <button
                       key={pct}
                       type="button"
@@ -500,7 +568,7 @@ export function SolToGramPanel({
                 />
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
-                <span className="truncate">Balance {balance === null ? "…" : formatSol(balance)} SOL</span>
+                <span className="truncate">{external ? "Paid from your other wallet" : `Balance ${balance === null ? "…" : formatSol(balance)} SOL`}</span>
                 <span className="shrink-0 tabular-nums">{quote?.depositAmountUsd ? `≈ ${formatUsd(quote.depositAmountUsd)}` : ""}</span>
               </div>
             </div>
@@ -537,7 +605,7 @@ export function SolToGramPanel({
               </div>
             </div>
           </div>
-          {amount && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
+          {amount && !external && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
 
           {quoteStatus !== null ? (
             <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
@@ -593,12 +661,26 @@ export function SolToGramPanel({
             </label>
           ) : null}
 
+          {external ? (
+            <>
+              <Field label="Sending wallet address — refunds go here">
+                <input value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+              </Field>
+              {sender.trim() && !senderCheck.ok ? <p className="mt-1.5 text-xs text-danger">{senderCheck.error}</p> : null}
+              <p className="mt-1.5 text-xs text-muted">Public address only. Never paste a recovery phrase or private key. SolPortal does not connect to or control that wallet.</p>
+              <label className="mt-2 flex items-start gap-2 text-xs">
+                <input type="checkbox" checked={senderAck} onChange={(e) => setSenderAck(e.target.checked)} className="mt-0.5 accent-[#e0b86a]" />
+                <span>This is my own self-custody Solana wallet, not an exchange, and I will send only from this address.</span>
+              </label>
+            </>
+          ) : null}
+
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
           <div className="mt-4 grid grid-cols-2 gap-2">
             <GhostButton plain onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={!canReview} onClick={() => void review()}>
-              {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : "Review"}
+              {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : external ? "Get deposit address" : "Review"}
             </PrimaryButton>
           </div>
 
@@ -698,7 +780,7 @@ function RecentSwaps({ list, tonOnly = false, onOpen }: { list: LocalSwap[]; ton
               <button type="button" onClick={() => onOpen(s)} className="flex min-h-11 w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-sm">
                 <span className="tabular-nums">{localSwapLabel(s, tonOnly)}</span>
                 <span className="shrink-0 text-xs text-muted">
-                  {s.sig ? stateText(s.state, paySym, outSym) : s.depositOutcome === "unknown" ? "Deposit unconfirmed" : "Not sent"}
+                  {s.sig || s.external ? stateText(s.state, paySym, outSym) : s.depositOutcome === "unknown" ? "Deposit unconfirmed" : "Not sent"}
                 </span>
               </button>
             </li>
@@ -723,7 +805,13 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
   const [err, setErr] = useState<string | null>(null);
   const rev = isTonToSolLocalSwap(swap);
   // An unconfirmed TON deposit may have landed, so it is polled like a funded swap.
-  const tracking = Boolean(swap.sig) || swap.depositOutcome === "unknown";
+  const tracking = localSwapNeedsTracking(swap);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (swap.external !== true) return;
+    const t = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(t);
+  }, [swap.external]);
 
   useEffect(() => {
     let live = true;
@@ -785,7 +873,7 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
           Couldn't confirm your GRAM send. It may have gone through, so don't send again — this screen keeps checking with Instaswap. Check your TON activity too.
         </p>
       ) : null}
-      {!swap.sig && !unknownDeposit ? (
+      {!swap.sig && !unknownDeposit && swap.external !== true ? (
         <p className="mt-2 text-xs text-amber-300">
           {swap.depositOutcome === "failed"
             ? "The transfer didn't go out, so no GRAM was sent for this swap. It will expire on its own."
@@ -799,6 +887,7 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
           Deposit address expires in <Countdown iso={swap.expiresAt} />
         </p>
       ) : null}
+      {swap.external === true && tonOnly ? <ExternalDeposit swap={swap} state={state} depositSeen={Boolean(status?.depositSeen)} now={now} sym={sym} /> : null}
       <ol className="mt-3 space-y-2">
         {XCHAIN_STEPS.map((s, i) => {
           const done = idx >= i || state === "complete";
@@ -837,6 +926,47 @@ function Tracker({ swap, tonOnly = false, onBack }: { swap: LocalSwap; tonOnly?:
           Back
         </GhostButton>
       </div>
+    </div>
+  );
+}
+
+/** One-time deposit instructions. QR and copy actions exist only while the order is usable. */
+function ExternalDeposit({ swap, state, depositSeen, now, sym }: { swap: LocalSwap; state: XchainState; depositSeen: boolean; now: number; sym: string }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  const usable = externalDepositUsable(swap, state, depositSeen, now);
+  const qr = usable ? solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, sym) : null;
+  if (depositSeen || (state !== "awaiting_deposit" && state !== "expired")) return null;
+  if (!usable || !qr)
+    return (
+      <p className="mt-3 rounded-control border border-danger px-3 py-2.5 text-xs text-danger" data-testid="external-deposit-expired">
+        Do not send to this order. Its deposit address has expired or can't be checked. Go back and get a new quote.
+      </p>
+    );
+  const copy = (label: string, value: string) => {
+    navigator.clipboard?.writeText(value).then(() => setCopied(label), () => setCopied(null));
+  };
+  return (
+    <div className="mt-3 rounded-card border border-line bg-surface p-4" data-testid="external-deposit">
+      <p className="text-sm font-semibold">Send exactly {swap.depositAmount} SOL</p>
+      <p className="mt-1 text-xs text-muted">
+        Send only SOL, only from the address you named, only once. The network fee is extra. You get about {formatAmt(swap.estimatedOut ?? 0)} {sym} — estimated, not guaranteed.
+      </p>
+      <div className="mt-3 flex justify-center"><QrSvg value={qr} /></div>
+      <p className="mt-3 text-xs text-muted">Exact amount</p>
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 font-mono text-sm tabular-nums">{swap.depositAmount} SOL</span>
+        <button type="button" onClick={() => copy("amount", swap.depositAmount)} className="inline-flex min-h-11 shrink-0 items-center gap-1 text-xs text-[#e0b86a]"><Copy className="size-3.5" aria-hidden /> {copied === "amount" ? "Copied" : "Copy amount"}</button>
+      </div>
+      <p className="mt-2 text-xs text-muted">One-time deposit address</p>
+      <p className="font-mono text-xs break-all">{swap.depositAddress}</p>
+      <button type="button" onClick={() => copy("address", swap.depositAddress)} className="inline-flex min-h-11 items-center gap-1 text-xs text-[#e0b86a]"><Copy className="size-3.5" aria-hidden /> {copied === "address" ? "Copied" : "Copy address"}</button>
+      <dl className="mt-2 space-y-2 text-sm">
+        {swap.expiresAt ? <Row k="Address expires in" v={<Countdown iso={swap.expiresAt} />} /> : null}
+        <Row k="Delivers to" v={shortAddr(swap.tonAddress)} mono />
+      </dl>
+      <p className="mt-2 text-xs text-muted">Refunds go to</p>
+      <p className="font-mono text-xs break-all">{swap.refundAddress}</p>
+      <p className="mt-2 text-xs text-amber-300">Wrong amount, wrong coin, an exchange send, a second send or a late send can be lost or need provider support. This screen keeps checking while you switch wallets.</p>
     </div>
   );
 }
