@@ -6,7 +6,7 @@ import { loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "
 /**
  * GET /api/telegram-ton-sparklines?pools=a (the client asks per pool; up to 12 accepted).
  * Public pool candles only; nothing about the user is read or sent upstream.
- * Only a complete answer is CDN-cached (15m + stale-while-revalidate), so a
+ * Only a complete answer is CDN-cached (60m + stale-while-revalidate; 15m candles, so a graph can be up to an hour old), so a
  * per-pool graph is shared/instant on repeat, while a partial or transient
  * miss is no-store and carries retryMs — never a cached blank.
  */
@@ -21,7 +21,7 @@ export async function handleTelegramTonSparklines(request: Request, now = Date.n
   const complete = retryMs === 0 && Object.keys(sparks).length === pools.length;
   return Response.json(
     { sparks, retryMs },
-    { headers: { "cache-control": complete ? "public, max-age=60, s-maxage=900, stale-while-revalidate=900" : "no-store" } },
+    { headers: { "cache-control": complete ? "public, max-age=300, s-maxage=3600, stale-while-revalidate=3600" : "no-store" } },
   );
 }
 

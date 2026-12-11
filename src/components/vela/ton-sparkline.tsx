@@ -10,19 +10,26 @@ import type { SparkPoint } from "@/lib/vela/sparklines";
  * (and a per-pool URL is reusable by the CDN). Visible rows queue first,
  * at most 6 run at once, transient misses retry after the server's delay
  * (a 429 pauses the whole queue), and public pool series are kept on the
- * phone for 15 minutes so tabs, sorts and reopening are instant. Nothing
+ * phone for 60 minutes so tabs, sorts and reopening are instant. Nothing
  * about the user or wallet is stored or sent. No pool/candles = empty space.
+ *
+ * Round 2: the feed itself carries every already-cached graph (seeded here
+ * before rows render), and loading the feed on Home prewarms its pools in
+ * feed order in the background, so Market is mostly ready by the tap.
+ * Visible rows always jump the background queue; one pool's 429/budget wait
+ * no longer pauses the whole queue (that blocked CDN-cached graphs too).
  */
 const CONCURRENT = 6;
-const TTL_MS = 15 * 60_000;
-const MAX_STORED = 80;
+const TTL_MS = 60 * 60_000;
+const MAX_STORED = 160;
 const STORE_KEY = "sp-ton-sparks-v1";
 const cache = new Map<string, SparkPoint[]>();
 const waiters = new Map<string, Set<(p: SparkPoint[]) => void>>();
-const queue: Array<{ pool: string; tries: number }> = [];
+type Job = { pool: string; tries: number };
+const visibleQueue: Job[] = [];
+const warmQueue: Job[] = [];
 const queued = new Set<string>();
 let running = 0;
-let pausedUntil = 0;
 let loaded = false;
 
 function loadStored() {
@@ -47,9 +54,28 @@ function settle(pool: string, points: SparkPoint[]) {
   waiters.get(pool)?.forEach((fn) => fn(points));
   waiters.delete(pool);
 }
+function enqueue(pool: string, visible: boolean) {
+  loadStored();
+  if (cache.has(pool)) return;
+  if (queued.has(pool)) {
+    if (visible) { const i = warmQueue.findIndex((j) => j.pool === pool); if (i >= 0) visibleQueue.push(warmQueue.splice(i, 1)[0]!); }
+    return;
+  }
+  queued.add(pool); (visible ? visibleQueue : warmQueue).push({ pool, tries: 0 }); pump();
+}
+/** Graphs the feed already had cached: render them with no request at all. */
+export function seedTonSparks(sparks: Record<string, SparkPoint[]> | undefined) {
+  if (!sparks) return; loadStored();
+  for (const [pool, points] of Object.entries(sparks)) if (points?.length >= 2 && !cache.has(pool)) { store(pool, points); settle(pool, points); }
+}
+/** Background-warm a feed's pools in feed order; visible rows jump ahead, cached pools are skipped. */
+export function prewarmTonSparks(pools: readonly (string | null | undefined)[]) {
+  for (const pool of pools) if (pool) enqueue(pool, false);
+}
 function pump() {
-  while (running < CONCURRENT && queue.length && Date.now() >= pausedUntil) {
-    const job = queue.shift()!;
+  while (running < CONCURRENT && (visibleQueue.length || warmQueue.length)) {
+    const job = (visibleQueue.length ? visibleQueue : warmQueue).shift()!;
+    if (cache.has(job.pool)) { settle(job.pool, cache.get(job.pool)!); continue; }
     running++;
     void fetch(`/api/telegram-ton-sparklines?pools=${encodeURIComponent(job.pool)}`)
       .then(async (res) => ({ ok: res.ok, body: await res.json().catch(() => null) }))
@@ -58,15 +84,13 @@ function pump() {
         const points = body?.sparks?.[job.pool] ?? [];
         if (points.length >= 2) { store(job.pool, points); settle(job.pool, points); return; }
         const retryMs = body?.retryMs ?? 5_000;
-        if (retryMs > 0 && job.tries < 3) {
-          // Transient/cooldown, not "no data": pause the queue for a 429-length delay, then ask again.
-          if (retryMs >= 20_000) pausedUntil = Date.now() + retryMs;
-          setTimeout(() => { queue.unshift({ pool: job.pool, tries: job.tries + 1 }); pump(); }, retryMs);
+        if (retryMs > 0 && job.tries < 5) {
+          // Transient/budget/cooldown, not "no data": this pool waits, the rest keep loading.
+          setTimeout(() => { if (!cache.has(job.pool)) { warmQueue.unshift({ pool: job.pool, tries: job.tries + 1 }); pump(); } }, retryMs);
         } else settle(job.pool, []);
       })
       .finally(() => { running--; pump(); });
   }
-  if (queue.length && Date.now() < pausedUntil) setTimeout(pump, pausedUntil - Date.now() + 50);
 }
 
 export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { pool?: string | null; change24hPct?: number | null; width?: number; height?: number }) {
@@ -89,7 +113,7 @@ export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { 
     const fn = (p: SparkPoint[]) => live && setPoints(p);
     if (!waiters.has(pool)) waiters.set(pool, new Set());
     waiters.get(pool)!.add(fn);
-    if (!queued.has(pool)) { queued.add(pool); queue.push({ pool, tries: 0 }); pump(); }
+    enqueue(pool, true);
     return () => { live = false; waiters.get(pool)?.delete(fn); };
   }, [near, pool]);
   return (

@@ -15,19 +15,43 @@
  * CDN can actually reuse), only a real empty 200 is cached as a miss, errors
  * and 429 cooldowns are reported so the client can retry, and a 429 still
  * stops all further upstream chart calls on this instance until it passes.
+ *
+ * Round 2 (phone 2026-12-11: Home instant, Market still half blank): the
+ * arithmetic is the bottleneck — up to ~60 pools against a 30/minute free
+ * upstream, a 15-minute TTL, and a per-instance memory cache that a new
+ * serverless instance does not have, so most opens started cold again.
+ * 15-minute candles do not need a 15-minute cache: series are now kept
+ * 60 minutes (a graph can be up to an hour old; prices beside it are not),
+ * written through to the existing shared Redis/KV when configured, served
+ * cache-only inside the Market feed itself, and upstream calls are budgeted
+ * under the free limit instead of bursting into a 429 cooldown. The client
+ * prewarms the feed's pools in the background from Home (see ton-sparkline).
+ * No Vercel Cron: the repo's only cron is weekly and the plan's frequency
+ * allowance is unknown, so a minute-level cron could be broken on arrival.
  */
 import { mapLimited, parseGeckoOhlcv, SPARK_CANDLES, type SparkPoint } from "@/lib/vela/sparklines";
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { Redis } from "@upstash/redis";
+import { redisCredentials } from "@/lib/rate-store";
 
 export const TON_SPARK_BATCH_SIZE = 12;
-const TTL_MS = 15 * 60_000;
-const MISS_TTL_MS = 2 * 60_000;
+export const TON_SPARK_TTL_MS = 60 * 60_000;
+const TTL_MS = TON_SPARK_TTL_MS;
+const MISS_TTL_MS = 10 * 60_000;
+/** Upstream chart calls per minute per instance: under GeckoTerminal free (30), leaving room for the feed pages. */
+export const TON_SPARK_UPSTREAM_PER_MIN = 24;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const GECKO_TON = "https://api.geckoterminal.com/api/v2/networks/ton";
 
+/** Shared public-series store (existing Redis/KV when configured). Pool address -> candles, nothing about a user. */
+export type TonSparkStore = {
+  get: (pools: string[]) => Promise<Record<string, SparkPoint[]>>;
+  set: (pool: string, points: SparkPoint[]) => Promise<void>;
+};
 export type TonSparkDeps = {
   get: (url: string) => Promise<{ status: number; body: unknown; retryAfter?: string | null }>;
   now?: () => number;
+  store?: TonSparkStore | null;
 };
 /** retryMs > 0 means some wanted pools failed transiently (or are in 429 cooldown) and are worth asking again then. */
 export type TonSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: number };
@@ -35,11 +59,13 @@ export type TonSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: nu
 const cache = new Map<string, { at: number; points: SparkPoint[] }>();
 const inflight = new Map<string, Promise<{ points: SparkPoint[]; transient: boolean }>>();
 let cooldownUntil = 0;
+const upstreamAt: number[] = [];
 
 export function clearTonSparkCache(): void {
   cache.clear();
   inflight.clear();
   cooldownUntil = 0;
+  upstreamAt.length = 0;
 }
 
 /** Unique, valid TON pool addresses only (friendly or raw); anything else never reaches a URL. */
@@ -47,7 +73,52 @@ export function validTonPools(raw: readonly string[]): string[] {
   return [...new Set(raw.map((v) => v.trim()).filter((v) => tonAddressIdentity(v) !== null))];
 }
 
+function cleanPoints(v: unknown): SparkPoint[] {
+  if (!Array.isArray(v)) return [];
+  return v.filter((x): x is SparkPoint => !!x && Number.isFinite((x as SparkPoint).t) && Number.isFinite((x as SparkPoint).p)).slice(0, SPARK_CANDLES);
+}
+let redis: Redis | null | undefined;
+function sharedRedis(): Redis | null {
+  if (redis === undefined) { const c = redisCredentials(process.env); redis = c ? new Redis({ url: c.url, token: c.token }) : null; }
+  return redis;
+}
+const timed = <T,>(p: Promise<T>) => Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("timeout")), 600))]);
+/** Fail-open: a slow/absent Redis never delays or breaks a graph; memory + CDN still work. */
+const sharedStore: TonSparkStore = {
+  get: async (pools) => {
+    const r = sharedRedis(); if (!r || !pools.length) return {};
+    try {
+      const vals = await timed(r.mget<unknown[]>(...pools.map((p) => `tgspark:v1:${p}`)));
+      const out: Record<string, SparkPoint[]> = {};
+      pools.forEach((p, i) => { const pts = cleanPoints(vals[i]); if (pts.length >= 2) out[p] = pts; });
+      return out;
+    } catch { return {}; }
+  },
+  set: async (pool, points) => { const r = sharedRedis(); if (r) await timed(r.set(`tgspark:v1:${pool}`, points, { ex: TTL_MS / 1000 })).catch(() => {}); },
+};
+/** Reserve one upstream call, or say how long until the minute frees up. */
+function reserveUpstream(now: number): number {
+  while (upstreamAt.length && now - upstreamAt[0]! >= 60_000) upstreamAt.shift();
+  if (upstreamAt.length >= TON_SPARK_UPSTREAM_PER_MIN) return upstreamAt[0]! + 60_000 - now;
+  upstreamAt.push(now); return 0;
+}
+
+/** Cache-only series (memory, then shared store): never an upstream call, so the feed can carry warm graphs for free. */
+export async function cachedTonSparklines(pools: readonly string[], deps: Pick<TonSparkDeps, "now" | "store"> = { store: sharedStore }): Promise<Record<string, SparkPoint[]>> {
+  const now = deps.now ?? Date.now; const out: Record<string, SparkPoint[]> = {}; const miss: string[] = [];
+  for (const pool of validTonPools(pools)) {
+    const hit = cache.get(pool);
+    if (hit && hit.points.length >= 2 && now() - hit.at < TTL_MS) out[pool] = hit.points; else miss.push(pool);
+  }
+  if (miss.length && deps.store) {
+    const shared = await deps.store.get(miss).catch(() => ({} as Record<string, SparkPoint[]>));
+    for (const [pool, pts] of Object.entries(shared)) if (pts.length >= 2) { out[pool] = pts; cache.set(pool, { at: now(), points: pts }); }
+  }
+  return out;
+}
+
 const defaultDeps: TonSparkDeps = {
+  store: sharedStore,
   get: async (url) => {
     const res = await fetch(url, { signal: AbortSignal.timeout(4_000), headers: { accept: "application/json" } });
     return { status: res.status, body: res.ok ? await res.json().catch(() => null) : null, retryAfter: res.headers.get("retry-after") };
@@ -59,6 +130,7 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
   const wanted = validTonPools(pools).slice(0, TON_SPARK_BATCH_SIZE);
   const sparks: Record<string, SparkPoint[]> = {};
   let transient = false;
+  let waitMs = 0;
   const todo: string[] = [];
   const waits: Array<Promise<void>> = [];
   const take = (pool: string) => (r: { points: SparkPoint[]; transient: boolean }) => {
@@ -75,6 +147,10 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
     if (pending) waits.push(pending.then(take(pool)));
     else todo.push(pool);
   }
+  if (todo.length && deps.store) {
+    const shared = await deps.store.get(todo).catch(() => ({} as Record<string, SparkPoint[]>));
+    for (let i = todo.length - 1; i >= 0; i--) { const pts = shared[todo[i]!]; if (pts && pts.length >= 2) { sparks[todo[i]!] = pts; cache.set(todo[i]!, { at: now(), points: pts }); todo.splice(i, 1); } }
+  }
   if (todo.length && now() < cooldownUntil) {
     transient = true;
     for (const pool of todo) { const stale = cache.get(pool)?.points; if (stale && stale.length >= 2) sparks[pool] = stale; }
@@ -82,6 +158,8 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
     const jobs = mapLimited(todo, 6, async (pool) => {
       const stale = cache.get(pool)?.points ?? [];
       if (now() < cooldownUntil) return { points: stale, transient: stale.length < 2 }; // 429 hard stop
+      const budgetWait = reserveUpstream(now());
+      if (budgetWait > 0) { waitMs = Math.max(waitMs, budgetWait); return { points: stale, transient: stale.length < 2 }; }
       try {
         const res = await deps.get(`${GECKO_TON}/pools/${encodeURIComponent(pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=base`);
         if (res.status === 429) {
@@ -93,6 +171,7 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
         const points = parseGeckoOhlcv(res.body);
         // Only a real answer is cached: series for 15m, a genuine empty pool as a short miss.
         cache.set(pool, { at: now(), points: points.length >= 2 ? points : [] });
+        if (points.length >= 2 && deps.store) await deps.store.set(pool, points).catch(() => {});
         return { points, transient: false };
       } catch {
         return { points: stale, transient: stale.length < 2 }; // timeout/network: retryable, never a cached miss
@@ -107,7 +186,7 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
   }
   await Promise.all(waits);
   const cooldownMs = Math.max(0, cooldownUntil - now());
-  return { sparks, retryMs: transient ? Math.max(cooldownMs, 5_000) : 0 };
+  return { sparks, retryMs: transient ? Math.max(cooldownMs, waitMs, 5_000) : 0 };
 }
 
 export async function loadTonSparklines(pools: readonly string[], deps: TonSparkDeps = defaultDeps): Promise<Record<string, SparkPoint[]>> {
