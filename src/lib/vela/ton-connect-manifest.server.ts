@@ -55,8 +55,13 @@ async function readBounded(res: Response): Promise<string | null> {
   return new TextDecoder().decode(all);
 }
 
-/** Fetch and validate one manifest. Throws TonConnectError (2 not found, 3 content). */
-export async function fetchTonConnectManifest(rawUrl: unknown, deps: ManifestDeps = {}): Promise<TonConnectManifest> {
+/**
+ * Fetch and validate one manifest, WITH the final URL that served it after redirects.
+ * That final host is the only authenticated identity a manifest has (manifest.url is a
+ * claim inside the file); the client refuses ton_proof/SignData unless they match.
+ * Throws TonConnectError (2 not found, 3 content).
+ */
+export async function fetchTonConnectManifest(rawUrl: unknown, deps: ManifestDeps = {}): Promise<{ manifest: TonConnectManifest; finalUrl: string }> {
   let url = manifestUrl(rawUrl);
   if (!url) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
   const doFetch = deps.fetch ?? globalThis.fetch;
@@ -83,7 +88,7 @@ export async function fetchTonConnectManifest(rawUrl: unknown, deps: ManifestDep
     if (text === null) throw new TonConnectError(3, "That app's manifest isn't valid.");
     let json: unknown;
     try { json = JSON.parse(text); } catch { throw new TonConnectError(3, "That app's manifest isn't valid."); }
-    return validateTonConnectManifest(json);
+    return { manifest: validateTonConnectManifest(json), finalUrl: url.toString() };
   }
 }
 
@@ -100,7 +105,7 @@ export async function handleTonConnectManifest(request: Request, deps: ManifestD
   ]);
   if (!rate.ok) return json({ error: "Too many connect requests. Wait a minute.", code: 0 }, 429);
   try {
-    return json({ manifest: await fetchTonConnectManifest(b.url, deps) });
+    return json(await fetchTonConnectManifest(b.url, deps));
   } catch (e) {
     const code = e instanceof TonConnectError ? e.code : 0;
     return json({ error: e instanceof Error ? e.message : "That app's manifest couldn't be loaded.", code }, code === 3 ? 400 : 502);

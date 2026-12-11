@@ -36,6 +36,7 @@ function parseSessions(json: unknown): TonConnectSession[] {
     if (!v || v.v !== 1 || !isTonConnectClientId(v.walletClientId) || !isTonConnectClientId(v.dAppId)) return false;
     if (typeof v.sessionSecretB64 !== "string" || bytesOfB64(v.sessionSecretB64)?.length !== 32) return false;
     if (typeof v.manifestUrl !== "string" || typeof v.solAddress !== "string" || typeof v.tonAddress !== "string") return false;
+    if (v.manifestFinalUrl !== undefined && typeof v.manifestFinalUrl !== "string") return false;
     if (typeof v.nextEventId !== "number" || typeof v.createdAt !== "number" || typeof v.lastUsedAt !== "number") return false;
     try { validateTonConnectManifest(v.manifest); } catch { return false; }
     return true;
@@ -105,15 +106,23 @@ export function subscribeTonConnectSession(
   return () => source.close();
 }
 
-/** The dApp manifest, through SolPortal's guarded route (never a direct arbitrary fetch). */
-export async function fetchManifest(manifestUrl: string): Promise<TonConnectManifest> {
+/**
+ * The dApp manifest, through SolPortal's guarded route (never a direct arbitrary fetch),
+ * plus the final URL that served it. No usable final URL = no manifest: identity must
+ * never fall back to the claimed URL inside the file.
+ */
+export async function fetchManifest(manifestUrl: string): Promise<{ manifest: TonConnectManifest; finalUrl: string }> {
   const res = await fetch("/api/ton-connect-manifest", {
     method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
     body: JSON.stringify({ url: manifestUrl }),
   });
-  const j = (await res.json().catch(() => null)) as { manifest?: unknown; error?: string; code?: number } | null;
+  const j = (await res.json().catch(() => null)) as { manifest?: unknown; finalUrl?: unknown; error?: string; code?: number } | null;
   if (!res.ok || !j?.manifest) throw new TonConnectError(typeof j?.code === "number" ? j.code : 2, j?.error ?? "That app's manifest couldn't be loaded.");
-  return validateTonConnectManifest(j.manifest);
+  let final: URL | null = null;
+  try { final = typeof j.finalUrl === "string" && j.finalUrl.length <= 1024 ? new URL(j.finalUrl) : null; } catch { /* refused below */ }
+  if (!final || final.protocol !== "https:" || (final.port !== "" && final.port !== "443") || final.username || final.password)
+    throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+  return { manifest: validateTonConnectManifest(j.manifest), finalUrl: final.toString() };
 }
 
 /** This wallet's verified USDT jetton wallet + balance, or null when it couldn't be read. */

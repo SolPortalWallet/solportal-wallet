@@ -21,7 +21,7 @@
  * malformed or mismatched input is 1; a well-formed thing this beta does not do (testnet,
  * items, stateInit, extra_currency, binary/cell SignData, signMessage, an opaque payload) is 400.
  */
-import { tonAddressIdentity } from "./ton-parse.ts";
+import { formatTon, tonAddressIdentity } from "./ton-parse.ts";
 
 export const TON_CONNECT_BRIDGE = "https://connect.ton.org/bridge";
 /** Must match the future wallets-list `app_name`. Do not rename casually. */
@@ -253,6 +253,71 @@ export function tonProofDomain(manifestUrlValue: string): string {
   return host;
 }
 
+/**
+ * Who a manifest actually is. The spec lets a manifest live at any reachable https URL
+ * (docs.ton.org, TON Connect get-started) and `manifest.url` is only a CLAIM inside it:
+ * a file hosted anywhere can copy a real app's name, icon and URL. The one thing TLS
+ * proves is the host that served the final manifest (after redirects), so a domain is
+ * proven ONLY when that final host is exactly the claimed `manifest.url` host.
+ *
+ * Policy (fail closed for signatures, compatible for payments): ton_proof and SignData
+ * are refused unless the domain is proven, because those signatures are bound to a domain
+ * and a fake manifest must never mint a login proof for someone else's. Connecting and
+ * decoded, capped transactions stay allowed for a cross-host manifest (CDN / app.-vs-apex
+ * manifests are legitimate and common), with the real serving host shown prominently and
+ * the name/icon labelled unproven. Residual, inherent to deep links: this proves who
+ * served the manifest, not who sent the link or holds a proof payload — a link pointing
+ * at a real app's real manifest reads as that app, so the sheets say to check the host and
+ * that you started the request.
+ */
+export type TonConnectIdentity = {
+  /** Final host that served the manifest (TLS), or null for a pre-check session / bad URL. */
+  manifestHost: string | null;
+  /** Host the manifest claims to be (`manifest.url`), proven or not. */
+  claimedHost: string;
+  /** The only domain ton_proof/SignData may be signed for, or null = refuse to sign. */
+  signingDomain: string | null;
+};
+
+export function tonConnectIdentity(manifest: TonConnectManifest, manifestFinalUrl: string | null | undefined): TonConnectIdentity {
+  let claimedHost = manifest.url;
+  try { claimedHost = new URL(manifest.url).hostname.toLowerCase(); } catch { /* display the raw claim */ }
+  let manifestHost: string | null = null;
+  if (typeof manifestFinalUrl === "string") {
+    try {
+      const u = new URL(manifestFinalUrl);
+      if (u.protocol === "https:" && (u.port === "" || u.port === "443") && !u.username && !u.password)
+        manifestHost = u.hostname.toLowerCase();
+    } catch { /* unproven */ }
+  }
+  let claimed: string | null = null;
+  try { claimed = tonProofDomain(manifest.url); } catch { /* IP / odd port / over-long: never a signing domain */ }
+  return { manifestHost, claimedHost, signingDomain: claimed !== null && manifestHost === claimed ? claimed : null };
+}
+
+export const TON_CONNECT_UNPROVEN_DOMAIN =
+  "That app's domain isn't proven: its manifest was not served by the domain it claims. SolPortal won't sign a login proof or text for it.";
+
+/**
+ * The TON side of one Connect USDT message, in plain words for the sheet. TEP-74: the
+ * attached TON is NOT all refundable gas — `forward_ton_amount` is paid to the USDT
+ * recipient with the transfer notification and does not come back, jetton/network fees
+ * come out of the rest, and only what is left returns to the response address (the
+ * signer requires that to be this wallet). The exact leftover is not knowable before
+ * execution (fees/storage), so the sheet shows the exact attached and forwarded amounts
+ * and the remainder BEFORE fees, never a promised refund.
+ */
+export function usdtTonSheetLines(args: { attachedNano: bigint; forwardNano: bigint; response: string }): string[] {
+  const ton = (n: bigint) => `${formatTon(n.toString())} TON`;
+  return [
+    `${ton(args.attachedNano)} attached to your USDT wallet — not all of it is gas.`,
+    args.forwardNano > 0n
+      ? `${ton(args.forwardNano)} of it is forwarded to the USDT recipient and does not come back.`
+      : "0 TON is forwarded to the USDT recipient.",
+    `${ton(args.attachedNano - args.forwardNano)} remains before jetton and network fees; what is left after those fees returns to ${args.response} (your wallet).`,
+  ];
+}
+
 /* ---------------- events and RPC replies ---------------- */
 
 export type TonConnectAccount = { address: string; publicKey: string; walletStateInit: string; friendly: string };
@@ -262,6 +327,8 @@ export function buildConnectEvent(args: {
   id: number;
   account: TonConnectAccount;
   proof: TonProof | null;
+  /** Set when ton_proof was asked for but refused (unproven domain): a per-item 400, never silent. */
+  proofError?: string | null;
   unknownItems: string[];
   platform: string;
 }): Record<string, unknown> {
@@ -269,6 +336,7 @@ export function buildConnectEvent(args: {
     { name: "ton_addr", address: args.account.address, network: TON_CONNECT_NETWORK, publicKey: args.account.publicKey, walletStateInit: args.account.walletStateInit },
   ];
   if (args.proof) items.push({ name: "ton_proof", proof: args.proof });
+  else if (args.proofError) items.push({ name: "ton_proof", error: { code: 400, message: args.proofError } });
   for (const name of args.unknownItems) items.push({ name, error: { code: 400, message: "Not supported by SolPortal beta." } });
   return {
     event: "connect",
@@ -428,6 +496,8 @@ export type TonConnectSession = {
   sessionSecretB64: string;
   dAppId: string;
   manifestUrl: string;
+  /** URL that actually served the manifest after redirects. Absent on pre-check sessions = unproven. */
+  manifestFinalUrl?: string;
   manifest: TonConnectManifest;
   /** Bound account: a session never signs for a different wallet than the one that connected. */
   solAddress: string;

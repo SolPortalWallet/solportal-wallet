@@ -35,7 +35,8 @@ describe("TON Connect manifest proxy (SSRF rules)", () => {
 
   it("fetches and validates a public https manifest", async () => {
     const { fn } = fetchSeq({ "https://app.example.com/m.json": () => Response.json(MANIFEST) });
-    assert.deepEqual(await fetchTonConnectManifest("https://app.example.com/m.json", { fetch: fn, resolve }), MANIFEST);
+    assert.deepEqual(await fetchTonConnectManifest("https://app.example.com/m.json", { fetch: fn, resolve }),
+      { manifest: MANIFEST, finalUrl: "https://app.example.com/m.json" });
   });
 
   it("refuses http, odd ports, credentials, private hosts and private resolutions before fetching", async () => {
@@ -50,7 +51,9 @@ describe("TON Connect manifest proxy (SSRF rules)", () => {
       "https://app.example.com/m.json": () => new Response(null, { status: 302, headers: { location: "https://cdn.example.com/m.json" } }),
       "https://cdn.example.com/m.json": () => Response.json(MANIFEST),
     });
-    assert.equal((await fetchTonConnectManifest("https://app.example.com/m.json", { fetch: ok.fn, resolve })).name, "Example");
+    const redirected = await fetchTonConnectManifest("https://app.example.com/m.json", { fetch: ok.fn, resolve });
+    assert.equal(redirected.manifest.name, "Example");
+    assert.equal(redirected.finalUrl, "https://cdn.example.com/m.json", "the host that actually served it, not the one asked for");
     const evil = fetchSeq({
       "https://app.example.com/m.json": () => new Response(null, { status: 302, headers: { location: "https://evil.example.com/m.json" } }),
     });

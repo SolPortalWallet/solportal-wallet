@@ -18,9 +18,10 @@ import { useVela } from "@/lib/vela/store";
 import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
-  TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction, parseSignData,
-  parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectLaunchFromLocation, tonConnectLaunchStep, tonConnectPlatform,
-  tonProofDomain, type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
+  TON_CONNECT_MAX_SESSIONS, TON_CONNECT_UNPROVEN_DOMAIN, TonConnectError, buildConnectEvent, connectErrorEvent,
+  parseSendTransaction, parseSignData, parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectIdentity,
+  tonConnectLaunchFromLocation, tonConnectLaunchStep, tonConnectPlatform, usdtTonSheetLines,
+  type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
   type TonConnectSignDataRequest, type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
 import { b64Of, newTonConnectKeyPair, type TonConnectKeyPair } from "@/lib/vela/ton-connect-crypto";
@@ -31,7 +32,7 @@ import {
 import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
 
 type Wallet = { kind: "loading" | "locked" | "no-phrase" } | { kind: "ok"; sol: string; ton: string };
-type PendingConnect = { dAppId: string; proofPayload: string | null; unknownItems: string[]; manifestUrl: string; manifest: TonConnectManifest; keyPair: TonConnectKeyPair };
+type PendingConnect = { dAppId: string; proofPayload: string | null; unknownItems: string[]; manifestUrl: string; manifestFinalUrl: string; manifest: TonConnectManifest; keyPair: TonConnectKeyPair };
 type PendingSign = {
   session: TonConnectSession;
   request: TonConnectSignDataRequest;
@@ -138,8 +139,12 @@ export function TonConnectHost() {
       let domain: string;
       try {
         request = parseSignData(rpc.params, session.tonAddress);
-        // The domain bound into the signature is the SESSION manifest's, never the request's.
-        domain = tonProofDomain(session.manifest.url);
+        // The domain bound into the signature must be PROVEN: the host that served the
+        // session manifest, exactly the domain it claims. A cross-host or pre-check
+        // session gets no text signature at all (reconnecting a same-host app fixes it).
+        const proven = tonConnectIdentity(session.manifest, session.manifestFinalUrl).signingDomain;
+        if (!proven) throw new TonConnectError(400, TON_CONNECT_UNPROVEN_DOMAIN);
+        domain = proven;
       } catch (e) {
         await reply(rpcError(rpc.id, errCode(e) || 1, errMsg(e)));
         setToast(errMsg(e));
@@ -288,7 +293,7 @@ export function TonConnectHost() {
     }
     const keyPair = newTonConnectKeyPair();
     void fetchManifest(launch.request.manifestUrl).then(
-      (manifest) => setPendingConnect({ dAppId: launch.dAppId, proofPayload: launch.request.proofPayload, unknownItems: launch.request.unknownItems, manifestUrl: launch.request.manifestUrl, manifest, keyPair }),
+      ({ manifest, finalUrl }) => setPendingConnect({ dAppId: launch.dAppId, proofPayload: launch.request.proofPayload, unknownItems: launch.request.unknownItems, manifestUrl: launch.request.manifestUrl, manifestFinalUrl: finalUrl, manifest, keyPair }),
       (e: unknown) => {
         void postTonConnectMessage({ walletClientId: keyPair.clientId, secretKey: keyPair.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, errCode(e) || 2, errMsg(e)) }).catch(() => {});
         setConnectError(errMsg(e));
@@ -305,20 +310,24 @@ export function TonConnectHost() {
       const m = await loadMainnet();
       const account = await m.tonConnectAccount();
       if (account.friendly !== wallet.ton || account.solAddress !== wallet.sol) throw new Error("The wallet changed. Nothing was connected.");
-      const proof = p.proofPayload !== null
-        ? await m.signTonProof({ domain: tonProofDomain(p.manifest.url), payload: p.proofPayload, timestamp: Math.floor(Date.now() / 1000) })
+      // A login proof is signed ONLY for a proven domain (final manifest host = claimed
+      // host). An unproven manifest can still connect; its ton_proof item is a 400 error.
+      const signingDomain = tonConnectIdentity(p.manifest, p.manifestFinalUrl).signingDomain;
+      const proof = p.proofPayload !== null && signingDomain
+        ? await m.signTonProof({ domain: signingDomain, payload: p.proofPayload, timestamp: Math.floor(Date.now() / 1000) })
         : null;
+      const proofError = p.proofPayload !== null && !signingDomain ? TON_CONNECT_UNPROVEN_DOMAIN : null;
       const others = sessionsRef.current.filter((s) => s.dAppId !== p.dAppId && !(s.solAddress === wallet.sol && s.tonAddress === wallet.ton && s.manifestUrl === p.manifestUrl));
       if (others.length >= TON_CONNECT_MAX_SESSIONS) throw new TonConnectError(0, `SolPortal beta keeps at most ${TON_CONNECT_MAX_SESSIONS} connected apps. Disconnect one first.`);
       const session: TonConnectSession = {
         v: 1, walletClientId: p.keyPair.clientId, sessionSecretB64: b64Of(p.keyPair.secretKey), dAppId: p.dAppId,
-        manifestUrl: p.manifestUrl, manifest: p.manifest, solAddress: wallet.sol, tonAddress: wallet.ton,
+        manifestUrl: p.manifestUrl, manifestFinalUrl: p.manifestFinalUrl, manifest: p.manifest, solAddress: wallet.sol, tonAddress: wallet.ton,
         lastRpcId: null, nextEventId: 1, lastEventId: null, createdAt: Date.now(), lastUsedAt: Date.now(),
       };
       await persist([...others, session]);
       const platform = tonConnectPlatform(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppPlatform"));
       try {
-        await postSessionMessage(session, buildConnectEvent({ id: 0, account, proof, unknownItems: p.unknownItems, platform }));
+        await postSessionMessage(session, buildConnectEvent({ id: 0, account, proof, proofError, unknownItems: p.unknownItems, platform }));
       } catch (e) {
         await persist(others);
         throw e;
@@ -357,25 +366,17 @@ export function TonConnectHost() {
   }
   if (pendingConnect) {
     const p = pendingConnect;
-    const mismatch = hostOf(p.manifestUrl) !== hostOf(p.manifest.url);
+    const identity = tonConnectIdentity(p.manifest, p.manifestFinalUrl);
     return (
       <Overlay label={`Connect ${p.manifest.name}`} surface="plain" onClose={declineConnect}>
         <SectionLabel>TON Connect</SectionLabel>
-        <div className="mt-3 flex items-center gap-3">
-          <AppIcon src={p.manifest.iconUrl} name={p.manifest.name} />
-          <span className="min-w-0">
-            <span className="block truncate text-lg font-semibold">{p.manifest.name}</span>
-            <span className="block truncate text-sm text-muted">{hostOf(p.manifest.url)}</span>
-          </span>
-        </div>
+        <AppIdentity manifest={p.manifest} manifestUrl={p.manifestUrl} manifestFinalUrl={p.manifestFinalUrl} />
         <Engraved className="mt-4">
-          <p className="text-sm text-pretty">This app will see your TON address and public key{p.proofPayload !== null ? ", plus a signed proof that this wallet is yours" : ""}. Never your recovery phrase, password or keys. It can ask for transactions or a plain-text signature later; each one needs your approval here.</p>
+          <p className="text-sm text-pretty">This app will see your TON address and public key{p.proofPayload !== null && identity.signingDomain ? `, plus a signed login proof for ${identity.signingDomain}` : ""}. Never your recovery phrase, password or keys. It can ask for transactions{identity.signingDomain ? " or a plain-text signature" : ""} later; each one needs your approval here.</p>
+          {p.proofPayload !== null && !identity.signingDomain ? <p className="mt-2 text-sm text-pretty text-[#e0b86a]">It asked for a signed login proof. SolPortal will NOT sign one: its domain isn't proven.</p> : null}
           <p className="mt-2 font-mono text-xs break-all text-muted">{wallet.kind === "ok" ? wallet.ton : ""}</p>
         </Engraved>
-        <p className="mt-3 text-xs text-pretty text-muted">
-          Manifest: {hostOf(p.manifestUrl)} · App: {hostOf(p.manifest.url)}
-          {mismatch ? <span className="text-[#e0b86a]"> — different hosts. Only connect if you expected that.</span> : null}
-        </p>
+        <p className="mt-3 text-xs text-pretty text-muted">Check that host is the app you meant, and that you started this request in that app. A link someone sent you can point at a real app's manifest.</p>
         <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 TON and 50 USDT per transaction, plain TON, comments and USDT transfers only — no contract calls.</p>
         <PrimaryButton className="mt-4" disabled={busy} onClick={() => void approveConnect()}>{busy ? "Connecting…" : "Connect"}</PrimaryButton>
         <GhostButton className="mt-2" disabled={busy} onClick={declineConnect}>Decline</GhostButton>
@@ -392,23 +393,23 @@ export function TonConnectHost() {
         onClose={() => { if (p.phase === "review") p.decide(false); else if (p.phase === "done") p.close(); }}
       >
         <SectionLabel>TON Connect · mainnet</SectionLabel>
-        <div className="mt-3 flex items-center gap-3">
-          <AppIcon src={p.session.manifest.iconUrl} name={p.session.manifest.name} />
-          <span className="min-w-0">
-            <span className="block truncate text-lg font-semibold">{p.session.manifest.name}</span>
-            <span className="block truncate text-sm text-muted">{hostOf(p.session.manifest.url)}</span>
-          </span>
-        </div>
+        <AppIdentity manifest={p.session.manifest} manifestUrl={p.session.manifestUrl} manifestFinalUrl={p.session.manifestFinalUrl} />
         <ul className="mt-4 space-y-3">
           {p.decoded.map((m, i) => (
             <li key={i} className="rounded-card border border-line bg-surface px-4 py-3">
               <p className="text-base font-semibold tabular-nums">
                 {m.usdt ? `${formatUsdt(m.usdt.units.toString())} USDT` : `${formatTon(m.amountNano.toString())} TON`}
-                {m.usdt ? <span className="text-sm font-normal text-muted"> · {formatTon(m.amountNano.toString())} TON attached for gas, leftover back to you</span> : null}
               </p>
               <p className="mt-1 text-xs text-muted">To{!m.usdt && tonAddressIdentity(m.address) === tonAddressIdentity(p.session.tonAddress) ? " — your own wallet (the TON comes back here; you pay the network fee)" : ""}</p>
               <p className="font-mono text-xs break-all">{m.usdt ? m.usdt.recipient : m.address}</p>
-              {m.usdt ? <p className="mt-1 font-mono text-[11px] break-all text-muted">via your USDT wallet {m.address}</p> : null}
+              {m.usdt ? (
+                <div className="mt-2 space-y-1">
+                  {usdtTonSheetLines({ attachedNano: m.amountNano, forwardNano: m.usdt.forwardNano, response: m.usdt.response }).map((line) => (
+                    <p key={line} className="text-xs text-pretty break-all text-muted">{line}</p>
+                  ))}
+                  <p className="font-mono text-[11px] break-all text-muted">via your USDT wallet {m.address}</p>
+                </div>
+              ) : null}
               {m.comment ? <p className="mt-2 text-sm text-pretty">Comment (public): “{m.comment}”</p> : null}
               {!m.bounce ? <p className="mt-1 text-xs text-[#e0b86a]">Non-bounceable address: if this account can't take it, the TON is not returned.</p> : null}
             </li>
@@ -442,13 +443,7 @@ export function TonConnectHost() {
         onClose={() => { if (p.phase === "review") p.decide(false); }}
       >
         <SectionLabel>TON Connect · sign text · mainnet</SectionLabel>
-        <div className="mt-3 flex items-center gap-3">
-          <AppIcon src={p.session.manifest.iconUrl} name={p.session.manifest.name} />
-          <span className="min-w-0">
-            <span className="block truncate text-lg font-semibold">{p.session.manifest.name}</span>
-            <span className="block truncate text-sm text-muted">{p.domain}</span>
-          </span>
-        </div>
+        <AppIdentity manifest={p.session.manifest} manifestUrl={p.session.manifestUrl} manifestFinalUrl={p.session.manifestFinalUrl} />
         <p className="mt-4 text-sm text-pretty">This app asks you to sign exactly this text — all of it, nothing trimmed:</p>
         <pre className="mt-2 rounded-card border border-line bg-surface px-4 py-3 font-mono text-sm break-all whitespace-pre-wrap">{p.request.text}</pre>
         <p className="mt-3 font-mono text-xs break-all text-muted">Wallet {p.session.tonAddress}</p>
@@ -464,6 +459,33 @@ export function TonConnectHost() {
     );
   }
   return null;
+}
+
+/**
+ * Name and icon are manifest claims; the host that served the manifest is the identity.
+ * It is shown big on every sheet, and an unproven claim says so in gold, not a footnote.
+ */
+function AppIdentity({ manifest, manifestUrl, manifestFinalUrl }: { manifest: TonConnectManifest; manifestUrl: string; manifestFinalUrl?: string }) {
+  const identity = tonConnectIdentity(manifest, manifestFinalUrl);
+  const realHost = identity.manifestHost ?? hostOf(manifestUrl);
+  return (
+    <>
+      <div className="mt-3 flex items-center gap-3">
+        <AppIcon src={manifest.iconUrl} name={manifest.name} />
+        <span className="min-w-0">
+          <span className="block truncate text-lg font-semibold">{manifest.name}</span>
+          <span className="block text-base font-semibold break-all">{realHost}</span>
+        </span>
+      </div>
+      {identity.signingDomain ? (
+        <p className="mt-2 text-xs text-pretty text-muted">Domain proven: {identity.signingDomain} served this app's manifest itself.</p>
+      ) : (
+        <p className="mt-2 rounded-card border border-[#e0b86a]/50 px-3 py-2 text-sm text-pretty text-[#e0b86a]">
+          Unverified app. {identity.manifestHost ? `Its manifest was served by ${identity.manifestHost}` : "This session connected before domain checks"}, but it claims to be {identity.claimedHost}. The name and icon are not proven — anyone can copy those. Login proofs and text signing are refused; only continue if you expected this from {realHost}.
+        </p>
+      )}
+    </>
+  );
 }
 
 function AppIcon({ src, name }: { src: string; name: string }) {

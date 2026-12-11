@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { SectionLabel } from "@/components/vela/ui";
 import { useVela } from "@/lib/vela/store";
-import { disconnectEvent, type TonConnectSession } from "@/lib/vela/ton-connect";
+import { disconnectEvent, tonConnectIdentity, type TonConnectSession } from "@/lib/vela/ton-connect";
 import { TON_CONNECT_SESSIONS_EVENT, loadTonConnectSessions, postSessionMessage, saveTonConnectSessions } from "@/lib/vela/ton-connect-client";
 
 export function TonConnectApps({ solAddress, tonAddress }: { solAddress: string; tonAddress: string }) {
@@ -44,7 +44,7 @@ export function TonConnectApps({ solAddress, tonAddress }: { solAddress: string;
           <li key={s.walletClientId} className="flex min-h-14 items-center gap-3 px-4 py-3">
             <span className="min-w-0 flex-1">
               <span className="block truncate text-sm font-semibold">{s.manifest.name}</span>
-              <span className="block truncate text-xs text-muted">{(() => { try { return new URL(s.manifest.url).hostname; } catch { return s.manifest.url; } })()}</span>
+              <span className="block truncate text-xs text-muted">{(() => { const i = tonConnectIdentity(s.manifest, s.manifestFinalUrl); return i.signingDomain ?? `${i.manifestHost ?? s.manifestUrl} · unverified (claims ${i.claimedHost})`; })()}</span>
             </span>
             <button
               type="button"
