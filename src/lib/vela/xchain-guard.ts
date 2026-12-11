@@ -11,7 +11,7 @@
  *   swap.estimatedOut, the echoed `to` and `recipientAddress`; and from quote-lite: estimatedOut, feeBreakdown
  *   (amountUsd per line), depositAmountUsd, estimatedOutUsd.
  */
-import { DEPOSIT_DRIFT, XCHAIN_MAX_SOL, solDecimal, toNum, type FeeItem, type XchainQuote, type XchainSwap } from "./xchain.ts";
+import { DEPOSIT_DRIFT, TON_TO_SOL_FROM_ID, TON_TO_SOL_TO_ID, XCHAIN_MAX_SOL, XCHAIN_MAX_TON_NANO, XCHAIN_REVERSE_EXPIRY_MARGIN_MS, decimalToNano, solDecimal, toNum, validateTonAddress, type FeeItem, type XchainQuote, type XchainSwap, type XchainTonQuote, type XchainTonSwap } from "./xchain.ts";
 
 /**
  * Largest drop allowed between the output the user approved and the created order's estimatedOut, per SOL
@@ -29,7 +29,7 @@ export const XCHAIN_OUT_TOLERANCE = 0.01;
  */
 export const XCHAIN_MAX_SERVICE_FEE = 0.05;
 
-export type XchainGuardReason = "missing_fields" | "mismatch_target" | "mismatch_recipient" | "mismatch_deposit" | "mismatch_amount" | "worse_rate" | "fee_too_high";
+export type XchainGuardReason = "missing_fields" | "mismatch_target" | "mismatch_recipient" | "mismatch_deposit" | "mismatch_amount" | "worse_rate" | "fee_too_high" | "expiry_too_soon";
 
 export type XchainGuardResult =
   | { ok: true; /** Binding floor: the order is refused below this. */ minReceived: number; expectedOut: number; /** Service fee share, null when the quote doesn't price it. */ serviceFee: number | null }
@@ -116,6 +116,74 @@ export function checkXchainOrder(approved: XchainApproved, created: XchainCreate
   const serviceFee = fees.length ? Math.max(...fees) : null;
   if (serviceFee !== null && serviceFee > XCHAIN_MAX_SERVICE_FEE) {
     return fail("fee_too_high", `Fees on this route are about ${(serviceFee * 100).toFixed(1)}% of your SOL, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`);
+  }
+  return { ok: true, minReceived, expectedOut: createdOut, serviceFee };
+}
+
+/* ---------------- reverse order (ton.ton -> sol.sol) ---------------- */
+
+/** What the user approved on the reverse form. */
+export type TonToSolApproved = {
+  amountTon: string;
+  /** The user's own Solana address the SOL is delivered to. */
+  recipientAddress: string;
+  /** estimatedOut (SOL) of the quote on screen when the user tapped Review. */
+  estimatedOut: number;
+  quote?: Pick<XchainTonQuote, "fees" | "depositAmountUsd" | "estimatedOutUsd"> | null;
+};
+
+/** What came back for the created reverse order. Loosely typed: every field is checked. */
+export type TonToSolCreated = {
+  swap: Partial<XchainTonSwap> | null | undefined;
+  direction?: unknown;
+  from?: unknown;
+  to?: unknown;
+  recipientAddress?: unknown;
+  quote?: Pick<XchainTonQuote, "fees" | "depositAmountUsd" | "estimatedOutUsd"> | null;
+};
+
+/**
+ * The reverse binding check, run on the server after swap-lite + the status verification and
+ * again in the browser before the TON deposit is signed. Stricter than the forward check where
+ * the verified reply allows it: the deposit is EXACTLY the approved nanotons (no drift), the
+ * memo is null, the address is the friendly workchain-0 form, and the expiry still has the
+ * full margin at `now` — so a review screen left open cannot sign against a dying order.
+ * Output floor and service-fee cap are the forward figures (1% / 5%).
+ */
+export function checkTonToSolOrder(approved: TonToSolApproved, created: TonToSolCreated, now = Date.now()): XchainGuardResult {
+  const askedNano = decimalToNano(approved.amountTon);
+  const approvedOut = toNum(approved.estimatedOut);
+  if (askedNano === null || askedNano <= 0n || approvedOut === null || !(approvedOut > 0) || !approved.recipientAddress) {
+    return fail("missing_fields", "The quote you approved is incomplete. Get a fresh quote.");
+  }
+  const s = created.swap;
+  const createdOut = toNum(s?.estimatedOut);
+  if (!s || typeof s.id !== "string" || !s.id || typeof s.depositAddress !== "string" || createdOut === null || !(createdOut > 0) || typeof created.recipientAddress !== "string") {
+    return fail("missing_fields", "The swap provider's order is missing details we need to check it.");
+  }
+  if ((created.direction ?? s.direction) !== "ton_to_sol" || (created.from ?? s.from) !== TON_TO_SOL_FROM_ID || (created.to ?? s.to) !== TON_TO_SOL_TO_ID)
+    return fail("mismatch_target", "The order is for a different route than you chose.");
+  if (created.recipientAddress.trim() !== approved.recipientAddress.trim())
+    return fail("mismatch_recipient", "The order would deliver to a different address than yours.");
+  const deposit = validateTonAddress(s.depositAddress);
+  if (!deposit.ok || deposit.bounceable === null || deposit.address.length !== 48)
+    return fail("mismatch_deposit", "The swap provider returned an invalid TON deposit address.");
+  if (s.depositNetwork !== "ton" || s.depositToken !== "TON" || s.depositMemo !== null)
+    return fail("mismatch_deposit", "The swap provider asked for a deposit that isn't plain native TON.");
+  const depositNano = decimalToNano(s.depositAmount);
+  if (depositNano === null || depositNano !== askedNano || depositNano > XCHAIN_MAX_TON_NANO)
+    return fail("mismatch_amount", "The swap provider asked for a different deposit amount than you approved.");
+  const expiry = typeof s.expiresAt === "string" ? new Date(s.expiresAt).getTime() : NaN;
+  if (!Number.isFinite(expiry) || expiry <= now + XCHAIN_REVERSE_EXPIRY_MARGIN_MS)
+    return fail("expiry_too_soon", "The deposit address expires too soon. Get a fresh quote.");
+  const minReceived = approvedOut * (1 - XCHAIN_OUT_TOLERANCE);
+  if (createdOut < minReceived) {
+    return fail("worse_rate", `The order would pay about ${createdOut} SOL instead of the ${approvedOut} SOL you approved (more than ${XCHAIN_OUT_TOLERANCE * 100}% worse). Get a fresh quote.`);
+  }
+  const fees = [serviceFeeFraction(approved.quote), serviceFeeFraction(created.quote)].filter((f): f is number => f !== null);
+  const serviceFee = fees.length ? Math.max(...fees) : null;
+  if (serviceFee !== null && serviceFee > XCHAIN_MAX_SERVICE_FEE) {
+    return fail("fee_too_high", `Fees on this route are about ${(serviceFee * 100).toFixed(1)}% of your TON, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`);
   }
   return { ok: true, minReceived, expectedOut: createdOut, serviceFee };
 }
