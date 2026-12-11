@@ -17,6 +17,7 @@ import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
+import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
@@ -194,6 +195,8 @@ export function TonHome() {
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
             <span>{TON_OWN_ADDRESS_NOTE}</span>
           </p>
+
+          <TonConnectApps solAddress={solAddress} tonAddress={ton!} />
 
           <div className="mt-6 flex items-center justify-between gap-2">
             <SectionLabel>Recent activity</SectionLabel>

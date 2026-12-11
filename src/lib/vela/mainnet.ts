@@ -49,8 +49,13 @@ import {
   removeSealed,
   sealSecret,
   sealedFor,
+  openBlob,
+  sealBlob,
   sealedMultichainAddresses,
+  sealedSignTonConnect,
   sealedSignTonJetton,
+  sealedSignTonProof,
+  sealedTonConnectAccount,
   sealedSignTonTransfer,
   startKeyring,
   unlockWithFaceId,
@@ -65,7 +70,8 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import type { MultichainAddresses, SignedTonTransfer, TonJettonArgs, TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply };
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
 export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
@@ -714,6 +720,67 @@ export async function signTonJetton(args: TonJettonArgs): Promise<SignedTonTrans
   const signed = await sealedSignTonJetton(mk, sealed, args);
   if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
   return signed;
+}
+
+/* ---------------- TON Connect (Telegram beta) ---------------- */
+
+/** The gates every TON Connect key path shares, copied from signTonTransfer: unlocked, active, phrase. */
+function unlockedPhraseWallet() {
+  const kp = getSession();
+  const active = activeWallet(localStorage);
+  if (!kp || !active || kp.publicKey.toBase58() !== active.address) throw new Error("Unlock your wallet first. Nothing was sent.");
+  if (active.kind !== "mnemonic") throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
+  const mk = getMasterKey();
+  const sealed = mk ? sealedFor(localStorage, active.address) : null;
+  if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
+  return { mk, sealed, address: active.address };
+}
+function stillActive(address: string): void {
+  if (getSession()?.publicKey.toBase58() !== address) throw new Error("The wallet changed while signing. Nothing was sent.");
+}
+
+/** Public TON Connect account for the unlocked phrase wallet. */
+export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { solAddress: string }> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const account = await sealedTonConnectAccount(mk, sealed);
+  stillActive(address);
+  return { ...account, solAddress: address };
+}
+
+/** Sign one ton_proof for the unlocked phrase wallet only. */
+export async function signTonProof(args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const proof = await sealedSignTonProof(mk, sealed, args);
+  stillActive(address);
+  return proof;
+}
+
+/**
+ * The keystore payload policy, for the approval sheet. Display and enforcement are the same
+ * function: the signer runs it again on the exact values it signs.
+ */
+export { decodeTonConnectMessages };
+
+/** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
+export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignTonConnect(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
+
+const TON_CONNECT_PURPOSE = "solportal.ton-connect.sessions.v1";
+
+/** Seal the TON Connect session list under the unlocked master key. Locked means no sessions, by design. */
+export async function sealTonConnectData(plain: string): Promise<{ iv: string; ct: string }> {
+  const mk = getMasterKey();
+  if (!mk) throw new Error("Unlock SolPortal to continue.");
+  return sealBlob(mk, TON_CONNECT_PURPOSE, plain);
+}
+export async function openTonConnectData(blob: { iv: string; ct: string }): Promise<string> {
+  const mk = getMasterKey();
+  if (!mk) throw new Error("Unlock SolPortal to continue.");
+  return openBlob(mk, TON_CONNECT_PURPOSE, blob);
 }
 
 /* ---------------- RPC ---------------- */
