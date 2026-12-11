@@ -144,19 +144,11 @@ export function cleanHandle(input: string | null | undefined): string | null {
   return /^[A-Za-z0-9_]{1,15}$/.test(v) ? `@${v}` : null;
 }
 
-/** X share intent with neutral text. The link is the only thing that carries the secret. */
-export function shareOnXUrl(link: string, handle?: string | null): string {
-  const h = cleanHandle(handle);
-  const text = `${h ? `${h} ` : ""}I sent you crypto with a SolPortal claim link. Open it to claim.`;
-  return `https://x.com/intent/post?text=${encodeURIComponent(text)}&url=${encodeURIComponent(link)}`;
-}
-
-export const X_DM_TEXT = "I sent you crypto with SolPortal. Open this link to claim it:";
-
-/** X DM compose with neutral text and the link. Opened in a new tab only; nothing is sent to a server. */
-export function sendInXDmUrl(link: string): string {
-  return `https://x.com/messages/compose?text=${encodeURIComponent(`${X_DM_TEXT} ${link}`)}`;
-}
+/*
+ * Audit (Dec 11): no X share intent / X DM compose URL is built for a claim link. The link carries
+ * the claim seed in its #fragment (a bearer secret), and putting it in an x.com URL would hand it to
+ * X (and to anyone who sees the post). The UI offers Copy link only; the user pastes it privately.
+ */
 
 /* ---------------- amounts and limits ---------------- */
 

@@ -22,11 +22,15 @@ import {
   parseStakeMeta,
   parseNonceAuthority,
   isUninitializedStake,
+  isUninitializedNonce,
   parseTokenAccountState,
+  parseVoteWithdrawer,
+  stakeFullyMine,
   stakeIsMine,
   stakeStateRisks,
   STAKE_PROGRAM_ID,
   stateChangeRisks,
+  VOTE_PROGRAM_ID,
   type StakeMeta,
   type TokenAccountState,
   type TxRisk,
@@ -43,6 +47,20 @@ export const MEMO_PROGRAMS = new Set(["MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfc
 export const SIM_WATCH_CHUNK = 40;
 /** Most simulations one preview runs to watch the signer's accounts (4 x 40 covers any real transaction). */
 export const MAX_SIM_RUNS = 4;
+/**
+ * Audit Dec 11 (fail closed): the simulation did not report the signer's balance after the
+ * transaction, so the SOL leaving the wallet can't be measured. Mainnet refuses to sign.
+ */
+export const SIGNER_POST_MISSING_MESSAGE =
+  "the simulation did not return your wallet's balance after this transaction (or it would empty your wallet), so SolPortal can't check what leaves it";
+/** The RPC returned fewer simulated accounts than were asked for. */
+export const SIM_ACCOUNTS_MISSING_MESSAGE = "the simulation did not return every account SolPortal asked to check";
+/**
+ * Audit Dec 11 (CPI vote / TransferWithSeed / uninitialized nonce): SOL left accounts this wallet
+ * signs for or may control in ways SolPortal does not model, and did not all come back to the wallet.
+ */
+export const UNMODELED_OUTFLOW_MESSAGE =
+  "SOL leaves an account your wallet controls or signs for (a vote account, an account derived from your wallet, or an unused nonce account) in a way SolPortal can't follow";
 /** getMultipleAccounts limit per call (RPC proxy RPC_MAX_ACCOUNT_KEYS). */
 const MULTIPLE_ACCOUNTS_CHUNK = 100;
 
@@ -230,7 +248,11 @@ export async function summarizeTx(
   const numSignatures = msg.header.numRequiredSignatures;
 
   // Audit H2: every writable account, static or loaded from a lookup table (`all` includes both).
-  const writable = all.filter((k, i) => msg.isAccountWritable(i) && !k.equals(signer));
+  const writableIdxs = all.map((_, i) => i).filter((i) => msg.isAccountWritable(i) && !all[i]!.equals(signer));
+  const writable = writableIdxs.map((i) => all[i]!);
+  // Writable accounts that sign this transaction (other than the wallet): a System account that
+  // signs can be debited by its own signer, which is not this wallet.
+  const writableSigns = writableIdxs.map((i) => msg.isAccountSigner(i));
   const unavailable = (err: unknown): TxSummary => {
     warnings.push(`Simulation unavailable: the ${label} RPC returned an error.`);
     return {
@@ -299,7 +321,13 @@ export async function summarizeTx(
     // controls, and uninitialized stake accounts (they may hold SOL the user put there earlier).
     const nonceMine = owner === SYSTEM_PROGRAM_B58 && data ? parseNonceAuthority(data) === signerB58 : false;
     const uninitStake = owner === STAKE_PROGRAM_ID && data ? isUninitializedStake(data) : false;
-    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58) || nonceMine || uninitStake) mineIdx.push(i);
+    // Audit Dec 11: accounts SOL can leave through the wallet's signature without a decoded
+    // instruction (via CPI): vote accounts it may withdraw from, unused nonce accounts, and plain
+    // System accounts that don't sign (only an address derived from a signer, or a program PDA, can lose SOL).
+    const voteMaybeMine = owner === VOTE_PROGRAM_ID && data ? (parseVoteWithdrawer(data) ?? signerB58) === signerB58 : false;
+    const uninitNonce = owner === SYSTEM_PROGRAM_B58 && data ? isUninitializedNonce(data) : false;
+    const plainSystem = owner === SYSTEM_PROGRAM_B58 && data !== null && data.length === 0 && (info?.lamports ?? 0) > 0 && !writableSigns[i - 1];
+    if ((tok && tok.owner === signerB58) || stakeIsMine(preStakeOf(i), signerB58) || nonceMine || uninitStake || voteMaybeMine || uninitNonce || plainSystem) mineIdx.push(i);
     else otherIdx.push(i);
   }
   // Fill the first simulation with other writable accounts while there is room (inflows, new
@@ -349,13 +377,27 @@ export async function summarizeTx(
       simulation = { ok: false, error: JSON.stringify(failed.err), logs: failed.logs ?? [] };
       warnings.push(`Simulation failed: this transaction would probably fail on ${label}.`);
     } else {
+      // Audit Dec 11 (fail closed): an RPC answer missing accounts is not read as "no change".
+      let accountsMissing = runs.length * SIM_WATCH_CHUNK < watch.length;
       const postAccounts = runs.flatMap((r, ri) => {
         const want = Math.min(SIM_WATCH_CHUNK, watch.length - ri * SIM_WATCH_CHUNK);
-        const got = r.accounts ?? [];
-        return Array.from({ length: want }, (_, j) => got[j] ?? null);
+        const got = r.accounts;
+        if (!Array.isArray(got) || got.length < want) accountsMissing = true;
+        return Array.from({ length: want }, (_, j) => got?.[j] ?? null);
       });
       const preLamports = pre[0]?.lamports ?? 0;
-      const postLamports = postAccounts[0]?.lamports ?? preLamports;
+      // The signer's post-state must be there. A null post-state means the RPC left it out or the
+      // wallet would be emptied; either way the outflow can't be read, so refuse (was: no change).
+      const signerPostMissing = !postAccounts[0] && !!pre[0];
+      const postLamports = postAccounts[0]?.lamports ?? 0;
+      if (accountsMissing) simRisks.push({ level: "danger", kind: "unverifiable", message: SIM_ACCOUNTS_MISSING_MESSAGE });
+      if (signerPostMissing) simRisks.push({ level: "danger", kind: "unverifiable", message: SIGNER_POST_MISSING_MESSAGE, account: signerB58 });
+      const signerSigns = (i: number) => {
+        const at = all.findIndex((k) => k.equals(watch[i]!));
+        return at >= 0 && msg.isAccountSigner(at);
+      };
+      // SOL that left accounts the wallet may control in ways not decoded here (vote, derived, unused nonce).
+      let unmodeledDown = 0;
       const tokenChanges: TokenChange[] = [];
       let stakeDown = 0;
       let stakeUp = 0;
@@ -369,6 +411,34 @@ export async function summarizeTx(
         const afterStake = after && after.owner === STAKE_PROGRAM_ID && afterBytes ? parseStakeMeta(afterBytes) : null;
         // Pre-funded uninitialized stake account initialized for someone else (audit H3 residual).
         const beforeData = before ? new Uint8Array(before.data) : null;
+        const beforeOwner = before?.owner.toBase58();
+        // Vote accounts the wallet may withdraw from (or whose layout can't be read).
+        if (before && beforeOwner === VOTE_PROGRAM_ID && beforeData && (parseVoteWithdrawer(beforeData) ?? signerB58) === signerB58) {
+          const afterWithdrawer = after && after.owner === VOTE_PROGRAM_ID && afterBytes ? parseVoteWithdrawer(afterBytes) : null;
+          if (after && parseVoteWithdrawer(beforeData) === signerB58 && afterWithdrawer !== signerB58) {
+            simRisks.push({ level: "danger", kind: "vote-authority", message: `After this transaction you would no longer control vote account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)}.`, account: key.toBase58(), to: afterWithdrawer ?? undefined });
+          }
+          const a = after?.lamports ?? 0;
+          if (a < before.lamports) unmodeledDown += before.lamports - a;
+          return;
+        }
+        // Unused (uninitialized) nonce accounts: no authority yet, so SOL in them is presumed the wallet's.
+        if (before && beforeOwner === SYSTEM_PROGRAM_B58 && beforeData && isUninitializedNonce(beforeData)) {
+          const authAfter = after && after.owner === SYSTEM_PROGRAM_B58 && afterBytes ? parseNonceAuthority(afterBytes) : null;
+          if (authAfter && authAfter !== signerB58) {
+            simRisks.push({ level: "danger", kind: "nonce-authority", message: `After this transaction ${authAfter.slice(0, 4)}…${authAfter.slice(-4)} would control nonce account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)} and the SOL in it.`, account: key.toBase58(), to: authAfter });
+          }
+          const a = after?.lamports ?? 0;
+          if (a < before.lamports) unmodeledDown += before.lamports - a;
+          return;
+        }
+        // Plain System accounts that don't sign can only lose SOL through a signer's seed
+        // (TransferWithSeed) or a program's PDA signature.
+        if (before && beforeOwner === SYSTEM_PROGRAM_B58 && beforeData && beforeData.length === 0 && !signerSigns(i)) {
+          const a = after?.lamports ?? 0;
+          if (a < before.lamports) unmodeledDown += before.lamports - a;
+          return;
+        }
         if (before && before.owner.toBase58() === STAKE_PROGRAM_ID && beforeData && isUninitializedStake(beforeData) && afterStake && afterStake.withdrawer !== signerB58) {
           simRisks.push({ level: "danger", kind: "stake-authority", message: `After this transaction ${afterStake.withdrawer.slice(0, 4)}…${afterStake.withdrawer.slice(-4)} could withdraw stake account ${key.toBase58().slice(0, 4)}…${key.toBase58().slice(-4)} and the SOL already in it.`, account: key.toBase58(), to: afterStake.withdrawer });
           stakeDown += before.lamports;
@@ -389,10 +459,15 @@ export async function summarizeTx(
         }
         if (stakeIsMine(beforeStake, signerB58) || stakeIsMine(afterStake, signerB58)) {
           simRisks.push(...stakeStateRisks(key.toBase58(), beforeStake, afterStake, signerB58));
-          const b = beforeStake?.withdrawer === signerB58 ? (before?.lamports ?? 0) : 0;
+          // A pre-funded uninitialized stake account already counted as the wallet's SOL: initializing
+          // it is not new value, so it can't offset SOL leaving other accounts.
+          const preUninit = before && before.owner.toBase58() === STAKE_PROGRAM_ID && beforeData && isUninitializedStake(beforeData);
+          const b = beforeStake?.withdrawer === signerB58 || preUninit ? (before?.lamports ?? 0) : 0;
           const a = afterStake?.withdrawer === signerB58 ? (after?.lamports ?? 0) : 0;
           if (a < b) stakeDown += b - a;
-          else stakeUp += a - b;
+          // Audit Dec 11 (stake netting): SOL arriving in a stake account only offsets outflows when
+          // the wallet alone controls it (staker + withdrawer, no foreign lockup custodian).
+          else if (stakeFullyMine(afterStake, signerB58)) stakeUp += a - b;
           return;
         }
         const beforeTok: TokenAccountState | null =
@@ -411,7 +486,19 @@ export async function summarizeTx(
       });
       await addDecimals(connection, tokenChanges);
       // The simulated post-state already has the network fee deducted (verified on devnet).
+      // A missing signer post-state reads as the wallet emptied (worst case), on top of the danger above.
       const solDelta = (postLamports - preLamports) / 1e9;
+      // Audit Dec 11 (CPI vote / TransferWithSeed / unused nonce): SOL leaving those accounts must
+      // all come back to the wallet itself (net of what left its stake / nonce accounts); otherwise
+      // SolPortal can't tell where it went, so it refuses (fail closed).
+      if (unmodeledDown > 0) {
+        const feeLamports = signerIsFeePayer ? Math.round(feeSol * 1e9) : 0;
+        const walletGain = postLamports - preLamports + feeLamports;
+        if (walletGain < unmodeledDown + Math.max(0, stakeDown - stakeUp)) {
+          simRisks.push({ level: "danger", kind: "unmodeled-outflow", message: UNMODELED_OUTFLOW_MESSAGE });
+        }
+        stakeDown += unmodeledDown;
+      }
       // SOL that left the signer's stake accounts net of what moved into its other stake accounts.
       // Withdrawals to the signer itself show up as a positive solDelta and cancel out in capStatus.
       const stakeOutSol = Math.max(0, stakeDown - stakeUp) / 1e9;

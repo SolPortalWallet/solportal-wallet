@@ -71,3 +71,16 @@ describe("M1 web bridge: fresh check before signing", () => {
     assert.throws(() => assertFreshVerdict(capVerdict([]), shown, false, 1, 0));
   });
 });
+
+describe("audit Dec 11 web bridge: opaque programs need an explicit acknowledgement", () => {
+  it("a simulated transaction calling an unknown program needs the ack; known programs don't", () => {
+    const unknown = capVerdict([summary(-0.01, { programs: ["9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin"] })]);
+    assert.equal(unknown.needsAck, true);
+    assert.equal(unknown.unknownPrograms, true);
+    assert.equal(unknown.blockedReason, null);
+    const known = capVerdict([summary(-0.01, { programs: ["11111111111111111111111111111111", "ComputeBudget111111111111111111111111111111"] })]);
+    assert.equal(known.needsAck, false);
+    assert.equal(known.unknownPrograms, false);
+    assert.throws(() => assertFreshVerdict(unknown, known, false, 1, 1), new RegExp(APPROVAL_CHANGED_MESSAGE.slice(0, 20)));
+  });
+});

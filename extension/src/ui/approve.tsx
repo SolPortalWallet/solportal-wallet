@@ -3,7 +3,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, NETWORKS, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, NETWORKS, OPAQUE_PROGRAM_MESSAGE, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
 import { api, short } from "./api.ts";
@@ -118,6 +118,7 @@ function App() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [ackSim, setAckSim] = useState(false);
+  const [ackPrograms, setAckPrograms] = useState(false);
 
   const load = () => api<GetResult>({ type: "approval:get", id }).then(setData, (e) => setError(e.message));
   useEffect(() => {
@@ -138,7 +139,7 @@ function App() {
     setBusy(true);
     setError("");
     try {
-      await api({ type: "approval:decide", id, approve, ackSimFailure: approve && ackSim });
+      await api({ type: "approval:decide", id, approve, ackSimFailure: approve && ackSim, ackUnknownPrograms: approve && ackPrograms });
       window.close();
     } catch (e) {
       setError((e as Error).message);
@@ -178,6 +179,8 @@ function App() {
   const overCap = caps.some((c) => c.overCap) || batch.overCap;
   const blocked = caps.some((c) => c.blocked.length > 0);
   const needsSimAck = caps.some((c) => c.needsSimAck);
+  const needsProgramAck = caps.some((c) => c.needsProgramAck);
+  const unknownPrograms = [...new Set(caps.flatMap((c) => c.unknownPrograms ?? []))];
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
   const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
@@ -185,7 +188,7 @@ function App() {
   // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
   const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
   const approveDisabled =
-    busy || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || domainBlocked || (needsSimAck && !ackSim);
+    busy || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || domainBlocked || (needsSimAck && !ackSim) || (needsProgramAck && !ackPrograms);
   return (
     <Shell network={network}>
       <div className={`netbanner ${network}`} data-testid="network-banner">
@@ -264,6 +267,18 @@ function App() {
           <label className="check">
             <input type="checkbox" checked={ackSim} onChange={(e) => setAckSim(e.target.checked)} />
             I understand the risk and want to approve without a successful simulation.
+          </label>
+        </div>
+      )}
+      {isMainnet && needsProgramAck && !overCap && !blocked && (
+        <div className="card warn" data-testid="program-warning" role="alert">
+          <p className="limit">⚠ {OPAQUE_PROGRAM_MESSAGE}.</p>
+          {unknownPrograms.map((id) => (
+            <p className="muted mono" key={id}>Program {short(id, 6)}</p>
+          ))}
+          <label className="check">
+            <input type="checkbox" checked={ackPrograms} onChange={(e) => setAckPrograms(e.target.checked)} />
+            I trust this site and want to approve a transaction that calls a program SolPortal doesn't know.
           </label>
         </div>
       )}

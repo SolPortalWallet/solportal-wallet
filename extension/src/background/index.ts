@@ -347,7 +347,7 @@ function domainRiskOf(p: Pending): Promise<DomainRisk> {
 }
 
 /** Mainnet beta checks, enforced here as well as in the approval window. */
-async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise<void> {
+async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean, ackUnknownPrograms = false): Promise<void> {
   if (p.network !== "mainnet") return;
   const m = p.params.method;
   if (
@@ -385,10 +385,12 @@ async function enforceMainnetLimits(p: Pending, ackSimFailure: boolean): Promise
     if (st.overCap) throw new Error(st.reason ?? OVER_CAP_MESSAGE);
     if (st.needsSimAck && !ackSimFailure)
       throw new Error("This transaction couldn't be fully checked: tick the confirm box to approve anyway.");
+    if (st.needsProgramAck && !ackUnknownPrograms)
+      throw new Error("This transaction calls a program SolPortal doesn't know: tick the confirm box to approve anyway.");
   }
 }
 
-async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
+async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = false): Promise<unknown> {
   const kp = await sessionKeypair();
   if (!kp) throw new Error("Wallet is locked");
   const now = await currentNetwork();
@@ -413,7 +415,7 @@ async function approve(p: Pending, ackSimFailure = false): Promise<unknown> {
           : `Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`,
       );
   }
-  await enforceMainnetLimits(p, ackSimFailure);
+  await enforceMainnetLimits(p, ackSimFailure, ackUnknownPrograms);
   const connection = connectionFor(p.network);
   const params = p.params;
   switch (params.method) {
@@ -463,7 +465,7 @@ type UiMsg =
   | { type: "ui:reset" }
   | { type: "approval:get"; id: string }
   | { type: "approval:summary"; id: string }
-  | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean };
+  | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean; ackUnknownPrograms?: boolean };
 
 async function handleUi(msg: UiMsg): Promise<unknown> {
   switch (msg.type) {
@@ -612,7 +614,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       } else {
         await touch();
         try {
-          const result = await approve(p, !!msg.ackSimFailure);
+          const result = await approve(p, !!msg.ackSimFailure, !!msg.ackUnknownPrograms);
           await chrome.storage.session.remove(`pending:${p.id}`);
           await deliver(p, { ok: true, result });
         } catch (err) {

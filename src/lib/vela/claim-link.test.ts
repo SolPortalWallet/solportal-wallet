@@ -5,10 +5,8 @@ import { Connection, Keypair, PublicKey, SystemProgram, Transaction, Transaction
 import {
   CLAIM_CAP_LAMPORTS,
   CLAIM_DEVNET_ONLY_MESSAGE,
-  X_DM_TEXT,
   assertClaimNetworkAllowed,
   claimNetworkAllowed,
-  sendInXDmUrl,
   SWEEP_FEE_LAMPORTS,
   SWEEP_FEE_RESERVE_LAMPORTS,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
@@ -27,7 +25,6 @@ import {
   fundPlan,
   newClaimSeed,
   parseAmountRaw,
-  shareOnXUrl,
   sweepSolLamports,
   type SweepPlan,
 } from "./claim-link.ts";
@@ -92,17 +89,13 @@ test("referral flag off (default): claim links carry no ref", () => {
   assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij")).searchParams.get("ref"), "sp-abcdefghij");
 });
 
-test("Send in X DM: compose URL with neutral text and the link, nothing else", () => {
-  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
-  const link = buildClaimUrl(frag);
-  const dm = new URL(sendInXDmUrl(link));
-  assert.equal(dm.origin + dm.pathname, "https://x.com/messages/compose");
-  assert.deepEqual([...dm.searchParams.keys()], ["text"]);
-  assert.equal(dm.searchParams.get("text"), `${X_DM_TEXT} ${link}`);
-  assert.equal(X_DM_TEXT, "I sent you crypto with SolPortal. Open this link to claim it:");
-  assert.ok(!/free|earn|only|first|guarantee/i.test(X_DM_TEXT));
-  // The secret is only ever inside the link part of the message.
-  assert.equal(dm.searchParams.get("text")!.split(frag).length, 2);
+test("claim links are never put in an X share or DM URL (the #seed is a bearer secret)", async () => {
+  const mod = (await import("./claim-link.ts")) as Record<string, unknown>;
+  assert.equal(mod.shareOnXUrl, undefined);
+  assert.equal(mod.sendInXDmUrl, undefined);
+  assert.equal(mod.X_DM_TEXT, undefined);
+  const page = (await import("node:fs")).readFileSync(new URL("../../components/vela/claim-links-page.tsx", import.meta.url), "utf8");
+  assert.ok(!/shareOnXUrl|sendInXDmUrl|x\.com\/messages\/compose|intent\/post/.test(page));
 });
 
 /* ---------------- devnet-only (VITE_CLAIM_LINKS_MAINNET off) ---------------- */
@@ -160,16 +153,8 @@ test("mainnet off: claiming a c1m link is refused before any RPC call", async ()
   assert.equal(prepared.sim.ok, true);
 });
 
-test("Share on X text is neutral and the secret appears only inside the link", () => {
-  const frag = encodeClaimFragment({ network: "mainnet", seed: newClaimSeed() });
-  const link = buildClaimUrl(frag);
-  const intent = new URL(shareOnXUrl(link, "@friend_1"));
-  assert.equal(intent.hostname, "x.com");
-  const text = intent.searchParams.get("text") ?? "";
-  assert.ok(!text.includes(frag));
-  assert.ok(text.startsWith("@friend_1 "));
-  assert.ok(!/free|earn|only|first/i.test(text));
-  assert.equal(intent.searchParams.get("url"), link);
+test("cleanHandle keeps X's handle rules", () => {
+  assert.equal(cleanHandle("@friend_1"), "@friend_1");
   assert.equal(cleanHandle("not a handle!"), null);
 });
 
