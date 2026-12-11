@@ -80,6 +80,7 @@ import { writePreference } from "@/lib/vela/network";
 import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
+import { useVisibility } from "@/lib/telegram/mode";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
@@ -966,6 +967,7 @@ function Setup({
 function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: ReactNode; sec: SecurityState }) {
   // "Take me to Swap": remembered while locked, read once by MainnetPage the moment it unlocks.
   const [toSwap, setToSwap] = useState(() => hasSwapAfterUnlock());
+  const show = useVisibility();
   // Leaving the lock screen without unlocking drops the request (unlocking consumes it first).
   useEffect(() => () => clearSwapAfterUnlock(), []);
   function toggleSwap() {
@@ -979,6 +981,7 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
       <div className="px-5 pt-4 pb-10">
         {switcher}
         <MainnetUnlock variant="page" purpose="use it" />
+        {show.solanaSwap ? (
         <button
           type="button"
           onClick={toggleSwap}
@@ -990,6 +993,7 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
         >
           <ArrowLeftRight className="size-4" aria-hidden /> {toSwap ? "Opens Swap after unlock" : "Go to Swap after unlock"}
         </button>
+        ) : null}
         <p className="mt-4 text-xs text-pretty text-muted">SolPortal locks after 15 minutes without use, when you tap the lock, and every time the app reloads.</p>
         <RemoveWallet
           wallet={wallet}
@@ -1085,6 +1089,8 @@ function WalletScreen({
   const setToast = useVela((state) => state.setToast);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
+  // Telegram mode: no Swap / Burn / "Swap to other chains" promotion (TON-only Mini App rules).
+  const show = useVisibility();
   const market = useMarket();
   const address = keypair.publicKey.toBase58();
   const solPrice = market.tokens.SOL?.priceUsd ?? 0;
@@ -1218,7 +1224,7 @@ function WalletScreen({
             {shortAddr(address)} <Copy className="size-3.5" aria-hidden />
           </button>
           <p className="text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
-          <div className="mt-4 grid grid-cols-4 gap-1">
+          <div className={`mt-4 grid ${show.solanaSwap ? "grid-cols-4" : "grid-cols-2"} gap-1`}>
             <RoundAction
               icon={Send}
               label="Send"
@@ -1239,9 +1245,10 @@ function WalletScreen({
                 setShowQr((s) => !s);
               }}
             />
-            <RoundAction icon={ArrowLeftRight} label="Swap" onClick={swapOnMainnet} />
-            <RoundAction icon={Flame} label="Burn" ariaLabel="Burn, opens Incinerator" onClick={openIncinerator} />
+            {show.solanaSwap ? <RoundAction icon={ArrowLeftRight} label="Swap" onClick={swapOnMainnet} /> : null}
+            {show.solanaTools ? <RoundAction icon={Flame} label="Burn" ariaLabel="Burn, opens Incinerator" onClick={openIncinerator} /> : null}
           </div>
+          {show.solanaSwap ? (
           <button
             type="button"
             onClick={() => {
@@ -1259,11 +1266,12 @@ function WalletScreen({
             <span className="min-w-0 flex-1 text-sm font-medium">Swap to other chains</span>
             <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
           </button>
+          ) : null}
         </div>
 
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} /> : null}
+        {showQr ? <ReceivePanel solAddress={address} onCopySol={copy} initial={show.tonHome ? "ton" : undefined} /> : null}
 
         {sending ? (
           <SendPanel
@@ -1284,7 +1292,7 @@ function WalletScreen({
 
         {homeSheet === "receive" ? (
           <Overlay label="Receive" surface="plain" onClose={closeHomeSheet}>
-            <ReceivePanel solAddress={address} onCopySol={copy} />
+            <ReceivePanel solAddress={address} onCopySol={copy} initial={show.tonHome ? "ton" : undefined} />
           </Overlay>
         ) : null}
 

@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, Search, X } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { formatAmt, formatChangePct, formatUsd, shortAddr } from "@/lib/vela/format";
@@ -23,11 +23,25 @@ import { CardNetworkBadge, NetworkPill } from "@/components/vela/mainnet-ui";
 import { needsPlaygroundWallet, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
+import { lazyWithReload } from "@/lib/vela/chunk-reload";
+import { useVisibility } from "@/lib/telegram/mode";
+
+// Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
+// chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
+const TonHome = lazyWithReload(() => import("@/components/vela/ton-home"));
 
 export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
   const wallet = useVela((state) => state.wallet);
   const net = useWalletNetwork();
+  const show = useVisibility();
+  // Telegram mode: TON-first Home for the Mainnet Wallet (Telegram only allows TON in Mini Apps).
+  if (show.tonHome && net.mainnetAddress)
+    return (
+      <Suspense fallback={<div className="px-5 pt-5 pb-6" />}>
+        <TonHome />
+      </Suspense>
+    );
   if (watchAddress) return <WatchedHome address={watchAddress} />;
   if (net.network === "mainnet" && net.mainnetAddress) return <MainnetHome net={net} />;
   // Avoid flashing sandbox balances while the Mainnet Wallet is still being read on this device.

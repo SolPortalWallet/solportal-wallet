@@ -1,0 +1,143 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Pure parsers for toncenter v2 answers (read-only TON):
+ *   GET /api/v2/getAddressBalance?address=…   -> { ok: true, result: "<nanotons>" }
+ *   GET /api/v2/getTransactions?address=…&limit=…&archival=false -> { ok: true, result: raw.transaction[] }
+ * Anything malformed is dropped, never guessed. Message comments are not passed through (they can carry
+ * phishing links), only amounts, direction, counterparty, time and the transaction hash.
+ */
+
+export type TonTx = {
+  /** Transaction hash, hex (tonviewer.com/transaction/<hash>). */
+  hash: string;
+  lt: string;
+  /** Unix seconds. */
+  utime: number;
+  /** in: TON received; out: TON sent; other: no value moved (deploy, bounce, fee-only). */
+  direction: "in" | "out" | "other";
+  /** Value moved, nanotons, as a decimal string ("0" for other). */
+  amountNano: string;
+  /** The other side's address as toncenter gives it, or null (external message / several recipients). */
+  counterparty: string | null;
+  /** Total fee paid by this wallet, nanotons. */
+  feeNano: string;
+};
+
+const NANO = /^\d{1,40}$/;
+
+/** Nanotons from toncenter's getAddressBalance answer, or null when it isn't a usable answer. */
+export function parseToncenterBalance(json: unknown): bigint | null {
+  const j = json as { ok?: unknown; result?: unknown } | null;
+  return j?.ok === true && typeof j.result === "string" && NANO.test(j.result) ? BigInt(j.result) : null;
+}
+
+function nano(v: unknown): bigint | null {
+  if (typeof v === "string" && NANO.test(v)) return BigInt(v);
+  if (typeof v === "number" && Number.isSafeInteger(v) && v >= 0) return BigInt(v);
+  return null;
+}
+
+function addr(v: unknown): string | null {
+  return typeof v === "string" && /^[A-Za-z0-9_\-+/:]{1,80}$/.test(v) ? v : null;
+}
+
+/** toncenter v2 hashes are base64; explorers take hex. */
+export function base64ToHex(b64: string): string | null {
+  if (!/^[A-Za-z0-9+/_-]+=*$/.test(b64)) return null;
+  const std = b64.replace(/-/g, "+").replace(/_/g, "/");
+  try {
+    const bin = atob(std.padEnd(Math.ceil(std.length / 4) * 4, "="));
+    if (bin.length !== 32) return null;
+    let hex = "";
+    for (let i = 0; i < bin.length; i++) hex += bin.charCodeAt(i).toString(16).padStart(2, "0");
+    return hex;
+  } catch {
+    return null;
+  }
+}
+
+type RawMsg = { source?: unknown; destination?: unknown; value?: unknown } | null | undefined;
+type RawTx = {
+  utime?: unknown;
+  transaction_id?: { lt?: unknown; hash?: unknown };
+  fee?: unknown;
+  in_msg?: RawMsg;
+  out_msgs?: unknown;
+};
+
+/** One toncenter raw.transaction -> TonTx, or null when the shape isn't recognised. */
+export function parseToncenterTx(raw: unknown): TonTx | null {
+  const t = raw as RawTx | null;
+  if (!t || typeof t !== "object") return null;
+  const utime = typeof t.utime === "number" && Number.isSafeInteger(t.utime) && t.utime > 0 ? t.utime : null;
+  const lt = typeof t.transaction_id?.lt === "string" && /^\d{1,30}$/.test(t.transaction_id.lt) ? t.transaction_id.lt : null;
+  const hash = typeof t.transaction_id?.hash === "string" ? base64ToHex(t.transaction_id.hash) : null;
+  if (utime === null || lt === null || hash === null) return null;
+  const fee = nano(t.fee) ?? 0n;
+  const outs = Array.isArray(t.out_msgs) ? (t.out_msgs as RawMsg[]).filter((m) => m && typeof m === "object") : [];
+  const inMsg = t.in_msg && typeof t.in_msg === "object" ? t.in_msg : null;
+  const inValue = nano(inMsg?.value) ?? 0n;
+  const inSource = addr(inMsg?.source);
+
+  let direction: TonTx["direction"] = "other";
+  let amount = 0n;
+  let counterparty: string | null = null;
+  const outValue = outs.reduce((sum, m) => sum + (nano(m?.value) ?? 0n), 0n);
+  if (outs.length > 0 && outValue > 0n) {
+    direction = "out";
+    amount = outValue;
+    const dests = [...new Set(outs.map((m) => addr(m?.destination)).filter((d): d is string => d !== null))];
+    counterparty = dests.length === 1 ? dests[0]! : null;
+  } else if (inSource && inValue > 0n) {
+    direction = "in";
+    amount = inValue;
+    counterparty = inSource;
+  }
+  return { hash, lt, utime, direction, amountNano: amount.toString(), counterparty, feeNano: fee.toString() };
+}
+
+/** toncenter getTransactions answer -> newest-first list, or null when the answer isn't usable. */
+export function parseToncenterTransactions(json: unknown, limit = 20): TonTx[] | null {
+  const j = json as { ok?: unknown; result?: unknown } | null;
+  if (j?.ok !== true || !Array.isArray(j.result)) return null;
+  const out: TonTx[] = [];
+  const seen = new Set<string>();
+  for (const raw of j.result) {
+    const tx = parseToncenterTx(raw);
+    if (!tx || seen.has(tx.hash)) continue;
+    seen.add(tx.hash);
+    out.push(tx);
+  }
+  out.sort((a, b) => b.utime - a.utime || (BigInt(b.lt) === BigInt(a.lt) ? 0 : BigInt(b.lt) > BigInt(a.lt) ? 1 : -1));
+  return out.slice(0, limit);
+}
+
+/** Nanotons -> "1.5" (up to 9 decimals, trailing zeros trimmed). */
+export function formatTon(nanoStr: string): string {
+  if (!NANO.test(nanoStr)) return "—";
+  const n = BigInt(nanoStr);
+  const whole = n / 1_000_000_000n;
+  const frac = (n % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/** The browser's check of our own /api/ton-history answer: keep only well-formed rows. */
+export function parseClientTonTxs(json: unknown): TonTx[] | null {
+  const txs = (json as { txs?: unknown } | null)?.txs;
+  if (!Array.isArray(txs)) return null;
+  return txs.filter(
+    (t): t is TonTx =>
+      !!t &&
+      typeof t === "object" &&
+      typeof t.hash === "string" &&
+      /^[0-9a-f]{64}$/.test(t.hash) &&
+      typeof t.lt === "string" &&
+      typeof t.utime === "number" &&
+      (t.direction === "in" || t.direction === "out" || t.direction === "other") &&
+      typeof t.amountNano === "string" &&
+      NANO.test(t.amountNano) &&
+      typeof t.feeNano === "string" &&
+      NANO.test(t.feeNano) &&
+      (t.counterparty === null || (typeof t.counterparty === "string" && /^[A-Za-z0-9_\-+/:]{1,80}$/.test(t.counterparty))),
+  );
+}

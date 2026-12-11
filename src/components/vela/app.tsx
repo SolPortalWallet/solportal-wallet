@@ -15,6 +15,7 @@ import { useVela, type Tab } from "@/lib/vela/store";
 import { mainnetVaultPresent, showWalletApp, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
+import { useVisibility } from "@/lib/telegram/mode";
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
@@ -32,6 +33,8 @@ export function VelaApp() {
   const toast = useVela((state) => state.toast);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
+  const show = useVisibility();
+  const shownTab: Tab = show.tabs.includes(tab) ? tab : "home";
   const net = useWalletNetwork();
   // Synchronous read of the vault list (addresses only, no keys) so a mainnet-only user doesn't see
   // onboarding flash while the mainnet module loads. Read after mount to keep SSR markup stable.
@@ -64,12 +67,12 @@ export function VelaApp() {
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {inApp ? <WalletBody tab={tab} /> : <Onboarding />}
+          {inApp ? <WalletBody tab={shownTab} /> : <Onboarding />}
         </div>
-        {inApp && !browser ? <Nav tab={tab} onTab={setTab} /> : null}
+        {inApp && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
         <Sheets />
         <UpdateBar />
-        {inApp ? <BrowserView /> : null}
+        {inApp && show.dappConnections ? <BrowserView /> : null}
         {toast ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-24 z-50 rounded-control border border-line bg-surface px-4 py-3 text-sm text-fg">
             {toast}
@@ -91,10 +94,11 @@ function WalletBody({ tab }: { tab: Tab }) {
   return <MoreView />;
 }
 
-function Nav({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
+function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab: Tab) => void }) {
+  const items = TABS.filter((item) => tabs.includes(item.id));
   return (
-    <nav className="nav-safe grid grid-cols-5 border-t border-line bg-surface px-1">
-      {TABS.map((item) => {
+    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : "grid-cols-2"} border-t border-line bg-surface px-1`}>
+      {items.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
         const swap = item.id === "swap";

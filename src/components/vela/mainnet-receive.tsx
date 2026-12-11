@@ -23,7 +23,7 @@ export function QrSvg({ value }: { value: string }) {
   );
 }
 
-type ReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
+export type ReceiveChain = "sol" | "eth" | "bsc" | "btc" | "ton";
 
 type ChainInfo = { id: ReceiveChain; name: string; symbol: string; pick: (a: MultichainAddresses) => string; explorer: (addr: string) => string; note?: string };
 
@@ -41,9 +41,22 @@ const RECEIVE_CHAINS: ReadonlyArray<{ id: ReceiveChain; name: string }> = [{ id:
  * (derived on this device, never stored). Each shows its QR, a copy button, a read-only native balance
  * ("—" when unavailable) and which network may be sent there. Sending on the other chains isn't built yet.
  */
-export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; onCopySol: () => void }) {
+export function ReceivePanel({
+  solAddress,
+  onCopySol,
+  chains,
+  initial,
+}: {
+  solAddress: string;
+  onCopySol: () => void;
+  /** Networks offered (default all). Telegram mode passes ["ton"]. */
+  chains?: readonly ReceiveChain[];
+  /** Network shown first (default the first offered). */
+  initial?: ReceiveChain;
+}) {
   const setToast = useVela((s) => s.setToast);
-  const [chain, setChain] = useState<ReceiveChain>("sol");
+  const offered = chains ? RECEIVE_CHAINS.filter((c) => chains.includes(c.id)) : RECEIVE_CHAINS;
+  const [chain, setChain] = useState<ReceiveChain>(() => (initial && offered.some((c) => c.id === initial) ? initial : (offered[0]?.id ?? "sol")));
   const multi = useMultichainAddresses(solAddress, chain !== "sol");
   const info = OTHER.find((c) => c.id === chain) ?? null;
   const address = chain === "sol" ? solAddress : info && multi?.kind === "ok" ? info.pick(multi.addresses) : null;
@@ -70,9 +83,10 @@ export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; on
 
   return (
     <div className="mt-4 rounded-2xl bg-[#18181B] p-4">
-      <p className="text-xs font-medium text-muted">Your addresses</p>
+      <p className="text-xs font-medium text-muted">{offered.length === 1 ? `Your ${offered[0]!.name} address` : "Your addresses"}</p>
+      {offered.length > 1 ? (
       <HScrollFade role="tablist" aria-label="Network" fadeFrom="#18181B" className="mt-2 pb-1">
-        {RECEIVE_CHAINS.map((c) => {
+        {offered.map((c) => {
           const on = c.id === chain;
           return (
             <button
@@ -88,6 +102,7 @@ export function ReceivePanel({ solAddress, onCopySol }: { solAddress: string; on
           );
         })}
       </HScrollFade>
+      ) : null}
 
       {chain !== "sol" && multi?.kind === "no-phrase" ? (
         <p className="mt-4 rounded-2xl bg-[#0E0E10] px-3 py-3 text-xs text-muted">
