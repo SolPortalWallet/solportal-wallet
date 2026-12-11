@@ -16,6 +16,7 @@
  */
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import type { MarketCoin } from "@/lib/vela/market-coins";
+import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 
 /** Quality floor so dead or dust pools do not flood the list. Prices only, so the bar is about a real market existing, not about safety. */
 export const TON_MARKET_MIN_LIQUIDITY_USD = 1_000;
@@ -63,6 +64,11 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     const token = baseId ? tokens.get(baseId) : undefined;
     const address = asString(token?.address);
     if (!address) continue;
+    // GeckoTerminal lists one contract in more than one encoding (EQ... in one pool,
+    // UQ... or raw in another), which put FISH, ATF and PX on the phone twice. Identity
+    // is the canonical workchain + hash; an address that does not parse keeps its own
+    // lowercased string, so nothing is ever merged by symbol.
+    const identity = tonAddressIdentity(address) ?? address.toLowerCase();
     const priceUsd = num(attrs.base_token_price_usd);
     const liquidityUsd = num(attrs.reserve_in_usd);
     const vol = asRecord(attrs.volume_usd);
@@ -78,7 +84,7 @@ function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
     rows.push({
       liquidityUsd,
       coin: {
-        id: `ton:${address.toLowerCase()}`,
+        id: `ton:${identity}`,
         network: "ton",
         address,
         symbol,
@@ -123,12 +129,26 @@ export function expandedTonJettons(payloads: readonly unknown[]): MarketCoin[] {
 }
 
 /**
+ * The one native row Telegram may show. The shared feed can carry two TON natives
+ * (Instaswap lists ton.gram and ton.ton), and taking the first put GRAM at the top of
+ * a TON wallet. Telegram's own rule is ton.ton only (TON_ONLY_XCHAIN_ID), so select
+ * exactly that target; GRAM is never renamed to TON, and with no ton.ton row there is
+ * simply no native row.
+ */
+export function telegramNativeTon(coins: readonly MarketCoin[]): MarketCoin | null {
+  return coins.find((coin) => coin.network === "ton" && coin.native && coin.xchainTarget === "ton.ton") ?? null;
+}
+
+/**
  * The Telegram TON list: native TON first when the shared feed has it (its
  * cross-chain target stripped, like every Telegram row), then the expanded
  * jettons. A jetton can never take the native slot, whatever its symbol says.
  */
 export function telegramTonMarketCoins(native: MarketCoin | null, jettons: readonly MarketCoin[]): MarketCoin[] {
   const rows = jettons.filter((coin) => coin.network === "ton" && !coin.native && coin.address);
-  const head = native && native.network === "ton" && native.native ? [{ ...native, xchainTarget: null }] : [];
+  const head =
+    native && native.network === "ton" && native.native && native.xchainTarget === "ton.ton"
+      ? [{ ...native, xchainTarget: null }]
+      : [];
   return [...head, ...rows].slice(0, TON_MARKET_LIMIT);
 }

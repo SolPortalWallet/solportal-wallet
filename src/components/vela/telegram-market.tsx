@@ -1,16 +1,18 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Search, X } from "lucide-react";
-import { formatAmt, formatUsd } from "@/lib/vela/format";
+import { formatAmt } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
 import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   JETTON_READ_ONLY_COPY,
-  SOL_HOME_MINT,
+  SOL_HOME_LOGO,
+  loadSolHomeQuote,
+  telegramCoinLogo,
+  telegramPriceText,
   showSolHomeRow,
-  solHomeQuote,
   type SolHomeQuote,
   searchTelegramMarket,
   sortTelegramMarket,
@@ -21,12 +23,12 @@ import {
   tonHomeMarketRows,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
-import { IconTile, PageBar } from "@/components/vela/more-ui";
+import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
 
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
- * The Market tab is TON only; the Solana list is reached from Assets. Rules live in
+ * The Market tab is TON only; the Solana list is reached from Tools for Solana. Rules live in
  * lib/telegram/market.ts: one network, read-only TON tokens, no links out.
  * Prices are public, so locked and private-key wallets can read them; native TON
  * taps go to TON Home, which already shows unlock or the no-phrase note.
@@ -92,19 +94,11 @@ function useTelegramMarketFeed(network: TelegramMarketNetwork, tab: string, atte
   return { feed, loading };
 }
 
-function priceText(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "—";
-  if (value >= 0.01) return formatUsd(value);
-  if (value === 0) return "$0.00";
-  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
-  return `$${value.toFixed(Math.min(8, zeros + 3))}`;
-}
-
 export function TelegramMarketView() {
   return <TelegramMarket network="ton" />;
 }
 
-/** Solana prices, secondary: only opened from Assets, never a tab or a Home banner. */
+/** Solana prices, secondary: only opened from Tools for Solana, never a tab or a Home banner. */
 export function TelegramSolanaMarketPage() {
   const setMore = useVela((s) => s.setMore);
   return (
@@ -227,7 +221,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           {rows.map((coin) => (
             <li key={coin.id}>
               <button type="button" className="flex w-full items-center gap-3 px-4 py-3 text-left" onClick={() => open(coin)}>
-                <CoinMark symbol={coin.symbol} src={coin.native && network === "ton" ? "/tokens/ton.svg" : coin.image} />
+                <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
                     {coin.symbol}
@@ -236,7 +230,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block text-sm tabular-nums">{priceText(coin.priceUsd)}</span>
+                  <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span className={`block text-xs tabular-nums ${(coin.change24hPct ?? 0) < 0 ? "text-danger" : "text-muted"}`}>
                     {coin.change24hPct === null ? "—" : `${coin.change24hPct >= 0 ? "+" : ""}${coin.change24hPct.toFixed(1)}% 24h`}
                   </span>
@@ -270,7 +264,7 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
         <h2 className="text-xl font-semibold">
           {coin.symbol}{" "}
-          <span className="text-sm font-normal text-muted">{priceText(coin.priceUsd)}</span>
+          <span className="text-sm font-normal text-muted">{telegramPriceText(coin.priceUsd)}</span>
         </h2>
         <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
         <p className="mt-3 text-[15px] leading-relaxed text-muted">{JETTON_READ_ONLY_COPY}</p>
@@ -287,7 +281,7 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
  * TON only, from the Market tab's own cached trending feed, fetched only once the section
  * is near the screen. Prices are public, so locked and private-key wallets read them too.
  * Below the TON rows, an unlocked wallet also gets one secondary "Your other assets" SOL
- * row (own balance, tap to Assets); locked, loading and search states never draw it.
+ * row (own balance, tap to Tools for Solana); locked, loading and search states never draw it.
  * No sparkline: the app's 24h series are Solana mints
  * only, and a made-up line for TON would be a fake chart. Jettons stay read-only, native
  * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
@@ -405,7 +399,7 @@ export function TonHomeMarket({
                 className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left active:bg-white/5"
                 onClick={() => open(coin)}
               >
-                <CoinMark symbol={coin.symbol} src={coin.native ? "/tokens/ton.svg" : coin.image} />
+                <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-medium">
                     {coin.symbol}
@@ -418,7 +412,7 @@ export function TonHomeMarket({
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
                 <span className="shrink-0 text-right">
-                  <span className="block text-sm tabular-nums">{priceText(coin.priceUsd)}</span>
+                  <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span
                     className={`block text-xs tabular-nums ${coin.change24hPct === null ? "text-muted" : coin.change24hPct < 0 ? "text-danger" : "text-[#5fd4c4]"}`}
                   >
@@ -442,14 +436,14 @@ export function TonHomeMarket({
                   className="flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left active:bg-white/5"
                   onClick={() => setMore("assets")}
                 >
-                  <CoinMark symbol="SOL" src="/networks/sol.svg" />
+                  <CoinMark symbol="SOL" src={SOL_HOME_LOGO} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-medium">SOL</span>
                     <span className="block truncate text-xs text-muted">Solana · {sol.balanceText}</span>
                   </span>
                   <span className="shrink-0 text-right">
                     <span className="block text-sm tabular-nums">
-                      {sol.quote.priceUsd === null ? "Price unavailable" : priceText(sol.quote.priceUsd)}
+                      {sol.quoteLoading ? "Loading price…" : sol.quote.priceUsd === null ? "Price unavailable" : telegramPriceText(sol.quote.priceUsd)}
                     </span>
                     <span
                       className={`block text-xs tabular-nums ${sol.quote.change24hPct === null ? "text-muted" : sol.quote.change24hPct < 0 ? "text-danger" : "text-[#5fd4c4]"}`}
@@ -477,19 +471,23 @@ export function TonHomeMarket({
  * hook the Solana wallet uses) and one quote from the existing /api/prices cache, both
  * only once the section is near the screen and the wallet is unlocked. No polling.
  */
-function useSolHomeRow(address: string | null): { balanceText: string; quote: SolHomeQuote } {
+function useSolHomeRow(address: string | null): { balanceText: string; quote: SolHomeQuote; quoteLoading: boolean } {
   const holdings = useMainnetHoldings(address);
   const [quote, setQuote] = useState<SolHomeQuote>({ priceUsd: null, change24hPct: null });
+  const [quoteLoading, setQuoteLoading] = useState(false);
   useEffect(() => {
     if (!address) return;
     let live = true;
-    void fetch(`/api/prices?mints=${SOL_HOME_MINT}`)
-      .then((res) => (res.ok ? res.json() : null))
-      .then((body) => live && setQuote(solHomeQuote(body)))
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
+    setQuoteLoading(true);
+    void loadSolHomeQuote({
+      get: (url) => fetch(url).then((res) => (res.ok ? res.json() : null)),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    }).then((next) => {
+      if (!live) return;
+      setQuote(next);
+      setQuoteLoading(false);
+    });
+    return () => { live = false; };
   }, [address]);
   const balanceText =
     holdings.solLamports !== null
@@ -497,15 +495,19 @@ function useSolHomeRow(address: string | null): { balanceText: string; quote: So
       : holdings.loading
         ? "Loading balance…"
         : "Balance unavailable";
-  return { balanceText, quote };
+  return { balanceText, quote, quoteLoading };
 }
 
 /** Coin picture from the feed row itself, never a symbol lookup: symbols collide across chains. */
 function CoinMark({ symbol, src }: { symbol: string; src: string | null }) {
-  const [failed, setFailed] = useState(false);
+  const image = useRetryingImage(src);
   return (
     <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2 text-xs font-semibold text-accent">
-      {src && !failed ? <img src={src} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} /> : symbol.slice(0, 2)}
+      {image.src && !image.failed ? (
+        <img key={image.attempt} src={image.src} alt="" loading={src?.startsWith("/") ? "eager" : "lazy"} decoding="async" className="size-full object-cover" onError={image.onError} />
+      ) : (
+        symbol.slice(0, 2)
+      )}
     </span>
   );
 }

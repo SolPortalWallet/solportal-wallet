@@ -7,7 +7,7 @@ import { useVisibility } from "@/lib/telegram/mode";
 import { PageBar, SettingsGroup, SettingsRow } from "@/components/vela/more-ui";
 
 /**
- * Telegram mode: "Assets", the wallet's other chains, one tap from the TON Home or More. Telegram's
+ * Telegram mode: "Tools for Solana", the wallet's other chains, one tap from the TON Home or More. Telegram's
  * blockchain guidelines (https://core.telegram.org/bots/blockchain-guidelines) let a multichain TON wallet
  * send, receive, swap and stake other chains inside its own screens, so this section only opens SolPortal's
  * own in-app screens: no dApps, outside wallets, catalogs or links out.
@@ -20,7 +20,7 @@ export function TelegramAssetsPage() {
 
   return (
     <div className="pb-10" data-testid="telegram-assets">
-      <PageBar title="Assets" onBack={() => useVela.getState().setTab("home")} />
+      <PageBar title="Tools for Solana" onBack={() => useVela.getState().setTab("home")} />
       <div className="px-4">
         <SettingsGroup title="Solana">
           {show.solanaWallet ? (
@@ -28,6 +28,7 @@ export function TelegramAssetsPage() {
           ) : null}
           {show.solToTon ? (
             <SettingsRow
+              art="sol-to-ton"
               icon={Repeat}
               tone="sky"
               title="SOL → TON"
@@ -37,6 +38,7 @@ export function TelegramAssetsPage() {
           ) : null}
           {show.solanaSwap ? (
             <SettingsRow
+              art="swap"
               icon={ArrowLeftRight}
               tone="gold"
               title="Swap Solana tokens"

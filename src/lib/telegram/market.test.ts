@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
   JETTON_READ_ONLY_COPY,
@@ -114,5 +115,18 @@ describe("telegram market", () => {
     assert.deepEqual(tonHomeMarketRows(many, "BTC"), []);
     assert.deepEqual(tonHomeMarketRows(many, "SOLX"), []);
     assert.ok(tonHomeMarketRows(many, "token").length <= 20);
+  });
+
+  it("Tools for Solana: below TON banners, above TON Market, named consistently", () => {
+    const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    assert.ok(home.indexOf("TonHomeBanners") < home.indexOf("Tools for Solana"));
+    assert.ok(home.indexOf("Tools for Solana") < home.indexOf("<TonHomeMarket onNative"));
+    assert.ok(home.indexOf("ton-sol-to-ton-entry") < home.indexOf("Tools for Solana"));
+    const page = readFileSync(new URL("../../components/vela/telegram-assets.tsx", import.meta.url), "utf8");
+    assert.match(page, /title="Tools for Solana"/);
+    assert.match(page, /art="sol-to-ton"/);
+    assert.match(page, /art="swap"/);
+    const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
+    assert.match(more, /title="Tools for Solana"/);
   });
 });
