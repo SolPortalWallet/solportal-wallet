@@ -765,6 +765,7 @@ export interface RootRouteChildren {
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiTonHistoryRoute: typeof ApiTonHistoryRoute
+  ApiTonSendRoute: typeof ApiTonSendRoute
   ApiTransakSessionRoute: typeof ApiTransakSessionRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
