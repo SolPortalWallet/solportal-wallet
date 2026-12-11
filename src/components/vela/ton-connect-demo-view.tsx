@@ -3,17 +3,18 @@
  * /ton-connect-demo: a tiny test game that connects to SolPortal through the official TON
  * Connect SDK, the way a real Telegram game would. See src/lib/vela/ton-connect-demo.ts for
  * the safety shape (fixed self-only transactions, independent ton_proof verification,
- * analytics off) and docs/ton-connect-demo.md for the phone checklist. The SDK is loaded
- * with import() in an effect, so it is its own chunk on this route only — the wallet never
- * loads it. Nothing here holds keys, asks for a phrase, or sends anything on its own: every
+ * analytics off) and docs/ton-connect-demo.md for the phone checklist. The SDK is a static
+ * import of this route's own lazy chunk — the wallet never loads it, and there is no second
+ * dynamic import() in an effect that can hang silently (src/lib/vela/ton-demo-loading.ts). Nothing here holds keys, asks for a phrase, or sends anything on its own: every
  * request needs a tap here and an approval (or a refusal) in SolPortal.
  */
 import { useEffect, useRef, useState } from "react";
-import type { TonConnect, Wallet } from "@tonconnect/sdk";
+import { CHAIN, TonConnect, type Wallet } from "@tonconnect/sdk";
 import {
   TON_DEMO_UNIVERSAL_LINK, TON_DEMO_WALLET_SOURCE, buildTonDemoTransaction, newTonDemoProofPayload,
   tonDemoConnectorOptions, verifyTonDemoProof, type TonDemoTxKind,
 } from "@/lib/vela/ton-connect-demo";
+import { TON_DEMO_CONNECT_ID, TON_DEMO_RESTORE_TIMEOUT_MS, TON_DEMO_STUCK_ID, withTonDemoTimeout } from "@/lib/vela/ton-demo-loading";
 
 /** The pending proof payload survives a phone killing this tab while Telegram is in front. */
 const CHALLENGE_KEY = "solportal.ton-demo.proof-payload";
@@ -30,6 +31,8 @@ export function TonConnectDemoView() {
   const connectorRef = useRef<TonConnect | null>(null);
   const usedPayloads = useRef(new Set<string>());
   const [ready, setReady] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [proof, setProof] = useState<string>("Not checked yet.");
   const [log, setLog] = useState<string[]>([]);
@@ -41,34 +44,43 @@ export function TonConnectDemoView() {
   const note = (line: string) => setLog((l) => [...l.slice(-39), `${new Date().toLocaleTimeString()} — ${line}`]);
 
   useEffect(() => {
+    // Hydration happened, so the non-React watchdog note (if it already fired) goes away.
+    const stuck = document.getElementById(TON_DEMO_STUCK_ID);
+    if (stuck) stuck.hidden = true;
     let off: (() => void) | undefined;
-    let live = true;
-    void (async () => {
-      try {
-        const { TonConnect: Connector, CHAIN } = await import("@tonconnect/sdk");
-        if (!live || connectorRef.current) return;
-        const connector = new Connector(tonDemoConnectorOptions());
-        connector.setConnectionNetwork(CHAIN.MAINNET);
-        connectorRef.current = connector;
-        off = connector.onStatusChange(
-          (next) => {
-            setWallet(next);
-            if (!next) { setProof("Not checked yet."); note("Disconnected."); return; }
-            note(`Connected: ${next.account.address} (${next.device.appName}, network ${next.account.chain}).`);
-            void checkProof(next);
-          },
-          (e) => note(`Connect failed or was declined — ${errText(e)}`),
-        );
-        setReady(true);
-        await connector.restoreConnection();
-      } catch (e) {
-        note(`The TON Connect SDK couldn't start — ${errText(e)}`);
-      }
-    })();
-    return () => { live = false; off?.(); };
-    // One connector for the page; note/checkProof read refs and setters only.
+    try {
+      // Reused on a remount, but always re-subscribed below: an early return here is how a
+      // page ends up with a connector nobody is listening to.
+      const fresh = !connectorRef.current;
+      const connector = connectorRef.current ?? new TonConnect(tonDemoConnectorOptions());
+      connector.setConnectionNetwork(CHAIN.MAINNET);
+      connectorRef.current = connector;
+      off = connector.onStatusChange(
+        (next) => {
+          setWallet(next);
+          if (!next) { setProof("Not checked yet."); note("Disconnected."); return; }
+          note(`Connected: ${next.account.address} (${next.device.appName}, network ${next.account.chain}).`);
+          void checkProof(next);
+        },
+        (e) => note(`Connect failed or was declined — ${errText(e)}`),
+      );
+      setLoadError(null);
+      setReady(true);
+      // Ready first: a slow or hung restore must never block Connect, and it is reported.
+      if (fresh)
+        void withTonDemoTimeout(connector.restoreConnection(), TON_DEMO_RESTORE_TIMEOUT_MS, "Session restore")
+          .catch((e) => note(`No session restored — ${errText(e)} You can still connect.`));
+    } catch (e) {
+      connectorRef.current = null;
+      setReady(false);
+      setLoadError(errText(e));
+      note(`The TON Connect SDK couldn't start — ${errText(e)}`);
+    }
+    return () => { off?.(); };
+    // One connector for the page (retry bumps `attempt` only after a failed start);
+    // note/checkProof read refs and setters only.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [attempt]);
 
   async function checkProof(next: Wallet) {
     const expected = sessionStorage.getItem(CHALLENGE_KEY);
@@ -185,9 +197,32 @@ export function TonConnectDemoView() {
               Opens SolPortal in Telegram with a fresh ton_proof challenge. To test declining, tap Decline
               in SolPortal and come back — this page should say so, and stay disconnected.
             </p>
-            <button type="button" className={`${button} mt-3`} disabled={!ready} onClick={connect}>
-              {ready ? "Connect SolPortal" : "Loading the TON Connect SDK…"}
+            <button
+              type="button"
+              id={TON_DEMO_CONNECT_ID}
+              data-state={ready ? "ready" : loadError ? "error" : "loading"}
+              className={`${button} mt-3`}
+              disabled={!ready}
+              onClick={connect}
+            >
+              {ready ? "Connect SolPortal" : loadError ? "The TON Connect SDK couldn't start" : "Loading the TON Connect SDK…"}
             </button>
+            {loadError ? (
+              <>
+                <p className="mt-2 text-sm text-muted">{loadError}</p>
+                <button type="button" className={`${ghost} mt-2`} onClick={() => { setLoadError(null); setAttempt((a) => a + 1); }}>
+                  Try again
+                </button>
+              </>
+            ) : null}
+            {/* Revealed only by the inline watchdog if hydration itself never runs. */}
+            <div id={TON_DEMO_STUCK_ID} hidden className="mt-3 text-sm">
+              <p className="text-muted">
+                This page didn't finish loading — likely a stale copy from before an update, or a
+                blocked download. Nothing was sent and no wallet was touched.
+              </p>
+              <a className={`${ghost} mt-2 block text-center`} href="/ton-connect-demo">Reload the demo</a>
+            </div>
             {connectLink ? <a className={`${ghost} mt-2 block text-center`} href={connectLink}>Still here? Open SolPortal</a> : null}
           </>
         )}
