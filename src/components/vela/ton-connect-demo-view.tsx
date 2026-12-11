@@ -155,13 +155,16 @@ export function TonConnectDemoView() {
 
   const button = "w-full rounded-xl bg-accent px-4 py-3 font-semibold text-on-accent disabled:opacity-50";
   const ghost = "w-full rounded-xl border border-line bg-surface px-4 py-3 font-semibold text-fg disabled:opacity-50";
+  // Addresses, proof results and SDK errors are long unbroken strings: wrap them in full
+  // (never cut short — reviewers need the whole address) and let grid/flex items shrink.
+  const longText = "min-w-0 break-all [overflow-wrap:anywhere]";
   return (
     <main className="mx-auto min-h-dvh w-full max-w-lg px-4 py-8 text-fg">
       <div className="flex items-center gap-3">
         <span className="relative block size-12 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-accent/35">
           <img src="/icons/icon-512.png" alt="" width={512} height={512} className="size-full scale-[1.3] object-cover" />
         </span>
-        <div>
+        <div className="min-w-0">
           <h1 className="text-xl font-bold">Portal Coins — demo game</h1>
           <p className="text-sm text-muted">A TON Connect test for SolPortal. Not a real game, no prizes.</p>
         </div>
@@ -183,9 +186,9 @@ export function TonConnectDemoView() {
         <h2 className="font-bold">1. Connect</h2>
         {wallet ? (
           <>
-            <p className="mt-2 break-all text-sm">Connected: {wallet.account.address}</p>
-            <p className="mt-1 text-sm text-muted">{wallet.device.appName} · network {wallet.account.chain}</p>
-            <p className="mt-2 text-sm"><strong>ton_proof:</strong> {proof}</p>
+            <p className={`mt-2 text-sm ${longText}`}>Connected: {wallet.account.address}</p>
+            <p className={`mt-1 text-sm text-muted ${longText}`}>{wallet.device.appName} · network {wallet.account.chain}</p>
+            <p className={`mt-2 text-sm ${longText}`}><strong>ton_proof:</strong> {proof}</p>
             <div className="mt-3 grid gap-2">
               <button type="button" className={ghost} onClick={() => window.location.reload()}>Test restore — reload this page</button>
               <button type="button" className={ghost} onClick={() => void connectorRef.current?.disconnect().catch((e) => note(errText(e)))}>Disconnect</button>
@@ -209,7 +212,7 @@ export function TonConnectDemoView() {
             </button>
             {loadError ? (
               <>
-                <p className="mt-2 text-sm text-muted">{loadError}</p>
+                <p className={`mt-2 text-sm text-muted ${longText}`}>{loadError}</p>
                 <button type="button" className={`${ghost} mt-2`} onClick={() => { setLoadError(null); setAttempt((a) => a + 1); }}>
                   Try again
                 </button>
@@ -267,7 +270,7 @@ export function TonConnectDemoView() {
         <h2 className="font-bold">What happened</h2>
         {log.length === 0 ? <p className="mt-2 text-sm text-muted">Nothing yet.</p> : (
           <ul className="mt-2 grid gap-1 text-sm">
-            {log.map((line, i) => <li key={i} className="break-all">{line}</li>)}
+            {log.map((line, i) => <li key={i} className={longText}>{line}</li>)}
           </ul>
         )}
       </section>
