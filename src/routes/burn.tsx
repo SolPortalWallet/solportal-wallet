@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { ExternalIncineratorView } from "@/components/vela/external-incinerator-view";
+import { BurnPage } from "@/components/vela/burn-page";
 
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Reclaim Solana Rent · Close Empty Token Accounts · SolPortal";
@@ -18,5 +18,6 @@ export const Route = createFileRoute("/burn")({
     ],
     links: [{ rel: "canonical", href: `${SITE}/burn` }],
   }),
-  component: ExternalIncineratorView,
+  component: BurnPage,
 });
+

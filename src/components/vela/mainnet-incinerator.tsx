@@ -13,6 +13,7 @@ import { tokenMetaSettled, useTokenMeta } from "@/lib/vela/use-token-meta";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetBanner, MainnetUnlock, NetworkPill, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { OutLink } from "@/components/vela/out-link";
 import { useMarket } from "@/lib/vela/use-market";
 import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
@@ -322,9 +323,9 @@ function ConfirmSheet({
                     Transaction {i + 1} · {b.plan.items.length} account{b.plan.items.length === 1 ? "" : "s"}
                   </span>
                   {st.sig ? (
-                    <a href={`https://solscan.io/tx/${st.sig}`} target="_blank" rel="noreferrer" className="flex items-center gap-1 text-xs text-[#e0b86a]">
+                    <OutLink href={`https://solscan.io/tx/${st.sig}`} copyText={st.sig} className="flex items-center gap-1 text-xs text-[#e0b86a]">
                       Solscan <ExternalLink className="size-3" />
-                    </a>
+                    </OutLink>
                   ) : null}
                 </li>
               );

@@ -1,34 +1,129 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isTelegramMode, telegramVisibility, visibleTab } from "./mode.ts";
+import {
+  isTelegramMode,
+  isTonExplorerUrl,
+  moreRouteAllowed,
+  outboundLinkAllowed,
+  telegramVisibility,
+  visibleTab,
+  type Visibility,
+} from "./mode.ts";
+import type { MoreRoute } from "@/lib/vela/store";
+
+const FLAGS = [
+  "solanaHome",
+  "homeBanners",
+  "dappConnections",
+  "externalWallets",
+  "solanaWallet",
+  "solanaSwap",
+  "solToTon",
+  "solanaCleanup",
+  "externalIncinerator",
+  "xray",
+  "tokenCheck",
+  "solanaStake",
+  "buy",
+  "invite",
+  "solanaExtras",
+  "practiceMode",
+  "outboundLinks",
+] as const satisfies ReadonlyArray<keyof Visibility>;
+
+const ALL_ROUTES: MoreRoute[] = [
+  "root",
+  "devnet",
+  "mainnet",
+  "incinerator",
+  "activity",
+  "stake",
+  "buy",
+  "sites",
+  "pro",
+  "security",
+  "blueprint",
+  "collectibles",
+  "watch",
+  "support",
+  "revenue",
+  "rewards",
+  "claim-links",
+  "invite",
+];
 
 describe("telegram mode visibility", () => {
-  it("outside Telegram the web app is unchanged: every tab and feature shows, no TON home", () => {
+  it("outside Telegram the web app is unchanged: every tab and feature shows, no TON home, no Assets entry", () => {
     const v = telegramVisibility(false);
     assert.deepEqual([...v.tabs], ["home", "market", "swap", "explore", "more"]);
     assert.equal(v.tonHome, false);
-    for (const k of ["solanaHome", "homeBanners", "dappConnections", "solanaSwap", "solanaEarnBuy", "solanaTools", "practiceMode"] as const) {
+    assert.equal(v.assetsEntry, false);
+    for (const k of FLAGS) assert.equal(v[k], true, k);
+    // Every key is pinned here, so a new flag can't silently change the web app.
+    assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "assetsEntry"].sort());
+  });
+
+  it("outside Telegram every More page opens as before, Assets doesn't exist, and every link out is allowed", () => {
+    for (const r of ALL_ROUTES) assert.equal(moreRouteAllowed(r, false), true, r);
+    assert.equal(moreRouteAllowed("assets", false), false);
+    for (const url of ["https://solscan.io/tx/abc", "https://jup.ag/swap/SOL-USDC", "https://etherscan.io/address/0x1", "https://x.com/intent/post"]) {
+      assert.equal(outboundLinkAllowed(url, false), true, url);
+    }
+  });
+
+  it("inside Telegram: TON-first Home, Home + More tabs only, and an Assets entry to the in-app Solana section", () => {
+    const v = telegramVisibility(true);
+    assert.deepEqual([...v.tabs], ["home", "more"]);
+    assert.equal(v.tonHome, true);
+    assert.equal(v.solanaHome, false);
+    assert.equal(v.assetsEntry, true);
+    assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore") && !v.tabs.includes("market"));
+  });
+
+  it("inside Telegram the in-app Solana features are on: wallet, SOL → TON, swap, stake, cleanup, X-ray, Token Check", () => {
+    const v = telegramVisibility(true);
+    for (const k of ["solanaWallet", "solToTon", "solanaSwap", "solanaStake", "solanaCleanup", "xray", "tokenCheck"] as const) {
       assert.equal(v[k], true, k);
     }
   });
 
-  it("inside Telegram the app is TON-first and hides Solana dapps, swap, earn/buy and tools", () => {
+  it("inside Telegram dapps, outside wallets, promos, Buy, Invite, extras, practice and links out stay hidden", () => {
     const v = telegramVisibility(true);
-    assert.deepEqual([...v.tabs], ["home", "more"]);
-    assert.equal(v.tonHome, true);
-    for (const k of ["solanaHome", "homeBanners", "dappConnections", "solanaSwap", "solanaEarnBuy", "solanaTools", "practiceMode"] as const) {
+    for (const k of ["homeBanners", "dappConnections", "externalWallets", "externalIncinerator", "buy", "invite", "solanaExtras", "practiceMode", "outboundLinks"] as const) {
       assert.equal(v[k], false, k);
     }
-    assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore") && !v.tabs.includes("market"));
   });
 
-  it("a tab hidden in Telegram (Swap, Explore, Market) falls back to Home; visible tabs stay", () => {
-    assert.equal(visibleTab("swap", true), "home");
+  it("tabs: Explore and Market fall back to Home in Telegram; Swap opens as a screen (from Assets), not a tab", () => {
     assert.equal(visibleTab("explore", true), "home");
     assert.equal(visibleTab("market", true), "home");
+    assert.equal(visibleTab("swap", true), "swap");
     assert.equal(visibleTab("more", true), "more");
+    assert.equal(visibleTab("home", true), "home");
     for (const t of ["home", "market", "swap", "explore", "more"] as const) assert.equal(visibleTab(t, false), t);
+  });
+
+  it("More pages in Telegram: Assets and the in-app Solana pages open; Sites, Buy, Invite and extras don't", () => {
+    for (const r of ["assets", "mainnet", "stake", "incinerator", "security", "support", "root"] as const) assert.equal(moreRouteAllowed(r, true), true, r);
+    for (const r of ["sites", "buy", "invite", "watch", "collectibles", "claim-links", "activity"] as const) assert.equal(moreRouteAllowed(r, true), false, r);
+  });
+
+  it("links out in Telegram: Solana explorers, jup.ag, other chains' explorers and X are blocked; TON explorers open", () => {
+    for (const url of [
+      "https://solscan.io/tx/abc",
+      "https://explorer.solana.com/tx/abc",
+      "https://jup.ag/swap/SOL-USDC",
+      "https://etherscan.io/address/0x1",
+      "https://mempool.space/address/bc1q",
+      "https://x.com/intent/post",
+      "not a url",
+    ]) {
+      assert.equal(outboundLinkAllowed(url, true), false, url);
+    }
+    assert.equal(outboundLinkAllowed("https://tonviewer.com/transaction/abc", true), true);
+    assert.equal(outboundLinkAllowed("https://tonscan.org/tx/abc", true), true);
+    assert.equal(isTonExplorerUrl("https://tonviewer.com.evil.example/x"), false);
   });
 
   it("isTelegramMode is false without a window (SSR / node)", () => {

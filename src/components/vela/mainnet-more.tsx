@@ -42,6 +42,7 @@ import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/ve
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
+import { useVisibility } from "@/lib/telegram/mode";
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -56,8 +57,10 @@ function Shell({ title, children }: { title: string; children: ReactNode }) {
 function PracticeLink({ text }: { text: string }) {
   const { setNetwork } = useWalletNetwork();
   const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
+  // Telegram mode has no Practice mode (simulated Solana Playground).
+  const show = useVisibility();
   // With no Playground wallet the link only led to the "Playground only" prompt (and left the device on it).
-  if (!showPracticeLink({ hasPlayground })) return null;
+  if (!showPracticeLink({ hasPlayground }) || !show.practiceMode) return null;
   return (
     <button
       type="button"

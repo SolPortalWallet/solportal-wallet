@@ -10,6 +10,8 @@ import {
 } from "@/lib/vela/address-book";
 import { shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { OutLink } from "@/components/vela/out-link";
+import { useVisibility } from "@/lib/telegram/mode";
 
 const GOLD = "#e0b86a";
 
@@ -45,6 +47,8 @@ export function MainnetSuccessSheet({
   onClose: () => void;
 }) {
   const sig = signatures[0] ?? "";
+  // Telegram mode: no links out to Solscan (the transaction ID row above copies instead).
+  const show = useVisibility();
   const [copied, setCopied] = useState(false);
   const [saved, setSaved] = useState(true);
   const [naming, setNaming] = useState(false);
@@ -143,6 +147,7 @@ export function MainnetSuccessSheet({
               </button>
             </dd>
           </div>
+          {show.outboundLinks ? (
           <div className="flex items-center justify-between gap-3 px-3 py-3">
             <dt className="text-muted">Explorer</dt>
             <dd>
@@ -156,19 +161,24 @@ export function MainnetSuccessSheet({
               </a>
             </dd>
           </div>
+          ) : null}
           {signatures.slice(1).map((s, i) => (
             <div key={s} className="flex items-center justify-between gap-3 px-3 py-2.5">
               <dt className="text-xs text-muted">Transaction {i + 2}</dt>
               <dd>
-                <a
+                <OutLink
                   href={`https://solscan.io/tx/${s}`}
-                  target="_blank"
-                  rel="noreferrer"
                   className="flex items-center gap-1.5 font-mono text-xs"
+                  copyText={s}
+                  copyLabel={
+                    <>
+                      {shortAddr(s)} <Copy className="size-3" style={{ color: GOLD }} aria-label="Copy transaction ID" />
+                    </>
+                  }
                 >
                   {shortAddr(s)}{" "}
                   <ExternalLink className="size-3" style={{ color: GOLD }} aria-hidden />
-                </a>
+                </OutLink>
               </dd>
             </div>
           ))}

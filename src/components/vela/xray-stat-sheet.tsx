@@ -4,6 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { ChevronRight, ExternalLink, X } from "lucide-react";
 import type { StatList, StatReview, StatVerdict } from "@/lib/vela/xray-stat-review";
+import { useVisibility } from "@/lib/telegram/mode";
 
 const VERDICT_STYLE: Record<StatVerdict, string> = {
   Good: "border-[#14f195]/60 bg-[#14f195]/10 text-[#14f195]",
@@ -58,6 +59,8 @@ export function XrayStatSheet({
   nextStep?: ReactNode;
 }) {
   const closeRef = useRef<HTMLButtonElement>(null);
+  // Telegram mode: no links out to Solscan.
+  const show = useVisibility();
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     closeRef.current?.focus();
@@ -129,7 +132,7 @@ export function XrayStatSheet({
               >
                 <dt className="min-w-0 text-fg/80">{d.label}</dt>
                 <dd className="shrink-0 text-right font-semibold tabular-nums text-fg">
-                  {d.href ? (
+                  {d.href && show.outboundLinks ? (
                     <a
                       href={d.href}
                       target="_blank"
@@ -148,7 +151,7 @@ export function XrayStatSheet({
             ))}
           </dl>
 
-          {review.list ? <StatListSection list={review.list} /> : null}
+          {review.list ? <StatListSection list={review.list} links={show.outboundLinks} /> : null}
 
           {nextStep ? <div className="mt-5">{nextStep}</div> : null}
         </div>
@@ -159,11 +162,11 @@ export function XrayStatSheet({
 }
 
 /** The items behind a stat. Each whole row is a link that opens Solscan in a new tab. Read-only. */
-function StatListSection({ list }: { list: StatList }) {
+function StatListSection({ list, links }: { list: StatList; links: boolean }) {
   return (
     <section className="mt-5" aria-label={list.title}>
       <h3 className="text-sm font-bold uppercase tracking-wide text-fg/70">{list.title}</h3>
-      <p className="mt-1 text-sm text-fg/75">Tap a row to view it on Solscan.</p>
+      {links ? <p className="mt-1 text-sm text-fg/75">Tap a row to view it on Solscan.</p> : null}
       {list.items.length === 0 ? (
         <p className="mt-2 rounded-control border border-white/10 bg-surface px-3.5 py-3 text-base text-fg/85">
           {list.emptyText}
@@ -172,6 +175,7 @@ function StatListSection({ list }: { list: StatList }) {
         <ul className="mt-2 divide-y divide-white/10 overflow-hidden rounded-control border border-white/10 bg-surface">
           {list.items.map((item, i) => (
             <li key={`${item.href}-${i}`}>
+              {links ? (
               <a
                 href={item.href}
                 target="_blank"
@@ -192,6 +196,18 @@ function StatListSection({ list }: { list: StatList }) {
                   <span className="sr-only">(opens Solscan)</span>
                 </span>
               </a>
+              ) : (
+                // Telegram mode: no links out to Solscan; the row is read-only.
+                <div className="flex min-h-14 items-center justify-between gap-3 px-3.5 py-3 text-base text-fg">
+                  <span className="min-w-0">
+                    <span className="block truncate font-medium text-fg">{item.label}</span>
+                    {item.sub ? <span className="mt-0.5 block truncate font-mono text-sm text-fg/75">{item.sub}</span> : null}
+                  </span>
+                  <span className="shrink-0 font-semibold tabular-nums text-[#f3d48f]">
+                    <span className={item.sub ? "" : "font-mono"}>{item.value}</span>
+                  </span>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -201,7 +217,7 @@ function StatListSection({ list }: { list: StatList }) {
           <span className="font-semibold text-fg/85">
             +{list.more.toLocaleString("en-US")} more
           </span>
-          {list.moreHref ? (
+          {list.moreHref && links ? (
             <a
               href={list.moreHref}
               target="_blank"

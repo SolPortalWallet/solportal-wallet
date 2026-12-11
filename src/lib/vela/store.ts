@@ -86,7 +86,8 @@ export type MoreRoute =
   | "revenue"
   | "rewards"
   | "claim-links"
-  | "invite";
+  | "invite"
+  | "assets";
 export type Priority = "low" | "fast" | "protect";
 
 export type BrowserState = {

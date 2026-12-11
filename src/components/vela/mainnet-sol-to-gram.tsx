@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowDown, Check, ExternalLink, RefreshCw } from "lucide-react";
+import { AlertTriangle, ArrowDown, Check, Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { DEFAULT_FEE_LAMPORTS, checkSend, formatSol, lamportsToInput, overCap, parseSolToLamports, percentSendLamports, remainingAfterSend } from "@/lib/vela/mainnet-core";
 import { errText, prepareTransfer, signAndSend, solscanTx, type Prepared } from "@/lib/vela/mainnet";
 import { runCritical } from "@/lib/vela/chunk-reload";
@@ -8,6 +8,7 @@ import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { rateLine } from "@/lib/vela/swap-quote";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { OutLink } from "@/components/vela/out-link";
 import {
   DEFAULT_XCHAIN_TARGET,
   XCHAIN_CHAINS,
@@ -544,9 +545,9 @@ export function SolToGramPanel({
             <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Signing and sending…"}
           </p>
           {stage.sig ? (
-            <a href={solscanTx(stage.sig)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+            <OutLink href={solscanTx(stage.sig)} copyText={stage.sig} className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
               View on Solscan <ExternalLink className="size-3" aria-hidden />
-            </a>
+            </OutLink>
           ) : null}
         </div>
       ) : null}
@@ -695,14 +696,19 @@ function Tracker({ swap, onBack }: { swap: LocalSwap; onBack: () => void }) {
       {err ? <p className="mt-2 text-xs text-danger">{err}</p> : null}
       <div className="mt-3 flex flex-wrap gap-3 text-xs">
         {swap.sig ? (
-          <a href={solscanTx(swap.sig)} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#e0b86a]">
+          <OutLink
+            href={solscanTx(swap.sig)}
+            copyText={swap.sig}
+            copyLabel={<>Copy SOL send ID <Copy className="size-3" aria-hidden /></>}
+            className="inline-flex items-center gap-1 text-[#e0b86a]"
+          >
             Your SOL send <ExternalLink className="size-3" aria-hidden />
-          </a>
+          </OutLink>
         ) : null}
         {status?.payoutTxUrl ? (
-          <a href={status.payoutTxUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[#e0b86a]">
+          <OutLink href={status.payoutTxUrl} className="inline-flex items-center gap-1 text-[#e0b86a]">
             {sym} payout <ExternalLink className="size-3" aria-hidden />
-          </a>
+          </OutLink>
         ) : null}
       </div>
       <div className="mt-3">
