@@ -5,6 +5,7 @@ import { PLATFORM_FEE_BPS, DEFAULT_SLIPPAGE_BPS, quoteDemo } from "@/lib/vela/ju
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { capSolPriceUsd, withLivePrice } from "@/lib/vela/market";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
+import { useVisibility } from "@/lib/telegram/mode";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import {
   fromDemoQuote,
@@ -67,6 +68,8 @@ export function SwapView() {
   const clearSwapPrefill = useVela((state) => state.clearSwapPrefill);
   const openXchain = useVela((state) => state.openXchain);
   const setMore = useVela((state) => state.setMore);
+  // Telegram mode: no "Add funds with card" (Buy is hidden there).
+  const show = useVisibility();
   const amountRef = useRef<HTMLInputElement>(null);
   const [focusTick, setFocusTick] = useState(0);
   const [inTok, setInTok] = useState<CustomToken>(() => defaultToken("SOL"));
@@ -503,7 +506,7 @@ export function SwapView() {
         />
       </div>
 
-      {noFunds ? (
+      {noFunds && show.buy ? (
         <button
           type="button"
           onClick={() => setMore("buy")}

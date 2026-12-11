@@ -1,16 +1,25 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram mode. Telegram's Mini App rules only allow TON for crypto inside a Mini App, so when SolPortal
- * runs inside Telegram it is TON-first: the Home shows the wallet's TON address, balance, receive and
- * history, and Solana dapp connections, swap promotion and Solana-centric screens are hidden. Outside
- * Telegram nothing changes.
+ * Telegram mode. When SolPortal runs inside Telegram as a Mini App it follows Telegram's blockchain
+ * guidelines (https://core.telegram.org/bots/blockchain-guidelines): TON is the primary chain. A
+ * multichain wallet may still send, receive, swap and stake other chains inside its own screens, but it
+ * may not connect dApps or other wallet protocols, embed catalogs of other-chain apps, link out to
+ * external apps or sites for non-TON assets, or promote non-TON chains.
+ *
+ * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
+ * Wallet, SOL → TON, Solana swaps, staking, cleanup, X-ray, Token Check). The dApp browser, site
+ * connections, external-wallet connections, Explore/Market, promo banners, Buy, Invite and every link
+ * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram nothing changes.
  *
  * isTelegramMode() is the one switch every screen reads (detection lives in mini-app.ts). What each mode
  * shows is decided by the pure telegramVisibility(), which the tests pin.
  */
 import { useEffect, useState } from "react";
 import { openedInTelegram } from "@/lib/telegram/mini-app";
-import type { Tab } from "@/lib/vela/store";
+import type { MoreRoute, Tab } from "@/lib/vela/store";
+
+/** The rules this mode follows. */
+export const TELEGRAM_BLOCKCHAIN_GUIDELINES_URL = "https://core.telegram.org/bots/blockchain-guidelines";
 
 /** True when the page was opened by Telegram as a Mini App (this load or earlier in the session). */
 export function isTelegramMode(): boolean {
@@ -39,14 +48,36 @@ export type Visibility = {
   homeBanners: boolean;
   /** In-app dapp browser, Explore and "Connected sites" (wallet-standard site approvals). */
   dappConnections: boolean;
-  /** Swap entry points and "Go to Swap after unlock" / "Swap to other chains" promotion. */
+  /** Connecting an outside wallet (Phantom, Solflare… via wallet-standard), e.g. X-ray owner actions. */
+  externalWallets: boolean;
+  /** The "Assets" entry (TON Home and More) that opens the in-app Solana section. Telegram only. */
+  assetsEntry: boolean;
+  /** Mainnet Wallet: Solana balances, send and receive. */
+  solanaWallet: boolean;
+  /** The in-app Solana swap screen (Jupiter). A bottom tab on the web; reached from Assets in Telegram. */
   solanaSwap: boolean;
-  /** Solana staking and the Buy (on-ramp) screen. */
-  solanaEarnBuy: boolean;
-  /** Solana-only tools: X-ray, Token Check, Wrapped, Incinerator / Burn, Claim links, Collectibles, Watch. */
-  solanaTools: boolean;
+  /** SOL → TON and other chains through Instaswap ("Swap to other chains"), in-app. */
+  solToTon: boolean;
+  /** In-app cleanup: Incinerator / close empty accounts to reclaim rent (the Mainnet Wallet's own). */
+  solanaCleanup: boolean;
+  /** Incinerator for Phantom & Solflare (/burn), which connects an outside wallet. */
+  externalIncinerator: boolean;
+  /** Wallet X-ray (in-app page). */
+  xray: boolean;
+  /** Token Check (in-app page). */
+  tokenCheck: boolean;
+  /** In-app Solana liquid staking (fully in-app: quote, simulate, sign; no outbound links). */
+  solanaStake: boolean;
+  /** Buy (card on-ramp). */
+  buy: boolean;
+  /** Invite friends (referral links). */
+  invite: boolean;
+  /** Other Solana extras not offered in Telegram: Activity page, Watch, Claim links, Wrapped, Collectibles. */
+  solanaExtras: boolean;
   /** Practice mode (simulated Solana Playground). */
   practiceMode: boolean;
+  /** Links that open outside sites for non-TON assets (Solscan / Solana explorers, etherscan, jup.ag, X share…). */
+  outboundLinks: boolean;
 };
 
 const ALL_TABS: readonly Tab[] = ["home", "market", "swap", "explore", "more"];
@@ -61,10 +92,21 @@ export function telegramVisibility(telegram: boolean): Visibility {
       solanaHome: true,
       homeBanners: true,
       dappConnections: true,
+      externalWallets: true,
+      assetsEntry: false,
+      solanaWallet: true,
       solanaSwap: true,
-      solanaEarnBuy: true,
-      solanaTools: true,
+      solToTon: true,
+      solanaCleanup: true,
+      externalIncinerator: true,
+      xray: true,
+      tokenCheck: true,
+      solanaStake: true,
+      buy: true,
+      invite: true,
+      solanaExtras: true,
       practiceMode: true,
+      outboundLinks: true,
     };
   }
   return {
@@ -73,16 +115,57 @@ export function telegramVisibility(telegram: boolean): Visibility {
     solanaHome: false,
     homeBanners: false,
     dappConnections: false,
-    solanaSwap: false,
-    solanaEarnBuy: false,
-    solanaTools: false,
+    externalWallets: false,
+    assetsEntry: true,
+    solanaWallet: true,
+    solanaSwap: true,
+    solToTon: true,
+    solanaCleanup: true,
+    externalIncinerator: false,
+    xray: true,
+    tokenCheck: true,
+    solanaStake: true,
+    buy: false,
+    invite: false,
+    solanaExtras: false,
     practiceMode: false,
+    outboundLinks: false,
   };
 }
 
-/** The tab to actually render: a tab hidden in this mode (say Swap, opened from a deep link) falls back to Home. */
+/**
+ * The tab to actually render. A tab hidden in this mode (Explore, Market, opened from a deep link) falls
+ * back to Home. In Telegram, Swap is not a bottom tab but is still a screen, opened from Assets.
+ */
 export function visibleTab(tab: Tab, telegram: boolean): Tab {
-  return telegramVisibility(telegram).tabs.includes(tab) ? tab : "home";
+  const v = telegramVisibility(telegram);
+  if (v.tabs.includes(tab)) return tab;
+  if (tab === "swap" && v.solanaSwap) return tab;
+  return "home";
+}
+
+/** More pages that never open in Telegram (their entry points are hidden too). */
+const TELEGRAM_HIDDEN_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["sites", "buy", "invite", "watch", "collectibles", "claim-links", "activity"]);
+
+/** Pure rule: may this More page open in this mode? A refused one shows More's root instead. */
+export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
+  if (route === "assets") return telegram;
+  return telegram ? !TELEGRAM_HIDDEN_ROUTES.has(route) : true;
+}
+
+/** True for a TON explorer link (tonviewer / tonscan), which Telegram mode may still open. */
+export function isTonExplorerUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === "tonviewer.com" || host.endsWith(".tonviewer.com") || host === "tonscan.org" || host.endsWith(".tonscan.org");
+  } catch {
+    return false;
+  }
+}
+
+/** Pure rule: may this mode render a link out to `url`? Outside Telegram always; in Telegram only TON explorers. */
+export function outboundLinkAllowed(url: string, telegram: boolean): boolean {
+  return telegramVisibility(telegram).outboundLinks || isTonExplorerUrl(url);
 }
 
 /** Hook form: visibility for the current mode. */

@@ -44,6 +44,7 @@ import {
 } from "@/lib/vela/xray-action-rules";
 import type { XrayStakeAccount, XrayUnstakeTicket } from "@/lib/vela/xray";
 import { reviewStat, type StatKind } from "@/lib/vela/xray-stat-review";
+import { useVisibility } from "@/lib/telegram/mode";
 import { StatButton, XrayStatSheet } from "@/components/vela/xray-stat-sheet";
 import {
   CHECK_RING_STROKE,
@@ -931,6 +932,8 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const [statOpen, setStatOpen] = useState<StatKind | null>(null);
   const closeStat = useCallback(() => setStatOpen(null), []);
   const statReview = statOpen ? reviewStat(statOpen, report) : null;
+  // Telegram mode: no "Post on X", no outside-wallet connection (Phantom/Solflare) and no Solscan links.
+  const show = useVisibility();
 
   useEffect(
     () => () => {
@@ -1023,7 +1026,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             ) : null}
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
+          <div className={`grid ${show.outboundLinks ? "grid-cols-2" : "grid-cols-1"} gap-3`}>
             <button
               type="button"
               onClick={() => void shareLink()}
@@ -1032,6 +1035,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
               {copied ? <Check className="size-[18px] text-[#14f195]" aria-hidden /> : <Link2 className="size-[18px]" aria-hidden />}
               {copied ? "Link copied" : "Share link"}
             </button>
+            {show.outboundLinks ? (
             <button
               type="button"
               onClick={postOnX}
@@ -1040,6 +1044,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
               <XLogo className="size-4" />
               Post on X
             </button>
+            ) : null}
           </div>
           <span className="sr-only" aria-live="polite">
             {copied ? "Share link copied" : ""}
@@ -1048,7 +1053,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             <Wrench className="size-[18px]" aria-hidden />
             Fix it in SolPortal
           </a>
-          {actionable ? (
+          {actionable && show.externalWallets ? (
             <Suspense fallback={null}>
               <XrayOwnerConnect address={report.address} connected={owner} onConnected={setOwner} onDisconnected={() => setOwner(null)} />
             </Suspense>
@@ -1382,6 +1387,8 @@ function Stat({ kind, label, value, sub, onOpen }: { kind: StatKind; label: stri
 /** After a scan finds spam or empty accounts: connect a wallet to clean it up. The scan itself stays read-only. */
 function BurnCta({ headingId = "xray-burn-cta" }: { headingId?: string }) {
   const [links, setLinks] = useState<{ phantom: string; solflare: string } | null>(null);
+  // Telegram mode: only SolPortal's own in-app cleanup, not the outside-wallet Incinerator.
+  const show = useVisibility();
   useEffect(() => {
     const origin = window.location.origin;
     const target = (w: string) => `${origin}/burn?connect=${w}`;
@@ -1407,6 +1414,7 @@ function BurnCta({ headingId = "xray-burn-cta" }: { headingId?: string }) {
         <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent text-base font-bold text-on-accent">
           SolPortal
         </a>
+        {show.externalIncinerator ? (
         <div className="grid grid-cols-2 gap-2">
           <a
             href={links?.phantom ?? "/burn?connect=phantom"}
@@ -1421,6 +1429,7 @@ function BurnCta({ headingId = "xray-burn-cta" }: { headingId?: string }) {
             Solflare
           </a>
         </div>
+        ) : null}
       </div>
     </section>
   );

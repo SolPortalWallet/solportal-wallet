@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import { encode } from "uqr";
 import { AlertTriangle, Copy, ExternalLink } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
+import { OutLink } from "@/components/vela/out-link";
 import { GhostButton, HScrollFade } from "@/components/vela/ui";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
@@ -135,9 +136,9 @@ export function ReceivePanel({
             </GhostButton>
           </div>
           {chain !== "sol" && info ? (
-            <a href={info.explorer(address)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-muted">
+            <OutLink href={info.explorer(address)} className="mt-2 inline-flex items-center gap-1 text-xs text-muted">
               View on explorer <ExternalLink className="size-3" aria-hidden />
-            </a>
+            </OutLink>
           ) : null}
         </div>
       )}

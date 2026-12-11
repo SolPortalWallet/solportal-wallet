@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUpRight, Copy, ExternalLink, Info, Lock, RefreshCw } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, Copy, ExternalLink, Info, Lock, RefreshCw, WalletCards } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { shortAddr } from "@/lib/vela/format";
@@ -21,8 +21,8 @@ export const TON_OWN_ADDRESS_NOTE =
 
 /**
  * Home inside Telegram (Telegram mode): TON-first and read-only. The wallet's TON address from its recovery
- * phrase, its TON balance, Receive (QR + copy) and recent TON history. Sending TON isn't built yet, and no
- * Solana dapp, swap or portfolio UI appears here (Telegram only allows TON in Mini Apps).
+ * phrase, its TON balance, Receive (QR + copy) and recent TON history. Sending TON isn't built yet. Solana is
+ * one tap away under Assets (in-app screens only); no Solana dapp, promo or portfolio UI appears here.
  */
 export function TonHome() {
   const net = useWalletNetwork();
@@ -122,6 +122,20 @@ export function TonHome() {
             </a>
           </div>
           <p className="mt-2 text-xs text-muted">Sending TON from SolPortal is coming soon.</p>
+
+          <button
+            type="button"
+            onClick={() => setMore("assets")}
+            className="mt-4 flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 text-left active:bg-white/5"
+            data-testid="ton-assets-entry"
+          >
+            <WalletCards className="size-5 shrink-0 text-muted" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold">Assets</span>
+              <span className="block truncate text-xs text-muted">Solana wallet, SOL → TON, swap, stake, cleanup</span>
+            </span>
+            <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+          </button>
 
           <p className="mt-4 flex gap-2 rounded-control border border-line bg-surface px-3 py-2.5 text-xs text-pretty text-muted" data-testid="ton-own-address-note">
             <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />

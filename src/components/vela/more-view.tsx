@@ -69,7 +69,8 @@ import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/ve
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
-import { useVisibility } from "@/lib/telegram/mode";
+import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -100,6 +101,7 @@ export function MoreView() {
   const more = useVela((state) => state.more);
   const hasPlayground = useVela((state) => Boolean(state.wallet || state.watchAddress));
   const { network, ready, vault, setNetwork } = useWalletNetwork();
+  const telegram = useTelegramMode();
   // Playground-only pages explain instead of showing demo data: with no Playground wallet they offer
   // to make one; on Mainnet with one they offer Practice mode. Stake, Activity, Sites and Security
   // have Mainnet versions, which a Mainnet-only device always gets (see moreRouteView).
@@ -110,6 +112,11 @@ export function MoreView() {
   useEffect(() => {
     if (staleSandbox) setNetwork("mainnet");
   }, [staleSandbox, setNetwork]);
+
+  // Telegram mode: pages it hides (Buy, Sites, Invite…) never open there, even from a deep link; Assets
+  // opens only there.
+  if (!moreRouteAllowed(more, telegram)) return <MoreRoot />;
+  if (more === "assets") return <TelegramAssetsPage />;
 
   // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
   if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;
@@ -183,7 +190,8 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
-  // Telegram mode: TON-first, so Solana dapp connections, swap/stake/buy and Solana-only tools are hidden.
+  // Telegram mode: TON-first. Solana lives one tap away under Assets (in-app only); dapp connections, Buy,
+  // Invite, the outside-wallet Incinerator and other Solana extras are hidden.
   const show = useVisibility();
   const { network: buyNetwork, vault: mainnetVault, mainnetName, practice, setNetwork } = useWalletNetwork();
   const onMainnet = buyNetwork === "mainnet";
@@ -201,11 +209,12 @@ function MoreRoot() {
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   const allActions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void; on: boolean }> = [
-    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.solanaEarnBuy },
-    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaEarnBuy },
-    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.solanaTools },
-    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity"), on: show.solanaTools },
-    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch"), on: show.solanaTools },
+    { label: "Assets", art: "wallets", icon: WalletCards, tone: "emerald", run: () => setMore("assets"), on: show.assetsEntry },
+    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.buy },
+    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaStake },
+    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.xray },
+    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity"), on: show.solanaExtras },
+    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch"), on: show.solanaExtras },
     { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites"), on: show.dappConnections },
     { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support"), on: true },
     { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: true },
@@ -258,11 +267,15 @@ function MoreRoot() {
         </div>
 
 
-        {show.solanaTools || show.dappConnections ? (
         <SettingsGroup title="Wallet">
-          {show.solanaTools ? (
-          <>
+          {show.assetsEntry ? (
+            <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Assets" subtitle="Solana: wallet, SOL → TON, swap, stake, cleanup" onClick={() => setMore("assets")} />
+          ) : null}
+          {show.xray ? (
           <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
+          ) : null}
+          {show.solanaExtras ? (
+          <>
           <SettingsRow
             art="activity" icon={History}
             tone="gold"
@@ -284,8 +297,7 @@ function MoreRoot() {
             onClick={() => setMore("sites")}
           />
           ) : null}
-          {show.solanaTools ? (
-          <>
+          {show.solanaExtras ? (
           <SettingsRow
             art="claimlinks" icon={Send}
             tone="emerald"
@@ -293,20 +305,27 @@ function MoreRoot() {
             subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
             onClick={() => setMore("claim-links")}
           />
-          {referralLinksEnabled() ? (
+          ) : null}
+          {show.invite && referralLinksEnabled() ? (
             <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
           ) : null}
+          {show.tokenCheck ? (
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe to buy? Paste any mint" onClick={() => window.location.assign("/token-check")} />
+          ) : null}
+          {show.solanaExtras ? (
           <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
+          ) : null}
+          {show.externalIncinerator ? (
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
+          ) : null}
+          {show.solanaExtras ? (
           <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
-          </>
           ) : null}
         </SettingsGroup>
-        ) : null}
 
-        {show.solanaEarnBuy ? (
+        {show.solanaStake || show.buy ? (
         <SettingsGroup title="Earn & Buy">
+          {show.solanaStake ? (
           <SettingsRow
             art="stake" icon={Layers}
             tone="sky"
@@ -315,7 +334,10 @@ function MoreRoot() {
             value={!onMainnet && wallet && stakedUsd > 0.005 ? formatUsd(stakedUsd) : undefined}
             onClick={() => setMore("stake")}
           />
+          ) : null}
+          {show.buy ? (
           <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
+          ) : null}
         </SettingsGroup>
         ) : null}
 
@@ -563,11 +585,14 @@ function SubPage({ title, children }: { title: string; children: ReactNode }) {
 /** Mainnet Incinerator as its own page, opened from the Mainnet Wallet. Back returns to the wallet. */
 function IncineratorPage() {
   const setMore = useVela((state) => state.setMore);
+  // Telegram mode: no "Using Phantom or Solflare?" (it connects an outside wallet).
+  const show = useVisibility();
   return (
     <div>
       <PageBar title="Incinerator" onBack={() => setMore("mainnet")} />
       <div className="px-5 pb-8">
         <IncineratorCard />
+        {show.externalIncinerator ? (
         <a href="/burn" className="mt-4 flex items-center justify-between gap-3 rounded-card border border-[#e0b86a]/40 bg-surface px-4 py-3">
           <span>
             <span className="block text-base font-bold">Using Phantom or Solflare?</span>
@@ -575,6 +600,7 @@ function IncineratorPage() {
           </span>
           <Flame className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
         </a>
+        ) : null}
       </div>
     </div>
   );

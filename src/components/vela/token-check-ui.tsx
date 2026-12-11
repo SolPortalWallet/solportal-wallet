@@ -20,6 +20,7 @@ import {
 } from "@/lib/vela/token-check";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { DangerButton, Overlay } from "@/components/vela/ui";
+import { useVisibility } from "@/lib/telegram/mode";
 
 // ---------- data hook ----------
 
@@ -112,6 +113,17 @@ export function LevelIcon({ level, className }: { level: TokenCheckLevel; classN
 }
 
 export function CoinGeckoAttribution({ className }: { className?: string }) {
+  // Telegram mode: attribution stays, but as plain text (no links out to other sites there).
+  const show = useVisibility();
+  if (!show.outboundLinks)
+    return (
+      <p className={`text-[11px] text-muted ${className ?? ""}`}>
+        <span className="inline-flex items-center gap-1.5 align-middle" aria-label={COINGECKO_ATTRIBUTION.text}>
+          <span>Data provided by</span>
+          <img src="/brand/coingecko-lockup-dark-bg.svg" alt="CoinGecko" width={73} height={16} className="h-4 w-auto" loading="lazy" decoding="async" />
+        </span>
+      </p>
+    );
   // Official CoinGecko lockup from their Brand Kit (unaltered), per brand.coingecko.com/resources/attribution-guide.
   return (
     <p className={`text-[11px] text-muted ${className ?? ""}`}>

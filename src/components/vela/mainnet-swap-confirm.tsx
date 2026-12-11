@@ -9,6 +9,7 @@ import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBanner, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { OutLink } from "@/components/vela/out-link";
 import { isBlockhashExpired } from "@/lib/vela/tx-landing";
 import { useMarket } from "@/lib/vela/use-market";
 import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
@@ -200,9 +201,9 @@ export function MainnetSwapConfirm({
               <div className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">
                 {stage.message}
                 {stage.sig ? (
-                  <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-1 flex items-center gap-1 text-xs text-[#e0b86a]">
+                  <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-1 flex items-center gap-1 text-xs text-[#e0b86a]">
                     Check on Solscan <ExternalLink className="size-3" />
-                  </a>
+                  </OutLink>
                 ) : null}
               </div>
             ) : null}
@@ -261,9 +262,9 @@ export function MainnetSwapConfirm({
               <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Fresh quote, signing and sending…"}
             </p>
             {stage.sig ? (
-              <a href={`https://solscan.io/tx/${stage.sig}`} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+              <OutLink href={`https://solscan.io/tx/${stage.sig}`} copyText={stage.sig} className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
                 View on Solscan <ExternalLink className="size-3" aria-hidden />
-              </a>
+              </OutLink>
             ) : null}
           </div>
         ) : null}

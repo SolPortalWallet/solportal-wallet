@@ -81,6 +81,7 @@ import { PageBar } from "@/components/vela/more-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { SolToGramPanel } from "@/components/vela/mainnet-sol-to-gram";
 import { useVisibility } from "@/lib/telegram/mode";
+import { OutLink } from "@/components/vela/out-link";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
@@ -1089,8 +1090,10 @@ function WalletScreen({
   const setToast = useVela((state) => state.setToast);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
-  // Telegram mode: no Swap / Burn / "Swap to other chains" promotion (TON-only Mini App rules).
+  // Telegram mode: Swap, Burn (in-app cleanup) and SOL → TON stay (in-app features are allowed); links out
+  // to Solscan become "copy transaction ID" (see OutLink).
   const show = useVisibility();
+  const actionCols = ACTION_COLS[2 + (show.solanaSwap ? 1 : 0) + (show.solanaCleanup ? 1 : 0)];
   const market = useMarket();
   const address = keypair.publicKey.toBase58();
   const solPrice = market.tokens.SOL?.priceUsd ?? 0;
@@ -1206,9 +1209,9 @@ function WalletScreen({
               {usdText ? <p className="mt-1.5 text-sm text-muted tabular-nums">{usdText}</p> : null}
             </div>
             <div className="flex shrink-0 items-center gap-1">
-              <a href={solscanAccount(address)} target="_blank" rel="noreferrer" className="flex h-11 items-center gap-1 px-2 text-xs text-muted">
+              <OutLink href={solscanAccount(address)} className="flex h-11 items-center gap-1 px-2 text-xs text-muted">
                 Solscan <ExternalLink className="size-3" aria-hidden />
-              </a>
+              </OutLink>
               <button
                 type="button"
                 aria-label="Refresh balance"
@@ -1224,7 +1227,7 @@ function WalletScreen({
             {shortAddr(address)} <Copy className="size-3.5" aria-hidden />
           </button>
           <p className="text-[11px] text-muted">{wallet.kind === "mnemonic" ? "Recovery-phrase wallet" : "Imported private key"} · encrypted on this device</p>
-          <div className={`mt-4 grid ${show.solanaSwap ? "grid-cols-4" : "grid-cols-2"} gap-1`}>
+          <div className={`mt-4 grid ${actionCols} gap-1`}>
             <RoundAction
               icon={Send}
               label="Send"
@@ -1246,9 +1249,9 @@ function WalletScreen({
               }}
             />
             {show.solanaSwap ? <RoundAction icon={ArrowLeftRight} label="Swap" onClick={swapOnMainnet} /> : null}
-            {show.solanaTools ? <RoundAction icon={Flame} label="Burn" ariaLabel="Burn, opens Incinerator" onClick={openIncinerator} /> : null}
+            {show.solanaCleanup ? <RoundAction icon={Flame} label="Burn" ariaLabel="Burn, opens Incinerator" onClick={openIncinerator} /> : null}
           </div>
-          {show.solanaSwap ? (
+          {show.solToTon ? (
           <button
             type="button"
             onClick={() => {
@@ -1353,25 +1356,15 @@ function WalletScreen({
             <ul className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#18181B]">
               {txs.map((tx) => (
                 <li key={tx.signature}>
-                  <a href={solscanTx(tx.signature)} target="_blank" rel="noreferrer" className="flex min-h-11 items-center justify-between px-3 py-3 text-sm">
-                    <span className="flex flex-col">
-                      {tx.ok && tx.deltaLamports !== null && tx.deltaLamports !== 0 ? (
-                        <span className={`text-sm font-medium tabular-nums ${tx.deltaLamports > 0 ? "text-emerald-400" : ""}`}>
-                          {tx.deltaLamports > 0 ? "+" : "−"}
-                          {formatSol(Math.abs(tx.deltaLamports))} SOL
-                        </span>
-                      ) : null}
-                      <span className="font-mono text-xs text-muted">{shortAddr(tx.signature)}</span>
-                    </span>
-                    <span className={`flex items-center gap-1 text-xs ${tx.ok ? "text-muted" : "text-danger"}`}>
-                      {tx.ok
-                        ? tx.at
-                          ? new Date(tx.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-                          : "Confirmed"
-                        : "Failed"}
-                      <ExternalLink className="size-3" aria-hidden />
-                    </span>
-                  </a>
+                  <OutLink
+                    href={solscanTx(tx.signature)}
+                    className="flex min-h-11 items-center justify-between px-3 py-3 text-sm"
+                    tgClassName="flex min-h-11 w-full items-center justify-between px-3 py-3 text-left text-sm"
+                    copyText={tx.signature}
+                    copyLabel={<TxRowBody tx={tx} copy />}
+                  >
+                    <TxRowBody tx={tx} />
+                  </OutLink>
                 </li>
               ))}
             </ul>
@@ -1991,9 +1984,9 @@ function SendPanel({
             <RefreshCw className="size-4 animate-spin text-[#e0b86a]" aria-hidden /> {stage.sig ? "Sent. Waiting for confirmation…" : "Signing and sending…"}
           </p>
           {stage.sig ? (
-            <a href={solscanTx(stage.sig)} target="_blank" rel="noreferrer" className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
+            <OutLink href={solscanTx(stage.sig)} copyText={stage.sig} className="mt-2 inline-flex items-center gap-1 text-xs text-[#e0b86a]">
               View on Solscan <ExternalLink className="size-3" aria-hidden />
-            </a>
+            </OutLink>
           ) : null}
         </div>
       ) : null}
@@ -2014,5 +2007,32 @@ function SendPanel({
         </>
       ) : null}
     </div>
+  );
+}
+
+const ACTION_COLS: Record<number, string> = { 2: "grid-cols-2", 3: "grid-cols-3", 4: "grid-cols-4" };
+
+/** One recent-transaction row. On the web it sits in a Solscan link; in Telegram mode in a copy-ID button. */
+function TxRowBody({ tx, copy = false }: { tx: MainnetTx; copy?: boolean }) {
+  return (
+    <>
+      <span className="flex flex-col">
+        {tx.ok && tx.deltaLamports !== null && tx.deltaLamports !== 0 ? (
+          <span className={`text-sm font-medium tabular-nums ${tx.deltaLamports > 0 ? "text-emerald-400" : ""}`}>
+            {tx.deltaLamports > 0 ? "+" : "−"}
+            {formatSol(Math.abs(tx.deltaLamports))} SOL
+          </span>
+        ) : null}
+        <span className="font-mono text-xs text-muted">{shortAddr(tx.signature)}</span>
+      </span>
+      <span className={`flex items-center gap-1 text-xs ${tx.ok ? "text-muted" : "text-danger"}`}>
+        {tx.ok
+          ? tx.at
+            ? new Date(tx.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+            : "Confirmed"
+          : "Failed"}
+        {copy ? <Copy className="size-3" aria-label="Copy transaction ID" /> : <ExternalLink className="size-3" aria-hidden />}
+      </span>
+    </>
   );
 }
