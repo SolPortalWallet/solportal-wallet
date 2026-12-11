@@ -7,10 +7,10 @@ import { handleTransakSession, handleTransakStatus, resetTransakToken, transakCo
 const env = { TRANSAK_ENV: "staging", TRANSAK_API_KEY: "key-1", TRANSAK_API_SECRET: "secret-1" };
 const address = Keypair.generate().publicKey.toBase58();
 
-function req(body: unknown, ip = "203.0.113.9"): Request {
+function req(body: unknown, ip = "203.0.113.9", headers: Record<string, string> = { "sec-fetch-site": "same-origin" }): Request {
   return new Request("https://app.solportalwallet.com/api/transak-session", {
     method: "POST",
-    headers: { "content-type": "application/json", "x-forwarded-for": ip },
+    headers: { "content-type": "application/json", "x-forwarded-for": ip, ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -92,4 +92,16 @@ test("rate limits per IP", async () => {
   let last = 200;
   for (let i = 0; i < 12; i++) last = (await handleTransakSession(req({ address, usd: 25 }, "198.51.100.7"), { env, fetch: fn })).status;
   assert.equal(last, 429);
+});
+
+test("a cross-site POST is refused 403 before Transak is contacted (M-01)", async () => {
+  const { fn, calls } = fakeFetch();
+  const crossSite = await handleTransakSession(
+    req({ address, usd: 25 }, "203.0.113.20", { "sec-fetch-site": "cross-site", origin: "https://evil.example" }),
+    { env, fetch: fn },
+  );
+  assert.equal(crossSite.status, 403);
+  const bare = await handleTransakSession(req({ address, usd: 25 }, "203.0.113.21", {}), { env, fetch: fn });
+  assert.equal(bare.status, 403, "no browser headers at all is refused too");
+  assert.equal(calls.length, 0, "Transak is never contacted");
 });

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isAllowedOrigin, paramProblem } from "@/lib/rpc-proxy.server";
 
 /**
@@ -35,12 +35,6 @@ export const DEVNET_MAX_BODY_BYTES = 16 * 1024;
 export const DEVNET_RATE_LIMIT = 60;
 export const DEVNET_GLOBAL_LIMIT = 600;
 const WINDOW_MS = 60_000;
-
-function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
-  );
-}
 
 async function forward(url: string, body: string, doFetch: typeof fetch): Promise<Response> {
   const controller = new AbortController();

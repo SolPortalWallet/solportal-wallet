@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Devnet wallet: a real ed25519 keypair, real signing, real transactions on Solana devnet.
- * Devnet SOL is free play money. The key lives in this browser's localStorage and is for
- * devnet only. Never send mainnet funds to it.
+ * Devnet SOL is free play money. The key lives in memory only, for this page load, and is
+ * never written to storage (Manus audit 2026-12-11 H-01: it used to sit in localStorage as
+ * plaintext secret bytes). Reloading starts a fresh devnet wallet. Never send mainnet funds to it.
  */
 import { Buffer } from "buffer";
 import {
@@ -35,7 +36,8 @@ if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).B
 
 export const TOKEN_2022_ID = TOKEN_2022_PROGRAM_ID.toBase58();
 
-const KEY_STORE = "solportal-devnet-key-v1";
+/** Pre-H-01 plaintext record. Only ever deleted now, never read or written. */
+const LEGACY_KEY_STORE = "solportal-devnet-key-v1";
 const NFT_STORE = "solportal-devnet-nfts-v1";
 
 export const DEVNET_ART = [
@@ -89,25 +91,46 @@ export function explorerAccount(address: string): string {
   return `https://solscan.io/account/${address}?cluster=devnet`;
 }
 
-export function loadKeypair(): Keypair | null {
+/** The devnet key for this page load. Memory only: no storage copy exists to copy or steal. */
+let memoryKeypair: Keypair | null = null;
+
+/** Deletes the old plaintext localStorage record, unread, so no plain copy is left behind. */
+function purgeLegacyKey(): void {
   try {
-    const raw = localStorage.getItem(KEY_STORE);
-    if (!raw) return null;
-    return Keypair.fromSecretKey(Uint8Array.from(JSON.parse(raw) as number[]));
+    localStorage.removeItem(LEGACY_KEY_STORE);
   } catch {
-    return null;
+    /* no storage (server render, blocked storage): nothing to purge */
   }
+}
+purgeLegacyKey();
+
+export function loadKeypair(): Keypair | null {
+  purgeLegacyKey();
+  return memoryKeypair;
 }
 
 export function createKeypair(): Keypair {
-  const keypair = Keypair.generate();
-  localStorage.setItem(KEY_STORE, JSON.stringify(Array.from(keypair.secretKey)));
-  return keypair;
+  purgeLegacyKey();
+  discardKeypair();
+  memoryKeypair = Keypair.generate();
+  return memoryKeypair;
+}
+
+/** Drops the in-memory devnet key (best-effort wipe of the bytes web3.js keeps). */
+export function discardKeypair(): void {
+  const inner = (memoryKeypair as unknown as { _keypair?: { secretKey?: Uint8Array } } | null)?._keypair;
+  inner?.secretKey?.fill(0);
+  memoryKeypair = null;
 }
 
 export function resetKeypair(): void {
-  localStorage.removeItem(KEY_STORE);
-  localStorage.removeItem(NFT_STORE);
+  discardKeypair();
+  purgeLegacyKey();
+  try {
+    localStorage.removeItem(NFT_STORE);
+  } catch {
+    /* no storage */
+  }
 }
 
 export function isValidAddress(value: string): boolean {

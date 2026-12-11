@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
+import { clientIp } from "@/lib/rate-store";
 import { scrubSecrets } from "@/lib/vela/claim-scrub";
 
 /** Client crash reports. Logged to Vercel runtime logs only; nothing is stored. */
@@ -29,7 +30,7 @@ export const Route = createFileRoute("/api/client-error")({
   server: {
     handlers: {
       POST: async ({ request }) => {
-        const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+        const ip = clientIp(request);
         const now = Date.now();
         const hit = hits.get(ip);
         if (hit && now - hit.t < 60_000) {

@@ -115,12 +115,14 @@ describe("partner stats", () => {
     assert.equal(totals.completedVolumeUsd, 31);
   });
 
-  it("verifies Telegram Login Widget data with SHA256(bot token) and a 24 h window", () => {
+  it("verifies Telegram Login Widget data with SHA256(bot token) and a 1 h window", () => {
     const good = signLogin({ id: PARTNER_ID, first_name: "Pat", username: "pat", auth_date: NOW_SEC });
     assert.equal(verifyTelegramLogin(good, TOKEN, NOW_SEC), PARTNER_ID);
     assert.equal(verifyTelegramLogin({ ...good, id: OTHER_PARTNER_ID }, TOKEN, NOW_SEC), null, "tampered id");
     assert.equal(verifyTelegramLogin(signLogin({ id: PARTNER_ID, auth_date: NOW_SEC }, "999:other"), TOKEN, NOW_SEC), null, "other bot");
     assert.equal(verifyTelegramLogin(signLogin({ id: PARTNER_ID, auth_date: NOW_SEC - 2 * 86400 }), TOKEN, NOW_SEC), null, "stale");
+    assert.equal(verifyTelegramLogin(signLogin({ id: PARTNER_ID, auth_date: NOW_SEC - 3600 }), TOKEN, NOW_SEC), PARTNER_ID, "exactly 1 h old still counts");
+    assert.equal(verifyTelegramLogin(signLogin({ id: PARTNER_ID, auth_date: NOW_SEC - 3601 }), TOKEN, NOW_SEC), null, "over 1 h cannot be replayed");
     assert.equal(verifyTelegramLogin({ id: PARTNER_ID, auth_date: NOW_SEC, hash: "zz" }, TOKEN, NOW_SEC), null);
     assert.equal(verifyTelegramLogin(null, TOKEN, NOW_SEC), null);
   });

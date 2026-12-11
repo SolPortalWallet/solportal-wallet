@@ -30,7 +30,7 @@
  *   400 invalid_address · 422 not_a_wallet (+ accountType) · 429 rate_limited | busy (+ Retry-After header,
  *   retryAfter seconds) · 502 scan_failed · 503 unavailable.
  */
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { APP_ORIGINS } from "@/lib/rpc-proxy.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XrayNotWalletError, isXrayWarm, loadXray, type XrayDeps } from "@/lib/vela/xray.server";
@@ -128,12 +128,6 @@ export function isXrayFirstParty(request: Request): boolean {
     }
   }
   return false;
-}
-
-function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
-  );
 }
 
 function json(body: unknown, status: number, extra: Record<string, string> = {}): Response {

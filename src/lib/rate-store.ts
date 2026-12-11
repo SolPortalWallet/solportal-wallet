@@ -53,8 +53,10 @@ export type RedisRateStoreOptions = {
   fallback?: RateStore;
   timeoutMs?: number;
   prefix?: string;
-  /** On Redis error/timeout, use the memory fallback instead of denying. Default: RATE_STORE_FAIL_OPEN=1. */
+  /** On Redis error/timeout, use the memory fallback instead of denying. Default: RATE_STORE_FAIL_OPEN=1 outside production. */
   failOpen?: boolean;
+  /** Env the RATE_STORE_FAIL_OPEN / production rules read. Default: process.env. */
+  env?: NodeJS.Dict<string> | NodeJS.ProcessEnv;
 };
 
 type FixedEntry = { n: number; t: number };
@@ -288,13 +290,26 @@ async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   }
 }
 
+/** Production per the codebase convention (NODE_ENV), refined by VERCEL_ENV when Vercel sets it (preview also runs NODE_ENV=production). */
+export function isProductionEnv(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): boolean {
+  return env.VERCEL_ENV ? env.VERCEL_ENV === "production" : env.NODE_ENV === "production";
+}
+
+/** True only when RATE_STORE_FAIL_OPEN=1 may take effect: never in production. */
+export function rateStoreFailOpen(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): boolean {
+  return !isProductionEnv(env) && env.RATE_STORE_FAIL_OPEN === "1";
+}
+
 /**
  * Redis-backed store. On a Redis error or timeout it fails closed (429) by default, since a
  * per-isolate memory counter would turn the global ceilings into per-instance ones (review #4)
  * and hand every instance a fresh copy of the shared upstream budget. The outage denial is
  * never put in the deny cache, so the first request after Redis answers again goes straight
  * through — a bounded, retryable refusal, not a bricked wallet or an open budget.
- * Set RATE_STORE_FAIL_OPEN=1 (or failOpen: true) to fall back to memory instead during an outage.
+ * RATE_STORE_FAIL_OPEN=1 falls back to memory instead during an outage, but only
+ * outside production (Manus audit 2026-12-11 L-01): production always stays
+ * fail-closed, so a stray env flag can never turn the shared ceilings into
+ * per-instance ones. An explicit failOpen option (tests) is still honoured.
  */
 export class RedisRateStore implements RateStore {
   readonly backend = "redis" as const;
@@ -311,7 +326,7 @@ export class RedisRateStore implements RateStore {
     else throw new Error("RedisRateStore needs a redis client or an execute function");
     this.fallback = opts.fallback ?? new MemoryRateStore();
     this.timeoutMs = opts.timeoutMs ?? RATE_STORE_TIMEOUT_MS;
-    this.failOpen = opts.failOpen ?? process.env.RATE_STORE_FAIL_OPEN === "1";
+    this.failOpen = opts.failOpen ?? rateStoreFailOpen(opts.env ?? process.env);
   }
 
   async consume(now: number, ops: RateConsume[]): Promise<RateResult> {
@@ -400,6 +415,8 @@ export function redisCredentials(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = 
   return null;
 }
 
+let warnedMissingRedis = false;
+
 export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): RateStore {
   const creds = redisCredentials(env);
   if (creds) {
@@ -407,7 +424,15 @@ export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = p
       redis: new Redis({ url: creds.url, token: creds.token }),
       timeoutMs: RATE_STORE_TIMEOUT_MS,
       prefix: RATE_STORE_PREFIX,
+      env,
     });
+  }
+  if (isProductionEnv(env) && !warnedMissingRedis) {
+    warnedMissingRedis = true;
+    // Names only, never values: without shared Redis every instance counts alone.
+    console.warn(
+      "[rate-store] WARNING: shared Redis is not configured in production (set KV_REST_API_URL/KV_REST_API_TOKEN or UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN); rate limits are per-instance memory only",
+    );
   }
   return new MemoryRateStore();
 }
@@ -426,6 +451,7 @@ export function setRateStore(store: RateStore | null): void {
 /** Test hook: drop the memoized default store so the next getRateStore() re-reads env. */
 export function resetRateStoreCache(): void {
   cached = null;
+  warnedMissingRedis = false;
 }
 
 
@@ -449,6 +475,24 @@ export function rateLimitIp(raw: string): string {
   const groups = parseIpv6(ip);
   if (!groups) return RATE_LIMIT_UNKNOWN_IP;
   return `${compressIpv6([...groups.slice(0, 4), 0, 0, 0, 0])}/64`;
+}
+
+/**
+ * The one client-IP reader (Manus audit 2026-12-11 L-01). Vercel's trusted
+ * x-vercel-forwarded-for wins over the caller-influencable x-forwarded-for,
+ * then x-real-ip. First list entry, trimmed; "" when no header carries one.
+ */
+export function rawClientIp(request: Request): string {
+  for (const header of ["x-vercel-forwarded-for", "x-forwarded-for", "x-real-ip"]) {
+    const first = request.headers.get(header)?.split(",")[0]?.trim();
+    if (first) return first;
+  }
+  return "";
+}
+
+/** Rate-limit identity for a request: rawClientIp through the existing rateLimitIp normalization (/64, unknown). */
+export function clientIp(request: Request): string {
+  return rateLimitIp(rawClientIp(request));
 }
 
 function stripIpv6Zone(ip: string): string {

@@ -14,7 +14,7 @@
  */
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
-import { getRateStore, rateLimitIp, redisCredentials } from "@/lib/rate-store";
+import { clientIp, getRateStore, redisCredentials } from "@/lib/rate-store";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { truncateAddress, type XrayReport } from "@/lib/vela/xray";
@@ -286,9 +286,7 @@ export async function handleCheckupToken(request: Request, now = Date.now()): Pr
       { error: "Paste a valid Solana wallet address." },
       { status: 400, headers: NO_STORE },
     );
-  const ip = rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown",
-  );
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "checkup-token:global", limit: CHECKUP_TOKEN_GLOBAL_PER_MIN, windowMs: 60_000 },
     { key: `checkup-token:${ip}`, limit: CHECKUP_TOKEN_IP_PER_10MIN, windowMs: 600_000 },

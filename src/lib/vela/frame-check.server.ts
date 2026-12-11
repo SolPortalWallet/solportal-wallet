@@ -6,7 +6,7 @@
  * addresses are refused; bodies are never read; results and per-IP counts are bounded in memory.
  */
 import { lookup } from "node:dns/promises";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isIP } from "node:net";
 import { frameAllowed, isPublicHost } from "@/lib/vela/frame-policy";
 import { safeHttpUrl } from "@/lib/vela/open-url";
@@ -90,7 +90,7 @@ export async function handleFrameCheck(request: Request, deps: FrameCheckDeps = 
   const hit = cache.get(key);
   if (hit && now - hit.at < FRAME_CACHE_TTL_MS) return Response.json({ embeddable: hit.embeddable });
 
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const ip = clientIp(request);
   if (!(await rateOk(ip, now))) return Response.json({ embeddable: true, uncertain: true, error: "slow down" }, { status: 429 });
 
   try {

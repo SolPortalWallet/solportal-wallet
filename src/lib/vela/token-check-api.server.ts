@@ -18,7 +18,7 @@
  * 4 on Pro (info, pools, top holders, token trades). Cached answers don't count toward the upstream budget.
  */
 import { isAllowedOrigin } from "@/lib/rpc-proxy.server";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { TokenCheckUnavailableError, coingeckoConfig, isTokenCheckWarm, loadTokenCheck, type TokenCheckDeps } from "@/lib/vela/token-check.server";
 
@@ -48,12 +48,6 @@ function corsHeaders(request: Request): Record<string, string> {
 
 function json(request: Request, body: unknown, status: number, extra: Record<string, string> = {}): Response {
   return Response.json(body, { status, headers: { ...corsHeaders(request), "cache-control": "no-store", ...extra } });
-}
-
-function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || request.headers.get("x-real-ip")?.trim() || "unknown",
-  );
 }
 
 export function handleTokenCheckPreflight(request: Request): Response {

@@ -144,7 +144,7 @@ export default function DevnetPage() {
             <li>• Try the Incinerator on test junk</li>
           </ul>
           <p className="mt-4 rounded-control border border-line px-3 py-3 text-xs text-muted">
-            The devnet key is stored in this browser. Never send real (Mainnet) SOL to it.
+            The devnet key lives in memory only, so reloading the app starts a fresh devnet wallet. Never send real (Mainnet) SOL to it.
           </p>
           <div className="mt-5">
             <PrimaryButton onClick={() => setKeypair(createKeypair())}>Create devnet wallet</PrimaryButton>

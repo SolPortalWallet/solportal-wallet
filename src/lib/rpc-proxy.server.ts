@@ -7,7 +7,7 @@
  * read only in `heliusRpcUrl()` and never appears in a response, a log line or an error:
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 import { sleepMs, with429Retry } from "@/lib/retry-429.server";
 import { spendUpstream } from "@/lib/upstream-budget.server";
 
@@ -169,14 +169,6 @@ export async function takeRateBudget(ip: string, calls: number, heavy: number, n
   if (result.failedKey?.endsWith(":heavy")) return { ok: false, message: "Too many heavy requests, slow down" };
   if (result.failedKey?.endsWith(":sends")) return { ok: false, message: "Too many transactions sent, slow down" };
   return { ok: false, message: "Too many requests, slow down" };
-}
-
-function clientIp(request: Request): string {
-  return rateLimitIp(
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-      request.headers.get("x-real-ip")?.trim() ||
-      "unknown",
-  );
 }
 
 function idOf(item: unknown): Id {

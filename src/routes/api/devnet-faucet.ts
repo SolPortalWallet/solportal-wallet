@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
-import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { clientIp, getRateStore } from "@/lib/rate-store";
 
 /**
  * Optional in-app devnet faucet. Solana closed the public RPC faucet, so this drips a little
@@ -59,7 +59,7 @@ export async function handleDevnetFaucet(request: Request, deps: FaucetDeps = {}
   } catch {
     return Response.json({ error: "bad-address" }, { status: 400 });
   }
-  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "unknown");
+  const ip = clientIp(request);
   const now = (deps.now ?? Date.now)();
   const ops = [
     { key: `faucet:addr:${to.toBase58()}`, limit: 1, windowMs: FAUCET_COOLDOWN_MS, n: 1 },
