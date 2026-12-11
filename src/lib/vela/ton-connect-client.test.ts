@@ -21,7 +21,7 @@ function fakeApi(args: { balance?: string; fee?: string | null; outcome?: string
   };
   return { api, calls };
 }
-const sign = async () => ({ boc: "signed-boc", body: "body", initCode: null, initData: null, from: OWN });
+const sign = async () => ({ boc: "signed-boc", estimateBody: "unsigned", bodyHash: "c".repeat(64), initCode: null, initData: null, from: OWN });
 
 describe("TON Connect execution", () => {
   it("fresh state, one broadcast, the BoC back", async () => {
@@ -47,6 +47,9 @@ describe("TON Connect execution", () => {
     const wild = fakeApi({ fee: "500000000" });
     await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: wild.api, sign, nowSeconds: () => 1000 }), /fee is unusually high/);
     assert.ok(!wild.calls.includes("broadcast"));
+    const missing = fakeApi({ fee: null });
+    await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: missing.api, sign, nowSeconds: () => 1000, sleep: async () => {} }), /Couldn't check the TON network fee/);
+    assert.ok(!missing.calls.includes("broadcast"), "no estimate, no broadcast");
   });
 
   it("bridge posts are base64 ciphertext to the official bridge, ttl and all", async () => {

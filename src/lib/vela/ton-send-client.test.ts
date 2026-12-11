@@ -17,7 +17,7 @@ function harness(over: Partial<Record<string, (n: number) => unknown>> = {}) {
     state: () => STATE,
     fee: () => ({ feeNano: "5000000" }),
     broadcast: () => ({ outcome: "accepted" }),
-    confirm: () => ({ seqno: 4, txs: [{ lt: "11", hash: "a".repeat(64), outs: [{ destination: TO, valueNano: "50000000000" }] }] }),
+    confirm: () => ({ seqno: 4, windowComplete: true, txs: [{ lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: TO, valueNano: "50000000000" }] }] }),
     ...over,
   };
   const deps = {
@@ -30,7 +30,7 @@ function harness(over: Partial<Record<string, (n: number) => unknown>> = {}) {
     },
     sign: async (args: Record<string, unknown>) => {
       signed.push(args);
-      return { boc: "BOC", body: "BODY", initCode: null, initData: null, from: FROM };
+      return { boc: "BOC", estimateBody: "UNSIGNED", bodyHash: "c".repeat(64), initCode: null, initData: null, from: FROM };
     },
     sleep: async (ms: number) => { now += ms / 1000; },
     nowSeconds: () => now,
@@ -83,7 +83,7 @@ describe("executeTonTransfer", () => {
     await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, pricey.deps), /unusually high/);
     assert.equal(pricey.count("broadcast"), 0);
     const wrong = harness();
-    wrong.deps.sign = async () => ({ boc: "B", body: "B", initCode: null, initData: null, from: TO });
+    wrong.deps.sign = async () => ({ boc: "B", estimateBody: "B", bodyHash: "c".repeat(64), initCode: null, initData: null, from: TO });
     await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 1n }, wrong.deps), /Wallet mismatch/);
     assert.equal(wrong.count("broadcast"), 0);
   });
@@ -104,8 +104,38 @@ describe("executeTonTransfer", () => {
   it("expired needs proof the seqno never moved; a bump with no out message is failed", async () => {
     const expired = harness({ confirm: () => ({ seqno: 3, txs: [] }) });
     assert.deepEqual(await executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, expired.deps), { status: "expired" });
-    const failed = harness({ confirm: () => ({ seqno: 4, txs: [] }) });
+    const baseline = { lt: "10", hash: "d".repeat(64), inBodyHash: null, outs: [] };
+    const failed = harness({ confirm: () => ({ seqno: 4, windowComplete: true, txs: [baseline] }) });
     assert.deepEqual(await executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, failed.deps), { status: "failed" });
+    // Same seqno bump, but the window never reached the baseline (busy wallet) or the
+    // read failed: unknown, never failed — the send may be in the part nobody saw.
+    const truncated = harness({ confirm: () => ({ seqno: 4, windowComplete: false, txs: [] }) });
+    assert.deepEqual(await executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, truncated.deps), { status: "unknown" });
+    // A concurrent same-destination/same-value send (different body) cannot confirm this one.
+    const concurrent = harness({ confirm: () => ({ seqno: 4, windowComplete: true, txs: [
+      { lt: "11", hash: "a".repeat(64), inBodyHash: "e".repeat(64), outs: [{ destination: TO, valueNano: "50000000000" }] }, baseline] }) });
+    assert.deepEqual(await executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, concurrent.deps), { status: "failed" });
+  });
+
+  it("no fee estimate means no broadcast, after brief retries; only the unsigned body is asked about", async () => {
+    const missing = harness({ fee: () => ({ feeNano: null }) });
+    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 1n }, missing.deps), /Couldn't check the TON network fee/);
+    assert.equal(missing.count("fee"), 3);
+    assert.equal(missing.count("broadcast"), 0);
+    const down = harness({ fee: () => { throw new Error("429"); } });
+    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 1n }, down.deps), /nothing was sent/);
+    assert.equal(down.count("broadcast"), 0);
+    const ok = harness();
+    await executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, ok.deps);
+    assert.equal(ok.calls.find((c) => c.action === "fee")!.body, "UNSIGNED");
+  });
+
+  it("RPC time far from the device clock refuses before signing", async () => {
+    for (const syncUtime of [1_000 + 86_400, 1_000 - 86_400]) {
+      const h = harness({ state: () => ({ ...STATE, syncUtime }) });
+      await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 1n }, h.deps), /clock disagree/);
+      assert.equal(h.signed.length + h.count("broadcast"), 0);
+    }
   });
 
   it("a first send deploys, and only one transfer runs at a time", async () => {

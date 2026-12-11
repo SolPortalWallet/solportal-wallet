@@ -83,7 +83,7 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
         <div><dt className="text-xs text-muted">To</dt><dd className="font-mono text-xs break-all">{review.to}</dd></div>
         <div><dt className="text-xs text-muted">Amount</dt><dd className="font-semibold">{formatTon(review.amountNano.toString())} TON</dd></div>
         {review.comment ? <div><dt className="text-xs text-muted">Comment (public)</dt><dd className="break-words">{review.comment}</dd></div> : null}
-        <div><dt className="text-xs text-muted">Network fee</dt><dd>Paid on top of the amount. Exact fee is checked before broadcast; the send is refused if the estimate is over 0.05 TON.</dd></div>
+        <div><dt className="text-xs text-muted">Network fee</dt><dd>Paid on top of the amount. The fee is estimated before broadcast; the send is refused if the estimate is over 0.05 TON or can't be checked.</dd></div>
         <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {TON_SEND_CAP_TON} TON per send, fee on top. {review.state.state === "uninitialized" ? "This first send also deploys your TON wallet." : ""}</dd></div>
       </dl>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
