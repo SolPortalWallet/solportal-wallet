@@ -1,0 +1,139 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { useEffect, useState } from "react";
+import { fetchTonJettons } from "@/lib/vela/ton-jettons-client";
+import type { TonJettonsReply } from "@/lib/vela/ton-jettons";
+import { formatPinnedUnits, pinnedJetton } from "@/lib/vela/ton-jetton-registry";
+import { shortAddr } from "@/lib/vela/format";
+
+/**
+ * Read-only jettons on TON Home, below the pinned USDT row. Two collapsed sections:
+ * pinned-jetton activity (indexer-derived, labelled as such) and "Other tokens —
+ * unverified" discovery. Unverified rows have no Send/Swap button, no price and no
+ * USD total, and show raw units plus the full master address, because a copycat
+ * controls its own name, symbol and decimals. Unavailable is said plainly, never 0.
+ */
+export function TonJettonsSection({
+  address,
+  refreshKey,
+}: {
+  address: string;
+  refreshKey: string;
+}) {
+  const [data, setData] = useState<{ key: string; reply: TonJettonsReply } | null>(null);
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const k = `${address}|${refreshKey}`;
+    void fetchTonJettons(address, ctrl.signal).then(
+      (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),
+    );
+    return () => ctrl.abort();
+  }, [address, refreshKey]);
+  const reply = data?.key === `${address}|${refreshKey}` ? data.reply : undefined;
+  if (reply === undefined) return null;
+  const { other, history } = reply;
+  if (other === null && history === null)
+    return (
+      <p className="mt-3 text-xs text-muted" data-testid="ton-jettons-unavailable">
+        Couldn&apos;t load other tokens or USDT activity. Tap refresh to try again.
+      </p>
+    );
+  return (
+    <>
+      {history !== null && history.length > 0 ? (
+        <details
+          className="mt-3 rounded-card border border-line bg-surface"
+          data-testid="ton-jetton-history"
+        >
+          <summary className="flex min-h-12 cursor-pointer items-center px-4 text-sm font-semibold">
+            USDT activity
+            <span className="ml-2 text-xs font-normal text-muted">from the Toncenter indexer</span>
+          </summary>
+          <ul className="divide-y divide-line border-t border-line">
+            {history.map((t) => {
+              const entry = pinnedJetton(t.jettonId);
+              if (!entry) return null;
+              const when = new Date(t.utime * 1000).toLocaleString(undefined, {
+                month: "short",
+                day: "numeric",
+                hour: "numeric",
+                minute: "2-digit",
+              });
+              const label =
+                t.direction === "in"
+                  ? "Received"
+                  : t.direction === "out"
+                    ? "Sent"
+                    : "Self transfer";
+              const sign = t.direction === "in" ? "+" : t.direction === "out" ? "−" : "";
+              return (
+                <li key={`${t.hash}|${t.lt}|${t.direction}`}>
+                  <a
+                    href={`https://tonviewer.com/transaction/${t.hash}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="flex min-h-14 items-center justify-between gap-3 px-4 py-3 active:bg-white/5"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">{label}</span>
+                      <span className="block truncate text-xs text-muted">
+                        {t.counterparty
+                          ? `${t.direction === "in" ? "From" : "To"} ${shortAddr(t.counterparty)} · `
+                          : ""}
+                        {when}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums">
+                      {sign}
+                      {formatPinnedUnits(t.units, entry.decimals)} {entry.symbol}
+                    </span>
+                  </a>
+                </li>
+              );
+            })}
+          </ul>
+        </details>
+      ) : null}
+
+      {other !== null && other.length > 0 ? (
+        <details
+          className="mt-3 rounded-card border border-line bg-surface"
+          data-testid="ton-other-jettons"
+        >
+          <summary className="flex min-h-12 cursor-pointer items-center px-4 text-sm font-semibold">
+            Other tokens — unverified
+            <span className="ml-2 text-xs font-normal text-muted">{other.length}</span>
+          </summary>
+          <p className="border-t border-line px-4 py-2.5 text-xs text-pretty text-muted">
+            Anyone can create a token with any name, including a fake USDT. These are view-only: no
+            sending, no price. The contract address is the only identity, and amounts are raw units.
+          </p>
+          <ul className="divide-y divide-line border-t border-line">
+            {other.map((r) => (
+              <li key={r.master} className="px-4 py-3">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 truncate text-sm font-semibold">
+                    {r.symbol ?? "Unknown token"}
+                    {r.indexerScam ? (
+                      <span className="ml-2 text-xs font-medium text-red-400">
+                        flagged as scam by the indexer
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="shrink-0 text-sm tabular-nums">{r.units} raw units</span>
+                </span>
+                {r.name ? (
+                  <span className="block truncate text-xs text-muted">{r.name}</span>
+                ) : null}
+                <span className="block font-mono text-[10px] break-all text-muted">{r.master}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      ) : other === null ? (
+        <p className="mt-3 text-xs text-muted" data-testid="ton-other-jettons-unavailable">
+          Couldn&apos;t load other tokens. Tap refresh to try again.
+        </p>
+      ) : null}
+    </>
+  );
+}

@@ -53,6 +53,7 @@ import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiTonConnectManifestRouteImport } from './routes/api/ton-connect-manifest'
 import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
+import { Route as ApiTonJettonsRouteImport } from './routes/api/ton-jettons'
 import { Route as ApiTonSendRouteImport } from './routes/api/ton-send'
 import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
@@ -291,6 +292,11 @@ const ApiTonHistoryRoute = ApiTonHistoryRouteImport.update({
   path: '/api/ton-history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonJettonsRoute = ApiTonJettonsRouteImport.update({
+  id: '/api/ton-jettons',
+  path: '/api/ton-jettons',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTonSendRoute = ApiTonSendRouteImport.update({
   id: '/api/ton-send',
   path: '/api/ton-send',
@@ -422,6 +428,7 @@ export interface FileRoutesByFullPath {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -485,6 +492,7 @@ export interface FileRoutesByTo {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -549,6 +557,7 @@ export interface FileRoutesById {
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
+  '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
@@ -614,6 +623,7 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
+    | '/api/ton-jettons'
     | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
@@ -677,6 +687,7 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
+    | '/api/ton-jettons'
     | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
@@ -740,6 +751,7 @@ export interface FileRouteTypes {
     | '/api/token-search'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
+    | '/api/ton-jettons'
     | '/api/ton-send'
     | '/api/transak-session'
     | '/api/version'
@@ -804,6 +816,7 @@ export interface RootRouteChildren {
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiTonConnectManifestRoute: typeof ApiTonConnectManifestRoute
   ApiTonHistoryRoute: typeof ApiTonHistoryRoute
+  ApiTonJettonsRoute: typeof ApiTonJettonsRoute
   ApiTonSendRoute: typeof ApiTonSendRoute
   ApiTransakSessionRoute: typeof ApiTransakSessionRoute
   ApiVersionRoute: typeof ApiVersionRoute
@@ -1133,6 +1146,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTonHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-jettons': {
+      id: '/api/ton-jettons'
+      path: '/api/ton-jettons'
+      fullPath: '/api/ton-jettons'
+      preLoaderRoute: typeof ApiTonJettonsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ton-send': {
       id: '/api/ton-send'
       path: '/api/ton-send'
@@ -1300,6 +1320,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiTonConnectManifestRoute: ApiTonConnectManifestRoute,
   ApiTonHistoryRoute: ApiTonHistoryRoute,
+  ApiTonJettonsRoute: ApiTonJettonsRoute,
   ApiTonSendRoute: ApiTonSendRoute,
   ApiTransakSessionRoute: ApiTransakSessionRoute,
   ApiVersionRoute: ApiVersionRoute,
