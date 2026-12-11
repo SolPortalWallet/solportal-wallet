@@ -14,6 +14,7 @@ import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
+import { Route as TonConnectDemoRouteImport } from './routes/ton-connect-demo'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
@@ -93,6 +94,11 @@ const PartnerRoute = PartnerRouteImport.update({
 const TokenCheckRoute = TokenCheckRouteImport.update({
   id: '/token-check',
   path: '/token-check',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TonConnectDemoRoute = TonConnectDemoRouteImport.update({
+  id: '/ton-connect-demo',
+  path: '/ton-connect-demo',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WrappedRoute = WrappedRouteImport.update({
@@ -377,6 +383,7 @@ export interface FileRoutesByFullPath {
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
+  '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -439,6 +446,7 @@ export interface FileRoutesByTo {
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
+  '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -502,6 +510,7 @@ export interface FileRoutesById {
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
   '/token-check': typeof TokenCheckRoute
+  '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -566,6 +575,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/partner'
     | '/token-check'
+    | '/ton-connect-demo'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -628,6 +638,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/partner'
     | '/token-check'
+    | '/ton-connect-demo'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -690,6 +701,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/partner'
     | '/token-check'
+    | '/ton-connect-demo'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -753,6 +765,7 @@ export interface RootRouteChildren {
   ClaimRoute: typeof ClaimRoute
   PartnerRoute: typeof PartnerRoute
   TokenCheckRoute: typeof TokenCheckRoute
+  TonConnectDemoRoute: typeof TonConnectDemoRoute
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
@@ -845,6 +858,13 @@ declare module '@tanstack/react-router' {
       path: '/token-check'
       fullPath: '/token-check'
       preLoaderRoute: typeof TokenCheckRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ton-connect-demo': {
+      id: '/ton-connect-demo'
+      path: '/ton-connect-demo'
+      fullPath: '/ton-connect-demo'
+      preLoaderRoute: typeof TonConnectDemoRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wrapped': {
@@ -1241,6 +1261,7 @@ const rootRouteChildren: RootRouteChildren = {
   ClaimRoute: ClaimRoute,
   PartnerRoute: PartnerRoute,
   TokenCheckRoute: TokenCheckRoute,
+  TonConnectDemoRoute: TonConnectDemoRoute,
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,

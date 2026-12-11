@@ -1,0 +1,12 @@
+[
+  {
+    "app_name": "solportal",
+    "name": "SolPortal",
+    "image": "https://app.solportalwallet.com/apple-touch-icon.png",
+    "about_url": "https://solportalwallet.com",
+    "universal_url": "https://t.me/SolPortalWalletbot",
+    "bridge": [{ "type": "sse", "url": "https://connect.ton.org/bridge" }],
+    "platforms": ["ios", "android", "macos", "windows", "linux"],
+    "features": [{ "name": "SendTransaction", "maxMessages": 4, "extraCurrencySupported": false }]
+  }
+]

@@ -504,10 +504,10 @@ async function decodeMessages(
     totalNano += m.amountNano;
     const f = parseFriendlyWc0(ton, m.address);
     const base = { address: m.address.trim(), amountNano: m.amountNano, bounce: f.isBounceable };
-    if (!m.payload) {
-      if (f.address.equals(own)) throw tonConnectPolicyError(1, "That transaction sends to this wallet itself.");
-      return { ...base, kind: "plain" as const, comment: null, usdt: null, cell: null };
-    }
+    // Plain and comment sends to this wallet itself are allowed (the demo game found #166
+    // refusing them): the money comes back here, the same caps and approval sheet apply,
+    // and the sheet says "your own wallet". A USDT transfer to self stays refused below.
+    if (!m.payload) return { ...base, kind: "plain" as const, comment: null, usdt: null, cell: null };
     let cells;
     try { cells = ton.Cell.fromBoc(Buffer.from(m.payload, "base64")); }
     catch { throw tonConnectPolicyError(1, "That transaction payload couldn't be read."); }
@@ -517,10 +517,7 @@ async function decodeMessages(
     const slice = cell.beginParse();
     if (slice.remainingBits < 32) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads.");
     const op = slice.preloadUint(32);
-    if (op === 0) {
-      if (f.address.equals(own)) throw tonConnectPolicyError(1, "That transaction sends to this wallet itself.");
-      return { ...base, kind: "comment" as const, comment: decodeComment(slice), usdt: null, cell };
-    }
+    if (op === 0) return { ...base, kind: "comment" as const, comment: decodeComment(slice), usdt: null, cell };
     if (op !== 0x0f8a7ea5)
       throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls, swaps or unknown payloads. Plain TON, comments and USDT transfers only.");
     // TEP-74 transfer, and only to THIS wallet's verified USDT jetton wallet (derived by
