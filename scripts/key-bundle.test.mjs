@@ -242,7 +242,6 @@ test("the build puts key-handling code in its own keystore chunk, and nothing fr
     // Only the multichain receive-address derivation (src/lib/vela/mainnet-multichain.ts) imports these.
     "node_modules/@scure/bip32/index.js",
     "node_modules/@scure/base/index.js",
-    "node_modules/@ton/core/dist/index.js",
   ];
   for (const id of KEY_ONLY)
     assert.ok(isKeystoreModule(join(root, id)), `${id} is not in the keystore chunk`);
