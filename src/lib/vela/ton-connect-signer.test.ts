@@ -127,7 +127,9 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
     const opaque = ton.beginCell().storeUint(0x25938561, 32).storeUint(1, 64).endCell().toBoc().toString("base64"); // a swap-shaped op
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: opaque }], ctx)), 400, "contract call");
     const nft = ton.beginCell().storeUint(0x5fcc3d14, 32).storeUint(1, 64).endCell().toBoc().toString("base64");
-    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: nft }], ctx)), 400, "NFT transfer");
+    // Truncated, so malformed (1); a well-formed TEP-62 is the 400 NFT refusal
+    // (ton-connect-decoder-signdata.test.ts). Refused either way.
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: nft }], ctx)), 1, "truncated NFT transfer");
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: ton.comment("x".repeat(257)).toBoc().toString("base64") }], ctx)), 400, "long comment");
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: ton.comment(" padded ").toBoc().toString("base64") }], ctx)), 400, "sheet must show exactly what is signed");
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: "aGVsbG8=" }], ctx)), 1, "not a BoC");

@@ -96,7 +96,7 @@ describe("TON Connect events, RPC and sendTransaction structure", () => {
     assert.equal((event.payload.items[1]!.proof as { timestamp: unknown }).timestamp, 123, "number, not the spec text's string");
     assert.deepEqual(event.payload.items[2], { name: "something_new", error: { code: 400, message: "Not supported by SolPortal beta." } });
     assert.deepEqual(event.payload.device, { platform: "browser", appName: "solportal", appVersion: "beta", maxProtocolVersion: 2, features: TON_CONNECT_FEATURES });
-    assert.deepEqual(TON_CONNECT_FEATURES, [{ name: "SendTransaction", maxMessages: 4, extraCurrencySupported: false }]);
+    assert.deepEqual(TON_CONNECT_FEATURES, [{ name: "SendTransaction", maxMessages: 4, extraCurrencySupported: false }, { name: "SignData", types: ["text"] }], "text only, never binary/cell");
     assert.deepEqual(connectErrorEvent(0, 300, "no"), { event: "connect_error", id: 0, payload: { code: 300, message: "no" } });
     assert.deepEqual(disconnectEvent(2), { event: "disconnect", id: 2, payload: {} });
     assert.deepEqual(rpcResult("7", "boc"), { result: "boc", id: "7" });

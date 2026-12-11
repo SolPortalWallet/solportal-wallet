@@ -7,6 +7,6 @@
     "universal_url": "https://t.me/SolPortalWalletbot",
     "bridge": [{ "type": "sse", "url": "https://connect.ton.org/bridge" }],
     "platforms": ["ios", "android", "macos", "windows", "linux"],
-    "features": [{ "name": "SendTransaction", "maxMessages": 4, "extraCurrencySupported": false }]
+    "features": [{ "name": "SendTransaction", "maxMessages": 4, "extraCurrencySupported": false }, { "name": "SignData", "types": ["text"] }]
   }
 ]

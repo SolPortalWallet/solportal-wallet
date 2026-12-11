@@ -22,7 +22,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
-import { deriveMultichainAddresses, signTonConnectFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonJettonArgs, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { deriveMultichainAddresses, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -324,6 +324,10 @@ export function sealedTonConnectAccount(mk: Uint8Array, sealed: SealedWallet): P
 /** Sign one ton_proof inside the keystore boundary. Same gates as native TON. */
 export function sealedSignTonProof(mk: Uint8Array, sealed: SealedWallet, args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
   return withSealedPhrase(mk, sealed, (phrase) => signTonProofFromPhrase(phrase, args));
+}
+/** Sign one SignData text request inside the keystore boundary. Same gates as native TON. */
+export function sealedSignTonConnectText(mk: Uint8Array, sealed: SealedWallet, args: { domain: string; text: string; timestamp: number; expectedAddress: string }): Promise<TonSignDataTextReply> {
+  return withSealedPhrase(mk, sealed, (phrase) => signTonConnectTextFromPhrase(phrase, args));
 }
 /** Sign one TON Connect transaction inside the keystore boundary. Same gates as native TON. */
 export function sealedSignTonConnect(mk: Uint8Array, sealed: SealedWallet, args: TonConnectSignArgs): Promise<SignedTonTransfer> {

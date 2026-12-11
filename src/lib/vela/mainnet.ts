@@ -53,6 +53,7 @@ import {
   sealBlob,
   sealedMultichainAddresses,
   sealedSignTonConnect,
+  sealedSignTonConnectText,
   sealedSignTonJetton,
   sealedSignTonProof,
   sealedTonConnectAccount,
@@ -70,8 +71,8 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
-export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply };
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply, TonSignDataTextReply };
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
 export { RecoveryMismatchError, type ImportMode } from "@/lib/vela/mainnet-vault";
@@ -753,6 +754,14 @@ export async function signTonProof(args: { domain: string; payload: string; time
   const proof = await sealedSignTonProof(mk, sealed, args);
   stillActive(address);
   return proof;
+}
+
+/** Sign one SignData text request for the unlocked phrase wallet only. Same gates as native TON. */
+export async function signTonConnectText(args: { domain: string; text: string; timestamp: number; expectedAddress: string }): Promise<TonSignDataTextReply> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignTonConnectText(mk, sealed, args);
+  stillActive(address);
+  return signed;
 }
 
 /**
