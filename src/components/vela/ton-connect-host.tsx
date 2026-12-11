@@ -1,7 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * TON Connect host, Telegram only (mounted by app.tsx only in Telegram, inside the app;
- * the web and the extension never load it). One launch request, bridge subscriptions for
+ * TON Connect host, Telegram only (mounted by app.tsx only on a server-verified
+ * Telegram launch, inside the app; the web and the extension never load it).
+ * The one launch request comes from the signed start_param, never the URL;
+ * bridge subscriptions for
  * the unlocked wallet's sessions, and one approval sheet at a time.
  *
  * Plain rules: locked means no sessions and no bridge (they are sealed under the master
@@ -14,13 +16,14 @@ import { useEffect, useRef, useState } from "react";
 import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import { telegramLaunch } from "@/lib/telegram/mini-app";
 import { useVela } from "@/lib/vela/store";
 import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
   TON_CONNECT_MAX_SESSIONS, TON_CONNECT_UNPROVEN_DOMAIN, TonConnectError, buildConnectEvent, connectErrorEvent,
   parseSendTransaction, parseSignData, parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectIdentity,
-  tonConnectLaunchFromLocation, tonConnectLaunchStep, tonConnectPlatform, usdtTonSheetLines,
+  tonConnectLaunchFromSignedStartParam, tonConnectLaunchStep, tonConnectPlatform, usdtTonSheetLines,
   type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
   type TonConnectSignDataRequest, type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
@@ -59,11 +62,17 @@ const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { 
 
 export function TonConnectHost() {
   const setToast = useVela((s) => s.setToast);
-  const [launch, setLaunch] = useState<TonConnectLaunch | null>(() => {
-    if (typeof window === "undefined" || launchConsumed) return null;
+  const [launch, setLaunch] = useState<TonConnectLaunch | null>(null);
+  // Defence in depth: app.tsx mounts this only on a verified launch, and the
+  // request is still taken only from that launch's signed start_param (the
+  // shared, already-resolved telegramLaunch()), never from the URL.
+  useEffect(() => {
+    if (launchConsumed) return;
     launchConsumed = true;
-    return tonConnectLaunchFromLocation(window.location);
-  });
+    void telegramLaunch().then((r) => {
+      if (r.state === "verified") setLaunch(tonConnectLaunchFromSignedStartParam(r.startParam));
+    });
+  }, []);
   const [wallet, setWallet] = useState<Wallet>({ kind: "loading" });
   const [sessions, setSessions] = useState<TonConnectSession[]>([]);
   const [loadedFor, setLoadedFor] = useState<string | null>(null);

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import {
   TON_CONNECT_FEATURES, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
   packTonConnectStartParam, parseSendTransaction, parseTonConnectParams, parseTonConnectRpc,
-  pruneTonConnectSessions, rpcError, rpcIdIsFresh, rpcResult, signedValidUntil, tonConnectLaunchFromLocation,
+  pruneTonConnectSessions, rpcError, rpcIdIsFresh, rpcResult, signedValidUntil, tonConnectLaunchFromSignedStartParam,
   tonConnectPlatform, tonProofDomain, unpackTonConnectStartParam, validateTonConnectManifest,
   type TonConnectSession,
 } from "./ton-connect.ts";
@@ -25,7 +25,7 @@ describe("TON Connect launch links", () => {
     const packed = packTonConnectStartParam({ v: "2", id: ID, r: request([{ name: "ton_addr", network: "-239" }, { name: "ton_proof", payload: "a-b_c.d~e" }]), ret: "none" });
     assert.ok(packed.startsWith("tonconnect-v__2-id__"));
     assert.ok(!packed.includes("%") && !packed.includes("&") && !packed.includes("="));
-    const launch = tonConnectLaunchFromLocation({ search: "", hash: `#tgWebAppStartParam=${encodeURIComponent(packed)}&tgWebAppPlatform=ios` });
+    const launch = tonConnectLaunchFromSignedStartParam(packed);
     assert.equal(launch?.kind, "connect");
     if (launch?.kind === "connect") {
       assert.equal(launch.dAppId, ID);
@@ -36,9 +36,12 @@ describe("TON Connect launch links", () => {
   });
 
   it("a broken tonconnect start param is a visible error, other start params are not TON Connect", () => {
-    assert.equal(tonConnectLaunchFromLocation({ search: "?tgWebAppStartParam=tonconnect-v__9", hash: "" })?.kind, "error");
-    assert.equal(tonConnectLaunchFromLocation({ search: "?tgWebAppStartParam=ref-code", hash: "#tgWebAppPlatform=ios" }), null);
-    assert.equal(tonConnectLaunchFromLocation({ search: "", hash: "#tgWebAppPlatform=ios" }), null);
+    assert.equal(tonConnectLaunchFromSignedStartParam("tonconnect-v__9")?.kind, "error");
+    assert.equal(tonConnectLaunchFromSignedStartParam("ref-code"), null);
+    // A verified normal open carries no signed request: no URL copy can add one,
+    // because the parser takes the signed value and nothing else.
+    assert.equal(tonConnectLaunchFromSignedStartParam(null), null);
+    assert.equal(tonConnectLaunchFromSignedStartParam(undefined), null);
   });
 
   it("parses a direct query and an existing-session open link", () => {

@@ -16,7 +16,7 @@ import { useVela, type Tab } from "@/lib/vela/store";
 import { appGate, mainnetVaultPresent, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
-import { telegramVisibility, useTelegramMode, useTelegramSigningAllowed, visibleTab } from "@/lib/telegram/mode";
+import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab } from "@/lib/telegram/mode";
 import { PageBar } from "@/components/vela/more-ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
@@ -42,7 +42,7 @@ export function VelaApp() {
   const browser = useVela((state) => state.browser);
   const telegram = useTelegramMode();
   // TON Connect needs a server-verified Telegram launch, not just a hash (mini-app.ts).
-  const telegramSigning = useTelegramSigningAllowed();
+  const telegramSigning = useVerifiedTelegramLaunch();
   const show = telegramVisibility(telegram);
   // Telegram mode: Explore falls back to Home, Market is the TON-first screen; Swap opens from Assets, not a tab.
   const shownTab: Tab = visibleTab(tab, telegram);

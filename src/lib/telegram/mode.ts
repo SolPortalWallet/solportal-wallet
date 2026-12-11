@@ -15,7 +15,7 @@
  * shows is decided by the pure telegramVisibility(), which the tests pin.
  */
 import { useEffect, useState } from "react";
-import { openedInTelegram, telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
+import { openedInTelegram, telegramLaunch, telegramSigningAllowed, type TelegramLaunchResult } from "@/lib/telegram/mini-app";
 import type { MoreRoute, Sheet, Tab } from "@/lib/vela/store";
 
 /** The rules this mode follows. */
@@ -47,20 +47,20 @@ export function useTelegramMode(): boolean {
 }
 
 /**
- * May the Telegram-only signing surface (TON Connect host) mount? False until
- * this launch's signed initData has been checked, then the pure rule in
- * mini-app.ts: verified or verification-unavailable only, never a spoofed or
- * platform-only hash. The launch request itself is read from the URL by the
- * host when it mounts, so waiting for one round trip drops nothing.
+ * This launch, but only when the Telegram-only signing surface (TON Connect
+ * host) may mount: null until the signed initData has been checked, and null
+ * for anything but a server-verified launch (mini-app.ts). The result
+ * carries the signed start_param, which is the only Connect request the
+ * host may handle.
  */
-export function useTelegramSigningAllowed(): boolean {
-  const [allowed, setAllowed] = useState(false);
+export function useVerifiedTelegramLaunch(): TelegramLaunchResult | null {
+  const [launch, setLaunch] = useState<TelegramLaunchResult | null>(null);
   useEffect(() => {
     let live = true;
-    void telegramLaunch().then((r) => { if (live) setAllowed(telegramSigningAllowed(r.state)); });
+    void telegramLaunch().then((r) => { if (live && telegramSigningAllowed(r.state)) setLaunch(r); });
     return () => { live = false; };
   }, []);
-  return allowed;
+  return launch;
 }
 
 export type Visibility = {

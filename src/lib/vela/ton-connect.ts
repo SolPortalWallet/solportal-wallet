@@ -150,33 +150,25 @@ export function parseTonConnectParams(params: URLSearchParams): TonConnectLaunch
 }
 
 /**
- * The launch a page load carries: Telegram's packed start param first, then a direct query.
+ * The launch a VERIFIED Telegram page load carries, from the start_param
+ * inside its HMAC-signed initData and nowhere else.
  *
- * Telegram delivers a direct link's `startapp` in the GET parameter `tgWebAppStartParam`
- * (the query string, NOT the launch hash) and again as `start_param` inside the signed
- * init data (`tgWebAppData` in the hash) — core.telegram.org/bots/webapps. Reading only
- * the hash, as this first did, silently dropped every real phone request: the Mini App
- * opened, unlocked, and showed TON Home with no connect sheet. All three spots are read,
- * GET first; the hash copy stays for clients that put it there.
+ * Telegram also puts a direct link's startapp in the unsigned GET parameter
+ * tgWebAppStartParam (core.telegram.org/bots/webapps), and this parser used
+ * to read that copy first. The re-audit showed why that cannot stand: anyone
+ * holding a still-fresh genuine initData could pair it with a different
+ * unsigned Connect request, so verification proved "Telegram signed some
+ * launch", not this request. The server now returns the signed start_param
+ * (mini-app.ts) and only that value reaches here. A normal Mini App open
+ * (no start_param, or one that is not TON Connect) is null: the host still
+ * serves already-connected sessions over the bridge, it just takes no new
+ * request from the URL. There is deliberately no direct-query entry point;
+ * TON Connect in SolPortal is Telegram only.
  */
-export function tonConnectLaunchFromLocation(loc: { search: string; hash: string }): TonConnectLaunch | null {
-  try {
-    const search = new URLSearchParams(loc.search);
-    const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
-    const initData = hash.get("tgWebAppData");
-    const candidates = [
-      search.get("tgWebAppStartParam"),
-      hash.get("tgWebAppStartParam"),
-      initData ? new URLSearchParams(initData).get("start_param") : null,
-    ];
-    for (const candidate of candidates) {
-      const packed = unpackTonConnectStartParam(candidate);
-      if (packed) return parseTonConnectParams(packed) ?? { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
-    }
-    return parseTonConnectParams(search);
-  } catch {
-    return null;
-  }
+export function tonConnectLaunchFromSignedStartParam(startParam: string | null | undefined): TonConnectLaunch | null {
+  const packed = unpackTonConnectStartParam(startParam);
+  if (!packed) return null;
+  return parseTonConnectParams(packed) ?? { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
 }
 
 /**
