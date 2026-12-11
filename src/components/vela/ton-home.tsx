@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useState, type ReactNode } from "react";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, Copy, ExternalLink, Info, Lock, RefreshCw, WalletCards } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowDownLeft, ArrowUpRight, ChevronRight, ExternalLink, Info, Lock, RefreshCw, WalletCards } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { shortAddr } from "@/lib/vela/format";
@@ -9,8 +9,11 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
 import { tonWalletState } from "@/lib/telegram/mode";
+import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
-import { MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { BalanceCard } from "@/components/vela/balance-card";
+import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 
@@ -26,6 +29,11 @@ export const TON_OWN_ADDRESS_NOTE =
  * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
  * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana is
  * one tap away under Assets (in-app screens only); no Solana dapp, promo or portfolio UI appears here.
+ * The balance sits on the same engraved card as the web Home, in the card style the user already
+ * picked there (one pick in the store, shared by every balance card; the card's palette button
+ * opens Card style, the one sheet Telegram allows). TON stays the number on it: no USD total, no
+ * chart, no Solana balance. Locked, loading and private-key wallets get no card at all, so no
+ * balance or address is drawn before the wallet is unlocked and has a TON address.
  */
 export function TonHome() {
   const net = useWalletNetwork();
@@ -54,6 +62,8 @@ export function TonHome() {
   const txs = history?.key === key ? history.txs : undefined;
   const loading = Boolean(ton) && (bal === undefined || txs === undefined);
 
+  const amount = bal === undefined ? "…" : bal === null ? "—" : `${bal} TON`;
+
   function copy() {
     if (!ton) return;
     navigator.clipboard?.writeText(ton).then(
@@ -70,16 +80,16 @@ export function TonHome() {
       </div>
 
       {state === "loading" ? (
-        <Card>
+        <Engraved>
           <p className="text-sm text-muted">Making your TON address on this device…</p>
-        </Card>
+        </Engraved>
       ) : state === "no-phrase" ? (
-        <Card>
+        <Engraved>
           <p className="text-sm text-pretty text-fg" data-testid="ton-no-phrase">{TON_NO_PHRASE_NOTE}</p>
           <GhostButton className="mt-3 w-full" onClick={() => setMore("mainnet")}>
             Manage wallets
           </GhostButton>
-        </Card>
+        </Engraved>
       ) : state === "locked" ? (
         <>
           <p className="flex items-center gap-2 text-sm text-fg">
@@ -91,27 +101,38 @@ export function TonHome() {
         </>
       ) : (
         <>
-          <Card>
-            <p className="text-xs text-muted">Balance</p>
-            <p className="mt-1 text-3xl font-semibold tabular-nums" data-testid="ton-balance">
-              {bal === undefined ? "…" : bal === null ? "—" : `${bal} TON`}
-            </p>
-            <div className="mt-3 flex items-center gap-2 text-xs text-muted">
-              <span className="min-w-0 truncate font-mono">{shortAddr(ton!)}</span>
-              <button type="button" aria-label="Copy TON address" onClick={copy} className="grid size-7 place-items-center rounded-full active:bg-white/10">
-                <Copy className="size-3.5" aria-hidden />
-              </button>
-              <button
-                type="button"
-                aria-label="Refresh"
-                disabled={loading}
-                onClick={() => setRefresh((n) => n + 1)}
-                className="ml-auto grid size-7 place-items-center rounded-full disabled:opacity-50"
-              >
-                <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-          </Card>
+          <BalanceCard
+            label="TON · real TON · sends are final"
+            address={ton}
+            onCopy={copy}
+            copyLabel="Copy TON address"
+            identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Manage wallets", onClick: () => setMore("mainnet") }}
+            badge={
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#5fb4f4]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">
+                <span className="size-1.5 rounded-full bg-[#5fb4f4]" aria-hidden /> TON
+              </span>
+            }
+            amount={
+              <span className={balanceCardAmountClass(amount)} data-testid="ton-balance">
+                {amount}
+              </span>
+            }
+            change={null}
+            footer={
+              <div className="mt-1 flex items-center gap-2 text-xs opacity-80">
+                <span>Wallet v4R2</span>
+                <button
+                  type="button"
+                  aria-label="Refresh"
+                  disabled={loading}
+                  onClick={() => setRefresh((n) => n + 1)}
+                  className="grid size-8 place-items-center rounded-full disabled:opacity-50"
+                >
+                  <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
+                </button>
+              </div>
+            }
+          />
 
           <div className="mt-4 grid grid-cols-3 gap-2">
             <GhostButton onClick={() => setSending(true)} data-testid="ton-send-entry">
@@ -136,7 +157,7 @@ export function TonHome() {
             className="mt-4 flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 text-left active:bg-white/5"
             data-testid="ton-assets-entry"
           >
-            <WalletCards className="size-5 shrink-0 text-muted" aria-hidden />
+            <IconTile icon={WalletCards} tone="emerald" art="wallets" />
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">Assets</span>
               <span className="block truncate text-xs text-muted">Solana wallet, SOL → TON, swap, stake, cleanup</span>
@@ -178,10 +199,6 @@ export function TonHome() {
       )}
     </div>
   );
-}
-
-function Card({ children }: { children: ReactNode }) {
-  return <div className="rounded-card border border-line bg-surface p-4">{children}</div>;
 }
 
 function TonTxRow({ tx }: { tx: TonTx }) {

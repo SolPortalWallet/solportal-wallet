@@ -5,7 +5,7 @@
  * Loaded lazily from more-view so the mainnet session code stays out of the first paint.
  */
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { ExternalLink, FlaskConical, Globe, KeyRound, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
+import { ExternalLink, FlaskConical, Globe, KeyRound, Layers, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatAmt, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
 import { CAP_LAMPORTS, formatSol, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { normalizeAmountInput, SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS, swapSolBudget, swapSolBudgetMessage } from "@/lib/vela/mainnet-swap";
@@ -36,13 +36,13 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import type { SecurityState } from "@/lib/vela/mainnet";
 import { faceIdButtonAction, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { requestFaceIdSetup } from "@/lib/vela/mainnet-intent";
-import { PageBar } from "@/components/vela/more-ui";
+import { IconTile, PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock, SecurityGradeBadge } from "@/components/vela/mainnet-ui";
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
-import { useVisibility } from "@/lib/telegram/mode";
+import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -83,6 +83,7 @@ export function MainnetStakePage() {
 }
 
 function MainnetStake({ net, address }: { net: WalletNetworkState; address: string }) {
+  const telegram = useTelegramMode();
   const snapshot = useStakeMarket();
   const market = useMarket();
   const holdings = useMainnetHoldings(address);
@@ -194,9 +195,14 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
 
   return (
     <Shell title="Stake">
-      <p className="text-sm text-pretty text-muted">
-        Liquid staking with real SOL. You get an LST that earns staking rewards and can be swapped back to SOL anytime through Jupiter. No SolPortal fee. Up to {MAINNET_BETA_CAP_SOL} SOL per stake in the beta.
-      </p>
+      {/* Telegram: the engraved tile its Assets row already carries, beside the same words. The
+          form below stays plain in both modes; the web header is unchanged. */}
+      <div className={telegram ? "flex items-start gap-3" : undefined}>
+        {telegram ? <IconTile icon={Layers} tone="sky" size="lg" art="stake" /> : null}
+        <p className="text-sm text-pretty text-muted">
+          Liquid staking with real SOL. You get an LST that earns staking rewards and can be swapped back to SOL anytime through Jupiter. No SolPortal fee. Up to {MAINNET_BETA_CAP_SOL} SOL per stake in the beta.
+        </p>
+      </div>
 
       {held.length ? (
         <div className="mt-4">

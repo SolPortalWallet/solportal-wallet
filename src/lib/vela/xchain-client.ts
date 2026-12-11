@@ -33,10 +33,13 @@ export type LocalSwap = {
 export class XchainError extends Error {
   readonly status: number;
   readonly reason: string | null;
-  constructor(message: string, status: number, reason: string | null) {
+  /** Route minimum in SOL, when the server's refusal carried one (an amount under the minimum). */
+  readonly minAmountSol: number | null;
+  constructor(message: string, status: number, reason: string | null, minAmountSol: number | null = null) {
     super(message);
     this.status = status;
     this.reason = reason;
+    this.minAmountSol = minAmountSol;
   }
 }
 
@@ -45,10 +48,15 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   try {
     res = await fetch(path, { cache: "no-store", ...init });
   } catch {
+    // Only a call that never got an answer lands here. Every answer the server did send — a too-small
+    // amount included — keeps its own words below, so this line really does mean the connection.
     throw new XchainError("Network error. Check your connection.", 0, null);
   }
-  const body = (await res.json().catch(() => null)) as (T & { error?: string; reason?: string }) | null;
-  if (!res.ok || !body) throw new XchainError(body?.error ?? `Request failed (${res.status})`, res.status, body?.reason ?? null);
+  const body = (await res.json().catch(() => null)) as (T & { error?: string; reason?: string; minAmountSol?: unknown }) | null;
+  if (!res.ok || !body) {
+    const min = typeof body?.minAmountSol === "number" && Number.isFinite(body.minAmountSol) && body.minAmountSol > 0 ? body.minAmountSol : null;
+    throw new XchainError(body?.error ?? `Request failed (${res.status})`, res.status, body?.reason ?? null, min);
+  }
   return body;
 }
 

@@ -10,6 +10,29 @@
  * landed-transaction verification), so the total debit can be slightly above 75 TON.
  */
 export { TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
+import { validateTonAddress } from "./xchain.ts";
+
+/**
+ * The recipient of a TON send. Same format check as cross-chain delivery (validateTonAddress),
+ * but that screen delivers to the user's own address, so its "your TON wallet" errors are
+ * wrong here: the three that name an owner are said again for the recipient, and the rest pass
+ * through. Sending also refuses the raw 0:<hex> form (no bounce tag, no checksum), so an ok
+ * result is always the friendly EQ… / UQ… form with its tag.
+ */
+const RECIPIENT_ERRORS: Readonly<Record<string, string>> = {
+  "Enter your TON wallet address.": "Enter the recipient's TON address.",
+  "That TON address has a typo (checksum failed). Copy it again from your wallet.":
+    "That TON address has a typo (checksum failed). Copy the recipient's address again.",
+  "That's a TON testnet address. Use your mainnet wallet address.":
+    "That's a TON testnet address. Use the recipient's mainnet TON address.",
+};
+export function checkTonRecipient(value: unknown): { ok: true; address: string; bounceable: boolean } | { ok: false; error: string } {
+  const check = validateTonAddress(value);
+  if (!check.ok) return { ok: false, error: RECIPIENT_ERRORS[check.error] ?? check.error };
+  if (check.bounceable === null || check.address.length !== 48)
+    return { ok: false, error: "Use the recipient's full TON address (EQ… or UQ…), not the raw form." };
+  return { ok: true, address: check.address, bounceable: check.bounceable };
+}
 
 /**
  * Balance headroom required above the amount for the network fee (and a first wallet deploy).

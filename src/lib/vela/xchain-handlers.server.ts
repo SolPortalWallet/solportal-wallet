@@ -18,6 +18,8 @@
 import {
   XCHAIN_FROM,
   chainForXchainId,
+  classifyXchainQuoteFailure,
+  formatXchainMinimumSol,
   isBusyUpstream,
   isFinalState,
   isMonthKey,
@@ -129,7 +131,15 @@ async function fetchQuote(aff: string, to: string, amount: string, sub: string |
     u = await call();
   }
   const quote = u.ok ? trimQuote(amount, u.json) : null;
-  if (!quote) return { fail: u.ok ? json({ error: "Quote unavailable. Try again shortly." }, 502) : upstreamFail(u, "Quote unavailable. Try again shortly.") };
+  if (!quote) {
+    // An amount under the route minimum (or with no route) is the user's amount, not a connection or
+    // upstream failure: answer 422 in plain words, with the minimum when this answer carried one. The
+    // estimate a too-small amount gets back may be missing entirely, which is why trimQuote alone
+    // cannot tell. Anything the classifier doesn't claim keeps its own status and error below.
+    const amountFailure = classifyXchainQuoteFailure(amount, u.status, u.json);
+    if (amountFailure) return { fail: json(amountFailure, 422) };
+    return { fail: u.ok ? json({ error: "Quote unavailable. Try again shortly." }, 502) : upstreamFail(u, "Quote unavailable. Try again shortly.") };
+  }
   quoteCache.set(key, { at: now, quote });
   if (quoteCache.size > 300) quoteCache.delete(quoteCache.keys().next().value!);
   return { quote };
@@ -206,7 +216,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
   const q = await fetchQuote(aff, to, amount, sub, deps);
   if ("fail" in q) return q.fail;
   if (q.quote.minAmountSol !== null && Number(amount) < q.quote.minAmountSol) {
-    return json({ error: `Minimum for this route is about ${q.quote.minAmountSol.toFixed(4)} SOL.`, reason: "minimum" }, 422);
+    return json({ error: `Minimum for this route is about ${formatXchainMinimumSol(q.quote.minAmountSol)} SOL.`, reason: "minimum" }, 422);
   }
   // Refuse before creating any order when the price already moved past the tolerance or the fees are over the cap.
   if (approvedOutRaw !== null && q.quote.estimatedOut < approvedOutRaw * (1 - XCHAIN_OUT_TOLERANCE)) {

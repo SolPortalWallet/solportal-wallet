@@ -7,10 +7,9 @@
  */
 import { useState } from "react";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
-import { validateTonAddress } from "@/lib/vela/xchain";
 import { formatTon } from "@/lib/vela/ton-parse";
 import {
-  TON_FEE_RESERVE_NANO, TON_SEND_CAP_TON, TON_VALID_SECONDS, checkTonComment, parseTonAmount,
+  TON_FEE_RESERVE_NANO, TON_SEND_CAP_TON, TON_VALID_SECONDS, checkTonComment, checkTonRecipient, parseTonAmount,
   tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx,
   type TonAccountState, type TonLandedTx,
 } from "@/lib/vela/ton-send";
@@ -41,9 +40,8 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
   async function prepare() {
     if (busy || sendUnknown) return;
     setError(null);
-    const check = validateTonAddress(to);
+    const check = checkTonRecipient(to);
     if (!check.ok) return setError(check.error);
-    if (check.bounceable === null || check.address.length !== 48) return setError("Use the full TON wallet address (EQ… or UQ…), not the raw form.");
     if (check.address === from) return setError("That's this wallet's own TON address.");
     const nano = parseTonAmount(amount);
     if (!nano) return setError("Enter an amount in TON, up to 9 decimals.");
@@ -139,7 +137,7 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
     <div className="pb-2" data-testid="ton-send-form">
       <h2 className="text-lg font-semibold">Send TON</h2>
       <p className="mt-1 text-xs text-muted">Beta cap {TON_SEND_CAP_TON} TON per send, network fee on top. Check the address and any exchange memo carefully.</p>
-      <label className="mt-4 block text-xs text-muted" htmlFor="ton-to">TON address</label>
+      <label className="mt-4 block text-xs text-muted" htmlFor="ton-to">Recipient's TON address</label>
       <input id="ton-to" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="UQ… or EQ…" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs" />
       <label className="mt-3 block text-xs text-muted" htmlFor="ton-amount">Amount (TON)</label>
       <input id="ton-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.1" className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums" />

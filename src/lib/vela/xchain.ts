@@ -228,6 +228,25 @@ export function solDecimal(v: unknown): string | null {
   return /^\d+(\.\d{1,9})?$/.test(s) ? s : null;
 }
 
+/**
+ * Route minimum from a quote-lite answer: minMaxInfo.minimum (SOL, since the deposit is SOL) and its USD
+ * figure. Only that documented field is read — a bare "minimum" elsewhere in an error body could be USD or
+ * the other coin, so it is never shown as SOL. Null when absent or not a sane positive number.
+ */
+export function xchainMinimum(raw: unknown): { minAmountSol: number; minAmountUsd: number | null } | null {
+  const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const mm = r.minMaxInfo && typeof r.minMaxInfo === "object" ? (r.minMaxInfo as Record<string, unknown>) : {};
+  const min = toNum(mm.minimum);
+  if (min === null || min <= 0 || min > 1_000) return null;
+  const usd = toNum(mm.minimumUsd);
+  return { minAmountSol: min, minAmountUsd: usd !== null && usd > 0 ? usd : null };
+}
+
+/** A route minimum for display, rounded UP to 4 decimals so the figure shown is never under the real minimum. */
+export function formatXchainMinimumSol(min: number): string {
+  return (Math.ceil(min * 10_000 - 1e-6) / 10_000).toFixed(4);
+}
+
 /** Keeps only the documented quote-lite fields (minMaxInfo requested). Null when there's no usable estimate. */
 export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
   if (!raw || typeof raw !== "object") return null;
@@ -235,7 +254,7 @@ export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
   const estimatedOut = toNum(r.estimatedOut);
   if (estimatedOut === null || estimatedOut <= 0) return null;
   const fees = feeItems(r.feeBreakdown);
-  const mm = r.minMaxInfo && typeof r.minMaxInfo === "object" ? (r.minMaxInfo as Record<string, unknown>) : {};
+  const minimum = xchainMinimum(raw);
   return {
     amountSol,
     estimatedOut,
@@ -243,8 +262,8 @@ export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
     depositAmountExact: solDecimal(r.depositAmountExact ?? r.depositAmount),
     depositAmountUsd: toNum(r.depositAmountUsd),
     etaSeconds: toNum(r.etaSeconds),
-    minAmountSol: toNum(mm.minimum),
-    minAmountUsd: toNum(mm.minimumUsd),
+    minAmountSol: minimum?.minAmountSol ?? null,
+    minAmountUsd: minimum?.minAmountUsd ?? null,
     fees,
     feeUsd: sumUsd(fees, () => true),
     affiliateUsd: sumUsd(fees, (f) => f.type.toLowerCase() === "affiliate"),
@@ -418,6 +437,48 @@ export function upstreamError(raw: unknown, fallback: string): { error: string; 
   const msg = typeof r.error === "string" ? r.error : typeof r.message === "string" ? r.message : fallback;
   const reason = typeof r.reason === "string" ? r.reason.slice(0, 64) : null;
   return { error: msg.replace(/[\r\n]+/g, " ").slice(0, 200), reason };
+}
+
+/** A quote refused because of the amount itself, in SolPortal's own words. minAmountSol only when Instaswap supplied it. */
+export type XchainAmountFailure = { error: string; reason: "minimum" | "no_route"; minAmountSol: number | null; minAmountUsd: number | null };
+
+const MINIMUM_REASON = /(below|under)[_-]?(the[_-]?)?min|(^|[_-])minimum([_-]|$)|min(imum)?[_-]?(amount|deposit|swap)|amount[_-]?too[_-]?(small|low)|(^|[_-])too[_-]?small([_-]|$)|insufficient[_-]?amount/;
+const MINIMUM_MESSAGE = /\b(below|under|less than)\b[^.]{0,30}\bmin(imum)?\b|\bminimum\b[^.]{0,30}\b(amount|deposit|swap|is)\b|\bamount\b[^.]{0,20}\btoo (small|low)\b|\btoo small\b/i;
+const NO_ROUTE_REASON = /(^|[_-])no[_-]?routes?([_-]|$)|route[_-]?not[_-]?found|no[_-]?available[_-]?routes?/;
+const NO_ROUTE_MESSAGE = /\bno (available )?routes?\b|\broute (not found|unavailable)\b/i;
+
+/**
+ * Pure rule: is this failed quote-lite answer about the amount — under the route minimum, or no route for
+ * it — rather than the connection or Instaswap itself? Instaswap doesn't publish its error shape, so only
+ * evidence in THIS answer counts, and only on an answer that can carry a refusal (a 200 with no usable
+ * estimate, or 400/404/409/422):
+ *   - minMaxInfo.minimum above the amount asked (the same metadata a usable quote carries), or
+ *   - an explicit minimum / too-small / no-route reason code or message.
+ * Everything else returns null and keeps its own error: status 0 (our call never landed), 429, the busy
+ * route, 5xx, and refusals about something else (a disabled pair, a bad address) are never relabelled.
+ * No extra quote is made to go looking for a minimum: when Instaswap names the problem but not the figure,
+ * the copy says so without inventing one (the sheet also remembers the minimum from its last usable quote
+ * on the route). A supplied minimum at or under the amount contradicts the refusal, so it is not shown.
+ */
+export function classifyXchainQuoteFailure(amountSol: string, status: number, raw: unknown): XchainAmountFailure | null {
+  if (!(status >= 200 && status < 300) && status !== 400 && status !== 404 && status !== 409 && status !== 422) return null;
+  const { error, reason } = upstreamError(raw, "");
+  if (reason === ROUTE_BUSY_REASON) return null;
+  const code = (reason ?? "").toLowerCase();
+  const supplied = xchainMinimum(raw);
+  const minimum = supplied && Number(amountSol) < supplied.minAmountSol ? supplied : null;
+  const fields = { minAmountSol: minimum?.minAmountSol ?? null, minAmountUsd: minimum?.minAmountUsd ?? null };
+  const minimumLine = minimum
+    ? `Minimum for this route is about ${formatXchainMinimumSol(minimum.minAmountSol)} SOL${minimum.minAmountSol > XCHAIN_MAX_SOL ? `, over SolPortal's ${XCHAIN_MAX_SOL} SOL beta limit, so this route can't be used right now` : ""}.`
+    : null;
+  if (minimum || MINIMUM_REASON.test(code) || MINIMUM_MESSAGE.test(error)) {
+    // A minimum above the ask explains a no-route answer too, so it wins over the no-route wording.
+    return { error: `That amount is too small for this route. ${minimumLine ?? "Try a larger amount."}`, reason: "minimum", ...fields };
+  }
+  if (NO_ROUTE_REASON.test(code) || NO_ROUTE_MESSAGE.test(error)) {
+    return { error: "No route for this amount right now. Try a larger amount or another coin.", reason: "no_route", ...fields };
+  }
+  return null;
 }
 
 /* ---------------- partner ledger ---------------- */

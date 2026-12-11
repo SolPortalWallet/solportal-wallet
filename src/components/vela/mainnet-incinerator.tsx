@@ -17,6 +17,8 @@ import { OutLink } from "@/components/vela/out-link";
 import { useMarket } from "@/lib/vela/use-market";
 import { chunkErrorText, importFresh, runCritical } from "@/lib/vela/chunk-reload";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
+import { useTelegramMode } from "@/lib/telegram/mode";
+import { IconTile } from "@/components/vela/more-ui";
 
 const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
   { kind: "empty", title: "Empty accounts", hint: "Selected. Nothing is burned, only rent is reclaimed" },
@@ -28,6 +30,7 @@ const GROUPS: Array<{ kind: BurnKind; title: string; hint: string }> = [
 type Run = { kind: "idle" } | { kind: "preparing" } | { kind: "confirm"; prepared: PreparedIncineration } | { kind: "sending"; prepared: PreparedIncineration; progress: Array<{ sig?: string; done?: boolean; error?: string }> } | { kind: "done"; prepared: PreparedIncineration; sigs: string[] };
 
 export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
+  const telegram = useTelegramMode();
   const address = net.mainnetAddress!;
   const [accounts, setAccounts] = useState<ScannedAccount[] | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -90,11 +93,18 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
-        <p className="font-medium">Close token accounts, reclaim rent</p>
-        <p className="mt-1 text-sm text-pretty text-muted">
-          Closes unused token accounts in your Mainnet Wallet and returns their rent (~0.002 SOL each).{" "}
-          {feeBps > 0 ? `${feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.` : "No SolPortal fee: you keep all the reclaimed SOL."}
-        </p>
+        {/* Telegram: the engraved tile its Assets row already carries, beside the same words.
+            The picks and the confirm below stay plain in both modes; the web is unchanged. */}
+        <div className={telegram ? "flex items-start gap-3" : undefined}>
+          {telegram ? <IconTile icon={Flame} tone="orange" size="lg" art="incinerator" /> : null}
+          <div className="min-w-0">
+            <p className="font-medium">Close token accounts, reclaim rent</p>
+            <p className="mt-1 text-sm text-pretty text-muted">
+              Closes unused token accounts in your Mainnet Wallet and returns their rent (~0.002 SOL each).{" "}
+              {feeBps > 0 ? `${feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.` : "No SolPortal fee: you keep all the reclaimed SOL."}
+            </p>
+          </div>
+        </div>
         {!net.unlocked && net.vault ? <MainnetUnlock purpose="burn and close token accounts" /> : null}
         {scanError ? <p className="mt-3 text-sm text-danger">{scanError}</p> : null}
         {accounts === null && !scanError ? <p className="mt-3 text-sm text-muted">Scanning your token accounts…</p> : null}
