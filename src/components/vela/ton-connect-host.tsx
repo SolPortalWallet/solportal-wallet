@@ -19,7 +19,7 @@ import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
   TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction,
-  parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectLaunchFromLocation, tonConnectPlatform,
+  parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectLaunchFromLocation, tonConnectLaunchStep, tonConnectPlatform,
   tonProofDomain, type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
   type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
@@ -62,6 +62,8 @@ export function TonConnectHost() {
   const [pendingConnect, setPendingConnect] = useState<PendingConnect | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingTx | null>(null);
   const [busy, setBusy] = useState(false);
+  // A failed connect stays on screen until dismissed: a 2-second toast read as "nothing happened".
+  const [connectError, setConnectError] = useState<string | null>(null);
   const sessionsRef = useRef(sessions);
   sessionsRef.current = sessions;
   const walletRef = useRef(wallet);
@@ -210,28 +212,29 @@ export function TonConnectHost() {
   /* ---- the launch ---- */
   useEffect(() => {
     if (!launch || handled.current) return;
+    const step = tonConnectLaunchStep(launch, wallet.kind, wallet.kind === "ok" && loadedFor === wallet.sol);
+    if (step === "wait") return; // locked or loading: keep the request, unlock sheet below, then resume
     if (launch.kind === "error") {
       handled.current = true;
       if (launch.dAppId) {
         const kp = newTonConnectKeyPair();
         void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, launch.code, launch.message) }).catch(() => {});
       }
-      setToast(launch.message);
+      setConnectError(launch.message);
       setLaunch(null);
       return;
     }
-    if (wallet.kind === "loading" || wallet.kind === "locked") return; // unlock sheet below, then resume
-    if (wallet.kind === "no-phrase") {
+    if (step === "no-phrase") {
       handled.current = true;
       const kp = newTonConnectKeyPair();
       const message = "TON needs a recovery-phrase wallet. This private-key wallet has no TON key.";
       if (launch.kind === "connect")
         void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, 400, message) }).catch(() => {});
-      setToast(message);
+      setConnectError(message);
       setLaunch(null);
       return;
     }
-    if (wallet.kind !== "ok" || loadedFor !== wallet.sol) return;
+    if (wallet.kind !== "ok") return;
     handled.current = true;
     if (launch.kind === "open") {
       if (!currentSessions().some((s) => s.dAppId === launch.dAppId))
@@ -244,7 +247,7 @@ export function TonConnectHost() {
       (manifest) => setPendingConnect({ dAppId: launch.dAppId, proofPayload: launch.request.proofPayload, unknownItems: launch.request.unknownItems, manifestUrl: launch.request.manifestUrl, manifest, keyPair }),
       (e: unknown) => {
         void postTonConnectMessage({ walletClientId: keyPair.clientId, secretKey: keyPair.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, errCode(e) || 2, errMsg(e)) }).catch(() => {});
-        setToast(errMsg(e));
+        setConnectError(errMsg(e));
       },
     ).finally(() => setLaunch(null));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -289,6 +292,16 @@ export function TonConnectHost() {
     if (p) void postTonConnectMessage({ walletClientId: p.keyPair.clientId, secretKey: p.keyPair.secretKey, dAppId: p.dAppId, value: connectErrorEvent(0, 300, "Declined in SolPortal.") }).catch(() => {});
   }
 
+  if (connectError) {
+    return (
+      <Overlay label="TON Connect failed" surface="plain" onClose={() => setConnectError(null)}>
+        <SectionLabel>TON Connect</SectionLabel>
+        <p className="mt-2 text-sm text-pretty text-fg">{connectError}</p>
+        <p className="mt-2 text-xs text-pretty text-muted">Nothing was shared or sent. Go back to the app and tap Connect again.</p>
+        <PrimaryButton className="mt-4" onClick={() => setConnectError(null)}>Done</PrimaryButton>
+      </Overlay>
+    );
+  }
   if (launch && launch.kind !== "error" && wallet.kind === "locked") {
     return (
       <Overlay label="Unlock for TON Connect" surface="plain" onClose={() => { handled.current = true; setLaunch(null); }}>

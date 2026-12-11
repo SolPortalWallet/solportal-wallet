@@ -142,16 +142,51 @@ export function parseTonConnectParams(params: URLSearchParams): TonConnectLaunch
   }
 }
 
-/** The launch a page load carries: Telegram's packed start param first, then a direct query. */
+/**
+ * The launch a page load carries: Telegram's packed start param first, then a direct query.
+ *
+ * Telegram delivers a direct link's `startapp` in the GET parameter `tgWebAppStartParam`
+ * (the query string, NOT the launch hash) and again as `start_param` inside the signed
+ * init data (`tgWebAppData` in the hash) — core.telegram.org/bots/webapps. Reading only
+ * the hash, as this first did, silently dropped every real phone request: the Mini App
+ * opened, unlocked, and showed TON Home with no connect sheet. All three spots are read,
+ * GET first; the hash copy stays for clients that put it there.
+ */
 export function tonConnectLaunchFromLocation(loc: { search: string; hash: string }): TonConnectLaunch | null {
   try {
+    const search = new URLSearchParams(loc.search);
     const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
-    const packed = unpackTonConnectStartParam(hash.get("tgWebAppStartParam"));
-    if (packed) return parseTonConnectParams(packed) ?? { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
-    return parseTonConnectParams(new URLSearchParams(loc.search));
+    const initData = hash.get("tgWebAppData");
+    const candidates = [
+      search.get("tgWebAppStartParam"),
+      hash.get("tgWebAppStartParam"),
+      initData ? new URLSearchParams(initData).get("start_param") : null,
+    ];
+    for (const candidate of candidates) {
+      const packed = unpackTonConnectStartParam(candidate);
+      if (packed) return parseTonConnectParams(packed) ?? { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
+    }
+    return parseTonConnectParams(search);
   } catch {
     return null;
   }
+}
+
+/**
+ * What the host does with a launch right now. Pure so the phone sequence is testable:
+ * a request that arrives while locked WAITS (it is never dropped or consumed), and the
+ * same launch is handled once the wallet is unlocked and its sessions are loaded.
+ */
+export function tonConnectLaunchStep(
+  launch: TonConnectLaunch | null,
+  wallet: "loading" | "locked" | "no-phrase" | "ok",
+  sessionsLoaded: boolean,
+): "none" | "error" | "wait" | "no-phrase" | "handle" {
+  if (!launch) return "none";
+  if (launch.kind === "error") return "error";
+  if (wallet === "loading" || wallet === "locked") return "wait";
+  if (wallet === "no-phrase") return "no-phrase";
+  return sessionsLoaded ? "handle" : "wait";
 }
 
 /** Telegram platform string -> TON Connect device platform, conservatively. */
