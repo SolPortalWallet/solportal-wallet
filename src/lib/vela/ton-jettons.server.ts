@@ -108,10 +108,11 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
   const hit = cache.get(address);
   if (hit && now - hit.at < CACHE_MS)
     return json({ ...hit.reply, at: hit.at } satisfies TonJettonsServerReply);
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "tonjettons:global", limit: 300, windowMs: 60_000 },
-    { key: `tonjettons:${clientIp(request)}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 1 + PINNED_JETTONS.length),
+    { key: `tonjettons:${ip}`, limit: 20, windowMs: 60_000 },
+    ...toncenterBudgetOps("read", 1 + PINNED_JETTONS.length, process.env, ip),
   ]);
   if (!rate.ok)
     return json({ other: null, history: null, at: now } satisfies TonJettonsServerReply);

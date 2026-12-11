@@ -56,10 +56,11 @@ export async function handleTonHistory(request: Request, deps: Deps = {}): Promi
   const now = deps.now ?? Date.now();
   const hit = cache.get(address);
   if (hit && now - hit.at < CACHE_MS) return json({ txs: hit.txs, at: hit.at } satisfies TonHistoryReply);
+  const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: `tonhist:global`, limit: 300, windowMs: 60_000 },
-    { key: `tonhist:${clientIp(request)}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 3), // one call + up to two bounded retries
+    { key: `tonhist:${ip}`, limit: 20, windowMs: 60_000 },
+    ...toncenterBudgetOps("read", 3, process.env, ip), // one call + up to two bounded retries
   ]);
   if (!rate.ok) return json({ txs: null, at: now } satisfies TonHistoryReply);
   const txs = await fetchTonHistory(address, deps);

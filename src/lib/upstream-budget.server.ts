@@ -69,20 +69,48 @@ export function upstreamBudgetOps(u: Upstream, n = 1, env: Record<string, string
  * optional API key are not one IP, and a hard 60 would deny real beta users
  * while Toncenter itself would have answered; tune with
  * UPSTREAM_TONCENTER_PER_MIN / _PER_DAY. No address or user data is in a key.
+ *
+ * Per-IP bound (re-audit 2026-12-11 M1): the tiers alone still let one IP on
+ * the send route (60 req/min at cost up to 3) spend the whole 180/min, and a
+ * few IPs the whole day. When the caller passes its normalised client IP,
+ * the same cost is also charged to ONE per-IP minute and day counter shared
+ * by every Toncenter route, so switching routes or tiers buys nothing. The
+ * defaults are fractions of the shared budget, not new upstream facts: half
+ * the minute (90 of 180 — a real send is state/fee/broadcast plus a confirm
+ * poll every 4s at cost 3, about 50 units in its busiest minute, and a cold
+ * Home open about 9, so one person, or a small shared NAT, fits; one script
+ * still cannot take more than half) and a tenth of the day (6,000 of 60,000),
+ * so sustained burn needs at least ten IPs. Tune with
+ * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
+ * the normalised IP the route limits already use — no address, no tracking.
  */
 export type ToncenterTier = "send" | "read" | "optional";
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;
 const TONCENTER_SHARE: Record<ToncenterTier, number> = { send: 1, read: 2 / 3, optional: 1 / 3 };
 
-export function toncenterBudgetOps(tier: ToncenterTier, cost: number, env: Record<string, string | undefined> = process.env): RateConsume[] {
+export function toncenterBudgetOps(
+  tier: ToncenterTier,
+  cost: number,
+  env: Record<string, string | undefined> = process.env,
+  ip?: string,
+): RateConsume[] {
   const perMin = envLimit(env.UPSTREAM_TONCENTER_PER_MIN, TONCENTER_PER_MIN_DEFAULT);
   const perDay = envLimit(env.UPSTREAM_TONCENTER_PER_DAY, TONCENTER_PER_DAY_DEFAULT);
   const share = TONCENTER_SHARE[tier];
-  return [
+  const ops: RateConsume[] = [
     { key: "upstream:toncenter", limit: Math.max(cost, Math.floor(perMin * share)), windowMs: 60_000, n: cost },
     { key: "upstream:day:toncenter", limit: Math.max(cost, Math.floor(perDay * share)), windowMs: UPSTREAM_DAY_MS, n: cost },
   ];
+  if (ip) {
+    const ipPerMin = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_MIN, Math.max(1, Math.floor(perMin / 2)));
+    const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 10)));
+    ops.push(
+      { key: `upstream:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerMin), windowMs: 60_000, n: cost },
+      { key: `upstream:day:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerDay), windowMs: UPSTREAM_DAY_MS, n: cost },
+    );
+  }
+  return ops;
 }
 
 export class UpstreamBusyError extends Error {

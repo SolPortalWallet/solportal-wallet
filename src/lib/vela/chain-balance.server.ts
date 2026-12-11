@@ -115,7 +115,7 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   const rate = await getRateStore().consume(now, [
     { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
     { key: `chainbal:${ip}`, limit: 30, windowMs: 60_000 },
-    ...(chain === "ton" ? toncenterBudgetOps("read", 1) : []),
+    ...(chain === "ton" ? toncenterBudgetOps("read", 1, process.env, ip) : []),
   ]);
   if (!rate.ok) return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
   const units = await fetchNativeUnits(chain, address, deps);
