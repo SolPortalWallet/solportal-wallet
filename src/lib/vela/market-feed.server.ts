@@ -19,6 +19,7 @@ import {
 import { ALL_NETWORK, ALL_NETWORK_PARTS, dexChain, geckoSlug, isNetworkId, mergeNetworks, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { TOKENS } from "@/lib/vela/tokens";
 import { isXchainChainId } from "@/lib/vela/xchain-targets";
+import { withTransientRetry } from "@/lib/retry-429.server";
 
 const INSTASWAP_TOKENS = "https://walletlessapi.instaswap.com/tokens";
 const GECKO = "https://api.geckoterminal.com/api/v2/networks";
@@ -27,7 +28,7 @@ const DEX_TOKENS = "https://api.dexscreener.com/tokens/v1";
 
 const FEED_TTL_MS = 45_000;
 const LIST_TTL_MS = 60 * 60_000;
-const FAIL_TTL_MS = 20_000;
+const FAIL_TTL_MS = 5_000; // after bounded retries; Try again should not sit out a long failure cache
 
 const SOL_VERIFIED = new Set(TOKENS.map((token) => token.mint));
 
@@ -60,17 +61,19 @@ export function clearMarketCoinCache(): void {
   feedInflight.clear();
 }
 
-async function getJson(url: string, timeoutMs = 8_000): Promise<unknown | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+/** Read-only upstream GET, bounded per attempt, 429/5xx/network retried (phone: one unretried GeckoTerminal 429 on a cold cache read as "prices unavailable"). */
+async function getJson(url: string, timeoutMs = 5_000): Promise<unknown | null> {
   try {
-    const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
+    const res = await withTransientRetry(async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try { return await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } }); }
+      finally { clearTimeout(timer); }
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -78,7 +81,7 @@ async function loadIndex(): Promise<InstaswapIndex | null> {
   const now = Date.now();
   if (listCache && now - listCache.at < LIST_TTL_MS) return listCache.value;
   if (listInflight) return listInflight;
-  listInflight = getJson(INSTASWAP_TOKENS, 12_000)
+  listInflight = getJson(INSTASWAP_TOKENS, 6_000)
     .then((payload) => {
       if (!payload) return listCache?.value ?? null;
       const index = indexInstaswap(parseInstaswapTokens(payload));

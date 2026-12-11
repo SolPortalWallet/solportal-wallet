@@ -47,7 +47,8 @@ describe("Telegram cross-chain dropdown", () => {
 
   it("blocks reverse USDT plainly and allows only the native coin back", () => {
     assert.equal(reverseBlockedReason("ton.ton"), null);
-    assert.match(reverseBlockedReason("ton.usdt") ?? "", /jetton sending isn't built yet/);
+    assert.match(reverseBlockedReason("ton.usdt") ?? "", /send USDT from Home/);
+    assert.doesNotMatch(reverseBlockedReason("ton.usdt") ?? "", /jetton sending isn't built/);
     assert.match(reverseBlockedReason("ton.usdt") ?? "", /SOL → USDT still works/);
     assert.ok(reverseBlockedReason("eth.eth"));
   });

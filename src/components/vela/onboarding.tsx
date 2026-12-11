@@ -385,12 +385,12 @@ export function TelegramOnboarding() {
       <p className="text-sm font-medium text-[#e0b86a]">Welcome 👋</p>
       <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">Your TON wallet in Telegram.</h1>
       <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
-        A non-custodial TON wallet: receive TON, and see your balance and activity. No sign-up, no email, and your keys stay on this phone.
+        A non-custodial TON wallet: send and receive TON and USDT, and see your balance and activity. No sign-up, no email, and your keys stay on this phone.
       </p>
       <div className="mt-6 flex gap-3 rounded-card border border-line bg-surface p-4">
         <ShieldAlert className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
         <p className="text-sm leading-relaxed text-pretty text-fg">
-          SolPortal is in beta and not independently audited yet, so start small. Sending TON is coming soon.
+          SolPortal is in beta and not independently audited yet, so start small. TON sends are capped at 75 TON and USDT sends at 50 USDT during beta.
         </p>
       </div>
       <div className="mt-6 flex flex-col gap-3">

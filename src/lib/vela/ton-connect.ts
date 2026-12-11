@@ -379,7 +379,21 @@ export type TonConnectSession = {
   lastUsedAt: number;
 };
 
-/** Drop expired sessions (the protocol has no expiry; 90 days idle is SolPortal's own cleanup). */
+/**
+ * Drop expired sessions (the protocol has no expiry; 90 days idle is SolPortal's own
+ * cleanup) and duplicates: a dApp mints a new client id on every connect attempt, so
+ * deduping by dAppId alone stacked one row per attempt. One session per bound wallet +
+ * manifest URL, newest wins (a fresh user-approved connect replaces the old one; fewer
+ * live session secrets, never more). Tradeoff: the same dApp in two browsers keeps only
+ * its latest connection to this wallet.
+ */
 export function pruneTonConnectSessions(sessions: TonConnectSession[], now: number): TonConnectSession[] {
-  return sessions.filter((s) => now - s.lastUsedAt < TON_CONNECT_SESSION_TTL_MS).slice(0, TON_CONNECT_MAX_SESSIONS);
+  const byApp = new Map<string, TonConnectSession>();
+  for (const s of sessions) {
+    if (now - s.lastUsedAt >= TON_CONNECT_SESSION_TTL_MS) continue;
+    const key = `${s.solAddress}|${s.tonAddress}|${s.manifestUrl}`;
+    const prev = byApp.get(key);
+    if (!prev || s.lastUsedAt >= prev.lastUsedAt) byApp.set(key, s);
+  }
+  return [...byApp.values()].sort((a, b) => b.lastUsedAt - a.lastUsedAt).slice(0, TON_CONNECT_MAX_SESSIONS);
 }

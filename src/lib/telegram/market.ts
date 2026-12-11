@@ -9,14 +9,15 @@
  * network + contract, so a feed that ever came back mixed still cannot put another
  * chain on the screen.
  *
- * Jetton balances and TON token swaps are not shipped, so TON tokens are read-only
- * prices: no Buy or Swap button, no external DEX link. Native TON goes to TON Home,
+ * TON token swaps are not shipped and Market itself stays read-only prices (USDT
+ * balance/sending live on Home): no Buy or Swap button here, no external DEX link. Native TON goes to TON Home,
  * where Send and Receive already handle locked and private-key wallets. A Solana coin
  * opens the existing in-app Solana swap, with its Token Check, caps, fees and guards.
  */
 import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow } from "@/lib/vela/market-coins";
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatTiny, formatUsd } from "@/lib/vela/format";
+import { USDT_MASTER } from "@/lib/vela/ton-jetton";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -86,7 +87,7 @@ export function sortTelegramMarket(
 
 export type TelegramMarketAction = "ton-home" | "read-only" | "solana-swap" | "none";
 
-/** What a tap may do. TON tokens are read-only until jettons ship; nothing links out. */
+/** What a tap may do. TON tokens are read-only in Market; nothing links out. */
 export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native" | "address">): TelegramMarketAction {
   if (coin.network === "ton") return coin.native ? "ton-home" : "read-only";
   if (coin.network === "sol" && coin.address) return "solana-swap";
@@ -94,7 +95,14 @@ export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native"
 }
 
 export const JETTON_READ_ONLY_COPY =
-  "Prices only here. You can't buy or swap this token in Market. USDT balance and sending are on Home; other jettons aren't supported yet.";
+  "Prices only for this token. You can't buy, hold or swap it in SolPortal yet. TON and USDT are on Home.";
+export const USDT_SHEET_COPY =
+  "Prices only in Market, but USDT itself works in SolPortal: your USDT balance and sending are on Home, and SOL → USDT is under SOL → TON. USDT → SOL isn't available yet.";
+/** Sheet copy by pinned contract identity, never symbol: a copycat USDT stays prices-only. */
+export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): string {
+  return coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER)
+    ? USDT_SHEET_COPY : JETTON_READ_ONLY_COPY;
+}
 
 /** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
 export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[] } | null): string {

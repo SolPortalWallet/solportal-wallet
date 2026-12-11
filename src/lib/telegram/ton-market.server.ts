@@ -21,10 +21,11 @@
 import { isMarketTab, type MarketTab } from "@/lib/vela/market-coins";
 import { geckoUrl, loadGeckoFirstPage, loadMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
 import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
+import { withTransientRetry } from "@/lib/retry-429.server";
 
 const FEED_TTL_MS = 120_000;
 const PAGE_TTL_MS = 300_000;
-const FAIL_TTL_MS = 20_000;
+const FAIL_TTL_MS = 5_000;
 
 export type TelegramTonMarketDeps = {
   firstPage: (tab: MarketTab) => Promise<unknown | null>;
@@ -45,17 +46,18 @@ export function clearTelegramTonMarketCache(): void {
   pageInflight.clear();
 }
 
-async function getJson(url: string, timeoutMs = 8_000): Promise<unknown | null> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+async function getJson(url: string, timeoutMs = 5_000): Promise<unknown | null> {
   try {
-    const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
+    const res = await withTransientRetry(async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      try { return await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } }); }
+      finally { clearTimeout(timer); }
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
     return null;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -97,7 +99,8 @@ async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<Marke
       coins: telegramTonMarketCoins(native, jettons),
       networks: [],
       updatedAt: Date.now(),
-      stale: false,
+      // Second page alone can be up to PAGE_TTL_MS old: never dress it as live.
+      stale: first === null,
       unavailable: false,
       sources: ["geckoterminal"],
     };
@@ -123,7 +126,7 @@ export async function loadTelegramTonMarket(tabRaw: string, deps: TelegramTonMar
         const last = feedCache.get(tab);
         return last ? { ...last.value, stale: true } : feed;
       }
-      feedCache.set(tab, { at: Date.now(), value: feed });
+      if (!feed.stale) feedCache.set(tab, { at: Date.now(), value: feed }); // stale is shown, not held for the whole TTL
       return feed;
     })
     .catch(() => {

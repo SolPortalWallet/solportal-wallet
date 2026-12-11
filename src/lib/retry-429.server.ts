@@ -27,3 +27,33 @@ export async function with429Retry<T extends { status: number }>(
   }
   return res;
 }
+
+/**
+ * Bounded retry for read-only upstream GETs: 429, 5xx and network/timeout throws only.
+ * Other 4xx fails fast. A Retry-After longer than 3 s is respected by not retrying at
+ * all, rather than hammering an upstream that asked for a longer wait. Never use for
+ * writes or broadcasts: an unknown write outcome must not be resent.
+ */
+export async function withTransientRetry<T extends { status: number; headers?: Headers }>(
+  attempt: () => Promise<T>,
+  opts: { attempts?: number; backoffMs?: readonly number[]; sleep?: (ms: number) => Promise<void> } = {},
+): Promise<T> {
+  const attempts = opts.attempts ?? 3;
+  const backoff = opts.backoffMs ?? [600, 1_600];
+  const sleep = opts.sleep ?? sleepMs;
+  let lastError: unknown;
+  let lastTransient: T | undefined;
+  for (let i = 0; i < attempts; i++) {
+    if (i) await sleep(backoff[i - 1] ?? backoff[backoff.length - 1] ?? 1_000);
+    let res: T;
+    try { res = await attempt(); } catch (e) { lastError = e; continue; }
+    if (res.status !== 429 && res.status < 500) return res;
+    lastTransient = res;
+    if (i === attempts - 1) return res;
+    const ra = Number(res.headers?.get("retry-after"));
+    if (Number.isFinite(ra) && ra > 3) return res;
+    if (Number.isFinite(ra) && ra > 0) await sleep(Math.min(ra * 1_000, 3_000));
+  }
+  if (lastTransient) return lastTransient;
+  throw lastError;
+}

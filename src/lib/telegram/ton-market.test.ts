@@ -103,6 +103,9 @@ describe("telegram expanded TON market", () => {
     assert.deepEqual(ok.sources, ["geckoterminal"]);
 
     clearTelegramTonMarketCache();
+    const secondOnly = await loadTelegramTonMarket("trending", { firstPage: async () => null, secondPage: async () => page([{ address: "EQnot", symbol: "NOT" }]), shared: async () => sharedFeed([native]) });
+    assert.equal(secondOnly.stale, true); // an old second page is never dressed as live
+    clearTelegramTonMarketCache();
     mode = "fallback";
     const fallback = await loadTelegramTonMarket("trending", deps);
     assert.deepEqual(fallback.coins.map((c) => c.symbol), ["TON"]);

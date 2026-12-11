@@ -409,7 +409,7 @@ function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void;
               <li>• SolPortal is in beta and has not had an independent security audit. Start with small amounts.</li>
               <li>• Each Solana send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
               <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
-              <li>• Receive TON and see your balance and history here. TON sending is coming soon.</li>
+              <li>• Send and receive TON (75 TON beta cap) and USDT (50 USDT beta cap), and see your balance and history here.</li>
             </>
           ) : (
             <>
@@ -765,7 +765,7 @@ function Setup({
               {adding
                 ? `Create a new wallet, or import one you already have with its recovery phrase or private key. It's encrypted on this device under your SolPortal password. Up to ${MAX_MAINNET_WALLETS} wallets.`
                 : tonFirstRun
-                  ? "Create a new wallet with a 12-word recovery phrase, or import a recovery phrase you already have. The same phrase gives you your TON wallet here and a Solana wallet under Assets. TON sending is coming soon."
+                  ? "Create a new wallet with a 12-word recovery phrase, or import a recovery phrase you already have. The same phrase gives you your TON wallet here and a Solana wallet under Assets."
                   : "Create a new wallet with a 12-word recovery phrase, or import one you already have."}
             </p>
             <div className="mt-6 space-y-3">
