@@ -71,6 +71,7 @@ import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
 import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
+import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -121,6 +122,7 @@ export function MoreView() {
   // opens only there.
   if (!moreRouteAllowed(more, telegram)) return <MoreRoot />;
   if (more === "assets") return <TelegramAssetsPage />;
+  if (more === "solana-market") return <TelegramSolanaMarketPage />;
 
   // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
   if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;

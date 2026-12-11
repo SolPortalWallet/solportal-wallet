@@ -8,7 +8,7 @@
  *
  * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
  * Wallet, SOL → TON, Solana swaps, staking, cleanup, X-ray, Token Check). The dApp browser, site
- * connections, external-wallet connections, Explore/Market, promo banners, Buy, Invite and every link
+ * connections, external-wallet connections, Explore, the web multichain Market, promo banners, Buy, Invite and every link
  * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram nothing changes.
  *
  * isTelegramMode() is the one switch every screen reads (detection lives in mini-app.ts). What each mode
@@ -90,7 +90,8 @@ export type Visibility = {
 };
 
 const ALL_TABS: readonly Tab[] = ["home", "market", "swap", "explore", "more"];
-const TELEGRAM_TABS: readonly Tab[] = ["home", "more"];
+/** Telegram Market is its own TON-first screen (lib/telegram/market.ts), never the web multichain board. */
+const TELEGRAM_TABS: readonly Tab[] = ["home", "market", "more"];
 
 /** What the app shows, by mode. Pure: the single place these rules live. */
 export function telegramVisibility(telegram: boolean): Visibility {
@@ -143,7 +144,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
 }
 
 /**
- * The tab to actually render. A tab hidden in this mode (Explore, Market, opened from a deep link) falls
+ * The tab to actually render. A tab hidden in this mode (Explore, opened from a deep link) falls
  * back to Home. In Telegram, Swap is not a bottom tab but is still a screen, opened from Assets.
  */
 export function visibleTab(tab: Tab, telegram: boolean): Tab {
@@ -159,11 +160,11 @@ export function visibleTab(tab: Tab, telegram: boolean): Tab {
  * denylist, so a page added later (or a Playground, devnet or promo page reached by a stale route)
  * stays shut in Telegram until someone deliberately lets it in.
  */
-const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "mainnet", "incinerator", "stake", "security", "support"]);
+const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support"]);
 
-/** Pure rule: may this More page open in this mode? A refused one shows More's root instead. Outside Telegram everything opens except Assets, which is Telegram's own section. */
+/** Pure rule: may this More page open in this mode? A refused one shows More's root instead. Outside Telegram everything opens except Assets and its Solana Market, which are Telegram's own section. */
 export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
-  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets";
+  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets" && route !== "solana-market";
 }
 
 /**
