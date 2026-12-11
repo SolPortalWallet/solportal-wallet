@@ -8,8 +8,10 @@
  * KV_REST_API_URL/KV_REST_API_TOKEN (used first). UPSTASH_REDIS_REST_URL/TOKEN
  * are accepted as a secondary pair. The client is constructed with
  * `new Redis({ url, token })` — never Redis.fromEnv(), and never the
- * read-only token. Otherwise (and when Redis errors or exceeds
- * RATE_STORE_TIMEOUT_MS) it falls back to in-memory first-hit windows.
+ * read-only token. With no pair set, limits are in-memory first-hit windows.
+ * Configured Redis that errors or exceeds RATE_STORE_TIMEOUT_MS fails closed
+ * by default; RATE_STORE_FAIL_OPEN=1 allows the memory fallback only outside
+ * production (see RedisRateStore).
  */
 import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
