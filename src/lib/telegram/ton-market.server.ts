@@ -103,8 +103,9 @@ async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<Marke
     };
   }
   // GeckoTerminal gave nothing usable: the shared filtered TON list is still real prices.
-  if (shared && shared.coins.length) {
-    return { ...shared, network: "ton", tab, networks: [], coins: shared.coins.filter((coin) => !coin.native || coin.xchainTarget === "ton.ton").map((coin) => ({ ...coin, xchainTarget: null })) };
+  const fallback = shared ? telegramTonMarketCoins(native, shared.coins) : [];
+  if (shared && fallback.length) {
+    return { ...shared, network: "ton", tab, networks: [], coins: fallback };
   }
   return { network: "ton", tab, coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] };
 }

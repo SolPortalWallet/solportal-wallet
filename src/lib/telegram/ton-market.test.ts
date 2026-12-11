@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "./ton-market.ts";
+import { expandedTonJettons, telegramNativeTon, telegramTonMarketCoins, TON_USDT_MASTER } from "./ton-market.ts";
 import { clearTelegramTonMarketCache, loadTelegramTonMarket, type TelegramTonMarketDeps } from "./ton-market.server.ts";
 import { loadSolHomeQuote, searchTelegramMarket, showSolHomeRow, solHomeQuote, SOL_HOME_LOGO, SOL_HOME_MINT, SOL_HOME_ROW_ACTION, telegramCoinLogo, telegramMarketAction, telegramMarketCoins, telegramMarketUrl, telegramPriceText, TON_NATIVE_LOGO } from "./market.ts";
 import { filterSwappable, type MarketCoin } from "@/lib/vela/market-coins";
@@ -162,6 +162,31 @@ describe("telegram expanded TON market", () => {
     assert.equal(telegramCoinLogo({ network: "ton", native: false, image: null }), null);
     assert.equal(telegramCoinLogo({ network: "ton", native: false, image: "https://img.example/f.png" }), "https://img.example/f.png");
     assert.equal(SOL_HOME_LOGO, "/networks/sol.svg");
+  });
+
+  it("one native TON: zero-address pool row dropped by contract, staking and copycats stay, official USD₮ reads USDT", () => {
+    // Live Top feed 2026-12-11: TON/Toncoin at the zero address beside the native
+    // row, Tether USD₮ at the official master, tsTON at its own master.
+    const jettons = expandedTonJettons([page([
+      { address: TON_USDT_MASTER, symbol: "USD₮", name: "Tether USD", price: "0.999" },
+      { address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", symbol: "TON", name: "Toncoin", price: "0.758" },
+      { address: `0:${"0".repeat(64)}`, symbol: "TON", name: "Toncoin", price: "0.758" },
+      { address: "EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav", symbol: "tsTON", name: "Tonstakers TON" },
+      { address: "EQfake", symbol: "TON", name: "Not toncoin" },
+      { address: "EQfakeusdt", symbol: "USD₮", name: "Not Tether" },
+    ])]);
+    assert.deepEqual(jettons.map((c) => c.symbol), ["USDT", "TSTON", "TON", "USD₮"]);
+    const rows = telegramTonMarketCoins(native, jettons);
+    assert.equal(rows.filter((c) => c.native).length, 1);
+    assert.equal(rows[0]?.native, true);
+    assert.ok(rows.every((c) => c.xchainTarget === null));
+    // A fallback source gets the same contract rules, never symbol rules.
+    const fallback = telegramTonMarketCoins(native, [
+      { ...jettons[0]!, symbol: "USD₮", xchainTarget: "ton.usdt" },
+      { ...jettons[2]!, address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c" },
+    ]);
+    assert.deepEqual(fallback.map((c) => c.symbol), ["TON", "USDT"]);
+    assert.ok(fallback.every((c) => c.xchainTarget === null));
   });
 
   it("tiny positive prices never render as zero", () => {
