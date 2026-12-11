@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { clearTonSparkCache, loadTonSparklines, TON_SPARK_BATCH_SIZE, validTonPools } from "./ton-sparklines.server.ts";
+import { clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "./ton-sparklines.server.ts";
 import { expandedTonJettons, nativeTonPoolAddress } from "./ton-market.ts";
 
 const pool = (n: number) => `0:${n.toString(16).padStart(64, "0")}`;
@@ -40,5 +40,17 @@ describe("telegram TON sparklines", () => {
     const pages = [page([[pool(9), "JET", "5000", pool(1)], [`0:${"0".repeat(64)}`, "TON", "8000", pool(3)], [pool(8), "TON", "99999", pool(4)]]), page([[pool(9), "JET", "90000", pool(2)]])];
     assert.equal(expandedTonJettons(pages).find((c) => c.symbol === "JET")?.poolAddress, pool(2));
     assert.equal(nativeTonPoolAddress(pages), pool(3)); // copycat's bigger pool never wins
+  });
+  it("transient failure is retryable, never a cached blank; real empty is a miss", async () => {
+    clearTonSparkCache();
+    let calls = 0;
+    const flaky = { get: async () => { calls++; return calls === 1 ? { status: 500, body: null } : { status: 200, body: ohlcv }; } };
+    const first = await loadTonSparklinesDetailed([pool(1)], flaky);
+    assert.deepEqual(first.sparks, {}); assert.ok(first.retryMs > 0);
+    assert.equal(Object.keys((await loadTonSparklinesDetailed([pool(1)], flaky)).sparks).length, 1); // retried at once, not 2m blank
+    let empty = 0;
+    const none = { get: async () => { empty++; return { status: 200, body: { data: { attributes: { ohlcv_list: [] } } } }; } };
+    assert.equal((await loadTonSparklinesDetailed([pool(2)], none)).retryMs, 0);
+    await loadTonSparklinesDetailed([pool(2)], none); assert.equal(empty, 1);
   });
 });
