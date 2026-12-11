@@ -90,6 +90,8 @@ import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/v
 import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { PasswordMeter } from "@/components/vela/password-meter";
+import { ForgotPassword } from "@/components/vela/mainnet-recover";
+import { WRONG_PASSWORD_ADD_TEXT } from "@/components/vela/mainnet-recover-text";
 import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
@@ -523,6 +525,10 @@ function Setup({
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** Add mainnet wallet: "Forgot password?" under the SolPortal password field opens the reset flow in place. */
+  const [recovering, setRecovering] = useState(false);
+  /** The reset flow's done message, shown under the password field when it returns here. */
+  const [recoverNote, setRecoverNote] = useState<string | null>(null);
   const adding = mode === "add";
 
   function reset() {
@@ -530,6 +536,7 @@ function Setup({
     setPassword("");
     setConfirm("");
     setError(null);
+    setRecoverNote(null);
   }
   function backToChoose() {
     reset();
@@ -566,7 +573,7 @@ function Setup({
       }
       reset();
     } catch (e) {
-      setError(e instanceof WrongPasswordError ? "Wrong SolPortal password." : e instanceof Error ? e.message : "Couldn't save the wallet.");
+      setError(e instanceof WrongPasswordError ? (adding ? WRONG_PASSWORD_ADD_TEXT : "Wrong SolPortal password.") : e instanceof Error ? e.message : "Couldn't save the wallet.");
     } finally {
       setBusy(false);
     }
@@ -615,6 +622,22 @@ function Setup({
           <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
         </Field>
         <p className="mt-2 text-xs text-muted">The password you already use to unlock SolPortal. Not a new one.</p>
+        {adding ? (
+          <button
+            type="button"
+            data-testid="forgot-password-add"
+            onClick={() => {
+              setPassword("");
+              setError(null);
+              setRecoverNote(null);
+              setRecovering(true);
+            }}
+            disabled={busy}
+            className="mt-2 w-full text-center text-xs text-[#e0b86a] underline underline-offset-2 disabled:opacity-40"
+          >
+            Forgot password?
+          </button>
+        ) : null}
         {faceId && pendingSecret ? (
           <GhostButton className="mt-3 border-[#e0b86a]/50" disabled={busy} onClick={() => finishWithFaceId(pendingSecret)}>
             <ScanFace className="mr-1.5 size-5 text-[#e0b86a]" aria-hidden /> Use Face ID instead
@@ -628,7 +651,40 @@ function Setup({
       </p>
     );
 
+  // After a reset SolPortal is unlocked, so the parent may switch to passwordMode "none" (no field).
+  const recoverDone = recoverNote ? (
+    <p data-testid="forgot-password-add-done" className="mt-2 text-xs text-pretty text-[#7cc49a]" aria-live="polite">
+      {recoverNote} {passwordMode === "existing" ? "Enter your new SolPortal password to add this wallet." : "Tap Save wallet to add this wallet."}
+    </p>
+  ) : null;
+
   const cancelOut = adding && onCancel ? onCancel : null;
+
+  if (adding && recovering) {
+    // The wallet being added stays in `step` (held in memory as before) while this is open; the reset
+    // flow keeps its own phrase/key in a ref and drops it on done, Cancel and unmount.
+    return (
+      <div>
+        <PageBar title="Add mainnet wallet" onBack={() => setRecovering(false)} />
+        <div className="px-5 pt-5 pb-10">
+          <Engraved>
+            <MainnetBadge />
+            <ForgotPassword
+              context="add"
+              onCancel={() => setRecovering(false)}
+              onDone={(message) => {
+                setRecovering(false);
+                setPassword("");
+                setConfirm("");
+                setError(null);
+                setRecoverNote(message);
+              }}
+            />
+          </Engraved>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div>
@@ -758,6 +814,7 @@ function Setup({
             <h2 className="mt-3 text-2xl font-semibold">{adding ? "Nickname your wallet" : passwordMode === "new" ? "Choose your SolPortal password" : "Save your wallet"}</h2>
             {nameField}
             {passwordFields}
+            {recoverDone}
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
               <GhostButton disabled={busy} onClick={backToChoose}>
@@ -870,6 +927,7 @@ function Setup({
             ) : null}
             {nameField}
             {passwordFields}
+            {recoverDone}
             {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
               <GhostButton

@@ -7,6 +7,7 @@ import { shortAddr } from "@/lib/vela/format";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { PasswordMeter } from "@/components/vela/password-meter";
+import { recoverStep1Text, type RecoverContext } from "@/components/vela/mainnet-recover-text";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 type Mode = "phrase" | "key";
@@ -21,7 +22,7 @@ function errMsg(err: unknown, fallback: string): string {
 }
 
 /**
- * "Forgot password?" on the Mainnet unlock screen. Step 1: the active wallet's recovery phrase or
+ * "Forgot password?" on the Mainnet unlock screen and on Add mainnet wallet (context "add"). Step 1: the active wallet's recovery phrase or
  * private key, checked (same derivation as Import) against the wallet's address. Step 2: a new
  * SolPortal password (same rules as creating one).
  * - Face ID on: one Face ID tap recovers the master key, so every wallet and Face ID stay as they are.
@@ -30,7 +31,16 @@ function errMsg(err: unknown, fallback: string): string {
  * The phrase/key lives in this component only (a ref, never rendered back, never stored or logged)
  * and is dropped on success, Cancel and unmount.
  */
-export function ForgotPassword({ onDone, onCancel }: { onDone: (message: string) => void; onCancel: () => void }) {
+export function ForgotPassword({
+  onDone,
+  onCancel,
+  context = "unlock",
+}: {
+  onDone: (message: string) => void;
+  onCancel: () => void;
+  /** add: opened from Add mainnet wallet, so step 1 also says it isn't the wallet being added. */
+  context?: RecoverContext;
+}) {
   const [info, setInfo] = useState<Info | null>(null);
   const [step, setStep] = useState<"enter" | "password">("enter");
   const [mode, setMode] = useState<Mode>("phrase");
@@ -151,8 +161,8 @@ export function ForgotPassword({ onDone, onCancel }: { onDone: (message: string)
 
       {step === "enter" ? (
         <form onSubmit={(e) => void verify(e)}>
-          <p className="mt-1 text-xs text-pretty text-muted">
-            Enter the recovery phrase or private key for {info.name} ({shortAddr(info.address)}). It's checked on this device only and never sent anywhere.
+          <p data-testid="forgot-current-wallet" className="mt-1 text-xs text-pretty text-muted">
+            {recoverStep1Text(info.name, info.address, context)}
           </p>
           <div role="tablist" aria-label="Recover with" className="mt-3 grid grid-cols-2 gap-1 rounded-control border border-line bg-surface p-1 text-sm">
             {(["phrase", "key"] as const).map((m) => (
