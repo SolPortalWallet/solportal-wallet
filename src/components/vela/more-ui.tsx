@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import type { ComponentType, ReactNode } from "react";
+import { useState, type ComponentType, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 
@@ -25,20 +25,9 @@ export type Tone = keyof typeof TONES;
 
 export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconType; tone: Tone; size?: "md" | "lg"; art?: string }) {
   if (art) {
-    const box = size === "lg" ? "size-14 rounded-2xl" : "size-10 rounded-xl";
-    return (
-      <img
-        src={`/more-art/${art}.webp`}
-        alt=""
-        aria-hidden
-        width={size === "lg" ? 56 : 40}
-        height={size === "lg" ? 56 : 40}
-        loading="lazy"
-        decoding="async"
-        draggable={false}
-        className={`${box} shrink-0 object-cover shadow-[0_2px_10px_rgba(224,184,106,0.18)]`}
-      />
-    );
+    const src = `/more-art/${art}.webp`;
+    // Keyed by src: a different picture starts fresh, even if the last one failed to load.
+    return <ArtTile key={src} src={src} icon={Icon} tone={tone} size={size} />;
   }
   const dims = size === "lg" ? "size-12 rounded-2xl" : "size-8 rounded-[10px]";
   const glyph = size === "lg" ? "size-[22px]" : "size-[17px]";
@@ -46,6 +35,42 @@ export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconTyp
     <span className={`grid ${dims} shrink-0 place-items-center ${TONES[tone]}`}>
       <Icon className={glyph} aria-hidden />
     </span>
+  );
+}
+
+/**
+ * Engraved art tile. Decoration fails soft: if the picture cannot load (seen on device in
+ * Telegram's WebView, where the same files had just loaded on the screen before), the row keeps
+ * its Lucide icon in a tile the exact size of the art, instead of the browser's broken-image mark
+ * or a layout shift. The ref check catches a load that already failed before hydration attached
+ * onError; currentSrc keeps it from firing on a lazy picture the browser has not asked for yet.
+ */
+function ArtTile({ src, icon: Icon, tone, size }: { src: string; icon: IconType; tone: Tone; size: "md" | "lg" }) {
+  const [failed, setFailed] = useState(false);
+  const box = size === "lg" ? "size-14 rounded-2xl" : "size-10 rounded-xl";
+  if (failed) {
+    return (
+      <span className={`grid ${box} shrink-0 place-items-center ${TONES[tone]}`}>
+        <Icon className={size === "lg" ? "size-[22px]" : "size-[17px]"} aria-hidden />
+      </span>
+    );
+  }
+  return (
+    <img
+      src={src}
+      alt=""
+      aria-hidden
+      width={size === "lg" ? 56 : 40}
+      height={size === "lg" ? 56 : 40}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={() => setFailed(true)}
+      ref={(node) => {
+        if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailed(true);
+      }}
+      className={`${box} shrink-0 object-cover shadow-[0_2px_10px_rgba(224,184,106,0.18)]`}
+    />
   );
 }
 

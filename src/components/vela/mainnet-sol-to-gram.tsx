@@ -8,6 +8,7 @@ import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { GhostButton, HScrollFade, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { rateLine } from "@/lib/vela/swap-quote";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { xchainQuoteStatusText } from "@/components/vela/mainnet-sol-to-gram-text";
 import { OutLink } from "@/components/vela/out-link";
 import {
   DEFAULT_XCHAIN_TARGET,
@@ -249,6 +250,7 @@ export function SolToGramPanel({
   const minNow = quote?.minAmountSol ?? minSol;
   const belowMin = Boolean(amt && minNow !== null && Number(amt) < minNow);
   const canReview = Boolean(amt && lamports !== null && check.ok && recipientCheck?.ok && (ack || isOwn) && quote && !belowMin && stage.kind === "form" && xchainPanelIdAllowed(target.id, tonOnly));
+  const quoteStatus = xchainQuoteStatusText({ input: amount, amount: amt, quoteError: quoteErr, hasQuote: Boolean(quote) });
 
   function pickChain(c: XchainChainId) {
     if (tonOnly || c === chain) return;
@@ -458,16 +460,16 @@ export function SolToGramPanel({
           </div>
           {amount && !check.ok ? <p className={`mt-1.5 text-xs ${overCapNow ? "font-semibold text-danger" : "text-danger"}`}>{check.reason}</p> : null}
 
-          <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <span className={`size-2 shrink-0 rounded-full ${quote && !quoteErr ? "animate-pulse bg-emerald-400" : quoteErr ? "bg-danger" : "bg-muted"}`} />
-              <span className={quoteErr ? "text-danger" : "text-muted"}>
-                {!amt ? "Enter an amount" : quoteErr ? "Quote unavailable" : quote ? "Live" : "Getting a quote…"}
+          {quoteStatus !== null ? (
+            <div className="mt-3 flex items-center justify-between gap-3 px-1 text-xs">
+              <span className="inline-flex min-w-0 items-center gap-2">
+                <span className={`size-2 shrink-0 rounded-full ${quote && !quoteErr ? "animate-pulse bg-emerald-400" : quoteErr ? "bg-danger" : "bg-muted"}`} />
+                <span className={quoteErr ? "text-danger" : "text-muted"}>{quoteStatus}</span>
+                {quote && Number(quote.amountSol) > 0 ? <span className="truncate text-fg">{rateLine("SOL", sym, quote.estimatedOut / Number(quote.amountSol))}</span> : null}
               </span>
-              {quote && Number(quote.amountSol) > 0 ? <span className="truncate text-fg">{rateLine("SOL", sym, quote.estimatedOut / Number(quote.amountSol))}</span> : null}
-            </span>
-            {amt && (quoting || (!quote && !quoteErr)) ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Refreshing quote" /> : null}
-          </div>
+              {amt && (quoting || (!quote && !quoteErr)) ? <RefreshCw className="size-3.5 shrink-0 animate-spin text-muted" aria-label="Refreshing quote" /> : null}
+            </div>
+          ) : null}
           {quoteErr ? <p className="mt-1 px-1 text-xs text-danger">{quoteErr}</p> : null}
           {belowMin && minNow !== null ? (
             <p className="mt-1 px-1 text-xs text-danger">
