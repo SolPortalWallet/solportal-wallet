@@ -16,6 +16,7 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
+import { TonHomeBanners } from "@/components/vela/explore-banners";
 
 /** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
 export const TON_NO_PHRASE_NOTE =
@@ -28,7 +29,7 @@ export const TON_OWN_ADDRESS_NOTE =
 /**
  * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
  * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana is
- * one tap away under Assets (in-app screens only); no Solana dapp, promo or portfolio UI appears here.
+ * one tap away under Assets (in-app screens only); no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
  * opens Card style, the one sheet Telegram allows). TON stays the number on it: no USD total, no
@@ -150,6 +151,8 @@ export function TonHome() {
               Explorer <ExternalLink className="size-3.5" aria-hidden />
             </a>
           </div>
+
+          <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
           <button
             type="button"

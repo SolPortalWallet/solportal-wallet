@@ -8,7 +8,7 @@
  *
  * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
  * Wallet, SOL → TON, Solana swaps, staking, cleanup, X-ray, Token Check). The dApp browser, site
- * connections, external-wallet connections, Explore, the web multichain Market, promo banners, Buy, Invite and every link
+ * connections, external-wallet connections, Explore, the web multichain Market, the web promo banners, Buy, Invite and every link
  * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram nothing changes.
  *
  * isTelegramMode() is the one switch every screen reads (detection lives in mini-app.ts). What each mode
@@ -53,8 +53,10 @@ export type Visibility = {
   tonHome: boolean;
   /** Home: the Solana portfolio (balance card, assets, Incinerator). */
   solanaHome: boolean;
-  /** Promo banners on Home (they link to Solana dapps, swap, stake…). */
+  /** Web promo banners on Home (Solana cleanup, X-ray, Token Check…). Never in Telegram. */
   homeBanners: boolean;
+  /** TON-first highlights on Telegram Home (lib/telegram/banners.ts). Telegram only. */
+  tonHomeBanners: boolean;
   /** In-app dapp browser, Explore and "Connected sites" (wallet-standard site approvals). */
   dappConnections: boolean;
   /** Connecting an outside wallet (Phantom, Solflare… via wallet-standard), e.g. X-ray owner actions. */
@@ -101,6 +103,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       tonHome: false,
       solanaHome: true,
       homeBanners: true,
+      tonHomeBanners: false,
       dappConnections: true,
       externalWallets: true,
       assetsEntry: false,
@@ -124,6 +127,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     tonHome: true,
     solanaHome: false,
     homeBanners: false,
+    tonHomeBanners: true,
     dappConnections: false,
     externalWallets: false,
     assetsEntry: true,
