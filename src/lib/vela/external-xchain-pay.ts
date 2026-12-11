@@ -34,7 +34,7 @@ export type ExternalCreated = XchainCreated & { refundAddress?: unknown };
 export function checkExternalXchainOrder(approved: ExternalApproved, created: ExternalCreated, now = Date.now()): XchainGuardResult {
   if (!telegramXchainIdAllowed(approved.to, "sol_to_other"))
     return { ok: false, reason: "mismatch_target", error: "That swap isn't available here. Nothing was sent." };
-  const base = checkXchainOrder(approved, created);
+  const base = checkXchainOrder(approved, created, now);
   if (!base.ok) return base;
   if (typeof created.refundAddress !== "string" || created.refundAddress.trim() !== approved.senderAddress.trim())
     return { ok: false, reason: "mismatch_recipient", error: "The order's refund address isn't the wallet you named. Nothing was sent." };
@@ -68,7 +68,9 @@ export function externalDepositUsable(swap: LocalSwap, state: XchainState, depos
   if (!swap.refundAddress || !isSolanaAddress(swap.refundAddress)) return false;
   if (!solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, "TON")) return false;
   const expiry = swap.expiresAt ? new Date(swap.expiresAt).getTime() : NaN;
-  return Number.isFinite(expiry) && expiry > now;
+  // The same five-minute margin as creation: a QR usable to the last second invites a late send
+  // while the user is switching wallets.
+  return Number.isFinite(expiry) && expiry > now + XCHAIN_REVERSE_EXPIRY_MARGIN_MS;
 }
 
 /** Tracker polling: an external deposit has no local signature, so it is polled until final. */

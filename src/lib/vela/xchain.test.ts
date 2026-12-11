@@ -139,32 +139,40 @@ describe("Instaswap payload trimming", () => {
 
   it("reads the v1.15 swap-lite shape: ownerToken, top-level deposit fields, exact amount, memo, expiry", () => {
     const v115 = { txid: "GNC34EH4", ownerToken: "tok_secret", estimatedOut: 37.8, etaSeconds: 120, depositAddress: DEPOSIT, depositAmountExact: "0.5", depositMemo: null, expiresAt: "2026-12-07T06:00:00Z" };
-    const t = trimSwap("0.5", v115);
+    const NOW = Date.parse("2026-12-07T05:00:00Z");
+    const t = trimSwap("0.5", v115, NOW);
     assert.deepEqual(t, {
       ok: true,
       ownerToken: "tok_secret",
       swap: { id: "GNC34EH4", depositAddress: DEPOSIT, depositAmount: "0.5", depositMemo: null, depositNetwork: "sol", depositToken: "sol", estimatedOut: 37.8, etaSeconds: 120, expiresAt: "2026-12-07T06:00:00.000Z" },
     });
-    const memo = trimSwap("0.5", { ...v115, depositMemo: "12345" });
+    const memo = trimSwap("0.5", { ...v115, depositMemo: "12345" }, NOW);
     assert.equal(memo.ok && memo.swap.depositMemo, "12345");
     // Small route rounding is fine and the exact figure wins; a different amount is refused.
-    const rounded = trimSwap("0.5", { ...v115, depositAmountExact: "0.500001" });
+    const rounded = trimSwap("0.5", { ...v115, depositAmountExact: "0.500001" }, NOW);
     assert.equal(rounded.ok && rounded.swap.depositAmount, "0.500001");
-    assert.equal(trimSwap("0.5", { ...v115, depositAmountExact: "0.6" }).ok, false);
-    assert.equal(trimSwap("1", { ...v115, depositAmountExact: "1.005" }).ok, false, "never over the send cap");
+    assert.equal(trimSwap("0.5", { ...v115, depositAmountExact: "0.6" }, NOW).ok, false);
+    assert.equal(trimSwap("1", { ...v115, depositAmountExact: "1.005" }, NOW).ok, false, "never over the send cap");
   });
 
-  it("still accepts the older depositInfo[] shape and refuses bad ids, chains and addresses", () => {
-    const ok = { txid: "GNC34EH4", estimatedOut: "9.1", etaSeconds: 60, depositInfo: [{ depositAddress: DEPOSIT, depositNetwork: "sol", depositToken: "sol" }] };
-    const t = trimSwap("0.5", ok);
+  it("accepts a complete depositInfo[] shape and refuses bad ids, chains, addresses and defaults", () => {
+    const NOW = Date.parse("2026-12-07T05:00:00Z");
+    const ok = {
+      txid: "GNC34EH4", ownerToken: "tok_secret", estimatedOut: "9.1", etaSeconds: 60,
+      depositInfo: [{ depositAddress: DEPOSIT, depositNetwork: "sol", depositToken: "SOL", depositAmountExact: "0.5", depositMemo: null, expiresAt: "2026-12-07T06:00:00Z" }],
+    };
+    const t = trimSwap("0.5", ok, NOW);
     assert.equal(t.ok && t.swap.depositAddress, DEPOSIT);
     assert.equal(t.ok && t.swap.depositAmount, "0.5");
-    assert.equal(t.ok && t.ownerToken, null);
-    assert.equal(trimSwap("0.5", { ...ok, txid: "../x" }).ok, false);
-    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [] }).ok, false);
-    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [ok.depositInfo[0], ok.depositInfo[0]] }).ok, false);
-    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [{ ...ok.depositInfo[0], depositNetwork: "btc" }] }).ok, false);
-    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [{ ...ok.depositInfo[0], depositAddress: "bc1qxyz" }] }).ok, false);
+    assert.equal(t.ok && t.ownerToken, "tok_secret");
+    assert.equal(trimSwap("0.5", { ...ok, txid: "../x" }, NOW).ok, false);
+    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [] }, NOW).ok, false);
+    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [ok.depositInfo[0], ok.depositInfo[0]] }, NOW).ok, false);
+    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [{ ...ok.depositInfo[0], depositNetwork: "btc" }] }, NOW).ok, false);
+    assert.equal(trimSwap("0.5", { ...ok, depositInfo: [{ ...ok.depositInfo[0], depositAddress: "bc1qxyz" }] }, NOW).ok, false);
+    // The old sparse shape is no longer defaulted into an order: no exact amount, expiry,
+    // memo field or ownerToken means no deposit address.
+    assert.equal(trimSwap("0.5", { txid: "GNC34EH4", estimatedOut: "9.1", depositInfo: [{ depositAddress: DEPOSIT, depositNetwork: "sol", depositToken: "sol" }] }, NOW).ok, false);
   });
 
   it("trims the live status-lite shape and drops addresses", () => {
