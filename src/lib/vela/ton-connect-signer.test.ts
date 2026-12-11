@@ -1,0 +1,184 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * The keystore half of TON Connect: account, ton_proof, the one payload policy and the
+ * multi-message signer. The attack cases are the point — batch caps on sums, opaque
+ * payloads, other jettons, a response address that is not this wallet.
+ */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import nacl from "tweetnacl";
+import {
+  decodeTonConnectMessages, signTonConnectWithKey, signTonProofWithKey, signTonTransferWithKey,
+  tonConnectAccountWithKey, tonProofDigest, tonProofMessageBytes, tonV4R2AccountId,
+} from "./mainnet-multichain.ts";
+
+/** A public test key (32 fixed bytes). Never holds funds. */
+const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
+const OTHER = "UQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVflu";
+const OTHER_EQ = "EQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVaSr";
+const RECIPIENT = "UQAEumNikj21IkDvgbqy-BOEmtzF-_FSdifbjqso1feSUMMa";
+const TON = 1_000_000_000n;
+const now = () => Math.floor(Date.now() / 1000);
+
+async function fixtures() {
+  const ton = await import("@ton/core");
+  const account = await tonConnectAccountWithKey(KEY);
+  const usdtPayload = (args: { units?: bigint; recipient?: string; response?: string; forward?: bigint; custom?: boolean; comment?: string } = {}) => {
+    const b = ton.beginCell()
+      .storeUint(0x0f8a7ea5, 32).storeUint(7n, 64).storeCoins(args.units ?? 10_000_000n)
+      .storeAddress(ton.Address.parse(args.recipient ?? RECIPIENT))
+      .storeAddress(ton.Address.parse(args.response ?? account.friendly));
+    if (args.custom) b.storeBit(1).storeRef(ton.beginCell().endCell());
+    else b.storeBit(0);
+    b.storeCoins(args.forward ?? 1n);
+    if (args.comment) b.storeBit(1).storeRef(ton.comment(args.comment));
+    else b.storeBit(0);
+    return b.endCell().toBoc().toString("base64");
+  };
+  return { ton, account, usdtPayload };
+}
+const codeOf = async (p: Promise<unknown>) => {
+  try { await p; } catch (e) { return typeof (e as { code?: unknown })?.code === "number" ? (e as { code: number }).code : -1; }
+  return 0;
+};
+
+describe("TON Connect account and ton_proof", () => {
+  it("raw address, public key and a StateInit whose hash is the account", async () => {
+    const { ton, account } = await fixtures();
+    assert.match(account.address, /^0:[0-9a-f]{64}$/);
+    assert.match(account.publicKey, /^[0-9a-f]{64}$/);
+    assert.equal(ton.Cell.fromBase64(account.walletStateInit).hash().toString("hex"), account.address.slice(2));
+    assert.equal(ton.Address.parse(account.friendly).toRawString(), account.address);
+  });
+
+  it("proof bytes are the protocol's exact layout and the signature verifies", async () => {
+    const accountId = tonV4R2AccountId(Uint8Array.from(Buffer.from((await tonConnectAccountWithKey(KEY)).publicKey, "hex")));
+    const message = tonProofMessageBytes({ workchain: 0, accountId, domain: "example.com", timestamp: 1_700_000_000, payload: "nonce-1" });
+    const hex = Buffer.from(message).toString("hex");
+    const expect =
+      Buffer.from("ton-proof-item-v2/").toString("hex") +
+      "00000000" + // int32BE workchain
+      Buffer.from(accountId).toString("hex") +
+      "0b000000" + // uint32LE domain length
+      Buffer.from("example.com").toString("hex") +
+      "00f1536500000000" + // uint64LE 1700000000
+      Buffer.from("nonce-1").toString("hex");
+    assert.equal(hex, expect);
+    const proof = signTonProofWithKey(KEY, { domain: "example.com", payload: "nonce-1", timestamp: 1_700_000_000 });
+    assert.deepEqual(proof.domain, { lengthBytes: 11, value: "example.com" });
+    assert.equal(typeof proof.timestamp, "number");
+    const pub = Uint8Array.from(Buffer.from((await tonConnectAccountWithKey(KEY)).publicKey, "hex"));
+    assert.ok(nacl.sign.detached.verify(tonProofDigest(message), Uint8Array.from(Buffer.from(proof.signature, "base64")), pub));
+  });
+
+  it("proof bounds are enforced in the keystore", () => {
+    for (const args of [
+      { domain: "example.com:8443", payload: "x", timestamp: 1 },
+      { domain: "127.0.0.1", payload: "x", timestamp: 1 },
+      { domain: "localhost", payload: "x", timestamp: 1 },
+      { domain: `${"a".repeat(130)}.com`, payload: "x", timestamp: 1 },
+      { domain: "example.com", payload: "x".repeat(129), timestamp: 1 },
+      { domain: "example.com", payload: "x", timestamp: 0 },
+    ]) assert.throws(() => signTonProofWithKey(KEY, args), Error, JSON.stringify(args).slice(0, 60));
+  });
+});
+
+describe("TON Connect payload policy (sheet and signer, one function)", () => {
+  it("plain, comment and USDT decode to exactly what the sheet shows", async () => {
+    const { ton, account, usdtPayload } = await fixtures();
+    const decoded = await decodeTonConnectMessages([
+      { address: OTHER, amountNano: TON, payload: null },
+      { address: OTHER_EQ, amountNano: 2n * TON, payload: ton.comment("hello").toBoc().toString("base64") },
+      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ comment: "rent" }) },
+    ], { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ });
+    assert.deepEqual(decoded.map((m) => [m.kind, m.bounce]), [["plain", false], ["comment", true], ["usdt", true]]);
+    assert.equal(decoded[1]!.comment, "hello");
+    assert.equal(decoded[2]!.usdt?.units, 10_000_000n);
+    assert.equal(decoded[2]!.usdt?.recipient, RECIPIENT);
+    assert.equal(decoded[2]!.comment, "rent");
+  });
+
+  it("batch caps are on the sums: splitting buys nothing", async () => {
+    const { account, usdtPayload } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
+    assert.equal(await codeOf(decodeTonConnectMessages([
+      { address: OTHER, amountNano: 40n * TON, payload: null },
+      { address: OTHER, amountNano: 40n * TON, payload: null },
+    ], ctx)), 400, "80 TON split in two");
+    assert.equal(await codeOf(decodeTonConnectMessages([
+      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
+      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
+    ], ctx)), 400, "52 USDT split in two");
+    assert.equal((await decodeTonConnectMessages([{ address: OTHER, amountNano: 75n * TON, payload: null }], ctx)).length, 1, "exactly at the cap");
+    assert.equal(await codeOf(decodeTonConnectMessages(Array(5).fill({ address: OTHER, amountNano: TON, payload: null }), ctx)), 400, "5 messages");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: 0n, payload: null }], ctx)), 1);
+  });
+
+  it("refuses raw and testnet addresses, self-sends and opaque payloads", async () => {
+    const { ton, account } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: `0:${"d".repeat(64)}`, amountNano: TON, payload: null }], ctx)), 1, "raw form");
+    const testnet = ton.Address.parse(OTHER).toString({ testOnly: true });
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: testnet, amountNano: TON, payload: null }], ctx)), 400);
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: null }], ctx)), 1, "self");
+    const opaque = ton.beginCell().storeUint(0x25938561, 32).storeUint(1, 64).endCell().toBoc().toString("base64"); // a swap-shaped op
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: opaque }], ctx)), 400, "contract call");
+    const nft = ton.beginCell().storeUint(0x5fcc3d14, 32).storeUint(1, 64).endCell().toBoc().toString("base64");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: nft }], ctx)), 400, "NFT transfer");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: ton.comment("x".repeat(257)).toBoc().toString("base64") }], ctx)), 400, "long comment");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: ton.comment(" padded ").toBoc().toString("base64") }], ctx)), 400, "sheet must show exactly what is signed");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: TON, payload: "aGVsbG8=" }], ctx)), 1, "not a BoC");
+  });
+
+  it("USDT only from this wallet's jetton wallet, leftover gas back here, no custom payload", async () => {
+    const { ton, account, usdtPayload } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
+    const msg = (payload: string, address = OTHER_EQ, amountNano = 100_000_000n) => [{ address, amountNano, payload }];
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), ton.Address.parse(RECIPIENT).toString({ bounceable: true })), ctx)), 400, "another jetton wallet");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload()), { ...ctx, usdtJettonWallet: null })), 400, "jetton wallet unread");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ response: RECIPIENT })), ctx)), 400, "response not own");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ custom: true })), ctx)), 400, "custom payload");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ forward: 200_000_000n })), ctx)), 1, "forward above attached");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ recipient: account.friendly })), ctx)), 1, "USDT to self");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), OTHER), ctx)), 400, "non-bounceable jetton wallet");
+  });
+});
+
+describe("TON Connect signer", () => {
+  it("one plain message is byte-for-byte the plain-send signer (v4 layout pinned)", async () => {
+    const validUntil = now() + 120;
+    const connect = await signTonConnectWithKey(KEY, {
+      messages: [{ address: OTHER, amountNano: TON, payload: null }],
+      usdtJettonWallet: null, seqno: 3, validUntil, deploy: false,
+    });
+    const plain = await signTonTransferWithKey(KEY, {
+      destination: OTHER, amountNano: TON, bounce: false, comment: null, seqno: 3, validUntil, deploy: false,
+    });
+    assert.equal(connect.boc, plain.boc);
+    assert.equal(connect.from, plain.from);
+  });
+
+  it("several messages ride one v4 body, a ref each, deploy included when asked", async () => {
+    const { ton } = await fixtures();
+    const signed = await signTonConnectWithKey(KEY, {
+      messages: [
+        { address: OTHER, amountNano: TON, payload: null },
+        { address: RECIPIENT, amountNano: 2n * TON, payload: ton.comment("two").toBoc().toString("base64") },
+      ],
+      usdtJettonWallet: null, seqno: 0, validUntil: now() + 120, deploy: true,
+    });
+    assert.equal(ton.Cell.fromBase64(signed.body).refs.length, 2);
+    assert.ok(signed.initCode && signed.initData);
+    assert.equal(ton.Cell.fromBoc(Buffer.from(signed.boc, "base64")).length, 1);
+  });
+
+  it("the signer itself refuses over-cap, opaque and expired, whatever the caller checked", async () => {
+    const { ton } = await fixtures();
+    const base = { usdtJettonWallet: null, seqno: 1, validUntil: now() + 120, deploy: false };
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, messages: [{ address: OTHER, amountNano: 76n * TON, payload: null }] })), 400);
+    const opaque = ton.beginCell().storeUint(0x25938561, 32).endCell().toBoc().toString("base64");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, messages: [{ address: OTHER_EQ, amountNano: TON, payload: opaque }] })), 400);
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() - 600, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "expired");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 86_400, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "a day-long signature");
+  });
+});

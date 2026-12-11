@@ -22,7 +22,9 @@
  *    and Vercel Analytics (/_vercel/insights, same origin). No third-party script hosts: the Grok
  *    app-builder extensions.js is no longer injected on deploys (server/middleware/grok-pwa.ts).
  *  - connect: same-origin /api/* (Helius and Jupiter are only called server-side, but are listed so a
- *    future direct call doesn't silently break), devnet public RPC.
+ *    future direct call doesn't silently break), devnet public RPC, and the official TON Connect
+ *    bridge (connect.ton.org only: ciphertext and client ids; dApp manifests go through the guarded
+ *    /api/ton-connect-manifest route, never a wildcard https:).
  *  - images: token logos come from many https hosts, plus data:/blob: previews.
  *  - frames: the in-app dApp browser embeds arbitrary https dApps (they're sandboxed in the iframe).
  *  - frame-ancestors 'none' + X-Frame-Options DENY: nobody can frame the wallet (clickjacking).
@@ -42,6 +44,7 @@ export const CSP_DIRECTIVES = {
     "https://*.jup.ag",
     "https://api.devnet.solana.com",
     "wss://api.devnet.solana.com",
+    "https://connect.ton.org",
   ],
   "frame-src": ["https:"],
   "worker-src": ["'self'", "blob:"],

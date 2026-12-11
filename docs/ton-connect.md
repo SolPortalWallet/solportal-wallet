@@ -1,0 +1,117 @@
+# TON Connect (Telegram, beta)
+
+SolPortal speaks TON Connect 2.0 as a wallet, inside the Telegram Mini App only. The web
+app and the extension do not load any of it. Open beta, internal self-audit only, **not
+independently audited** — the caps below are the safety story, and they are enforced in the
+keystore signer on the exact values signed, not only in the sheet.
+
+Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 2026-12-11.
+
+## How it works
+
+- **Launch.** A Telegram `startapp=tonconnect-<PACKED>` link (the SDK packing: percent-encode,
+  then `&`→`-`, `=`→`__`, `%`→`--`; not base64) or a direct universal-link query. An id-only
+  link opens an existing session. `ret`, `trace_id` and `e` are ignored: v1 never opens an
+  arbitrary return URL and does not advertise EmbeddedRequest.
+- **Manifest.** Fetched through `POST /api/ton-connect-manifest`, never directly from the page
+  (the CSP stays closed). Https only, port 443 or none, SSRF host checks on every redirect hop
+  (max 3, by hand), 6-second timeout, 64 KB bounded read, validated JSON, first-party guard,
+  per-IP and global rate limits, generic errors, URL never logged.
+- **Connect.** The sheet shows the app name, icon, manifest host and app host (with a warning
+  when they differ — the spec does not require them to match), what is shared (TON address and
+  public key, never the phrase, password or keys) and the beta caps. `ton_addr` is the raw
+  `0:<hex>` v4R2 account, network `"-239"`, public key and StateInit BoC. `ton_proof` is signed
+  in the keystore over the protocol's own prefixed message, domain taken from `manifest.url`
+  (plain https hostname only, ≤128 bytes; payload ≤128 bytes). Timestamp is a **number**: the
+  spec text says string, the SDK and verifiers use a number
+  (`TON_PROOF_TIMESTAMP_IS_NUMBER` in `src/lib/vela/ton-connect.ts`).
+- **Bridge.** The official `https://connect.ton.org/bridge` — the one host added to CSP
+  `connect-src`. One X25519 keypair per session (tweetnacl `nacl.box`, fresh nonce per message),
+  SSE per session while unlocked, envelopes from anyone but the session's peer discarded.
+- **Sessions.** Sealed under the master key (AES-256-GCM, purpose as associated data), so a
+  locked wallet has no sessions and no bridge connections. Bound to the Solana + TON account
+  that connected, at most 10, dropped after 90 days idle, erased on disconnect. RPC ids are
+  persisted when accepted for processing, so a redelivered request is a replay, never a second
+  approval. One approval sheet at a time. Connected apps are listed on TON Home with Disconnect.
+- **Transactions.** Decoded by the one keystore payload policy before the sheet, and again by
+  the signer. Fresh state through `/api/ton-send`, the shared one-send lock, a fee estimate
+  refused if unusually high (>0.1 TON), **one broadcast, never a resend**. Accepted or unknown
+  returns the signed BoC (unknown may have gone through, and the sheet says so); only a clear
+  upstream refusal is an RPC error. Signed expiry is the app's `valid_until` capped at 120
+  seconds; an expired request refuses before signing.
+
+## Beta limits (all in the signer)
+
+- Mainnet, workchain 0, friendly `EQ…`/`UQ…` addresses only (bounce is the address tag, exactly).
+- At most **4 messages**, **75 TON in total** (fees on top), **50 USDT in total** — sums, so
+  splitting a send across messages buys nothing.
+- Payloads: none, a text comment (≤256 bytes, shown exactly as signed), or a TEP-74 USDT
+  transfer **only** to this wallet's own verified USDT jetton wallet (derived through the pinned
+  Tether master), leftover gas back to this wallet, no custom payload, forward amount within
+  the attached TON, comment-or-empty forward payload.
+- Everything else refuses with a plain error: contract calls, swaps, other jettons, NFTs,
+  `stateInit` deploys, `extra_currency`, structured `items`, SignData, SignMessage.
+- Features advertised: `SendTransaction`, `maxMessages: 4`, `extraCurrencySupported: false`. Nothing else.
+- Error codes: malformed or mismatched is 1, well-formed-but-not-in-this-beta is 400, declined
+  is 300, manifest 2/3.
+
+Known residuals: the USDT jetton wallet address comes from SolPortal's own server (the same
+trust as the in-app USDT send — amounts, recipient, response address and caps are still checked
+in the signer); Telegram detection is spoofable, as everywhere in Telegram mode; the manifest
+proxy checks DNS, then fetch resolves again (same residual as frame-check, bounded by https
+certificates); device clock skew can refuse a valid request rather than sign a long-lived one.
+
+## Listing draft — NOT submitted
+
+Manual partner add / `ton-blockchain/wallets-list` entry, for the owner to send when the device
+checks below pass. Nothing has been submitted anywhere.
+
+```json
+{
+  "app_name": "solportal",
+  "name": "SolPortal",
+  "image": "https://solportalwallet.com/icons/icon-512.png",
+  "about_url": "https://solportalwallet.com",
+  "universal_url": "https://t.me/SolPortalWalletbot",
+  "bridge": [{ "type": "sse", "url": "https://connect.ton.org/bridge" }],
+  "platforms": ["ios", "android", "macos", "windows", "linux"],
+  "features": [{ "name": "SendTransaction", "maxMessages": 4, "extraCurrencySupported": false }]
+}
+```
+
+Flags before anyone submits this:
+
+- **Image TODO:** the list wants a 288×288 PNG. The repo has `public/icons/icon-512.png` (512)
+  and `icon-192.png`, no 288; make one and confirm which domain actually serves `public/`
+  (app vs main site) before using the URL above.
+- **Universal URL:** verify in BotFather that the bot's main Mini App / direct link is set up so
+  an SDK `startapp=tonconnect-…` link lands in the Mini App with `tgWebAppStartParam` intact,
+  on a real device, iOS and Android. A bot link without a main Mini App may open the chat
+  instead of the app.
+- `app_name` must stay `solportal`; the wallet already sends it in every connect reply.
+
+## Test plan
+
+Unit (done, no network): startapp round trip, direct/open links, bad version/id/request,
+manifest validation and the proxy's SSRF/redirect/size/https rules, ton_proof exact bytes +
+signature verify + bounds, session crypto tamper/wrong-peer, connect reply shapes, RPC id
+monotonicity, signer caps on sums, 5 messages, raw/testnet, opaque/NFT payloads, other jetton
+wallet, USDT sum/response/custom/forward, comments, expired, wrong network/from,
+items/stateInit/extra_currency, sealed session round trip, one-broadcast execution.
+
+Demo / device (owed, owner): a TON Connect demo dApp or a partner's test page pointed at
+SolPortal manually — connect, ton_proof accepted by their verifier, decline, a tiny plain TON
+transaction, a comment, a tiny USDT transfer, an opaque contract call refused, disconnect from
+both sides, reopening the app to a queued request, locked and private-key wallets, iOS and
+Android. Tiny mainnet amounts only, and only with the owner's go.
+
+## Not proven
+
+- No real dApp, SDK or bridge round trip has run; the bridge shapes are from the spec and unit
+  tests, not a live `connect.ton.org` session.
+- No mainnet TON Connect transaction (plain, comment, USDT, multi-message or first deploy).
+- No phone check: startapp delivery, sheets, SSE in the Telegram WebView, unlock-then-resume.
+- ton_proof has not been accepted by any third-party verifier.
+- The multi-message v4 body is pinned byte-for-byte to the plain-send signer for one message;
+  several messages are the documented v4 layout, unproven on-chain.
+- No wallets-list or partner submission, no BotFather direct-link verification.

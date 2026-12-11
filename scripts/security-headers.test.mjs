@@ -36,7 +36,8 @@ test("H2: CSP locks down scripts and plugins, keeps what the app loads", () => {
   assert.ok(directive("img-src").includes("https:"), "token logos from any https host");
   assert.ok(directive("frame-src").includes("https:"), "in-app dApp browser");
   const connect = directive("connect-src");
-  for (const host of ["'self'", "https://*.jup.ag", "https://*.helius-rpc.com"]) assert.ok(connect.includes(host), host);
+  for (const host of ["'self'", "https://*.jup.ag", "https://*.helius-rpc.com", "https://connect.ton.org"]) assert.ok(connect.includes(host), host);
+  assert.ok(!connect.includes("https:") && !connect.includes("*"), "TON Connect adds its bridge host only, never wildcard https");
   assert.doesNotMatch(csp, /grok\.com/, "no grok.com script or connect source");
   assert.match(csp, /upgrade-insecure-requests/);
 });

@@ -22,7 +22,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
-import { deriveMultichainAddresses, signTonJettonFromPhrase, signTonTransferFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonJettonArgs, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { deriveMultichainAddresses, signTonConnectFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonJettonArgs, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -300,6 +300,57 @@ export async function sealedSignTonJetton(mk: Uint8Array, sealed: SealedWallet, 
   if (!matches) throw new Error("This wallet doesn't match its address. Nothing was sent.");
   try { return await signTonJettonFromPhrase(secret.phrase, args); }
   finally { secret.phrase = ""; }
+}
+
+/** The phrase gates every TON path shares: phrase wallet, phrase derives its own address, phrase dropped after. */
+async function withSealedPhrase<T>(mk: Uint8Array, sealed: SealedWallet, fn: (phrase: string) => Promise<T>): Promise<T> {
+  const secret = await openSealedSecret(mk, sealed);
+  if (secret.kind !== "mnemonic") {
+    secret.secretKey = "";
+    throw new Error("TON needs a recovery-phrase wallet. This private-key wallet has no TON key.");
+  }
+  const kp = keypairFromStored(secret);
+  const matches = kp.publicKey.toBase58() === sealed.address;
+  kp.secretKey.fill(0);
+  if (!matches) throw new Error("This wallet doesn't match its address. Nothing was sent.");
+  try { return await fn(secret.phrase); }
+  finally { secret.phrase = ""; }
+}
+
+/** TON Connect public account (raw address, public key, StateInit) inside the keystore boundary. */
+export function sealedTonConnectAccount(mk: Uint8Array, sealed: SealedWallet): Promise<TonConnectAccountInfo> {
+  return withSealedPhrase(mk, sealed, tonConnectAccountFromPhrase);
+}
+/** Sign one ton_proof inside the keystore boundary. Same gates as native TON. */
+export function sealedSignTonProof(mk: Uint8Array, sealed: SealedWallet, args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
+  return withSealedPhrase(mk, sealed, (phrase) => signTonProofFromPhrase(phrase, args));
+}
+/** Sign one TON Connect transaction inside the keystore boundary. Same gates as native TON. */
+export function sealedSignTonConnect(mk: Uint8Array, sealed: SealedWallet, args: TonConnectSignArgs): Promise<SignedTonTransfer> {
+  return withSealedPhrase(mk, sealed, (phrase) => signTonConnectFromPhrase(phrase, args));
+}
+
+/**
+ * Seal a short local blob under MK (AES-256-GCM, the purpose string as associated data, so a
+ * blob sealed for one purpose never opens as another). Used for TON Connect sessions, whose
+ * per-session secrets must be readable only while SolPortal is unlocked.
+ */
+export async function sealBlob(mk: Uint8Array, purpose: string, plain: string): Promise<{ iv: string; ct: string }> {
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const key = await aesKey(mk, ["encrypt"]);
+  const ct = new Uint8Array(await globalThis.crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource, additionalData: enc.encode(purpose) as BufferSource },
+    key, enc.encode(plain) as BufferSource,
+  ));
+  return { iv: toB64(iv), ct: toB64(ct) };
+}
+export async function openBlob(mk: Uint8Array, purpose: string, blob: { iv: string; ct: string }): Promise<string> {
+  const key = await aesKey(mk, ["decrypt"]);
+  const pt = await globalThis.crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: fromB64(blob.iv) as BufferSource, additionalData: enc.encode(purpose) as BufferSource },
+    key, fromB64(blob.ct) as BufferSource,
+  );
+  return dec.decode(pt);
 }
 
 /** Encrypts a secret under MK and proves it decrypts back to the same address before returning it. */

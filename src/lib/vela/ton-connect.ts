@@ -1,0 +1,350 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * TON Connect 2.0, wallet side, Telegram only: the pure protocol shapes and parsers.
+ *
+ * Protocol source: ton-blockchain/ton-connect `spec/` and docs.ton.org, checked 2026-12-11.
+ * Nothing here touches keys, the network or storage. Session encryption is ton-connect-crypto.ts,
+ * the bridge and sealed session store are ton-connect-client.ts, the manifest proxy is
+ * ton-connect-manifest.server.ts, and everything that signs (ton_proof, the multi-message
+ * signer and the one payload policy both the sheet and the signer use) lives in the keystore
+ * chunk, mainnet-multichain.ts.
+ *
+ * Beta scope, on purpose: connect (+ ton_proof), disconnect, and sendTransaction with at most
+ * 4 messages under the existing signer caps (75 TON total, 50 USDT total) carrying no payload,
+ * a text comment, or a USDT transfer to this wallet's own jetton wallet. No SignData, no
+ * SignMessage, no EmbeddedRequest, no contract calls, no other jettons or NFTs. SolPortal is
+ * open beta and not independently audited; the caps are the point, not a detail.
+ *
+ * Error codes (spec): 0 unknown, 1 bad request, 2 manifest not found, 3 manifest content,
+ * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule:
+ * malformed or mismatched input is 1; a well-formed thing this beta does not do (testnet,
+ * items, stateInit, extra_currency, signData/signMessage, an opaque payload) is 400.
+ */
+import { tonAddressIdentity } from "./ton-parse.ts";
+
+export const TON_CONNECT_BRIDGE = "https://connect.ton.org/bridge";
+/** Must match the future wallets-list `app_name`. Do not rename casually. */
+export const TON_CONNECT_APP_NAME = "solportal";
+/** No single exported app version constant exists (more-view has a local display string), so no second stale copy. */
+export const TON_CONNECT_APP_VERSION = "beta";
+export const TON_CONNECT_NETWORK = "-239"; // mainnet, a STRING in the protocol; testnet is "-3"
+export const TON_CONNECT_MAX_MESSAGES = 4;
+export const TON_CONNECT_MAX_SESSIONS = 10;
+export const TON_CONNECT_SESSION_TTL_MS = 90 * 24 * 60 * 60 * 1000;
+export const TON_CONNECT_FEATURES = [{ name: "SendTransaction", maxMessages: TON_CONNECT_MAX_MESSAGES, extraCurrencySupported: false }] as const;
+/**
+ * The spec text calls ton_proof `timestamp` a string; the SDK and every wallet in the wild
+ * send a number, and verifiers read a number. SolPortal sends a NUMBER. This constant is the
+ * one place that conflict is decided.
+ */
+export const TON_PROOF_TIMESTAMP_IS_NUMBER = true;
+export const TON_PROOF_MAX_DOMAIN_BYTES = 128;
+export const TON_PROOF_MAX_PAYLOAD_BYTES = 128;
+
+export class TonConnectError extends Error {
+  readonly code: number;
+  constructor(code: number, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+const bad = (message: string) => new TonConnectError(1, message);
+const unsupported = (message: string) => new TonConnectError(400, message);
+
+const CLIENT_ID = /^[0-9a-f]{64}$/;
+export const isTonConnectClientId = (v: unknown): v is string => typeof v === "string" && CLIENT_ID.test(v);
+
+/* ---------------- launch links ---------------- */
+
+export type TonConnectRequest = {
+  manifestUrl: string;
+  /** ton_proof payload the app asked for, or null when it did not ask. */
+  proofPayload: string | null;
+  /** Item names this wallet does not know; answered with per-item 400 errors, never ignored. */
+  unknownItems: string[];
+};
+
+export type TonConnectLaunch =
+  | { kind: "connect"; dAppId: string; request: TonConnectRequest }
+  /** Existing-session open link: an id and no request. Queued bridge messages are the point. */
+  | { kind: "open"; dAppId: string }
+  | { kind: "error"; dAppId: string | null; code: number; message: string };
+
+/**
+ * Telegram `startapp=tonconnect-<PACKED>` packing (SDK): percent-encode each component
+ * (including -._~), join as a query string, then & -> -, = -> __, % -> --. Not base64.
+ * Exported so tests pin the round trip against the decoder below.
+ */
+export function packTonConnectStartParam(params: Record<string, string>): string {
+  const enc = (s: string) =>
+    encodeURIComponent(s).replace(/[-._~!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}`);
+  const query = Object.entries(params).map(([k, v]) => `${enc(k)}=${enc(v)}`).join("&");
+  return `tonconnect-${query.replaceAll("&", "-").replaceAll("=", "__").replaceAll("%", "--")}`;
+}
+
+/** Decode a packed start param, or null when it is not one. Order matters: --, then __, then -. */
+export function unpackTonConnectStartParam(value: string | null | undefined): URLSearchParams | null {
+  if (!value || !value.startsWith("tonconnect-")) return null;
+  const packed = value.slice("tonconnect-".length);
+  if (!packed || packed.length > 8192) return new URLSearchParams();
+  return new URLSearchParams(packed.replaceAll("--", "%").replaceAll("__", "=").replaceAll("-", "&"));
+}
+
+function parseConnectRequest(raw: string): TonConnectRequest {
+  if (raw.length > 4096) throw bad("That connect request is too large.");
+  let j: unknown;
+  try { j = JSON.parse(raw); } catch { throw bad("That connect request couldn't be read."); }
+  const r = j as { manifestUrl?: unknown; items?: unknown } | null;
+  if (!r || typeof r !== "object" || typeof r.manifestUrl !== "string" || r.manifestUrl.length > 1024 || !Array.isArray(r.items))
+    throw bad("That connect request couldn't be read.");
+  let manifest: URL;
+  try { manifest = new URL(r.manifestUrl); } catch { throw bad("That app's manifest address isn't valid."); }
+  if (manifest.protocol !== "https:") throw bad("That app's manifest must be https.");
+  if (r.items.length < 1 || r.items.length > 8) throw bad("That connect request couldn't be read.");
+  let addr = 0;
+  let proofPayload: string | null = null;
+  const unknownItems: string[] = [];
+  for (const item of r.items as { name?: unknown; network?: unknown; payload?: unknown }[]) {
+    if (!item || typeof item !== "object" || typeof item.name !== "string" || item.name.length > 64) throw bad("That connect request couldn't be read.");
+    if (item.name === "ton_addr") {
+      addr++;
+      if (item.network !== undefined && item.network !== TON_CONNECT_NETWORK)
+        throw unsupported("SolPortal connects to TON mainnet only.");
+    } else if (item.name === "ton_proof") {
+      if (proofPayload !== null || typeof item.payload !== "string") throw bad("That connect request couldn't be read.");
+      if (new TextEncoder().encode(item.payload).length > TON_PROOF_MAX_PAYLOAD_BYTES)
+        throw bad("That app's proof payload is too long.");
+      proofPayload = item.payload;
+    } else if (!unknownItems.includes(item.name)) unknownItems.push(item.name);
+  }
+  if (addr !== 1) throw bad("That connect request doesn't ask for a TON address.");
+  return { manifestUrl: r.manifestUrl, proofPayload, unknownItems };
+}
+
+/**
+ * One launch, from query-shaped params (a direct universal link, or an unpacked Telegram
+ * start param). `ret`, `trace_id` and `e` are deliberately ignored: v1 never opens an
+ * arbitrary return URL, and EmbeddedRequest is not advertised. Null means "not TON Connect".
+ */
+export function parseTonConnectParams(params: URLSearchParams): TonConnectLaunch | null {
+  const id = params.get("id");
+  const r = params.get("r");
+  if (id === null && r === null) return null;
+  if (!isTonConnectClientId(id)) return { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
+  const v = params.get("v");
+  if (v !== null && v !== "2") return { kind: "error", dAppId: id, code: 400, message: "SolPortal speaks TON Connect 2 only." };
+  if (r === null) return { kind: "open", dAppId: id };
+  if (v !== "2") return { kind: "error", dAppId: id, code: 1, message: "That connect link isn't valid." };
+  try {
+    return { kind: "connect", dAppId: id, request: parseConnectRequest(r) };
+  } catch (e) {
+    return { kind: "error", dAppId: id, code: e instanceof TonConnectError ? e.code : 1, message: e instanceof Error ? e.message : "That connect request couldn't be read." };
+  }
+}
+
+/** The launch a page load carries: Telegram's packed start param first, then a direct query. */
+export function tonConnectLaunchFromLocation(loc: { search: string; hash: string }): TonConnectLaunch | null {
+  try {
+    const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
+    const packed = unpackTonConnectStartParam(hash.get("tgWebAppStartParam"));
+    if (packed) return parseTonConnectParams(packed) ?? { kind: "error", dAppId: null, code: 1, message: "That connect link isn't valid." };
+    return parseTonConnectParams(new URLSearchParams(loc.search));
+  } catch {
+    return null;
+  }
+}
+
+/** Telegram platform string -> TON Connect device platform, conservatively. */
+export function tonConnectPlatform(tgPlatform: string | null | undefined): string {
+  const p = (tgPlatform ?? "").toLowerCase();
+  if (p === "ios") return "iphone";
+  if (p === "android") return "android";
+  if (p === "macos") return "mac";
+  return "browser"; // tdesktop / web / unknown: the OS is not actually known
+}
+
+/* ---------------- manifest ---------------- */
+
+export type TonConnectManifest = { url: string; name: string; iconUrl: string; termsOfUseUrl?: string; privacyPolicyUrl?: string };
+
+function httpsUrl(v: unknown, max = 1024): string | null {
+  if (typeof v !== "string" || v.length > max) return null;
+  try {
+    const u = new URL(v);
+    return u.protocol === "https:" && u.hostname.includes(".") && !u.username && !u.password ? v : null;
+  } catch { return null; }
+}
+
+/** Validate a fetched manifest's content. Throws code 3 (manifest content error). */
+export function validateTonConnectManifest(json: unknown): TonConnectManifest {
+  const m = json as Record<string, unknown> | null;
+  const fail = () => { throw new TonConnectError(3, "That app's manifest isn't valid."); };
+  if (!m || typeof m !== "object") fail();
+  const url = httpsUrl(m!.url);
+  const iconUrl = httpsUrl(m!.iconUrl);
+  const name = typeof m!.name === "string" ? m!.name.trim() : "";
+  // eslint-disable-next-line no-control-regex
+  if (!url || !iconUrl || !name || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) fail();
+  const out: TonConnectManifest = { url: url!, name, iconUrl: iconUrl! };
+  for (const k of ["termsOfUseUrl", "privacyPolicyUrl"] as const) {
+    if (m![k] !== undefined) {
+      const v = httpsUrl(m![k]);
+      if (!v) fail();
+      out[k] = v!;
+    }
+  }
+  return out;
+}
+
+/**
+ * The domain a ton_proof is signed for: the hostname of manifest.url, and nothing odd.
+ * No IP hosts, no bare names, no unusual port (a proof for example.com:8443 must not read
+ * as a proof for example.com), at most 128 UTF-8 bytes.
+ */
+export function tonProofDomain(manifestUrlValue: string): string {
+  let u: URL;
+  try { u = new URL(manifestUrlValue); } catch { throw bad("That app's address isn't valid."); }
+  const host = u.hostname.toLowerCase();
+  if (u.protocol !== "https:" || (u.port !== "" && u.port !== "443") || !host.includes(".") || /^[\d.]+$/.test(host) || host.includes(":") || host.startsWith("["))
+    throw bad("That app's address can't be used for a TON proof.");
+  if (new TextEncoder().encode(host).length > TON_PROOF_MAX_DOMAIN_BYTES) throw bad("That app's domain is too long.");
+  return host;
+}
+
+/* ---------------- events and RPC replies ---------------- */
+
+export type TonConnectAccount = { address: string; publicKey: string; walletStateInit: string; friendly: string };
+export type TonProof = { timestamp: number; domain: { lengthBytes: number; value: string }; signature: string; payload: string };
+
+export function buildConnectEvent(args: {
+  id: number;
+  account: TonConnectAccount;
+  proof: TonProof | null;
+  unknownItems: string[];
+  platform: string;
+}): Record<string, unknown> {
+  const items: Record<string, unknown>[] = [
+    { name: "ton_addr", address: args.account.address, network: TON_CONNECT_NETWORK, publicKey: args.account.publicKey, walletStateInit: args.account.walletStateInit },
+  ];
+  if (args.proof) items.push({ name: "ton_proof", proof: args.proof });
+  for (const name of args.unknownItems) items.push({ name, error: { code: 400, message: "Not supported by SolPortal beta." } });
+  return {
+    event: "connect",
+    id: args.id,
+    payload: {
+      items,
+      device: {
+        platform: args.platform,
+        appName: TON_CONNECT_APP_NAME,
+        appVersion: TON_CONNECT_APP_VERSION,
+        maxProtocolVersion: 2,
+        features: TON_CONNECT_FEATURES,
+      },
+    },
+  };
+}
+export const connectErrorEvent = (id: number, code: number, message: string) => ({ event: "connect_error", id, payload: { code, message } });
+export const disconnectEvent = (id: number) => ({ event: "disconnect", id, payload: {} });
+export const rpcResult = (id: string, result: unknown) => ({ result, id });
+export const rpcError = (id: string, code: number, message: string) => ({ error: { code, message }, id });
+
+export type TonConnectRpc = { method: string; params: string[]; id: string };
+
+/** A decrypted bridge plaintext -> an RPC request, or null when it is not one. */
+export function parseTonConnectRpc(json: unknown): TonConnectRpc | null {
+  const r = json as { method?: unknown; params?: unknown; id?: unknown } | null;
+  if (!r || typeof r !== "object") return null;
+  if (typeof r.method !== "string" || r.method.length > 64) return null;
+  if (typeof r.id !== "string" || !/^\d{1,15}$/.test(r.id)) return null;
+  if (!Array.isArray(r.params) || r.params.length > 4 || !r.params.every((p) => typeof p === "string" && p.length <= 32_768)) return null;
+  return { method: r.method, params: r.params as string[], id: r.id };
+}
+
+/** RPC ids strictly increase per session. Anything at or below the last accepted id is a replay. */
+export function rpcIdIsFresh(lastRpcId: string | null, id: string): boolean {
+  return lastRpcId === null || BigInt(id) > BigInt(lastRpcId);
+}
+
+/* ---------------- sendTransaction (structure; the signer re-checks the money) ---------------- */
+
+export type TonConnectMessageInput = { address: string; amountNano: bigint; payload: string | null };
+export type TonConnectTxRequest = { validUntil: number | null; messages: TonConnectMessageInput[] };
+
+/**
+ * Structural check of a sendTransaction params[0]. Amounts stay bigint nanotons; caps,
+ * addresses and payloads are enforced again in the keystore signer on the exact values
+ * signed, so this layer refusing early is convenience, never the enforcement.
+ */
+export function parseSendTransaction(params: string[], ownTonAddress: string): TonConnectTxRequest {
+  if (params.length !== 1) throw bad("That transaction request couldn't be read.");
+  let j: unknown;
+  try { j = JSON.parse(params[0]!); } catch { throw bad("That transaction request couldn't be read."); }
+  const t = j as Record<string, unknown> | null;
+  if (!t || typeof t !== "object") throw bad("That transaction request couldn't be read.");
+  if (t.items !== undefined) throw unsupported("SolPortal beta doesn't do structured transaction items yet.");
+  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw unsupported("SolPortal connects to TON mainnet only.");
+  if (t.from !== undefined) {
+    if (typeof t.from !== "string" || !tonAddressIdentity(t.from) || tonAddressIdentity(t.from) !== tonAddressIdentity(ownTonAddress))
+      throw bad("That transaction is for a different wallet.");
+  }
+  let validUntil: number | null = null;
+  if (t.valid_until !== undefined) {
+    if (typeof t.valid_until !== "number" || !Number.isSafeInteger(t.valid_until) || t.valid_until <= 0) throw bad("That transaction expiry isn't valid.");
+    validUntil = t.valid_until;
+  }
+  if (!Array.isArray(t.messages) || t.messages.length < 1) throw bad("That transaction has no messages.");
+  if (t.messages.length > TON_CONNECT_MAX_MESSAGES)
+    throw unsupported(`SolPortal beta signs at most ${TON_CONNECT_MAX_MESSAGES} messages at once.`);
+  const messages = (t.messages as Record<string, unknown>[]).map((m) => {
+    if (!m || typeof m !== "object") throw bad("That transaction couldn't be read.");
+    if (m.stateInit !== undefined) throw unsupported("SolPortal beta doesn't deploy contracts.");
+    if (m.extra_currency !== undefined) throw unsupported("SolPortal beta doesn't do extra currencies.");
+    if (typeof m.address !== "string" || m.address.length > 80) throw bad("That transaction has a bad address.");
+    if (typeof m.amount !== "string" || !/^\d{1,20}$/.test(m.amount)) throw bad("That transaction has a bad amount.");
+    let payload: string | null = null;
+    if (m.payload !== undefined && m.payload !== null && m.payload !== "") {
+      if (typeof m.payload !== "string" || m.payload.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(m.payload))
+        throw bad("That transaction payload couldn't be read.");
+      payload = m.payload;
+    }
+    return { address: m.address, amountNano: BigInt(m.amount), payload };
+  });
+  return { validUntil, messages };
+}
+
+/**
+ * The expiry actually signed: the app's valid_until, capped at 120 seconds from now (the
+ * same short lifetime as a plain send, so an ambiguous broadcast resolves by expiry).
+ * A request already expired, or about to be, is refused before anything is signed.
+ */
+export function signedValidUntil(requested: number | null, nowSeconds: number): number {
+  const until = Math.min(requested ?? nowSeconds + 120, nowSeconds + 120);
+  if (until <= nowSeconds + 15) throw bad("That transaction request has expired. Ask the app for a new one.");
+  return until;
+}
+
+/* ---------------- sessions (shape only; sealing is the client's job) ---------------- */
+
+export type TonConnectSession = {
+  v: 1;
+  /** This wallet's per-session X25519 public key, hex. The bridge client_id. */
+  walletClientId: string;
+  /** Per-session X25519 secret, base64. Only ever stored sealed under the master key; never logged. */
+  sessionSecretB64: string;
+  dAppId: string;
+  manifestUrl: string;
+  manifest: TonConnectManifest;
+  /** Bound account: a session never signs for a different wallet than the one that connected. */
+  solAddress: string;
+  tonAddress: string;
+  lastRpcId: string | null;
+  nextEventId: number;
+  lastEventId: string | null;
+  createdAt: number;
+  lastUsedAt: number;
+};
+
+/** Drop expired sessions (the protocol has no expiry; 90 days idle is SolPortal's own cleanup). */
+export function pruneTonConnectSessions(sessions: TonConnectSession[], now: number): TonConnectSession[] {
+  return sessions.filter((s) => now - s.lastUsedAt < TON_CONNECT_SESSION_TTL_MS).slice(0, TON_CONNECT_MAX_SESSIONS);
+}

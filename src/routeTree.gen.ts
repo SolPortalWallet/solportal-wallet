@@ -50,6 +50,7 @@ import { Route as ApiTokenRouteImport } from './routes/api/token'
 import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
+import { Route as ApiTonConnectManifestRouteImport } from './routes/api/ton-connect-manifest'
 import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
 import { Route as ApiTonSendRouteImport } from './routes/api/ton-send'
 import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
@@ -274,6 +275,11 @@ const ApiTokenSearchRoute = ApiTokenSearchRouteImport.update({
   path: '/api/token-search',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonConnectManifestRoute = ApiTonConnectManifestRouteImport.update({
+  id: '/api/ton-connect-manifest',
+  path: '/api/ton-connect-manifest',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTonHistoryRoute = ApiTonHistoryRouteImport.update({
   id: '/api/ton-history',
   path: '/api/ton-history',
@@ -407,6 +413,7 @@ export interface FileRoutesByFullPath {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
@@ -468,6 +475,7 @@ export interface FileRoutesByTo {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
@@ -530,6 +538,7 @@ export interface FileRoutesById {
   '/api/token-check': typeof ApiTokenCheckRoute
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
+  '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-send': typeof ApiTonSendRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
@@ -593,6 +602,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-send'
     | '/api/transak-session'
@@ -654,6 +664,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-send'
     | '/api/transak-session'
@@ -715,6 +726,7 @@ export interface FileRouteTypes {
     | '/api/token-check'
     | '/api/token-links'
     | '/api/token-search'
+    | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-send'
     | '/api/transak-session'
@@ -777,6 +789,7 @@ export interface RootRouteChildren {
   ApiTokenCheckRoute: typeof ApiTokenCheckRoute
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
+  ApiTonConnectManifestRoute: typeof ApiTonConnectManifestRoute
   ApiTonHistoryRoute: typeof ApiTonHistoryRoute
   ApiTonSendRoute: typeof ApiTonSendRoute
   ApiTransakSessionRoute: typeof ApiTransakSessionRoute
@@ -1086,6 +1099,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTokenSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-connect-manifest': {
+      id: '/api/ton-connect-manifest'
+      path: '/api/ton-connect-manifest'
+      fullPath: '/api/ton-connect-manifest'
+      preLoaderRoute: typeof ApiTonConnectManifestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ton-history': {
       id: '/api/ton-history'
       path: '/api/ton-history'
@@ -1257,6 +1277,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenCheckRoute: ApiTokenCheckRoute,
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
+  ApiTonConnectManifestRoute: ApiTonConnectManifestRoute,
   ApiTonHistoryRoute: ApiTonHistoryRoute,
   ApiTonSendRoute: ApiTonSendRoute,
   ApiTransakSessionRoute: ApiTransakSessionRoute,

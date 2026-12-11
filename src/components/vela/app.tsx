@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
 import { Blueprint } from "@/components/vela/blueprint";
 import { BrowserView } from "@/components/vela/browser-view";
@@ -18,6 +18,11 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { telegramVisibility, useTelegramMode, visibleTab } from "@/lib/telegram/mode";
 import { PageBar } from "@/components/vela/more-ui";
+import { lazyWithReload } from "@/lib/vela/chunk-reload";
+
+// TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
+// the host, the bridge client or its session crypto.
+const TonConnectHost = lazyWithReload(() => import("@/components/vela/ton-connect-host"));
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
@@ -92,6 +97,11 @@ export function VelaApp() {
         {!telegram || inApp ? <Sheets /> : null}
         <UpdateBar />
         {inApp && show.dappConnections ? <BrowserView /> : null}
+        {telegram && inApp ? (
+          <Suspense fallback={null}>
+            <TonConnectHost />
+          </Suspense>
+        ) : null}
         {toast ? (
           <div className="pointer-events-none absolute inset-x-4 bottom-24 z-50 rounded-control border border-line bg-surface px-4 py-3 text-sm text-fg">
             {toast}

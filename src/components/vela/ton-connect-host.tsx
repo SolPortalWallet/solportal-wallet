@@ -1,0 +1,389 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * TON Connect host, Telegram only (mounted by app.tsx only in Telegram, inside the app;
+ * the web and the extension never load it). One launch request, bridge subscriptions for
+ * the unlocked wallet's sessions, and one approval sheet at a time.
+ *
+ * Plain rules: locked means no sessions and no bridge (they are sealed under the master
+ * key); a private-key wallet is refused cleanly; every transaction is decoded by the
+ * keystore policy before it is shown and again by the signer; RPC ids are persisted when
+ * accepted for processing, so a redelivered request is a replay, not a second approval.
+ * `ret` return URLs are never opened in v1. Open beta, not independently audited.
+ */
+import { useEffect, useRef, useState } from "react";
+import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import { useVela } from "@/lib/vela/store";
+import { formatTon } from "@/lib/vela/ton-parse";
+import { formatUsdt } from "@/lib/vela/ton-jetton";
+import {
+  TON_CONNECT_MAX_SESSIONS, TonConnectError, buildConnectEvent, connectErrorEvent, parseSendTransaction,
+  parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectLaunchFromLocation, tonConnectPlatform,
+  tonProofDomain, type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
+  type TonConnectTxRequest,
+} from "@/lib/vela/ton-connect";
+import { b64Of, newTonConnectKeyPair, type TonConnectKeyPair } from "@/lib/vela/ton-connect-crypto";
+import {
+  TON_CONNECT_SESSIONS_EVENT, executeTonConnectTx, fetchManifest, loadTonConnectSessions, postSessionMessage,
+  postTonConnectMessage, readUsdt, saveTonConnectSessions, subscribeTonConnectSession,
+} from "@/lib/vela/ton-connect-client";
+import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
+
+type Wallet = { kind: "loading" | "locked" | "no-phrase" } | { kind: "ok"; sol: string; ton: string };
+type PendingConnect = { dAppId: string; proofPayload: string | null; unknownItems: string[]; manifestUrl: string; manifest: TonConnectManifest; keyPair: TonConnectKeyPair };
+type PendingTx = {
+  session: TonConnectSession;
+  request: TonConnectTxRequest;
+  decoded: DecodedTonConnectMessage[];
+  phase: "review" | "sending" | "done";
+  note: string | null;
+  decide: (approved: boolean) => void;
+  close: () => void;
+};
+
+/** One launch per page load, even if the host remounts. */
+let launchConsumed = false;
+
+const errCode = (e: unknown) => (e instanceof TonConnectError ? e.code : typeof (e as { code?: unknown })?.code === "number" ? (e as { code: number }).code : 0);
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Nothing was sent.");
+const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { return url; } };
+
+export function TonConnectHost() {
+  const setToast = useVela((s) => s.setToast);
+  const [launch, setLaunch] = useState<TonConnectLaunch | null>(() => {
+    if (typeof window === "undefined" || launchConsumed) return null;
+    launchConsumed = true;
+    return tonConnectLaunchFromLocation(window.location);
+  });
+  const [wallet, setWallet] = useState<Wallet>({ kind: "loading" });
+  const [sessions, setSessions] = useState<TonConnectSession[]>([]);
+  const [loadedFor, setLoadedFor] = useState<string | null>(null);
+  const [pendingConnect, setPendingConnect] = useState<PendingConnect | null>(null);
+  const [pendingTx, setPendingTx] = useState<PendingTx | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sessionsRef = useRef(sessions);
+  sessionsRef.current = sessions;
+  const walletRef = useRef(wallet);
+  walletRef.current = wallet;
+  const queue = useRef<{ walletClientId: string; rpc: TonConnectRpc }[]>([]);
+  const pumping = useRef(false);
+  const handled = useRef(false);
+
+  /* Wallet state, from the one session every screen reads. */
+  useEffect(() => {
+    let live = true;
+    let off: (() => void) | undefined;
+    let seq = 0;
+    void loadMainnet().then((m) => {
+      const sync = () => {
+        const mine = ++seq;
+        void m.getMultichainAddresses().then((r) => {
+          if (!live || mine !== seq) return;
+          const active = m.readActiveWallet();
+          if (r.kind === "ok" && active) setWallet({ kind: "ok", sol: active.address, ton: r.addresses.ton });
+          else setWallet({ kind: r.kind === "no-phrase" ? "no-phrase" : "locked" });
+        }, () => live && mine === seq && setWallet({ kind: "locked" }));
+      };
+      sync();
+      off = m.onSessionChange(sync);
+    });
+    return () => { live = false; off?.(); };
+  }, []);
+
+  /* Sealed sessions, only while unlocked. The apps list can disconnect one under us. */
+  useEffect(() => {
+    if (wallet.kind !== "ok") { setSessions([]); setLoadedFor(null); return; }
+    let live = true;
+    const load = () => void loadTonConnectSessions().then((s) => { if (live) { setSessions(s); setLoadedFor(wallet.sol); } });
+    load();
+    window.addEventListener(TON_CONNECT_SESSIONS_EVENT, load);
+    return () => { live = false; window.removeEventListener(TON_CONNECT_SESSIONS_EVENT, load); };
+  }, [wallet]);
+
+  async function persist(next: TonConnectSession[]) {
+    const kept = await saveTonConnectSessions(next);
+    setSessions(kept);
+    sessionsRef.current = kept;
+    return kept;
+  }
+  const currentSessions = () => {
+    const w = walletRef.current;
+    return w.kind === "ok" ? sessionsRef.current.filter((s) => s.solAddress === w.sol && s.tonAddress === w.ton) : [];
+  };
+
+  /* ---- RPC queue: one approval at a time ---- */
+  async function handleRpc(walletClientId: string, rpc: TonConnectRpc) {
+    const session = currentSessions().find((s) => s.walletClientId === walletClientId);
+    if (!session) return;
+    const reply = (value: unknown) => postSessionMessage(session, value).catch(() => {});
+    if (rpc.method === "disconnect") {
+      await reply(rpcResult(rpc.id, {}));
+      await persist(sessionsRef.current.filter((s) => s.walletClientId !== walletClientId));
+      setToast(`${session.manifest.name} disconnected`);
+      return;
+    }
+    if (rpc.method !== "sendTransaction") {
+      await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain TON, comments and USDT transfers only."));
+      return;
+    }
+    let request: TonConnectTxRequest;
+    let decoded: DecodedTonConnectMessage[];
+    try {
+      request = parseSendTransaction(rpc.params, session.tonAddress);
+      const usdt = request.messages.some((m) => m.payload) ? await readUsdt(session.tonAddress) : null;
+      decoded = await (await loadMainnet()).decodeTonConnectMessages(request.messages, {
+        ownAddress: session.tonAddress,
+        usdtJettonWallet: usdt?.jettonWallet ?? null,
+      });
+    } catch (e) {
+      await reply(rpcError(rpc.id, errCode(e) || 1, errMsg(e)));
+      setToast(errMsg(e));
+      return;
+    }
+    const approved = await new Promise<boolean>((decide) => {
+      setPendingTx({ session, request, decoded, phase: "review", note: null, decide, close: () => {} });
+    });
+    if (!approved) {
+      setPendingTx(null);
+      await reply(rpcError(rpc.id, 300, "Declined in SolPortal."));
+      return;
+    }
+    setPendingTx((p) => (p ? { ...p, phase: "sending" } : p));
+    let note: string;
+    try {
+      const { boc, outcome } = await executeTonConnectTx({ tonAddress: session.tonAddress, request, decoded });
+      await reply(rpcResult(rpc.id, boc));
+      note = outcome === "accepted"
+        ? "Sent. The app has the transaction; check Recent activity for it landing."
+        : "The network didn't answer clearly. This may have gone through — check Recent activity before asking the app to try again. SolPortal will not resend it.";
+    } catch (e) {
+      await reply(rpcError(rpc.id, errCode(e), errMsg(e)));
+      note = errMsg(e);
+    }
+    await new Promise<void>((close) => setPendingTx((p) => (p ? { ...p, phase: "done", note, close } : p)));
+    setPendingTx(null);
+  }
+
+  function pump() {
+    if (pumping.current) return;
+    pumping.current = true;
+    void (async () => {
+      try {
+        for (;;) {
+          const item = queue.current.shift();
+          if (!item) break;
+          await handleRpc(item.walletClientId, item.rpc).catch(() => {});
+        }
+      } finally { pumping.current = false; }
+    })();
+  }
+
+  /* Bridge subscriptions for the unlocked wallet's sessions (capped by the session cap). */
+  const subKey = wallet.kind === "ok" && loadedFor === wallet.sol
+    ? sessions.filter((s) => s.solAddress === wallet.sol && s.tonAddress === wallet.ton).map((s) => s.walletClientId).join(",")
+    : "";
+  useEffect(() => {
+    if (!subKey) return;
+    const closes = subKey.split(",").flatMap((id) => {
+      const session = sessionsRef.current.find((s) => s.walletClientId === id);
+      if (!session) return [];
+      return [subscribeTonConnectSession(session, (value, lastEventId) => {
+        void (async () => {
+          const live = sessionsRef.current.find((s) => s.walletClientId === id);
+          const rpc = parseTonConnectRpc(value);
+          if (!live || !rpc || !rpcIdIsFresh(live.lastRpcId, rpc.id)) return; // replay or gone
+          // Persist the id when accepted for processing, before any sheet: a redelivery
+          // after a crash or reconnect must never become a second approval.
+          await persist(sessionsRef.current.map((s) => s.walletClientId === id
+            ? { ...s, lastRpcId: rpc.id, lastEventId: lastEventId ?? s.lastEventId, lastUsedAt: Date.now() } : s));
+          queue.current.push({ walletClientId: id, rpc });
+          pump();
+        })();
+      })];
+    });
+    return () => closes.forEach((c) => c());
+    // pump/persist read refs; resubscribing on every render would churn the bridge.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subKey]);
+
+  /* ---- the launch ---- */
+  useEffect(() => {
+    if (!launch || handled.current) return;
+    if (launch.kind === "error") {
+      handled.current = true;
+      if (launch.dAppId) {
+        const kp = newTonConnectKeyPair();
+        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, launch.code, launch.message) }).catch(() => {});
+      }
+      setToast(launch.message);
+      setLaunch(null);
+      return;
+    }
+    if (wallet.kind === "loading" || wallet.kind === "locked") return; // unlock sheet below, then resume
+    if (wallet.kind === "no-phrase") {
+      handled.current = true;
+      const kp = newTonConnectKeyPair();
+      const message = "TON needs a recovery-phrase wallet. This private-key wallet has no TON key.";
+      if (launch.kind === "connect")
+        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, 400, message) }).catch(() => {});
+      setToast(message);
+      setLaunch(null);
+      return;
+    }
+    if (wallet.kind !== "ok" || loadedFor !== wallet.sol) return;
+    handled.current = true;
+    if (launch.kind === "open") {
+      if (!currentSessions().some((s) => s.dAppId === launch.dAppId))
+        setToast("That app isn't connected to this wallet. Connect it from the app first.");
+      setLaunch(null); // connected: the bridge subscription delivers anything queued
+      return;
+    }
+    const keyPair = newTonConnectKeyPair();
+    void fetchManifest(launch.request.manifestUrl).then(
+      (manifest) => setPendingConnect({ dAppId: launch.dAppId, proofPayload: launch.request.proofPayload, unknownItems: launch.request.unknownItems, manifestUrl: launch.request.manifestUrl, manifest, keyPair }),
+      (e: unknown) => {
+        void postTonConnectMessage({ walletClientId: keyPair.clientId, secretKey: keyPair.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, errCode(e) || 2, errMsg(e)) }).catch(() => {});
+        setToast(errMsg(e));
+      },
+    ).finally(() => setLaunch(null));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [launch, wallet, loadedFor]);
+
+  async function approveConnect() {
+    const p = pendingConnect;
+    if (!p || busy || wallet.kind !== "ok") return;
+    setBusy(true);
+    try {
+      const m = await loadMainnet();
+      const account = await m.tonConnectAccount();
+      if (account.friendly !== wallet.ton || account.solAddress !== wallet.sol) throw new Error("The wallet changed. Nothing was connected.");
+      const proof = p.proofPayload !== null
+        ? await m.signTonProof({ domain: tonProofDomain(p.manifest.url), payload: p.proofPayload, timestamp: Math.floor(Date.now() / 1000) })
+        : null;
+      const others = sessionsRef.current.filter((s) => s.dAppId !== p.dAppId);
+      if (others.length >= TON_CONNECT_MAX_SESSIONS) throw new TonConnectError(0, `SolPortal beta keeps at most ${TON_CONNECT_MAX_SESSIONS} connected apps. Disconnect one first.`);
+      const session: TonConnectSession = {
+        v: 1, walletClientId: p.keyPair.clientId, sessionSecretB64: b64Of(p.keyPair.secretKey), dAppId: p.dAppId,
+        manifestUrl: p.manifestUrl, manifest: p.manifest, solAddress: wallet.sol, tonAddress: wallet.ton,
+        lastRpcId: null, nextEventId: 1, lastEventId: null, createdAt: Date.now(), lastUsedAt: Date.now(),
+      };
+      await persist([...others, session]);
+      const platform = tonConnectPlatform(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppPlatform"));
+      try {
+        await postSessionMessage(session, buildConnectEvent({ id: 0, account, proof, unknownItems: p.unknownItems, platform }));
+      } catch (e) {
+        await persist(others);
+        throw e;
+      }
+      setPendingConnect(null);
+      setToast(`${p.manifest.name} connected`);
+    } catch (e) {
+      setToast(errMsg(e));
+    } finally { setBusy(false); }
+  }
+
+  function declineConnect() {
+    const p = pendingConnect;
+    setPendingConnect(null);
+    if (p) void postTonConnectMessage({ walletClientId: p.keyPair.clientId, secretKey: p.keyPair.secretKey, dAppId: p.dAppId, value: connectErrorEvent(0, 300, "Declined in SolPortal.") }).catch(() => {});
+  }
+
+  if (launch && launch.kind !== "error" && wallet.kind === "locked") {
+    return (
+      <Overlay label="Unlock for TON Connect" surface="plain" onClose={() => { handled.current = true; setLaunch(null); }}>
+        <SectionLabel>TON Connect</SectionLabel>
+        <p className="mt-2 text-sm text-pretty text-fg">An app is asking for this wallet. Unlock to see exactly what it wants — nothing is shared or sent until you approve it.</p>
+        <MainnetUnlock variant="page" purpose="see the TON Connect request" />
+      </Overlay>
+    );
+  }
+  if (pendingConnect) {
+    const p = pendingConnect;
+    const mismatch = hostOf(p.manifestUrl) !== hostOf(p.manifest.url);
+    return (
+      <Overlay label={`Connect ${p.manifest.name}`} surface="plain" onClose={declineConnect}>
+        <SectionLabel>TON Connect</SectionLabel>
+        <div className="mt-3 flex items-center gap-3">
+          <AppIcon src={p.manifest.iconUrl} name={p.manifest.name} />
+          <span className="min-w-0">
+            <span className="block truncate text-lg font-semibold">{p.manifest.name}</span>
+            <span className="block truncate text-sm text-muted">{hostOf(p.manifest.url)}</span>
+          </span>
+        </div>
+        <Engraved className="mt-4">
+          <p className="text-sm text-pretty">This app will see your TON address and public key{p.proofPayload !== null ? ", plus a signed proof that this wallet is yours" : ""}. Never your recovery phrase, password or keys. It can ask for transactions later; each one needs your approval here.</p>
+          <p className="mt-2 font-mono text-xs break-all text-muted">{wallet.kind === "ok" ? wallet.ton : ""}</p>
+        </Engraved>
+        <p className="mt-3 text-xs text-pretty text-muted">
+          Manifest: {hostOf(p.manifestUrl)} · App: {hostOf(p.manifest.url)}
+          {mismatch ? <span className="text-[#e0b86a]"> — different hosts. Only connect if you expected that.</span> : null}
+        </p>
+        <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 TON and 50 USDT per transaction, plain TON, comments and USDT transfers only — no contract calls.</p>
+        <PrimaryButton className="mt-4" disabled={busy} onClick={() => void approveConnect()}>{busy ? "Connecting…" : "Connect"}</PrimaryButton>
+        <GhostButton className="mt-2" disabled={busy} onClick={declineConnect}>Decline</GhostButton>
+      </Overlay>
+    );
+  }
+  if (pendingTx) {
+    const p = pendingTx;
+    const total = p.decoded.reduce((n, m) => n + m.amountNano, 0n);
+    return (
+      <Overlay
+        label={`Transaction from ${p.session.manifest.name}`}
+        surface="plain"
+        onClose={() => { if (p.phase === "review") p.decide(false); else if (p.phase === "done") p.close(); }}
+      >
+        <SectionLabel>TON Connect · mainnet</SectionLabel>
+        <div className="mt-3 flex items-center gap-3">
+          <AppIcon src={p.session.manifest.iconUrl} name={p.session.manifest.name} />
+          <span className="min-w-0">
+            <span className="block truncate text-lg font-semibold">{p.session.manifest.name}</span>
+            <span className="block truncate text-sm text-muted">{hostOf(p.session.manifest.url)}</span>
+          </span>
+        </div>
+        <ul className="mt-4 space-y-3">
+          {p.decoded.map((m, i) => (
+            <li key={i} className="rounded-card border border-line bg-surface px-4 py-3">
+              <p className="text-base font-semibold tabular-nums">
+                {m.usdt ? `${formatUsdt(m.usdt.units.toString())} USDT` : `${formatTon(m.amountNano.toString())} TON`}
+                {m.usdt ? <span className="text-sm font-normal text-muted"> · {formatTon(m.amountNano.toString())} TON attached for gas, leftover back to you</span> : null}
+              </p>
+              <p className="mt-1 text-xs text-muted">To</p>
+              <p className="font-mono text-xs break-all">{m.usdt ? m.usdt.recipient : m.address}</p>
+              {m.usdt ? <p className="mt-1 font-mono text-[11px] break-all text-muted">via your USDT wallet {m.address}</p> : null}
+              {m.comment ? <p className="mt-2 text-sm text-pretty">Comment (public): “{m.comment}”</p> : null}
+              {!m.bounce ? <p className="mt-1 text-xs text-[#e0b86a]">Non-bounceable address: if this account can't take it, the TON is not returned.</p> : null}
+            </li>
+          ))}
+        </ul>
+        <p className="mt-3 text-sm">Total <span className="font-semibold tabular-nums">{formatTon(total.toString())} TON</span> plus the network fee (refused if the estimate is unusually high).</p>
+        <p className="mt-1 text-xs text-pretty text-muted">
+          {p.request.validUntil ? `The app's request expires ${new Date(p.request.validUntil * 1000).toLocaleTimeString()}. ` : ""}
+          SolPortal signs for at most 2 minutes. Sends are final. Open beta caps apply: 75 TON and 50 USDT per transaction.
+        </p>
+        {p.phase === "done" ? (
+          <>
+            <p className="mt-3 text-sm text-pretty text-fg">{p.note}</p>
+            <PrimaryButton className="mt-4" onClick={p.close}>Done</PrimaryButton>
+          </>
+        ) : (
+          <>
+            <PrimaryButton className="mt-4" disabled={p.phase === "sending"} onClick={() => p.decide(true)}>{p.phase === "sending" ? "Sending…" : "Approve and send"}</PrimaryButton>
+            <GhostButton className="mt-2" disabled={p.phase === "sending"} onClick={() => p.decide(false)}>Decline</GhostButton>
+          </>
+        )}
+      </Overlay>
+    );
+  }
+  return null;
+}
+
+function AppIcon({ src, name }: { src: string; name: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed || !src.startsWith("https://"))
+    return <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 font-mono text-accent">{name.slice(0, 1)}</span>;
+  return <img src={src} alt="" className="size-11 shrink-0 rounded-full border border-line object-cover" onError={() => setFailed(true)} />;
+}
+
+export default TonConnectHost;
