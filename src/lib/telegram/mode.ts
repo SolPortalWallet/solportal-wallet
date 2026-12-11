@@ -222,6 +222,17 @@ export function walletActivationNavigation(telegram: boolean, kind: string): { t
 }
 
 /**
+ * Where picking a wallet in the switcher lands. Opened from TON Home, the switcher is a
+ * sheet in place and every pick stays on TON Home: a phrase wallet shows its TON, a
+ * private-key wallet the TON unavailable state. Everywhere else the activation rule above
+ * applies unchanged (the web, and phrase wallets on the Solana screen, stay put).
+ */
+export function walletSwitcherNavigation(telegram: boolean, kind: string, fromTonHome: boolean): { tab: Tab; more: MoreRoute } | null {
+  if (telegram && fromTonHome) return { tab: "home", more: "root" };
+  return walletActivationNavigation(telegram, kind);
+}
+
+/**
  * Pure rule for the TON Home, from how the wallet's phrase-derived addresses came back: still being
  * read, ready to show, locked (unlock on the spot), or a private-key wallet with no TON address.
  */
