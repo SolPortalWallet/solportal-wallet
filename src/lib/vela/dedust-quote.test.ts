@@ -1,0 +1,187 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/** DeDust quote-only: pure guards plus the server read against a fake Toncenter
+ * replaying stacks captured live read-only 2026-12-11 (factory derivation,
+ * get_assets, reserves, estimate_swap_out both directions). No network, no
+ * funds, and no signing path exists to test. */
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import * as ton from "@ton/core";
+import {
+  DEDUST_FACTORY, checkPoolAssets, evaluateDedustQuote, isQuoteFresh, parseDedustQuoteRequest, slippageLimit,
+} from "./dedust-quote.ts";
+import { assetCell, handleDedustQuote, parseAssetCell, readDedustQuote, stackNum, type Deps } from "./dedust-quote.server.ts";
+import { getRateStore } from "@/lib/rate-store";
+
+// Live-captured Toncenter v3 stack cells (2026-12-11), public contract data only.
+const POOL_CELL = "te6cckEBAQEAJAAAQ4AHy/+VG7+ebYbZP+jeYqxVVqNzIpCLWthNl7zJOrFKsRAS4Smq";
+const NATIVE_VAULT_CELL = "te6cckEBAQEAJAAAQ4AbXCp06bEpd4ZOkDMZrE3J676U01pfStnQH4TIlq4RpBBb+TkS";
+const USDT_VAULT_CELL = "te6cckEBAQEAJAAAQ4ADFVHF3aouj7XAZ4DzcnEHsoOVseyos+XdOa6Oltcdq7AgtXUP";
+const NATIVE_ASSET = "te6cckEBAQEAAwAAAQiFl+L/";
+const USDT_ASSET = "te6cckEBAQEAJAAAQxALETqZS1AkoWcZ9pE5Mo63WVlsOKJfWQKLFG/s3DYh3+iNJO1L";
+const cell = (value: string) => ({ type: "cell", value });
+const num = (value: string) => ({ type: "num", value });
+
+describe("DeDust quote policy", () => {
+  it("caps exact at 75 TON / 50 USDT; floats, symbols, other pairs refused", () => {
+    assert.equal(parseDedustQuoteRequest({ direction: "TON_TO_USDT", amountUnits: "75000000000" }).ok, true);
+    assert.equal(parseDedustQuoteRequest({ direction: "TON_TO_USDT", amountUnits: "75000000001" }).ok, false);
+    assert.equal(parseDedustQuoteRequest({ direction: "USDT_TO_TON", amountUnits: "50000000" }).ok, true);
+    assert.equal(parseDedustQuoteRequest({ direction: "USDT_TO_TON", amountUnits: "50000001" }).ok, false);
+    for (const bad of [
+      { direction: "TON_TO_USDT", amountUnits: "1.5" }, { direction: "TON_TO_USDT", amountUnits: "0" },
+      { direction: "TON_TO_USDT", amountUnits: 100 }, { direction: "USDT_TO_SOL", amountUnits: "1" },
+      { direction: "TON_TO_USDT", amountUnits: "1", slippageBps: 101 },
+      { direction: "TON_TO_USDT", amountUnits: "1", slippageBps: 50.5 }, null,
+    ]) assert.equal(parseDedustQuoteRequest(bad).ok, false, JSON.stringify(bad));
+    const d = parseDedustQuoteRequest({ direction: "TON_TO_USDT", amountUnits: "1000000000" });
+    assert.equal(d.ok && d.request.slippageBps, 50); // 0.5% default
+  });
+  it("limit math floors, max 1%, zero limit refused", () => {
+    assert.equal(slippageLimit(1_000_000n, 50), 995_000n);
+    assert.equal(slippageLimit(999n, 100), 989n); // floor(989.01)
+    assert.equal(slippageLimit(1n, 100), null);
+    assert.equal(slippageLimit(1_000n, 101), null);
+    assert.equal(slippageLimit(0n, 50), null);
+  });
+  it("pool assets exactly native + pinned USDT, either order", () => {
+    assert.deepEqual(checkPoolAssets(["native", "usdt"]), { nativeIndex: 0 });
+    assert.deepEqual(checkPoolAssets(["usdt", "native"]), { nativeIndex: 1 });
+    for (const bad of [["native", "native"], ["usdt", null], ["native"], ["native", "usdt", "usdt"]] as const)
+      assert.equal(checkPoolAssets(bad), null);
+  });
+  it("evaluate: wrong asset, empty reserve, oversized input, stale, bad fee all unavailable", () => {
+    const request = { direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
+    const base = { request, reserveIn: 1_000_000_000_000n, reserveOut: 1_000_000_000n, assetOut: "usdt" as const, amountOut: 776_435n, tradeFee: 1_000_000n, quotedAtMs: 1_000, nowMs: 1_000 };
+    const q = evaluateDedustQuote(base);
+    assert.equal(q?.quotesOnly, true);
+    assert.equal(q?.swappingEnabled, false);
+    assert.equal(q?.kind, "given_in");
+    assert.equal(q?.hops, 1);
+    assert.equal(q?.minimumOut, "772552"); // floor(776435 * 9950/10000)
+    assert.equal(evaluateDedustQuote({ ...base, assetOut: "native" }), null);
+    assert.equal(evaluateDedustQuote({ ...base, assetOut: null }), null);
+    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 0n }), null);
+    assert.equal(evaluateDedustQuote({ ...base, amountOut: base.reserveOut }), null);
+    assert.equal(evaluateDedustQuote({ ...base, tradeFee: request.amountIn }), null);
+    // 1 TON into a 99 TON reserve is over 1%, even though floored bps could hide edges.
+    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 99_000_000_000n }), null);
+    assert.ok(evaluateDedustQuote({ ...base, reserveIn: 100_000_000_000n }));
+    assert.equal(evaluateDedustQuote({ ...base, nowMs: 31_001 }), null);
+    assert.equal(isQuoteFresh(2_000, 1_000), false); // future quote
+  });
+  it("asset cells: captured fixtures parse; copycat, extra currency, trailing bits refused", () => {
+    assert.equal(parseAssetCell(ton, cell(NATIVE_ASSET)), "native");
+    assert.equal(parseAssetCell(ton, cell(USDT_ASSET)), "usdt");
+    assert.equal(assetCell(ton, "native").toBoc().toString("base64"), NATIVE_ASSET);
+    assert.equal(assetCell(ton, "usdt").toBoc().toString("base64"), USDT_ASSET);
+    const copycat = ton.beginCell().storeUint(1, 4).storeInt(0, 8).storeBuffer(Buffer.alloc(32, 7)).endCell();
+    assert.equal(parseAssetCell(ton, cell(copycat.toBoc().toString("base64"))), null);
+    const extra = ton.beginCell().storeUint(2, 4).storeInt(1, 32).endCell();
+    assert.equal(parseAssetCell(ton, cell(extra.toBoc().toString("base64"))), null);
+    const trailing = ton.beginCell().storeUint(0, 4).storeBit(true).endCell();
+    assert.equal(parseAssetCell(ton, cell(trailing.toBoc().toString("base64"))), null);
+    assert.equal(stackNum(num("0xf4240")), 1_000_000n);
+    assert.equal(stackNum(num("-0x1")), null);
+  });
+});
+
+function fakeToncenter(over: { stacks?: Record<string, unknown[] | null>; state?: string; status?: number } = {}) {
+  const calls: string[] = [];
+  const nativeSlice = assetCell(ton, "native").toBoc().toString("base64");
+  const fetchFn = (async (url: string, init?: { body?: string }) => {
+    const json = (v: unknown, status = 200) => ({ status, json: async () => v });
+    if (over.status) { calls.push("upstream"); return json({}, over.status); }
+    if (String(url).includes("getAddressInformation")) {
+      calls.push("state");
+      return json({ ok: true, result: { state: over.state ?? "active", balance: "0" } });
+    }
+    const body = JSON.parse(init?.body ?? "{}") as { method: string; address: string; stack: { value?: string }[] };
+    calls.push(body.method);
+    if (over.stacks && body.method in over.stacks) {
+      const s = over.stacks[body.method];
+      return s === null ? json({ exit_code: 11, stack: [] }) : json({ exit_code: 0, stack: s });
+    }
+    switch (body.method) {
+      case "get_pool_address":
+        assert.equal(body.address, DEDUST_FACTORY); // pinned factory only
+        assert.deepEqual(body.stack[0], { type: "num", value: "0" }); // volatile
+        return json({ exit_code: 0, stack: [cell(POOL_CELL)] });
+      case "get_vault_address":
+        return json({ exit_code: 0, stack: [cell(body.stack[0]?.value === nativeSlice ? NATIVE_VAULT_CELL : USDT_VAULT_CELL)] });
+      case "get_assets": return json({ exit_code: 0, stack: [cell(NATIVE_ASSET), cell(USDT_ASSET)] });
+      case "is_stable": return json({ exit_code: 0, stack: [num("0x0")] });
+      case "get_reserves": return json({ exit_code: 0, stack: [num("0xe9ce93e57a3e"), num("0x2e85195a22")] });
+      case "estimate_swap_out":
+        return json({ exit_code: 0, stack: body.stack[0]?.value === nativeSlice
+          ? [cell(USDT_ASSET), num("0xbd8f3"), num("0xf4240")]
+          : [cell(NATIVE_ASSET), num("0x2fe182cf1"), num("0x2710")] });
+      default: return json({ exit_code: 11, stack: [] });
+    }
+  }) as unknown as typeof fetch;
+  return { calls, deps: { fetch: fetchFn, now: 1_700_000_000_000, env: {}, cache: new Map() } satisfies Deps };
+}
+
+describe("readDedustQuote", () => {
+  it("TON -> USDT from captured stacks: derived pool/vault, integer quote, quotes only", async () => {
+    const { deps } = fakeToncenter();
+    const q = await readDedustQuote(deps, { direction: "TON_TO_USDT", amountIn: 1_000_000_000n, slippageBps: 50 });
+    assert.ok(q && q !== "rate-limited");
+    assert.equal(q.pool, "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r");
+    assert.equal(q.vault, "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_");
+    assert.equal(q.amountOut, String(0xbd8f3));
+    assert.equal(q.tradeFee, "1000000");
+    assert.equal(q.message, "Quotes only — swapping not enabled.");
+    assert.deepEqual(q.caps, { ton: 75, usdt: 50 });
+  });
+  it("USDT -> TON uses the USDT vault and reversed reserves", async () => {
+    const { deps } = fakeToncenter();
+    const q = await readDedustQuote(deps, { direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 100 });
+    assert.ok(q && q !== "rate-limited");
+    assert.equal(q.vault, "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO");
+    assert.equal(q.amountOut, String(0x2fe182cf1));
+    assert.equal(q.reserveIn, String(0x2e85195a22));
+  });
+  it("wrong pool assets, stable pool, frozen account, wrong estimate asset: unavailable", async () => {
+    const req = { direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
+    assert.equal(await readDedustQuote(fakeToncenter({ stacks: { get_assets: [cell(NATIVE_ASSET), cell(NATIVE_ASSET)] } }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ stacks: { is_stable: [num("0xffffffffffffffff")] } }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ state: "frozen" }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ state: "uninitialized" }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ stacks: { estimate_swap_out: [cell(NATIVE_ASSET), num("0xbd8f3"), num("0xf4240")] } }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ stacks: { get_reserves: [num("0x0"), num("0x2e85195a22")] } }).deps, req), null);
+    assert.equal(await readDedustQuote(fakeToncenter({ stacks: { get_pool_address: null } }).deps, req), null);
+  });
+  it("429 is a hard stop: one upstream call, no retry", async () => {
+    const { calls, deps } = fakeToncenter({ status: 429 });
+    assert.equal(await readDedustQuote(deps, { direction: "TON_TO_USDT", amountIn: 1n, slippageBps: 50 }), "rate-limited");
+    assert.equal(calls.length, 1);
+  });
+  it("identity cached, reserves and estimate fresh every quote", async () => {
+    const { calls, deps } = fakeToncenter();
+    const req = { direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
+    await readDedustQuote(deps, req);
+    await readDedustQuote(deps, req);
+    assert.equal(calls.filter((c) => c === "get_pool_address").length, 1);
+    assert.equal(calls.filter((c) => c === "estimate_swap_out").length, 2);
+    assert.equal(calls.filter((c) => c === "get_reserves").length, 2);
+  });
+});
+
+describe("handleDedustQuote", () => {
+  const post = (body: unknown) => new Request("https://app.solportalwallet.com/api/dedust-quote", {
+    method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" }, body: JSON.stringify(body),
+  });
+  it("serves a quote; over-cap and execution-shaped requests refused before upstream", async () => {
+    getRateStore().reset("dedustquote:");
+    const { calls, deps } = fakeToncenter();
+    const ok = await handleDedustQuote(post({ direction: "TON_TO_USDT", amountUnits: "1000000000" }), deps);
+    assert.equal(ok.status, 200);
+    const q = await ok.json() as { quotesOnly: boolean; swappingEnabled: boolean };
+    assert.equal(q.quotesOnly, true);
+    assert.equal(q.swappingEnabled, false);
+    const before = calls.length;
+    assert.equal((await handleDedustQuote(post({ direction: "TON_TO_USDT", amountUnits: "75000000001" }), deps)).status, 400);
+    assert.equal((await handleDedustQuote(post({ action: "swap", direction: "USDT_TO_SOL", amountUnits: "1" }), deps)).status, 400);
+    assert.equal(calls.length, before);
+  });
+});
