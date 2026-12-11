@@ -50,7 +50,7 @@ export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconTyp
 }
 
 /** Sticky back bar shared by every More sub-page. */
-export function PageBar({ title, right, onBack }: { title: string; right?: ReactNode; onBack?: () => void }) {
+export function PageBar({ title, right, onBack, backDisabled = false }: { title: string; right?: ReactNode; onBack?: () => void; backDisabled?: boolean }) {
   const setMore = useVela((state) => state.setMore);
   return (
     <div className="sticky top-0 z-20 grid h-14 grid-cols-[3rem_1fr_3rem] items-center border-b border-line/60 bg-bg/85 px-2 backdrop-blur-md">
@@ -58,7 +58,8 @@ export function PageBar({ title, right, onBack }: { title: string; right?: React
         type="button"
         aria-label="Back"
         onClick={onBack ?? (() => setMore("root"))}
-        className="grid size-11 place-items-center rounded-full text-fg/90 active:bg-surface-2"
+        disabled={backDisabled}
+        className="grid size-11 place-items-center rounded-full text-fg/90 active:bg-surface-2 disabled:opacity-40"
       >
         <ChevronLeft className="size-6" aria-hidden />
       </button>
