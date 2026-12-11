@@ -14,6 +14,7 @@ import {
   newMnemonic,
   parseImportAs,
   recoveryMatches,
+  unlockVaultRecord,
   verifyRecoverySecret,
 } from "@/lib/vela/mainnet-vault";
 import { MAINNET_ACTIVE_KEY, MAINNET_VAULTS_KEY, PRIMARY_WALLET_ID, addWallet, listWallets, recoveryWalletOps, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
@@ -180,7 +181,7 @@ test("confirm: a lone wallet needs no REMOVE", async () => {
   await unwrapWithPassword(store, NEW_PW);
 });
 
-test("reset without Face ID: v1 and legacy per-wallet copies byte for byte; archive; MK-only wallet removed; new password opens active", async () => {
+test("reset without Face ID: active backup re-encrypted (old password revoked), kept copy byte for byte; archive holds only the removed wallet; new password opens active", async () => {
   const { a, b, store, wa, wb, wc, cAddress, mk: oldMk } = await device();
   await enableFaceId(store, oldMk, mockAuth("dev"));
   const v1 = store.map.get(MAINNET_VAULT_KEY);
@@ -200,8 +201,14 @@ test("reset without Face ID: v1 and legacy per-wallet copies byte for byte; arch
     iterations: FAST,
   });
 
-  // Untouched legacy copies.
-  assert.equal(store.map.get(MAINNET_VAULT_KEY), v1, "vault.v1 byte for byte");
+  // Audit M12: the active wallet's v1 backup is the same wallet under the NEW password; the
+  // forgotten password no longer opens it. A kept wallet's only copy stays byte for byte.
+  assert.notEqual(store.map.get(MAINNET_VAULT_KEY), v1);
+  const v1Now = JSON.parse(store.map.get(MAINNET_VAULT_KEY)!);
+  assert.equal(v1Now.address, a.record.address);
+  assert.equal(v1Now.kind, a.record.kind);
+  assert.equal((await unlockVaultRecord(v1Now, NEW_PW)).publicKey.toBase58(), a.record.address);
+  await assert.rejects(unlockVaultRecord(v1Now, "password-A"), WrongPasswordError);
   assert.equal(JSON.stringify(rawExtras(store).find((e) => e.id === wb.id)), legacyEntryB, "B's own vault entry byte for byte");
 
   // Wallet list: A and B kept, C (no other copy) removed.
@@ -214,15 +221,16 @@ test("reset without Face ID: v1 and legacy per-wallet copies byte for byte; arch
   assert.equal(out.faceIdWasOn, true);
   assert.equal(store.map.get(MAINNET_ACTIVE_KEY), PRIMARY_WALLET_ID);
 
-  // Archive: old password record (with its Face ID copy) and every old sealed copy, unchanged.
+  // Archive: only the removed wallet's only copy, with the old record that opens it. The active
+  // and kept wallets are not archived, so the forgotten password reaches nothing else.
   const arc = archive(store);
   assert.equal(arc.length, 1);
   assert.equal(arc[0].reason, "forgot-password");
   assert.equal(JSON.stringify(arc[0].keyring), oldRingRaw);
-  assert.deepEqual(arc[0].sealed, oldSealed);
+  assert.deepEqual(arc[0].sealed, oldSealed.filter((e) => e.address === cAddress));
   assert.deepEqual(arc[0].removed, [{ id: wc.id, name: wc.name, address: cAddress }]);
   assert.ok(!JSON.stringify(arc[0]).includes(a.key), "no plain secret in the archive");
-  // The archived copies still open with the OLD password (that is the point of keeping them).
+  // The removed copy still opens with the OLD password (that is the point of keeping it).
   const oldBlob = arc[0].keyring!.pw;
   const archivedStore = fakeStore({ [MAINNET_KEYRING_KEY]: JSON.stringify({ v: 1, createdAt: 1, pw: oldBlob }) });
   const archivedMk = await unwrapWithPassword(archivedStore, "password-A");
@@ -243,10 +251,10 @@ test("reset without Face ID: v1 and legacy per-wallet copies byte for byte; arch
   assert.equal(walletStatus(store, wb2), "needs-old-password");
   await migrateWallet(store, newMk, wb2, "password-B");
   assert.equal(walletStatus(store, wb2), "ready");
-  assert.equal(store.map.get(MAINNET_VAULT_KEY), v1);
+  assert.equal(JSON.parse(store.map.get(MAINNET_VAULT_KEY)!).address, a.record.address);
 });
 
-test("reset: unknown entries in the sealed list survive; a second reset appends to the archive", async () => {
+test("reset: unknown entries in the sealed list survive; a reset that removes nothing archives nothing", async () => {
   const { a, store, wa } = await device();
   const raw = JSON.parse(store.map.get(MAINNET_WALLETS_V2_KEY)!) as unknown[];
   store.map.set(MAINNET_WALLETS_V2_KEY, JSON.stringify([{ v: 9, future: true }, ...raw]));
@@ -254,8 +262,7 @@ test("reset: unknown entries in the sealed list survive; a second reset appends 
   assert.ok(store.map.get(MAINNET_WALLETS_V2_KEY)!.includes('"future":true'));
   await recoverKeyringWithSecret(store, { wallets: listWallets(store), active: listWallets(store)[0], secret: a.secret, mode: "key", newPassword: "another-password-456", confirm: RECOVERY_CONFIRM_WORD, ops: recoveryWalletOps(store), iterations: FAST });
   const arc = archive(store);
-  assert.equal(arc.length, 2);
-  assert.equal(arc[1].sealed.length, 1, "second archive holds the copy sealed by the first reset");
+  assert.equal(arc.length, 1, "the second reset removed nothing, so it archived nothing (audit M12)");
   await unwrapWithPassword(store, "another-password-456");
   await assert.rejects(unwrapWithPassword(store, NEW_PW), WrongPasswordError);
 });
@@ -298,7 +305,7 @@ test("plan: the primary wallet always counts as kept, even without a parsed vaul
 });
 
 test("failed save rolls back every key byte for byte", async () => {
-  for (const failKey of [MAINNET_RECOVERY_ARCHIVE_KEY, MAINNET_WALLETS_V2_KEY, MAINNET_KEYRING_KEY, MAINNET_VAULTS_KEY, MAINNET_ACTIVE_KEY]) {
+  for (const failKey of [MAINNET_RECOVERY_ARCHIVE_KEY, MAINNET_WALLETS_V2_KEY, MAINNET_KEYRING_KEY, MAINNET_VAULT_KEY, MAINNET_VAULTS_KEY, MAINNET_ACTIVE_KEY]) {
     const { a, store, wa, mk } = await device();
     await enableFaceId(store, mk, mockAuth("dev"));
     const before = snapshot(store);
@@ -365,7 +372,7 @@ test("Face ID path: a master key that isn't this keyring's, or a wallet not unde
 test("wallet ops: the primary wallet can't be removed through a reset; the key list covers what they write", async () => {
   const { store, wb } = await device();
   const ops = recoveryWalletOps(store);
-  assert.deepEqual(ops.keys.sort(), [MAINNET_ACTIVE_KEY, MAINNET_VAULTS_KEY].sort());
+  assert.deepEqual(ops.keys.sort(), [MAINNET_ACTIVE_KEY, MAINNET_VAULT_KEY, MAINNET_VAULTS_KEY].sort());
   const v1 = store.map.get(MAINNET_VAULT_KEY);
   assert.throws(() => ops.removeWallet(PRIMARY_WALLET_ID), /never removed/);
   assert.equal(store.map.get(MAINNET_VAULT_KEY), v1);

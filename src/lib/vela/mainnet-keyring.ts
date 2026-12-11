@@ -12,15 +12,19 @@
  *   MAINNET_WALLETS_V2_KEY. A sealed entry is written only after it decrypts back to the same address.
  *
  * STORAGE CONTRACT
- * - The legacy stores ("solportal.mainnet.vault.v1" and "solportal.mainnet.vaults.v1") are NEVER
- *   rewritten or deleted by this module. They stay on the device, read-only, as a backup that the
- *   old per-wallet passwords still open. Only the typed REMOVE flow deletes a wallet's copies.
+ * - The legacy stores ("solportal.mainnet.vault.v1" and "solportal.mainnet.vaults.v1") are never
+ *   deleted by this module; only the typed REMOVE flow deletes a wallet's copies. Audit M12: a
+ *   password change/reset RE-ENCRYPTS each legacy backup it can prove it holds (sealed under MK,
+ *   same kind, new copy decrypts back first) under the new password, so the old password stops
+ *   opening it. A wallet still waiting for its old password, or whose sealed copy is a different
+ *   kind (e.g. recovered by private key, phrase only in the backup), keeps its backup untouched:
+ *   it is the only copy of that secret, and deleting it would be data loss.
  * - Never change the key names below. Unknown entries under MAINNET_WALLETS_V2_KEY are kept on write.
  */
 import type { Keypair } from "@solana/web3.js";
 import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
-import { LEGACY_MIN_PASSWORD, MIN_PASSWORD } from "@/lib/vela/mainnet-core";
+import { LEGACY_MIN_PASSWORD, MIN_PASSWORD, type VaultRecord } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
 import { deriveMultichainAddresses, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
@@ -153,8 +157,97 @@ export async function unwrapWithPassword(store: KeyValueStore, password: string)
   return mk;
 }
 
-/** Re-wraps MK with a new password. Wallet secrets and the Face ID copy are untouched. */
-export async function changeKeyringPassword(store: KeyValueStore, current: string, next: string, iterations?: number): Promise<void> {
+
+/* ---------------- revoking the old password's legacy backup copies (audit M12) ---------------- */
+
+/**
+ * The legacy-vault write a password change/reset may make, passed in by the caller
+ * (mainnet-wallets.ts's legacyVaultOps) so this keystore module never loads the wallet-list module.
+ */
+export type LegacyVaultOps = {
+  /** Every storage key `rewriteVault` may write (snapshotted for rollback). */
+  keys: string[];
+  /** Replaces one wallet's legacy vault with `record` (same id/address/kind checked there). */
+  rewriteVault: (wallet: Pick<MainnetWallet, "id" | "address">, record: VaultRecord) => void;
+};
+
+/** Wallets whose legacy backups a password change/reset should try to revoke, plus the write. */
+export type LegacyRevoke = { wallets: MainnetWallet[]; ops: LegacyVaultOps };
+
+function snapshotKeys(store: KeyValueStore, keys: string[]): Map<string, string | null> {
+  const snapshot = new Map<string, string | null>();
+  for (const k of keys) snapshot.set(k, store.getItem(k));
+  return snapshot;
+}
+
+function restoreKeys(store: KeyValueStore, snapshot: Map<string, string | null>): void {
+  for (const [k, v] of snapshot) {
+    try {
+      if (v === null) store.removeItem(k);
+      else store.setItem(k, v);
+    } catch {
+      /* best effort */
+    }
+  }
+}
+
+/**
+ * `wallet`'s legacy vault re-encrypted under `next`, or null when it must stay as it is: no legacy
+ * copy, or the secret in hand is a different kind than the backup (a private-key recovery must not
+ * destroy the only copy of the phrase). The new blob is proved to decrypt back to the exact secret
+ * before it is returned; PBKDF2 parameters are encryptVault's (600k in the app), never weakened.
+ */
+async function prepareLegacyRewrite(wallet: MainnetWallet, secret: StoredSecret, next: string, iterations?: number): Promise<VaultRecord | null> {
+  if (!wallet.vault || secret.kind !== wallet.vault.kind) return null;
+  const kp = keypairFromStored(secret);
+  const matches = kp.publicKey.toBase58() === wallet.address && wallet.vault.address === wallet.address;
+  kp.secretKey.fill(0);
+  if (!matches) return null;
+  const plain = JSON.stringify(secret);
+  const blob = await encryptVault(plain, next, iterations);
+  if ((await decryptVault(blob, next)) !== plain) throw new Error("Couldn't verify the new password. Nothing was changed.");
+  return { ...wallet.vault, blob };
+}
+
+/**
+ * New legacy copies for every wallet whose secret MK provably holds (sealed copy opens under MK and
+ * matches its address). Waiting wallets and sealed copies that don't open are skipped, untouched:
+ * their backup is the only copy. All crypto runs here, before anything is written.
+ */
+async function prepareLegacyRewrites(store: KeyValueStore, mk: Uint8Array, legacy: LegacyRevoke | undefined, next: string, iterations?: number): Promise<{ wallet: MainnetWallet; record: VaultRecord }[]> {
+  if (!legacy) return [];
+  const out: { wallet: MainnetWallet; record: VaultRecord }[] = [];
+  for (const wallet of legacy.wallets) {
+    const sealed = wallet.vault ? sealedFor(store, wallet.address) : null;
+    if (!sealed) continue;
+    let secret: StoredSecret;
+    try {
+      secret = await openSealedSecret(mk, sealed);
+    } catch {
+      continue; // a copy MK can't open is never the proof needed to replace the backup
+    }
+    const record = await prepareLegacyRewrite(wallet, secret, next, iterations);
+    if (record) out.push({ wallet, record });
+  }
+  return out;
+}
+
+/**
+ * Changes the SolPortal password and revokes the old one (audit M12). MK is re-wrapped under the
+ * new password and, when `legacy` is passed, every legacy backup MK provably holds is re-encrypted
+ * under it too, so the old password (and any different per-wallet password of a migrated wallet)
+ * no longer opens anything on this device. Waiting wallets keep their only copy, untouched.
+ *
+ * MK itself is NOT rotated: the Face ID wrap (its PRF output isn't available here), TON Connect
+ * sessions and the claim-link device seal are all keyed by it, and a fresh MK would orphan them.
+ * Anyone who already copied the old ciphertext AND knows the old password keeps that copy; no
+ * on-device change can reach it. See the PR for the residual.
+ *
+ * Crash safety: all crypto first (every new copy decrypts back), then the legacy copies, and the
+ * keyring LAST. A crash before the keyring write leaves the old password unlocking the keyring and
+ * every sealed wallet; a thrown write rolls every touched key back byte for byte.
+ */
+export async function changeKeyringPassword(store: KeyValueStore, current: string, next: string, iterations?: number, legacy?: LegacyRevoke): Promise<void> {
   const ring = readKeyring(store);
   if (!ring) throw new Error("No SolPortal password is set on this device yet.");
   if (next.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
@@ -162,7 +255,15 @@ export async function changeKeyringPassword(store: KeyValueStore, current: strin
   try {
     const pw = await wrapWithPassword(mk, next, iterations);
     if ((await decryptVault(pw, next)) !== toB64(mk)) throw new Error("Couldn't verify the new password. Nothing was changed.");
-    writeKeyring(store, { ...ring, pw });
+    const rewrites = await prepareLegacyRewrites(store, mk, legacy, next, iterations);
+    const snapshot = snapshotKeys(store, [MAINNET_KEYRING_KEY, ...(legacy?.ops.keys ?? [])]);
+    try {
+      for (const r of rewrites) legacy!.ops.rewriteVault(r.wallet, r.record);
+      writeKeyring(store, { ...ring, pw });
+    } catch (error) {
+      restoreKeys(store, snapshot);
+      throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
+    }
   } finally {
     wipe(mk);
   }
@@ -468,10 +569,13 @@ export async function startKeyring(
 /* ---------------- password check for export and password change ---------------- */
 
 /**
- * Wrong-password guard for the actions that must re-check the password even while unlocked (Show
- * private key / recovery phrase, Change password): EXPORT_MAX_TRIES wrong passwords in a row lock
- * them for EXPORT_LOCKOUT_MS. Stored as counts and a timestamp only (never a password or key), so a
- * reload doesn't reset it. Face ID never counts as this check.
+ * Wrong-password guard for every password check: ordinary unlock (audit M21), the old-password
+ * migration, adding a wallet, and the actions that must re-check even while unlocked (Show private
+ * key / recovery phrase, Change password). EXPORT_MAX_TRIES wrong passwords in a row lock password
+ * tries for EXPORT_LOCKOUT_MS, then tries resume: a legitimate user is delayed, never locked out,
+ * and Face ID is unaffected. Stored as counts and a timestamp only (never a password or key), so a
+ * reload doesn't reset it. Honest limit: someone who can clear this browser's storage or copy the
+ * ciphertext can clear the count too; PBKDF2-SHA256 600k is what slows offline guessing.
  */
 export const EXPORT_GUARD_KEY = "solportal.mainnet.export-guard.v1";
 export const EXPORT_MAX_TRIES = 5;
@@ -565,8 +669,7 @@ export type RevealedSecret = {
 /**
  * Decrypts one wallet's secret with the password typed right now, never with the key or master key
  * already in memory, and never with Face ID. A wallet sealed under the SolPortal password needs that
- * password (an old per-wallet password is not accepted here, even though its backup copy still opens
- * with it); a wallet still waiting to move (legacy vault only) needs its own password.
+ * password (an old per-wallet password is not accepted here or at unlock, audit M12); a wallet still waiting to move (legacy vault only) needs its own password.
  * Throws WrongPasswordError for a wrong password. Refuses a secret that doesn't match the address.
  */
 export async function revealWalletSecret(store: KeyValueStore, wallet: Pick<MainnetWallet, "address" | "vault">, password: string): Promise<RevealedSecret> {
@@ -598,11 +701,13 @@ export async function revealWalletSecret(store: KeyValueStore, wallet: Pick<Main
 /* ---------------- forgot password (recovery phrase / private key) ---------------- */
 
 /**
- * Where a forgot-password reset puts what it replaces: the old keyring record (MK wrapped by the
- * forgotten password, and its Face ID copy if any) and every wallet entry that was sealed under that
- * MK, as an append-only list. Nothing here is ever read back into the live keyring by this module;
- * it only keeps those encrypted records on the device (opened by the OLD password only) instead of
- * destroying them. Never change this value.
+ * Where a forgot-password reset puts the only copies it cannot carry over (audit M12): when a
+ * wallet exists only under the forgotten password and the user typed REMOVE, its sealed copy and
+ * the old keyring record that opens it, as an append-only list. The active and kept wallets are
+ * NOT archived (they live on under the new password or their own backup), so a reset that removes
+ * nothing archives nothing and the forgotten password opens nothing left on the device. Nothing
+ * here is ever read back into the live keyring by this module. Archives written by older versions
+ * are left alone (they may hold an only copy). Never change this value.
  */
 export const MAINNET_RECOVERY_ARCHIVE_KEY = "solportal.mainnet.recovery-archive.v1";
 
@@ -615,7 +720,7 @@ export type RecoveryArchiveEntry = {
   reason: "forgot-password";
   /** The keyring record as it was (null when the device had none yet). */
   keyring: KeyringRecord | null;
-  /** Every entry that was under MAINNET_WALLETS_V2_KEY and parsed as a sealed wallet. */
+  /** The removed wallets' sealed copies only (older versions archived every sealed entry). */
   sealed: SealedWallet[];
   /** Wallets taken off the wallet list by this reset (ids/names/addresses only, no secrets). */
   removed: { id: string; name: string; address: string }[];
@@ -681,6 +786,8 @@ export type RecoveryWalletOps = {
   /** Deletes one wallet's entry (never called for the primary wallet). */
   removeWallet: (id: string) => void;
   setActive: (id: string) => void;
+  /** Re-encrypts the ACTIVE wallet's legacy copy under the new password (audit M12), when offered. */
+  rewriteVault?: (wallet: Pick<MainnetWallet, "id" | "address">, record: VaultRecord) => void;
 };
 
 /** Every key a recovery may write (a function: FACE_ID_PENDING_KEY is declared further down). */
@@ -706,8 +813,11 @@ export type RecoveryResult = {
  * Safety:
  * - Refuses (RecoveryMismatchError) unless `secret` derives `active.address`. Nothing is written.
  * - Refuses (RecoveryConfirmRequiredError) when other wallets exist and `confirm` isn't exactly REMOVE.
- * - Never touches MAINNET_VAULT_KEY ("solportal.mainnet.vault.v1") or any legacy per-wallet vault.
- * - The old keyring record and every old sealed entry are appended to the recovery archive, not deleted.
+ * - Never deletes a legacy vault. The ACTIVE wallet's own legacy copy is re-encrypted under the
+ *   new password when the verified secret is the same kind (audit M12), after the new keyring is
+ *   saved; every other wallet's backup is untouched (a kept wallet still needs its old password).
+ * - Only removed wallets' sealed copies (with the old keyring that opens them) go to the recovery
+ *   archive; a reset that removes nothing archives nothing.
  * - Only wallets with no copy other than the forgotten-password one are taken off the list, and only
  *   after REMOVE. The primary wallet is never removed.
  * - All crypto runs first; the storage writes then run back to back, and on any failure every key
@@ -742,49 +852,49 @@ export async function recoverKeyringWithSecret(
   let keypair: Keypair;
   let record: KeyringRecord;
   let sealed: SealedWallet;
+  let legacyRewrite: VaultRecord | null = null;
   try {
     sealed = await sealSecret(mk, secret, active.address);
     const pw = await wrapWithPassword(mk, newPassword, iterations);
     if ((await decryptVault(pw, newPassword)) !== toB64(mk)) throw new Error("Couldn't verify the new password. Nothing was changed.");
     record = { v: 1, createdAt: Date.now(), pw };
     keypair = await openSealed(mk, sealed);
+    legacyRewrite = ops.rewriteVault ? await prepareLegacyRewrite(active, secret, newPassword, iterations) : null;
   } catch (error) {
     wipe(mk);
     throw error;
   }
 
-  const snapshot = new Map<string, string | null>();
-  for (const k of recoveryTouchedKeys(ops)) snapshot.set(k, store.getItem(k));
+  const snapshot = snapshotKeys(store, recoveryTouchedKeys(ops));
   try {
-    if (oldRing || oldSealed.length > 0 || toRemove.length > 0) {
+    // Audit M12: archive only the removed wallets' only copies, never the active/kept ones.
+    const removedSealed = oldSealed.filter((entry) => toRemove.some((o) => o.address === entry.address));
+    if (removedSealed.length > 0) {
       const entry: RecoveryArchiveEntry = {
         v: 1,
         at: Date.now(),
         reason: "forgot-password",
         keyring: oldRing,
-        sealed: oldSealed,
+        sealed: removedSealed,
         removed: toRemove.map(({ id, name, address }) => ({ id, name, address })),
       };
       const json = JSON.stringify([...readArchive(store), entry]);
       store.setItem(MAINNET_RECOVERY_ARCHIVE_KEY, json);
       if (store.getItem(MAINNET_RECOVERY_ARCHIVE_KEY) !== json) throw new Error("This browser wouldn't save the backup copy (private mode?).");
     }
-    // Unknown entries are kept; every parsed (old-MK) entry is now in the archive; add the new one.
+    // Unknown entries are kept; parsed old-MK entries are replaced by the new one (removed
+    // wallets' copies are in the archive above; kept wallets live on in their legacy backup).
     const unknown = readRawSealed(store).filter((item) => parseSealed(item) === null);
     writeRawSealed(store, [...unknown, sealed]);
     writeKeyring(store, record);
+    // After the new keyring: a crash here leaves the new password working live, with only the
+    // offline backup still on the forgotten password (the live legacy fallback is off once sealed).
+    if (legacyRewrite) ops.rewriteVault!(active, legacyRewrite);
     store.removeItem(FACE_ID_PENDING_KEY);
     for (const o of toRemove) ops.removeWallet(o.id);
     ops.setActive(active.id);
   } catch (error) {
-    for (const [k, v] of snapshot) {
-      try {
-        if (v === null) store.removeItem(k);
-        else store.setItem(k, v);
-      } catch {
-        /* best effort */
-      }
-    }
+    restoreKeys(store, snapshot);
     keypair.secretKey.fill(0);
     wipe(mk);
     throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
@@ -801,15 +911,17 @@ export async function recoverKeyringWithSecret(
 /**
  * Forgot password WITH Face ID: the master key came from Face ID, so nothing is lost. Checks the
  * phrase/key against the active wallet, checks that MK really opens that wallet's sealed copy, then
- * re-wraps the SAME master key under the new password. Every wallet and the Face ID copy stay as
- * they are. Throws (writing nothing) on any mismatch.
+ * re-wraps the SAME master key under the new password (MK is not rotated: Face ID, TON Connect
+ * sessions and the claim-link seal are keyed by it). Audit M12: legacy backups MK provably holds
+ * are re-encrypted under the new password too, keyring last, rollback on a thrown write; waiting
+ * wallets keep their only copy. Every wallet and the Face ID copy stay. Throws on any mismatch.
  */
 export async function resetPasswordWithMasterKey(
   store: KeyValueStore,
   mk: Uint8Array,
-  input: { active: Pick<MainnetWallet, "address">; secret: StoredSecret; mode: ImportMode; newPassword: string; iterations?: number },
+  input: { active: Pick<MainnetWallet, "address">; secret: StoredSecret; mode: ImportMode; newPassword: string; iterations?: number; legacy?: LegacyRevoke },
 ): Promise<void> {
-  const { active, secret, mode, newPassword, iterations } = input;
+  const { active, secret, mode, newPassword, iterations, legacy } = input;
   if (!recoveryMatches(secret, active.address)) throw new RecoveryMismatchError(mode);
   if (newPassword.length < MIN_PASSWORD) throw new Error(`Use at least ${MIN_PASSWORD} characters.`);
   const ring = readKeyring(store);
@@ -819,7 +931,15 @@ export async function resetPasswordWithMasterKey(
   (await openSealed(mk, sealed)).secretKey.fill(0); // throws if MK isn't this keyring's
   const pw = await wrapWithPassword(mk, newPassword, iterations);
   if ((await decryptVault(pw, newPassword)) !== toB64(mk)) throw new Error("Couldn't verify the new password. Nothing was changed.");
-  writeKeyring(store, { ...(readKeyring(store) ?? ring), pw });
+  const rewrites = await prepareLegacyRewrites(store, mk, legacy, newPassword, iterations);
+  const snapshot = snapshotKeys(store, [MAINNET_KEYRING_KEY, ...(legacy?.ops.keys ?? [])]);
+  try {
+    for (const r of rewrites) legacy!.ops.rewriteVault(r.wallet, r.record);
+    writeKeyring(store, { ...(readKeyring(store) ?? ring), pw });
+  } catch (error) {
+    restoreKeys(store, snapshot);
+    throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
+  }
 }
 
 /* ---------------- Face ID (WebAuthn PRF) ---------------- */

@@ -1057,7 +1057,7 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
           wallet={wallet}
           hint={
             sec.keyring
-              ? "Forgot your password? A wallet's old password still opens its backup copy here. Otherwise remove the wallet and import its recovery phrase or private key again."
+              ? "Forgot your password? Use Forgot password above with your recovery phrase or private key. An old per-wallet password no longer unlocks a wallet that moved under your SolPortal password."
               : "Forgot the password? Remove this wallet here, then import its recovery phrase or private key again."
           }
         />

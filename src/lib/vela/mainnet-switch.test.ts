@@ -112,15 +112,13 @@ test("switch: no password while unlocked; a waiting wallet takes its old passwor
   }
 });
 
-test("old per-wallet passwords still open the backup copy (legacy-only), never the others", async () => {
+test("audit M12: an old per-wallet password no longer unlocks a wallet sealed under the keyring", async () => {
   m.lock();
   await m.switchWallet(joeEntry.id);
-  const out = await m.unlockWithPassword("fee-pass-1");
-  assert.equal(out.kind, "legacy-only");
-  assert.equal(addr(), joe.address);
+  await assert.rejects(m.unlockWithPassword("fee-pass-1"), WrongPasswordError, "no live legacy fallback once sealed");
+  assert.equal(m.getSession(), null);
   assert.equal(m.securityState().appUnlocked, false);
   await m.switchWallet(PRIMARY_WALLET_ID);
-  assert.equal(m.getSession(), null, "the old password unlocked only Joe");
   m.lock();
 });
 
@@ -145,7 +143,7 @@ test("add: a new wallet needs no new password and is sealed under the master key
   assert.equal(addr(), kp.publicKey.toBase58());
 });
 
-test("change password: rewraps the master key only", async () => {
+test("change password: rewraps the master key and revokes the legacy backups (audit M12)", async () => {
   const sealedBefore = mem.get(MAINNET_WALLETS_V2_KEY);
   await assert.rejects(m.changeAppPassword("wrong-pass", "brand-new-pass"), WrongPasswordError);
   await assert.rejects(m.changeAppPassword("first-pass", "short"), /at least 12/);
@@ -157,9 +155,14 @@ test("change password: rewraps the master key only", async () => {
   await m.unlockWithPassword("brand-new-pass");
   await m.switchWallet(joeEntry.id);
   assert.equal(addr(), joe.address);
-  // The legacy backups keep their old passwords.
-  assert.equal((await unlockVaultRecord(first.record, "first-pass")).publicKey.toBase58(), first.address);
-  legacyUntouched();
+  // The legacy backups are the same wallets under the new password, at full PBKDF2 strength;
+  // the old app and per-wallet passwords open none of them.
+  for (const [address, oldPw] of [[first.address, "first-pass"], [joe.address, "fee-pass-1"], [third.address, "first-pass"]] as const) {
+    const vault = listWallets(store).find((w) => w.address === address)!.vault!;
+    assert.equal(vault.blob.iterations, 600_000);
+    assert.equal((await unlockVaultRecord(vault, "brand-new-pass")).publicKey.toBase58(), address);
+    await assert.rejects(unlockVaultRecord(vault, oldPw), WrongPasswordError);
+  }
 });
 
 test("Face ID: wraps the master key with a mocked PRF output; password stays the fallback", async () => {
@@ -227,7 +230,7 @@ test("remove: deletes one wallet's copies only; the last one clears the password
   m.removeWalletFromDevice(joeEntry.id);
   assert.equal(listWallets(store).some((w) => w.address === joe.address), false);
   assert.equal(mem.get(MAINNET_WALLETS_V2_KEY)!.includes(joe.address), false);
-  assert.equal(mem.get(MAINNET_VAULT_KEY), v1Raw);
+  assert.equal(JSON.parse(mem.get(MAINNET_VAULT_KEY)!).address, first.address, "v1 still the same wallet (re-encrypted by the password changes)");
   await m.unlockWithPassword("third-pass-99");
   for (const w of listWallets(store)) {
     await m.switchWallet(w.id);
