@@ -1,9 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
-import { X } from "lucide-react";
+import { ChevronRight, ShieldCheck, X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { useVisibility } from "@/lib/telegram/mode";
 import { BrandBadge } from "@/components/vela/ui";
+import { TON_SAFETY_BANNER, tonBannersForState, type TonBannerDestination } from "@/lib/telegram/banners";
+import type { TonWalletState } from "@/lib/telegram/mode";
+import { destinationForTarget } from "@/lib/vela/xchain-targets";
+import { IconTile } from "@/components/vela/more-ui";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
 
@@ -120,6 +124,51 @@ export function ExploreBanners() {
   return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-4" />;
 }
 
+/**
+ * Telegram Home highlights: the same engraved carousel as the web, with TON-first slides only
+ * (lib/telegram/banners.ts pins the copy and destinations). Ready wallets only, so locked,
+ * loading and private-key states draw nothing here. Dismissal is its own session key, separate
+ * from the web banners. The small keys line stays under it and opens Recovery & security.
+ */
+export function TonHomeBanners({ state, onReceive }: { state: TonWalletState; onReceive: () => void }) {
+  const visibility = useVisibility();
+  const setTab = useVela((s) => s.setTab);
+  const setMore = useVela((s) => s.setMore);
+  const openXchain = useVela((s) => s.openXchain);
+  const slides = tonBannersForState(state);
+  if (!visibility.tonHomeBanners || slides.length === 0) return null;
+  const go: Record<TonBannerDestination, () => void> = {
+    "ton-receive": onReceive,
+    // The same native-TON destination Assets opens; caps and guards live in that panel.
+    "sol-to-ton": () => openXchain(destinationForTarget("ton.ton")),
+    "ton-market": () => setTab("market"),
+    security: () => setMore("security"),
+  };
+  return (
+    <div data-testid="ton-home-banners">
+      <BannerCarousel
+        banners={slides.map((b) => ({ ...b, go: go[b.destination] }))}
+        storageKey="solportal-telegram-ton-banners-dismissed"
+        className="-mx-5 mt-5"
+        autoAdvance
+      />
+      <button
+        type="button"
+        onClick={go[TON_SAFETY_BANNER.destination]}
+        className="mt-3 flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 text-left active:bg-white/5"
+        data-testid="ton-safety-banner"
+      >
+        <IconTile icon={ShieldCheck} tone="gold" art="security" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">{TON_SAFETY_BANNER.title}</span>
+          <span className="block truncate text-xs text-muted">{TON_SAFETY_BANNER.body}</span>
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+      </button>
+    </div>
+  );
+}
+
 const AUTO_ADVANCE_MS = 5000;
 /** After a touch, wait this long with no interaction before auto-advance resumes. */
 const RESUME_AFTER_TOUCH_MS = 9000;
@@ -130,6 +179,34 @@ function prefersReducedMotion(): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Slide art, failing soft like the engraved tiles: if the picture cannot load (seen in
+ * Telegram's WebView), the dark card, gradient and words stay, with no broken-image mark.
+ * The ref check catches a failure before hydration attached onError.
+ */
+function BannerImage({ src, first }: { src: string; first: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <img
+      src={src}
+      alt=""
+      aria-hidden
+      draggable={false}
+      width={1000}
+      height={558}
+      loading={first ? "eager" : "lazy"}
+      fetchPriority={first ? "high" : "low"}
+      decoding="async"
+      onError={() => setFailed(true)}
+      ref={(node) => {
+        if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailed(true);
+      }}
+      className="pointer-events-none absolute inset-0 size-full object-cover object-right transition-transform duration-500 group-active:scale-[1.015]"
+    />
+  );
 }
 
 function BannerCarousel({
@@ -247,18 +324,7 @@ function BannerCarousel({
               aria-current={i === index ? "true" : undefined}
               className="group relative block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
             >
-              <img
-                src={banner.image}
-                alt=""
-                aria-hidden
-                draggable={false}
-                width={1000}
-                height={558}
-                loading={i === 0 ? "eager" : "lazy"}
-                fetchPriority={i === 0 ? "high" : "low"}
-                decoding="async"
-                className="pointer-events-none absolute inset-0 size-full object-cover object-right transition-transform duration-500 group-active:scale-[1.015]"
-              />
+              <BannerImage key={banner.image} src={banner.image} first={i === 0} />
               <span
                 aria-hidden
                 className="pointer-events-none absolute inset-0"
