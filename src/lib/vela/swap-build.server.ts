@@ -106,7 +106,8 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
   // 1. quote (fee bps decided here so quote and swap agree)
   await requireUpstream(JUPITER_API, 2);
   const quoteRes = await fetch(
-    buildQuoteUrl({ inputMint: req.inputMint, outputMint: req.outputMint, amount: req.amount, slippageBps: req.slippageBps, platformFeeBps: feeBps }, JUPITER_API),
+    // V2 route instructions: their amounts sit at fixed offsets, so the client can decode and bind them (audit M6).
+    buildQuoteUrl({ inputMint: req.inputMint, outputMint: req.outputMint, amount: req.amount, slippageBps: req.slippageBps, platformFeeBps: feeBps, instructionVersion: "V2" }, JUPITER_API),
     { headers: jupHeaders({ accept: "application/json" }), signal: AbortSignal.timeout(8_000) },
   );
   const quote = (await quoteRes.json().catch(() => null)) as Record<string, unknown> | null;

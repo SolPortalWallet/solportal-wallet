@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ChevronDown, CreditCard, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { PLATFORM_FEE_BPS, DEFAULT_SLIPPAGE_BPS, quoteDemo } from "@/lib/vela/jupiter";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
-import { withLivePrice } from "@/lib/vela/market";
+import { capSolPriceUsd, withLivePrice } from "@/lib/vela/market";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
 import {
@@ -246,14 +246,15 @@ export function SwapView() {
     setMainnetError(null);
     try {
       const { prepareMainnetSwap } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
-      const solPrice = market.tokens.SOL?.priceUsd ?? null;
+      // Audit M5: the beta cap is only checked against a live SOL price, never the built-in table.
+      const solPrice = capSolPriceUsd(market);
       const p = await prepareMainnetSwap({
         inputMint: inTok.mint,
         outputMint: outTok.mint,
         amountRaw: rawIn,
         slippageBps,
         user: net.keypair.publicKey.toBase58(),
-        solPriceUsd: solPrice && solPrice > 0 ? solPrice : null,
+        solPriceUsd: solPrice,
       });
       setPrepared(p);
     } catch (e) {

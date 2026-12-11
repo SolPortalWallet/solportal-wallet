@@ -35,6 +35,19 @@ export function fallbackMarketSnapshot(at = Date.now()): MarketSnapshot {
   return { tokens, updatedAt: at, live: false };
 }
 
+/**
+ * Audit M5: the SOL/USD price a beta-limit (cap) check may use. Live only: a snapshot built from the
+ * static token table (fallbackMarketSnapshot, `live: false`, `source: "fallback"`) or a SOL quote the
+ * server filled from that table returns null, so the cap check refuses ("can't price right now")
+ * instead of valuing the spend at a stale built-in price. Display may still show fallback prices.
+ */
+export function capSolPriceUsd(snapshot: Pick<MarketSnapshot, "live" | "tokens"> | null | undefined): number | null {
+  const sol = snapshot?.tokens?.SOL;
+  if (!snapshot?.live || !sol || sol.source !== "live") return null;
+  const price = sol.priceUsd;
+  return typeof price === "number" && Number.isFinite(price) && price > 0 ? price : null;
+}
+
 export function withLivePrice(token: Token, quote: MarketTokenQuote | undefined): Token {
   if (!quote || !(quote.priceUsd > 0)) return token;
   return { ...token, priceUsd: quote.priceUsd };

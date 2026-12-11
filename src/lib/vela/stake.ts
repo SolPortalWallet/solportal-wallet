@@ -25,6 +25,8 @@ export type LstStakeOption = {
   apyPct: number | null;
   tvlSol: number | null;
   solPerToken: number | null;
+  /** Audit M5: true only when solPerToken came from a live source (never the built-in fallback rate). */
+  solPerTokenLive?: boolean;
   priceUsd: number | null;
   image: string | null;
   source: StakeSource;

@@ -36,6 +36,8 @@ export type QuoteRequest = {
   platformFeeBps?: number;
   /** Required to collect fees on a Token-2022 mint. */
   token2022?: boolean;
+  /** Jupiter swap-program instruction version (default V1; V2 when token2022). */
+  instructionVersion?: "V1" | "V2";
 };
 
 export type SwapBuildRequest = {
@@ -113,7 +115,8 @@ export function buildQuoteUrl(req: QuoteRequest, base = JUPITER_API): string {
     platformFeeBps: String(req.platformFeeBps ?? PLATFORM_FEE_BPS),
     restrictIntermediateTokens: "true",
   });
-  if (req.token2022) params.set("instructionVersion", "V2");
+  if (req.instructionVersion) params.set("instructionVersion", req.instructionVersion);
+  else if (req.token2022) params.set("instructionVersion", "V2");
   return `${base}/quote?${params.toString()}`;
 }
 

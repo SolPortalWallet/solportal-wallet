@@ -18,6 +18,7 @@ import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
+import { capSolPriceUsd } from "@/lib/vela/market";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
@@ -181,7 +182,8 @@ export default function ClaimLinksPage() {
   const setToast = useVela((state) => state.setToast);
   const { vault, keypair, ready } = useWalletNetwork();
   const market = useMarket();
-  const solPrice = market.tokens.SOL?.priceUsd ?? null;
+  // Audit M5: the claim-link beta cap is only checked against a live SOL price, never the built-in table.
+  const solPrice = capSolPriceUsd(market);
   const referralAddress = useReferralAddress();
   const networks: ClaimNetwork[] = mainnetOn ? ["devnet", "mainnet"] : ["devnet"];
 

@@ -16,6 +16,8 @@ import {
   parseSwapBuildBody,
   pickFeeMint,
   platformFeeRaw,
+  minOutAfterSlippage,
+  quoteMathError,
   solInputOverCap,
   swapCapCheck,
   type SwapCapInput,
@@ -41,11 +43,12 @@ test("fee account is the fee wallet's classic-SPL ATA for the fee mint (matches 
   }
 });
 
-test("platform fee raw: bps of input on the input side, Jupiter's amount on the output side", () => {
+test("platform fee raw (audit M7): recomputed client-side, never Jupiter's amount", () => {
   assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "input" }, 85, "100000000", "999"), 850_000n);
-  assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "output" }, 85, "100000000", "12345"), 12_345n);
+  // Output side: outAmount is after the fee, so fee = out * 85 / 9915 (rounded down).
+  assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "output" }, 85, "100000000", "1000000"), 8_572n);
   assert.equal(platformFeeRaw(null, 85, "100000000", "12345"), 0n);
-  assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "input" }, 0, "100000000", null), 0n);
+  assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "input" }, 0, "100000000", "1"), 0n);
   assert.equal(feeLine(null, 0), "None on this pair");
   assert.equal(feeLine({ mint: WSOL_MINT, side: "input" }, 85), "0.85%");
 });
@@ -88,7 +91,7 @@ test("cap: token-to-token uses USD value at the live SOL price, and refuses when
   assert.equal(over.ok, false);
   const unknown = swapCapCheck({ ...base, inputMint: JUP, outputMint: BONK, swapUsdValue: null, solPriceUsd: 200 });
   assert.equal(unknown.ok, false);
-  assert.match(unknown.ok ? "" : unknown.reason, /Can't value/);
+  assert.match(unknown.ok ? "" : unknown.reason, /Can't price/);
   const noPrice = swapCapCheck({ ...base, inputMint: JUP, outputMint: BONK, swapUsdValue: 10, solPriceUsd: null });
   assert.equal(noPrice.ok, false);
 });
@@ -266,4 +269,33 @@ test("amount input: one leading zero, one dot", () => {
   assert.equal(normalizeAmountInput("0,25"), "0.25");
   assert.equal(normalizeAmountInput("abc"), "");
   assert.equal(normalizeAmountInput("10"), "10");
+});
+
+test("audit M7: minimum received is recomputed from outAmount and one slippage haircut", () => {
+  assert.equal(minOutAfterSlippage(1_400_000n, 50), 1_393_000n);
+  assert.equal(minOutAfterSlippage(999n, 1_000), 899n); // 899.1 rounded down
+  assert.equal(minOutAfterSlippage(1_000n, 0), 1_000n);
+});
+
+test("audit M7: the quote's threshold and fee must match the client's own math (1 unit rounding)", () => {
+  const q = { inputMint: WSOL_MINT, outputMint: USDC_MINT, inAmount: "10000000", outAmount: "1400000", otherAmountThreshold: "1393000", priceImpactPct: "0", slippageBps: 50, route: "x", swapUsdValue: null, platformFeeAmount: null };
+  assert.equal(quoteMathError({ quote: q, fee: null, feeBps: 0 }), null);
+  assert.equal(quoteMathError({ quote: { ...q, otherAmountThreshold: "1393001" }, fee: null, feeBps: 0 }), null);
+  assert.equal(quoteMathError({ quote: { ...q, otherAmountThreshold: "1392999" }, fee: null, feeBps: 0 }), null);
+  // A threshold lowered (or inflated) by the server beyond rounding is refused.
+  assert.match(quoteMathError({ quote: { ...q, otherAmountThreshold: "1300000" }, fee: null, feeBps: 0 })!, /minimum received/);
+  assert.match(quoteMathError({ quote: { ...q, otherAmountThreshold: "1399000" }, fee: null, feeBps: 0 })!, /minimum received/);
+  // Slippage above the beta max or junk amounts are refused.
+  assert.match(quoteMathError({ quote: { ...q, slippageBps: 1_001 }, fee: null, feeBps: 0 })!, /slippage/);
+  assert.match(quoteMathError({ quote: { ...q, outAmount: "1e6" }, fee: null, feeBps: 0 })!, /amounts/);
+  // Input-side fee: 85 bps of 10,000,000 = 85,000.
+  const inFee = { mint: WSOL_MINT, side: "input" as const };
+  assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "85000" }, fee: inFee, feeBps: 85 }), null);
+  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "90000" }, fee: inFee, feeBps: 85 })!, /fee/);
+  // Output-side fee: 1,400,000 * 85 / 9915 = 12,002.
+  const outFee = { mint: USDC_MINT, side: "output" as const };
+  assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "12002" }, fee: outFee, feeBps: 85 }), null);
+  assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "12003" }, fee: outFee, feeBps: 85 }), null);
+  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "12005" }, fee: outFee, feeBps: 85 })!, /fee/);
+  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "abc" }, fee: outFee, feeBps: 85 })!, /fee/);
 });

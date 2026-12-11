@@ -16,7 +16,7 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress } from "@/lib/v
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
-import { pickFeeMint, platformFeeRaw, TREASURY_MINTS, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
+import { MAINNET_MAX_SLIPPAGE_BPS, minOutAfterSlippage, pickFeeMint, platformFeeRaw, quoteMathError, TREASURY_MINTS, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
 
 export const JUPITER_V6_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
@@ -52,15 +52,116 @@ export function checkSwapFeeTerms(body: SwapBuildResponse, pin: FeePin = clientF
 
 export type SwapTxCheck = { ok: true } | { ok: false; reason: string };
 
+/* ---------------- Jupiter v6 route instruction (audit M6) ---------------- */
+
+/** What the user approved: pair, exact input, and the minimum received that was shown. */
+export type ApprovedSwapTerms = Pick<SwapBuildResponse["quote"], "inputMint" | "outputMint" | "inAmount" | "outAmount" | "otherAmountThreshold" | "slippageBps">;
+
+/**
+ * Anchor discriminators (sha256("global:<name>")[0..8]) of the Jupiter v6 ExactIn V2 instructions.
+ * V2 puts every scalar argument straight after the discriminator (route plan last), so they sit at
+ * fixed offsets and are exactly what the program deserializes. swap-build asks Jupiter for V2.
+ *  route_v2:                 in_amount u64, quoted_out_amount u64, slippage_bps u16, platform_fee_bps u16, positive_slippage_bps u16, route_plan
+ *  shared_accounts_route_v2: id u8, then the same fields
+ * Accounts: route_v2 [user_transfer_authority, user_source, user_destination, source_mint, destination_mint, …];
+ * shared_accounts_route_v2 [program_authority, user_transfer_authority, source, program_source, program_destination,
+ * destination, source_mint, destination_mint, …].
+ * V1 (route / shared_accounts_route) is refused on purpose: its amounts come AFTER the variable-length
+ * route plan, and Anchor ignores trailing bytes, so reading them from the end could be spoofed and
+ * reading them from the front means decoding ~180 AMM variants. ExactOut and token-ledger variants are
+ * never built by SolPortal (ExactIn only), so they are refused too.
+ */
+export const JUPITER_ROUTE_V2_DISCRIMINATOR = "bb64facc31c4af14";
+export const JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR = "d19853937cfed8e9";
+
+export type JupiterRouteArgs = {
+  kind: "route_v2" | "shared_accounts_route_v2";
+  inAmount: bigint;
+  quotedOutAmount: bigint;
+  slippageBps: number;
+  platformFeeBps: number;
+  positiveSlippageBps: number;
+  /** Index of user_transfer_authority / source_mint / destination_mint in the instruction's accounts. */
+  authorityIndex: number;
+  sourceMintIndex: number;
+  destinationMintIndex: number;
+};
+
+/** Decodes the Jupiter route instruction's fixed arguments; null for anything else (fail closed). */
+export function decodeJupiterRoute(data: Uint8Array): JupiterRouteArgs | null {
+  if (data.length < 8) return null;
+  const b = Buffer.from(data);
+  const disc = b.subarray(0, 8).toString("hex");
+  let at: number;
+  let kind: JupiterRouteArgs["kind"];
+  let idx: [number, number, number];
+  if (disc === JUPITER_ROUTE_V2_DISCRIMINATOR) {
+    kind = "route_v2";
+    at = 8;
+    idx = [0, 3, 4];
+  } else if (disc === JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR) {
+    kind = "shared_accounts_route_v2";
+    at = 9; // id: u8
+    idx = [1, 6, 7];
+  } else {
+    return null;
+  }
+  // scalars (22 bytes) + the route plan's u32 length at least
+  if (b.length < at + 22 + 4) return null;
+  return {
+    kind,
+    inAmount: b.readBigUInt64LE(at),
+    quotedOutAmount: b.readBigUInt64LE(at + 8),
+    slippageBps: b.readUInt16LE(at + 16),
+    platformFeeBps: b.readUInt16LE(at + 18),
+    positiveSlippageBps: b.readUInt16LE(at + 20),
+    authorityIndex: idx[0],
+    sourceMintIndex: idx[1],
+    destinationMintIndex: idx[2],
+  };
+}
+
+/** Rounding slack (raw units) between the encoded minimum and the minimum shown to the user. */
+export const MIN_OUT_ROUNDING_UNITS = 1n;
+
+/** Null when the Jupiter instruction enforces exactly what was approved, else why not. */
+export function checkJupiterRoute(data: Uint8Array, accounts: readonly string[], approved: ApprovedSwapTerms, user: string, expectedFeeBps: number): string | null {
+  const r = decodeJupiterRoute(data);
+  if (!r) return "It uses a Jupiter instruction SolPortal can't read.";
+  if (accounts[r.authorityIndex] !== user) return "The swap isn't signed by your wallet.";
+  if (accounts[r.sourceMintIndex] !== approved.inputMint || accounts[r.destinationMintIndex] !== approved.outputMint) return "The swap is for a different pair than you approved.";
+  if (!/^\d+$/.test(approved.inAmount) || r.inAmount !== BigInt(approved.inAmount)) return "The swap spends a different amount than you approved.";
+  if (r.platformFeeBps !== expectedFeeBps) return `The swap's fee (${r.platformFeeBps} bps) isn't the ${expectedFeeBps} bps you were shown.`;
+  if (r.positiveSlippageBps !== 0) return "The swap would take part of any better price.";
+  if (r.slippageBps > MAINNET_MAX_SLIPPAGE_BPS) return "The swap allows more slippage than SolPortal does.";
+  if (!/^\d+$/.test(approved.otherAmountThreshold)) return "There is no approved minimum received.";
+  const encodedMin = minOutAfterSlippage(r.quotedOutAmount, r.slippageBps);
+  if (encodedMin + MIN_OUT_ROUNDING_UNITS < BigInt(approved.otherAmountThreshold)) return "The swap would accept less than the minimum you approved.";
+  return null;
+}
+
 const no = (why: string): SwapTxCheck => ({ ok: false, reason: `${SWAP_REFUSED} ${why}` });
 
 /**
  * Decodes and allowlists every top-level instruction. `keys` must resolve the lookup tables
  * (accounts that can't be resolved read as "" and fail the checks: stricter, never looser).
  */
-export function verifySwapTx(tx: VersionedTransaction, body: SwapBuildResponse, user: string, keys?: MessageAccountKeys, pin: FeePin = clientFeePin()): SwapTxCheck {
+export function verifySwapTx(
+  tx: VersionedTransaction,
+  body: SwapBuildResponse,
+  user: string,
+  keys?: MessageAccountKeys,
+  pin: FeePin = clientFeePin(),
+  /** Audit M6: the terms the user reviewed (default: this build's own quote). At swipe time, the reviewed build. */
+  approved: ApprovedSwapTerms = body.quote,
+): SwapTxCheck {
   const fee = checkSwapFeeTerms(body, pin);
   if (fee) return { ok: false, reason: fee };
+  // Audit M7: the quote's minimum and fee must add up; never take the server's numbers on trust.
+  const math = quoteMathError(body);
+  if (math) return no(math);
+  const expectedFeeBps = pin.feesEnabled && pickFeeMint(body.quote.inputMint, body.quote.outputMint) ? pin.feeBps : 0;
+  const approvedTerms = approved;
   if (tx.message.staticAccountKeys[0]?.toBase58() !== user) return no("Your wallet isn't the fee payer.");
   if (tx.message.header.numRequiredSignatures !== 1) return no("It needs another signer.");
 
@@ -106,10 +207,14 @@ export function verifySwapTx(tx: VersionedTransaction, body: SwapBuildResponse, 
         if (op === 17) break;
         if (op === 9 && ix.accounts[1] === user && ix.accounts[2] === user) break;
         return no(`Unexpected token instruction ${at}: swaps never move tokens outside Jupiter.`);
-      case JUPITER_V6_PROGRAM_ID:
+      case JUPITER_V6_PROGRAM_ID: {
         jupiter += 1;
         if (feeAccount && !ix.accounts.includes(feeAccount)) return no(`The swap doesn't pay the fee to SolPortal's fee account ${at}.`);
+        // Audit M6: the amounts the program will actually enforce, bound to what the user approved.
+        const bind = checkJupiterRoute(ix.data, ix.accounts, approvedTerms, user, expectedFeeBps);
+        if (bind) return no(`${bind} ${at}`);
         break;
+      }
       default:
         return no(`It calls a program SolPortal doesn't allow in swaps (${ix.programId.slice(0, 4)}…${ix.programId.slice(-4)}) ${at}.`);
     }
@@ -222,11 +327,8 @@ export function checkResimulation(sim: TxSummary, body: SwapBuildResponse, revie
 
   if (body.feeAccount && body.fee) {
     const side = body.fee.side;
-    let expected = platformFeeRaw(body.fee, body.feeBps, q.inAmount, q.platformFeeAmount);
-    if (side === "output" && !(q.platformFeeAmount && /^\d+$/.test(q.platformFeeAmount)) && body.feeBps > 0 && body.feeBps < 10_000) {
-      // No quoted amount: outAmount is after the fee, so fee = out * bps / (10000 - bps).
-      expected = (BigInt(q.outAmount) * BigInt(body.feeBps)) / BigInt(10_000 - body.feeBps);
-    }
+    // Audit M7: recomputed from the quote's amounts and the pinned bps, never the server's fee amount.
+    const expected = platformFeeRaw(body.fee, body.feeBps, q.inAmount, q.outAmount);
     let lo: bigint;
     let hi: bigint;
     if (side === "input") {

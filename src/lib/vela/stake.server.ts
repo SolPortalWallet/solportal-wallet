@@ -99,10 +99,12 @@ export async function loadStakeMarket(): Promise<StakeMarketSnapshot> {
     const tvl =
       lookupLstAmount(sanctumTvl ?? {}, item.symbol, token.mint) ??
       (item.symbol === "mSOL" ? marinadeTvl : null);
-    const solPerToken =
-      lookupLstAmount(sanctumValue ?? {}, item.symbol, token.mint) ??
-      (quote && tokenMarket ? solPerLst(quote.priceUsd, tokenMarket.tokens.SOL?.priceUsd ?? token.priceUsd) : null) ??
-      FALLBACK_SOL_PER_TOKEN[item.symbol];
+    const sanctumRate = lookupLstAmount(sanctumValue ?? {}, item.symbol, token.mint);
+    const marketRate = quote && tokenMarket ? solPerLst(quote.priceUsd, tokenMarket.tokens.SOL?.priceUsd ?? token.priceUsd) : null;
+    const solPerToken = sanctumRate ?? marketRate ?? FALLBACK_SOL_PER_TOKEN[item.symbol];
+    // Audit M5: a rate built from fallback prices or the static table is display-only, never a cap input.
+    const solPerTokenLive =
+      sanctumRate !== null || (marketRate !== null && quote?.source === "live" && tokenMarket?.tokens.SOL?.source === "live");
     const priceUsd = quote?.priceUsd ?? token.priceUsd;
     const liveBits = apy !== null || tvl !== null || lookupLstAmount(sanctumValue ?? {}, item.symbol, token.mint) !== null;
     return {
@@ -114,6 +116,7 @@ export async function loadStakeMarket(): Promise<StakeMarketSnapshot> {
       apyPct: apy ?? FALLBACK_LST_APY_PCT[item.symbol],
       tvlSol: tvl,
       solPerToken,
+      solPerTokenLive,
       priceUsd,
       image: quote?.image ? httpImageUrl(quote.image) : null,
       source: liveBits || quote?.source === "live" ? "live" : "fallback",

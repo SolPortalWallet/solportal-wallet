@@ -143,7 +143,7 @@ export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwa
     }
   }
   const simulatedOutflowLamports = summary.simulation.ok ? Math.max(0, Math.round(-(summary.simulation.solDelta + summary.simulation.feeSol) * LAMPORTS)) : null;
-  const feeRaw = platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.platformFeeAmount);
+  const feeRaw = platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.outAmount);
   const valuation = await valueSwapInput(body.quote.inputMint);
   const cap = swapCapCheck({
     ...(valuation ?? {}),
@@ -190,7 +190,8 @@ export type SendSwapDeps = {
 export async function verifyBeforeSigning(tx: VersionedTransaction, body: SwapBuildResponse, p: PreparedSwap): Promise<void> {
   const connection = mainnetConnection();
   const { keys } = await resolveKeys(connection, tx, "mainnet");
-  const shape = verifySwapTx(tx, body, p.request.user, keys);
+  // Audit M6/#4: the Jupiter instruction must enforce the input and minimum the user REVIEWED (p.build), not the rebuild's.
+  const shape = verifySwapTx(tx, body, p.request.user, keys, undefined, p.build.quote);
   if (!shape.ok) throw new Error(shape.reason);
   // H4: watch the user's output account (even one this swap creates) and the fee account.
   const watch = swapWatchAccounts(body, p.request.user);
@@ -218,7 +219,7 @@ export async function sendPreparedSwap(p: PreparedSwap, onSent?: (sig: string) =
     outputMint: body.quote.outputMint,
     inAmount: body.quote.inAmount,
     outAmount: body.quote.outAmount,
-    feeRaw: platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.platformFeeAmount),
+    feeRaw: platformFeeRaw(body.fee, body.feeBps, body.quote.inAmount, body.quote.outAmount),
     feeSide: body.fee?.side ?? null,
     swapUsdValue: body.quote.swapUsdValue,
     solPriceUsd: p.request.solPriceUsd,

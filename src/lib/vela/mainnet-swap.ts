@@ -41,11 +41,48 @@ export function pickFeeMint(inputMint: string, outputMint: string): FeeSide | nu
   return null;
 }
 
-/** Platform fee in raw units of the fee mint. Input side: bps of inAmount; output side: Jupiter's quoted amount. */
-export function platformFeeRaw(fee: FeeSide | null, feeBps: number, inAmount: string, quotedFeeAmount: string | null): bigint {
-  if (!fee || feeBps <= 0) return 0n;
-  if (fee.side === "input") return (BigInt(inAmount) * BigInt(feeBps)) / 10_000n;
-  return quotedFeeAmount && /^\d+$/.test(quotedFeeAmount) ? BigInt(quotedFeeAmount) : 0n;
+/**
+ * Platform fee in raw units of the fee mint, recomputed here from the quote's own amounts and the
+ * pinned bps (audit M7: Jupiter's / the server's `platformFeeAmount` is never trusted).
+ * Input side: bps of inAmount. Output side: outAmount is what's left AFTER the fee, so
+ * fee = outAmount * bps / (10000 - bps) (rounded down; within 1 unit of Jupiter's own rounding).
+ */
+export function platformFeeRaw(fee: FeeSide | null, feeBps: number, inAmount: string, outAmount: string): bigint {
+  if (!fee || feeBps <= 0 || feeBps >= 10_000) return 0n;
+  if (fee.side === "input") return /^\d+$/.test(inAmount) ? (BigInt(inAmount) * BigInt(feeBps)) / 10_000n : 0n;
+  return /^\d+$/.test(outAmount) ? (BigInt(outAmount) * BigInt(feeBps)) / BigInt(10_000 - feeBps) : 0n;
+}
+
+/** Minimum received for a quoted output after one slippage haircut (rounded down, like Jupiter). */
+export function minOutAfterSlippage(outAmount: bigint, slippageBps: number): bigint {
+  const s = BigInt(Math.max(0, Math.min(10_000, Math.trunc(slippageBps))));
+  return (outAmount * (10_000n - s)) / 10_000n;
+}
+
+/** Rounding slack (raw units) allowed between the server's numbers and the client's own math. */
+export const QUOTE_ROUNDING_UNITS = 1n;
+
+/**
+ * Audit M7: recompute the minimum received (otherAmountThreshold) and the SolPortal fee from
+ * outAmount / inAmount, slippageBps and fee bps, and refuse if the server's numbers differ by more
+ * than rounding. Null when they add up.
+ */
+export function quoteMathError(b: Pick<SwapBuildResponse, "quote" | "fee" | "feeBps">): string | null {
+  const q = b.quote;
+  if (!/^\d+$/.test(q.inAmount) || !/^\d+$/.test(q.outAmount) || !/^\d+$/.test(q.otherAmountThreshold)) return "The quote's amounts aren't readable.";
+  if (!Number.isInteger(q.slippageBps) || q.slippageBps < 0 || q.slippageBps > MAINNET_MAX_SLIPPAGE_BPS) return "The quote's slippage is outside what SolPortal allows.";
+  const expectedMin = minOutAfterSlippage(BigInt(q.outAmount), q.slippageBps);
+  const shownMin = BigInt(q.otherAmountThreshold);
+  const off = shownMin > expectedMin ? shownMin - expectedMin : expectedMin - shownMin;
+  if (off > QUOTE_ROUNDING_UNITS) return "The quote's minimum received doesn't match its price and slippage.";
+  if (b.fee && b.feeBps > 0 && q.platformFeeAmount !== null && q.platformFeeAmount !== undefined) {
+    if (!/^\d+$/.test(q.platformFeeAmount)) return "The quote's fee isn't readable.";
+    const expectedFee = platformFeeRaw(b.fee, b.feeBps, q.inAmount, q.outAmount);
+    const got = BigInt(q.platformFeeAmount);
+    const diff = got > expectedFee ? got - expectedFee : expectedFee - got;
+    if (diff > QUOTE_ROUNDING_UNITS) return "The quote's SolPortal fee doesn't match the fee rate.";
+  }
+  return null;
 }
 
 export type SwapCapInput = {
@@ -110,7 +147,7 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
     return {
       ok: false,
       spendLamports: sim || null,
-      reason: `Can't value this swap in SOL right now, so the ${MAINNET_SWAP_CAP_SOL} SOL beta swap limit can't be checked. Try a pair with SOL or USDC.`,
+      reason: `Can't price this swap right now, so the ${MAINNET_SWAP_CAP_SOL} SOL beta swap limit can't be checked. Try again in a moment, or swap from SOL.`,
     };
   }
   const spend = Math.max(value, sim);
@@ -202,8 +239,10 @@ export const NEW_REVIEW_MESSAGE = "The price moved since your review. Nothing wa
 
 /**
  * The swap is rebuilt (fresh quote + fresh blockhash) right when the user swipes. It is only sent
- * when it is the swap they confirmed: same pair and amount, same fee terms and fee account, no new
- * one-time setup, and a minimum received no worse than the confirmed minimum minus the slippage.
+ * when it is the swap they confirmed: same pair and amount, same slippage, same fee terms and fee
+ * account, no new one-time setup, and a minimum received no worse than the confirmed minimum.
+ * The confirmed minimum already has the one slippage haircut in it; applying slippage again here
+ * (as before) let a rebuild accept ~2x the slippage the user chose (about 19% at the 10% max).
  * `review: true` means: stop and show a new review.
  */
 export function checkRebuiltSwap(confirmed: ConfirmedSwapTerms, rebuilt: SwapBuildResponse): RebuildCheck {
@@ -224,9 +263,9 @@ export function checkRebuiltSwap(confirmed: ConfirmedSwapTerms, rebuilt: SwapBui
   if (!/^\d+$/.test(a.otherAmountThreshold) || !/^\d+$/.test(b.otherAmountThreshold)) {
     return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
   }
-  const slippage = BigInt(Math.max(0, Math.min(10_000, a.slippageBps)));
-  const floor = (BigInt(a.otherAmountThreshold) * (10_000n - slippage)) / 10_000n;
-  if (BigInt(b.otherAmountThreshold) < floor) return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
+  if (b.slippageBps !== a.slippageBps) return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
+  // One slippage haircut only: the rebuilt minimum must be at least the minimum the user approved.
+  if (BigInt(b.otherAmountThreshold) < BigInt(a.otherAmountThreshold)) return { ok: false, review: true, reason: NEW_REVIEW_MESSAGE };
   return { ok: true };
 }
 

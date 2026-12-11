@@ -27,6 +27,7 @@ import { ACTIVITY_FILTERS, matchesActivityFilter, type MainnetActivityItem, type
 import { showPracticeLink, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
 import { rawToUi, uiToRaw } from "@/lib/vela/swap-quote";
 import { useMarket } from "@/lib/vela/use-market";
+import { capSolPriceUsd } from "@/lib/vela/market";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useStakeMarket } from "@/lib/vela/use-stake";
 import { useVela } from "@/lib/vela/store";
@@ -95,6 +96,8 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
   const lst = rows.find((r) => r.symbol === symbol) ?? rows[0]!;
   const pair = stakeSwapMints(direction, lst);
   const solPriceUsd = market.tokens.SOL?.priceUsd ?? null;
+  // Audit M5: cap checks use only a live SOL price; solPriceUsd above is display-only.
+  const capSolPrice = capSolPriceUsd(market);
   const accountsKey = holdings.tokens.length;
 
   useEffect(() => {
@@ -117,7 +120,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
   const rawIn = uiToRaw(amount, pair.inputDecimals);
   const amountUi = rawIn ? rawToUi(rawIn, pair.inputDecimals) : 0;
   const tooMuch = rawIn !== null && BigInt(rawIn) > balanceRaw;
-  const capMsg = stakeCapPrecheck({ direction, amountRaw: rawIn, solPerToken: lst.solPerToken, decimals: lst.decimals });
+  const capMsg = stakeCapPrecheck({ direction, amountRaw: rawIn, solPerToken: lst.capSolPerToken, decimals: lst.decimals });
   const budget =
     accountState && holdings.solLamports !== null
       ? swapSolBudget({
@@ -144,7 +147,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
       const fit = budget ? BigInt(budget.maxAmountLamports) : 0n;
       max = fit < BigInt(CAP_LAMPORTS) ? fit : BigInt(CAP_LAMPORTS);
     } else {
-      max = maxUnstakeRaw(lstRaw, lst.solPerToken, lst.decimals);
+      max = maxUnstakeRaw(lstRaw, lst.capSolPerToken, lst.decimals);
     }
     // 6 decimals is plenty for the input field and always rounds down.
     const ui = Math.floor(rawToUi(max, pair.inputDecimals) * 1e6) / 1e6;
@@ -163,7 +166,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
         amountRaw: rawIn,
         slippageBps: STAKE_SLIPPAGE_BPS,
         user: net.keypair.publicKey.toBase58(),
-        solPriceUsd: solPriceUsd && solPriceUsd > 0 ? solPriceUsd : null,
+        solPriceUsd: capSolPrice,
         // Audit M3: stake and unstake are held to the 0.5 SOL beta cap on the signing path too.
         capLamports: CAP_LAMPORTS,
       });

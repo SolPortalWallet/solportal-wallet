@@ -53,6 +53,8 @@ export function stakeSwapMints(direction: StakeDirection, lst: MainnetLst): { in
 export type MainnetLstRow = MainnetLst & {
   apyPct: number | null;
   solPerToken: number | null;
+  /** Audit M5: the rate a beta-limit check may use (live only; null when the rate is a fallback). */
+  capSolPerToken: number | null;
   /** True when APY / rate came from the live stake data sources. */
   live: boolean;
 };
@@ -69,6 +71,7 @@ export function mainnetLstRows(snapshot: Pick<StakeMarketSnapshot, "lsts">): Mai
       ...lst,
       apyPct: ok(row?.apyPct),
       solPerToken: ok(row?.solPerToken),
+      capSolPerToken: row?.solPerTokenLive === true ? ok(row.solPerToken) : null,
       live: row?.source === "live",
     };
   });
