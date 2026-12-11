@@ -35,7 +35,8 @@ const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
  * nested @noble copies), BIP39 (not its wordlists), the top-level @noble/hashes 2.x (imported only by
  * @scure/bip39 and @noble/curves 2.x), and the top-level @noble/curves 2.x that only the message signer
  * imports, plus @scure/bip32 and @scure/base, which only the multichain address derivation
- * (src/lib/vela/mainnet-multichain.ts) imports. web3.js carries its own nested @noble/curves 1.x and @noble/hashes 1.x, which are not matched
+ * (src/lib/vela/mainnet-multichain.ts) imports, @ton/core is NOT grouped here: it is
+ * CommonJS and the signer loads it with import(), so it gets its own lazy chunk on first send. web3.js carries its own nested @noble/curves 1.x and @noble/hashes 1.x, which are not matched
  * (anchored at the repo's top-level node_modules). Leaving a key-only package out of this list gives it
  * a chunk of its own that imports back from the keystore chunk: a cycle that throws at load
  * (scripts/keystore-chunk.test.mjs).

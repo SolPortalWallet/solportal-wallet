@@ -12,6 +12,7 @@ import { tonWalletState } from "@/lib/telegram/mode";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
+import { TonSendPanel } from "@/components/vela/ton-send-panel";
 
 /** Shown when the wallet came from a private key: TON is derived from the recovery phrase. */
 export const TON_NO_PHRASE_NOTE =
@@ -22,8 +23,8 @@ export const TON_OWN_ADDRESS_NOTE =
   "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address above.";
 
 /**
- * Home inside Telegram (Telegram mode): TON-first and read-only. The wallet's TON address from its recovery
- * phrase, its TON balance, Receive (QR + copy) and recent TON history. Sending TON isn't built yet. Solana is
+ * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
+ * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana is
  * one tap away under Assets (in-app screens only); no Solana dapp, promo or portfolio UI appears here.
  */
 export function TonHome() {
@@ -36,6 +37,7 @@ export function TonHome() {
   const ton = multi?.kind === "ok" ? multi.addresses.ton : null;
   const [refresh, setRefresh] = useState(0);
   const [receiving, setReceiving] = useState(false);
+  const [sending, setSending] = useState(false);
 
   const [balance, setBalance] = useState<{ key: string; value: string | null } | null>(null);
   const [history, setHistory] = useState<{ key: string; txs: TonTx[] | null } | null>(null);
@@ -111,7 +113,10 @@ export function TonHome() {
             </div>
           </Card>
 
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className="mt-4 grid grid-cols-3 gap-2">
+            <GhostButton onClick={() => setSending(true)} data-testid="ton-send-entry">
+              <ArrowUpRight className="mr-1 size-4" aria-hidden /> Send
+            </GhostButton>
             <GhostButton onClick={() => setReceiving(true)}>
               <ArrowDownLeft className="mr-1 size-4" aria-hidden /> Receive
             </GhostButton>
@@ -124,7 +129,6 @@ export function TonHome() {
               Explorer <ExternalLink className="size-3.5" aria-hidden />
             </a>
           </div>
-          <p className="mt-2 text-xs text-muted">Sending TON from SolPortal is coming soon.</p>
 
           <button
             type="button"
@@ -160,6 +164,11 @@ export function TonHome() {
             )}
           </ul>
 
+          {sending ? (
+            <Overlay label="Send TON" surface="plain" onClose={() => setSending(false)}>
+              <TonSendPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+            </Overlay>
+          ) : null}
           {receiving ? (
             <Overlay label="Receive TON" surface="plain" onClose={() => setReceiving(false)}>
               <ReceivePanel solAddress={solAddress} onCopySol={copy} chains={["ton"]} initial="ton" />

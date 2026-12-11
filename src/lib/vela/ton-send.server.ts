@@ -1,0 +1,149 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * POST /api/ton-send: uncached Toncenter v2 proxy for native TON sending (state/seqno, fee
+ * estimate, broadcast, confirmation). Signing happens on the device; the only thing that passes
+ * through here is a signed public message, which this server can withhold but not alter.
+ * No secrets, no comments or addresses logged, bounded inputs, own rate limits. The optional
+ * TONCENTER_API_KEY is read if the owner has set it (anonymous Toncenter is 1 rps, so polling
+ * can be slow without it); this code never changes environment or hosting settings.
+ */
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
+import { getRateStore } from "@/lib/rate-store";
+import { validateTonAddress } from "@/lib/vela/xchain";
+import { clientIp } from "@/lib/vela/xchain.server";
+import { base64ToHex } from "@/lib/vela/ton-parse";
+import type { TonAccountState, TonBroadcastOutcome, TonLandedTx } from "@/lib/vela/ton-send";
+
+const TIMEOUT_MS = 8_000;
+const NO_STORE = { "cache-control": "no-store" } as const;
+const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+
+async function toncenter(deps: Deps, path: string, body?: unknown): Promise<{ status: number; json: unknown } | null> {
+  const f = deps.fetch ?? fetch;
+  const key = (deps.env ?? process.env).TONCENTER_API_KEY?.trim();
+  try {
+    const res = await f(`https://toncenter.com/api/v2/${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { ...(key ? { "X-API-Key": key } : {}), ...(body === undefined ? {} : { "content-type": "application/json" }) },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    return { status: res.status, json: await res.json().catch(() => null) };
+  } catch {
+    return null;
+  }
+}
+const result = (r: { json: unknown } | null): Record<string, unknown> | null => {
+  const j = r?.json as { ok?: unknown; result?: unknown } | null;
+  return j?.ok === true && j.result && typeof j.result === "object" ? (j.result as Record<string, unknown>) : null;
+};
+export function parseTonState(v: unknown): TonAccountState | null {
+  return v === "active" || v === "uninitialized" || v === "frozen" ? v : v === "nonexist" || v === "uninit" ? "uninitialized" : null;
+}
+const nano = (v: unknown) => (typeof v === "string" && /^\d{1,40}$/.test(v) ? v : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : null);
+
+async function account(deps: Deps, address: string) {
+  const r = result(await toncenter(deps, `getAddressInformation?address=${encodeURIComponent(address)}`));
+  if (!r) return null;
+  const state = parseTonState(r.state);
+  const balanceNano = nano(r.balance);
+  if (!state || balanceNano === null) return null;
+  const lt = (r.last_transaction_id as { lt?: unknown } | undefined)?.lt;
+  return {
+    state, balanceNano,
+    lastLt: typeof lt === "string" && /^\d{1,30}$/.test(lt) ? lt : "0",
+    syncUtime: typeof r.sync_utime === "number" && Number.isSafeInteger(r.sync_utime) ? r.sync_utime : null,
+  };
+}
+async function seqnoOf(deps: Deps, address: string, state: TonAccountState): Promise<number | null> {
+  if (state !== "active") return 0;
+  const r = result(await toncenter(deps, `getWalletInformation?address=${encodeURIComponent(address)}`));
+  if (!r || r.wallet !== true) return null;
+  if (typeof r.wallet_id === "number" && r.wallet_id !== 698983191) return null;
+  if (typeof r.wallet_type === "string" && !/v4/i.test(r.wallet_type)) return null;
+  return typeof r.seqno === "number" && Number.isSafeInteger(r.seqno) && r.seqno >= 0 ? r.seqno : null;
+}
+
+export function parseLandedTxs(json: unknown): TonLandedTx[] {
+  const j = json as { ok?: unknown; result?: unknown } | null;
+  if (j?.ok !== true || !Array.isArray(j.result)) return [];
+  const out: TonLandedTx[] = [];
+  for (const raw of j.result.slice(0, 10)) {
+    const t = raw as { transaction_id?: { lt?: unknown; hash?: unknown }; out_msgs?: unknown };
+    const lt = typeof t?.transaction_id?.lt === "string" && /^\d{1,30}$/.test(t.transaction_id.lt) ? t.transaction_id.lt : null;
+    const hash = typeof t?.transaction_id?.hash === "string" ? base64ToHex(t.transaction_id.hash) : null;
+    if (!lt || !hash) continue;
+    const outs = (Array.isArray(t.out_msgs) ? t.out_msgs : []).flatMap((m) => {
+      const o = m as { destination?: unknown; value?: unknown };
+      const valueNano = nano(o?.value);
+      return typeof o?.destination === "string" && o.destination.length <= 80 && valueNano !== null
+        ? [{ destination: o.destination, valueNano }] : [];
+    });
+    out.push({ lt, hash, outs });
+  }
+  return out;
+}
+
+/** Only an explicit upstream refusal is rejected; timeouts/5xx/429 are unknown and must be polled, never rebuilt. */
+export function broadcastOutcome(r: { status: number; json: unknown } | null): TonBroadcastOutcome {
+  if (!r) return "unknown";
+  const j = r.json as { ok?: unknown } | null;
+  if (r.status >= 200 && r.status < 300 && j?.ok === true) return "accepted";
+  if (r.status >= 400 && r.status < 500 && r.status !== 429 && j?.ok === false) return "rejected";
+  return "unknown";
+}
+
+export async function handleTonSend(request: Request, deps: Deps = {}): Promise<Response> {
+  const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
+  if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
+  const text = await request.text().catch(() => "");
+  if (text.length > 16_384) return json({ error: "Too large." }, 413);
+  let b: Record<string, unknown>;
+  try { b = JSON.parse(text) as Record<string, unknown>; } catch { return json({ error: "Bad request." }, 400); }
+  const now = deps.now ?? Date.now();
+  const rate = await getRateStore().consume(now, [
+    { key: "tonsend:global", limit: 600, windowMs: 60_000 },
+    { key: `tonsend:${clientIp(request)}`, limit: 60, windowMs: 60_000 },
+  ]);
+  if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
+  const addr = (v: unknown) => { const c = validateTonAddress(v); return c.ok && c.address.length === 48 ? c.address : null; };
+  const address = addr(b.address);
+
+  if (b.action === "state" && address) {
+    const own = await account(deps, address);
+    if (!own) return json({ error: "Couldn't read the TON wallet. Try again." }, 502);
+    const seqno = await seqnoOf(deps, address, own.state);
+    if (seqno === null) return json({ error: "Couldn't read the TON wallet seqno. Nothing was sent." }, 502);
+    let destinationState: TonAccountState | null = null;
+    if (b.destination !== undefined) {
+      const d = addr(b.destination);
+      if (!d) return json({ error: "Bad destination." }, 400);
+      destinationState = (await account(deps, d))?.state ?? null;
+      if (!destinationState) return json({ error: "Couldn't check the destination. Nothing was sent." }, 502);
+    }
+    return json({ ...own, seqno, destinationState });
+  }
+  if (b.action === "fee" && address && typeof b.body === "string" && b.body.length <= 4096 && B64.test(b.body)) {
+    const cell = (v: unknown) => (typeof v === "string" && v.length <= 4096 && B64.test(v) ? v : undefined);
+    const r = result(await toncenter(deps, "estimateFee", {
+      address, body: b.body, init_code: cell(b.initCode), init_data: cell(b.initData), ignore_chksig: false,
+    }));
+    const fees = r?.source_fees as Record<string, unknown> | undefined;
+    const parts = fees ? ["in_fwd_fee", "storage_fee", "gas_fee", "fwd_fee"].map((k) => nano(fees[k])) : [];
+    return json({ feeNano: parts.length === 4 && parts.every((x) => x !== null) ? parts.reduce((a, x) => a + BigInt(x!), 0n).toString() : null });
+  }
+  if (b.action === "broadcast" && typeof b.boc === "string" && b.boc.length <= 8192 && B64.test(b.boc)) {
+    return json({ outcome: broadcastOutcome(await toncenter(deps, "sendBoc", { boc: b.boc })) });
+  }
+  if (b.action === "confirm" && address) {
+    const own = await account(deps, address);
+    const txs = await toncenter(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=10&archival=false`);
+    return json({
+      seqno: own ? await seqnoOf(deps, address, own.state) : null,
+      state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,
+      txs: parseLandedTxs(txs?.json),
+    });
+  }
+  return json({ error: "Bad request." }, 400);
+}

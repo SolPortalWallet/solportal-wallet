@@ -4,8 +4,8 @@
  * that belong to the SAME BIP39 recovery phrase as the Solana wallet. Key-handling code: it lives in
  * the separately loaded keystore chunk (scripts/key-bundle.mjs) and runs only on this device.
  *
- * Only PUBLIC addresses leave this module. Every private key is derived, used once to get its public
- * key, and wiped; nothing here is stored or sent anywhere. Sending on these chains is out of scope.
+ * Only PUBLIC addresses (and, for TON, one signed public message) leave this module. Every private
+ * key is derived, used once, and wiped; nothing secret is stored or sent anywhere.
  *
  * Paths (all from the standard BIP39 seed, empty passphrase, same as the Solana wallet):
  * - EVM  m/44'/60'/0'/0/0  BIP32 secp256k1, keccak-256 address, EIP-55 checksum. One address serves
@@ -26,7 +26,9 @@ import { keccak_256 } from "@noble/hashes/sha3.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { ripemd160 } from "@noble/hashes/legacy.js";
 import { HDKey as Slip10 } from "micro-ed25519-hdkey";
+import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
+import { assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";
@@ -166,4 +168,91 @@ export function deriveMultichainAddresses(phrase: string): MultichainAddresses {
     root.wipePrivateData();
     seed.fill(0);
   }
+}
+
+/* ---------------- TON sending (v4R2, PR B) ---------------- */
+
+/**
+ * Full standard wallet v4R2 code cell (base64 BoC), the constant @ton/ton's WalletContractV4
+ * embeds (MIT, ton-org/ton). Needed only to deploy on the first send; its hash is the
+ * V4R2_CODE_HASH above, and a test pins that. Cells/messages come from @ton/core (MIT,
+ * ton-org/ton-core), loaded lazily here so it stays in the keystore chunk and Buffer exists
+ * before it evaluates. Signing is the noble ed25519 already used for derivation — no new
+ * crypto, and @ton/ton itself (HTTP client, axios/zod) is deliberately not a dependency.
+ * A test pins the signed BoC byte-for-byte to @ton/ton 16.3.0 output for fixed vectors.
+ */
+const V4R2_CODE_BOC =
+  "te6ccgECFAEAAtQAART/APSkE/S88sgLAQIBIAIDAgFIBAUE+PKDCNcYINMf0x/THwL4I7vyZO1E0NMf0x/T//QE0VFDuvKhUVG68qIF+QFUEGT5EPKj+AAkpMjLH1JAyx9SMMv/UhD0AMntVPgPAdMHIcAAn2xRkyDXSpbTB9QC+wDoMOAhwAHjACHAAuMAAcADkTDjDQOkyMsfEssfy/8QERITAubQAdDTAyFxsJJfBOAi10nBIJJfBOAC0x8hghBwbHVnvSKCEGRzdHK9sJJfBeAD+kAwIPpEAcjKB8v/ydDtRNCBAUDXIfQEMFyBAQj0Cm+hMbOSXwfgBdM/yCWCEHBsdWe6kjgw4w0DghBkc3RyupJfBuMNBgcCASAICQB4AfoA9AQw+CdvIjBQCqEhvvLgUIIQcGx1Z4MesXCAGFAEywUmzxZY+gIZ9ADLaRfLH1Jgyz8gyYBA+wAGAIpQBIEBCPRZMO1E0IEBQNcgyAHPFvQAye1UAXKwjiOCEGRzdHKDHrFwgBhQBcsFUAPPFiP6AhPLassfyz/JgED7AJJfA+ICASAKCwBZvSQrb2omhAgKBrkPoCGEcNQICEekk30pkQzmkD6f+YN4EoAbeBAUiYcVnzGEAgFYDA0AEbjJftRNDXCx+AA9sp37UTQgQFA1yH0BDACyMoHy//J0AGBAQj0Cm+hMYAIBIA4PABmtznaiaEAga5Drhf/AABmvHfaiaEAQa5DrhY/AAG7SB/oA1NQi+QAFyMoHFcv/ydB3dIAYyMsFywIizxZQBfoCFMtrEszMyXP7AMhAFIEBCPRR8qcCAHCBAQjXGPoA0z/IVCBHgQEI9FHyp4IQbm90ZXB0gBjIywXLAlAGzxZQBPoCFMtqEssfyz/Jc/sAAgBsgQEI1xj6ANM/MFIkgQEI9Fnyp4IQZHN0cnB0gBjIywXLAlAFzxZQA/oCE8tqyx8Syz/Jc/sAAAr0AMntVA==";
+
+export type TonTransferArgs = {
+  /** Friendly mainnet workchain-0 address (EQ…/UQ…); raw form is refused for sending. */
+  destination: string;
+  amountNano: bigint;
+  bounce: boolean;
+  comment: string | null;
+  seqno: number;
+  validUntil: number;
+  /** Include StateInit (account uninitialized). Decided by account state, never seqno alone. */
+  deploy: boolean;
+};
+export type SignedTonTransfer = { boc: string; body: string; initCode: string | null; initData: string | null; from: string };
+
+/** Sign one native transfer with a raw 32-byte TON key. Exported for vectors; app code uses the phrase path. */
+export async function signTonTransferWithKey(privateKey: Uint8Array, args: TonTransferArgs): Promise<SignedTonTransfer> {
+  assertTonSendCap(args.amountNano); // exact nanotons being signed, not UI state
+  const c = checkTonComment(args.comment);
+  if (!c.ok) throw new Error(c.error);
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= 0) throw new Error("Bad message expiry.");
+  if (args.destination.trim().length !== 48) throw new Error("Use the full TON wallet address (EQ… or UQ…), not the raw form.");
+  const g = globalThis as { Buffer?: unknown };
+  if (!g.Buffer) g.Buffer = Buffer;
+  const ton = await import("@ton/core");
+  let dest;
+  try {
+    const f = ton.Address.parseFriendly(args.destination.trim());
+    if (f.isTestOnly) throw new Error("That's a TON testnet address.");
+    dest = f.address;
+  } catch (e) {
+    throw e instanceof Error && e.message.includes("testnet") ? e : new Error("That isn't a valid TON address.");
+  }
+  if (dest.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
+  const data = ton.beginCell().storeUint(0, 32).storeUint(TON_V4_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
+  const init = args.deploy ? { code, data } : undefined;
+  // v4 external body: signature, wallet_id, valid_until, seqno, opcode 0, send mode, one internal message.
+  // Mode 3 = PAY_GAS_SEPARATELY | IGNORE_ERRORS: recipient gets exactly the amount; the caller
+  // must verify the landed out message (ton-send.ts), since action errors are ignored on-chain.
+  const signing = ton.beginCell()
+    .storeUint(TON_V4_SUBWALLET, 32)
+    .storeUint(args.validUntil, 32)
+    .storeUint(args.seqno, 32)
+    .storeUint(0, 8)
+    .storeUint(3, 8)
+    .storeRef(ton.beginCell().store(ton.storeMessageRelaxed(ton.internal({
+      to: dest, value: args.amountNano, bounce: args.bounce,
+      body: c.comment ? ton.comment(c.comment) : undefined,
+    }))));
+  const signature = ed25519.sign(signing.endCell().hash(), privateKey);
+  const body = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: ton.Address.parse(from), init, body }))).endCell();
+  return {
+    boc: msg.toBoc().toString("base64"), body: body.toBoc().toString("base64"),
+    initCode: init ? code.toBoc().toString("base64") : null,
+    initData: init ? data.toBoc().toString("base64") : null, from,
+  };
+}
+
+/** Derive the TON key from the phrase, sign once, wipe. Only the signed public message leaves. */
+export async function signTonTransferFromPhrase(phrase: string, args: TonTransferArgs): Promise<SignedTonTransfer> {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  try {
+    const node = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
+    try { return await signTonTransferWithKey(node.privateKey, args); }
+    finally { node.privateKey.fill(0); }
+  } finally { seed.fill(0); }
 }

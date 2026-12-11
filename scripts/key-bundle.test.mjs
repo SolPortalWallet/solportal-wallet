@@ -58,6 +58,8 @@ const KEY_PACKAGES = new Set([
   "micro-ed25519-hdkey",
   "@solana/web3.js",
   "buffer",
+  // PR B: TON cells, lazily loaded by the keystore signer only.
+  "@ton/core",
 ]);
 /** Small app helpers the key-handling modules may load (no UI, no network, no storage of their own). */
 const KEY_HELPERS = new Set([
