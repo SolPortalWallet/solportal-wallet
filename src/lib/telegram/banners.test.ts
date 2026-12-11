@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { TON_HOME_BANNERS, TON_SAFETY_BANNER, tonBannersForState } from "./banners.ts";
+import { TON_HOME_BANNERS, tonBannersForState } from "./banners.ts";
 import { telegramVisibility } from "./mode.ts";
 
 describe("telegram TON banners", () => {
@@ -19,8 +19,6 @@ describe("telegram TON banners", () => {
       assert.ok(b.image.startsWith("/") && !b.image.startsWith("//"), b.image);
       assert.ok(existsSync(new URL(`../../../public${b.image}`, import.meta.url)), b.image);
     }
-    assert.equal(TON_SAFETY_BANNER.title, "Your keys stay on your phone.");
-    assert.equal(TON_SAFETY_BANNER.destination, "security");
   });
 
   it("only a ready wallet sees them; locked, loading, private-key and no wallet get none", () => {
@@ -31,11 +29,7 @@ describe("telegram TON banners", () => {
   });
 
   it("no Solana promo, rewards, safety or TON Connect claims, and no link out", () => {
-    const copy = [
-      ...TON_HOME_BANNERS.flatMap((b) => [b.kicker, b.title, b.body, b.cta, b.image]),
-      TON_SAFETY_BANNER.title,
-      TON_SAFETY_BANNER.body,
-    ].join(" ");
+    const copy = TON_HOME_BANNERS.flatMap((b) => [b.kicker, b.title, b.body, b.cta, b.image]).join(" ");
     for (const word of [
       "incinerat",
       "cleanup",

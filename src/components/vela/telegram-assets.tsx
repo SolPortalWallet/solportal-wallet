@@ -7,7 +7,7 @@ import { useVisibility } from "@/lib/telegram/mode";
 import { PageBar, SettingsGroup, SettingsRow } from "@/components/vela/more-ui";
 
 /**
- * Telegram mode: "Tools for Solana", the wallet's other chains, one tap from the TON Home or More. Telegram's
+ * Telegram mode: "Tools for Solana", the wallet's other chains, reached from More, not the TON front page. Telegram's
  * blockchain guidelines (https://core.telegram.org/bots/blockchain-guidelines) let a multichain TON wallet
  * send, receive, swap and stake other chains inside its own screens, so this section only opens SolPortal's
  * own in-app screens: no dApps, outside wallets, catalogs or links out.

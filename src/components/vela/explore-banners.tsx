@@ -1,13 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
-import { ChevronRight, ShieldCheck, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { useVisibility } from "@/lib/telegram/mode";
 import { BrandBadge } from "@/components/vela/ui";
-import { TON_SAFETY_BANNER, tonBannersForState, type TonBannerDestination } from "@/lib/telegram/banners";
+import { tonBannersForState, type TonBannerDestination } from "@/lib/telegram/banners";
 import type { TonWalletState } from "@/lib/telegram/mode";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
-import { IconTile } from "@/components/vela/more-ui";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
 
@@ -128,12 +127,11 @@ export function ExploreBanners() {
  * Telegram Home highlights: the same engraved carousel as the web, with TON-first slides only
  * (lib/telegram/banners.ts pins the copy and destinations). Ready wallets only, so locked,
  * loading and private-key states draw nothing here. Dismissal is its own session key, separate
- * from the web banners. The small keys line stays under it and opens Recovery & security.
+ * from the web banners. Recovery & security lives in More, not on the TON front page.
  */
 export function TonHomeBanners({ state, onReceive }: { state: TonWalletState; onReceive: () => void }) {
   const visibility = useVisibility();
   const setTab = useVela((s) => s.setTab);
-  const setMore = useVela((s) => s.setMore);
   const openXchain = useVela((s) => s.openXchain);
   const slides = tonBannersForState(state);
   if (!visibility.tonHomeBanners || slides.length === 0) return null;
@@ -142,7 +140,6 @@ export function TonHomeBanners({ state, onReceive }: { state: TonWalletState; on
     // The same native-TON destination Assets opens; caps and guards live in that panel.
     "sol-to-ton": () => openXchain(destinationForTarget("ton.ton"), "ton-home"),
     "ton-market": () => setTab("market"),
-    security: () => setMore("security"),
   };
   return (
     <div data-testid="ton-home-banners">
@@ -152,19 +149,6 @@ export function TonHomeBanners({ state, onReceive }: { state: TonWalletState; on
         className="-mx-5 mt-5"
         autoAdvance
       />
-      <button
-        type="button"
-        onClick={go[TON_SAFETY_BANNER.destination]}
-        className="mt-3 flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 text-left active:bg-white/5"
-        data-testid="ton-safety-banner"
-      >
-        <IconTile icon={ShieldCheck} tone="gold" art="security" />
-        <span className="min-w-0 flex-1">
-          <span className="block text-sm font-semibold">{TON_SAFETY_BANNER.title}</span>
-          <span className="block truncate text-xs text-muted">{TON_SAFETY_BANNER.body}</span>
-        </span>
-        <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
-      </button>
     </div>
   );
 }

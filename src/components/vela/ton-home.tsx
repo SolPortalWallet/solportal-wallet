@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useState } from "react";
-import { ArrowDownLeft, ArrowUpRight, ChevronRight, ExternalLink, Info, Lock, RefreshCw, Repeat, WalletCards } from "lucide-react";
+import { useEffect, useState, type ButtonHTMLAttributes } from "react";
+import { ArrowDownLeft, ArrowUpRight, ExternalLink, Info, Lock, RefreshCw, Repeat } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { shortAddr } from "@/lib/vela/format";
@@ -13,7 +13,6 @@ import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
-import { IconTile } from "@/components/vela/more-ui";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
@@ -33,10 +32,21 @@ export const TON_NO_PHRASE_NOTE =
 export const TON_OWN_ADDRESS_NOTE =
   "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address above.";
 
+/** Telegram TON Home's three primary actions only: brand gold, black label and icon. */
+function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
+  return (
+    <button
+      type="button"
+      {...props}
+      className={`flex h-12 w-full items-center justify-center rounded-control border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] px-4 text-base font-semibold text-black shadow-[0_1px_0_rgb(255_255_255/0.35)_inset,0_8px_20px_-10px_rgb(224_184_106/0.65)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-40 ${className ?? ""}`}
+    />
+  );
+}
+
 /**
  * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
- * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana is
- * one tap away under Assets (in-app screens only); no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
+ * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana and
+ * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
  * opens Card style, the one sheet Telegram allows). TON stays the number on it: no USD total, no
@@ -148,15 +158,15 @@ export function TonHome() {
           />
 
           <div className="mt-4 grid grid-cols-3 gap-2">
-            <GhostButton onClick={() => setSending(true)} data-testid="ton-send-entry">
+            <TonPrimaryButton onClick={() => setSending(true)} data-testid="ton-send-entry">
               <ArrowUpRight className="mr-1 size-4" aria-hidden /> Send
-            </GhostButton>
-            <GhostButton onClick={() => setReceiving(true)}>
+            </TonPrimaryButton>
+            <TonPrimaryButton onClick={() => setReceiving(true)}>
               <ArrowDownLeft className="mr-1 size-4" aria-hidden /> Receive
-            </GhostButton>
-            <GhostButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-2 text-sm whitespace-nowrap">
+            </TonPrimaryButton>
+            <TonPrimaryButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-2 text-sm whitespace-nowrap">
               <Repeat className="mr-1 size-4" aria-hidden /> SOL → TON
-            </GhostButton>
+            </TonPrimaryButton>
           </div>
 
           {/* The one supported jetton: Tether USD. Unavailable is a dash, never 0.
@@ -175,22 +185,6 @@ export function TonHome() {
           <TonJettonsSection address={ton!} refreshKey={String(refresh)} />
 
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
-
-          {/* Secondary, but findable: the TON card, actions and banners stay first, then
-              this one row, then the TON Market. No Solana banner or promotion. */}
-          <button
-            type="button"
-            onClick={() => setMore("assets")}
-            className="mt-4 flex min-h-12 w-full items-center gap-3 rounded-card border border-line bg-surface px-4 text-left active:bg-white/5"
-            data-testid="ton-assets-entry"
-          >
-            <IconTile icon={WalletCards} tone="emerald" art="wallets" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">Tools for Solana</span>
-              <span className="block truncate text-xs text-muted">Your Solana wallet and tools, inside the app</span>
-            </span>
-            <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
-          </button>
 
           <TonHomeMarket onNative={() => setReceiving(true)} unlocked={net.unlocked} solAddress={net.mainnetAddress} />
 

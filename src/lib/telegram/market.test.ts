@@ -124,16 +124,25 @@ describe("telegram market", () => {
     assert.ok(tonHomeMarketRows(many, "token").length <= 20);
   });
 
-  it("Tools for Solana: below TON banners, above TON Market, named consistently", () => {
+  it("TON front page: gold primary actions; Solana tools and Recovery only in More", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
-    assert.ok(home.indexOf("TonHomeBanners") < home.indexOf("Tools for Solana"));
-    assert.ok(home.indexOf("Tools for Solana") < home.indexOf("<TonHomeMarket onNative"));
-    assert.ok(home.indexOf("ton-sol-to-ton-entry") < home.indexOf("Tools for Solana"));
+    const banners = readFileSync(new URL("../../components/vela/explore-banners.tsx", import.meta.url), "utf8");
+    // Exactly the three primary actions use the local gold button; USDT Send stays plain.
+    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 3);
+    assert.match(home, /#e0b86a/);
+    assert.match(home, /text-black/);
+    assert.match(home, /focus-visible:outline-2/);
+    assert.match(home, /data-testid="ton-usdt-send-entry" className="min-h-10 shrink-0 rounded-control border border-line/);
+    // Neither card is advertised on TON Home.
+    assert.doesNotMatch(home, /Tools for Solana|ton-assets-entry/);
+    assert.doesNotMatch(banners, /Your keys stay on your phone|ton-safety-banner|TON_SAFETY_BANNER/);
+    // Features and destinations stay, in More.
     const page = readFileSync(new URL("../../components/vela/telegram-assets.tsx", import.meta.url), "utf8");
     assert.match(page, /title="Tools for Solana"/);
     assert.match(page, /art="sol-to-ton"/);
     assert.match(page, /art="swap"/);
     const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
-    assert.match(more, /title="Tools for Solana"/);
+    assert.match(more, /title="Tools for Solana"[^>]*onClick=\{\(\) => setMore\("assets"\)\}/);
+    assert.match(more, /title="Recovery & security"[\s\S]*?onClick=\{\(\) => setMore\("security"\)\}/);
   });
 });
