@@ -1,0 +1,42 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { createFileRoute } from "@tanstack/react-router";
+import { getRateStore, rateLimitIp } from "@/lib/rate-store";
+import { loadTelegramTonMarket } from "@/lib/telegram/ton-market.server";
+
+/**
+ * GET /api/telegram-ton-market?tab=trending|top|surge
+ * The Telegram Mini App's expanded TON Market list only. The web/dApp Market
+ * keeps /api/market-coins and its Instaswap-swappable filter, unchanged.
+ * Public prices, nothing about the user is read or sent upstream. 60/min per IP;
+ * the feed itself is server-cached, so this only stops hammering.
+ */
+export async function handleTelegramTonMarket(request: Request, now = Date.now()): Promise<Response> {
+  const ip = rateLimitIp(request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown");
+  const rate = await getRateStore().consume(now, [{ key: `tgtonmarket:${ip}`, limit: 60, windowMs: 60_000 }]);
+  if (!rate.ok) {
+    return Response.json(
+      { network: "ton", tab: "trending", coins: [], networks: [], updatedAt: now, stale: false, unavailable: true, sources: [] },
+      { status: 429, headers: { "cache-control": "no-store" } },
+    );
+  }
+  const url = new URL(request.url);
+  try {
+    const feed = await loadTelegramTonMarket(url.searchParams.get("tab") ?? "trending");
+    return Response.json(feed, {
+      headers: { "cache-control": "public, max-age=30, s-maxage=60, stale-while-revalidate=120" },
+    });
+  } catch {
+    return Response.json(
+      { network: "ton", tab: "trending", coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] },
+      { status: 200, headers: { "cache-control": "no-store" } },
+    );
+  }
+}
+
+export const Route = createFileRoute("/api/telegram-ton-market")({
+  server: {
+    handlers: {
+      GET: async ({ request }) => handleTelegramTonMarket(request),
+    },
+  },
+});

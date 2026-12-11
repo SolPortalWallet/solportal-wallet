@@ -2,10 +2,12 @@
 /**
  * Telegram Market policy. Telegram gets its own TON-first Market, never the web's
  * multichain board: the Market tab is TON only, and Solana prices live secondarily
- * under Assets. The data is the existing cached /api/market-coins feed (GeckoTerminal,
- * DexScreener when that is empty, Instaswap catalog for the off-Solana list), asked for
- * one network at a time and filtered again here by network + contract, so a feed that
- * ever came back mixed still cannot put another chain on the screen.
+ * under Assets. TON reads its own expanded feed (/api/telegram-ton-market: the same
+ * GeckoTerminal TON pools without the web's Instaswap-swappable filter, because
+ * jettons here are read-only); Solana still reads the shared /api/market-coins feed.
+ * The web/dApp Market is unchanged. Either way the list is filtered again here by
+ * network + contract, so a feed that ever came back mixed still cannot put another
+ * chain on the screen.
  *
  * Jetton balances and TON token swaps are not shipped, so TON tokens are read-only
  * prices: no Buy or Swap button, no external DEX link. Native TON goes to TON Home,
@@ -19,9 +21,13 @@ export type TelegramMarketNetwork = "ton" | "sol";
 /** The Market tab in Telegram always opens on TON. Solana is only reached from Assets. */
 export const TELEGRAM_MARKET_DEFAULT: TelegramMarketNetwork = "ton";
 
-/** Feed URL for one network. Never "all": Telegram never asks for the multichain board. */
+/**
+ * Feed URL for one network. Never "all": Telegram never asks for the multichain board.
+ * TON has its own expanded endpoint; Solana keeps the shared feed, exactly as the web reads it.
+ */
 export function telegramMarketUrl(network: TelegramMarketNetwork, tab: string): string {
-  return `/api/market-coins?network=${network}&tab=${encodeURIComponent(tab)}`;
+  if (network === "ton") return `/api/telegram-ton-market?tab=${encodeURIComponent(tab)}`;
+  return `/api/market-coins?network=sol&tab=${encodeURIComponent(tab)}`;
 }
 
 /**
@@ -100,4 +106,41 @@ export const TON_HOME_MARKET_SEARCH_LIMIT = 20;
 export function tonHomeMarketRows(coins: readonly MarketCoin[], query: string): MarketCoin[] {
   const rows = sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(coins, "ton"), query), "ton", "popularity", "24h");
   return rows.slice(0, query.trim() ? TON_HOME_MARKET_SEARCH_LIMIT : TON_HOME_MARKET_LIMIT);
+}
+
+/**
+ * The one secondary row under the TON Home Market: "Your other assets", the user's
+ * own SOL. TON coins, rankings and search come first and are never mixed with it;
+ * the row sits below a divider, only for an unlocked wallet with a Solana account
+ * (a private-key wallet counts, it has one), and never during a TON search. Locked,
+ * loading and no-wallet states get no section at all, so no balance or address can
+ * leak. A tap goes to Assets, never a swap, a Buy button or a link out.
+ */
+export const SOL_HOME_ROW_ACTION = "assets" as const;
+/** Wrapped SOL mint: the price feed is asked by mint, never by symbol. */
+export const SOL_HOME_MINT = "So11111111111111111111111111111111111111112";
+/** A quote older than this is not shown as a live price. */
+export const SOL_HOME_QUOTE_MAX_AGE_MS = 5 * 60_000;
+
+export function showSolHomeRow(input: { query: string; unlocked: boolean; solAddress: string | null }): boolean {
+  return !input.query.trim() && input.unlocked && Boolean(input.solAddress);
+}
+
+export type SolHomeQuote = { priceUsd: number | null; change24hPct: number | null };
+
+/**
+ * The SOL quote from the existing /api/prices answer, or nulls said plainly:
+ * a missing, broken, non-positive or too-old price is unavailable, never a
+ * stale number dressed as live. The 24h change only rides along with a real price.
+ */
+export function solHomeQuote(body: unknown, now = Date.now()): SolHomeQuote {
+  const none: SolHomeQuote = { priceUsd: null, change24hPct: null };
+  if (!body || typeof body !== "object") return none;
+  const root = body as { at?: unknown; prices?: Record<string, { priceUsd?: unknown; change24hPct?: unknown }> };
+  if (typeof root.at === "number" && now - root.at > SOL_HOME_QUOTE_MAX_AGE_MS) return none;
+  const quote = root.prices?.[SOL_HOME_MINT];
+  const price = quote?.priceUsd;
+  if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return none;
+  const change = quote?.change24hPct;
+  return { priceUsd: price, change24hPct: typeof change === "number" && Number.isFinite(change) ? change : null };
 }

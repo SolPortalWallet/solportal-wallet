@@ -1,0 +1,134 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Expanded TON Market list for Telegram only.
+ *
+ * The web/dApp Market keeps its existing rule (lib/vela/market-feed.server.ts):
+ * off Solana a coin only shows when Instaswap can swap to it, because a web tap
+ * opens the cross-chain sheet. Telegram jettons are read-only prices, so that
+ * filter only made the TON list short for no safety gain. This module parses the
+ * same GeckoTerminal TON pools without the Instaswap filter and applies its own
+ * quality floor instead. It is only reachable through /api/telegram-ton-market;
+ * nothing here is imported by the web Market, the dApp, or the extension.
+ *
+ * Identity is network + contract, never symbol. One row per contract, from its
+ * most liquid pool. No row is marked verified, no cross-chain target is ever set,
+ * and there is no sparkline series: real icon, price and 24h change only.
+ */
+import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
+import type { MarketCoin } from "@/lib/vela/market-coins";
+
+/** Quality floor so dead or dust pools do not flood the list. Prices only, so the bar is about a real market existing, not about safety. */
+export const TON_MARKET_MIN_LIQUIDITY_USD = 1_000;
+export const TON_MARKET_MIN_VOLUME_24H_USD = 100;
+/** Sanity bounds: a pool quoting past these is broken data, not a coin. */
+export const TON_MARKET_MAX_PRICE_USD = 1_000_000_000;
+export const TON_MARKET_MAX_CHANGE_24H_PCT = 10_000;
+/** Hard cap on rows one feed answer carries (native TON plus jettons). */
+export const TON_MARKET_LIMIT = 60;
+
+function num(value: unknown): number | null {
+  const n = asNumber(value);
+  return n !== null && Number.isFinite(n) ? n : null;
+}
+
+function txnCount(node: Record<string, unknown> | null): number | null {
+  if (!node) return null;
+  const buys = asNumber(node.buys);
+  const sells = asNumber(node.sells);
+  if (buys === null && sells === null) return null;
+  return (buys ?? 0) + (sells ?? 0);
+}
+
+type PoolRow = { coin: MarketCoin; liquidityUsd: number };
+
+/** One GeckoTerminal pools page (`include=base_token`) as quality-checked TON rows, before de-duplication. */
+function parseTonPoolsPage(payload: unknown, rankOffset: number): PoolRow[] {
+  const root = asRecord(payload);
+  const tokens = new Map<string, Record<string, unknown>>();
+  for (const item of asArray(root?.included)) {
+    const rec = asRecord(item);
+    if (asString(rec?.type) !== "token") continue;
+    const id = asString(rec?.id);
+    const attrs = asRecord(rec?.attributes);
+    if (id && attrs) tokens.set(id, attrs);
+  }
+  const rows: PoolRow[] = [];
+  let rank = rankOffset;
+  for (const item of asArray(root?.data)) {
+    const attrs = asRecord(asRecord(item)?.attributes);
+    const rel = asRecord(asRecord(item)?.relationships);
+    rank += 1;
+    if (!attrs) continue;
+    const baseId = asString(asRecord(asRecord(rel?.base_token)?.data)?.id);
+    const token = baseId ? tokens.get(baseId) : undefined;
+    const address = asString(token?.address);
+    if (!address) continue;
+    const priceUsd = num(attrs.base_token_price_usd);
+    const liquidityUsd = num(attrs.reserve_in_usd);
+    const vol = asRecord(attrs.volume_usd);
+    const volume24hUsd = num(vol?.h24);
+    const change = asRecord(attrs.price_change_percentage);
+    const change24hPct = num(change?.h24);
+    if (priceUsd === null || priceUsd <= 0 || priceUsd > TON_MARKET_MAX_PRICE_USD) continue;
+    if (liquidityUsd === null || liquidityUsd < TON_MARKET_MIN_LIQUIDITY_USD) continue;
+    if (volume24hUsd === null || volume24hUsd < TON_MARKET_MIN_VOLUME_24H_USD) continue;
+    if (change24hPct !== null && Math.abs(change24hPct) > TON_MARKET_MAX_CHANGE_24H_PCT) continue;
+    const symbol = (asString(token?.symbol) ?? "?").toUpperCase();
+    const tx = asRecord(attrs.transactions);
+    rows.push({
+      liquidityUsd,
+      coin: {
+        id: `ton:${address.toLowerCase()}`,
+        network: "ton",
+        address,
+        symbol,
+        name: asString(token?.name) ?? symbol,
+        image: httpImageUrl(token?.image_url),
+        decimals: num(token?.decimals),
+        verified: false,
+        priceUsd,
+        change1hPct: num(change?.h1),
+        change24hPct,
+        volume1hUsd: num(vol?.h1),
+        volume24hUsd,
+        marketCapUsd: num(attrs.market_cap_usd) ?? num(attrs.fdv_usd),
+        txns1h: txnCount(asRecord(tx?.h1)),
+        txns24h: txnCount(asRecord(tx?.h24)),
+        xchainTarget: null,
+        native: false,
+        rank: rank - 1,
+      },
+    });
+  }
+  return rows;
+}
+
+/**
+ * Jettons from one or more GeckoTerminal TON pages: quality floor applied, one row
+ * per contract from its most liquid pool (the earlier source rank is kept, so
+ * Trending/Top/Surge ordering still comes from the source list).
+ */
+export function expandedTonJettons(payloads: readonly unknown[]): MarketCoin[] {
+  const best = new Map<string, PoolRow>();
+  payloads.forEach((payload, page) => {
+    for (const row of parseTonPoolsPage(payload, page * 100)) {
+      const prev = best.get(row.coin.id);
+      if (!prev) best.set(row.coin.id, row);
+      else if (row.liquidityUsd > prev.liquidityUsd) {
+        best.set(row.coin.id, { ...row, coin: { ...row.coin, rank: Math.min(prev.coin.rank, row.coin.rank) } });
+      }
+    }
+  });
+  return [...best.values()].map((row) => row.coin).sort((a, b) => a.rank - b.rank);
+}
+
+/**
+ * The Telegram TON list: native TON first when the shared feed has it (its
+ * cross-chain target stripped, like every Telegram row), then the expanded
+ * jettons. A jetton can never take the native slot, whatever its symbol says.
+ */
+export function telegramTonMarketCoins(native: MarketCoin | null, jettons: readonly MarketCoin[]): MarketCoin[] {
+  const rows = jettons.filter((coin) => coin.network === "ton" && !coin.native && coin.address);
+  const head = native && native.network === "ton" && native.native ? [{ ...native, xchainTarget: null }] : [];
+  return [...head, ...rows].slice(0, TON_MARKET_LIMIT);
+}

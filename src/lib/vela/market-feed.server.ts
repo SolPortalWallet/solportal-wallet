@@ -92,11 +92,21 @@ async function loadIndex(): Promise<InstaswapIndex | null> {
   return listInflight;
 }
 
-function geckoUrl(slug: string, tab: MarketTab): string {
+/**
+ * Fixed GeckoTerminal pools URL for a known slug, tab and page. Exported for the
+ * Telegram-only TON feed, which reads a second page of the same list; the slug is
+ * always a fixed map value and the page a small integer, never raw user input.
+ */
+export function geckoUrl(slug: string, tab: MarketTab, page = 1): string {
   const base = `${GECKO}/${slug}`;
-  if (tab === "top") return `${base}/pools?include=base_token&page=1&sort=h24_volume_usd_desc`;
-  if (tab === "surge") return `${base}/pools?include=base_token&page=1&sort=h24_price_change_percentage_desc`;
-  return `${base}/trending_pools?include=base_token&page=1&duration=1h`;
+  if (tab === "top") return `${base}/pools?include=base_token&page=${page}&sort=h24_volume_usd_desc`;
+  if (tab === "surge") return `${base}/pools?include=base_token&page=${page}&sort=h24_price_change_percentage_desc`;
+  return `${base}/trending_pools?include=base_token&page=${page}&duration=1h`;
+}
+
+/** The cached first GeckoTerminal page this feed already loads, shared so Telegram does not refetch it. */
+export function loadGeckoFirstPage(slug: string, tab: MarketTab): Promise<unknown | null> {
+  return loadGecko(slug, tab);
 }
 
 async function loadGecko(slug: string, tab: MarketTab): Promise<unknown | null> {
