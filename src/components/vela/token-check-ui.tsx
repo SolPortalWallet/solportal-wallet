@@ -161,7 +161,7 @@ export function ReasonList({ reasons, detailed }: { reasons: TokenCheckReason[];
               <Icon className={`mt-0.5 size-4 shrink-0 ${cls}`} aria-hidden />
             )}
             <span className="min-w-0 pt-0.5 text-sm text-pretty">
-              <span className="font-semibold break-words text-fg">{r.title}</span>
+              <span className="font-bold break-words text-fg">{r.title}</span>
               {detailed ? <span className="mt-0.5 block max-w-3xl text-[13px] leading-relaxed break-words text-muted">{r.detail}</span> : null}
             </span>
           </li>
@@ -196,7 +196,7 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
           <span className="min-w-0 text-pretty">Token Check unavailable. {state.message}</span>
         </span>
         {state.retryable ? (
-          <button type="button" onClick={onRetry} className="shrink-0 text-xs font-medium text-accent">
+          <button type="button" onClick={onRetry} className="shrink-0 text-xs font-semibold text-accent">
             Retry
           </button>
         ) : null}
@@ -214,12 +214,12 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
         </span>
         <span className="min-w-0 flex-1">
           <span className="flex min-w-0 items-center gap-2">
-            <span className={`truncate text-sm font-semibold ${style.text}`}>{verdict.label}</span>
+            <span className={`truncate text-sm font-bold ${style.text}`}>{verdict.label}</span>
             <span className="shrink-0 font-mono text-[10px] tracking-[0.14em] text-muted uppercase">Token Check</span>
           </span>
           <span className="block truncate text-xs text-muted">{verdict.reasons[0]?.title ?? verdict.summary}</span>
         </span>
-        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-medium text-accent">
+        <span className="inline-flex shrink-0 items-center gap-0.5 text-xs font-semibold text-accent">
           See details
           <ChevronRight className="size-3.5" aria-hidden />
         </span>
@@ -234,8 +234,8 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
     <div className="tc-stat min-w-0 p-3.5 sm:p-4">
-      <p className="font-mono text-[10px] leading-snug font-medium tracking-[0.14em] text-muted uppercase">{label}</p>
-      <p className="mt-1.5 text-lg font-semibold tracking-tight break-words tabular-nums">{value}</p>
+      <p className="font-mono text-[10px] leading-snug font-semibold tracking-[0.14em] text-muted uppercase">{label}</p>
+      <p className="mt-1.5 text-lg font-bold tracking-tight break-words tabular-nums">{value}</p>
       {sub ? <p className="mt-0.5 text-[11px] leading-snug text-pretty text-muted">{sub}</p> : null}
     </div>
   );
@@ -278,7 +278,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const sells = pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
   const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
   return (
-    <div className={compact ? "space-y-3.5" : "space-y-4 sm:space-y-5"}>
+    <div className={`tc-type ${compact ? "space-y-3.5" : "space-y-4 sm:space-y-5"}`}>
       {/*
         One instrument: identity and verdict share the top band, then the Trap Map runs the full
         width underneath. TrapMapInstrument carries its own evidence list, so squeezing it into a
@@ -290,11 +290,11 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
             <TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} compact={compact} />
             <div className="min-w-0">
               <p className="tc-eyebrow">Token Check report</p>
-              <h2 className={`mt-1.5 font-semibold tracking-[-0.02em] break-words text-balance ${compact ? "text-xl" : "text-2xl sm:text-[32px] sm:leading-[1.1]"}`}>
+              <h2 className={`mt-1.5 font-bold tracking-[-0.02em] break-words text-balance ${compact ? "text-xl" : "text-2xl sm:text-[32px] sm:leading-[1.1]"}`}>
                 {data.name ?? "Unknown token"}
               </h2>
               <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted">
-                {data.symbol ? <span className="max-w-full truncate font-medium text-accent">{data.symbol}</span> : null}
+                {data.symbol ? <span className="max-w-full truncate font-semibold text-accent">{data.symbol}</span> : null}
                 <span title={data.address}>{shortAddr(data.address)}</span>
                 {data.priceUsd !== null ? <span className="tabular-nums text-fg/85">{priceText(data.priceUsd)}</span> : null}
               </p>
@@ -308,7 +308,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
               </span>
               <div className="min-w-0 pt-0.5">
                 <p className="tc-eyebrow">Verdict</p>
-                <p className={`mt-1 font-semibold tracking-tight break-words ${style.text} ${compact ? "text-xl" : "text-2xl sm:text-[28px] sm:leading-[1.15]"}`}>{verdict.label}</p>
+                <p className={`mt-1 font-bold tracking-tight break-words ${style.text} ${compact ? "text-xl" : "text-2xl sm:text-[28px] sm:leading-[1.15]"}`}>{verdict.label}</p>
                 <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-pretty text-fg/85">{verdict.summary}</p>
               </div>
             </div>
@@ -319,6 +319,17 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         <div className={compact ? "mt-5" : "mt-7 sm:mt-8"}>
           <TrapMapInstrument result={result} now={now} compact={compact} />
         </div>
+        {!compact ? (
+          <div className="mt-6 flex flex-col gap-3 border-t border-accent/15 pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
+            <div className="min-w-0">
+              <p className="tc-eyebrow">Share the verdict</p>
+              <CoinGeckoAttribution className="mt-1.5" />
+            </div>
+            <div className="w-full shrink-0 sm:w-96">
+              <ShareVerdict result={result} primary />
+            </div>
+          </div>
+        ) : null}
       </section>
 
       <TokenCheckVisuals result={result} now={now} compact={compact} includeTrapMap={false} />
@@ -340,7 +351,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       {verdict.reasons.length ? (
         <section className={`tc-panel ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="Why Token Check gave this verdict">
           <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">Why this verdict</h3>
+            <h3 className="text-lg font-bold tracking-tight">Why this verdict</h3>
             <p className="tc-eyebrow">The evidence</p>
           </div>
           <div className="tc-rule mt-3 mb-2" aria-hidden="true" />
@@ -382,7 +393,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                       {String(i + 1).padStart(2, "0")}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-medium" title={p.name}>
+                      <span className="block truncate font-semibold" title={p.name}>
                         {p.name}
                       </span>
                       <span className="mt-0.5 block truncate text-[11px] text-muted">
@@ -391,7 +402,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                       </span>
                     </span>
                     <span className="shrink-0 text-right tabular-nums">
-                      <span className="block font-semibold">{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</span>
+                      <span className="block font-bold">{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</span>
                       <span className="block text-[11px] text-muted">liquidity</span>
                     </span>
                   </li>
@@ -410,7 +421,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                       <span className="min-w-0 truncate font-mono text-xs" title={h.address}>
                         {h.label ?? shortAddr(h.address)}
                       </span>
-                      <span className="shrink-0 font-medium tabular-nums">{pctText(h.pct)}</span>
+                      <span className="shrink-0 font-semibold tabular-nums">{pctText(h.pct)}</span>
                     </span>
                     <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
                       <span className="block h-full rounded-full bg-accent/70" style={{ width: `${Math.max(0, Math.min(100, h.pct))}%` }} />
@@ -458,7 +469,7 @@ export function TokenCheckSheet({ result, onClose }: { result: TokenCheckRespons
       <TokenCheckReport result={result} compact />
       <a
         href={`/token-check?address=${encodeURIComponent(result.address)}`}
-        className="tc-panel mt-3.5 flex h-12 items-center justify-center gap-1 px-4 text-center text-sm font-semibold text-accent"
+        className="tc-panel mt-3.5 flex h-12 items-center justify-center gap-1 px-4 text-center text-sm font-bold text-accent"
       >
         Open full Token Check page
         <ChevronRight className="size-4" aria-hidden />
@@ -479,7 +490,7 @@ export function HighRiskConfirm({ result, onCancel, onConfirm }: { result: Token
         </span>
         <div className="min-w-0">
           <p className="tc-eyebrow">Token Check</p>
-          <h2 className="mt-0.5 text-xl font-semibold tracking-tight break-words text-danger">High risk: {symbol}</h2>
+          <h2 className="mt-0.5 text-xl font-bold tracking-tight break-words text-danger">High risk: {symbol}</h2>
         </div>
       </div>
       <p className="mt-3 text-sm text-pretty text-muted">Token Check found serious warning signs. Read them before you swap.</p>
@@ -492,7 +503,7 @@ export function HighRiskConfirm({ result, onCancel, onConfirm }: { result: Token
         I understand I could lose everything I swap into {symbol}.
       </label>
       <div className="mt-4 grid grid-cols-2 gap-2">
-        <button type="button" onClick={onCancel} className="h-12 rounded-control border border-line text-base font-semibold">
+        <button type="button" onClick={onCancel} className="h-12 rounded-control border border-line text-base font-bold">
           Go back
         </button>
         <DangerButton disabled={!ack} onClick={onConfirm}>
