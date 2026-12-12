@@ -66,6 +66,25 @@ export type DappRequestMsg = { type: "dapp:request"; id: string; params: DappPar
 /** Service worker -> content script (tabs.sendMessage) */
 export type DappResultMsg = { type: "dapp:result"; id: string; ok: boolean; result?: unknown; error?: WalletError };
 
+export type SignAndSendOptions = Extract<DappParams, { method: "solana:signAndSendTransaction" }>["options"];
+
+/**
+ * Audit hardening (2026-12-12): a dApp does not get to turn off RPC preflight.
+ * SolPortal has already simulated the exact transaction for approval; preflight is
+ * the independent last check before broadcast. Other caller options are bounded
+ * because protocol input crosses an untrusted page boundary.
+ */
+export function forcedSendOptions(options: SignAndSendOptions) {
+  const retries = options?.maxRetries;
+  const slot = options?.minContextSlot;
+  return {
+    skipPreflight: false,
+    maxRetries: Number.isSafeInteger(retries) ? Math.min(5, Math.max(0, retries as number)) : undefined,
+    preflightCommitment: "confirmed" as const,
+    minContextSlot: Number.isSafeInteger(slot) && (slot as number) >= 0 ? slot : undefined,
+  };
+}
+
 /** Chains SolPortal knows (whether a request may run also depends on the selected network: see checkChain). */
 export function isKnownChain(chain: string | undefined): boolean {
   return chain === undefined || chain === DEVNET_CHAIN || chain === MAINNET_CHAIN;

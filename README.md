@@ -118,7 +118,7 @@ CoinGecko on-chain data is the whole product. All calls are server-side to **Meg
 
 Status: **implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set**. This repo does not state whether any given deployment has it set.
 
-**Mainnet wallet → SOL to GRAM** swaps SOL for native GRAM delivered to the user's own TON wallet (Telegram Wallet, Tonkeeper, the wallet linked to a TON game). It runs on the Instaswap walletless API (v1.15; overview at https://instaswap.com/docs#api-integration, full reference in the Partners Dashboard) and stays non-custodial: SolPortal only signs a plain SOL Send.
+**Mainnet wallet → SOL to GRAM** swaps SOL for native GRAM delivered to the user's own TON wallet (Telegram Wallet, Tonkeeper, the wallet linked to a TON game). It runs on the Instaswap walletless API (v1.15; overview at https://instaswap.com/docs#api-integration, full reference in the Partners Dashboard). SolPortal never holds the user's keys and only signs a plain SOL Send, but the swap itself is not custody-free end to end: Instaswap receives and holds the deposit until it delivers or refunds it.
 
 How it works:
 

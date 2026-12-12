@@ -142,7 +142,7 @@ export async function loadTokenLinks(mint: string): Promise<TokenLinks> {
   if (hit && now - hit.at < LINKS_TTL_MS) return hit.value;
   const empty: TokenLinks = { website: null, x: null, telegram: null, discord: null };
   try {
-    const res = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${encodeURIComponent(mint)}`);
+    const res = await fetch(`https://api.dexscreener.com/tokens/v1/solana/${encodeURIComponent(mint)}`, { signal: AbortSignal.timeout(8_000) });
     if (!res.ok) return hit?.value ?? empty;
     const pairs = (await res.json()) as Array<{ info?: { websites?: Array<{ url?: string }>; socials?: Array<{ type?: string; url?: string }> } }>;
     const info = pairs.find((pair) => pair.info)?.info;
@@ -153,6 +153,7 @@ export async function loadTokenLinks(mint: string): Promise<TokenLinks> {
       telegram: social("telegram"),
       discord: social("discord"),
     };
+    if (linksCache.size >= 1_000 && !linksCache.has(mint)) linksCache.delete(linksCache.keys().next().value!);
     linksCache.set(mint, { at: now, value });
     return value;
   } catch {

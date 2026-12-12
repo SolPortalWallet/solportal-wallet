@@ -17,6 +17,7 @@ import {
 import {
   AUTO_LOCK_MINUTES,
   ERR,
+  forcedSendOptions,
   isDappParams,
   type DappParams,
   type DappResultMsg,
@@ -453,13 +454,7 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
       return { signedTransactions: params.transactions.map((t) => toB64(signTx(fromB64(t), kp))) };
     case "solana:signAndSendTransaction": {
       const signed = signTx(fromB64(params.transaction), kp);
-      const sig = await connection.sendRawTransaction(signed, {
-        skipPreflight: params.options?.skipPreflight,
-        maxRetries: params.options?.maxRetries,
-        preflightCommitment:
-          (params.options?.preflightCommitment as "confirmed" | undefined) ?? "confirmed",
-        minContextSlot: params.options?.minContextSlot,
-      });
+      const sig = await connection.sendRawTransaction(signed, forcedSendOptions(params.options));
       return { signature: sig };
     }
     default:
