@@ -283,6 +283,9 @@ function MoreRoot() {
 
 
         <SettingsGroup title="Wallet">
+          {show.jettonCheck ? (
+            <SettingsRow art="tokencheck" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} />
+          ) : null}
           {show.assetsEntry ? (
             <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
           ) : null}

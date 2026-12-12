@@ -279,7 +279,12 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
         </h2>
         <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
         <p className="mt-3 text-[15px] leading-relaxed text-muted">{jettonSheetCopy(coin)}</p>
-        <button type="button" onClick={onClose} className="mt-4 h-11 w-full text-sm text-muted">
+        {coin.address?.length === 48 ? (
+          <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-4 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black">
+            Jetton Check
+          </button>
+        ) : null}
+        <button type="button" onClick={onClose} className="mt-2 h-11 w-full text-sm text-muted">
           Close
         </button>
       </div>
