@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, CreditCard, Search, X } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -585,9 +586,10 @@ export function Collectibles({
         <ul className="mt-3 flex gap-3 overflow-x-auto pb-2">
           {items.map((nft) => (
             <li key={nft.id} className="w-36 shrink-0">
-              {nft.image ? (
+              {privateImageSrc(nft.image) ? (
                 <img
-                  src={nft.image}
+                  src={privateImageSrc(nft.image)!}
+                  referrerPolicy="no-referrer"
                   alt=""
                   className="h-36 w-36 rounded-card border border-line object-cover"
                 />

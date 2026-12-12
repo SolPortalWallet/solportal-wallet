@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Search, X } from "lucide-react";
 import { formatAmt } from "@/lib/vela/format";
@@ -518,11 +519,11 @@ function useSolHomeRow(address: string | null): { balanceText: string; quote: So
 
 /** Coin picture from the feed row itself, never a symbol lookup: symbols collide across chains. */
 function CoinMark({ symbol, src }: { symbol: string; src: string | null }) {
-  const image = useRetryingImage(src);
+  const image = useRetryingImage(privateImageSrc(src));
   return (
     <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2 text-xs font-semibold text-accent">
       {image.src && !image.failed ? (
-        <img key={image.attempt} src={image.src} alt="" loading={src?.startsWith("/") ? "eager" : "lazy"} decoding="async" className="size-full object-cover" onError={image.onError} />
+        <img key={image.attempt} src={image.src} alt="" loading={src?.startsWith("/") ? "eager" : "lazy"} decoding="async" referrerPolicy="no-referrer" className="size-full object-cover" onError={image.onError} />
       ) : (
         symbol.slice(0, 2)
       )}

@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useState } from "react";
 import { BadgeCheck, ExternalLink, Search, X } from "lucide-react";
 import { formatUsd, formatWhen } from "@/lib/vela/format";
@@ -189,7 +190,7 @@ function NewsTicker() {
 function NewsPicture({ item, className }: { item: Headline; className: string }) {
   const host = hostOf(item.url);
   const favicon = host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : null;
-  const candidates = [item.image ?? null, favicon].filter((src): src is string => Boolean(src));
+  const candidates = [item.image ?? null, favicon].map(privateImageSrc).filter((src): src is string => Boolean(src));
   const [attempt, setAttempt] = useState(0);
   const src = candidates[attempt];
   return (
@@ -199,7 +200,8 @@ function NewsPicture({ item, className }: { item: Headline; className: string })
           src={src}
           alt=""
           loading="lazy"
-          className={src === favicon ? "size-8 rounded-md" : "size-full object-cover"}
+          referrerPolicy="no-referrer"
+          className={src === privateImageSrc(favicon) ? "size-8 rounded-md" : "size-full object-cover"}
           onError={() => setAttempt((value) => value + 1)}
         />
       ) : null}
@@ -219,7 +221,7 @@ function ArticleSheet({ item, onClose }: { item: Headline; onClose: () => void }
         onClick={(event) => event.stopPropagation()}
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
-        {item.image ? <img src={item.image} alt="" className="aspect-video w-full rounded-card border border-line object-cover" /> : null}
+        {privateImageSrc(item.image) ? <img src={privateImageSrc(item.image)!} referrerPolicy="no-referrer" alt="" className="aspect-video w-full rounded-card border border-line object-cover" /> : null}
         <p className="mt-4 text-xs text-muted">
           {item.source}
           {item.publishedAt ? ` · ${formatWhen(item.publishedAt)}` : ""}

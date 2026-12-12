@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useState } from "react";
 import { hostOf } from "@/lib/vela/explore-search";
 import { initialsOf } from "@/lib/vela/discover";
@@ -64,10 +65,10 @@ function NewsRow({ item }: { item: Headline }) {
 function NewsThumb({ item }: { item: Headline }) {
   const host = hostOf(item.url);
   const favicon = host ? `https://www.google.com/s2/favicons?domain=${host}&sz=128` : null;
-  const candidates = [item.image ?? null, favicon].filter((src): src is string => Boolean(src));
+  const candidates = [item.image ?? null, favicon].map(privateImageSrc).filter((src): src is string => Boolean(src));
   const [attempt, setAttempt] = useState(0);
   const src = candidates[attempt];
-  const isFavicon = src !== undefined && src === favicon;
+  const isFavicon = src !== undefined && src === privateImageSrc(favicon);
   return (
     <span className="grid size-16 shrink-0 place-items-center overflow-hidden rounded-xl border border-line bg-surface-2">
       {src ? (
@@ -75,6 +76,7 @@ function NewsThumb({ item }: { item: Headline }) {
           src={src}
           alt=""
           loading="lazy"
+          referrerPolicy="no-referrer"
           className={isFavicon ? "size-8 rounded-md" : "size-full object-cover"}
           onError={() => setAttempt((value) => value + 1)}
         />

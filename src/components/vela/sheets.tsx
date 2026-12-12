@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useState } from "react";
 import { BackupSheet } from "@/components/vela/backup";
 import { ShieldAlert } from "lucide-react";
@@ -370,8 +371,9 @@ function ConnectSheet({ dappId, next }: { dappId: string; next: TxIntent | { red
 }
 
 export function NftArt({ nft, className }: { nft: { image?: string | null; pattern?: string }; className?: string }) {
-  return nft.image ? (
-    <img src={nft.image} alt="" className={`border border-line object-cover ${className ?? ""}`} />
+  const image = privateImageSrc(nft.image);
+  return image ? (
+    <img src={image} referrerPolicy="no-referrer" alt="" className={`border border-line object-cover ${className ?? ""}`} />
   ) : (
     <div className={`border border-line ${nft.pattern ?? "bg-surface-2"} ${className ?? ""}`} />
   );

@@ -5,6 +5,7 @@
  * Same transactions and same 2% fee as the Mainnet Incinerator; no SolPortal wallet needed.
  * Nothing is signed until the user approves in their own wallet. Currently in beta.
  */
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
@@ -250,8 +251,8 @@ export function ExternalIncineratorView() {
                       onClick={() => void connect(w)}
                       className="flex h-14 w-full items-center gap-3 rounded-control border border-white/15 bg-black/40 px-4 text-left text-base font-bold transition hover:border-[#e0b86a] disabled:opacity-50"
                     >
-                      {w.icon ? (
-                        <img src={w.icon} alt="" className="size-8 rounded-lg" />
+                      {privateImageSrc(w.icon) ? (
+                        <img src={privateImageSrc(w.icon)!} referrerPolicy="no-referrer" alt="" className="size-8 rounded-lg" />
                       ) : (
                         <WalletIcon className="size-7 text-[#e0b86a]" aria-hidden />
                       )}
@@ -453,8 +454,8 @@ function ConnectedPanel({
       aria-label="Incinerator"
     >
       <div className="flex items-center gap-3">
-        {wallet.icon ? (
-          <img src={wallet.icon} alt="" className="size-9 rounded-lg" />
+        {privateImageSrc(wallet.icon) ? (
+          <img src={privateImageSrc(wallet.icon)!} referrerPolicy="no-referrer" alt="" className="size-9 rounded-lg" />
         ) : (
           <WalletIcon className="size-8 text-[#e0b86a]" aria-hidden />
         )}

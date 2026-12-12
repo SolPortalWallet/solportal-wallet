@@ -4,6 +4,7 @@
  * Revoke / Withdraw stake / Claim ticket transactions. The scan itself stays read-only; nothing here runs
  * unless the user connects a wallet, and every action is only offered when that wallet IS the scanned address.
  */
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useRef, useState } from "react";
 import { Check, LogOut, Wallet as WalletIcon, X } from "lucide-react";
 import {
@@ -61,7 +62,7 @@ export function XrayOwnerConnect({
     return (
       <div className="xray-glass rounded-card p-4" aria-label="Connected wallet">
         <div className="flex items-center gap-3">
-          {connected.icon ? <img src={connected.icon} alt="" className="size-8 rounded-lg" /> : <WalletIcon className="size-7 text-accent" aria-hidden />}
+          {privateImageSrc(connected.icon) ? <img src={privateImageSrc(connected.icon)!} referrerPolicy="no-referrer" alt="" className="size-8 rounded-lg" /> : <WalletIcon className="size-7 text-accent" aria-hidden />}
           <div className="min-w-0 flex-1">
             <p className="text-[15px] font-semibold">{connected.name} connected</p>
             <p className="font-mono text-xs text-muted">{truncateAddress(connected.address)}</p>
@@ -98,7 +99,7 @@ export function XrayOwnerConnect({
                 onClick={() => void connect(w)}
                 className="flex h-11 w-full items-center gap-3 rounded-control border border-white/12 bg-black/30 px-3 text-left text-sm font-semibold transition hover:border-accent/50 disabled:opacity-50"
               >
-                {w.icon ? <img src={w.icon} alt="" className="size-6 rounded-md" /> : <WalletIcon className="size-5 text-accent" aria-hidden />}
+                {privateImageSrc(w.icon) ? <img src={privateImageSrc(w.icon)!} referrerPolicy="no-referrer" alt="" className="size-6 rounded-md" /> : <WalletIcon className="size-5 text-accent" aria-hidden />}
                 <span className="flex-1">{w.name}</span>
                 <span className="text-xs text-accent">{busy === w.name ? "Connecting…" : "Connect"}</span>
               </button>

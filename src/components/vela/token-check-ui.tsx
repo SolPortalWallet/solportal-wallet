@@ -4,6 +4,7 @@
  * Shared by the Swap screen (compact card + details sheet + high-risk confirm) and the standalone /token-check page.
  * Every surface that shows CoinGecko data renders <CoinGeckoAttribution />.
  */
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useState } from "react";
 import { AlertTriangle, CheckCircle2, ChevronRight, Info, ShieldAlert, ShieldCheck, ShieldQuestion, XCircle } from "lucide-react";
 import {
@@ -271,7 +272,7 @@ function TokenImg({ symbol, src, compact = false }: { symbol: string; src: strin
     >
       <span className="absolute -inset-1.5 rounded-full border border-dashed border-accent/25" aria-hidden="true" />
       <span className="grid size-full place-items-center overflow-hidden rounded-full border border-accent/20 bg-surface-2 font-mono text-lg text-accent">
-        {src && !failed ? <img src={src} alt="" className="size-full object-cover" onError={() => setFailed(true)} /> : symbol.slice(0, 1)}
+        {privateImageSrc(src) && !failed ? <img src={privateImageSrc(src)!} referrerPolicy="no-referrer" alt="" className="size-full object-cover" onError={() => setFailed(true)} /> : symbol.slice(0, 1)}
       </span>
     </span>
   );

@@ -25,7 +25,7 @@
  *    future direct call doesn't silently break), devnet public RPC, and the official TON Connect
  *    bridge (connect.ton.org only: ciphertext and client ids; dApp manifests go through the guarded
  *    /api/ton-connect-manifest route, never a wildcard https:).
- *  - images: token logos come from many https hosts, plus data:/blob: previews.
+ *  - images: remote token/NFT/news art goes through same-origin /api/image, plus data:/blob: previews.
  *  - frames: the in-app dApp browser embeds arbitrary https dApps (they're sandboxed in the iframe).
  *  - frame-ancestors 'none' + X-Frame-Options DENY: nobody can frame the wallet (clickjacking).
  */
@@ -35,7 +35,7 @@ export const CSP_DIRECTIVES = {
   "default-src": ["'self'"],
   "script-src": ["'self'", "'unsafe-inline'"],
   "style-src": ["'self'", "'unsafe-inline'"],
-  "img-src": ["'self'", "data:", "blob:", "https:"],
+  "img-src": ["'self'", "data:", "blob:"],
   "font-src": ["'self'", "data:"],
   "connect-src": [
     "'self'",
