@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as PartnerRouteImport } from './routes/partner'
+import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as TonConnectDemoRouteImport } from './routes/ton-connect-demo'
 import { Route as WrappedRouteImport } from './routes/wrapped'
@@ -43,6 +44,7 @@ import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
+import { Route as ApiSurvivalRadarRouteImport } from './routes/api/survival-radar'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
 import { Route as ApiTelegramAuthRouteImport } from './routes/api/telegram-auth'
 import { Route as ApiTelegramStatsRouteImport } from './routes/api/telegram-stats'
@@ -93,6 +95,11 @@ const ClaimRoute = ClaimRouteImport.update({
 const PartnerRoute = PartnerRouteImport.update({
   id: '/partner',
   path: '/partner',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SurvivalRadarRoute = SurvivalRadarRouteImport.update({
+  id: '/survival-radar',
+  path: '/survival-radar',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TokenCheckRoute = TokenCheckRouteImport.update({
@@ -243,6 +250,11 @@ const ApiStakeWalletRoute = ApiStakeWalletRouteImport.update({
 const ApiSupportRoute = ApiSupportRouteImport.update({
   id: '/api/support',
   path: '/api/support',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSurvivalRadarRoute = ApiSurvivalRadarRouteImport.update({
+  id: '/api/survival-radar',
+  path: '/api/survival-radar',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSwapBuildRoute = ApiSwapBuildRouteImport.update({
@@ -407,6 +419,7 @@ export interface FileRoutesByFullPath {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
+  '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
@@ -437,6 +450,7 @@ export interface FileRoutesByFullPath {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -474,6 +488,7 @@ export interface FileRoutesByTo {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
+  '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
@@ -504,6 +519,7 @@ export interface FileRoutesByTo {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -542,6 +558,7 @@ export interface FileRoutesById {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/partner': typeof PartnerRoute
+  '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/wrapped': typeof WrappedRoute
@@ -572,6 +589,7 @@ export interface FileRoutesById {
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
   '/api/support': typeof ApiSupportRoute
+  '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
   '/api/telegram-auth': typeof ApiTelegramAuthRoute
   '/api/telegram-stats': typeof ApiTelegramStatsRoute
@@ -611,6 +629,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/partner'
+    | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
     | '/wrapped'
@@ -641,6 +660,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -678,6 +698,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/partner'
+    | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
     | '/wrapped'
@@ -708,6 +729,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -745,6 +767,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/partner'
+    | '/survival-radar'
     | '/token-check'
     | '/ton-connect-demo'
     | '/wrapped'
@@ -775,6 +798,7 @@ export interface FileRouteTypes {
     | '/api/stake'
     | '/api/stake-wallet'
     | '/api/support'
+    | '/api/survival-radar'
     | '/api/swap-build'
     | '/api/telegram-auth'
     | '/api/telegram-stats'
@@ -813,6 +837,7 @@ export interface RootRouteChildren {
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
   PartnerRoute: typeof PartnerRoute
+  SurvivalRadarRoute: typeof SurvivalRadarRoute
   TokenCheckRoute: typeof TokenCheckRoute
   TonConnectDemoRoute: typeof TonConnectDemoRoute
   WrappedRoute: typeof WrappedRoute
@@ -843,6 +868,7 @@ export interface RootRouteChildren {
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
   ApiSupportRoute: typeof ApiSupportRoute
+  ApiSurvivalRadarRoute: typeof ApiSurvivalRadarRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
   ApiTelegramAuthRoute: typeof ApiTelegramAuthRoute
   ApiTelegramStatsRoute: typeof ApiTelegramStatsRoute
@@ -904,6 +930,13 @@ declare module '@tanstack/react-router' {
       path: '/partner'
       fullPath: '/partner'
       preLoaderRoute: typeof PartnerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/survival-radar': {
+      id: '/survival-radar'
+      path: '/survival-radar'
+      fullPath: '/survival-radar'
+      preLoaderRoute: typeof SurvivalRadarRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/token-check': {
@@ -1114,6 +1147,13 @@ declare module '@tanstack/react-router' {
       path: '/api/support'
       fullPath: '/api/support'
       preLoaderRoute: typeof ApiSupportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/survival-radar': {
+      id: '/api/survival-radar'
+      path: '/api/survival-radar'
+      fullPath: '/api/survival-radar'
+      preLoaderRoute: typeof ApiSurvivalRadarRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/swap-build': {
@@ -1341,6 +1381,7 @@ const rootRouteChildren: RootRouteChildren = {
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
   PartnerRoute: PartnerRoute,
+  SurvivalRadarRoute: SurvivalRadarRoute,
   TokenCheckRoute: TokenCheckRoute,
   TonConnectDemoRoute: TonConnectDemoRoute,
   WrappedRoute: WrappedRoute,
@@ -1371,6 +1412,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,
   ApiSupportRoute: ApiSupportRoute,
+  ApiSurvivalRadarRoute: ApiSurvivalRadarRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,
   ApiTelegramAuthRoute: ApiTelegramAuthRoute,
   ApiTelegramStatsRoute: ApiTelegramStatsRoute,
