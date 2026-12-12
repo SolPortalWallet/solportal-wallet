@@ -1,0 +1,63 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { ArrowLeft, Images, TriangleAlert } from "lucide-react";
+import type { TonNft, TonNfts } from "@/lib/vela/ton-nfts";
+
+const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
+
+export function TonNftsView() {
+  const [address, setAddress] = useState(""); const [result, setResult] = useState<TonNfts | null>(null);
+  const [error, setError] = useState(""); const [busy, setBusy] = useState(false); const [open, setOpen] = useState<TonNft | null>(null);
+  const run = useCallback(async (value: string) => {
+    const a = value.trim(); if (a.length !== 48) { setError("Paste a full TON wallet address."); return; }
+    setBusy(true); setError(""); setResult(null); setOpen(null);
+    try {
+      const r = await fetch(`/api/ton-nfts?address=${encodeURIComponent(a)}`); const b = await r.json().catch(() => null);
+      if (!r.ok) throw new Error(b?.error || "Collectibles are unavailable.");
+      setResult(b as TonNfts); history.replaceState(null, "", `/ton-nfts?address=${encodeURIComponent(a)}`);
+    } catch (e) { setError(e instanceof Error ? e.message : "Collectibles are unavailable."); } finally { setBusy(false); }
+  }, []);
+  useEffect(() => { const a = new URLSearchParams(location.search).get("address"); if (a) { setAddress(a); void run(a); } }, [run]);
+  const groups = useMemo(() => {
+    const m = new Map<string, TonNft[]>();
+    for (const n of result?.items ?? []) { const k = n.collectionName ?? "No collection"; m.set(k, [...(m.get(k) ?? []), n]); }
+    return [...m.entries()];
+  }, [result]);
+  return <main className="mx-auto min-h-screen w-full max-w-lg bg-black px-4 pt-5 pb-12 text-fg">
+    <button type="button" onClick={() => history.length > 1 ? history.back() : location.assign("/")} className="flex min-h-11 items-center gap-2 font-bold text-accent"><ArrowLeft className="size-5" />Back</button>
+    <div className="mt-3 text-center"><img src="/solportal-mark.jpg" alt="SolPortal" className="mx-auto size-24 rounded-3xl border-2 border-[#e0b86a] object-cover" />
+      <h1 className="mt-4 text-4xl font-black tracking-tight">TON Collectibles</h1>
+      <p className="mt-2 font-semibold text-muted">Your TON NFTs, read-only. Spam stays flagged, never promoted.</p></div>
+    <form className={`${card} mt-6`} onSubmit={(e) => { e.preventDefault(); void run(address); }}>
+      <label className="font-extrabold" htmlFor="owner">TON wallet address</label>
+      <input id="owner" value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="UQ… or EQ…" className="mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]" />
+      <button disabled={busy} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60"><Images /> {busy ? "Loading…" : "Show collectibles"}</button>
+      {error ? <p role="alert" className="mt-3 font-semibold text-red-300">{error}</p> : null}
+    </form>
+    {result ? <div className="mt-6 space-y-5">
+      <section className={`${card} text-center`}><p className="text-5xl font-black">{result.items.length}{result.truncated ? "+" : ""}</p>
+        <p className="mt-1 font-bold text-muted">{result.items.length === 1 ? "collectible" : "collectibles"}{result.truncated ? " · first 100 shown" : ""}</p></section>
+      {!result.items.length ? <section className={card}><p className="font-semibold">No TON NFTs in this wallet yet.</p></section> : null}
+      {groups.map(([name, items]) => <section key={name} className={card}>
+        <h2 className="text-xl font-extrabold tracking-tight">{name} <span className="text-muted">· {items.length}</span></h2>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          {items.map((n) => <button key={n.address} type="button" onClick={() => setOpen(open?.address === n.address ? null : n)} className="overflow-hidden rounded-2xl border-2 border-[#e0b86a]/45 bg-black text-left">
+            {n.image ? <img src={n.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full object-cover" />
+              : <div className="flex aspect-square w-full items-center justify-center bg-[#1a1409]">{n.scam || n.nsfw ? <TriangleAlert className="size-10 text-red-300" /> : <img src="/solportal-mark.jpg" alt="" className="size-16 rounded-2xl object-cover opacity-70" />}</div>}
+            <div className="p-3"><p className="truncate font-extrabold">{n.name ?? "Unnamed NFT"}</p>
+              {n.scam ? <p className="text-sm font-black text-red-300">Flagged spam / scam</p> : n.nsfw ? <p className="text-sm font-black text-amber-200">Flagged NSFW</p> : n.index ? <p className="text-sm text-muted">#{n.index}</p> : null}</div>
+          </button>)}
+        </div>
+      </section>)}
+      {open ? <section className={card}>
+        <h2 className="text-xl font-extrabold">{open.name ?? "Unnamed NFT"}</h2>
+        {open.description ? <p className="mt-2 leading-relaxed text-muted">{open.description}</p> : null}
+        <p className="mt-3 text-sm font-bold">Contract</p><p className="font-mono text-xs break-all text-muted">{open.address}</p>
+        {open.collectionAddress ? <><p className="mt-3 text-sm font-bold">Collection contract</p><p className="font-mono text-xs break-all text-muted">{open.collectionAddress}</p></> : null}
+        {open.onSale ? <p className="mt-3 font-bold text-amber-200">Indexer says this item is on sale.</p> : null}
+        <p className="mt-3 text-sm text-muted">Read-only here. No send, sell or sign action. Never follow links an NFT advertises.</p>
+      </section> : null}
+      <p className="text-center text-xs leading-relaxed text-muted">Data: Toncenter. Names and art come from the contracts and can be copied; the contract address is the identity. Scam flags are the indexer&apos;s, not a guarantee either way.</p>
+    </div> : null}
+  </main>;
+}

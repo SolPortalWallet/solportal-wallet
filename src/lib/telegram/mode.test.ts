@@ -68,9 +68,10 @@ describe("telegram mode visibility", () => {
     assert.equal(v.assetsEntry, false);
     assert.equal(v.tonHomeBanners, false);
     assert.equal(v.jettonCheck, false);
+    assert.equal(v.tonNfts, false);
     for (const k of FLAGS) assert.equal(v[k], true, k);
     // Every key is pinned here, so a new flag can't silently change the web app.
-    assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "tonHomeBanners", "assetsEntry", "jettonCheck"].sort());
+    assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "tonHomeBanners", "assetsEntry", "jettonCheck", "tonNfts"].sort());
   });
 
   it("outside Telegram every More page opens as before, Assets doesn't exist, and every link out is allowed", () => {
@@ -89,6 +90,7 @@ describe("telegram mode visibility", () => {
     assert.equal(v.solanaHome, false);
     assert.equal(v.assetsEntry, true);
     assert.equal(v.jettonCheck, true);
+    assert.equal(v.tonNfts, true);
     assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore"));
   });
 
