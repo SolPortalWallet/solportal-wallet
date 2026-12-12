@@ -678,9 +678,9 @@
 
   .tc-eyebrow {
     font-family: var(--font-mono);
-    font-size: 10px;
-    font-weight: 600;
-    letter-spacing: 0.24em;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: 0.22em;
     text-transform: uppercase;
     color: var(--color-accent);
   }
@@ -943,4 +943,14 @@
   .tc-search-shell {
     transition: none !important;
   }
+}
+
+/* Token Check letters, thicker across the whole page (Joe's phone check): body copy inherits a
+ * real weight instead of 400, muted copy gets more contrast. Unlayered on purpose so the muted
+ * colour beats the utility; headings/buttons keep their own bold utilities. */
+.tc-type {
+  font-weight: 560;
+}
+.tc-type .text-muted {
+  color: #cbc1ad;
 }

@@ -8,6 +8,11 @@ import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "re
 import { Check, Copy, Download, Share2 } from "lucide-react";
 import { crediblePoolSelection, estimatedExit, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
 import { tokenCheckInsights, type TrapStatus } from "@/lib/vela/token-check-insights";
+import { tokenCheckXIntentUrl } from "@/lib/vela/token-check-share";
+import { useVisibility } from "@/lib/telegram/mode";
+
+/** The real SolPortal logo, same asset as the landing/scanning dial. Still, never spinning. */
+export const SOLPORTAL_LOGO = "/icons/icon-512.png";
 
 const STATUS: Record<TrapStatus, { label: string; color: string; text: string; border: string }> = {
   good: { label: "Looks stronger", color: "#5ee0a0", text: "text-emerald-300", border: "border-emerald-400/35" },
@@ -40,15 +45,30 @@ function point(i: number, reach: number, radius = R) {
 const pentagon = (reach: number) => Array.from({ length: 5 }, (_, i) => point(i, reach)).map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
 const clampPct = (n: number) => Math.min(100, Math.max(0, n));
 
-function Section({ title, sub, children }: { title: string; sub?: string; children: ReactNode }) {
+/** Original engraved section art. Decorative: if it fails to load the data carries on alone. */
+function ArtBanner({ src, children }: { src: string; children?: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return children ? <div className="mb-4">{children}</div> : null;
+  return (
+    <div className="relative -mx-5 -mt-5 mb-4 overflow-hidden sm:-mx-6 sm:-mt-6">
+      <img src={src} alt="" width={800} height={500} loading="lazy" decoding="async" onError={() => setFailed(true)} className="aspect-[16/9] max-h-80 w-full object-cover object-center" />
+      <span aria-hidden className="absolute inset-0 bg-[linear-gradient(180deg,rgb(7_5_4/0.08),transparent_38%,rgb(10_8_6/0.72)_82%,rgb(10_8_6)_100%)]" />
+      <span aria-hidden className="absolute inset-x-0 bottom-0 h-px bg-accent/35" />
+      {children ? <div className="absolute right-4 bottom-3">{children}</div> : null}
+    </div>
+  );
+}
+
+function Section({ title, sub, art, artChip, children }: { title: string; sub?: string; art?: string; artChip?: ReactNode; children: ReactNode }) {
   return (
     <section className="tc-panel p-5 sm:p-6">
+      {art ? <ArtBanner src={art}>{artChip}</ArtBanner> : null}
       <div className="flex items-center gap-3">
         <p className="tc-eyebrow shrink-0">{title}</p>
         <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-accent/45 via-accent/15 to-transparent" />
         <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
       </div>
-      {sub ? <p className="mt-2 text-xs leading-relaxed text-pretty text-muted">{sub}</p> : null}
+      {sub ? <p className="mt-2 text-[13px] leading-relaxed text-pretty text-muted">{sub}</p> : null}
       <div className="mt-4">{children}</div>
     </section>
   );
@@ -61,6 +81,7 @@ function Section({ title, sub, children }: { title: string; sub?: string; childr
 export function TrapMapInstrument({ result, now, compact = false }: { result: TokenCheckResponse; now: number; compact?: boolean }) {
   const { dimensions, coverage } = useMemo(() => tokenCheckInsights(result.data, now), [result.data, now]);
   const uid = useId().replace(/[^a-zA-Z0-9]/g, "");
+  const [logoFailed, setLogoFailed] = useState(false);
   const id = (name: string) => `tc-${uid}-${name}`;
 
   return (
@@ -109,6 +130,7 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
               <stop offset="100%" stopColor="#17120b" />
             </radialGradient>
           ))}
+          <clipPath id={id("hub")}><circle cx={CX} cy={CY} r="29" /></clipPath>
           <filter id={id("soft")} x="-70%" y="-70%" width="240%" height="240%">
             <feGaussianBlur stdDeviation="3.2" result="blur" />
             <feMerge>
@@ -175,20 +197,35 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
               <circle cx={p.x} cy={p.y} r="9" fill="#100d09" stroke={s.color} strokeWidth="2" strokeDasharray={d.status === "unknown" ? "2.5 2.5" : undefined} />
               <circle cx={p.x} cy={p.y} r="5.4" fill={d.status === "unknown" ? "none" : `url(#${id(`jewel-${d.status}`)})`} filter={d.status === "unknown" ? undefined : `url(#${id("soft")})`} />
               {d.status === "unknown" ? <circle cx={p.x} cy={p.y} r="1.8" fill={s.color} /> : <circle cx={p.x - 1.8} cy={p.y - 2} r="1.5" fill="#fff8e6" opacity=".9" />}
-              <text x={l.x} y={l.y} textAnchor={l.anchor} dominantBaseline="middle" fill="#e6d5ae" fontSize="13.5" fontWeight="650" letterSpacing="0.02em">
+              <text x={l.x} y={l.y} textAnchor={l.anchor} dominantBaseline="middle" fill="#e6d5ae" fontSize="14.5" fontWeight="800" letterSpacing="0.02em">
                 {d.label}
               </text>
             </g>
           );
         })}
 
-        {/* Portal at the hub. */}
-        <circle cx={CX} cy={CY} r="25" fill="#17120b" stroke="#e0b86a" strokeOpacity=".75" />
-        <circle cx={CX} cy={CY} r="20.5" fill="none" stroke="#e0b86a" strokeOpacity=".35" strokeDasharray="2 3" />
-        <path d={`M${CX - 10} ${CY + 14} V${CY + 1} a10 12 0 0 1 20 0 V${CY + 14}`} fill="#e0b86a" fillOpacity=".1" stroke="#f0d18c" strokeWidth="1.6" />
-        <path d={`M${CX - 5.5} ${CY + 14} V${CY + 2} a5.5 7 0 0 1 11 0 V${CY + 14}`} fill="none" stroke="#e0b86a" strokeOpacity=".65" />
-        <line x1={CX - 14} y1={CY + 14} x2={CX + 14} y2={CY + 14} stroke="#e0b86a" strokeOpacity=".7" />
-        <path d={`M${CX} ${CY - 21} l3.4 3.4 -3.4 3.4 -3.4 -3.4 Z`} fill="#f0d18c" />
+        {/* The real SolPortal logo at the hub — landing, scanning and the finished report all
+            carry it. The engraved arch stays underneath only as a load-failure fallback. */}
+        <circle cx={CX} cy={CY} r="31" fill="#0b0806" stroke="#e0b86a" strokeOpacity=".85" strokeWidth="1.6" />
+        {logoFailed ? (
+          <g>
+            <circle cx={CX} cy={CY} r="25" fill="none" stroke="#e0b86a" strokeOpacity=".35" strokeDasharray="2 3" />
+            <path d={`M${CX - 10} ${CY + 14} V${CY + 1} a10 12 0 0 1 20 0 V${CY + 14}`} fill="#e0b86a" fillOpacity=".1" stroke="#f0d18c" strokeWidth="1.6" />
+            <line x1={CX - 14} y1={CY + 14} x2={CX + 14} y2={CY + 14} stroke="#e0b86a" strokeOpacity=".7" />
+          </g>
+        ) : (
+          <image
+            href={SOLPORTAL_LOGO}
+            x={CX - 37}
+            y={CY - 37}
+            width="74"
+            height="74"
+            clipPath={`url(#${id("hub")})`}
+            preserveAspectRatio="xMidYMid slice"
+            onError={() => setLogoFailed(true)}
+          />
+        )}
+        <circle cx={CX} cy={CY} r="29" fill="none" stroke="#f0d18c" strokeOpacity=".55" />
       </svg>
 
       <div className="min-w-0">
@@ -199,10 +236,10 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
             <span className="flex items-center gap-2">
               <span aria-hidden className="w-6 shrink-0 font-mono text-[10px] tracking-[0.14em] text-accent/70">{NUMERALS[i]}</span>
               <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `radial-gradient(circle at 36% 30%, #fff8e6, ${STATUS[d.status].color} 45%, #17120b)`, boxShadow: `0 0 8px ${STATUS[d.status].color}66` }} />
-              <span className="min-w-0 flex-1 truncate text-xs font-semibold tracking-wide">{d.label}</span>
-              <span className={`shrink-0 text-[10px] font-semibold tracking-[0.12em] uppercase ${STATUS[d.status].text}`}>{STATUS[d.status].label}</span>
+              <span className="min-w-0 flex-1 truncate text-xs font-bold tracking-wide">{d.label}</span>
+              <span className={`shrink-0 text-[10px] font-bold tracking-[0.12em] uppercase ${STATUS[d.status].text}`}>{STATUS[d.status].label}</span>
             </span>
-            <span className="mt-1 block pl-8 text-[17px] leading-tight font-semibold tabular-nums">{d.headline}</span>
+            <span className="mt-1 block pl-8 text-[17px] leading-tight font-bold tabular-nums">{d.headline}</span>
             <span className="mt-0.5 block pl-8 text-[11px] leading-snug text-pretty text-muted">{d.detail}</span>
           </li>
         ))}
@@ -215,7 +252,7 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
           ))}
         </span>
         <p className="min-w-0 flex-1 text-[11px] leading-snug text-pretty text-muted">
-          Data coverage: <span className="font-semibold text-fg">{coverage.level}</span> · {coverage.present.length}/5 core checks
+          Data coverage: <span className="font-bold text-fg">{coverage.level}</span> · {coverage.present.length}/5 core checks
           {coverage.missing.length ? ` · missing ${coverage.missing.join(", ")}` : " · every core check returned"}
         </p>
       </div>
@@ -244,7 +281,6 @@ export function TokenCheckVisuals({
   const exitHex = !exit ? "#8d8577" : exit.priceDropPct < 2 ? "#5ee0a0" : exit.priceDropPct < 10 ? "#e0b86a" : exit.priceDropPct < 30 ? "#f5c451" : "#ff6b4a";
   const exitLabel = !exit ? "Cannot estimate" : exit.priceDropPct < 2 ? "Wide exit" : exit.priceDropPct < 10 ? "Noticeable squeeze" : exit.priceDropPct < 30 ? "Hard exit" : "Trap door";
   const flowTotal = flow ? flow.buyWeight + flow.sellWeight : 0;
-  const whalePct = whale.largestPct ?? whale.top10Pct;
   const biggestPoolUsd = pools.items[0]?.liquidityUsd ?? 0;
 
   return (
@@ -255,17 +291,17 @@ export function TokenCheckVisuals({
         </section>
       ) : null}
 
-      <Section title="Can I get out?" sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
+      <Section title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-[11px] tracking-[0.14em] text-muted uppercase">Holding worth</p>
-                <p className="xray-gold-text mt-0.5 text-[42px] leading-none font-semibold tracking-tight tabular-nums sm:text-5xl">{usdShort(sell)}</p>
+                <p className="xray-gold-text mt-0.5 text-[42px] leading-none font-bold tracking-tight tabular-nums sm:text-5xl">{usdShort(sell)}</p>
               </div>
               <div className="shrink-0 text-right">
-                <p className={`tc-readout text-sm font-semibold ${exitTone}`}>{exitLabel}</p>
-                <p className="mt-0.5 text-2xl leading-none font-semibold tabular-nums">{usdShort(exit.proceedsUsd)}</p>
+                <p className={`tc-readout text-sm font-bold ${exitTone}`}>{exitLabel}</p>
+                <p className="mt-0.5 text-2xl leading-none font-bold tabular-nums">{usdShort(exit.proceedsUsd)}</p>
                 <p className="mt-1 text-[11px] text-muted">roughly back</p>
               </div>
             </div>
@@ -292,7 +328,7 @@ export function TokenCheckVisuals({
                   type="button"
                   aria-pressed={sell === n}
                   onClick={() => setSell(n)}
-                  className={`rounded-full border px-3 py-1.5 text-[11px] font-semibold tabular-nums transition ${sell === n ? "border-accent bg-accent text-on-accent shadow-[0_4px_16px_-6px_rgb(224_184_106/0.8)]" : "border-accent/30 bg-black/30 text-muted hover:border-accent/60 hover:text-accent"}`}
+                  className={`rounded-full border px-3 py-1.5 text-[11px] font-bold tabular-nums transition ${sell === n ? "border-accent bg-accent text-on-accent shadow-[0_4px_16px_-6px_rgb(224_184_106/0.8)]" : "border-accent/30 bg-black/30 text-muted hover:border-accent/60 hover:text-accent"}`}
                 >
                   {usdShort(n)}
                 </button>
@@ -304,7 +340,7 @@ export function TokenCheckVisuals({
                 { value: exit.shortfallPct, label: "less than starting value", tone: "text-fg", hex: "#e0b86a" },
               ].map((r) => (
                 <div key={r.label} className="tc-stat px-3.5 py-3">
-                  <p className={`tc-readout text-[26px] leading-none font-semibold tabular-nums ${r.tone}`}>{pctText(r.value)}</p>
+                  <p className={`tc-readout text-[26px] leading-none font-bold tabular-nums ${r.tone}`}>{pctText(r.value)}</p>
                   <span aria-hidden className="mt-2.5 block h-1 overflow-hidden rounded-full bg-black/60">
                     <span className="tc-bar block h-full rounded-full" style={{ width: `${clampPct(r.value)}%`, background: `linear-gradient(90deg, ${r.hex}88, ${r.hex})` }} />
                   </span>
@@ -318,67 +354,83 @@ export function TokenCheckVisuals({
       </Section>
 
       {!compact ? <div className="grid gap-3.5 sm:grid-cols-2">
-        <Section title="Buyers vs sellers" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
+        <Section title="Buyers vs sellers" art="/token-check-art/flow.svg" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
           {flow && flowTotal > 0 ? (
             <>
-              <div className="relative pt-2 pb-2">
-                <div className="relative flex h-7 overflow-hidden rounded-full border border-accent/30 bg-black/60 shadow-[inset_0_2px_6px_rgb(0_0_0/0.8)]" role="img" aria-label={`${flow.buys} buys and ${flow.sells} sells, shown by ${flow.weightLabel}`}>
-                  <span className="tc-bar h-full bg-[linear-gradient(180deg,#8ff0bd,#2fae72_55%,#177a4c)]" style={{ width: `${(flow.buyWeight / flowTotal) * 100}%` }} />
-                  <span className="tc-bar h-full bg-[linear-gradient(180deg,#ffb09c,#ff6b4a_55%,#b73a20)]" style={{ width: `${(flow.sellWeight / flowTotal) * 100}%` }} />
-                  {[25, 75].map((n) => (
-                    <span key={n} aria-hidden className="absolute inset-y-0 w-px bg-black/35" style={{ left: `${n}%` }} />
+              <p className="text-center text-lg font-bold tracking-tight">
+                {Math.abs(flow.buyWeight - flow.sellWeight) / flowTotal < 0.04 ? (
+                  <span className="text-accent">Dead even</span>
+                ) : flow.buyWeight > flow.sellWeight ? (
+                  <span className="text-emerald-300">Buyers ahead</span>
+                ) : (
+                  <span className="text-danger">Sellers ahead</span>
+                )}
+              </p>
+              {/* Engraved pressure rail: thin brass track, jewel needle at the real split,
+                  dead-even rule in the middle. No glossy pill. */}
+              <div className="relative mt-4 px-1 pt-3 pb-3">
+                <div className="relative h-3 overflow-hidden rounded-full border border-accent/40 bg-black/70 shadow-[inset_0_2px_5px_rgb(0_0_0/0.9)]" role="img" aria-label={`${flow.buys} buys and ${flow.sells} sells, shown by ${flow.weightLabel}`}>
+                  <span className="tc-bar absolute inset-y-0 left-0 bg-[linear-gradient(90deg,#14532d,#2fae72_70%,#5ee0a0)]" style={{ width: `${(flow.buyWeight / flowTotal) * 100}%` }} />
+                  <span className="tc-bar absolute inset-y-0 right-0 bg-[linear-gradient(270deg,#5f1d10,#c74324_70%,#ff6b4a)]" style={{ width: `${(flow.sellWeight / flowTotal) * 100}%` }} />
+                  {Array.from({ length: 19 }, (_, i) => (
+                    <span key={i} aria-hidden className="absolute inset-y-0 w-px bg-black/45" style={{ left: `${(i + 1) * 5}%` }} />
                   ))}
-                  <span aria-hidden className="absolute inset-x-0 top-0 h-1/2 bg-white/12" />
                 </div>
-                {/* Fulcrum at dead even, so the lean is readable at a glance. */}
-                <span aria-hidden className="absolute top-0 bottom-0 left-1/2 w-px -translate-x-1/2 bg-[#f6dea2]/80" />
-                <span aria-hidden className="absolute top-1/2 left-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#8a6526] bg-[linear-gradient(135deg,#fff3d2,#e0b86a_55%,#b8893a)] shadow-[0_2px_8px_rgb(0_0_0/0.7)]" />
+                <span aria-hidden className="absolute top-1 bottom-1 left-1/2 w-px -translate-x-1/2 bg-[#f6dea2]/70" />
+                <span
+                  aria-hidden
+                  className="absolute top-1/2 size-4 -translate-x-1/2 -translate-y-1/2 rotate-45 border border-[#8a6526] bg-[linear-gradient(135deg,#fff3d2,#e0b86a_55%,#b8893a)] shadow-[0_2px_10px_rgb(0_0_0/0.8),0_0_16px_rgb(224_184_106/0.45)]"
+                  style={{ left: `${(flow.buyWeight / flowTotal) * 100}%` }}
+                />
               </div>
-              <div className="mt-1 flex justify-between gap-2 text-xs"><span><b className="text-[15px] text-emerald-300 tabular-nums">{flow.buys.toLocaleString("en-US")} buys</b>{flow.buyUsd !== null ? <span className="block text-muted tabular-nums">{usdShort(flow.buyUsd)}</span> : null}</span><span className="text-right"><b className="text-[15px] text-danger tabular-nums">{flow.sells.toLocaleString("en-US")} sells</b>{flow.sellUsd !== null ? <span className="block text-muted tabular-nums">{usdShort(flow.sellUsd)}</span> : null}</span></div>
-              <p className="mt-2.5 text-[11px] leading-relaxed text-pretty text-muted">Bar sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Credible returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
+              <div className="mt-1 flex items-start justify-between gap-2">
+                <span>
+                  <b className="block text-xl font-bold text-emerald-300 tabular-nums">{flow.buys.toLocaleString("en-US")} buys</b>
+                  {flow.buyUsd !== null ? <span className="text-[13px] font-bold text-muted tabular-nums">{usdShort(flow.buyUsd)}</span> : null}
+                </span>
+                <span className="text-right">
+                  <b className="block text-xl font-bold text-danger tabular-nums">{flow.sells.toLocaleString("en-US")} sells</b>
+                  {flow.sellUsd !== null ? <span className="text-[13px] font-bold text-muted tabular-nums">{usdShort(flow.sellUsd)}</span> : null}
+                </span>
+              </div>
+              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Credible returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
             </>
-          ) : <p className="text-sm text-muted">Trading flow is unknown, not balanced.</p>}
+          ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
 
-        <Section title="Whale dump" sub="Concentration first. No fake crash number when the inputs do not support one.">
-          <svg viewBox="0 0 120 120" className="mx-auto w-[118px]" aria-hidden>
-            {Array.from({ length: 36 }, (_, i) => {
-              const a = (i * Math.PI) / 18;
-              return <line key={i} x1={60 + Math.cos(a) * 52} y1={60 + Math.sin(a) * 52} x2={60 + Math.cos(a) * 56} y2={60 + Math.sin(a) * 56} stroke="#e0b86a" strokeOpacity={i % 3 === 0 ? 0.5 : 0.2} />;
-            })}
-            <circle cx="60" cy="60" r="44" fill="#120e08" stroke="#e0b86a" strokeOpacity=".18" strokeWidth="9" />
-            {whalePct !== null ? (
-              <circle
-                cx="60"
-                cy="60"
-                r="44"
-                fill="none"
-                stroke="#e0b86a"
-                strokeWidth="9"
-                strokeLinecap="round"
-                strokeDasharray={`${(clampPct(whalePct) / 100) * 2 * Math.PI * 44} ${2 * Math.PI * 44}`}
-                transform="rotate(-90 60 60)"
-              />
-            ) : (
-              <circle cx="60" cy="60" r="44" fill="none" stroke="#8d8577" strokeOpacity=".65" strokeWidth="2" strokeDasharray="3 5" />
-            )}
-            <circle cx="60" cy="60" r="34" fill="none" stroke="#e0b86a" strokeOpacity=".25" strokeDasharray="2 3" />
-            <text x="60" y="60" textAnchor="middle" dominantBaseline="middle" fill={whalePct === null ? "#8d8577" : "#f6dea2"} fontSize={whalePct === null ? 22 : 19} fontWeight="700">
-              {whalePct === null ? "?" : pctText(whalePct)}
-            </text>
-          </svg>
-          <p className="mt-2 text-center text-2xl font-semibold tabular-nums">{whale.largestPct === null ? whale.top10Pct === null ? "Unknown" : `Top 10 ${pctText(whale.top10Pct)}` : pctText(whale.largestPct)}</p>
-          <p className="mt-1 text-center text-xs leading-relaxed text-pretty text-muted">
-            {whale.largestPct !== null ? `Largest returned holder${whale.largestLabel ? ` (${whale.largestLabel})` : ""}. ` : ""}
-            {whale.top10Pct !== null && whale.largestPct !== null ? `Top 10 hold ${pctText(whale.top10Pct)}. ` : ""}
+        <Section
+          title="Whale dump"
+          art="/token-check-art/whale.svg"
+          sub="Concentration first. No fake crash number when the inputs do not support one."
+        >
+          <div className="grid grid-cols-3 gap-2.5">
+            {[
+              { label: "Largest holder", value: whale.largestPct === null ? "—" : pctText(whale.largestPct) },
+              { label: "Top 10 hold", value: whale.top10Pct === null ? "—" : pctText(whale.top10Pct) },
+              { label: "Biggest pool", value: biggest?.liquidityUsd ? usdShort(biggest.liquidityUsd) : "—" },
+            ].map((x) => (
+              <div key={x.label} className="tc-stat min-w-0 px-3 py-3 text-center">
+                <p className="text-[22px] leading-none font-bold tabular-nums">{x.value}</p>
+                <p className="mt-1.5 text-[11px] leading-snug font-bold text-muted">{x.label}</p>
+              </div>
+            ))}
+          </div>
+          {whale.largestPct !== null ? (
+            <span aria-hidden className="mt-3.5 block h-2 overflow-hidden rounded-full border border-accent/30 bg-black/70">
+              <span className="block h-full rounded-full bg-gradient-to-r from-[#b8893a] to-[#f6dea2]" style={{ width: `${clampPct(whale.largestPct)}%` }} />
+            </span>
+          ) : null}
+          <p className="mt-3 text-[13px] leading-relaxed text-pretty text-muted">
+            {whale.largestPct === null && whale.top10Pct === null ? "Holder concentration is unknown. " : ""}
+            {whale.largestLabel ? `Largest returned holder: ${whale.largestLabel}. ` : ""}
             Holders can be pools, exchanges or treasuries.
           </p>
-          {whale.markedUsd !== null ? <p className="mt-2.5 text-center text-sm">Marked at about <b className="tabular-nums">{usdShort(whale.markedUsd)}</b> using FDV.</p> : null}
-          {whale.estimate ? <p className="mt-1.5 text-center text-xs leading-relaxed text-pretty text-muted">Selling it all into the biggest simple pool could drop price about {pctText(whale.estimate.priceDropPct)} before fees and routing.</p> : whale.estimateWithheld ? <p className="mt-1.5 text-center text-xs leading-relaxed text-pretty text-muted">{whale.estimateWithheld}</p> : null}
+          {whale.markedUsd !== null ? <p className="mt-2 text-sm font-bold">Marked at about <b className="tabular-nums">{usdShort(whale.markedUsd)}</b> using FDV.</p> : null}
+          {whale.estimate ? <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-muted">Selling it all into the biggest simple pool could drop price about {pctText(whale.estimate.priceDropPct)} before fees and routing.</p> : whale.estimateWithheld ? <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-muted">{whale.estimateWithheld}</p> : null}
         </Section>
       </div> : null}
 
-      {!compact ? <Section title="Pool Map" sub={pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
@@ -390,10 +442,10 @@ export function TokenCheckVisuals({
               return (
                 <li key={pool.address} className="flex min-h-16 min-w-0 items-center gap-3.5 border-t border-accent/10 py-2.5">
                   <span aria-hidden className="tc-coin shrink-0" style={{ width: size, height: size }}>
-                    <span className="font-mono text-[11px] font-semibold tracking-[0.08em] text-[#f0d18c]">{initials}</span>
+                    <span className="font-mono text-[11px] font-bold tracking-[0.08em] text-[#f0d18c]">{initials}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{pool.dex ?? pool.name}</span>
+                    <span className="block truncate text-sm font-semibold">{pool.dex ?? pool.name}</span>
                     <span className="block truncate text-[11px] text-muted">{pool.name}</span>
                     <span aria-hidden className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/60">
                       <span className="block h-full rounded-full bg-gradient-to-r from-[#b8893a] to-[#f6dea2]" style={{ width: `${clampPct(relative * 100)}%` }} />
@@ -443,6 +495,12 @@ async function reportCard(result: TokenCheckResponse): Promise<Blob> {
   const canvas = document.createElement("canvas"); canvas.width = 1200; canvas.height = 630;
   const c = canvas.getContext("2d"); if (!c) throw new Error("Canvas unavailable");
   const d = result.data; const insights = tokenCheckInsights(d, result.generatedAt);
+  const logo = await new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = SOLPORTAL_LOGO;
+  });
   const tone = result.verdict.level === "high" ? "#ff6b4a" : result.verdict.level === "careful" ? "#f5c451" : result.verdict.level === "ok" ? "#5ee0a0" : "#b9ab90";
 
   const grad = c.createRadialGradient(600, -40, 50, 600, -40, 860); grad.addColorStop(0, "#2e2211"); grad.addColorStop(0.55, "#141009"); grad.addColorStop(1, "#070504");
@@ -456,9 +514,9 @@ async function reportCard(result: TokenCheckResponse): Promise<Blob> {
     c.save(); c.translate(x, y); c.rotate(Math.PI / 4); c.fillStyle = "#e0b86a"; c.fillRect(-6, -6, 12, 12); c.restore();
   }
 
-  c.fillStyle = "#e0b86a"; c.font = "600 23px system-ui, sans-serif"; c.fillText("S O L P O R T A L   ·   T O K E N   C H E C K", 72, 88);
+  c.fillStyle = "#e0b86a"; c.font = "700 23px system-ui, sans-serif"; c.fillText("S O L P O R T A L   ·   T O K E N   C H E C K", 72, 88);
   c.fillStyle = "#f5ead2"; c.font = "700 58px system-ui, sans-serif"; c.fillText(fit(c, d.symbol ?? d.name ?? "Solana token", 620), 72, 166);
-  c.font = "400 23px system-ui, sans-serif"; c.fillStyle = "#b9ab90"; c.fillText(`${d.address.slice(0, 8)}…${d.address.slice(-8)}  ·  Solana mainnet`, 72, 206);
+  c.font = "600 23px system-ui, sans-serif"; c.fillStyle = "#b9ab90"; c.fillText(`${d.address.slice(0, 8)}…${d.address.slice(-8)}  ·  Solana mainnet`, 72, 206);
 
   // Verdict seal: reeded rim, dashed inner rule, one glyph in the verdict's own colour.
   c.save(); c.translate(104, 268);
@@ -476,8 +534,8 @@ async function reportCard(result: TokenCheckResponse): Promise<Blob> {
     c.strokeStyle = "rgba(224,184,106,.14)"; c.lineWidth = 1; c.beginPath(); c.moveTo(72, y - 30); c.lineTo(692, y - 30); c.stroke();
     c.fillStyle = STATUS[x.status].color; c.shadowColor = STATUS[x.status].color; c.shadowBlur = x.status === "unknown" ? 0 : 12;
     c.beginPath(); c.arc(84, y - 8, 8, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
-    c.fillStyle = "#f5ead2"; c.font = "600 24px system-ui, sans-serif"; c.fillText(x.label, 112, y);
-    c.fillStyle = "#b9ab90"; c.font = "400 23px system-ui, sans-serif"; c.fillText(fit(c, `${STATUS[x.status].label} — ${x.headline}`, 400), 292, y);
+    c.fillStyle = "#f5ead2"; c.font = "700 24px system-ui, sans-serif"; c.fillText(x.label, 112, y);
+    c.fillStyle = "#b9ab90"; c.font = "600 23px system-ui, sans-serif"; c.fillText(fit(c, `${STATUS[x.status].label} — ${x.headline}`, 400), 292, y);
   });
 
   // The real Trap Map reading, same geometry as the page dial.
@@ -523,22 +581,38 @@ async function reportCard(result: TokenCheckResponse): Promise<Blob> {
     c.beginPath(); c.arc(p.x, p.y, 11, 0, Math.PI * 2); c.fill(); c.stroke(); c.setLineDash([]);
     c.fillStyle = s.color; c.shadowColor = s.color; c.shadowBlur = x.status === "unknown" ? 0 : 14;
     c.beginPath(); c.arc(p.x, p.y, x.status === "unknown" ? 2.4 : 6, 0, Math.PI * 2); c.fill(); c.shadowBlur = 0;
-    c.fillStyle = "#e6d5ae"; c.font = "600 18px system-ui, sans-serif"; c.textAlign = cardLabels[i].align;
+    c.fillStyle = "#e6d5ae"; c.font = "700 18px system-ui, sans-serif"; c.textAlign = cardLabels[i].align;
     c.fillText(x.label, cardLabels[i].x, cardLabels[i].y);
   });
   c.textAlign = "left";
-  c.fillStyle = "#17120b"; c.strokeStyle = "rgba(224,184,106,.8)"; c.lineWidth = 1.6;
-  c.beginPath(); c.arc(px, py, 29, 0, Math.PI * 2); c.fill(); c.stroke();
-  c.strokeStyle = "#f0d18c"; c.beginPath();
-  c.moveTo(px - 12, py + 16); c.lineTo(px - 12, py + 1); c.ellipse(px, py + 1, 12, 14, 0, Math.PI, 0); c.lineTo(px + 12, py + 16); c.stroke();
-  c.beginPath(); c.moveTo(px - 17, py + 16); c.lineTo(px + 17, py + 16); c.stroke();
-
-  c.fillStyle = "#8d8577"; c.font = "400 18px system-ui, sans-serif";
+  c.fillStyle = "#0b0806"; c.strokeStyle = "rgba(224,184,106,.9)"; c.lineWidth = 2;
+  c.beginPath(); c.arc(px, py, 36, 0, Math.PI * 2); c.fill(); c.stroke();
+  if (logo) {
+    // The real SolPortal logo stays in the finished report card too.
+    c.save(); c.beginPath(); c.arc(px, py, 34, 0, Math.PI * 2); c.clip();
+    c.drawImage(logo, px - 43, py - 43, 86, 86); c.restore();
+    c.strokeStyle = "rgba(240,209,140,.6)"; c.lineWidth = 1.4;
+    c.beginPath(); c.arc(px, py, 34, 0, Math.PI * 2); c.stroke();
+  } else {
+    c.strokeStyle = "#f0d18c"; c.beginPath();
+    c.moveTo(px - 12, py + 16); c.lineTo(px - 12, py + 1); c.ellipse(px, py + 1, 12, 14, 0, Math.PI, 0); c.lineTo(px + 12, py + 16); c.stroke();
+    c.beginPath(); c.moveTo(px - 17, py + 16); c.lineTo(px + 17, py + 16); c.stroke();
+  }
+  c.fillStyle = "#8d8577"; c.font = "700 18px system-ui, sans-serif";
   c.fillText("Data provided by CoinGecko · Verdict labels are SolPortal's own · Not financial advice", 72, 586);
   return new Promise((resolve, reject) => canvas.toBlob((b) => b ? resolve(b) : reject(new Error("Card failed")), "image/png"));
 }
 
-export function ShareVerdict({ result }: { result: TokenCheckResponse }) {
+function XLogo({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill="currentColor" aria-hidden>
+      <path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231 5.45-6.231Zm-1.161 17.52h1.833L7.084 4.126H5.117l11.966 15.644Z" />
+    </svg>
+  );
+}
+
+export function ShareVerdict({ result, primary = false }: { result: TokenCheckResponse; primary?: boolean }) {
+  const show = useVisibility();
   const [note, setNote] = useState<string | null>(null);
   const url = () => `${window.location.origin}/token-check?address=${encodeURIComponent(result.address)}`;
   async function copy() {
@@ -562,12 +636,27 @@ export function ShareVerdict({ result }: { result: TokenCheckResponse }) {
       window.setTimeout(() => URL.revokeObjectURL(href), 1000); setNote("Report card saved");
     } catch { setNote("Could not make the report card"); }
   }
+  // Like Wallet X-ray: the user reviews the prefilled post and posts it themselves.
+  const postOnX = () => window.open(tokenCheckXIntentUrl(result), "_blank", "noopener,noreferrer");
+  if (primary) {
+    return (
+      <div>
+        <div className={`grid gap-2.5 ${show.outboundLinks ? "grid-cols-2" : "grid-cols-1"}`}>
+          <button type="button" onClick={() => void share()} className="xray-cta flex h-12 items-center justify-center gap-2 rounded-control px-3 text-[15px] font-bold text-on-accent"><Share2 className="size-4 shrink-0" /> Share verdict</button>
+          {show.outboundLinks ? (
+            <button type="button" onClick={postOnX} className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/15 bg-black px-3 text-[15px] font-bold text-fg transition hover:border-accent/50"><XLogo className="size-4 shrink-0" /> Post on X</button>
+          ) : null}
+        </div>
+        {note ? <p className="mt-1.5 flex items-center gap-1 text-[11px] font-bold text-muted" role="status"><Check className="size-3" />{note}</p> : null}
+      </div>
+    );
+  }
   return (
     <div>
       <div className="grid grid-cols-3 gap-2.5">
-        <button type="button" onClick={() => void share()} className="xray-cta flex h-12 items-center justify-center gap-1.5 rounded-control text-[13px] font-semibold text-on-accent"><Share2 className="size-4" /> Share</button>
-        <button type="button" onClick={() => void copy()} className="tc-stat flex h-12 items-center justify-center gap-1.5 text-[13px] font-semibold transition hover:border-accent/55 hover:text-accent"><Copy className="size-4" /> Copy</button>
-        <button type="button" onClick={() => void save()} className="tc-stat flex h-12 items-center justify-center gap-1.5 text-[13px] font-semibold transition hover:border-accent/55 hover:text-accent"><Download className="size-4" /> Card</button>
+        <button type="button" onClick={() => void share()} className="xray-cta flex h-12 items-center justify-center gap-1.5 rounded-control text-[13px] font-bold text-on-accent"><Share2 className="size-4" /> Share</button>
+        <button type="button" onClick={() => void copy()} className="tc-stat flex h-12 items-center justify-center gap-1.5 text-[13px] font-bold transition hover:border-accent/55 hover:text-accent"><Copy className="size-4" /> Copy</button>
+        <button type="button" onClick={() => void save()} className="tc-stat flex h-12 items-center justify-center gap-1.5 text-[13px] font-bold transition hover:border-accent/55 hover:text-accent"><Download className="size-4" /> Card</button>
       </div>
       {note ? <p className="mt-1.5 flex items-center gap-1 text-[11px] text-muted" role="status"><Check className="size-3" />{note}</p> : null}
     </div>

@@ -19,17 +19,32 @@ const EXAMPLES = [
 
 /** The same five dimensions the Trap Map plots, in Trap Map order. */
 const CHECKS = [
-  { icon: Droplets, title: "Liquidity", body: "Where the depth sits, and whether a $50–$5,000 holding could actually get out." },
-  { icon: Users, title: "Holders", body: "How much of the supply the 10 biggest wallets own." },
-  { icon: KeyRound, title: "Controls", body: "Mint and freeze authority — whether someone can still create more tokens or freeze your balance." },
-  { icon: Hourglass, title: "Age", body: "How new the oldest credible returned top pool is." },
-  { icon: Activity, title: "Trading", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
+  { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and whether a $50–$5,000 holding could actually get out." },
+  { icon: Users, title: "Holders", art: "/token-check-art/check-holders.svg", body: "How much of the supply the 10 biggest wallets own." },
+  { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority — whether someone can still create more tokens or freeze your balance." },
+  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest credible returned top pool is." },
+  { icon: Activity, title: "Trading", art: "/token-check-art/check-trading.svg", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
 ];
 
 function Logo({ className }: { className?: string }) {
   return (
     <span className={`relative block shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-accent/35 ${className ?? ""}`}>
       <img src={LOGO_SRC} alt="" width={512} height={512} className="size-full scale-[1.3] object-cover" />
+    </span>
+  );
+}
+
+/** Big engraved medallion for a landing check; the line icon is only a load-failure fallback. */
+function CheckArt({ src, icon: Icon }: { src: string; icon: typeof Droplets }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="relative block size-28 shrink-0 overflow-hidden rounded-2xl border border-accent/35 bg-black shadow-[0_10px_30px_rgb(0_0_0/0.55),inset_0_0_0_1px_rgb(224_184_106/0.12)] min-[400px]:size-32 sm:size-36" aria-hidden="true">
+      {failed ? (
+        <span className="grid size-full place-items-center"><Icon className="size-10 text-accent" /></span>
+      ) : (
+        <img src={src} alt="" width={640} height={640} loading="lazy" decoding="async" onError={() => setFailed(true)} className="size-full object-cover" />
+      )}
+      <span className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-[#f6dea2]/15" />
     </span>
   );
 }
@@ -76,8 +91,8 @@ function TrapDial() {
                 y={l.y}
                 textAnchor="middle"
                 fill="#d8c9a8"
-                fontSize="11"
-                fontWeight="600"
+                fontSize="11.5"
+                fontWeight="800"
                 letterSpacing="1.5"
                 style={{ fontFamily: "var(--font-mono)", textTransform: "uppercase" }}
               >
@@ -128,7 +143,7 @@ function ScannerBar({ slim = false, input, loading, onInput, onSubmit, onPaste }
           type="button"
           onClick={onPaste}
           aria-label="Paste address from clipboard"
-          className="absolute top-1/2 right-2 flex h-9 -translate-y-1/2 items-center gap-1 rounded-xl px-2.5 text-xs font-medium text-muted hover:bg-white/5 hover:text-fg"
+          className="absolute top-1/2 right-2 flex h-9 -translate-y-1/2 items-center gap-1 rounded-xl px-2.5 text-xs font-semibold text-muted hover:bg-white/5 hover:text-fg"
         >
           <ClipboardPaste className="size-3.5" aria-hidden />
           {slim ? null : "Paste"}
@@ -137,7 +152,7 @@ function ScannerBar({ slim = false, input, loading, onInput, onSubmit, onPaste }
       <button
         type="submit"
         disabled={loading}
-        className={`xray-cta flex shrink-0 items-center justify-center gap-2 rounded-2xl font-semibold text-on-accent disabled:opacity-50 ${
+        className={`xray-cta flex shrink-0 items-center justify-center gap-2 rounded-2xl font-bold text-on-accent disabled:opacity-50 ${
           slim ? "h-12 px-4 text-sm sm:px-6" : "h-14 px-7 text-base"
         }`}
       >
@@ -189,7 +204,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
   );
 
   return (
-    <div className="app-frame min-h-dvh overflow-x-hidden text-fg">
+    <div className="app-frame tc-type min-h-dvh overflow-x-hidden text-fg">
       <div className="app-atmosphere" aria-hidden="true">
         <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
         <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
@@ -199,13 +214,13 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
         <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
           <a href="/token-check" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Token Check">
             <Logo className="size-9" />
-            <span className="text-[17px] font-semibold tracking-tight">SolPortal</span>
+            <span className="text-[17px] font-bold tracking-tight">SolPortal</span>
             <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
             <span className="hidden text-[15px] text-muted min-[380px]:block">Token Check</span>
           </a>
           <a
             href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-medium transition hover:border-accent/50 hover:text-accent"
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-semibold transition hover:border-accent/50 hover:text-accent"
           >
             <ArrowLeft className="size-4" aria-hidden />
             Wallet
@@ -219,7 +234,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-1">
               <div className="min-w-0">
                 <p className="tc-eyebrow">Check before you swap</p>
-                <h1 className="mt-1 text-xl font-semibold tracking-tight sm:text-2xl">{state.kind === "done" ? "Check another token" : "Token Check"}</h1>
+                <h1 className="mt-1 text-xl font-bold tracking-tight sm:text-2xl">{state.kind === "done" ? "Check another token" : "Token Check"}</h1>
               </div>
               <CoinGeckoAttribution className="hidden pb-0.5 sm:block" />
             </div>
@@ -238,7 +253,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
                   <ShieldCheck className="size-3.5" aria-hidden />
                   Check before you swap
                 </p>
-                <h1 className="mt-4 text-[40px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-6xl">
+                <h1 className="mt-4 text-[40px] leading-[1.02] font-bold tracking-[-0.035em] text-balance sm:text-6xl">
                   What could <span className="xray-gold-text">trap you?</span>
                 </h1>
                 <p className="mt-4 max-w-xl text-base leading-relaxed text-pretty text-muted sm:text-lg">
@@ -255,7 +270,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
                 <div className="mt-4 flex flex-wrap items-center gap-2 text-sm">
                   <span className="text-muted">Try:</span>
                   {EXAMPLES.map((e) => (
-                    <button key={e.mint} type="button" onClick={() => check(e.mint)} className="tc-chip px-3.5 py-1.5 text-xs font-semibold tracking-wide">
+                    <button key={e.mint} type="button" onClick={() => check(e.mint)} className="tc-chip px-3.5 py-1.5 text-xs font-bold tracking-wide">
                       {e.symbol}
                     </button>
                   ))}
@@ -304,10 +319,10 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
               <AlertTriangle className="size-5 text-danger" />
             </span>
             <div className="min-w-0">
-              <p className="font-semibold">Token Check couldn't finish</p>
+              <p className="font-bold">Token Check couldn't finish</p>
               <p className="mt-1 text-sm text-pretty text-muted">{state.message}</p>
               {state.retryable ? (
-                <button type="button" onClick={state.retry} className="tc-chip mt-3 px-4 py-2 text-xs font-semibold tracking-wide">
+                <button type="button" onClick={state.retry} className="tc-chip mt-3 px-4 py-2 text-xs font-bold tracking-wide">
                   Try again
                 </button>
               ) : null}
@@ -326,11 +341,11 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
                 </span>
                 <div className="min-w-0">
                   <p className="tc-eyebrow">SolPortal wallet</p>
-                  <p className="mt-1 font-semibold text-pretty">The same check, built into the swap.</p>
+                  <p className="mt-1 font-bold text-pretty">The same check, built into the swap.</p>
                   <p className="mt-0.5 text-sm text-pretty text-muted">Token Check runs before you swap, with wallet cleanup built in.</p>
                 </div>
               </div>
-              <a href="/" className="xray-cta flex h-12 shrink-0 items-center justify-center rounded-2xl px-6 text-sm font-semibold text-on-accent">
+              <a href="/" className="xray-cta flex h-12 shrink-0 items-center justify-center rounded-2xl px-6 text-sm font-bold text-on-accent">
                 Open SolPortal
               </a>
             </div>
@@ -342,30 +357,25 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
               <div>
                 <p className="tc-eyebrow">What we check</p>
-                <h2 id="tc-what" className="mt-2 text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
+                <h2 id="tc-what" className="mt-2 text-3xl font-bold tracking-tight text-balance sm:text-4xl">
                   Five checks. <span className="xray-gold-text">One Trap Map.</span>
                 </h2>
               </div>
               <p className="max-w-xs text-sm leading-relaxed text-pretty text-muted">No made-up safety score. Each check shows its evidence — and says so when the data is missing.</p>
             </div>
 
-            <ol className="mt-8">
-              {CHECKS.map(({ icon: Icon, title, body }, i) => (
-                <li key={title} className="border-t border-accent/15 last:border-b">
-                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-4 gap-y-1 py-5 sm:grid-cols-[3.5rem_auto_11rem_minmax(0,1fr)] sm:items-center sm:gap-x-5 sm:py-6">
-                    <span className="hidden font-mono text-xs tracking-[0.2em] text-accent/70 sm:block" aria-hidden="true">
-                      {String(i + 1).padStart(2, "0")}
-                    </span>
-                    <span className="tc-seal grid size-11 shrink-0 place-items-center" style={{ "--tc-tone": "#e0b86a" } as React.CSSProperties} aria-hidden="true">
-                      <Icon className="size-5 text-accent" />
-                    </span>
-                    <p className="min-w-0 text-lg font-semibold tracking-tight">
-                      <span className="mr-2 font-mono text-[11px] tracking-[0.2em] text-accent/70 sm:hidden" aria-hidden="true">
+            <ol className="mt-8 grid gap-4 sm:grid-cols-2 sm:gap-5">
+              {CHECKS.map(({ icon, title, art, body }, i) => (
+                <li key={title} className={`tc-panel p-4 sm:p-5 ${i === CHECKS.length - 1 ? "sm:col-span-2" : ""}`}>
+                  <div className="flex items-center gap-4 sm:gap-5">
+                    <CheckArt src={art} icon={icon} />
+                    <div className="min-w-0">
+                      <p className="font-mono text-[26px] leading-none font-bold tracking-[0.08em] text-accent" aria-hidden="true">
                         {String(i + 1).padStart(2, "0")}
-                      </span>
-                      {title}
-                    </p>
-                    <p className="col-start-2 max-w-2xl text-sm leading-relaxed text-pretty text-muted sm:col-start-auto">{body}</p>
+                      </p>
+                      <h3 className="mt-2 text-[22px] leading-tight font-bold tracking-tight">{title}</h3>
+                      <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-muted sm:text-sm">{body}</p>
+                    </div>
                   </div>
                 </li>
               ))}
