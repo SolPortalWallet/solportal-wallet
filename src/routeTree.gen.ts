@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
+import { Route as JettonCheckRouteImport } from './routes/jetton-check'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
@@ -29,6 +30,7 @@ import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
 import { Route as ApiIncineratorRouteImport } from './routes/api/incinerator'
+import { Route as ApiJettonCheckRouteImport } from './routes/api/jetton-check'
 import { Route as ApiMainnetActivityRouteImport } from './routes/api/mainnet-activity'
 import { Route as ApiMarketRouteImport } from './routes/api/market'
 import { Route as ApiMarketCoinsRouteImport } from './routes/api/market-coins'
@@ -90,6 +92,11 @@ const BurnRoute = BurnRouteImport.update({
 const ClaimRoute = ClaimRouteImport.update({
   id: '/claim',
   path: '/claim',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const JettonCheckRoute = JettonCheckRouteImport.update({
+  id: '/jetton-check',
+  path: '/jetton-check',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PartnerRoute = PartnerRouteImport.update({
@@ -175,6 +182,11 @@ const ApiHistoryRoute = ApiHistoryRouteImport.update({
 const ApiIncineratorRoute = ApiIncineratorRouteImport.update({
   id: '/api/incinerator',
   path: '/api/incinerator',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiJettonCheckRoute = ApiJettonCheckRouteImport.update({
+  id: '/api/jetton-check',
+  path: '/api/jetton-check',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMainnetActivityRoute = ApiMainnetActivityRouteImport.update({
@@ -418,6 +430,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
@@ -435,6 +448,7 @@ export interface FileRoutesByFullPath {
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/incinerator': typeof ApiIncineratorRoute
+  '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
   '/api/market-coins': typeof ApiMarketCoinsRoute
@@ -487,6 +501,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
@@ -504,6 +519,7 @@ export interface FileRoutesByTo {
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/incinerator': typeof ApiIncineratorRoute
+  '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
   '/api/market-coins': typeof ApiMarketCoinsRoute
@@ -557,6 +573,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
   '/token-check': typeof TokenCheckRoute
@@ -574,6 +591,7 @@ export interface FileRoutesById {
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
   '/api/incinerator': typeof ApiIncineratorRoute
+  '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
   '/api/market': typeof ApiMarketRoute
   '/api/market-coins': typeof ApiMarketCoinsRoute
@@ -628,6 +646,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/jetton-check'
     | '/partner'
     | '/survival-radar'
     | '/token-check'
@@ -645,6 +664,7 @@ export interface FileRouteTypes {
     | '/api/frame-check'
     | '/api/history'
     | '/api/incinerator'
+    | '/api/jetton-check'
     | '/api/mainnet-activity'
     | '/api/market'
     | '/api/market-coins'
@@ -697,6 +717,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/jetton-check'
     | '/partner'
     | '/survival-radar'
     | '/token-check'
@@ -714,6 +735,7 @@ export interface FileRouteTypes {
     | '/api/frame-check'
     | '/api/history'
     | '/api/incinerator'
+    | '/api/jetton-check'
     | '/api/mainnet-activity'
     | '/api/market'
     | '/api/market-coins'
@@ -766,6 +788,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/jetton-check'
     | '/partner'
     | '/survival-radar'
     | '/token-check'
@@ -783,6 +806,7 @@ export interface FileRouteTypes {
     | '/api/frame-check'
     | '/api/history'
     | '/api/incinerator'
+    | '/api/jetton-check'
     | '/api/mainnet-activity'
     | '/api/market'
     | '/api/market-coins'
@@ -836,6 +860,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
+  JettonCheckRoute: typeof JettonCheckRoute
   PartnerRoute: typeof PartnerRoute
   SurvivalRadarRoute: typeof SurvivalRadarRoute
   TokenCheckRoute: typeof TokenCheckRoute
@@ -853,6 +878,7 @@ export interface RootRouteChildren {
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
   ApiIncineratorRoute: typeof ApiIncineratorRoute
+  ApiJettonCheckRoute: typeof ApiJettonCheckRoute
   ApiMainnetActivityRoute: typeof ApiMainnetActivityRoute
   ApiMarketRoute: typeof ApiMarketRoute
   ApiMarketCoinsRoute: typeof ApiMarketCoinsRoute
@@ -923,6 +949,13 @@ declare module '@tanstack/react-router' {
       path: '/claim'
       fullPath: '/claim'
       preLoaderRoute: typeof ClaimRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/jetton-check': {
+      id: '/jetton-check'
+      path: '/jetton-check'
+      fullPath: '/jetton-check'
+      preLoaderRoute: typeof JettonCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/partner': {
@@ -1042,6 +1075,13 @@ declare module '@tanstack/react-router' {
       path: '/api/incinerator'
       fullPath: '/api/incinerator'
       preLoaderRoute: typeof ApiIncineratorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/jetton-check': {
+      id: '/api/jetton-check'
+      path: '/api/jetton-check'
+      fullPath: '/api/jetton-check'
+      preLoaderRoute: typeof ApiJettonCheckRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/mainnet-activity': {
@@ -1380,6 +1420,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
+  JettonCheckRoute: JettonCheckRoute,
   PartnerRoute: PartnerRoute,
   SurvivalRadarRoute: SurvivalRadarRoute,
   TokenCheckRoute: TokenCheckRoute,
@@ -1397,6 +1438,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
   ApiIncineratorRoute: ApiIncineratorRoute,
+  ApiJettonCheckRoute: ApiJettonCheckRoute,
   ApiMainnetActivityRoute: ApiMainnetActivityRoute,
   ApiMarketRoute: ApiMarketRoute,
   ApiMarketCoinsRoute: ApiMarketCoinsRoute,

@@ -96,6 +96,8 @@ export type Visibility = {
   tokenCheck: boolean;
   /** Survival Radar (in-app page): web Solana settings, and only Tools for Solana in Telegram. */
   survivalRadar: boolean;
+  /** Read-only TON Jetton Check in Telegram More/Market. */
+  jettonCheck: boolean;
   /** In-app Solana liquid staking (fully in-app: quote, simulate, sign; no outbound links). */
   solanaStake: boolean;
   /** Buy (card on-ramp). */
@@ -134,6 +136,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       xray: true,
       tokenCheck: true,
       survivalRadar: true,
+      jettonCheck: false,
       solanaStake: true,
       buy: true,
       invite: true,
@@ -159,6 +162,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     xray: true,
     tokenCheck: true,
     survivalRadar: true,
+    jettonCheck: true,
     solanaStake: true,
     buy: false,
     invite: false,
