@@ -76,7 +76,7 @@ If a transaction's value can't be priced in SOL, the swap or approval is refused
 - If you escalate a support chat: your question, the contact you give, your active public address and the chat so far are emailed to our support inbox (`src/routes/api/support.ts:50-90`).
 - Cross-chain swaps (implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set; this repo does not state whether any given deployment has it set): a swap id, amounts, swap state and any partner referral code you arrived with are logged so partner payouts can be reconciled; your addresses are not part of that log (`src/lib/vela/xchain-handlers.server.ts:192-210`).
 
-We found no analytics or ad-tracking SDK in the app code.
+The web app loads Vercel Web Analytics (`/_vercel/insights/script.js`, same-origin) to count page views without cookies; the browser extension has no analytics, and there is no ad-tracking SDK. Claim-link fragments are scrubbed before analytics runs, but public addresses or mints placed in page query strings may be present in URLs seen by the host or analytics.
 
 ## Third parties
 
