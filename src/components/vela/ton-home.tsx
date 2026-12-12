@@ -3,7 +3,6 @@ import { useEffect, useState, type ButtonHTMLAttributes } from "react";
 import { ArrowDownLeft, ArrowUpRight, ExternalLink, Info, Lock, RefreshCw, Repeat } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
-import { shortAddr } from "@/lib/vela/format";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
@@ -27,6 +26,8 @@ import { formatUsd } from "@/lib/telegram/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-switcher";
+import { useTonContacts } from "@/components/vela/ton-contacts";
+import { tonContactFor, type TonContact } from "@/lib/vela/ton-contacts";
 
 /** The address is derived by SolPortal (m/44'/607'/0', wallet v4R2), which not every TON wallet uses. */
 export const TON_OWN_ADDRESS_NOTE =
@@ -69,6 +70,7 @@ export function TonHome() {
   const [usdt, setUsdt] = useState<{ key: string; wallet: UsdtWallet | null } | null>(null);
 
   const [balance, setBalance] = useState<{ key: string; value: string | null } | null>(null);
+  const contacts = useTonContacts();
   const [history, setHistory] = useState<{ key: string; txs: TonTx[] | null } | null>(null);
   const key = `${ton}|${refresh}`;
   useEffect(() => {
@@ -229,7 +231,7 @@ export function TonHome() {
           <TonConnectApps solAddress={solAddress} tonAddress={ton!} />
 
           <div className="mt-6 flex items-center justify-between gap-2">
-            <SectionLabel>Recent activity</SectionLabel>
+            <SectionLabel>TON activity</SectionLabel>
             <a
               href={`https://tonviewer.com/${ton}`}
               target="_blank"
@@ -240,7 +242,7 @@ export function TonHome() {
               Explorer <ExternalLink className="size-3.5" aria-hidden />
             </a>
           </div>
-          <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface" data-testid="ton-history">
+          <ul className="mt-3 divide-y divide-line rounded-card border-2 border-[#e0b86a]/45 bg-surface" data-testid="ton-history">
             {txs === undefined ? (
               <li className="px-4 py-6 text-sm text-muted">Loading…</li>
             ) : txs === null ? (
@@ -248,7 +250,7 @@ export function TonHome() {
             ) : txs.length === 0 ? (
               <li className="px-4 py-6 text-sm text-muted">No TON activity yet.</li>
             ) : (
-              txs.map((tx) => <TonTxRow key={tx.hash} tx={tx} />)
+              txs.map((tx) => <TonTxRow key={tx.hash} tx={tx} contacts={contacts} />)
             )}
           </ul>
 
@@ -293,8 +295,9 @@ export function TonHome() {
   );
 }
 
-function TonTxRow({ tx }: { tx: TonTx }) {
-  const label = tx.direction === "in" ? "Received" : tx.direction === "out" ? "Sent" : "Contract call";
+function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
+  const contact = tonContactFor(contacts, tx.counterparty);
+  const label = tx.direction === "in" ? "Received TON" : tx.direction === "out" ? "Sent TON" : "Other TON activity";
   const sign = tx.direction === "in" ? "+" : tx.direction === "out" ? "−" : "";
   const Icon = tx.direction === "in" ? ArrowDownLeft : ArrowUpRight;
   const when = new Date(tx.utime * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -311,11 +314,12 @@ function TonTxRow({ tx }: { tx: TonTx }) {
             <Icon className="size-4" aria-hidden />
           </span>
           <span className="min-w-0">
-            <span className="block text-sm font-semibold">{label}</span>
-            <span className="block truncate text-xs text-muted">
-              {tx.counterparty ? `${tx.direction === "in" ? "From" : "To"} ${shortAddr(tx.counterparty)} · ` : ""}
-              {when}
+            <span className="block text-sm font-extrabold">{label}{contact ? ` · ${contact.name}` : ""}</span>
+            <span className="block text-xs text-muted">
+              {when}{tx.feeNano !== "0" ? ` · fee ${formatTon(tx.feeNano)} TON` : ""}
+              {tx.direction === "out" && !tx.counterparty ? " · multiple or unknown recipients" : ""}
             </span>
+            {tx.counterparty ? <span className="block font-mono text-[10px] break-all text-muted">{tx.counterparty}</span> : null}
           </span>
         </span>
         <span className={`shrink-0 text-sm font-semibold tabular-nums ${tx.direction === "in" ? "text-[#5fd4c4]" : ""}`}>

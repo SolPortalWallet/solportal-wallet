@@ -73,6 +73,14 @@ describe("toncenter history", () => {
     assert.equal(tx.counterparty, null);
   });
 
+  it("does not call mixed internal in-and-out activity a plain send", () => {
+    const mixed = { ...incoming, out_msgs: [{ destination: OTHER, value: "100000000" }] };
+    assert.deepEqual(
+      [parseToncenterTx(mixed)?.direction, parseToncenterTx(mixed)?.amountNano, parseToncenterTx(mixed)?.counterparty],
+      ["other", "0", OTHER],
+    );
+  });
+
   it("returns newest first, deduped, capped, and skips malformed rows", () => {
     const list = parseToncenterTransactions({ ok: true, result: [deploy, incoming, outgoing, incoming, { utime: "x" }, null, { ...incoming, transaction_id: { lt: "1", hash: "short" } }] })!;
     assert.deepEqual(

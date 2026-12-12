@@ -98,6 +98,8 @@ export type Visibility = {
   survivalRadar: boolean;
   /** Read-only TON Jetton Check in Telegram More/Market. */
   jettonCheck: boolean;
+  /** Local-only TON contacts in Telegram More. */
+  tonContacts: boolean;
   /** In-app Solana liquid staking (fully in-app: quote, simulate, sign; no outbound links). */
   solanaStake: boolean;
   /** Buy (card on-ramp). */
@@ -137,6 +139,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       tokenCheck: true,
       survivalRadar: true,
       jettonCheck: false,
+      tonContacts: false,
       solanaStake: true,
       buy: true,
       invite: true,
@@ -163,6 +166,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     tokenCheck: true,
     survivalRadar: true,
     jettonCheck: true,
+    tonContacts: true,
     solanaStake: true,
     buy: false,
     invite: false,
@@ -189,11 +193,11 @@ export function visibleTab(tab: Tab, telegram: boolean): Tab {
  * denylist, so a page added later (or a Playground, devnet or promo page reached by a stale route)
  * stays shut in Telegram until someone deliberately lets it in.
  */
-const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support"]);
+const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support", "ton-contacts"]);
 
 /** Pure rule: may this More page open in this mode? A refused one shows More's root instead. Outside Telegram everything opens except Assets and its Solana Market, which are Telegram's own section. */
 export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
-  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets" && route !== "solana-market";
+  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets" && route !== "solana-market" && route !== "ton-contacts";
 }
 
 /**

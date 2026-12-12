@@ -11,6 +11,7 @@ import { formatTon } from "@/lib/vela/ton-parse";
 import { TON_SEND_CAP_TON, parseTonAmount } from "@/lib/vela/ton-send";
 import { executeTonTransfer, prepareTonTransfer, tonTransferInFlight, type PreparedTonTransfer, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { TonContactLabel, TonContactPicker } from "@/components/vela/ton-contacts";
 
 const PHASE_TEXT: Record<TonTransferPhase, string> = {
   signing: "Signing on this device…",
@@ -80,7 +81,7 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
     <div className="pb-2" data-testid="ton-send-review">
       <h2 className="text-lg font-semibold">Review TON send</h2>
       <dl className="mt-3 space-y-2 text-sm">
-        <div><dt className="text-xs text-muted">To</dt><dd className="font-mono text-xs break-all">{review.to}</dd></div>
+        <div><dt className="text-xs text-muted">To</dt><dd><TonContactLabel address={review.to} /><span className="font-mono text-xs break-all">{review.to}</span></dd></div>
         <div><dt className="text-xs text-muted">Amount</dt><dd className="font-semibold">{formatTon(review.amountNano.toString())} TON</dd></div>
         {review.comment ? <div><dt className="text-xs text-muted">Comment (public)</dt><dd className="break-words">{review.comment}</dd></div> : null}
         <div><dt className="text-xs text-muted">Network fee</dt><dd>Paid on top of the amount. The fee is estimated before broadcast; the send is refused if the estimate is over 0.05 TON or can't be checked.</dd></div>
@@ -97,6 +98,7 @@ export function TonSendPanel({ from, onDone }: { from: string; onDone: () => voi
       <p className="mt-1 text-xs text-muted">Beta cap {TON_SEND_CAP_TON} TON per send, network fee on top. Check the address and any exchange memo carefully.</p>
       <label className="mt-4 block text-xs text-muted" htmlFor="ton-to">Recipient's TON address</label>
       <input id="ton-to" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="UQ… or EQ…" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs" />
+      <TonContactPicker onPick={setTo} />
       <label className="mt-3 block text-xs text-muted" htmlFor="ton-amount">Amount (TON)</label>
       <input id="ton-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0.1" className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums" />
       <label className="mt-3 block text-xs text-muted" htmlFor="ton-comment">Comment / memo (optional, public)</label>
