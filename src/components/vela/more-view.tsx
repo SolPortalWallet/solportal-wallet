@@ -286,6 +286,12 @@ function MoreRoot() {
           {show.jettonCheck ? (
             <SettingsRow art="tokencheck" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} />
           ) : null}
+          {show.tonNfts ? (
+            <SettingsRow art="collectibles" icon={Images} tone="gold" title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => void (async () => { // Dynamic: key-handling code must stay out of the startup graph.
+              const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
+              window.location.assign(m?.kind === "ok" ? `/ton-nfts?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-nfts");
+            })()} />
+          ) : null}
           {show.assetsEntry ? (
             <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
           ) : null}
