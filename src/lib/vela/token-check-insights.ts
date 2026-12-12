@@ -74,7 +74,7 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
         : liq < LIQUIDITY_WARN_USD || (share >= ONE_POOL_WARN_PCT && liq < 500_000) || (ratio !== null && ratio >= FDV_LIQUIDITY_WARN_RATIO)
           ? "caution"
           : "good";
-    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of credible returned depth`);
+    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of depth retained after the reserve filter`);
   }
 
   let holders: TrapDimension;
@@ -84,28 +84,45 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
     holders = dim("holders", "Holders", status, `Top 10 ${pctText(d.top10Pct)}`, d.holderCount === null ? "Can include pools and exchanges." : `${d.holderCount.toLocaleString("en-US")} holders · can include pools and exchanges`);
   }
 
+  // Controls means the whole surface (audit M-A1): mint/freeze, the honeypot
+  // answer, and the mint account's program + Token-2022 extensions. Anything
+  // unread stays unknown, never "stronger".
+  const extensionDanger = d.mintCheck?.risks.find((r) => r.severity === "danger");
+  const extensionWarn = d.mintCheck?.risks.find((r) => r.severity === "warn");
   let controls: TrapDimension;
   if (d.isHoneypot === "yes") controls = dim("controls", "Controls", "danger", "Possible honeypot", "CoinGecko flagged a possible honeypot.");
+  else if (extensionDanger) controls = dim("controls", "Controls", "danger", extensionDanger.title, extensionDanger.detail);
   else if (!listed && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
     controls = dim("controls", "Controls", "danger", d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on" : "Freeze on", "Someone still holds a powerful control.");
   else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint or freeze authority was not returned.");
+  else if (d.isHoneypot !== "no") controls = dim("controls", "Controls", "unknown", "Honeypot unknown", "CoinGecko did not answer the honeypot check.");
+  else if (!d.mintCheck || d.mintCheck.unchecked.length)
+    controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");
+  else if (extensionWarn) controls = dim("controls", "Controls", "caution", extensionWarn.title, extensionWarn.detail);
   else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", "Listed token; mint or freeze authority remains on.");
-  else controls = dim("controls", "Controls", "good", "Mint + freeze off", "No mint or freeze authority reported.");
+  else
+    controls = dim(
+      "controls",
+      "Controls",
+      "good",
+      "Mint + freeze off",
+      d.mintCheck.program === "token-2022" ? "Token-2022 mint checked; no risky extension found." : "Ordinary SPL mint; no Token-2022 extensions exist.",
+    );
 
   const first = firstPoolAt(pools);
   let age: TrapDimension;
   if (first === null) age = dim("age", "Age", "unknown", "Age unknown", "No pool creation time returned.");
   else {
     const ms = Math.max(0, now - first);
-    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of oldest credible returned top pool.");
+    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of the oldest pool retained after the reserve filter.");
     else if (deepListed) age = dim("age", "Age", "info", "Recent busy pools", "Top pools are activity-ranked, not age-ranked.");
-    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest credible returned pool.");
-    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest credible returned pool.");
+    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest pool retained after the reserve filter.");
+    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest pool retained after the reserve filter.");
   }
 
   const flow = buyersVsSellers(d);
   const vol = sum(pools.map((p) => p.volume24hUsd));
-  const change = pools[0]?.priceChange24hPct ?? null;
+  const change = biggest?.priceChange24hPct ?? null;
   const buys24 = sum(pools.map((p) => p.buys24h));
   const sells24 = sum(pools.map((p) => p.sells24h));
   const pressure24 = buys24 !== null && sells24 !== null && buys24 + sells24 >= MIN_TXNS_FOR_PRESSURE && sells24 > buys24 * 1.25;
@@ -156,7 +173,7 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
   if (buys === null || sells === null || buys + sells === 0) return null;
   return {
     source: "24h-pools",
-    sourceLabel: "24h counts across credible returned pools",
+    sourceLabel: "24h counts across pools retained after the reserve filter",
     buys,
     sells,
     buyWeight: buys,

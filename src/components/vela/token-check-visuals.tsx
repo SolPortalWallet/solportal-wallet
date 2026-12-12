@@ -257,12 +257,12 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
 
       <div className="tc-stat mt-3 flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2.5">
         <span aria-hidden className="flex shrink-0 gap-1">
-          {Array.from({ length: 5 }, (_, i) => (
+          {Array.from({ length: coverage.present.length + coverage.missing.length }, (_, i) => (
             <span key={i} className={`h-1.5 w-5 rounded-full ${i < coverage.present.length ? "bg-gradient-to-r from-[#b8893a] to-[#f6dea2] shadow-[0_0_8px_rgb(224_184_106/0.45)]" : "bg-white/10"}`} />
           ))}
         </span>
         <p className="min-w-0 flex-1 text-[11px] leading-snug text-pretty text-muted">
-          Data coverage: <span className="font-bold text-fg">{coverage.level}</span> · {coverage.present.length}/5 core checks
+          Data coverage: <span className="font-bold text-fg">{coverage.level}</span> · {coverage.present.length}/{coverage.present.length + coverage.missing.length} core checks
           {coverage.missing.length ? ` · missing ${coverage.missing.join(", ")}` : " · every core check returned"}
         </p>
       </div>
@@ -308,7 +308,7 @@ export function TokenCheckVisuals({
     <div className={compact ? "space-y-4" : "space-y-5 sm:space-y-6"}>
       {includeTrapMap ? <TrapMapInstrument result={result} now={now} compact={compact} /> : null}
 
-      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
+      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest pool retained after the reserve filter (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No pool liquidity was retained after the reserve filter."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
@@ -411,7 +411,7 @@ export function TokenCheckVisuals({
                   {flow.sellUsd !== null ? <span className="text-[13px] font-bold text-muted tabular-nums">{usdShort(flow.sellUsd)}</span> : null}
                 </span>
               </div>
-              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Credible returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
+              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Pools retained after the reserve filter traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
               {biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null}
             </>
           ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
@@ -456,7 +456,7 @@ export function TokenCheckVisuals({
         </Section>
       </div> : null}
 
-      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No pool liquidity retained after the reserve filter." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of depth retained after the reserve filter across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
@@ -486,7 +486,7 @@ export function TokenCheckVisuals({
         {pools.excludedPools ? (
           <p className="tc-stat mt-3 px-3.5 py-2.5 text-[11px] leading-snug text-pretty text-muted">
             <span aria-hidden className="mr-1.5 inline-block size-1.5 rotate-45 bg-accent/80 align-middle" />
-            Excluded {pools.excludedPools} implausible pool reserve{pools.excludedPools === 1 ? "" : "s"} unsupported by 24h trading.
+            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, or unsupported by 24h trading).
           </p>
         ) : null}
       </Section> : null}
@@ -503,7 +503,7 @@ export function tokenCheckShareText(result: TokenCheckResponse, url: string): st
     `SolPortal Token Check: ${d.symbol ?? d.name ?? "Solana token"} — ${result.verdict.label}`,
     result.verdict.summary,
     dims,
-    `${liq === null ? "Credible pool liquidity: unknown" : `Credible returned pool liquidity: ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} implausible reserve${selection.excluded.length === 1 ? "" : "s"} excluded)` : ""}`,
+    `${liq === null ? "Pool liquidity retained after the reserve filter: unknown" : `Pool liquidity retained after the reserve filter: ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} reserve${selection.excluded.length === 1 ? "" : "s"} failed the filter)` : ""}`,
     "Data provided by CoinGecko. Verdict labels are SolPortal's own. Not financial advice.",
     url,
   ].join("\n");

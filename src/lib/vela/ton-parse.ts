@@ -197,3 +197,26 @@ export function friendlyTonAddress(value: string): string | null {
   for (const b of bytes) bin += String.fromCharCode(b);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_");
 }
+
+/**
+ * A real workchain-0 mainnet TON address: raw "0:<hex>", or the 48-character
+ * friendly form with a mainnet tag and a correct CRC16 checksum.
+ * `tonAddressIdentity` alone only compares forms — it does not check the
+ * checksum — so identity gates that must refuse junk rows use this first.
+ */
+export function isValidTonAddress(value: string): boolean {
+  const v = value.trim();
+  if (/^0:[0-9a-fA-F]{64}$/.test(v)) return true;
+  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v)) return false;
+  try {
+    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
+    if (bin.length !== 36) return false;
+    const bytes = new Uint8Array(36);
+    for (let i = 0; i < 36; i++) bytes[i] = bin.charCodeAt(i);
+    if ((bytes[0] !== 0x11 && bytes[0] !== 0x51) || bytes[1] !== 0) return false;
+    const crc = crc16Xmodem(bytes.subarray(0, 34));
+    return ((crc >> 8) & 0xff) === bytes[34] && (crc & 0xff) === bytes[35];
+  } catch {
+    return false;
+  }
+}

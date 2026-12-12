@@ -40,7 +40,7 @@ export function JettonCheckView(){
     <p className="mt-3 text-sm font-black tracking-[.2em] text-accent uppercase">{result.symbol??"Unnamed jetton"}</p>
     <h2 className="mt-1 text-4xl font-black">{label[result.verdict]}</h2>
     <p className="mt-2 font-semibold text-muted">{result.name??"Name unknown"}</p><p className="mt-2 font-mono text-xs break-all text-muted">{result.master}</p>
-    <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p></section>
+    <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p>{result.verdict==="looks-ok"?<p className="mt-2 text-sm font-semibold text-amber-200">Indexer data only — contract code unchecked. Looks OK means the Toncenter and GeckoTerminal rows raised no flag.</p>:null}</section>
    <Section art="check-controls" title="Controls">
     <Row k="Official pinned USDT" v={result.officialPinned?"Yes":"No"}/><Row k="Mintable" v={result.mintable===null?"Unknown":result.mintable?"Yes":"No"}/>
     <Row k="Admin" v={!result.adminKnown?"Unknown":result.admin?<span className="inline-flex flex-wrap items-center justify-end gap-2"><span className="font-mono text-xs break-all">{result.admin}</span><button type="button" className="min-h-9 shrink-0 rounded-lg border border-[#e0b86a]/60 px-2.5 text-xs font-black text-accent" onClick={()=>{const a=result.admin!;void copyTextNow(a).then(setAdminCopied)}}>{adminCopied?"Copied":"Copy"}</button></span>:"None returned"}/><Row k="Decimals" v={result.decimals??"Unknown"}/>
@@ -48,7 +48,7 @@ export function JettonCheckView(){
    <Section art="check-holders" title="Holders">
     {result.holders?<><Row k="Non-zero wallets returned" v={`${result.holders.sampled}${result.holders.atLeast?"+ (first page)":""}`}/><Row k="Top 10 share" v={result.holders.top10Pct===null?"Unknown":`${result.holders.top10Pct}%`}/><p className="text-muted">Pools, exchanges and issuers can be top wallets.</p></>:<p>Holder data unavailable.</p>}</Section>
    <Section art="pools" title="Pools and liquidity">
-    {result.pools?<><Row k="Credible liquidity returned" v={usd(liq)}/><Row k="Credible pools" v={result.pools.length}/>{result.pools.slice(0,5).map(p=><div key={p.address} className="border-t border-[#e0b86a]/15 py-3"><strong>{p.name??"Pool"}</strong><p className="text-muted">{p.dex??"DEX unknown"} · {usd(p.liquidityUsd)} liquidity · {usd(p.volume24hUsd)} 24h volume</p><p className="text-sm text-muted">{p.createdAt?`Created ${new Date(p.createdAt).toLocaleDateString()}`:"Age unknown"}</p></div>)}</>:<p>DEX pool data unavailable.</p>}</Section>
+    {result.pools?<><Row k="Liquidity retained after filters" v={usd(liq)}/><Row k="Retained pools" v={result.pools.length}/>{result.pools.slice(0,5).map(p=><div key={p.address} className="border-t border-[#e0b86a]/15 py-3"><strong>{p.name??"Pool"}</strong><p className="text-muted">{p.dex??"DEX unknown"} · {usd(p.liquidityUsd)} liquidity · {usd(p.volume24hUsd)} 24h volume</p><p className="text-sm text-muted">{p.createdAt?`Created ${new Date(p.createdAt).toLocaleDateString()}`:"Age unknown"}</p></div>)}</>:<p>DEX pool data unavailable.</p>}</Section>
    <Section art="check-trading" title="Why">
     {result.reasons.length?result.reasons.map(x=><p key={x}>• {x}</p>):<p>No warning was triggered by the returned checks.</p>}
     {result.unknowns.length?<p className="font-bold text-amber-200">Unknown: {result.unknowns.join(", ")}. Missing data is never treated as safe.</p>:null}
