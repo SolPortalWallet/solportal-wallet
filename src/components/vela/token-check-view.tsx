@@ -18,7 +18,7 @@ const EXAMPLES = [
 ];
 
 const CHECKS = [
-  { icon: Droplets, title: "Liquidity", body: "How much money sits in its pools, and how far a $500 buy would move the price." },
+  { icon: Droplets, title: "Liquidity", body: "Where the depth sits, and whether a $50–$5,000 holding could actually get out." },
   { icon: KeyRound, title: "Mint & freeze", body: "Whether someone can still create more tokens or freeze your balance." },
   { icon: Users, title: "Holders", body: "How much of the supply the 10 biggest wallets own." },
   { icon: Hourglass, title: "Age & selling", body: "How new the pool is, and whether more people are selling than buying." },
@@ -101,10 +101,10 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             Check before you swap
           </span>
           <h1 className="mt-5 text-[34px] leading-[1.08] font-semibold tracking-[-0.03em] text-balance sm:text-5xl">
-            Is this Solana token <span className="xray-gold-text">safe to buy?</span>
+            What could <span className="xray-gold-text">trap you?</span>
           </h1>
           <p className="mx-auto mt-3 max-w-md text-base text-pretty text-muted">
-            Paste a token's mint address. Get a plain-English verdict on liquidity, holders, age and selling, in seconds. No wallet needed.
+            Paste a token's mint address. See its Trap Map, test whether you could get out, and read the plain-English verdict in seconds. No wallet needed.
           </p>
 
           <form onSubmit={onSubmit} className="xray-glass mt-7 rounded-[1.375rem] p-2 text-left">
@@ -190,7 +190,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
           <section className="mt-8 rounded-card border border-line bg-surface/85 p-4 backdrop-blur sm:p-5" aria-label="Token Check result">
             <TokenCheckReport result={state.result} />
             <a href="/" className="mt-4 flex h-12 items-center justify-center rounded-control border border-accent/50 text-sm font-semibold text-accent">
-              Swap safely in SolPortal
+              Open SolPortal
             </a>
           </section>
         ) : null}
@@ -199,7 +199,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
           <section className="mt-12" aria-labelledby="tc-what">
             <p className="text-center font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">What we check</p>
             <h2 id="tc-what" className="mt-2 text-center text-2xl font-semibold tracking-tight">
-              Four things that catch most bad tokens
+              Five checks. One Trap Map.
             </h2>
             <ul className="mt-6 grid gap-3 sm:grid-cols-2">
               {CHECKS.map(({ icon: Icon, title, body }) => (
