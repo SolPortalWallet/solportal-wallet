@@ -188,8 +188,9 @@ describe("telegram mode visibility", () => {
     // with Solana labelled as the secondary section.
     assert.ok(page.indexOf('data-testid="ton-unavailable"') < page.indexOf("<BalanceCard"));
     assert.match(page, /<SectionLabel>Solana wallet<\/SectionLabel>/);
-    // Phrase-only add reuses the TON first run's forcing (no private-key button or tab,
-    // a non-mnemonic secret is refused on save), and lands on TON Home.
+    // Phrase-only add reuses the TON first run's forcing (no private-key tab or import
+    // mode inside it, a non-mnemonic secret is refused on save), and lands on TON Home.
+    // Its clear private-key entry leaves for the regular flow, pinned below.
     assert.match(page, /const tonFirstRun = \(tonFirst && !adding\) \|\| phraseOnly;/);
     assert.match(page, /if \(tonFirstRun && secret\.kind !== "mnemonic"\) return;/);
     // TON Home: clear unavailable state with switch and phrase-wallet actions, no card,
@@ -198,6 +199,35 @@ describe("telegram mode visibility", () => {
     assert.match(home, /data-testid="ton-no-phrase-switch"/);
     assert.match(home, /requestPhraseWallet\(\);/);
     assert.ok(home.indexOf('state === "no-phrase"') < home.indexOf("<BalanceCard"));
+  });
+
+  it("phrase-only add: clear Import private key entry leaves for the one existing flow; first run unchanged", () => {
+    const page = readFileSync(new URL("../../components/vela/mainnet-page.tsx", import.meta.url), "utf8");
+    // Adding a phrase wallet only, and only when the parent offers the hand-off: the
+    // Telegram first run (mode "first", and tonFirst withholds the callback) and the
+    // regular/web add never render a second entry.
+    assert.match(page, /adding && phraseOnly && onImportPrivateKey \? \(/);
+    assert.match(page, /onImportPrivateKey=\{\s*tonFirst\s*\? undefined/);
+    assert.equal(page.match(/data-testid="phrase-only-import-private-key"/g)?.length, 1);
+    assert.match(page, /A private-key wallet is Solana only\. It has no TON address\./);
+    // Shown on the choice screen and under the phrase field itself, so a key pasted
+    // into the phrase box is pointed at the button, not a tab this screen lacks.
+    assert.match(page, /\{privateKeyEntry\}\s*\{cancelOut \?/);
+    assert.match(page, /\{privateKeyEntry \? <div className="mt-3">\{privateKeyEntry\}<\/div> : null\}/);
+    assert.match(page, /That looks like a private key\. Use Import private key below\./);
+    // Anything typed is dropped before leaving, never carried into the other flow.
+    assert.match(page, /onClick=\{\(\) => \{\s*reset\(\);\s*onImportPrivateKey\(\);\s*\}\}/);
+    // The hand-off only swaps which Setup is open: the regular add at its existing
+    // private-key start (same parse, confirm, encryption and save), with the TON
+    // Home return flag untouched, so save/cancel still return there and a private-key
+    // save elsewhere in Telegram still lands on TON unavailable.
+    assert.match(page, /setAddingPhrase\(false\);\s*setAdding\("key"\);/);
+    assert.equal(page.match(/parseImportAs\(secretInput, importMode\)/g)?.length, 1, "one import implementation");
+    assert.equal(page.match(/if \(addReturnHome\) returnToTonHome\(\);/g)?.length, 3);
+    assert.match(page, /else landAfterActivation\(secret\.kind\);/);
+    // The forced-phrase flow itself is not relaxed: phrase mode and mnemonic-only save.
+    assert.match(page, /const importMode: ImportMode = tonFirstRun \? "phrase" : pickedImportMode;/);
+    assert.match(page, /if \(tonFirstRun && secret\.kind !== "mnemonic"\) return;/);
   });
 
   it("TON Home switcher: both directions stay on TON Home; elsewhere and the web are unchanged", () => {

@@ -255,6 +255,16 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
         wallets={wallets}
         passwordMode={sec.appUnlocked ? "none" : "existing"}
         faceId={sec.faceId}
+        onImportPrivateKey={
+          tonFirst
+            ? undefined
+            : () => {
+                // Leave the forced-phrase flow for the one existing private-key import.
+                // addReturnHome stays as it was, so TON Home still gets the user back.
+                setAddingPhrase(false);
+                setAdding("key");
+              }
+        }
         onCancel={() => {
           setAddingPhrase(false);
           if (addReturnHome) returnToTonHome();
@@ -449,6 +459,7 @@ function Setup({
   save,
   onCancel,
   onExit,
+  onImportPrivateKey,
   faceId = false,
   tonFirst = false,
   phraseOnly = false,
@@ -469,6 +480,8 @@ function Setup({
   onCancel?: () => void;
   /** First run only: Back from the page bar (onboarding returns to its choice screen). */
   onExit?: () => void;
+  /** Phrase-only add only: leave this forced-phrase flow for the existing private-key import. */
+  onImportPrivateKey?: () => void;
 }) {
   const adding = mode === "add";
   const tonFirstRun = (tonFirst && !adding) || phraseOnly;
@@ -525,7 +538,13 @@ function Setup({
       setSecretInput("");
       setStep({ kind: "confirmImport", secret, address });
     } catch (e) {
-      setError(e instanceof Error ? e.message : "That couldn't be read.");
+      const message = e instanceof Error ? e.message : "That couldn't be read.";
+      // This forced-phrase screen has no Private key tab; point at its clear entry instead.
+      setError(
+        adding && phraseOnly && onImportPrivateKey && message === "That looks like a private key. Use the Private key tab."
+          ? "That looks like a private key. Use Import private key below."
+          : message,
+      );
     }
   }
 
@@ -637,6 +656,27 @@ function Setup({
 
   const cancelOut = adding && onCancel ? onCancel : null;
 
+  // The phrase-wallet add stays forced to phrases, but private-key import is no longer
+  // hidden behind Switch wallet → Add wallet: this clear entry leaves for that existing
+  // flow. Anything typed here is dropped first, never carried across. Adding only, so
+  // the Telegram first run is unchanged.
+  const privateKeyEntry =
+    adding && phraseOnly && onImportPrivateKey ? (
+      <div>
+        <GhostButton
+          data-testid="phrase-only-import-private-key"
+          onClick={() => {
+            reset();
+            onImportPrivateKey();
+          }}
+          className="border-[#e0b86a]/40"
+        >
+          <KeyRound className="mr-1.5 size-4 text-[#e0b86a]" aria-hidden /> Import private key
+        </GhostButton>
+        <p className="mt-1.5 text-xs text-pretty text-muted">A private-key wallet is Solana only. It has no TON address.</p>
+      </div>
+    ) : null;
+
   if (adding && recovering) {
     // The wallet being added stays in `step` (held in memory as before) while this is open; the reset
     // flow keeps its own phrase/key in a ref and drops it on done, Cancel and unmount.
@@ -726,6 +766,7 @@ function Setup({
                   <KeyRound className="mr-1.5 size-4 text-[#e0b86a]" aria-hidden /> Import private key
                 </GhostButton>
               )}
+              {privateKeyEntry}
               {cancelOut ? <GhostButton onClick={cancelOut}>Cancel</GhostButton> : null}
             </div>
           </>
@@ -901,6 +942,7 @@ function Setup({
                 Continue
               </PrimaryButton>
             </div>
+            {privateKeyEntry ? <div className="mt-3">{privateKeyEntry}</div> : null}
           </>
         ) : null}
 
