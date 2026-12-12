@@ -1,0 +1,219 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Pure visual model for Token Check's Trap Map. It rearranges only data already returned by
+ * CoinGecko; it makes no requests and deliberately produces no overall numeric safety score.
+ */
+import {
+  AGE_DANGER_MS,
+  AGE_WARN_MS,
+  DEEP_LISTED_USD,
+  FDV_LIQUIDITY_DANGER_RATIO,
+  FDV_LIQUIDITY_WARN_RATIO,
+  LIQUIDITY_DANGER_USD,
+  LIQUIDITY_WARN_USD,
+  MIN_TXNS_FOR_PRESSURE,
+  ONE_POOL_WARN_PCT,
+  TOP10_DANGER_PCT,
+  TOP10_WARN_PCT,
+  VOLUME_THIN_USD,
+  ageText,
+  biggestPool,
+  estimatedExit,
+  firstPoolAt,
+  pctText,
+  tokenCheckCoverage,
+  totalLiquidity,
+  usdShort,
+  type TokenCheckData,
+  type TokenCheckPool,
+} from "@/lib/vela/token-check";
+
+export type TrapStatus = "good" | "info" | "caution" | "danger" | "unknown";
+export type TrapDimension = {
+  key: "liquidity" | "holders" | "controls" | "age" | "trading";
+  label: string;
+  status: TrapStatus;
+  headline: string;
+  detail: string;
+  /** Visual reach only (0–1), never shown as a score. Unknown stays near the centre. */
+  reach: number;
+};
+
+const REACH: Record<TrapStatus, number> = { good: 1, info: 0.78, caution: 0.58, danger: 0.32, unknown: 0.14 };
+const dim = (key: TrapDimension["key"], label: string, status: TrapStatus, headline: string, detail: string): TrapDimension => ({
+  key,
+  label,
+  status,
+  headline,
+  detail,
+  reach: REACH[status],
+});
+
+function sum(values: (number | null)[]): number | null {
+  const ok = values.filter((v): v is number => v !== null && Number.isFinite(v));
+  return ok.length ? ok.reduce((a, b) => a + b, 0) : null;
+}
+
+export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
+  const listed = Boolean(d.coingeckoCoinId);
+  const liq = totalLiquidity(d.pools);
+  const biggest = biggestPool(d.pools);
+  const deepListed = listed && liq !== null && liq >= DEEP_LISTED_USD;
+
+  let liquidity: TrapDimension;
+  if (d.pools.length === 0) liquidity = dim("liquidity", "Liquidity", "danger", "No pool found", "CoinGecko returned no trading pool.");
+  else if (liq === null || !biggest?.liquidityUsd) liquidity = dim("liquidity", "Liquidity", "unknown", "Depth unknown", "Pools returned without usable liquidity.");
+  else {
+    const share = (biggest.liquidityUsd / liq) * 100;
+    const ratio = !listed && d.fdvUsd && liq < DEEP_LISTED_USD ? d.fdvUsd / liq : null;
+    const status: TrapStatus =
+      liq < LIQUIDITY_DANGER_USD || (ratio !== null && ratio >= FDV_LIQUIDITY_DANGER_RATIO)
+        ? "danger"
+        : liq < LIQUIDITY_WARN_USD || (share >= ONE_POOL_WARN_PCT && liq < 500_000) || (ratio !== null && ratio >= FDV_LIQUIDITY_WARN_RATIO)
+          ? "caution"
+          : "good";
+    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of returned depth`);
+  }
+
+  let holders: TrapDimension;
+  if (d.top10Pct === null) holders = dim("holders", "Holders", "unknown", "Top 10 unknown", d.holderCount === null ? "No holder concentration returned." : `${d.holderCount.toLocaleString("en-US")} holders, concentration missing.`);
+  else {
+    const status: TrapStatus = d.top10Pct >= TOP10_DANGER_PCT ? "danger" : d.top10Pct >= TOP10_WARN_PCT || (d.holderCount !== null && d.holderCount < 100) ? "caution" : "good";
+    holders = dim("holders", "Holders", status, `Top 10 ${pctText(d.top10Pct)}`, d.holderCount === null ? "Can include pools and exchanges." : `${d.holderCount.toLocaleString("en-US")} holders · can include pools and exchanges`);
+  }
+
+  let controls: TrapDimension;
+  if (d.isHoneypot === "yes") controls = dim("controls", "Controls", "danger", "Possible honeypot", "CoinGecko flagged a possible honeypot.");
+  else if (!listed && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
+    controls = dim("controls", "Controls", "danger", d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on" : "Freeze on", "Someone still holds a powerful control.");
+  else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint or freeze authority was not returned.");
+  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", "Listed token; mint or freeze authority remains on.");
+  else controls = dim("controls", "Controls", "good", "Mint + freeze off", "No mint or freeze authority reported.");
+
+  const first = firstPoolAt(d.pools);
+  let age: TrapDimension;
+  if (first === null) age = dim("age", "Age", "unknown", "Age unknown", "No pool creation time returned.");
+  else {
+    const ms = Math.max(0, now - first);
+    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of oldest returned top pool.");
+    else if (deepListed) age = dim("age", "Age", "info", "Recent busy pools", "Top pools are activity-ranked, not age-ranked.");
+    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest returned pool.");
+    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest returned pool.");
+  }
+
+  const flow = buyersVsSellers(d);
+  const vol = sum(d.pools.map((p) => p.volume24hUsd));
+  const change = d.pools[0]?.priceChange24hPct ?? null;
+  const buys24 = sum(d.pools.map((p) => p.buys24h));
+  const sells24 = sum(d.pools.map((p) => p.sells24h));
+  const pressure24 = buys24 !== null && sells24 !== null && buys24 + sells24 >= MIN_TXNS_FOR_PRESSURE && sells24 > buys24 * 1.25;
+  let trading: TrapDimension;
+  if (!flow && vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", "No recent trades or 24h activity returned.");
+  else if ((vol !== null && vol < VOLUME_THIN_USD && d.pools.length > 0) || (!deepListed && (flow?.sellPressure || pressure24)) || (change !== null && change <= -50))
+    trading = dim("trading", "Trading", "caution", vol !== null && vol < VOLUME_THIN_USD ? `${usdShort(vol)} in 24h` : change !== null && change <= -50 ? `Down ${pctText(Math.abs(change))} in 24h` : "Sell pressure", flow?.sourceLabel ?? "24h pool activity");
+  else trading = dim("trading", "Trading", "good", vol === null ? "Recent trades" : `${usdShort(vol)} in 24h`, flow?.sourceLabel ?? "24h pool activity");
+
+  return [liquidity, holders, controls, age, trading];
+}
+
+export type FlowInsight = {
+  source: "recent-trades" | "24h-pools";
+  sourceLabel: string;
+  buys: number;
+  sells: number;
+  buyWeight: number;
+  sellWeight: number;
+  weightLabel: "dollars" | "trades";
+  buyUsd: number | null;
+  sellUsd: number | null;
+  volume24hUsd: number | null;
+  sellPressure: boolean;
+};
+
+export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
+  const vol = sum(d.pools.map((p) => p.volume24hUsd));
+  if (d.trades && d.trades.count > 0) {
+    const dollars = d.trades.buyUsd + d.trades.sellUsd > 0;
+    return {
+      source: "recent-trades",
+      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top pool" : " across returned pools"}`,
+      buys: d.trades.buys,
+      sells: d.trades.sells,
+      buyWeight: dollars ? d.trades.buyUsd : d.trades.buys,
+      sellWeight: dollars ? d.trades.sellUsd : d.trades.sells,
+      weightLabel: dollars ? "dollars" : "trades",
+      buyUsd: d.trades.buyUsd,
+      sellUsd: d.trades.sellUsd,
+      volume24hUsd: vol,
+      sellPressure: d.trades.count >= 20 && d.trades.sellUsd > d.trades.buyUsd * 2 && d.trades.sellUsd > 1_000,
+    };
+  }
+  const buys = sum(d.pools.map((p) => p.buys24h));
+  const sells = sum(d.pools.map((p) => p.sells24h));
+  if (buys === null || sells === null || buys + sells === 0) return null;
+  return {
+    source: "24h-pools",
+    sourceLabel: "24h counts across returned pools",
+    buys,
+    sells,
+    buyWeight: buys,
+    sellWeight: sells,
+    weightLabel: "trades",
+    buyUsd: null,
+    sellUsd: null,
+    volume24hUsd: vol,
+    sellPressure: buys + sells >= MIN_TXNS_FOR_PRESSURE && sells > buys * 1.25,
+  };
+}
+
+export type PoolMapItem = { pool: TokenCheckPool; liquidityUsd: number; sharePct: number };
+
+export function poolMap(d: TokenCheckData, limit = 5): { items: PoolMapItem[]; totalUsd: number | null; biggestSharePct: number | null; knownPools: number } {
+  const known = d.pools.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!);
+  const total = known.length ? known.reduce((a, p) => a + p.liquidityUsd!, 0) : null;
+  return {
+    items: total ? known.slice(0, limit).map((pool) => ({ pool, liquidityUsd: pool.liquidityUsd!, sharePct: (pool.liquidityUsd! / total) * 100 })) : [],
+    totalUsd: total,
+    biggestSharePct: total && known[0] ? (known[0].liquidityUsd! / total) * 100 : null,
+    knownPools: known.length,
+  };
+}
+
+export type WhaleInsight = {
+  largestPct: number | null;
+  largestLabel: string | null;
+  top10Pct: number | null;
+  markedUsd: number | null;
+  estimate: ReturnType<typeof estimatedExit>;
+  estimateWithheld: string | null;
+};
+
+const INFRA_LABEL = /pool|exchange|raydium|orca|meteora|pump|jupiter|binance|coinbase|kraken|bybit|okx|vault|treasury|liquidity/i;
+
+/**
+ * A marked-to-FDV whale estimate is shown only for an unlisted, unlabelled largest holder
+ * whose position does not exceed the biggest pool. Larger or infrastructure-like holdings
+ * get concentration context, not a theatrical crash percentage.
+ */
+export function whaleInsight(d: TokenCheckData): WhaleInsight {
+  const largest = d.topHolders?.length ? [...d.topHolders].sort((a, b) => b.pct - a.pct)[0] : null;
+  const biggest = biggestPool(d.pools);
+  let markedUsd: number | null = null;
+  let estimate: WhaleInsight["estimate"] = null;
+  let withheld: string | null = null;
+  if (!largest) withheld = "Largest-holder detail was not returned.";
+  else if (d.coingeckoCoinId) withheld = "No dump estimate for a listed token: FDV and holders can span venues or chains.";
+  else if (largest.label && INFRA_LABEL.test(largest.label)) withheld = "The largest holder looks like a pool, exchange or treasury, so no dump estimate is shown.";
+  else if (!d.fdvUsd || !(largest.pct > 0 && largest.pct <= 100)) withheld = "FDV is missing or unusable, so no dollar estimate is shown.";
+  else {
+    markedUsd = (d.fdvUsd * largest.pct) / 100;
+    if (!biggest?.liquidityUsd) withheld = "No usable biggest pool, so no impact estimate is shown.";
+    else if (markedUsd > biggest.liquidityUsd) withheld = "That marked holding is larger than the biggest pool, so a precise crash number would be theatre.";
+    else estimate = estimatedExit(biggest.liquidityUsd, markedUsd);
+  }
+  return { largestPct: largest?.pct ?? null, largestLabel: largest?.label ?? null, top10Pct: d.top10Pct, markedUsd, estimate, estimateWithheld: withheld };
+}
+
+export function tokenCheckInsights(d: TokenCheckData, now = Date.now()) {
+  return { dimensions: trapMap(d, now), coverage: tokenCheckCoverage(d), flow: buyersVsSellers(d), pools: poolMap(d), whale: whaleInsight(d), biggest: biggestPool(d.pools) };
+}

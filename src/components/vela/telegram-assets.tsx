@@ -70,7 +70,7 @@ export function TelegramAssetsPage() {
             <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           ) : null}
           {show.tokenCheck ? (
-            <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="Is a token safe? Paste any mint" onClick={() => window.location.assign("/token-check")} />
+            <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
           ) : null}
         </SettingsGroup>
       </div>

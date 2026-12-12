@@ -19,7 +19,7 @@ On a device with a Mainnet wallet, the Playground is tucked behind Practice mode
 
 ## Long Tail hackathon: Token Check (built from Dec 1 2026)
 
-**"Check before you swap."** A new, separate feature for the CoinGecko x Superteam *Long Tail* hackathon (Consumer Apps track). Everything below was built on the `longtail-token-check` branch from Dec 1 2026; the rest of SolPortal existed before.
+**"Check before you swap."** A new, separate feature for the CoinGecko x Superteam *Long Tail* hackathon (Consumer Apps track). Token Check was built on the `longtail-token-check` branch from Dec 1 2026, with the Trap Map update below added during the hackathon; the rest of SolPortal existed before.
 
 Newcomers on Solana usually find out a token was a trap *after* they buy it. Token Check reads CoinGecko's on-chain data for the token you're about to receive and answers in plain English: **Looks OK**, **Be careful** or **High risk**, with 3–6 short reasons ("Only $2,368 of liquidity — a $500 buy could move the price about 102%", "Pool is 1 hour old", "Top 10 holders own 78%", "Mint authority still on", "More sells than buys in the last 24h"). Every term is explained in the same sentence.
 
@@ -34,6 +34,21 @@ Newcomers on Solana usually find out a token was a trap *after* they buy it. Tok
 | Standalone page **/token-check**: paste any mint, no wallet needed (also linked from More → Wallet → Token Check) | `src/routes/token-check.tsx`, `src/components/vela/token-check-view.tsx` |
 
 Every screen that shows the data carries the **Data by CoinGecko API** attribution linking to https://www.coingecko.com/en/api.
+
+### Trap Map and Exit Check update
+
+The standalone result now opens as a visual X-ray rather than a form and a list:
+
+- **Trap Map:** five transparent dimensions — Liquidity, Holders, Controls, Age and Trading — in an original dark/gold SVG radar. Caution, danger and unknown stay visibly different. There is deliberately **no overall numeric safety score**, and missing core evidence prevents an unqualified "Looks OK."
+- **Can I get out? / Exit Check:** a $50–$5,000 slider estimates proceeds and price drop for a holding sold into the **biggest returned pool**, not every pool added together. It is simple 50/50 constant-product math before fees; real routing, concentrated liquidity, other traders and changing depth can make the result better or worse.
+- **Buyers vs Sellers:** a tug-of-war from the named recent-trade sample when CoinGecko returns one, otherwise clearly labelled 24h pool counts.
+- **Whale Dump:** largest-holder and top-10 concentration, with a dollar/impact estimate only when an unlisted, unlabelled holder, usable FDV and pool depth support it. Pool/exchange/treasury-like holders, listed cross-venue tokens and positions larger than the biggest pool do not get a theatrical crash percentage.
+- **Pool Map:** top returned pools sized by real liquidity, with DEX, dollars and share, so one-pool concentration is visible without relying on colour alone.
+- **Share the Verdict:** native share, copyable report text/link and a client-generated 1200×630 PNG report card. No new dependency, tracking, wallet data or API request.
+
+Honesty guards also flag an unlisted token's huge FDV on tiny returned liquidity and almost all depth in one smaller pool. Listed/deep tokens are handled separately because FDV and holders can span chains or venues; USDC/JUP/BONK-shaped fixtures pin that regression. CoinGecko on-chain data remains core to every check. **Looks OK / Be careful / High risk, the Trap Map states and all estimates are SolPortal's own labels and calculations, not CoinGecko fields.** Token Check never calls a token safe and is not financial advice.
+
+Code: `src/lib/vela/token-check-insights.ts` (pure visual model), `src/lib/vela/token-check-insights.test.ts`, `src/components/vela/token-check-visuals.tsx`. The swap card stays compact; its details sheet uses Trap Map + Exit Check, while `/token-check` gets the full report.
 
 ### Setup
 

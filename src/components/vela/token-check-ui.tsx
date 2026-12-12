@@ -21,6 +21,7 @@ import {
 import { isSolanaAddress } from "@/lib/vela/address";
 import { DangerButton, Overlay } from "@/components/vela/ui";
 import { useVisibility } from "@/lib/telegram/mode";
+import { ShareVerdict, TokenCheckVisuals } from "@/components/vela/token-check-visuals";
 
 // ---------- data hook ----------
 
@@ -244,7 +245,7 @@ function priceText(p: number): string {
   return `$${p.toExponential(2)}`;
 }
 
-export function TokenCheckReport({ result, now = Date.now() }: { result: TokenCheckResponse; now?: number }) {
+export function TokenCheckReport({ result, now = Date.now(), compact = false }: { result: TokenCheckResponse; now?: number; compact?: boolean }) {
   const { data, verdict } = result;
   const style = LEVEL_STYLE[verdict.level];
   const liq = totalLiquidity(data.pools);
@@ -272,15 +273,20 @@ export function TokenCheckReport({ result, now = Date.now() }: { result: TokenCh
           <p className={`text-xl font-semibold ${style.text}`}>{verdict.label}</p>
         </div>
         <p className="mt-1 text-sm text-pretty text-fg/90">{verdict.summary}</p>
-        {verdict.reasons.length ? (
-          <div className="mt-3">
-            <ReasonList reasons={verdict.reasons} detailed />
-          </div>
-        ) : null}
       </div>
 
+      <TokenCheckVisuals result={result} now={now} compact={compact} />
+      <CoinGeckoAttribution />
+      {!compact ? <ShareVerdict result={result} /> : null}
+      {verdict.reasons.length ? (
+        <section className="rounded-card border border-line bg-bg/30 p-4" aria-label="Why Token Check gave this verdict">
+          <p className="mb-3 font-mono text-[10px] font-semibold tracking-[0.2em] text-accent uppercase">Why this verdict</p>
+          <ReasonList reasons={verdict.reasons} detailed />
+        </section>
+      ) : null}
+
       <div className="grid grid-cols-2 gap-2">
-        <Stat label="Liquidity (top pools)" value={liq !== null ? usdShort(liq) : "—"} sub="Money you trade against" />
+        <Stat label="Liquidity (top pools)" value={liq !== null ? usdShort(liq) : "—"} sub="All returned top pools" />
         <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest top pool" : undefined} />
         <Stat label="24h buys / sells" value={data.pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={data.pools.length ? `${usdShort(vol)} volume` : undefined} />
         <Stat
@@ -357,7 +363,7 @@ export function TokenCheckReport({ result, now = Date.now() }: { result: TokenCh
 export function TokenCheckSheet({ result, onClose }: { result: TokenCheckResponse; onClose: () => void }) {
   return (
     <Overlay label="Token Check details" onClose={onClose}>
-      <TokenCheckReport result={result} />
+      <TokenCheckReport result={result} compact />
       <a href={`/token-check?address=${encodeURIComponent(result.address)}`} className="mt-4 block text-center text-sm font-medium text-accent">
         Open full Token Check page
       </a>

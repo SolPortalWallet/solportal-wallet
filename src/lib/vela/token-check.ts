@@ -163,6 +163,50 @@ export function totalLiquidity(pools: TokenCheckPool[]): number | null {
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }
 
+/** The deepest returned pool: the pool a single unrouted trade would most plausibly use. */
+export function biggestPool(pools: TokenCheckPool[]): TokenCheckPool | null {
+  return pools.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!)[0] ?? null;
+}
+
+export type ExitEstimate = { sellUsd: number; proceedsUsd: number; priceDropPct: number; shortfallPct: number };
+
+/**
+ * Rough exit from one simple 50/50 constant-product pool. `sellUsd` is the holding's value
+ * at the starting price, not guaranteed proceeds. Routing, fees, concentrated ranges and
+ * other traders can all change the real result.
+ */
+export function estimatedExit(liquidityUsd: number, sellUsd: number): ExitEstimate | null {
+  if (!(liquidityUsd > 0) || !(sellUsd > 0) || !Number.isFinite(liquidityUsd) || !Number.isFinite(sellUsd)) return null;
+  const side = liquidityUsd / 2;
+  const proceedsUsd = (side * sellUsd) / (side + sellUsd);
+  return {
+    sellUsd,
+    proceedsUsd,
+    priceDropPct: (1 - (side / (side + sellUsd)) ** 2) * 100,
+    shortfallPct: (1 - proceedsUsd / sellUsd) * 100,
+  };
+}
+
+export type TokenCheckCoverage = {
+  present: string[];
+  missing: string[];
+  level: "full" | "partial" | "limited";
+};
+
+/** Core evidence coverage, deliberately separate from whether the token looks good or bad. */
+export function tokenCheckCoverage(d: TokenCheckData): TokenCheckCoverage {
+  const checks: [string, boolean][] = [
+    ["pool liquidity", totalLiquidity(d.pools) !== null],
+    ["mint and freeze controls", d.mintAuthority !== null && d.freezeAuthority !== null],
+    ["holder concentration", d.top10Pct !== null],
+    ["pool age", firstPoolAt(d.pools) !== null],
+    ["recent trading", d.trades !== null || d.pools.some((p) => p.volume24hUsd !== null || p.buys24h !== null || p.sells24h !== null)],
+  ];
+  const present = checks.filter(([, ok]) => ok).map(([name]) => name);
+  const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
+  return { present, missing, level: missing.length === 0 ? "full" : present.length >= 3 ? "partial" : "limited" };
+}
+
 function sum(values: (number | null)[]): number | null {
   const ok = values.filter((v): v is number => v !== null && Number.isFinite(v));
   return ok.length ? ok.reduce((a, b) => a + b, 0) : null;
@@ -187,6 +231,10 @@ export const VOLUME_THIN_USD = 1_000;
 export const MIN_TXNS_FOR_PRESSURE = 30;
 /** Listed tokens with at least this much liquidity skip the buy/sell pressure check, and a recent top pool isn't read as a new token. */
 export const DEEP_LISTED_USD = 1_000_000;
+/** Unlisted-only: listed FDV can cover many chains, so comparing it with Solana pools would mislead. */
+export const FDV_LIQUIDITY_WARN_RATIO = 50;
+export const FDV_LIQUIDITY_DANGER_RATIO = 200;
+export const ONE_POOL_WARN_PCT = 90;
 
 // ---------- verdict ----------
 
@@ -218,29 +266,37 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     add("honeypot", "danger", "Flagged as a possible honeypot", "Honeypot tokens let you buy but block you from selling. You could be stuck with it.");
   }
 
-  // Liquidity: how much money sits in the pools you'd trade against.
+  // Liquidity: total depth sets the warning, but one trade does not use every pool at once.
+  // The dollar example therefore uses only the biggest returned pool.
   const liq = totalLiquidity(d.pools);
+  const biggest = biggestPool(d.pools);
   if (d.pools.length === 0) {
     add("liquidity", "danger", "No trading pool found", `CoinGecko lists no pool for ${name}. You may not be able to sell it later.`);
-  } else if (liq !== null) {
-    const move = estimatedPriceMovePct(liq);
+  } else if (liq !== null && biggest?.liquidityUsd) {
+    const move = estimatedPriceMovePct(biggest.liquidityUsd);
     const moveText = move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
+    const poolText = `The biggest returned pool has ${usdShort(biggest.liquidityUsd)}`;
     if (liq < LIQUIDITY_DANGER_USD) {
-      add(
-        "liquidity",
-        "danger",
-        `Only ${usdShort(liq)} of liquidity`,
-        `Liquidity is the money in the pool you trade against. A $${EXAMPLE_BUY_USD} buy could move the price ${moveText}, and selling later can be just as hard.`,
-      );
+      add("liquidity", "danger", `Only ${usdShort(liq)} of liquidity`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}, and selling later can be just as hard.`);
     } else if (liq < LIQUIDITY_WARN_USD) {
-      add(
-        "liquidity",
-        "warn",
-        `Thin liquidity: ${usdShort(liq)}`,
-        `Liquidity is the money in the pool you trade against. A $${EXAMPLE_BUY_USD} buy could move the price ${moveText}. Keep trades small.`,
-      );
+      add("liquidity", "warn", `Thin liquidity: ${usdShort(liq)}`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}. Keep trades small.`);
     } else {
-      add("liquidity", "good", `Deep liquidity: ${usdShort(liq)}`, `Plenty of money in its top pools, so a $${EXAMPLE_BUY_USD} trade barely moves the price.`);
+      add("liquidity", "good", `Liquidity in top pools: ${usdShort(liq)}`, `${poolText}. Exit Check below uses that pool, not every pool added together.`);
+    }
+    const share = (biggest.liquidityUsd / liq) * 100;
+    if (share >= ONE_POOL_WARN_PCT && liq < 500_000 && !(listed && liq >= DEEP_LISTED_USD)) {
+      add("one-pool", "warn", `${pctText(share)} of liquidity is in one pool`, "If that pool dries up or its price breaks, there is little depth elsewhere in CoinGecko's returned pools.");
+    }
+    if (!listed && d.fdvUsd !== null && d.fdvUsd > 0 && liq < DEEP_LISTED_USD) {
+      const ratio = d.fdvUsd / liq;
+      if (ratio >= FDV_LIQUIDITY_WARN_RATIO) {
+        add(
+          "fdv-liquidity",
+          ratio >= FDV_LIQUIDITY_DANGER_RATIO ? "danger" : "warn",
+          `${usdShort(d.fdvUsd)} value on ${usdShort(liq)} of liquidity`,
+          `The fully diluted value is about ${Math.round(ratio)}× the returned pool liquidity. That paper value cannot all be sold into these pools.`,
+        );
+      }
     }
   }
 
@@ -324,6 +380,16 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     const s = Math.round(d.gtScore);
     if (s < 20) add("score", "warn", `Low trust score: ${s}/100`, "GeckoTerminal's score (liquidity, transactions, holders, age, info) is low.");
     else if (s >= 70) add("score", "good", `Good trust score: ${s}/100`, "GeckoTerminal's score looks at liquidity, transactions, holders, age and project info.");
+  }
+
+  const coverage = tokenCheckCoverage(d);
+  if (coverage.missing.length) {
+    add(
+      "coverage",
+      "warn",
+      `Missing core data: ${coverage.missing.join(", ")}`,
+      "CoinGecko did not return every core check, so Token Check will not give this an unqualified Looks OK.",
+    );
   }
 
   reasons.sort((a, b) => ORDER[a.severity] - ORDER[b.severity]);
