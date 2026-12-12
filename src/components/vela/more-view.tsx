@@ -34,6 +34,7 @@ import {
   Link2,
   MessageCircle,
   Palette,
+  Radar,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -325,6 +326,9 @@ function MoreRoot() {
           ) : null}
           {show.tokenCheck ? (
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
+          ) : null}
+          {show.survivalRadar && !telegram ? (
+          <SettingsRow art="survival-radar.svg" icon={Radar} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} />
           ) : null}
           {show.solanaExtras ? (
           <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />

@@ -26,7 +26,7 @@ export type Tone = keyof typeof TONES;
 
 export function IconTile({ icon: Icon, tone, size = "md", art }: { icon: IconType; tone: Tone; size?: "md" | "lg"; art?: string }) {
   if (art) {
-    const src = `/more-art/${art}.webp`;
+    const src = `/more-art/${art.includes(".") ? art : `${art}.webp`}`;
     // Keyed by src: a different picture starts fresh, even if the last one failed to load.
     return <ArtTile key={src} src={src} icon={Icon} tone={tone} size={size} />;
   }
@@ -152,7 +152,7 @@ export function SettingsRow({
 }: {
   icon: IconType;
   tone: Tone;
-  /** Name of an image in /public/more-art (without .webp) shown instead of the icon. */
+  /** Image in /public/more-art: a bare name means .webp; include the extension for other art (e.g. .svg). */
   art?: string;
   title: string;
   subtitle?: string;
