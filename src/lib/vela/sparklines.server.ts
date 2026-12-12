@@ -12,6 +12,7 @@ import {
   pickDexScreenerSeries,
   type SparkPoint,
 } from "@/lib/vela/sparklines";
+import { spendUpstream } from "@/lib/upstream-budget.server";
 
 /**
  * Batched 24h series for many mints at once (see sparklines.ts for the sources).
@@ -42,6 +43,7 @@ async function getJsonRetry(url: string, deadline: number): Promise<unknown> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const left = deadline - Date.now();
     if (left <= 300) return null;
+    if (!(await spendUpstream(url))) return null; // shared Gecko ceiling; DexScreener gaps still run
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(6_000, left));
     let retryAfter: string | null = null;

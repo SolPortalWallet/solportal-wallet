@@ -7,9 +7,9 @@ import { getRateStore, type RateConsume } from "@/lib/rate-store";
  * stay on each route; this is the ceiling the whole app can't go over. Override with
  * UPSTREAM_HELIUS_PER_MIN / UPSTREAM_JUPITER_PER_MIN.
  */
-export type Upstream = "helius" | "jupiter";
+export type Upstream = "helius" | "jupiter" | "geckoterminal";
 
-const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600 };
+const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600, geckoterminal: 180 };
 /**
  * Sustained-burn ceilings (audit 2026-12-11 C-M4): minute limits alone let a
  * distributed caller sit at the ceiling all day. These hour/day defaults are
@@ -19,8 +19,8 @@ const DEFAULTS: Record<Upstream, number> = { helius: 1_500, jupiter: 600 };
  * Counters are shared only when Redis/KV is configured (rate-store.ts);
  * without it they are per-instance, which is a documented residual.
  */
-const HOUR_DEFAULTS: Record<Upstream, number> = { helius: 30_000, jupiter: 12_000 };
-const DAY_DEFAULTS: Record<Upstream, number> = { helius: 300_000, jupiter: 120_000 };
+const HOUR_DEFAULTS: Record<Upstream, number> = { helius: 30_000, jupiter: 12_000, geckoterminal: 3_000 };
+const DAY_DEFAULTS: Record<Upstream, number> = { helius: 300_000, jupiter: 120_000, geckoterminal: 30_000 };
 export const UPSTREAM_HOUR_MS = 60 * 60_000;
 export const UPSTREAM_DAY_MS = 24 * UPSTREAM_HOUR_MS;
 
@@ -38,6 +38,7 @@ export function upstreamOf(url: string): Upstream | null {
   }
   if (host.endsWith("helius-rpc.com") || host.endsWith("helius.xyz") || host.endsWith("helius.dev")) return "helius";
   if (host === "jup.ag" || host.endsWith(".jup.ag")) return "jupiter";
+  if (host === "api.geckoterminal.com") return "geckoterminal";
   return null;
 }
 
@@ -53,6 +54,32 @@ export function upstreamBudgetOps(u: Upstream, n = 1, env: Record<string, string
     { key: `upstream:hour:${u}`, limit: envLimit(env[`UPSTREAM_${name}_PER_HOUR`], HOUR_DEFAULTS[u]), windowMs: UPSTREAM_HOUR_MS, n },
     { key: `upstream:day:${u}`, limit: envLimit(env[`UPSTREAM_${name}_PER_DAY`], DAY_DEFAULTS[u]), windowMs: UPSTREAM_DAY_MS, n },
   ];
+}
+
+/**
+ * Shared CoinGecko hour/day ceiling (audit 2026-12-12 M3). Route minute
+ * limits stay (they know cold-check shape), but Token Check, Survival Radar
+ * and balance-graph prices now spend actual upstream-call costs from ONE
+ * counter, so switching routes buys nothing and a script cannot sit at a
+ * minute ceiling all day. Defaults are beta spend ceilings, not plan facts:
+ * Demo is kept near a ~10k/month key, Pro leaves ample beta headroom while
+ * bounding a 36-call Radar rebuild loop. Tune with
+ * UPSTREAM_COINGECKO_PER_HOUR / _PER_DAY. Cached answers never charge.
+ */
+export function coingeckoBudgetOps(cost: number, plan: string, env: Record<string, string | undefined> = process.env): RateConsume[] {
+  return [
+    { key: "upstream:hour:coingecko", limit: envLimit(env.UPSTREAM_COINGECKO_PER_HOUR, plan === "pro" ? 5_000 : 300), windowMs: UPSTREAM_HOUR_MS, n: cost },
+    { key: "upstream:day:coingecko", limit: envLimit(env.UPSTREAM_COINGECKO_PER_DAY, plan === "pro" ? 30_000 : 600), windowMs: UPSTREAM_DAY_MS, n: cost },
+  ];
+}
+
+const denialLoggedAt = new Map<string, number>();
+/** Throttled operator signal for a spent shared budget. Name only: never an IP, address or key. */
+export function noteBudgetDenial(name: string, now = Date.now()): void {
+  const safe = /^[a-z-]+$/.test(name) ? name : "upstream";
+  if (now - (denialLoggedAt.get(safe) ?? 0) < 60_000) return;
+  denialLoggedAt.set(safe, now);
+  console.warn(`[solportal] shared ${safe} budget denied a request; check upstream plan/usage`);
 }
 
 /**
@@ -75,12 +102,11 @@ export function upstreamBudgetOps(u: Upstream, n = 1, env: Record<string, string
  * few IPs the whole day. When the caller passes its normalised client IP,
  * the same cost is also charged to ONE per-IP minute and day counter shared
  * by every Toncenter route, so switching routes or tiers buys nothing. The
- * defaults are fractions of the shared budget, not new upstream facts: half
- * the minute (90 of 180 — a real send is state/fee/broadcast plus a confirm
- * poll every 4s at cost 3, about 50 units in its busiest minute, and a cold
- * Home open about 9, so one person, or a small shared NAT, fits; one script
- * still cannot take more than half) and a tenth of the day (6,000 of 60,000),
- * so sustained burn needs at least ten IPs. Tune with
+ * defaults are fractions of the shared budget, not new upstream facts: a third
+ * of the minute (60 of 180, audit 2026-12-12: two IPs could spend the old
+ * half-share minute — a real send is about 50 units in its busiest minute
+ * and a cold Home open about 9, so one person still fits) and a twentieth
+ * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs. Tune with
  * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
  * the normalised IP the route limits already use — no address, no tracking.
  */
@@ -103,8 +129,8 @@ export function toncenterBudgetOps(
     { key: "upstream:day:toncenter", limit: Math.max(cost, Math.floor(perDay * share)), windowMs: UPSTREAM_DAY_MS, n: cost },
   ];
   if (ip) {
-    const ipPerMin = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_MIN, Math.max(1, Math.floor(perMin / 2)));
-    const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 10)));
+    const ipPerMin = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_MIN, Math.max(1, Math.floor(perMin / 3)));
+    const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 20)));
     ops.push(
       { key: `upstream:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerMin), windowMs: 60_000, n: cost },
       { key: `upstream:day:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerDay), windowMs: UPSTREAM_DAY_MS, n: cost },
@@ -126,6 +152,7 @@ export async function spendUpstream(url: string, n = 1, now = Date.now()): Promi
   const u = upstreamOf(url);
   if (!u) return true;
   const r = await getRateStore().consume(now, upstreamBudgetOps(u, n));
+  if (!r.ok) noteBudgetDenial(u, now);
   return r.ok;
 }
 

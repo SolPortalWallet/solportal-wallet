@@ -2,7 +2,7 @@
 import { describe, it, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import { getRateStore, MemoryRateStore, setRateStore } from "./rate-store.ts";
-import { spendUpstream, toncenterBudgetOps, upstreamBudgetOps, upstreamOf } from "./upstream-budget.server.ts";
+import { coingeckoBudgetOps, spendUpstream, toncenterBudgetOps, upstreamBudgetOps, upstreamOf } from "./upstream-budget.server.ts";
 
 describe("shared upstream budget", () => {
   afterEach(() => setRateStore(null));
@@ -12,6 +12,7 @@ describe("shared upstream budget", () => {
     assert.equal(upstreamOf("https://lite-api.jup.ag/swap/v1"), "jupiter");
     assert.equal(upstreamOf("https://api.jup.ag"), "jupiter");
     assert.equal(upstreamOf("https://api.devnet.solana.com"), null);
+    assert.equal(upstreamOf("https://api.geckoterminal.com/api/v2/x"), "geckoterminal");
   });
   it("one ceiling across all callers of an upstream", async () => {
     setRateStore(new MemoryRateStore());
@@ -49,5 +50,14 @@ describe("shared upstream budget", () => {
     // A new minute does not reset the day counter.
     assert.equal((await store.consume(61_000, toncenterBudgetOps("send", 90, env))).ok, true);
     assert.ok(toncenterBudgetOps("send", 1, env)[1]!.limit < 90 * 1440);
+  });
+  it("CoinGecko routes share one hour/day counter at real call cost (audit M3)", async () => {
+    const store = new MemoryRateStore();
+    const env = { UPSTREAM_COINGECKO_PER_HOUR: "1000", UPSTREAM_COINGECKO_PER_DAY: "40" };
+    assert.equal((await store.consume(1, coingeckoBudgetOps(36, "pro", env))).ok, true); // Radar
+    assert.equal((await store.consume(2, coingeckoBudgetOps(4, "pro", env))).ok, true); // Token Check
+    assert.equal((await store.consume(3, coingeckoBudgetOps(1, "pro", env))).ok, false); // graph cannot switch routes around it
+    assert.deepEqual(coingeckoBudgetOps(1, "demo", {}).map((o) => o.limit), [300, 600]);
+    assert.deepEqual(upstreamBudgetOps("geckoterminal", 1, {}).map((o) => o.limit), [180, 3_000, 30_000]);
   });
 });

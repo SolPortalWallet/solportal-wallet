@@ -2,7 +2,7 @@
 /** Read-only Jetton Check: Toncenter v3 master/holders + GeckoTerminal TON pools. Cached, rate-limited, no wallet data/tracking. */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { toncenterBudgetOps, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { jettonVerdict, parseJettonHolders, parseJettonMaster, parseJettonPools, type JettonCheck } from "@/lib/vela/jetton-check";
@@ -28,7 +28,7 @@ export async function handleJettonCheck(request:Request,deps:Deps={}){
  if(!check.ok||check.address.length!==48)return json({error:"Paste a full TON jetton master address."},400);
  const now=deps.now??Date.now(),hit=cache.get(check.address);
  if(hit&&now-hit.at<120000)return json(hit.body);
- const ip=clientIp(request),rate=await getRateStore().consume(now,[{key:"jettoncheck:global",limit:120,windowMs:60000},{key:`jettoncheck:${ip}`,limit:10,windowMs:60000},...toncenterBudgetOps("read",2,process.env,ip)]);
+ const ip=clientIp(request),rate=await getRateStore().consume(now,[{key:"jettoncheck:global",limit:120,windowMs:60000},{key:`jettoncheck:${ip}`,limit:10,windowMs:60000},...toncenterBudgetOps("read",2,process.env,ip),...upstreamBudgetOps("geckoterminal",1)]);
  if(!rate.ok)return json({error:"Busy. Try again in a minute."},429);
  const body=await fetchJettonCheck(check.address,deps);
  if(!body)return json({error:"No jetton master was returned for that address, or Toncenter is unavailable."},404);

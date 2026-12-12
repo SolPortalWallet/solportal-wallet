@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { cachedTonSparklines, clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, TON_SPARK_UPSTREAM_PER_MIN, validTonPools } from "./ton-sparklines.server.ts";
+import { cachedTonSparklines, clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, TON_SPARK_IP_MISS_PER_MIN, TON_SPARK_UPSTREAM_PER_MIN, validTonPools } from "./ton-sparklines.server.ts";
 import { expandedTonJettons, nativeTonPoolAddress } from "./ton-market.ts";
 
 const pool = (n: number) => `0:${n.toString(16).padStart(64, "0")}`;
@@ -81,5 +81,17 @@ describe("telegram TON sparklines", () => {
     assert.equal(calls, TON_SPARK_UPSTREAM_PER_MIN); assert.ok(blocked.retryMs > 0 && blocked.retryMs <= 60_000);
     now += 61_000;
     assert.equal(Object.keys((await loadTonSparklinesDetailed([pool(99)], deps)).sparks).length, 1);
+  });
+  it("per-IP miss budget: junk pools cannot take the shared minute, cache hits free (audit M2)", async () => {
+    clearTonSparkCache();
+    let calls = 0; const now = 2_000_000;
+    const deps = { now: () => now, get: async () => { calls++; return { status: 200, body: ohlcv }; } };
+    for (let i = 0; i < TON_SPARK_IP_MISS_PER_MIN; i += TON_SPARK_BATCH_SIZE)
+      await loadTonSparklinesDetailed(Array.from({ length: Math.min(TON_SPARK_BATCH_SIZE, TON_SPARK_IP_MISS_PER_MIN - i) }, (_, j) => pool(i + j + 1)), deps, "203.0.113.7");
+    assert.equal(calls, TON_SPARK_IP_MISS_PER_MIN);
+    const blocked = await loadTonSparklinesDetailed([pool(99)], deps, "203.0.113.7");
+    assert.equal(calls, TON_SPARK_IP_MISS_PER_MIN); assert.ok(blocked.retryMs > 0);
+    assert.equal(Object.keys((await loadTonSparklinesDetailed([pool(1)], deps, "203.0.113.7")).sparks).length, 1); // warm still free
+    assert.equal(Object.keys((await loadTonSparklinesDetailed([pool(99)], deps, "203.0.113.8")).sparks).length, 1); // other users keep headroom
   });
 });

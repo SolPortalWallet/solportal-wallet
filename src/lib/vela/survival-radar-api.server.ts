@@ -15,6 +15,8 @@
 import { isAllowedOrigin } from "@/lib/rpc-proxy.server";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { SurvivalUnavailableError, isSurvivalWarm, loadSurvivalRadar, type SurvivalDeps } from "@/lib/vela/survival-radar.server";
+import { coingeckoConfig } from "@/lib/vela/token-check.server";
+import { coingeckoBudgetOps, noteBudgetDenial } from "@/lib/upstream-budget.server";
 
 export const SURVIVAL_IP_PER_MIN = 30;
 export const SURVIVAL_COLD_PER_10_MIN = 4;
@@ -58,8 +60,10 @@ export async function handleSurvivalRequest(request: Request, deps?: SurvivalDep
     });
   }
   if (!isSurvivalWarm(now)) {
-    const cold = await store.consume(now, [{ key: "sr:cold", limit: SURVIVAL_COLD_PER_10_MIN, windowMs: 10 * 60_000 }]);
+    const plan = (deps?.config ?? coingeckoConfig()).plan;
+    const cold = await store.consume(now, [{ key: "sr:cold", limit: SURVIVAL_COLD_PER_10_MIN, windowMs: 10 * 60_000 }, ...(plan === "pro" ? coingeckoBudgetOps(36, plan) : [])]);
     if (!cold.ok) {
+      noteBudgetDenial("coingecko", now);
       return json(request, { error: "Survival Radar is rebuilding right now. Try again in a few minutes.", code: "busy", retryAfter: cold.retryAfterSec }, 429, {
         "retry-after": String(cold.retryAfterSec),
       });

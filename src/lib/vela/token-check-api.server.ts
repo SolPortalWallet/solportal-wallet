@@ -20,6 +20,7 @@
 import { isAllowedOrigin } from "@/lib/rpc-proxy.server";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";
+import { coingeckoBudgetOps, noteBudgetDenial } from "@/lib/upstream-budget.server";
 import { TokenCheckUnavailableError, coingeckoConfig, isTokenCheckWarm, loadTokenCheck, type TokenCheckDeps } from "@/lib/vela/token-check.server";
 
 export const TOKEN_CHECK_IP_PER_MIN = 20;
@@ -82,8 +83,9 @@ export async function handleTokenCheckRequest(request: Request, deps?: TokenChec
   if (!isTokenCheckWarm(mint, now)) {
     const plan = (deps?.config ?? coingeckoConfig()).plan;
     const limit = plan === "pro" ? TOKEN_CHECK_COLD_PER_MIN_PRO : TOKEN_CHECK_COLD_PER_MIN_DEMO;
-    const cold = await store.consume(now, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }]);
+    const cold = await store.consume(now, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }, ...coingeckoBudgetOps(plan === "pro" ? 4 : 3, plan)]);
     if (!cold.ok) {
+      noteBudgetDenial("coingecko", now);
       return json(request, { error: "Token Check is busy right now. Try again in a minute.", code: "busy", retryAfter: cold.retryAfterSec }, 429, {
         "retry-after": String(cold.retryAfterSec),
       });
