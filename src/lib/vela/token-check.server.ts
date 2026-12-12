@@ -24,6 +24,7 @@ import {
   COINGECKO_ATTRIBUTION,
   TOKEN_CHECK_DISCLAIMER,
   buildVerdict,
+  crediblePoolSelection,
   type AuthorityFlag,
   type TokenCheckData,
   type TokenCheckHolder,
@@ -332,9 +333,9 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
 
   let trades: TokenCheckTrades | null = null;
   if (tokenTrades.ok) trades = parseTrades(tokenTrades.value, mint, "token");
-  else if (parsedPools.pools[0]?.address) {
-    // All plans: the latest trades in the token's top pool.
-    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(parsedPools.pools[0].address)}/trades`, cfg.headers));
+  else if (crediblePoolSelection(parsedPools.pools).credible[0]?.address) {
+    // All plans: latest trades in the first credible pool, never an implausible-reserve pool.
+    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(crediblePoolSelection(parsedPools.pools).credible[0].address)}/trades`, cfg.headers));
     if (poolTrades.ok) trades = parseTrades(poolTrades.value, mint, "pool");
     else notes.push(gatedNote("Recent trades", poolTrades.status, cfg.plan));
   }

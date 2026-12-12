@@ -2,7 +2,7 @@
 /** Original CSS/SVG Trap Map visuals. No new data requests, dependencies, tracking or wallet data. */
 import { useMemo, useState } from "react";
 import { Check, Copy, Download, Share2 } from "lucide-react";
-import { estimatedExit, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
+import { crediblePoolSelection, estimatedExit, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
 import { tokenCheckInsights, type TrapStatus } from "@/lib/vela/token-check-insights";
 
 const STATUS: Record<TrapStatus, { label: string; color: string; text: string; border: string }> = {
@@ -61,12 +61,14 @@ export function TokenCheckVisuals({ result, now, compact = false }: { result: To
             <path className="tc-sweep" d="M150 132 L150 38 A94 94 0 0 1 205 56 Z" fill="url(#tc-beam)" opacity=".55" />
             <polygon points={dimensions.map((d, i) => point(i, d.reach)).map((p) => `${p.x},${p.y}`).join(" ")} fill="#e0b86a" fillOpacity=".16" stroke="#e0b86a" strokeWidth="1.6" strokeLinejoin="round" />
             {dimensions.map((d, i) => {
-              const p = point(i, d.reach); const l = point(i, 1.18);
+              const p = point(i, d.reach); const l = point(i, 1.13);
+              const anchor = i === 1 ? "start" : i === 4 ? "end" : "middle";
+              const labelX = i === 1 ? l.x + 4 : i === 4 ? l.x - 4 : l.x;
               return (
                 <g key={d.key}>
                   <circle cx={p.x} cy={p.y} r="7" fill="#100d09" stroke={STATUS[d.status].color} strokeWidth="2.4" strokeDasharray={d.status === "unknown" ? "2 2" : undefined} />
                   <circle cx={p.x} cy={p.y} r="2.4" fill={STATUS[d.status].color} />
-                  <text x={l.x} y={l.y} textAnchor="middle" dominantBaseline="middle" fill="#d8c9a8" fontSize="10" fontWeight="650">{d.label}</text>
+                  <text x={labelX} y={l.y} textAnchor={anchor} dominantBaseline="middle" fill="#d8c9a8" fontSize="10" fontWeight="650">{d.label}</text>
                 </g>
               );
             })}
@@ -89,7 +91,7 @@ export function TokenCheckVisuals({ result, now, compact = false }: { result: To
         </div>
       </Section>
 
-      <Section title="Can I get out?" sub={biggest?.liquidityUsd ? `Exit Check uses the biggest returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No usable pool liquidity was returned."}>
+      <Section title="Can I get out?" sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
@@ -116,7 +118,7 @@ export function TokenCheckVisuals({ result, now, compact = false }: { result: To
                 <span className="bg-[#ff6b4a]/85" style={{ width: `${(flow.sellWeight / flowTotal) * 100}%` }} />
               </div>
               <div className="mt-2 flex justify-between gap-2 text-xs"><span><b className="text-emerald-300">{flow.buys.toLocaleString("en-US")} buys</b>{flow.buyUsd !== null ? <span className="block text-muted">{usdShort(flow.buyUsd)}</span> : null}</span><span className="text-right"><b className="text-danger">{flow.sells.toLocaleString("en-US")} sells</b>{flow.sellUsd !== null ? <span className="block text-muted">{usdShort(flow.sellUsd)}</span> : null}</span></div>
-              <p className="mt-2 text-[11px] text-muted">Bar sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
+              <p className="mt-2 text-[11px] text-muted">Bar sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Credible returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
             </>
           ) : <p className="text-sm text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
@@ -133,7 +135,7 @@ export function TokenCheckVisuals({ result, now, compact = false }: { result: To
         </Section>
       </div> : null}
 
-      {!compact ? <Section title="Pool Map" sub={pools.biggestSharePct === null ? "No pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of known returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section title="Pool Map" sub={`${pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}${pools.excludedPools ? ` Excluded ${pools.excludedPools} implausible pool reserve${pools.excludedPools === 1 ? "" : "s"} unsupported by 24h trading.` : ""}`}>
         {pools.items.length ? (
           <ul className="space-y-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
@@ -155,13 +157,14 @@ export function TokenCheckVisuals({ result, now, compact = false }: { result: To
 
 export function tokenCheckShareText(result: TokenCheckResponse, url: string): string {
   const d = result.data;
-  const liq = totalLiquidity(d.pools);
+  const selection = crediblePoolSelection(d.pools);
+  const liq = totalLiquidity(selection.credible);
   const dims = tokenCheckInsights(d, result.generatedAt).dimensions.map((x) => `${x.label}: ${STATUS[x.status].label}`).join(" · ");
   return [
     `SolPortal Token Check: ${d.symbol ?? d.name ?? "Solana token"} — ${result.verdict.label}`,
     result.verdict.summary,
     dims,
-    liq === null ? "Pool liquidity: unknown" : `Returned pool liquidity: ${usdShort(liq)}`,
+    `${liq === null ? "Credible pool liquidity: unknown" : `Credible returned pool liquidity: ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} implausible reserve${selection.excluded.length === 1 ? "" : "s"} excluded)` : ""}`,
     "Data provided by CoinGecko. Verdict labels are SolPortal's own. Not financial advice.",
     url,
   ].join("\n");

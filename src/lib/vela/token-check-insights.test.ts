@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { biggestPool, buildVerdict, estimatedExit, tokenCheckCoverage, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
+import { biggestPool, buildVerdict, crediblePoolSelection, estimatedExit, firstPoolAt, tokenCheckCoverage, totalLiquidity, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
 import { buyersVsSellers, poolMap, trapMap, whaleInsight } from "@/lib/vela/token-check-insights";
 
 const NOW = Date.parse("2026-12-11T12:00:00Z");
@@ -21,7 +21,7 @@ test("Trap Map has five transparent dimensions and keeps unknowns unknown", () =
   const good = trapMap(data(), NOW);
   assert.deepEqual(good.map((d) => d.key), ["liquidity", "holders", "controls", "age", "trading"]);
   assert.ok(good.every((d) => d.status === "good"));
-  const missing = trapMap(data({ top10Pct: null, freezeAuthority: null, pools: [pool({ createdAt: null, volume24hUsd: null, buys24h: null, sells24h: null })] }), NOW);
+  const missing = trapMap(data({ top10Pct: null, freezeAuthority: null, pools: [pool({ liquidityUsd: 50_000, createdAt: null, volume24hUsd: null, buys24h: null, sells24h: null })] }), NOW);
   assert.deepEqual(missing.filter((d) => d.status === "unknown").map((d) => d.key), ["holders", "controls", "age", "trading"]);
   assert.ok(missing.filter((d) => d.status === "unknown").every((d) => d.reach < 0.2));
 });
@@ -34,7 +34,7 @@ test("Exit Check uses biggest pool and constant-product sell math", () => {
   assert.ok(Math.abs(exit.priceDropPct - 17.3554) < 0.001);
   assert.equal(estimatedExit(0, 500), null);
   const v = buildVerdict(data({ pools: [pool({ liquidityUsd: 90_000 }), pool({ address: "P2", liquidityUsd: 90_000 })] }), NOW);
-  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /biggest returned pool has \$90K/);
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /biggest credible returned pool has \$90K/);
 });
 
 test("missing core data prevents unqualified Looks OK", () => {
@@ -50,7 +50,7 @@ test("FDV and one-pool warnings are careful, listed deep tokens are not silly fa
   assert.ok(trap.reasons.some((r) => r.key === "fdv-liquidity" && r.severity === "danger"));
   assert.ok(trap.reasons.some((r) => r.key === "one-pool"));
   for (const [symbol, id, liq, fdv] of [["USDC", "usd-coin", 500_000_000, 60_000_000_000], ["JUP", "jupiter-exchange-solana", 20_000_000, 2_000_000_000], ["BONK", "bonk", 10_000_000, 1_000_000_000]] as const) {
-    const v = buildVerdict(data({ symbol, coingeckoCoinId: id, fdvUsd: fdv, mintAuthority: symbol === "USDC" ? "yes" : "no", freezeAuthority: symbol === "USDC" ? "yes" : "no", pools: [pool({ liquidityUsd: liq })] }), NOW);
+    const v = buildVerdict(data({ symbol, coingeckoCoinId: id, fdvUsd: fdv, mintAuthority: symbol === "USDC" ? "yes" : "no", freezeAuthority: symbol === "USDC" ? "yes" : "no", pools: [pool({ liquidityUsd: liq, volume24hUsd: liq * 0.02 })] }), NOW);
     assert.equal(v.level, "ok", symbol);
     assert.ok(!v.reasons.some((r) => r.key === "fdv-liquidity" || r.key === "one-pool"), symbol);
   }
@@ -85,4 +85,70 @@ test("Whale Dump withholds theatrical estimates", () => {
   assert.equal(huge.estimate, null);
   assert.match(huge.estimateWithheld!, /larger than the biggest pool/);
   assert.equal(whaleInsight(data()).largestPct, null);
+});
+
+test("screenshot-shaped implausible CLMM reserves cannot poison any pool calculation", () => {
+  const fake = [
+    ["MONERO / USDC", 5_900_000_000, 1_000, 2, 1],
+    ["TAO / USDC", 5_100_000_000, null, null, null],
+    ["QNT / USDC", 4_400_000_000, 250_000, 40, 35],
+    ["AAVE / USDC", 3_300_000_000, 0, 0, 0],
+    ["MOVR / USDC", 3_200_000_000, 10_000_000, 3, 2],
+  ] as const;
+  const pools = [
+    ...fake.map(([name, liquidityUsd, volume24hUsd, buys24h, sells24h], i) =>
+      pool({ address: `fake-${i}`, name, dex: "Raydium (CLMM)", liquidityUsd, volume24hUsd, buys24h, sells24h, createdAt: NOW - 3_650 * DAY, priceChange24hPct: -90 }),
+    ),
+    pool({ address: "sol-usdc", name: "SOL / USDC", liquidityUsd: 80_000_000, volume24hUsd: 40_000_000, buys24h: 10_000, sells24h: 9_000 }),
+    pool({ address: "usdt-usdc", name: "USDT / USDC", liquidityUsd: 20_000_000, volume24hUsd: 2_000_000, buys24h: 1_000, sells24h: 900 }),
+  ];
+  const d = data({ symbol: "USDC", coingeckoCoinId: "usd-coin", mintAuthority: "yes", freezeAuthority: "yes", pools });
+  assert.equal(crediblePoolSelection(pools).excluded.length, 5);
+  assert.equal(totalLiquidity(pools), 100_000_000);
+  assert.equal(biggestPool(pools)?.address, "sol-usdc");
+  assert.equal(firstPoolAt(pools), NOW - 400 * DAY);
+  const map = poolMap(d);
+  assert.deepEqual(map.items.map((x) => x.pool.address), ["sol-usdc", "usdt-usdc"]);
+  assert.equal(map.excludedPools, 5);
+  assert.equal(buyersVsSellers(d)?.volume24hUsd, 42_000_000);
+  assert.equal(trapMap(d, NOW).find((x) => x.key === "liquidity")?.headline, "$100M");
+  const v = buildVerdict(d, NOW);
+  assert.equal(v.level, "ok");
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /Excluded 5 implausible pool reserves/);
+  assert.ok(!v.reasons.some((r) => r.key === "crash"));
+});
+
+test("credible-pool guard keeps deep active and thin pools, but all-suspect depth is unknown", () => {
+  assert.equal(crediblePoolSelection([pool({ liquidityUsd: 500_000_000, volume24hUsd: 10_000_000 })]).credible.length, 1);
+  // Wash trading can meet activity thresholds: retained, and the code does not claim proof.
+  assert.equal(crediblePoolSelection([pool({ liquidityUsd: 20_000_000, volume24hUsd: 100_000, buys24h: 50, sells24h: 50 })]).credible.length, 1);
+  const thin = data({ pools: [pool({ liquidityUsd: 8_000, volume24hUsd: null, buys24h: null, sells24h: null })] });
+  assert.equal(totalLiquidity(thin.pools), 8_000);
+  assert.equal(buildVerdict(thin, NOW).level, "high");
+  assert.equal(totalLiquidity([pool({ liquidityUsd: 500_000, volume24hUsd: null, buys24h: null, sells24h: null })]), 500_000);
+
+  const suspect = data({ pools: [pool({ liquidityUsd: 5_900_000_000, volume24hUsd: 100, buys24h: 1, sells24h: 0 })] });
+  assert.equal(totalLiquidity(suspect.pools), null);
+  assert.equal(biggestPool(suspect.pools), null);
+  assert.ok(tokenCheckCoverage(suspect).missing.includes("pool liquidity"));
+  const v = buildVerdict(suspect, NOW);
+  assert.notEqual(v.level, "ok");
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.title, /could not be verified/);
+  assert.equal(trapMap(suspect, NOW).find((x) => x.key === "liquidity")?.status, "unknown");
+});
+
+test("fake depth cannot hide FDV, one-pool or whale risk", () => {
+  const d = data({
+    fdvUsd: 5_000_000,
+    topHolders: [{ address: "H1", label: null, pct: 20 }],
+    pools: [
+      pool({ address: "fake", liquidityUsd: 5_000_000_000, volume24hUsd: 0, buys24h: 0, sells24h: 0 }),
+      pool({ address: "real", liquidityUsd: 20_000, volume24hUsd: 5_000 }),
+    ],
+  });
+  const v = buildVerdict(d, NOW);
+  assert.ok(v.reasons.some((r) => r.key === "fdv-liquidity" && r.severity === "danger"));
+  assert.ok(v.reasons.some((r) => r.key === "one-pool"));
+  assert.equal(whaleInsight(d).estimate, null);
+  assert.match(whaleInsight(d).estimateWithheld!, /larger than the biggest pool/);
 });
