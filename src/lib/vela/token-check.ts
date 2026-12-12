@@ -158,14 +158,52 @@ export function estimatedPriceMovePct(liquidityUsd: number, buyUsd = EXAMPLE_BUY
   return (((side + buyUsd) / side) ** 2 - 1) * 100;
 }
 
+/**
+ * CoinGecko can return concentrated-liquidity reserves valued from a manipulated or
+ * worthless counterpart token (seen live 2026-12-11: several multi-billion-dollar
+ * USDC CLMM pools). Depth that large needs trading evidence before it may drive a
+ * verdict or an exit estimate. This is deliberately conservative and token-agnostic:
+ *
+ * - under $100K: always retained, so thin/new tokens stay visible and warned;
+ * - $100K-$1M: quarantined only when known activity is near zero
+ *   (24h volume <= $100 and at most 2 known buys+sells);
+ * - $1M+: 24h volume must be known and at least 0.1% of reserve;
+ * - $10M+: at least 0.2%, and at least 10 trades when counts are known;
+ * - $100M+: at least 0.5%; $1B+: at least 1% (same trade-count rule).
+ *
+ * Missing activity is not called fake for smaller pools. For $1M+ it is simply
+ * unsupported depth. Wash trading can still manufacture volume and counts, so this
+ * removes implausible reserves; it does not prove a retained pool is genuine.
+ * Pools without a usable positive reserve are retained for age/activity evidence.
+ */
+export function isImplausiblePoolReserve(pool: TokenCheckPool): boolean {
+  const reserve = pool.liquidityUsd;
+  if (reserve === null || !Number.isFinite(reserve) || reserve < 100_000) return false;
+  const volume = pool.volume24hUsd !== null && Number.isFinite(pool.volume24hUsd) ? Math.max(0, pool.volume24hUsd) : null;
+  const trades = pool.buys24h === null && pool.sells24h === null ? null : Math.max(0, pool.buys24h ?? 0) + Math.max(0, pool.sells24h ?? 0);
+  if (reserve < 1_000_000) return volume !== null && volume <= 100 && trades !== null && trades <= 2;
+  if (volume === null) return true;
+  const requiredShare = reserve >= 1_000_000_000 ? 0.01 : reserve >= 100_000_000 ? 0.005 : reserve >= 10_000_000 ? 0.002 : 0.001;
+  if (volume < reserve * requiredShare) return true;
+  return reserve >= 10_000_000 && trades !== null && trades < 10;
+}
+
+export type CrediblePoolSelection = { credible: TokenCheckPool[]; excluded: TokenCheckPool[] };
+
+/** The one pool set used for depth, age and pool activity throughout Token Check. */
+export function crediblePoolSelection(pools: TokenCheckPool[]): CrediblePoolSelection {
+  const excluded = pools.filter(isImplausiblePoolReserve);
+  return { credible: pools.filter((p) => !excluded.includes(p)), excluded };
+}
+
 export function totalLiquidity(pools: TokenCheckPool[]): number | null {
-  const values = pools.map((p) => p.liquidityUsd).filter((v): v is number => v !== null && Number.isFinite(v));
+  const values = crediblePoolSelection(pools).credible.map((p) => p.liquidityUsd).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
 }
 
-/** The deepest returned pool: the pool a single unrouted trade would most plausibly use. */
+/** The deepest credible returned pool: the pool a single unrouted trade would most plausibly use. */
 export function biggestPool(pools: TokenCheckPool[]): TokenCheckPool | null {
-  return pools.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!)[0] ?? null;
+  return crediblePoolSelection(pools).credible.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!)[0] ?? null;
 }
 
 export type ExitEstimate = { sellUsd: number; proceedsUsd: number; priceDropPct: number; shortfallPct: number };
@@ -195,12 +233,13 @@ export type TokenCheckCoverage = {
 
 /** Core evidence coverage, deliberately separate from whether the token looks good or bad. */
 export function tokenCheckCoverage(d: TokenCheckData): TokenCheckCoverage {
+  const pools = crediblePoolSelection(d.pools).credible;
   const checks: [string, boolean][] = [
-    ["pool liquidity", totalLiquidity(d.pools) !== null],
+    ["pool liquidity", totalLiquidity(pools) !== null],
     ["mint and freeze controls", d.mintAuthority !== null && d.freezeAuthority !== null],
     ["holder concentration", d.top10Pct !== null],
-    ["pool age", firstPoolAt(d.pools) !== null],
-    ["recent trading", d.trades !== null || d.pools.some((p) => p.volume24hUsd !== null || p.buys24h !== null || p.sells24h !== null)],
+    ["pool age", firstPoolAt(pools) !== null],
+    ["recent trading", d.trades !== null || pools.some((p) => p.volume24hUsd !== null || p.buys24h !== null || p.sells24h !== null)],
   ];
   const present = checks.filter(([, ok]) => ok).map(([name]) => name);
   const missing = checks.filter(([, ok]) => !ok).map(([name]) => name);
@@ -212,9 +251,9 @@ function sum(values: (number | null)[]): number | null {
   return ok.length ? ok.reduce((a, b) => a + b, 0) : null;
 }
 
-/** Oldest creation time among the top pools: how long this token has been trading. */
+/** Oldest creation time among credible top pools: how long this token has been trading. */
 export function firstPoolAt(pools: TokenCheckPool[]): number | null {
-  const times = pools.map((p) => p.createdAt).filter((v): v is number => v !== null && Number.isFinite(v));
+  const times = crediblePoolSelection(pools).credible.map((p) => p.createdAt).filter((v): v is number => v !== null && Number.isFinite(v));
   return times.length ? Math.min(...times) : null;
 }
 
@@ -268,24 +307,26 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
 
   // Liquidity: total depth sets the warning, but one trade does not use every pool at once.
   // The dollar example therefore uses only the biggest returned pool.
-  const liq = totalLiquidity(d.pools);
-  const biggest = biggestPool(d.pools);
+  const { credible: pools, excluded: excludedPools } = crediblePoolSelection(d.pools);
+  const liq = totalLiquidity(pools);
+  const biggest = biggestPool(pools);
+  const excludedText = excludedPools.length ? ` Excluded ${excludedPools.length} implausible pool reserve${excludedPools.length === 1 ? "" : "s"} unsupported by 24h trading.` : "";
   if (d.pools.length === 0) {
     add("liquidity", "danger", "No trading pool found", `CoinGecko lists no pool for ${name}. You may not be able to sell it later.`);
   } else if (liq !== null && biggest?.liquidityUsd) {
     const move = estimatedPriceMovePct(biggest.liquidityUsd);
     const moveText = move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
-    const poolText = `The biggest returned pool has ${usdShort(biggest.liquidityUsd)}`;
+    const poolText = `The biggest credible returned pool has ${usdShort(biggest.liquidityUsd)}`;
     if (liq < LIQUIDITY_DANGER_USD) {
-      add("liquidity", "danger", `Only ${usdShort(liq)} of liquidity`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}, and selling later can be just as hard.`);
+      add("liquidity", "danger", `Only ${usdShort(liq)} of liquidity`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}, and selling later can be just as hard.${excludedText}`);
     } else if (liq < LIQUIDITY_WARN_USD) {
-      add("liquidity", "warn", `Thin liquidity: ${usdShort(liq)}`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}. Keep trades small.`);
+      add("liquidity", "warn", `Thin liquidity: ${usdShort(liq)}`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}. Keep trades small.${excludedText}`);
     } else {
-      add("liquidity", "good", `Liquidity in top pools: ${usdShort(liq)}`, `${poolText}. Exit Check below uses that pool, not every pool added together.`);
+      add("liquidity", "good", `Liquidity in credible top pools: ${usdShort(liq)}`, `${poolText}. Exit Check below uses that pool, not every pool added together.${excludedText}`);
     }
     const share = (biggest.liquidityUsd / liq) * 100;
     if (share >= ONE_POOL_WARN_PCT && liq < 500_000 && !(listed && liq >= DEEP_LISTED_USD)) {
-      add("one-pool", "warn", `${pctText(share)} of liquidity is in one pool`, "If that pool dries up or its price breaks, there is little depth elsewhere in CoinGecko's returned pools.");
+      add("one-pool", "warn", `${pctText(share)} of liquidity is in one pool`, "If that pool dries up or its price breaks, there is little depth elsewhere in CoinGecko's credible returned pools.");
     }
     if (!listed && d.fdvUsd !== null && d.fdvUsd > 0 && liq < DEEP_LISTED_USD) {
       const ratio = d.fdvUsd / liq;
@@ -294,10 +335,12 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
           "fdv-liquidity",
           ratio >= FDV_LIQUIDITY_DANGER_RATIO ? "danger" : "warn",
           `${usdShort(d.fdvUsd)} value on ${usdShort(liq)} of liquidity`,
-          `The fully diluted value is about ${Math.round(ratio)}× the returned pool liquidity. That paper value cannot all be sold into these pools.`,
+          `The fully diluted value is about ${Math.round(ratio)}× the credible returned pool liquidity. That paper value cannot all be sold into these pools.`,
         );
       }
     }
+  } else if (excludedPools.length) {
+    add("liquidity", "warn", "Pool depth could not be verified", `CoinGecko returned pool reserves, but none had enough 24h trading to support the depth shown.${excludedText} Token Check will not use them for an exit estimate.`);
   }
 
   // Mint / freeze authority (who can create more tokens or freeze balances).
@@ -331,7 +374,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   // age, and capped at one page, so for a deep listed token a young oldest-in-list pool only
   // means its busiest pools are recent (new USDC pools open constantly) — not that the token
   // is new. Say so plainly instead of warning; unlisted or thin tokens keep the warning.
-  const first = firstPoolAt(d.pools);
+  const first = firstPoolAt(pools);
   if (first !== null) {
     const age = Math.max(0, now - first);
     if (age >= AGE_WARN_MS) add("age", "good", `Main pool is ${ageText(age)} old`, "Its oldest top pool has been trading a while, so this isn't a brand-new launch.");
@@ -347,10 +390,10 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   }
 
   // Activity and sell pressure.
-  const buys = sum(d.pools.map((p) => p.buys24h));
-  const sells = sum(d.pools.map((p) => p.sells24h));
-  const vol = sum(d.pools.map((p) => p.volume24hUsd));
-  if (vol !== null && vol < VOLUME_THIN_USD && d.pools.length > 0) {
+  const buys = sum(pools.map((p) => p.buys24h));
+  const sells = sum(pools.map((p) => p.sells24h));
+  const vol = sum(pools.map((p) => p.volume24hUsd));
+  if (vol !== null && vol < VOLUME_THIN_USD && pools.length > 0) {
     add("volume", "warn", `Almost no trading: ${usdShort(vol)} in 24h`, "Little trading means it can be hard to sell at a fair price.");
   }
   // Deep, listed tokens (stablecoins, majors) see two-way flow all day; sell counts only mean something for the long tail.
@@ -371,7 +414,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     );
   }
 
-  const change = d.pools[0]?.priceChange24hPct ?? null;
+  const change = pools[0]?.priceChange24hPct ?? null;
   if (change !== null && change <= -50) {
     add("crash", "warn", `Price down ${pctText(Math.abs(change))} in 24h`, "A drop this big often means early holders are cashing out.");
   }

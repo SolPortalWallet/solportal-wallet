@@ -216,7 +216,7 @@ test("API validates the address and returns 503 when CoinGecko is down", async (
 });
 
 test("deep listed tokens skip the sell-pressure warning", () => {
-  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", pools: [pool({ liquidityUsd: 5e9, buys24h: 100, sells24h: 300 })] }), NOW);
+  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", pools: [pool({ liquidityUsd: 5e9, volume24hUsd: 100_000_000, buys24h: 100, sells24h: 300 })] }), NOW);
   assert.equal(v.level, "ok");
 });
 
@@ -250,7 +250,7 @@ test("parsePools keeps the whole page, so an older pool past the busiest few set
 
 test("deep listed token whose top pools are all recent is explained, not warned", () => {
   const v = buildVerdict(
-    data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: [pool({ liquidityUsd: 5e8, createdAt: NOW - 6 * DAY })] }),
+    data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: [pool({ liquidityUsd: 5e8, volume24hUsd: 10_000_000, createdAt: NOW - 6 * DAY })] }),
     NOW,
   );
   assert.equal(v.level, "ok");

@@ -9,6 +9,7 @@ import { AlertTriangle, CheckCircle2, ChevronRight, Info, ShieldAlert, ShieldChe
 import {
   COINGECKO_ATTRIBUTION,
   ageText,
+  crediblePoolSelection,
   firstPoolAt,
   pctText,
   totalLiquidity,
@@ -248,11 +249,12 @@ function priceText(p: number): string {
 export function TokenCheckReport({ result, now = Date.now(), compact = false }: { result: TokenCheckResponse; now?: number; compact?: boolean }) {
   const { data, verdict } = result;
   const style = LEVEL_STYLE[verdict.level];
-  const liq = totalLiquidity(data.pools);
-  const first = firstPoolAt(data.pools);
-  const buys = data.pools.reduce((s, p) => s + (p.buys24h ?? 0), 0);
-  const sells = data.pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
-  const vol = data.pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
+  const { credible: pools, excluded: excludedPools } = crediblePoolSelection(data.pools);
+  const liq = totalLiquidity(pools);
+  const first = firstPoolAt(pools);
+  const buys = pools.reduce((s, p) => s + (p.buys24h ?? 0), 0);
+  const sells = pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
+  const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
   return (
     <div className="space-y-4">
       <div className="flex items-center gap-3">
@@ -286,9 +288,9 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       ) : null}
 
       <div className="grid grid-cols-2 gap-2">
-        <Stat label="Liquidity (top pools)" value={liq !== null ? usdShort(liq) : "—"} sub="All returned top pools" />
-        <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest top pool" : undefined} />
-        <Stat label="24h buys / sells" value={data.pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={data.pools.length ? `${usdShort(vol)} volume` : undefined} />
+        <Stat label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
+        <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
+        <Stat label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
         <Stat
           label="Top 10 holders"
           value={data.top10Pct !== null ? pctText(data.top10Pct) : "—"}
@@ -305,11 +307,11 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         </p>
       ) : null}
 
-      {data.pools.length ? (
+      {pools.length ? (
         <div>
-          <p className="mb-1.5 text-xs font-medium tracking-wide text-muted uppercase">Top pools</p>
+          <p className="mb-1.5 text-xs font-medium tracking-wide text-muted uppercase">Credible top pools</p>
           <ul className="divide-y divide-line rounded-card border border-line">
-            {data.pools.slice(0, 3).map((p) => (
+            {pools.slice(0, 3).map((p) => (
               <li key={p.address} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
                 <span className="min-w-0">
                   <span className="block truncate font-medium">{p.name}</span>

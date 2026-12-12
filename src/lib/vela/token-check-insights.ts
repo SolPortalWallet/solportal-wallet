@@ -18,6 +18,7 @@ import {
   VOLUME_THIN_USD,
   ageText,
   biggestPool,
+  crediblePoolSelection,
   estimatedExit,
   firstPoolAt,
   pctText,
@@ -56,8 +57,9 @@ function sum(values: (number | null)[]): number | null {
 
 export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   const listed = Boolean(d.coingeckoCoinId);
-  const liq = totalLiquidity(d.pools);
-  const biggest = biggestPool(d.pools);
+  const pools = crediblePoolSelection(d.pools).credible;
+  const liq = totalLiquidity(pools);
+  const biggest = biggestPool(pools);
   const deepListed = listed && liq !== null && liq >= DEEP_LISTED_USD;
 
   let liquidity: TrapDimension;
@@ -72,7 +74,7 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
         : liq < LIQUIDITY_WARN_USD || (share >= ONE_POOL_WARN_PCT && liq < 500_000) || (ratio !== null && ratio >= FDV_LIQUIDITY_WARN_RATIO)
           ? "caution"
           : "good";
-    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of returned depth`);
+    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of credible returned depth`);
   }
 
   let holders: TrapDimension;
@@ -90,26 +92,26 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", "Listed token; mint or freeze authority remains on.");
   else controls = dim("controls", "Controls", "good", "Mint + freeze off", "No mint or freeze authority reported.");
 
-  const first = firstPoolAt(d.pools);
+  const first = firstPoolAt(pools);
   let age: TrapDimension;
   if (first === null) age = dim("age", "Age", "unknown", "Age unknown", "No pool creation time returned.");
   else {
     const ms = Math.max(0, now - first);
-    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of oldest returned top pool.");
+    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of oldest credible returned top pool.");
     else if (deepListed) age = dim("age", "Age", "info", "Recent busy pools", "Top pools are activity-ranked, not age-ranked.");
-    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest returned pool.");
-    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest returned pool.");
+    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest credible returned pool.");
+    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest credible returned pool.");
   }
 
   const flow = buyersVsSellers(d);
-  const vol = sum(d.pools.map((p) => p.volume24hUsd));
-  const change = d.pools[0]?.priceChange24hPct ?? null;
-  const buys24 = sum(d.pools.map((p) => p.buys24h));
-  const sells24 = sum(d.pools.map((p) => p.sells24h));
+  const vol = sum(pools.map((p) => p.volume24hUsd));
+  const change = pools[0]?.priceChange24hPct ?? null;
+  const buys24 = sum(pools.map((p) => p.buys24h));
+  const sells24 = sum(pools.map((p) => p.sells24h));
   const pressure24 = buys24 !== null && sells24 !== null && buys24 + sells24 >= MIN_TXNS_FOR_PRESSURE && sells24 > buys24 * 1.25;
   let trading: TrapDimension;
   if (!flow && vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", "No recent trades or 24h activity returned.");
-  else if ((vol !== null && vol < VOLUME_THIN_USD && d.pools.length > 0) || (!deepListed && (flow?.sellPressure || pressure24)) || (change !== null && change <= -50))
+  else if ((vol !== null && vol < VOLUME_THIN_USD && pools.length > 0) || (!deepListed && (flow?.sellPressure || pressure24)) || (change !== null && change <= -50))
     trading = dim("trading", "Trading", "caution", vol !== null && vol < VOLUME_THIN_USD ? `${usdShort(vol)} in 24h` : change !== null && change <= -50 ? `Down ${pctText(Math.abs(change))} in 24h` : "Sell pressure", flow?.sourceLabel ?? "24h pool activity");
   else trading = dim("trading", "Trading", "good", vol === null ? "Recent trades" : `${usdShort(vol)} in 24h`, flow?.sourceLabel ?? "24h pool activity");
 
@@ -131,12 +133,13 @@ export type FlowInsight = {
 };
 
 export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
-  const vol = sum(d.pools.map((p) => p.volume24hUsd));
+  const pools = crediblePoolSelection(d.pools).credible;
+  const vol = sum(pools.map((p) => p.volume24hUsd));
   if (d.trades && d.trades.count > 0) {
     const dollars = d.trades.buyUsd + d.trades.sellUsd > 0;
     return {
       source: "recent-trades",
-      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top pool" : " across returned pools"}`,
+      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top pool" : " across pools"}`,
       buys: d.trades.buys,
       sells: d.trades.sells,
       buyWeight: dollars ? d.trades.buyUsd : d.trades.buys,
@@ -148,12 +151,12 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
       sellPressure: d.trades.count >= 20 && d.trades.sellUsd > d.trades.buyUsd * 2 && d.trades.sellUsd > 1_000,
     };
   }
-  const buys = sum(d.pools.map((p) => p.buys24h));
-  const sells = sum(d.pools.map((p) => p.sells24h));
+  const buys = sum(pools.map((p) => p.buys24h));
+  const sells = sum(pools.map((p) => p.sells24h));
   if (buys === null || sells === null || buys + sells === 0) return null;
   return {
     source: "24h-pools",
-    sourceLabel: "24h counts across returned pools",
+    sourceLabel: "24h counts across credible returned pools",
     buys,
     sells,
     buyWeight: buys,
@@ -168,14 +171,16 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
 
 export type PoolMapItem = { pool: TokenCheckPool; liquidityUsd: number; sharePct: number };
 
-export function poolMap(d: TokenCheckData, limit = 5): { items: PoolMapItem[]; totalUsd: number | null; biggestSharePct: number | null; knownPools: number } {
-  const known = d.pools.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!);
+export function poolMap(d: TokenCheckData, limit = 5): { items: PoolMapItem[]; totalUsd: number | null; biggestSharePct: number | null; knownPools: number; excludedPools: number } {
+  const selection = crediblePoolSelection(d.pools);
+  const known = selection.credible.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!);
   const total = known.length ? known.reduce((a, p) => a + p.liquidityUsd!, 0) : null;
   return {
     items: total ? known.slice(0, limit).map((pool) => ({ pool, liquidityUsd: pool.liquidityUsd!, sharePct: (pool.liquidityUsd! / total) * 100 })) : [],
     totalUsd: total,
     biggestSharePct: total && known[0] ? (known[0].liquidityUsd! / total) * 100 : null,
     knownPools: known.length,
+    excludedPools: selection.excluded.length,
   };
 }
 
