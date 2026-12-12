@@ -1,7 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
-import type { JettonCheck } from "@/lib/vela/jetton-check";
+import { formatJettonSupply, type JettonCheck } from "@/lib/vela/jetton-check";
+import { copyTextNow } from "@/lib/vela/copy-text";
 
 const card="rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const usd=(n:number|null|undefined)=>n===null||n===undefined?"Unknown":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
@@ -12,10 +13,10 @@ const Row=({k,v}:{k:string;v:React.ReactNode})=><div className="flex justify-bet
 
 export function JettonCheckView(){
  const [address,setAddress]=useState(""); const [result,setResult]=useState<JettonCheck|null>(null);
- const [error,setError]=useState(""); const [busy,setBusy]=useState(false);
+ const [error,setError]=useState(""); const [busy,setBusy]=useState(false); const [adminCopied,setAdminCopied]=useState(false);
  const run=useCallback(async(value:string)=>{
   const a=value.trim(); if(a.length!==48){setError("Paste a full TON jetton master address.");return}
-  setBusy(true);setError("");setResult(null);
+  setBusy(true);setError("");setResult(null);setAdminCopied(false);
   try{const r=await fetch(`/api/jetton-check?address=${encodeURIComponent(a)}`);const b=await r.json().catch(()=>null);
    if(!r.ok)throw new Error(b?.error||"Jetton Check is unavailable."); setResult(b as JettonCheck);
    history.replaceState(null,"",`/jetton-check?address=${encodeURIComponent(a)}`);
@@ -23,6 +24,7 @@ export function JettonCheckView(){
  },[]);
  useEffect(()=>{const a=new URLSearchParams(location.search).get("address");if(a){setAddress(a);void run(a)}},[run]);
  const liq=result?.pools?.reduce((s,p)=>s+p.liquidityUsd,0);
+ const supply=result?formatJettonSupply(result.totalSupplyUnits,result.decimals):null;
  return <main className="mx-auto min-h-screen w-full max-w-lg bg-black px-4 pt-5 pb-12 text-fg">
   <button type="button" onClick={()=>history.length>1?history.back():location.assign("/")} className="flex min-h-11 items-center gap-2 font-bold text-accent"><ArrowLeft className="size-5"/>Back</button>
   <div className="mt-3 text-center"><img src="/solportal-mark.jpg" alt="SolPortal" className="mx-auto size-24 rounded-3xl border-2 border-[#e0b86a] object-cover"/>
@@ -41,8 +43,8 @@ export function JettonCheckView(){
     <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p></section>
    <Section art="check-controls" title="Controls">
     <Row k="Official pinned USDT" v={result.officialPinned?"Yes":"No"}/><Row k="Mintable" v={result.mintable===null?"Unknown":result.mintable?"Yes":"No"}/>
-    <Row k="Admin" v={!result.adminKnown?"Unknown":result.admin??"None returned"}/><Row k="Decimals" v={result.decimals??"Unknown"}/>
-    <Row k="Supply (smallest units)" v={result.totalSupplyUnits??"Unknown"}/></Section>
+    <Row k="Admin" v={!result.adminKnown?"Unknown":result.admin?<span className="inline-flex flex-wrap items-center justify-end gap-2"><span className="font-mono text-xs break-all">{result.admin}</span><button type="button" className="min-h-9 shrink-0 rounded-lg border border-[#e0b86a]/60 px-2.5 text-xs font-black text-accent" onClick={()=>{const a=result.admin!;void copyTextNow(a).then(setAdminCopied)}}>{adminCopied?"Copied":"Copy"}</button></span>:"None returned"}/><Row k="Decimals" v={result.decimals??"Unknown"}/>
+    <Row k="Supply" v={supply?`${supply}${result.symbol?` ${result.symbol}`:""}`:"Unknown"}/></Section>
    <Section art="check-holders" title="Holders">
     {result.holders?<><Row k="Non-zero wallets returned" v={`${result.holders.sampled}${result.holders.atLeast?"+ (first page)":""}`}/><Row k="Top 10 share" v={result.holders.top10Pct===null?"Unknown":`${result.holders.top10Pct}%`}/><p className="text-muted">Pools, exchanges and issuers can be top wallets.</p></>:<p>Holder data unavailable.</p>}</Section>
    <Section art="pools" title="Pools and liquidity">
