@@ -20,27 +20,153 @@ import {
 } from "@/lib/vela/survival-radar";
 
 const GOLD = "#e0b86a";
-const STATE_COLOR: Record<SurvivalState, string> = { alive: GOLD, thin: "#a97c3f", dormant: "#5a4632", unknown: "#3a3630" };
-const STATE_TEXT: Record<SurvivalState, string> = { alive: "text-accent", thin: "text-amber-200/80", dormant: "text-muted", unknown: "text-muted" };
+const STATE_COLOR: Record<SurvivalState, string> = {
+  alive: GOLD,
+  thin: "#a97c3f",
+  dormant: "#5a4632",
+  unknown: "#3a3630",
+};
+const STATE_TEXT: Record<SurvivalState, string> = {
+  alive: "text-accent",
+  thin: "text-amber-200/80",
+  dormant: "text-muted",
+  unknown: "text-muted",
+};
 const STATES: SurvivalState[] = ["alive", "thin", "dormant", "unknown"];
+/* Token Check shells, with Joe's bold gold frame. Utilities win over the components layer. */
+const PANEL = "tc-panel border-2 border-accent/60";
+const COHORT_ART: Record<SurvivalCohortId, string> = {
+  day: "/token-check-art/check-trading.svg",
+  week: "/token-check-art/check-age.svg",
+  month: "/token-check-art/pools.svg",
+};
+
+/** Original engraved art already in the repo. Decorative and fail-soft: data never depends on it. */
+function ArtBanner({ src, tall = false }: { src: string; tall?: boolean }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <div className="relative -mx-5 -mt-5 mb-5 overflow-hidden sm:-mx-6 sm:-mt-6" aria-hidden>
+      <img
+        src={src}
+        alt=""
+        width={800}
+        height={500}
+        loading="lazy"
+        decoding="async"
+        onError={() => setFailed(true)}
+        className={`w-full object-cover object-center ${tall ? "aspect-[16/10] max-h-96" : "aspect-[16/7] max-h-56"}`}
+      />
+      <span className="absolute inset-0 bg-[linear-gradient(180deg,rgb(7_5_4/0.05),transparent_35%,rgb(10_8_6/0.78)_84%,rgb(10_8_6)_100%)]" />
+      <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent/70" />
+    </div>
+  );
+}
+
+function Logo({ className = "size-12" }: { className?: string }) {
+  return (
+    <span
+      className={`relative block shrink-0 overflow-hidden rounded-full bg-black ring-2 ring-accent/70 ${className}`}
+    >
+      <img
+        src="/icons/icon-512.png"
+        alt=""
+        width={512}
+        height={512}
+        className="size-full scale-[1.3] object-cover"
+      />
+    </span>
+  );
+}
+
+/** Real wallet route only. Radar itself stays read-only and never asks for a wallet. */
+function WalletCta() {
+  return (
+    <section
+      className={`${PANEL} mt-6 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6`}
+      aria-label="SolPortal wallet"
+    >
+      <div className="flex min-w-0 items-center gap-4">
+        <Logo className="size-14" />
+        <div className="min-w-0">
+          <p className="tc-eyebrow">SolPortal wallet</p>
+          <p className="mt-1 text-lg font-extrabold tracking-tight text-pretty">
+            Check the token before you swap.
+          </p>
+          <p className="mt-0.5 text-sm font-medium text-pretty text-muted">
+            Radar is read-only — no wallet required. Open SolPortal only if you want one.
+          </p>
+        </div>
+      </div>
+      <a
+        href="/"
+        className="xray-cta flex h-12 shrink-0 items-center justify-center rounded-2xl border-2 border-accent px-6 text-sm font-extrabold text-on-accent"
+      >
+        Connect or create wallet
+      </a>
+    </section>
+  );
+}
 
 /** Engraved heartline: alive share at 24h, 7d and 30d. Categorical points, real percents. */
 function Heartline({ cohorts }: { cohorts: CohortReport[] }) {
-  const points = cohorts.map((c, i) => ({ c, x: 50 + i * 110, y: c.percents.alive === null ? null : 96 - (Math.min(100, c.percents.alive) / 100) * 76 }));
-  const line = points.filter((p) => p.y !== null).map((p) => `${p.x},${p.y}`).join(" ");
+  const points = cohorts.map((c, i) => ({
+    c,
+    x: 50 + i * 110,
+    y: c.percents.alive === null ? null : 96 - (Math.min(100, c.percents.alive) / 100) * 76,
+  }));
+  const line = points
+    .filter((p) => p.y !== null)
+    .map((p) => `${p.x},${p.y}`)
+    .join(" ");
   return (
-    <svg viewBox="0 0 320 130" className="w-full" role="img" aria-label={`Alive share by cohort: ${cohorts.map((c) => `${c.short} ${pct1(c.percents.alive)}`).join(", ")}`}>
+    <svg
+      viewBox="0 0 320 130"
+      className="w-full"
+      role="img"
+      aria-label={`Alive share by cohort: ${cohorts.map((c) => `${c.short} ${pct1(c.percents.alive)}`).join(", ")}`}
+    >
       {[20, 58, 96].map((y) => (
-        <line key={y} x1="24" x2="296" y1={y} y2={y} stroke="rgba(224,184,106,0.14)" strokeDasharray="2 5" />
+        <line
+          key={y}
+          x1="24"
+          x2="296"
+          y1={y}
+          y2={y}
+          stroke="rgba(224,184,106,0.14)"
+          strokeDasharray="2 5"
+        />
       ))}
-      {line ? <polyline points={line} fill="none" stroke={GOLD} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /> : null}
+      {line ? (
+        <polyline
+          points={line}
+          fill="none"
+          stroke={GOLD}
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : null}
       {points.map(({ c, x, y }) => (
         <g key={c.id}>
           {y !== null ? (
             <>
-              <circle cx={x} cy={y} r="11" fill="rgba(224,184,106,0.12)" stroke="rgba(224,184,106,0.45)" />
+              <circle
+                cx={x}
+                cy={y}
+                r="11"
+                fill="rgba(224,184,106,0.12)"
+                stroke="rgba(224,184,106,0.45)"
+              />
               <circle cx={x} cy={y} r="4" fill={GOLD} />
-              <text x={x} y={Math.max(12, y - 18)} textAnchor="middle" fill="#f6dea2" fontSize="14" fontWeight="700">
+              <text
+                x={x}
+                y={Math.max(12, y - 18)}
+                textAnchor="middle"
+                fill="#f6dea2"
+                fontSize="14"
+                fontWeight="700"
+              >
                 {pct1(c.percents.alive)}
               </text>
             </>
@@ -60,57 +186,84 @@ function Heartline({ cohorts }: { cohorts: CohortReport[] }) {
 
 function CohortCard({ c }: { c: CohortReport }) {
   return (
-    <section className="xray-glass rounded-[1.375rem] p-5" aria-label={c.label}>
+    <section className={`${PANEL} p-5 sm:p-6`} aria-label={c.label}>
+      <ArtBanner src={COHORT_ART[c.id]} />
       <div className="flex items-baseline justify-between gap-3">
-        <h3 className="font-semibold tracking-tight">{c.label}</h3>
-        <span className="font-mono text-xs text-accent">{c.short}</span>
+        <h3 className="text-xl font-extrabold tracking-tight">{c.label}</h3>
+        <span className="rounded-full border-2 border-accent/60 px-3 py-1 font-mono text-sm font-extrabold text-accent">
+          {c.short}
+        </span>
       </div>
       <p className="mt-1 text-xs text-muted">
-        {c.sampleSize} pools sampled · {c.slicesReturned}/{c.slicesRequested} slices · {c.pagesRead} pages{c.truncated ? " · truncated" : ""}
+        {c.sampleSize} pools sampled · {c.slicesReturned}/{c.slicesRequested} slices · {c.pagesRead}{" "}
+        pages{c.truncated ? " · truncated" : ""}
       </p>
       {c.sampleSize ? (
         <>
-          <div className="mt-4 flex h-4 overflow-hidden rounded-full border border-white/10" role="img" aria-label={STATES.map((s) => `${STATE_LABEL[s]} ${pct1(c.percents[s])}`).join(", ")}>
+          <div
+            className="mt-5 flex h-6 overflow-hidden rounded-full border-2 border-accent/50"
+            role="img"
+            aria-label={STATES.map((s) => `${STATE_LABEL[s]} ${pct1(c.percents[s])}`).join(", ")}
+          >
             {STATES.map((s) => (
-              <span key={s} style={{ width: `${c.percents[s] ?? 0}%`, background: STATE_COLOR[s] }} />
+              <span
+                key={s}
+                style={{ width: `${c.percents[s] ?? 0}%`, background: STATE_COLOR[s] }}
+              />
             ))}
           </div>
-          <ul className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+          <ul className="mt-4 grid grid-cols-2 gap-3 text-sm">
             {STATES.map((s) => (
-              <li key={s} className="flex items-center justify-between gap-2">
+              <li key={s} className="rounded-2xl border-2 border-accent/25 bg-black/35 p-3">
                 <span className="flex items-center gap-1.5 text-muted">
-                  <span className="size-2 rounded-full" style={{ background: STATE_COLOR[s] }} aria-hidden />
+                  <span
+                    className="size-2 rounded-full"
+                    style={{ background: STATE_COLOR[s] }}
+                    aria-hidden
+                  />
                   {STATE_LABEL[s]}
                 </span>
-                <span className={`font-semibold ${STATE_TEXT[s]}`}>
-                  {pct1(c.percents[s])} <span className="font-normal text-muted">({c.counts[s]})</span>
+                <span
+                  className={`mt-1 block text-2xl font-extrabold tracking-tight ${STATE_TEXT[s]}`}
+                >
+                  {pct1(c.percents[s])}{" "}
+                  <span className="text-xs font-bold text-muted">({c.counts[s]})</span>
                 </span>
               </li>
             ))}
           </ul>
-          <dl className="mt-4 grid grid-cols-3 gap-3 border-t border-white/[0.07] pt-3 text-center">
+          <dl className="mt-5 grid grid-cols-3 gap-3 border-t-2 border-accent/25 pt-4 text-center">
             <div>
               <dt className="text-[11px] text-muted">Median liquidity</dt>
-              <dd className="mt-0.5 font-semibold">{usd0(c.medianLiquidityUsd)}</dd>
+              <dd className="mt-1 text-lg font-extrabold tracking-tight">
+                {usd0(c.medianLiquidityUsd)}
+              </dd>
             </div>
             <div>
               <dt className="text-[11px] text-muted">Median 24h volume</dt>
-              <dd className="mt-0.5 font-semibold">{usd0(c.medianVolume24hUsd)}</dd>
+              <dd className="mt-1 text-lg font-extrabold tracking-tight">
+                {usd0(c.medianVolume24hUsd)}
+              </dd>
             </div>
             <div>
               <dt className="text-[11px] text-muted">Top 10 hold</dt>
-              <dd className="mt-0.5 font-semibold">{pct1(c.top10SharePct)}</dd>
+              <dd className="mt-1 text-lg font-extrabold tracking-tight">
+                {pct1(c.top10SharePct)}
+              </dd>
             </div>
           </dl>
           {c.dexes.length ? (
-            <div className="mt-4 border-t border-white/[0.07] pt-3">
-              <p className="text-[11px] font-medium tracking-[0.16em] text-accent uppercase">Where they trade</p>
+            <div className="mt-5 border-t-2 border-accent/25 pt-4">
+              <p className="text-[11px] font-medium tracking-[0.16em] text-accent uppercase">
+                Where they trade
+              </p>
               <ul className="mt-2 space-y-1.5 text-sm">
                 {c.dexes.slice(0, 4).map((d) => (
                   <li key={d.dexId} className="flex items-center justify-between gap-3">
                     <span className="min-w-0 truncate">{d.dexName}</span>
                     <span className="shrink-0 text-muted">
-                      {d.pools} pools · <span className="text-accent">{pct1(d.alivePct)} alive</span>
+                      {d.pools} pools ·{" "}
+                      <span className="text-accent">{pct1(d.alivePct)} alive</span>
                     </span>
                   </li>
                 ))}
@@ -119,7 +272,9 @@ function CohortCard({ c }: { c: CohortReport }) {
           ) : null}
         </>
       ) : (
-        <p className="mt-3 text-sm text-muted">CoinGecko returned no pools for this window in this sample.</p>
+        <p className="mt-3 text-sm text-muted">
+          CoinGecko returned no pools for this window in this sample.
+        </p>
       )}
       <CoinGeckoAttribution className="mt-4" />
     </section>
@@ -157,11 +312,21 @@ function downloadCard(result: SurvivalRadarResponse) {
     ctx.fillText(c.short, 80, y);
     ctx.fillStyle = "#e8dcc4";
     ctx.font = "500 32px system-ui, sans-serif";
-    ctx.fillText(c.sampleSize ? `${pct1(c.percents.alive)} alive · ${pct1(c.percents.dormant)} dead or dormant · ${c.sampleSize} pools` : "no pools returned", 220, y);
+    ctx.fillText(
+      c.sampleSize
+        ? `${pct1(c.percents.alive)} alive · ${pct1(c.percents.dormant)} dead or dormant · ${c.sampleSize} pools`
+        : "no pools returned",
+      220,
+      y,
+    );
   });
   ctx.fillStyle = "#a99a80";
   ctx.font = "400 24px system-ui, sans-serif";
-  ctx.fillText("Pools CoinGecko still returns per age window, not every launch. Not financial advice.", 80, 545);
+  ctx.fillText(
+    "Pools CoinGecko still returns per age window, not every launch. Not financial advice.",
+    80,
+    545,
+  );
   ctx.fillText("Data provided by CoinGecko · app.solportalwallet.com/survival-radar", 80, 582);
   const a = document.createElement("a");
   a.href = canvas.toDataURL("image/png");
@@ -181,18 +346,26 @@ export function SurvivalRadarView() {
     setError(null);
     fetch("/api/survival-radar")
       .then(async (res) => {
-        const body = (await res.json().catch(() => null)) as (SurvivalRadarResponse & { error?: string }) | null;
-        if (!res.ok || !body || body.error) throw new Error(body?.error ?? "Couldn't build the radar right now.");
+        const body = (await res.json().catch(() => null)) as
+          (SurvivalRadarResponse & { error?: string }) | null;
+        if (!res.ok || !body || body.error)
+          throw new Error(body?.error ?? "Couldn't build the radar right now.");
         return body;
       })
       .then((r) => live && setResult(r))
-      .catch((e: unknown) => live && setError(e instanceof Error ? e.message : "Couldn't build the radar right now."));
+      .catch(
+        (e: unknown) =>
+          live && setError(e instanceof Error ? e.message : "Couldn't build the radar right now."),
+      );
     return () => {
       live = false;
     };
   }, [tick]);
 
-  const explorer = useMemo(() => result?.cohorts.find((c) => c.id === cohortId) ?? null, [result, cohortId]);
+  const explorer = useMemo(
+    () => result?.cohorts.find((c) => c.id === cohortId) ?? null,
+    [result, cohortId],
+  );
   const report = result ? dailyReportText(result) : "";
 
   const copy = async () => {
@@ -206,7 +379,11 @@ export function SurvivalRadarView() {
   const share = async () => {
     if (navigator.share) {
       try {
-        await navigator.share({ title: "Solana Survival Radar", text: report, url: "https://app.solportalwallet.com/survival-radar" });
+        await navigator.share({
+          title: "Solana Survival Radar",
+          text: report,
+          url: "https://app.solportalwallet.com/survival-radar",
+        });
         return;
       } catch {
         /* dismissed or unsupported; fall through to copy */
@@ -224,47 +401,66 @@ export function SurvivalRadarView() {
       </div>
       <header className="safe-header sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/75 backdrop-blur-xl">
         <div className="mx-auto flex h-16 w-full max-w-3xl items-center justify-between gap-3 px-5">
-          <a href="/survival-radar" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Survival Radar">
-            <span className="relative block size-9 shrink-0 overflow-hidden rounded-full bg-black ring-1 ring-accent/35">
-              <img src="/icons/icon-512.png" alt="" width={512} height={512} className="size-full scale-[1.3] object-cover" />
-            </span>
-            <span className="text-[17px] font-semibold tracking-tight">SolPortal</span>
+          <a
+            href="/survival-radar"
+            className="flex min-w-0 items-center gap-2.5"
+            aria-label="SolPortal Survival Radar"
+          >
+            <Logo className="size-10" />
+            <span className="text-[17px] font-extrabold tracking-tight">SolPortal</span>
             <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
             <span className="hidden text-[15px] text-muted min-[380px]:block">Survival Radar</span>
           </a>
-          <a href="/" className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-medium transition hover:border-accent/50 hover:text-accent">
+          <a
+            href="/"
+            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border-2 border-accent/50 bg-white/[0.04] px-3.5 text-sm font-bold transition hover:border-accent/50 hover:text-accent"
+          >
             <ArrowLeft className="size-4" aria-hidden /> Wallet
           </a>
         </div>
       </header>
 
       <main className="relative z-10 mx-auto w-full max-w-xl px-5 pb-16">
-        <section className="pt-10 text-center sm:pt-14">
+        <section className="tc-instrument mt-6 border-2 border-accent/70 p-5 text-center sm:mt-8 sm:p-6">
+          <ArtBanner src="/more-art/survival-radar.svg" tall />
+          <Logo className="mx-auto -mt-12 size-20 shadow-[0_0_36px_rgb(224_184_106/0.35)]" />
           <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/[0.07] px-3 py-1 text-xs font-medium text-accent">
             <Radar className="size-3.5" aria-hidden /> Solana launch survival, measured
           </span>
-          <h1 className="mt-5 text-[34px] leading-[1.08] font-semibold tracking-[-0.03em] text-balance sm:text-5xl">
+          <h1 className="mt-5 text-[38px] leading-[1.04] font-extrabold tracking-[-0.03em] text-balance sm:text-5xl">
             What actually <span className="xray-gold-text">survives</span> on Solana?
           </h1>
           <p className="mx-auto mt-3 max-w-md text-base text-pretty text-muted">
-            Pools launched today, 7 days ago and 30 days ago, counted with no liquidity floor hiding the dead ones. A sample of what CoinGecko still returns, never a census.
+            Pools launched today, 7 days ago and 30 days ago, counted with no liquidity floor hiding
+            the dead ones. A sample of what CoinGecko still returns, never a census.
           </p>
           <CoinGeckoAttribution className="mt-3 text-center text-xs" />
         </section>
+        <WalletCta />
 
         {!result && !error ? (
-          <div className="mt-8 rounded-card border border-line bg-surface/80 p-5 text-center text-sm text-muted" aria-busy="true">
+          <div
+            className={`${PANEL} mt-8 p-6 text-center text-sm font-medium text-muted`}
+            aria-busy="true"
+          >
             <Radar className="mx-auto size-6 text-accent motion-safe:animate-pulse" aria-hidden />
             <p className="mt-2">Sweeping 18 age slices of Solana pools from CoinGecko…</p>
             <CoinGeckoAttribution className="mt-2 text-center" />
           </div>
         ) : null}
         {error ? (
-          <div role="alert" className="mt-8 rounded-card border border-accent/40 bg-accent/[0.06] p-5 text-sm">
+          <div role="alert" className={`${PANEL} mt-8 p-6 text-sm`}>
             <p className="font-semibold">Radar unavailable</p>
             <p className="mt-1 text-muted">{error}</p>
-            <p className="mt-2 text-muted">Nothing is faked while the data is away. The methodology below still says exactly what will be measured.</p>
-            <button type="button" onClick={() => setTick((t) => t + 1)} className="mt-3 font-medium text-accent underline">
+            <p className="mt-2 text-muted">
+              Nothing is faked while the data is away. The methodology below still says exactly what
+              will be measured.
+            </p>
+            <button
+              type="button"
+              onClick={() => setTick((t) => t + 1)}
+              className="mt-3 font-medium text-accent underline"
+            >
               Try again
             </button>
           </div>
@@ -276,9 +472,32 @@ export function SurvivalRadarView() {
               Updated {new Date(result.generatedAt).toLocaleString()} · coverage {result.coverage}
               {result.cohorts.some((c) => c.truncated) ? " · some slices truncated" : ""}
             </p>
-            <section className="xray-glass mt-3 rounded-[1.375rem] p-5" aria-label="Alive share heartline">
-              <p className="text-[11px] font-medium tracking-[0.16em] text-accent uppercase">The heartline · alive share</p>
+            <section
+              className="tc-instrument mt-4 border-2 border-accent/70 p-5 sm:p-6"
+              aria-label="Alive share heartline"
+            >
+              <p className="text-[11px] font-medium tracking-[0.16em] text-accent uppercase">
+                The heartline · alive share
+              </p>
               <Heartline cohorts={result.cohorts} />
+              <div className="mb-5 grid grid-cols-3 gap-3">
+                {result.cohorts.map((c) => (
+                  <div
+                    key={c.id}
+                    className="rounded-2xl border-2 border-accent/45 bg-black/40 px-2 py-4 text-center"
+                  >
+                    <p className="font-mono text-xs font-extrabold tracking-[0.18em] text-accent">
+                      {c.short}
+                    </p>
+                    <p className="mt-1 text-3xl font-extrabold tracking-tight text-accent sm:text-4xl">
+                      {pct1(c.percents.alive)}
+                    </p>
+                    <p className="mt-1 text-[11px] font-bold tracking-wide text-muted uppercase">
+                      alive
+                    </p>
+                  </div>
+                ))}
+              </div>
               <div className="space-y-2 text-sm text-pretty">
                 {result.insight.map((line) => (
                   <p key={line}>{line}</p>
@@ -294,31 +513,47 @@ export function SurvivalRadarView() {
               <CoinGeckoAttribution className="mt-4" />
             </section>
 
-            <div className="mt-4 space-y-4">
+            <div className="mt-8 space-y-8">
               {result.cohorts.map((c) => (
                 <CohortCard key={c.id} c={c} />
               ))}
             </div>
 
-            <section className="xray-glass mt-4 rounded-[1.375rem] p-5" aria-label="Today's Long Tail daily report">
-              <h2 className="font-semibold tracking-tight">Today's Long Tail</h2>
+            <section
+              className={`${PANEL} mt-8 p-5 sm:p-6`}
+              aria-label="Today's Long Tail daily report"
+            >
+              <ArtBanner src="/token-check-art/check-liquidity.svg" />
+              <h2 className="text-2xl font-extrabold tracking-tight">Today's Long Tail</h2>
               <pre className="mt-3 font-sans text-sm whitespace-pre-wrap text-muted">{report}</pre>
               <div className="mt-4 grid grid-cols-3 gap-2">
-                <button type="button" onClick={() => void share()} className="flex h-11 items-center justify-center gap-1.5 rounded-control border border-accent/50 text-sm font-semibold text-accent">
+                <button
+                  type="button"
+                  onClick={() => void share()}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-control border-2 border-accent text-sm font-extrabold text-accent"
+                >
                   <Share2 className="size-4" aria-hidden /> Share
                 </button>
-                <button type="button" onClick={() => void copy()} className="flex h-11 items-center justify-center gap-1.5 rounded-control border border-line text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={() => void copy()}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-control border-2 border-accent/40 text-sm font-bold"
+                >
                   <Copy className="size-4" aria-hidden /> {copied ? "Copied" : "Copy"}
                 </button>
-                <button type="button" onClick={() => downloadCard(result)} className="flex h-11 items-center justify-center gap-1.5 rounded-control border border-line text-sm font-medium">
+                <button
+                  type="button"
+                  onClick={() => downloadCard(result)}
+                  className="flex h-11 items-center justify-center gap-1.5 rounded-control border-2 border-accent/40 text-sm font-bold"
+                >
                   <Download className="size-4" aria-hidden /> Card
                 </button>
               </div>
               <CoinGeckoAttribution className="mt-4" />
             </section>
 
-            <section className="mt-8" aria-label="Explore the sample">
-              <h2 className="text-xl font-semibold tracking-tight">Explore the sample</h2>
+            <section className={`${PANEL} mt-8 p-5 sm:p-6`} aria-label="Explore the sample">
+              <h2 className="text-2xl font-extrabold tracking-tight">Explore the sample</h2>
               <div className="mt-3 flex gap-2" role="tablist" aria-label="Cohort">
                 {result.cohorts.map((c) => (
                   <button
@@ -327,7 +562,7 @@ export function SurvivalRadarView() {
                     role="tab"
                     aria-selected={cohortId === c.id}
                     onClick={() => setCohortId(c.id)}
-                    className={`h-10 rounded-full border px-4 text-sm font-semibold ${cohortId === c.id ? "border-accent bg-accent/[0.1] text-accent" : "border-line text-muted"}`}
+                    className={`h-11 rounded-full border-2 px-5 text-sm font-extrabold ${cohortId === c.id ? "border-accent bg-accent/[0.1] text-accent" : "border-line text-muted"}`}
                   >
                     {c.short}
                   </button>
@@ -335,42 +570,69 @@ export function SurvivalRadarView() {
               </div>
               <ul className="mt-3 space-y-2">
                 {(explorer?.pools ?? []).slice(0, 30).map((p) => (
-                  <li key={p.address} className="rounded-card border border-line bg-surface/70 p-3.5">
+                  <li
+                    key={p.address}
+                    className="rounded-2xl border-2 border-accent/30 bg-black/35 p-4"
+                  >
                     <div className="flex items-baseline justify-between gap-3">
                       <span className="min-w-0 truncate font-medium">{p.baseSymbol ?? p.name}</span>
-                      <span className={`shrink-0 text-xs font-semibold ${STATE_TEXT[p.state]}`}>{STATE_LABEL[p.state]}</span>
+                      <span className={`shrink-0 text-xs font-semibold ${STATE_TEXT[p.state]}`}>
+                        {STATE_LABEL[p.state]}
+                      </span>
                     </div>
                     <p className="mt-1 text-xs text-muted">
-                      {p.dexName ?? "DEX unknown"} · {ageLabel(p.createdAt, result.generatedAt)} · liquidity {usd0(p.liquidityUsd)} · 24h volume {usd0(p.volume24hUsd)}
+                      {p.dexName ?? "DEX unknown"} · {ageLabel(p.createdAt, result.generatedAt)} ·
+                      liquidity {usd0(p.liquidityUsd)} · 24h volume {usd0(p.volume24hUsd)}
                     </p>
                     {p.baseTokenAddress ? (
-                      <a href={`/token-check?address=${encodeURIComponent(p.baseTokenAddress)}`} className="mt-1.5 inline-block text-xs font-medium text-accent">
+                      <a
+                        href={`/token-check?address=${encodeURIComponent(p.baseTokenAddress)}`}
+                        className="mt-1.5 inline-block text-xs font-medium text-accent"
+                      >
                         Check this one token in Token Check →
                       </a>
                     ) : null}
                   </li>
                 ))}
               </ul>
-              {explorer && explorer.pools.length > 30 ? <p className="mt-2 text-xs text-muted">Showing 30 of {explorer.pools.length} sampled pools. The counts above use the whole sample.</p> : null}
+              {explorer && explorer.pools.length > 30 ? (
+                <p className="mt-2 text-xs text-muted">
+                  Showing 30 of {explorer.pools.length} sampled pools. The counts above use the
+                  whole sample.
+                </p>
+              ) : null}
               <CoinGeckoAttribution className="mt-3" />
             </section>
           </>
         ) : null}
 
-        <section className="mt-10" aria-labelledby="sr-method">
-          <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">Methodology</p>
-          <h2 id="sr-method" className="mt-2 text-2xl font-semibold tracking-tight">
+        <section className={`${PANEL} mt-8 p-5 sm:p-6`} aria-labelledby="sr-method">
+          <p className="font-mono text-[11px] font-medium tracking-[0.2em] text-accent uppercase">
+            Methodology
+          </p>
+          <h2 id="sr-method" className="mt-2 text-2xl font-extrabold tracking-tight">
             Exactly what was counted
           </h2>
           <ul className="mt-4 space-y-2.5 text-sm text-pretty text-muted">
             {(result?.methodology ?? []).map((m) => (
               <li key={m}>{m}</li>
             ))}
-            {!result ? <li>CoinGecko Megafilter age cohorts at about 24 hours, 7 days and 30 days, six 4-hour slices each, at most 2 pages per slice, no liquidity or volume floor in the denominator, deduped by pool address, missing data unknown. Full methodology loads with the report and lives in the README.</li> : null}
+            {!result ? (
+              <li>
+                CoinGecko Megafilter age cohorts at about 24 hours, 7 days and 30 days, six 4-hour
+                slices each, at most 2 pages per slice, no liquidity or volume floor in the
+                denominator, deduped by pool address, missing data unknown. Full methodology loads
+                with the report and lives in the README.
+              </li>
+            ) : null}
           </ul>
-          <p className="mt-4 text-xs text-muted">{result?.disclaimer ?? "Analytics, not financial advice. Survival states are SolPortal's own labels, not CoinGecko fields or a reason to buy anything."}</p>
+          <p className="mt-4 text-xs text-muted">
+            {result?.disclaimer ??
+              "Analytics, not financial advice. Survival states are SolPortal's own labels, not CoinGecko fields or a reason to buy anything."}
+          </p>
           <CoinGeckoAttribution className="mt-3" />
         </section>
+        <WalletCta />
       </main>
     </div>
   );

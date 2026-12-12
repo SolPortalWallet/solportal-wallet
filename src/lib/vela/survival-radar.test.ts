@@ -206,3 +206,17 @@ test("API returns cached report shape and clean plan error", async () => {
   assert.equal(plan.status, 503);
   assert.equal(((await plan.json()) as { code: string }).code, "plan");
 });
+
+test("Radar polish keeps real logo/art, bold frames and read-only wallet route", async () => {
+  const { readFileSync } = await import("node:fs");
+  const view = readFileSync(
+    new URL("../../components/vela/survival-radar-view.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(view, /\/icons\/icon-512\.png/);
+  assert.match(view, /\/more-art\/survival-radar\.svg/);
+  assert.match(view, /border-2 border-accent/);
+  assert.match(view, /href="\/"[^>]*>[\s\S]*?Connect or create wallet/);
+  assert.match(view, /Radar is read-only — no wallet required/);
+  assert.match(view, /never a census/);
+});
