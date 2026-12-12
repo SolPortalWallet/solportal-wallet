@@ -33,14 +33,15 @@ import {
   MAINNET_IMPORT_EVENT,
   PHRASE_WALLET_EVENT,
   TON_HOME_ADD_EVENT,
+  clearHomeAfterSwitch,
   clearSwapAfterUnlock,
   hasSwapAfterUnlock,
   requestSwapAfterUnlock,
   takeFaceIdSetupRequest,
   takeMainnetImportRequest,
   takePhraseWalletRequest,
-  takeSwapAfterUnlock,
   takeTonHomeAddWalletRequest,
+  takeUnlockLanding,
 } from "@/lib/vela/mainnet-intent";
 import {
   accountExists,
@@ -148,12 +149,17 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
       setActive(act);
       setKeypair(kp);
       setSec(securityState());
-      // Unlocked (Face ID or password) with "take me to Swap" waiting: land on Swap, once.
+      // Unlocked (Face ID or password): an explicit "take me to Swap" lands on Swap, a
+      // web wallet switch lands on the normal Home card, and a deliberate Send/Receive or
+      // cross-chain destination waiting on this page stays put. Read once (mainnet-intent).
       if (kp && act && kp.publicKey.toBase58() === act.address) {
-        const swap = takeSwapAfterUnlock();
-        if (swap) {
+        const state = useVela.getState();
+        const landing = takeUnlockLanding(act.id, Boolean(state.mainnetAction || state.xchainTarget));
+        if (landing?.kind === "swap") {
           writePreference("mainnet");
-          useVela.getState().openSwap(swap.prefill ?? undefined);
+          state.openSwap(landing.prefill ?? undefined);
+        } else if (landing?.kind === "home") {
+          useVela.setState({ tab: "home", more: "root" });
         }
       }
     };
@@ -998,7 +1004,15 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
   const [toSwap, setToSwap] = useState(() => hasSwapAfterUnlock());
   const show = useVisibility();
   // Leaving the lock screen without unlocking drops the request (unlocking consumes it first).
-  useEffect(() => () => clearSwapAfterUnlock(), []);
+  useEffect(
+    () => () => {
+      clearSwapAfterUnlock();
+      // Leaving this wallet's lock screen without unlocking drops its switch-to-Home
+      // request; a switch remounts this screen, and the new wallet's request survives.
+      clearHomeAfterSwitch(wallet.id);
+    },
+    [wallet.id],
+  );
   function toggleSwap() {
     if (toSwap) clearSwapAfterUnlock();
     else requestSwapAfterUnlock();
