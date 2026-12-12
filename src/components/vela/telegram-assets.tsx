@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { ArrowLeftRight, BarChart3, Flame, Layers, Repeat, ScanLine, ShieldCheck, WalletCards } from "lucide-react";
+import { ArrowLeftRight, BarChart3, Flame, Layers, Radar, Repeat, ScanLine, ShieldCheck, WalletCards } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
@@ -71,6 +71,9 @@ export function TelegramAssetsPage() {
           ) : null}
           {show.tokenCheck ? (
             <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
+          ) : null}
+          {show.survivalRadar ? (
+            <SettingsRow art="survival-radar.svg" icon={Radar} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} />
           ) : null}
         </SettingsGroup>
       </div>
