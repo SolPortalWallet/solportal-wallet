@@ -23,6 +23,9 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { DangerButton, Overlay } from "@/components/vela/ui";
 import { useVisibility } from "@/lib/telegram/mode";
 import { ShareVerdict, TokenCheckVisuals, TrapMapInstrument } from "@/components/vela/token-check-visuals";
+import { biggestPool } from "@/lib/vela/token-check";
+import { geckoPoolUrl, solscanAccountUrl, solscanTokenUrl } from "@/lib/vela/token-check-links";
+import { TC_LINK, TcChip, TcCopy, TcExt, tcScrollTo } from "@/components/vela/token-check-link";
 
 // ---------- data hook ----------
 
@@ -231,14 +234,30 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
 
 // ---------- full report (details sheet + standalone page) ----------
 
-function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
-  return (
-    <div className="tc-stat min-w-0 p-3.5 sm:p-4">
-      <p className="font-mono text-[10px] leading-snug font-semibold tracking-[0.14em] text-muted uppercase">{label}</p>
+function Stat({ label, value, sub, href, scrollTo }: { label: string; value: string; sub?: string; href?: string | null; scrollTo?: string }) {
+  const show = useVisibility();
+  const cue = href && show.outboundLinks ? "↗" : scrollTo ? "↓" : null;
+  const inner = (
+    <>
+      <p className="flex items-start justify-between gap-2 font-mono text-[10px] leading-snug font-semibold tracking-[0.14em] text-muted uppercase"><span>{label}</span>{cue ? <span aria-hidden className="text-sm leading-none text-accent">{cue}</span> : null}</p>
       <p className="mt-1.5 text-lg font-bold tracking-tight break-words tabular-nums">{value}</p>
       {sub ? <p className="mt-0.5 text-[11px] leading-snug text-pretty text-muted">{sub}</p> : null}
-    </div>
+    </>
   );
+  const cls = "tc-stat block min-w-0 p-3.5 text-left sm:p-4";
+  if (href && show.outboundLinks)
+    return (
+      <a href={href} target="_blank" rel="noopener noreferrer" className={`${cls} transition hover:border-accent/60`} aria-label={`${label} — open explorer`}>
+        {inner}
+      </a>
+    );
+  if (scrollTo)
+    return (
+      <button type="button" onClick={() => tcScrollTo(scrollTo)} className={`${cls} w-full transition hover:border-accent/60`}>
+        {inner}
+      </button>
+    );
+  return <div className={cls}>{inner}</div>;
 }
 
 /** Token art in an engraved double ring; a missing or broken image falls back to the symbol's initial. */
@@ -277,26 +296,29 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const buys = pools.reduce((s, p) => s + (p.buys24h ?? 0), 0);
   const sells = pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
   const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
+  const biggest = biggestPool(pools);
+  const oldest = pools.filter((x) => x.createdAt !== null).sort((a, b) => a.createdAt! - b.createdAt!)[0] ?? null;
+  const tokenUrl = solscanTokenUrl(data.address);
   return (
-    <div className={`tc-type ${compact ? "space-y-3.5" : "space-y-4 sm:space-y-5"}`}>
+    <div className={`tc-type ${compact ? "space-y-4" : "space-y-5 sm:space-y-6"}`}>
       {/*
-        One instrument: identity and verdict share the top band, then the Trap Map runs the full
-        width underneath. TrapMapInstrument carries its own evidence list, so squeezing it into a
-        half column would cramp the very thing people came to read.
+        Clear cuts, not one slab (Joe's phone check): identity + verdict, then the Trap Map
+        dial, the five checks, and share — each its own engraved card with real space between.
       */}
-      <section className={`tc-instrument overflow-hidden ${compact ? "p-4" : "p-5 sm:p-7 lg:p-8"}`} aria-label="Token Check report">
+      <section className={`tc-instrument overflow-hidden ${compact ? "p-4" : "p-5 sm:p-7 lg:p-8"}`} aria-label="Token and verdict">
         <div className={compact ? "" : "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-10"}>
-          <div className="flex min-w-0 items-center gap-4 sm:gap-5">
-            <TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} compact={compact} />
+          <div className="flex min-w-0 items-start gap-4 sm:gap-5">
+            <TcExt href={tokenUrl} className="shrink-0" label="Token on Solscan"><TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} compact={compact} /></TcExt>
             <div className="min-w-0">
               <p className="tc-eyebrow">Token Check report</p>
               <h2 className={`mt-1.5 font-bold tracking-[-0.02em] break-words text-balance ${compact ? "text-xl" : "text-2xl sm:text-[32px] sm:leading-[1.1]"}`}>
-                {data.name ?? "Unknown token"}
+                <TcExt href={tokenUrl} className={TC_LINK} label="Token on Solscan">{data.name ?? "Unknown token"}</TcExt>
               </h2>
               <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted">
-                {data.symbol ? <span className="max-w-full truncate font-semibold text-accent">{data.symbol}</span> : null}
-                <span title={data.address}>{shortAddr(data.address)}</span>
-                {data.priceUsd !== null ? <span className="tabular-nums text-fg/85">{priceText(data.priceUsd)}</span> : null}
+                {data.symbol ? <TcExt href={tokenUrl} className={`max-w-full truncate font-semibold ${TC_LINK}`}>{data.symbol}</TcExt> : null}
+                <TcExt href={tokenUrl} className={TC_LINK} label="Mint address on Solscan">{shortAddr(data.address)}</TcExt>
+                <TcCopy value={data.address} label="mint address" />
+                {data.priceUsd !== null ? <TcExt href={tokenUrl} className={`tabular-nums ${TC_LINK}`} label="Price on Solscan">{priceText(data.priceUsd)}</TcExt> : null}
               </p>
             </div>
           </div>
@@ -315,22 +337,21 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
           </div>
         </div>
 
-        {/* No extra rule here: the Trap Map brings its own hairline title. */}
-        <div className={compact ? "mt-5" : "mt-7 sm:mt-8"}>
-          <TrapMapInstrument result={result} now={now} compact={compact} />
-        </div>
-        {!compact ? (
-          <div className="mt-6 flex flex-col gap-3 border-t border-accent/15 pt-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6">
-            <div className="min-w-0">
-              <p className="tc-eyebrow">Share the verdict</p>
-              <CoinGeckoAttribution className="mt-1.5" />
-            </div>
-            <div className="w-full shrink-0 sm:w-96">
-              <ShareVerdict result={result} primary />
-            </div>
-          </div>
-        ) : null}
       </section>
+
+      <TrapMapInstrument result={result} now={now} compact={compact} />
+
+      {!compact ? (
+        <section className="tc-panel flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:p-6" aria-label="Share the verdict">
+          <div className="min-w-0">
+            <h3 className="text-lg font-bold tracking-tight">Share the verdict</h3>
+            <CoinGeckoAttribution className="mt-1.5" />
+          </div>
+          <div className="w-full shrink-0 sm:w-96">
+            <ShareVerdict result={result} primary />
+          </div>
+        </section>
+      ) : null}
 
       <TokenCheckVisuals result={result} now={now} compact={compact} includeTrapMap={false} />
 
@@ -359,30 +380,37 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         </section>
       ) : null}
 
-      <section aria-label="Token numbers">
-        {compact ? null : <p className="tc-eyebrow mb-3">The numbers</p>}
+      <section className={`tc-panel scroll-mt-24 ${compact ? "p-4" : "p-5 sm:p-7"}`} id="tc-numbers" aria-label="Token numbers">
+        <div className="mb-4 flex items-center gap-3">
+          <h3 className="shrink-0 text-lg font-bold tracking-tight sm:text-xl">The numbers</h3>
+          <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-accent/45 via-accent/15 to-transparent" />
+          <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
+        </div>
         <div className={`grid grid-cols-2 gap-2.5 ${compact ? "" : "sm:gap-3 lg:grid-cols-3"}`}>
-          <Stat label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
-          <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
-          <Stat label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
+          <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
+          <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
+          <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
           <Stat
+            scrollTo={compact ? undefined : "tc-whale"}
+            href={compact ? tokenUrl : null}
             label="Top 10 holders"
             value={data.top10Pct !== null ? pctText(data.top10Pct) : "—"}
             sub={data.holderCount !== null ? `${data.holderCount.toLocaleString("en-US")} holders` : undefined}
           />
-          <Stat label="Mint authority" value={data.mintAuthority === "yes" ? "On" : data.mintAuthority === "no" ? "Off" : "—"} sub="Can more be created?" />
-          <Stat label="Freeze authority" value={data.freezeAuthority === "yes" ? "On" : data.freezeAuthority === "no" ? "Off" : "—"} sub="Can balances be frozen?" />
+          <Stat href={tokenUrl} label="Mint authority" value={data.mintAuthority === "yes" ? "On" : data.mintAuthority === "no" ? "Off" : "—"} sub="Can more be created?" />
+          <Stat href={tokenUrl} label="Freeze authority" value={data.freezeAuthority === "yes" ? "On" : data.freezeAuthority === "no" ? "Off" : "—"} sub="Can balances be frozen?" />
         </div>
         {data.trades ? (
           <p className="tc-panel mt-2.5 px-4 py-3 text-xs leading-relaxed text-pretty text-muted sm:mt-3">
             Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top pool" : ""}: {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
-            {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).
+            {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).{" "}
+            {biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
           </p>
         ) : null}
       </section>
 
       {pools.length || data.topHolders?.length ? (
-        <div className={`grid items-start gap-3.5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-4 lg:grid-cols-2" : ""}`}>
+        <div className={`grid items-start gap-5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-6 lg:grid-cols-2" : ""}`}>
           {pools.length ? (
             <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Credible top pools">
               <h3 className="tc-eyebrow">Credible top pools</h3>
@@ -393,16 +421,17 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                       {String(i + 1).padStart(2, "0")}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate font-semibold" title={p.name}>
+                      <TcExt href={geckoPoolUrl(p.address)} className={`block truncate font-semibold ${TC_LINK}`} label={`${p.name} pool on GeckoTerminal`}>
                         {p.name}
-                      </span>
+                      </TcExt>
                       <span className="mt-0.5 block truncate text-[11px] text-muted">
                         {p.dex ?? "DEX"}
                         {p.createdAt ? ` · ${ageText(Math.max(0, now - p.createdAt))} old` : ""}
                       </span>
                     </span>
+                    <TcCopy value={p.address} label="pool address" />
                     <span className="shrink-0 text-right tabular-nums">
-                      <span className="block font-bold">{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</span>
+                      <TcExt href={solscanAccountUrl(p.address)} className={`block font-bold ${TC_LINK}`} label={`${p.name} pool on Solscan`}>{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</TcExt>
                       <span className="block text-[11px] text-muted">liquidity</span>
                     </span>
                   </li>
@@ -418,10 +447,10 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                 {data.topHolders.slice(0, 5).map((h) => (
                   <li key={h.address} className="py-2.5 text-sm last:pb-1">
                     <span className="flex items-center justify-between gap-3">
-                      <span className="min-w-0 truncate font-mono text-xs" title={h.address}>
+                      <TcExt href={solscanAccountUrl(h.address)} className={`min-w-0 truncate font-mono text-xs ${TC_LINK}`} label="Holder wallet on Solscan">
                         {h.label ?? shortAddr(h.address)}
-                      </span>
-                      <span className="shrink-0 font-semibold tabular-nums">{pctText(h.pct)}</span>
+                      </TcExt>
+                      <span className="flex shrink-0 items-center gap-2"><TcCopy value={h.address} label="holder address" /><TcExt href={solscanAccountUrl(h.address)} className={`font-semibold tabular-nums ${TC_LINK}`}>{pctText(h.pct)}</TcExt></span>
                     </span>
                     <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
                       <span className="block h-full rounded-full bg-accent/70" style={{ width: `${Math.max(0, Math.min(100, h.pct))}%` }} />

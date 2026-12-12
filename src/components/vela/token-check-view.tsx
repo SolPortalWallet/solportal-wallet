@@ -246,9 +246,8 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             ) : null}
           </section>
         ) : (
-          <section className="tc-instrument mt-5 overflow-hidden px-5 py-8 sm:mt-10 sm:px-10 sm:py-12 lg:px-14">
-            <div className="grid items-center gap-10 lg:grid-cols-[1.12fr_0.88fr] lg:gap-8">
-              <div className="min-w-0">
+          <section className="mt-5 grid items-stretch gap-5 sm:mt-10 sm:gap-6 lg:grid-cols-[1.12fr_0.88fr]" aria-label="Token Check scanner">
+              <div className="tc-instrument min-w-0 overflow-hidden px-5 py-8 sm:px-10 sm:py-12">
                 <p className="tc-eyebrow flex items-center gap-2">
                   <ShieldCheck className="size-3.5" aria-hidden />
                   Check before you swap
@@ -292,8 +291,11 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
                   <CoinGeckoAttribution className="text-xs" />
                 </div>
               </div>
-              <TrapDial />
-            </div>
+              <div className="tc-panel flex min-w-0 flex-col justify-center px-5 py-7 sm:px-8 sm:py-9">
+                <p className="tc-eyebrow text-center">The Trap Map</p>
+                <div className="mt-3"><TrapDial /></div>
+                <p className="mx-auto mt-2 max-w-xs text-center text-[13px] leading-relaxed text-pretty text-muted">Five checks on one dial. No made-up safety score.</p>
+              </div>
           </section>
         )}
 
@@ -334,7 +336,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
         {state.kind === "done" ? (
           <section className="mt-6" aria-label="Token Check result">
             <TokenCheckReport result={state.result} />
-            <div className="tc-panel mt-4 flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
+            <div className="tc-panel mt-5 flex flex-col sm:mt-6 gap-4 p-5 sm:flex-row sm:items-center sm:justify-between sm:p-6">
               <div className="flex min-w-0 items-center gap-4">
                 <span className="hidden shrink-0 min-[420px]:block">
                   <Logo className="size-12" />
@@ -364,7 +366,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
               <p className="max-w-xs text-sm leading-relaxed text-pretty text-muted">No made-up safety score. Each check shows its evidence — and says so when the data is missing.</p>
             </div>
 
-            <ol className="mt-8 grid gap-4 sm:grid-cols-2 sm:gap-5">
+            <ol className="mt-8 grid gap-5 sm:grid-cols-2 sm:gap-6">
               {CHECKS.map(({ icon, title, art, body }, i) => (
                 <li key={title} className={`tc-panel p-4 sm:p-5 ${i === CHECKS.length - 1 ? "sm:col-span-2" : ""}`}>
                   <div className="flex items-center gap-4 sm:gap-5">

@@ -10,6 +10,8 @@ import { crediblePoolSelection, estimatedExit, pctText, totalLiquidity, usdShort
 import { tokenCheckInsights, type TrapStatus } from "@/lib/vela/token-check-insights";
 import { tokenCheckXIntentUrl } from "@/lib/vela/token-check-share";
 import { useVisibility } from "@/lib/telegram/mode";
+import { geckoPoolUrl, solscanAccountUrl, solscanTokenUrl, trapSectionId } from "@/lib/vela/token-check-links";
+import { TC_LINK, TcChip, TcCopy, TcExt, tcScrollTo } from "@/components/vela/token-check-link";
 
 /** The real SolPortal logo, same asset as the landing/scanning dial. Still, never spinning. */
 export const SOLPORTAL_LOGO = "/icons/icon-512.png";
@@ -59,12 +61,12 @@ function ArtBanner({ src, children }: { src: string; children?: ReactNode }) {
   );
 }
 
-function Section({ title, sub, art, artChip, children }: { title: string; sub?: string; art?: string; artChip?: ReactNode; children: ReactNode }) {
+function Section({ title, sub, art, artChip, id, children }: { title: string; sub?: string; art?: string; artChip?: ReactNode; id?: string; children: ReactNode }) {
   return (
-    <section className="tc-panel p-5 sm:p-6">
+    <section id={id} className="tc-panel scroll-mt-24 p-5 sm:p-6">
       {art ? <ArtBanner src={art}>{artChip}</ArtBanner> : null}
       <div className="flex items-center gap-3">
-        <p className="tc-eyebrow shrink-0">{title}</p>
+        <h3 className="shrink-0 text-lg font-bold tracking-tight sm:text-xl">{title}</h3>
         <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-accent/45 via-accent/15 to-transparent" />
         <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
       </div>
@@ -75,8 +77,8 @@ function Section({ title, sub, art, artChip, children }: { title: string; sub?: 
 }
 
 /**
- * The Trap Map on its own — dial, evidence ledger and coverage strip, with no outer card,
- * so the report hero can seat it inside its own tc-instrument shell.
+ * The Trap Map as two clear cards — the dial on its own, then the five-check evidence and
+ * coverage — so the report never reads as one giant slab (Joe's phone check, Dec 11).
  */
 export function TrapMapInstrument({ result, now, compact = false }: { result: TokenCheckResponse; now: number; compact?: boolean }) {
   const { dimensions, coverage } = useMemo(() => tokenCheckInsights(result.data, now), [result.data, now]);
@@ -85,7 +87,8 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
   const id = (name: string) => `tc-${uid}-${name}`;
 
   return (
-    <div className="tc-rise">
+    <div className={`tc-rise grid items-stretch ${compact ? "gap-4" : "gap-5 sm:gap-6 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]"}`}>
+      <section className={`tc-instrument min-w-0 ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="Trap Map">
       <div className="flex items-center gap-3">
         <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-transparent to-accent/45" />
         <p className="tc-eyebrow shrink-0">Trap Map</p>
@@ -95,7 +98,6 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
         Five checks, no made-up safety score. A short point means caution, danger or missing data.
       </p>
 
-      <div className={compact ? "" : "lg:grid lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)] lg:items-center lg:gap-10"}>
       <svg
         viewBox="0 0 360 334"
         className={`mx-auto mt-1 w-full ${compact ? "max-w-[330px]" : "max-w-[460px]"}`}
@@ -189,7 +191,7 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
           const l = LABELS[i];
           const s = STATUS[d.status];
           return (
-            <g key={d.key}>
+            <g key={d.key} onClick={() => tcScrollTo(trapSectionId(d.key, compact))} className="cursor-pointer">
               <circle cx={rim.x} cy={rim.y} r="2" fill="#0d0a07" stroke="#e0b86a" strokeOpacity=".7" />
               {d.status === "danger" || d.status === "caution" ? (
                 <circle className="tc-halo" cx={p.x} cy={p.y} r={d.status === "danger" ? 16 : 14} fill="none" stroke={s.color} strokeOpacity=".65" strokeWidth="1.2" />
@@ -227,12 +229,19 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
         )}
         <circle cx={CX} cy={CY} r="29" fill="none" stroke="#f0d18c" strokeOpacity=".55" />
       </svg>
+      </section>
 
-      <div className="min-w-0">
-      {/* Evidence ledger: ruled rows with a numeral and jewel, not a stack of boxes. */}
-      <ul className={`mt-2 grid gap-x-7 sm:grid-cols-2 ${compact ? "" : "lg:mt-0 lg:grid-cols-1"}`}>
+      <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="The five checks">
+      <div className="flex items-center gap-3">
+        <h3 className="shrink-0 text-lg font-bold tracking-tight sm:text-xl">The five checks</h3>
+        <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-accent/45 via-accent/15 to-transparent" />
+        <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
+      </div>
+      {/* Evidence ledger: ruled rows with a numeral and jewel, inside its own card. */}
+      <ul className={`mt-3 grid gap-x-7 sm:grid-cols-2 ${compact ? "" : "lg:grid-cols-1"}`}>
         {dimensions.map((d, i) => (
-          <li key={d.key} className={`border-t border-accent/15 py-3 ${i === dimensions.length - 1 ? (compact ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-1") : ""}`}>
+          <li key={d.key} className={`border-t border-accent/15 ${i === dimensions.length - 1 ? (compact ? "sm:col-span-2" : "sm:col-span-2 lg:col-span-1") : ""}`}>
+            <button type="button" onClick={() => tcScrollTo(trapSectionId(d.key, compact))} className="block w-full py-3 text-left" aria-label={`${d.label} details`}>
             <span className="flex items-center gap-2">
               <span aria-hidden className="w-6 shrink-0 font-mono text-[10px] tracking-[0.14em] text-accent/70">{NUMERALS[i]}</span>
               <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ background: `radial-gradient(circle at 36% 30%, #fff8e6, ${STATUS[d.status].color} 45%, #17120b)`, boxShadow: `0 0 8px ${STATUS[d.status].color}66` }} />
@@ -240,7 +249,8 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
               <span className={`shrink-0 text-[10px] font-bold tracking-[0.12em] uppercase ${STATUS[d.status].text}`}>{STATUS[d.status].label}</span>
             </span>
             <span className="mt-1 block pl-8 text-[17px] leading-tight font-bold tabular-nums">{d.headline}</span>
-            <span className="mt-0.5 block pl-8 text-[11px] leading-snug text-pretty text-muted">{d.detail}</span>
+            <span className="mt-0.5 block pl-8 text-[11px] leading-snug text-pretty text-muted">{d.detail} <span className="font-bold text-accent">Details ↓</span></span>
+            </button>
           </li>
         ))}
       </ul>
@@ -256,8 +266,19 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
           {coverage.missing.length ? ` · missing ${coverage.missing.join(", ")}` : " · every core check returned"}
         </p>
       </div>
-      </div>
-      </div>
+      </section>
+    </div>
+  );
+}
+
+/** Real destinations for a pool: GeckoTerminal chart, Solscan account, copy address. */
+function PoolLinks({ address, label = "Biggest pool" }: { address: string; label?: string }) {
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2">
+      <span className="basis-full text-[11px] font-bold tracking-[0.12em] text-muted uppercase sm:basis-auto">{label}</span>
+      <TcChip href={geckoPoolUrl(address)}>GeckoTerminal</TcChip>
+      <TcChip href={solscanAccountUrl(address)}>Solscan</TcChip>
+      <TcCopy value={address} label="pool address" />
     </div>
   );
 }
@@ -284,14 +305,10 @@ export function TokenCheckVisuals({
   const biggestPoolUsd = pools.items[0]?.liquidityUsd ?? 0;
 
   return (
-    <div className="space-y-3.5">
-      {includeTrapMap ? (
-        <section className="tc-panel p-5 sm:p-6" aria-label="Trap Map">
-          <TrapMapInstrument result={result} now={now} compact={compact} />
-        </section>
-      ) : null}
+    <div className={compact ? "space-y-4" : "space-y-5 sm:space-y-6"}>
+      {includeTrapMap ? <TrapMapInstrument result={result} now={now} compact={compact} /> : null}
 
-      <Section title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
+      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest credible returned pool (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No credible pool liquidity was returned."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
@@ -348,13 +365,14 @@ export function TokenCheckVisuals({
                 </div>
               ))}
             </div>
+            {biggest ? <PoolLinks address={biggest.address} /> : null}
             <p className="mt-3 text-[11px] leading-relaxed text-pretty text-muted">Rough simple-pool math before fees. Real routing, concentrated liquidity, other traders and a changing pool can make the result better or worse.</p>
           </>
         ) : <p className="text-sm text-muted">Token Check cannot estimate an exit without a usable pool. That is not a green light.</p>}
       </Section>
 
-      {!compact ? <div className="grid gap-3.5 sm:grid-cols-2">
-        <Section title="Buyers vs sellers" art="/token-check-art/flow.svg" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
+      {!compact ? <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
+        <Section id="tc-flow" title="Buyers vs sellers" art="/token-check-art/flow.svg" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
           {flow && flowTotal > 0 ? (
             <>
               <p className="text-center text-lg font-bold tracking-tight">
@@ -394,11 +412,13 @@ export function TokenCheckVisuals({
                 </span>
               </div>
               <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Credible returned pools traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
+              {biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null}
             </>
           ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
 
         <Section
+          id="tc-whale"
           title="Whale dump"
           art="/token-check-art/whale.svg"
           sub="Concentration first. No fake crash number when the inputs do not support one."
@@ -425,12 +445,18 @@ export function TokenCheckVisuals({
             {whale.largestLabel ? `Largest returned holder: ${whale.largestLabel}. ` : ""}
             Holders can be pools, exchanges or treasuries.
           </p>
+          {(() => { const largest = result.data.topHolders?.length ? [...result.data.topHolders].sort((a, b) => b.pct - a.pct)[0] : null; return (
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {largest ? <><TcChip href={solscanAccountUrl(largest.address)}>Largest holder</TcChip><TcCopy value={largest.address} label="largest holder address" /></> : null}
+              <TcChip href={solscanTokenUrl(result.data.address)}>All holders on Solscan</TcChip>
+              {biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Biggest pool</TcChip> : null}
+            </div> ); })()}
           {whale.markedUsd !== null ? <p className="mt-2 text-sm font-bold">Marked at about <b className="tabular-nums">{usdShort(whale.markedUsd)}</b> using FDV.</p> : null}
           {whale.estimate ? <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-muted">Selling it all into the biggest simple pool could drop price about {pctText(whale.estimate.priceDropPct)} before fees and routing.</p> : whale.estimateWithheld ? <p className="mt-1.5 text-[13px] leading-relaxed text-pretty text-muted">{whale.estimateWithheld}</p> : null}
         </Section>
       </div> : null}
 
-      {!compact ? <Section title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No credible pool liquidity returned." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of credible returned depth across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
@@ -445,13 +471,13 @@ export function TokenCheckVisuals({
                     <span className="font-mono text-[11px] font-bold tracking-[0.08em] text-[#f0d18c]">{initials}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-semibold">{pool.dex ?? pool.name}</span>
-                    <span className="block truncate text-[11px] text-muted">{pool.name}</span>
+                    <TcExt href={geckoPoolUrl(pool.address)} className={`block truncate text-sm font-semibold ${TC_LINK}`} label={`${pool.name} pool on GeckoTerminal`}>{pool.dex ?? pool.name}</TcExt>
+                    <span className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[11px] text-muted">{pool.name}</span><TcCopy value={pool.address} label="pool address" /></span>
                     <span aria-hidden className="mt-1.5 block h-1 overflow-hidden rounded-full bg-black/60">
                       <span className="block h-full rounded-full bg-gradient-to-r from-[#b8893a] to-[#f6dea2]" style={{ width: `${clampPct(relative * 100)}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-right tabular-nums"><b className="block text-[15px]">{usdShort(liquidityUsd)}</b><span className="text-[11px] text-muted">{pctText(sharePct)}</span></span>
+                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">{pctText(sharePct)}</span></span>
                 </li>
               );
             })}
