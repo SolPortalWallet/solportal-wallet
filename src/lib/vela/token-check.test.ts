@@ -1,8 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildVerdict, estimatedPriceMovePct, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
-import { coingeckoConfig, loadTokenCheck, parsePools, parseTime, parseTrades, resetTokenCheckCache, CoinGeckoError } from "@/lib/vela/token-check.server";
+import { buildVerdict, crediblePoolSelection, estimatedPriceMovePct, firstPoolAt, tokenCheckCoverage, totalLiquidity, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
+import { coingeckoConfig, loadTokenCheck, parseMintCheck, parsePools, parseTime, parseTrades, resetTokenCheckCache, CoinGeckoError } from "@/lib/vela/token-check.server";
 import { handleTokenCheckRequest, resetTokenCheckLimits } from "@/lib/vela/token-check-api.server";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
@@ -36,7 +36,7 @@ function data(over: Partial<TokenCheckData> = {}): TokenCheckData {
     gtScore: 75,
     mintAuthority: "no",
     freezeAuthority: "no",
-    isHoneypot: "no",
+    isHoneypot: "no", mintCheck: { program: "spl-token", extensions: [], risks: [], unchecked: [] },
     holderCount: 50_000,
     top10Pct: 25,
     top10Source: "info",
@@ -187,6 +187,7 @@ test("loader degrades when plan-gated endpoints refuse, and demo skips paid endp
   const result = await loadTokenCheck(MINT, {
     now: () => NOW,
     config: { plan: "demo", baseUrl: "https://cg.test/api/v3", headers: {} },
+    mintRpc: async () => mintAccount("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
     fetchJson: async (url) => {
       asked.push(url);
       if (url.endsWith("/info")) return { data: { attributes: { symbol: "TOK", mint_authority: "no", freeze_authority: "no", holders: { count: 10, distribution_percentage: { top_10: "90" } } } } };
@@ -208,6 +209,7 @@ test("API validates the address and returns 503 when CoinGecko is down", async (
   assert.equal(bad.status, 400);
   const down = await handleTokenCheckRequest(new Request(`https://app.test/api/token-check?address=${MINT}`), {
     config: { plan: "demo", baseUrl: "https://cg.test/api/v3", headers: {} },
+    mintRpc: async () => { throw new Error("rpc down"); },
     fetchJson: async () => {
       throw new CoinGeckoError(500, "down");
     },
@@ -279,4 +281,103 @@ test("genuinely new tokens still get the age warning", () => {
 test("missing pool age adds no age reason either way", () => {
   const v = buildVerdict(data({ pools: [pool({ createdAt: null })] }), NOW);
   assert.ok(!v.reasons.some((r) => r.key === "age"));
+});
+
+// ---------- audit 2026-12-12 M-A1: verdict honesty ----------
+
+const SPL = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const T22 = "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb";
+function mintAccount(owner: string, extensions?: unknown) {
+  return { result: { value: { owner, data: { parsed: { type: "mint", info: { mintAuthority: null, freezeAuthority: null, ...(extensions === undefined ? {} : { extensions }) } } } } } };
+}
+
+test("duplicate pool rows never add depth, and null-reserve pools supply no age or activity", () => {
+  const real = pool({ address: "P-real", liquidityUsd: 90_000, volume24hUsd: 5_000, createdAt: NOW - 10 * DAY });
+  const pools = [
+    real,
+    { ...real },
+    { ...real, liquidityUsd: 5_000_000, volume24hUsd: 5_000_000 },
+    pool({ address: "P-empty-old", liquidityUsd: null, volume24hUsd: 9_000_000, buys24h: 99_000, sells24h: 0, createdAt: NOW - 3_650 * DAY }),
+    pool({ address: "P-zero", liquidityUsd: 0, volume24hUsd: 9_000_000, createdAt: NOW - 3_650 * DAY }),
+    pool({ address: "", liquidityUsd: 5_000_000, volume24hUsd: 5_000_000 }),
+  ];
+  const selection = crediblePoolSelection(pools);
+  assert.deepEqual(selection.credible.map((x) => x.address), ["P-real"]);
+  assert.equal(selection.duplicates, 2);
+  assert.equal(totalLiquidity(pools), 90_000);
+  assert.equal(firstPoolAt(pools), NOW - 10 * DAY, "an old empty pool cannot make a young token old");
+  const v = buildVerdict(data({ pools }), NOW);
+  assert.notEqual(v.level, "ok");
+  assert.ok(v.reasons.some((r) => r.key === "age" && r.severity === "warn"));
+});
+
+test("missing 24h activity in every reserve band is excluded, not Looks OK", () => {
+  for (const liquidityUsd of [50_000, 500_000, 5_000_000, 500_000_000]) {
+    const pools = [pool({ liquidityUsd, volume24hUsd: null, buys24h: null, sells24h: null })];
+    assert.equal(totalLiquidity(pools), null, String(liquidityUsd));
+    assert.notEqual(buildVerdict(data({ pools }), NOW).level, "ok", String(liquidityUsd));
+  }
+  // Many sub-$100K activity-less rows cannot add up to deep liquidity either.
+  const many = Array.from({ length: 20 }, (_, i) => pool({ address: `P${i}`, liquidityUsd: 99_000, volume24hUsd: null, buys24h: null, sells24h: null }));
+  assert.equal(totalLiquidity(many), null);
+});
+
+test("excluded and duplicate pools cannot supply price, FDV or market cap", () => {
+  const row = (address: string, reserve: string, volume: string, price: string, fdv: string) => ({
+    attributes: {
+      address, name: "TOK / SOL", reserve_in_usd: reserve, pool_created_at: "2024-12-03T12:00:00Z",
+      volume_usd: { h24: volume }, transactions: { h24: { buys: 100, sells: 90 } },
+      base_token_price_usd: price, fdv_usd: fdv, market_cap_usd: fdv,
+    },
+    relationships: { base_token: { data: { id: `solana_${MINT}` } } },
+  });
+  const out = parsePools({ data: [
+    row("fake", "5900000000", "100", "999", "999000000000"),
+    row("empty", "", "9000000", "888", "888000000000"),
+    row("real", "200000", "20000", "1.25", "2000000"),
+    row("real", "200000", "20000", "777", "777000000000"),
+  ] }, MINT);
+  assert.equal(out.priceUsd, 1.25);
+  assert.equal(out.fdvUsd, 2_000_000);
+  assert.equal(out.marketCapUsd, 2_000_000);
+  const none = parsePools({ data: [row("fake", "5900000000", "100", "999", "999000000000")] }, MINT);
+  assert.deepEqual([none.priceUsd, none.fdvUsd, none.marketCapUsd], [null, null, null]);
+});
+
+test("honeypot unknown and an unread mint each block unqualified Looks OK", () => {
+  for (const over of [{ isHoneypot: "unknown" as const }, { isHoneypot: null }, { mintCheck: null }]) {
+    const v = buildVerdict(data(over), NOW);
+    assert.equal(v.level, "careful", JSON.stringify(over));
+    assert.ok(v.reasons.some((r) => r.key === "coverage"));
+  }
+  assert.ok(tokenCheckCoverage(data({ isHoneypot: "unknown" })).missing.includes("honeypot check"));
+  assert.ok(tokenCheckCoverage(data({ mintCheck: null })).missing.includes("mint program and Token-2022 extensions"));
+});
+
+test("mint check: ordinary SPL passes, Token-2022 controls score, unknown extensions gate", () => {
+  assert.deepEqual(parseMintCheck(mintAccount(SPL)), { program: "spl-token", extensions: [], risks: [], unchecked: [] });
+  assert.equal(buildVerdict(data({ mintCheck: parseMintCheck(mintAccount(SPL)) }), NOW).level, "ok", "ordinary SPL (JUP/USDC shape) is not broken");
+  assert.equal(parseMintCheck(mintAccount("11111111111111111111111111111111")), null);
+  assert.equal(parseMintCheck({ result: { value: null } }), null);
+
+  const clean = parseMintCheck(mintAccount(T22, [{ extension: "metadataPointer", state: {} }, { extension: "tokenMetadata", state: {} }]))!;
+  assert.deepEqual([clean.program, clean.risks, clean.unchecked], ["token-2022", [], []]);
+  assert.equal(buildVerdict(data({ mintCheck: clean }), NOW).level, "ok");
+
+  const delegate = parseMintCheck(mintAccount(T22, [{ extension: "permanentDelegate", state: { delegate: "Del1111111111111111111111111111111111111111" } }]))!;
+  const dv = buildVerdict(data({ mintCheck: delegate }), NOW);
+  assert.equal(dv.level, "high");
+  assert.ok(dv.reasons.some((r) => r.key === "permanent-delegate" && r.severity === "danger"));
+
+  const hook = parseMintCheck(mintAccount(T22, [
+    { extension: "transferHook", state: { authority: null, programId: "Hook111111111111111111111111111111111111111" } },
+    { extension: "defaultAccountState", state: { accountState: "frozen" } },
+    { extension: "transferFeeConfig", state: { transferFeeConfigAuthority: null, newerTransferFee: { transferFeeBasisPoints: 250 }, olderTransferFee: { transferFeeBasisPoints: 0 } } },
+  ]))!;
+  assert.deepEqual(hook.risks.map((r) => r.key), ["transfer-hook", "default-frozen", "transfer-fee"]);
+  assert.equal(buildVerdict(data({ mintCheck: hook }), NOW).level, "high");
+
+  const future = parseMintCheck(mintAccount(T22, [{ extension: "someFutureExtension", state: {} }]))!;
+  assert.deepEqual(future.unchecked, ["someFutureExtension"]);
+  assert.equal(buildVerdict(data({ mintCheck: future }), NOW).level, "careful", "unchecked is missing core data, never safe");
 });

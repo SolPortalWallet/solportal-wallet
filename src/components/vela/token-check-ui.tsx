@@ -387,8 +387,8 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
           <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
         </div>
         <div className={`grid grid-cols-2 gap-2.5 ${compact ? "" : "sm:gap-3 lg:grid-cols-3"}`}>
-          <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
-          <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
+          <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Liquidity (retained pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} reserve${excludedPools.length === 1 ? "" : "s"} failed the filter` : "Retained after the reserve filter"} />
+          <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Oldest pool retained after the reserve filter" : undefined} />
           <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
           <Stat
             scrollTo={compact ? undefined : "tc-whale"}
@@ -412,8 +412,8 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       {pools.length || data.topHolders?.length ? (
         <div className={`grid items-start gap-5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-6 lg:grid-cols-2" : ""}`}>
           {pools.length ? (
-            <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Credible top pools">
-              <h3 className="tc-eyebrow">Credible top pools</h3>
+            <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Pools retained after the reserve filter">
+              <h3 className="tc-eyebrow">Retained top pools</h3>
               <ul className="mt-2 divide-y divide-accent/10">
                 {pools.slice(0, 3).map((p, i) => (
                   <li key={p.address} className="flex items-center gap-3 py-3 text-sm last:pb-1">

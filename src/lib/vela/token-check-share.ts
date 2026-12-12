@@ -21,7 +21,7 @@ export function tokenCheckXText(result: TokenCheckResponse): string {
   const name = clip((d.symbol ?? d.name ?? "This Solana token").trim() || "This Solana token", 40);
   const liq = totalLiquidity(crediblePoolSelection(d.pools).credible);
   const numbers = [
-    `Credible liquidity ${liq === null ? "unknown" : usdShort(liq)}`,
+    `Retained liquidity ${liq === null ? "unknown" : usdShort(liq)}`,
     `Top 10 holders ${d.top10Pct === null ? "unknown" : pctText(d.top10Pct)}`,
   ].join(" · ");
   const warning = result.verdict.reasons.find((r) => r.severity === "danger" || r.severity === "warn");

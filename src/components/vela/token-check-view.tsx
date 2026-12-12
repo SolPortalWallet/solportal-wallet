@@ -21,8 +21,8 @@ const EXAMPLES = [
 const CHECKS = [
   { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and whether a $50–$5,000 holding could actually get out." },
   { icon: Users, title: "Holders", art: "/token-check-art/check-holders.svg", body: "How much of the supply the 10 biggest wallets own." },
-  { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority — whether someone can still create more tokens or freeze your balance." },
-  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest credible returned top pool is." },
+  { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority, the honeypot answer, and the mint account itself — including Token-2022 extensions." },
+  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest pool retained after the reserve filter is." },
   { icon: Activity, title: "Trading", art: "/token-check-art/check-trading.svg", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
 ];
 

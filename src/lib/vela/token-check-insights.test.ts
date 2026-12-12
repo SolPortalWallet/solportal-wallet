@@ -13,7 +13,7 @@ const pool = (over: Partial<TokenCheckPool> = {}): TokenCheckPool => ({
 const data = (over: Partial<TokenCheckData> = {}): TokenCheckData => ({
   address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", name: "Token", symbol: "TOK", imageUrl: null,
   coingeckoCoinId: null, priceUsd: 1, fdvUsd: null, marketCapUsd: null, gtScore: 75,
-  mintAuthority: "no", freezeAuthority: "no", isHoneypot: "no", holderCount: 50_000,
+  mintAuthority: "no", freezeAuthority: "no", isHoneypot: "no", mintCheck: { program: "spl-token", extensions: [], risks: [], unchecked: [] }, holderCount: 50_000,
   top10Pct: 25, top10Source: "info", topHolders: null, pools: [pool()], trades: null, ...over,
 });
 
@@ -22,7 +22,8 @@ test("Trap Map has five transparent dimensions and keeps unknowns unknown", () =
   assert.deepEqual(good.map((d) => d.key), ["liquidity", "holders", "controls", "age", "trading"]);
   assert.ok(good.every((d) => d.status === "good"));
   const missing = trapMap(data({ top10Pct: null, freezeAuthority: null, pools: [pool({ liquidityUsd: 50_000, createdAt: null, volume24hUsd: null, buys24h: null, sells24h: null })] }), NOW);
-  assert.deepEqual(missing.filter((d) => d.status === "unknown").map((d) => d.key), ["holders", "controls", "age", "trading"]);
+  // A reserve with no known 24h volume is not retained evidence either (M-A1).
+  assert.deepEqual(missing.filter((d) => d.status === "unknown").map((d) => d.key), ["liquidity", "holders", "controls", "age", "trading"]);
   assert.ok(missing.filter((d) => d.status === "unknown").every((d) => d.reach < 0.2));
 });
 
@@ -34,7 +35,7 @@ test("Exit Check uses biggest pool and constant-product sell math", () => {
   assert.ok(Math.abs(exit.priceDropPct - 17.3554) < 0.001);
   assert.equal(estimatedExit(0, 500), null);
   const v = buildVerdict(data({ pools: [pool({ liquidityUsd: 90_000 }), pool({ address: "P2", liquidityUsd: 90_000 })] }), NOW);
-  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /biggest credible returned pool has \$90K/);
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /biggest pool retained after the reserve filter has \$90K/);
 });
 
 test("missing core data prevents unqualified Looks OK", () => {
@@ -114,18 +115,21 @@ test("screenshot-shaped implausible CLMM reserves cannot poison any pool calcula
   assert.equal(trapMap(d, NOW).find((x) => x.key === "liquidity")?.headline, "$100M");
   const v = buildVerdict(d, NOW);
   assert.equal(v.level, "ok");
-  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /Excluded 5 implausible pool reserves/);
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /Excluded 5 pool reserves that failed the reserve filter/);
   assert.ok(!v.reasons.some((r) => r.key === "crash"));
 });
 
-test("credible-pool guard keeps deep active and thin pools, but all-suspect depth is unknown", () => {
+test("reserve filter keeps deep active and thin known-volume pools, but unsupported depth is unknown", () => {
   assert.equal(crediblePoolSelection([pool({ liquidityUsd: 500_000_000, volume24hUsd: 10_000_000 })]).credible.length, 1);
   // Wash trading can meet activity thresholds: retained, and the code does not claim proof.
   assert.equal(crediblePoolSelection([pool({ liquidityUsd: 20_000_000, volume24hUsd: 100_000, buys24h: 50, sells24h: 50 })]).credible.length, 1);
-  const thin = data({ pools: [pool({ liquidityUsd: 8_000, volume24hUsd: null, buys24h: null, sells24h: null })] });
+  const thin = data({ pools: [pool({ liquidityUsd: 8_000, volume24hUsd: 500 })] });
   assert.equal(totalLiquidity(thin.pools), 8_000);
   assert.equal(buildVerdict(thin, NOW).level, "high");
-  assert.equal(totalLiquidity([pool({ liquidityUsd: 500_000, volume24hUsd: null, buys24h: null, sells24h: null })]), 500_000);
+  // Missing 24h activity is never retained evidence, at any size (M-A1).
+  assert.equal(totalLiquidity([pool({ liquidityUsd: 8_000, volume24hUsd: null, buys24h: null, sells24h: null })]), null);
+  assert.equal(totalLiquidity([pool({ liquidityUsd: 500_000, volume24hUsd: null, buys24h: null, sells24h: null })]), null);
+  assert.notEqual(buildVerdict(data({ pools: [pool({ liquidityUsd: 500_000, volume24hUsd: null, buys24h: null, sells24h: null })] }), NOW).level, "ok");
 
   const suspect = data({ pools: [pool({ liquidityUsd: 5_900_000_000, volume24hUsd: 100, buys24h: 1, sells24h: 0 })] });
   assert.equal(totalLiquidity(suspect.pools), null);

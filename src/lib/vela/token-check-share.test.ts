@@ -10,7 +10,7 @@ const result = (over: Partial<TokenCheckResponse> = {}): TokenCheckResponse => (
   data: {
     address: MINT, name: "Jupiter", symbol: "JUP", imageUrl: null, coingeckoCoinId: "jupiter",
     priceUsd: 0.196, fdvUsd: null, marketCapUsd: null, gtScore: 80, mintAuthority: "no",
-    freezeAuthority: "no", isHoneypot: "no", holderCount: 824_537, top10Pct: 65, top10Source: "info",
+    freezeAuthority: "no", isHoneypot: "no", mintCheck: { program: "spl-token", extensions: [], risks: [], unchecked: [] }, holderCount: 824_537, top10Pct: 65, top10Source: "info",
     topHolders: null, trades: null,
     pools: [{ address: "P1", name: "JUP / SOL", dex: "Meteora", liquidityUsd: 3_000_000, createdAt: 0, volume24hUsd: 2_800_000, buys24h: 1000, sells24h: 900, priceChange24hPct: 1 }],
   },
@@ -21,14 +21,14 @@ const result = (over: Partial<TokenCheckResponse> = {}): TokenCheckResponse => (
       { key: "liquidity", severity: "good", title: "Deep liquidity", detail: "Deep." },
     ],
   },
-  sources: { info: true, pools: true, topHolders: true, trades: true },
+  sources: { info: true, pools: true, topHolders: true, trades: true, mintAccount: true },
   notes: [], attribution: COINGECKO_ATTRIBUTION, disclaimer: TOKEN_CHECK_DISCLAIMER, ...over,
 });
 
 test("X summary carries verdict, numbers, biggest warning and attribution", () => {
   const text = tokenCheckXText(result());
   assert.match(text, /JUP on SolPortal Token Check: Be careful/);
-  assert.match(text, /Credible liquidity \$3M · Top 10 holders 65%/);
+  assert.match(text, /Retained liquidity \$3M · Top 10 holders 65%/);
   assert.match(text, /Biggest warning: Top 10 holders own 65%/);
   assert.match(text, /Data provided by CoinGecko\. Not financial advice\./);
   assert.ok(text.length <= 250);
@@ -47,7 +47,7 @@ test("missing data and long names stay honest and inside X length", () => {
   r.data = { ...r.data, symbol: "X".repeat(120), top10Pct: null, pools: [] };
   r.verdict = { level: "unknown", label: "Couldn't check", summary: "No data.", reasons: [{ key: "x", severity: "warn", title: "Warning ".repeat(40), detail: "" }] };
   const text = tokenCheckXText(r);
-  assert.match(text, /Credible liquidity unknown · Top 10 holders unknown/);
+  assert.match(text, /Retained liquidity unknown · Top 10 holders unknown/);
   assert.ok(text.length <= 250, text);
   assert.doesNotMatch(text, /safe|guaranteed|profit/i);
 });

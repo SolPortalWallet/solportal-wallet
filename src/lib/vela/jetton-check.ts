@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure Jetton Check parsers/verdict. Read-only; identity is the master address, never metadata. */
-import { friendlyTonAddress, tonAddressIdentity } from "./ton-parse.ts";
+import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "./ton-parse.ts";
+import { isReserveSupportedByTrading } from "./token-check.ts";
 import { sanitizeJettonText } from "./ton-jettons.ts";
 import { PINNED_JETTONS } from "./ton-jetton-registry.ts";
 
@@ -56,19 +57,38 @@ export function parseJettonHolders(json:unknown,master:string,supply:string|null
   return {sampled:balances.length,atLeast:j.jetton_wallets.length>=limit,top10Pct};
 }
 
-/** GeckoTerminal token pools. Implausible reserves are excluded, never averaged in. */
+/**
+ * GeckoTerminal token pools (audit 2026-12-12 M-A2). A row is retained only when
+ * its identity is proven the way the master's is: both base and quote token ids
+ * present, valid TON addresses, exactly one of them this master, and a
+ * checksum-valid pool address (deduped by account identity, so EQ/UQ/raw copies
+ * of one pool never add depth). Reserves then pass the same reserve-vs-24h-trading
+ * floors as Token Check — a $900M reserve on $101 of volume, a missing volume, or
+ * a non-positive reserve is excluded, never averaged in. Pinned official USDT
+ * gets no exemption here: a fake pool identity is fake for USDT too.
+ */
 export function parseJettonPools(json:unknown,master:string){
   const j=rec(json),id=tonAddressIdentity(master); if(!j||!id||!Array.isArray(j.data))return null;
   const included=new Map<string,Record<string,unknown>>();
   for(const x of Array.isArray(j.included)?j.included:[]){const r=rec(x);if(r&&typeof r.id==="string")included.set(r.id,r)}
   const pools:JettonPool[]=[]; let excluded=0; const seen=new Set<string>();
+  const tokenIdentity=(rel:Record<string,unknown>,key:string)=>{
+    const raw=rec(rec(rel[key])?.data)?.id;
+    if(typeof raw!=="string"||!raw.startsWith("ton_"))return null;
+    const address=raw.slice(4);
+    return isValidTonAddress(address)?tonAddressIdentity(address):null;
+  };
   for(const raw of j.data.slice(0,20)){const r=rec(raw),a=rec(r?.attributes); if(!r||!a)continue;
     const rel=rec(r.relationships)??{};
-    const tokenIds=["base_token","quote_token"].map(k=>rec(rec(rel[k])?.data)?.id).filter((x):x is string=>typeof x==="string");
-    if(tokenIds.length&&!tokenIds.some(x=>tonAddressIdentity(x.replace(/^ton_/,""))===id)){excluded++;continue}
-    const address=typeof a.address==="string"?a.address:null; const liq=num(a.reserve_in_usd); const vol=num(rec(a.volume_usd)?.h24);
-    if(!address||seen.has(address))continue; seen.add(address);
-    if(liq===null||liq<=0||liq>1_000_000_000||(vol!==null&&(vol<0||vol>liq*100+100000))){excluded++;continue}
+    const base=tokenIdentity(rel,"base_token"),quote=tokenIdentity(rel,"quote_token");
+    if(!base||!quote||base===quote||(base!==id&&quote!==id)){excluded++;continue}
+    const address=typeof a.address==="string"?a.address.trim():null;
+    const poolId=address&&isValidTonAddress(address)?tonAddressIdentity(address):null;
+    if(!address||!poolId){excluded++;continue}
+    if(seen.has(poolId))continue; seen.add(poolId);
+    const liq=num(a.reserve_in_usd); const vol=num(rec(a.volume_usd)?.h24);
+    const tx=rec(rec(a.transactions)?.h24);
+    if(liq===null||liq>1_000_000_000||!isReserveSupportedByTrading({liquidityUsd:liq,volume24hUsd:vol,buys24h:num(tx?.buys),sells24h:num(tx?.sells)})||(vol!==null&&vol>liq*100+100000)){excluded++;continue}
     const dexId=rec(rec(rel.dex)?.data)?.id; const dex=typeof dexId==="string"?sanitizeJettonText(rec(included.get(dexId)?.attributes)?.name,32):null;
     const created=typeof a.pool_created_at==="string"?Date.parse(a.pool_created_at):NaN;
     pools.push({address,name:sanitizeJettonText(a.name,48),dex,liquidityUsd:liq,volume24hUsd:vol,createdAt:Number.isFinite(created)?created:null});}
@@ -93,6 +113,10 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   if(x.officialPinned)reasons.push("This is the pinned official USDT master. Issuer mint/admin controls are expected for USDT.");
   else if(x.mintable&&x.admin)risk(1,"An admin can mint more supply.");
   else if(x.mintable)risk(1,"The contract says it is mintable.");
+  // Admin present but not mintable still scores (M-A2): with no contract-code
+  // check, an admin may hold upgrade, blacklist or custom powers the indexer
+  // rows do not show.
+  else if(x.admin)risk(1,"Know this: an admin address is still present. Jetton Check does not read the contract code, so upgrade, blacklist or custom admin powers would not show here.");
   if(!x.adminKnown)unknowns.push("Admin control");
   if(x.mintable===null)unknowns.push("Mintable status");
   if(x.decimals===null)unknowns.push("Decimals");
@@ -105,12 +129,14 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   else if(x.holders.top10Pct>=80)risk(2,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
   else if(x.holders.top10Pct>=50)risk(1,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
   if(x.pools===null)unknowns.push("DEX pools");
-  else if(!x.pools.length)risk(2,"No credible DEX pool was returned.");
+  else if(!x.pools.length)risk(2,"No DEX pool retained after the identity and reserve filters was returned.");
   else {const liq=x.pools.reduce((s,p)=>s+p.liquidityUsd,0),vol=x.pools.reduce((s,p)=>s+(p.volume24hUsd??0),0);
     const oldest=Math.min(...x.pools.map(p=>p.createdAt??Infinity));
-    if(liq<1000)risk(2,"Credible pool liquidity is under $1,000."); else if(liq<10000)risk(1,"Credible pool liquidity is under $10,000.");
+    if(liq<1000)risk(2,"Pool liquidity retained after the reserve filter is under $1,000."); else if(liq<10000)risk(1,"Pool liquidity retained after the reserve filter is under $10,000.");
     if(vol<100)risk(1,"Reported 24-hour pool volume is under $100.");
-    if(!Number.isFinite(oldest))unknowns.push("Pool age"); else if(x.at-oldest<7*86400000)risk(1,"The oldest returned credible pool is under 7 days old.");}
-  if(x.excludedPools)reasons.push(`${x.excludedPools} implausible or mismatched pool row(s) were excluded.`);
+    if(!Number.isFinite(oldest))unknowns.push("Pool age"); else if(x.at-oldest<7*86400000)risk(1,"The oldest pool retained after the reserve filter is under 7 days old.");}
+  if(x.excludedPools)reasons.push(`${x.excludedPools} pool row(s) were excluded by the identity or reserve filter.`);
+  // Wherever the verdict travels, its limit travels with it (M-A2).
+  reasons.push("Indexer data only: Toncenter and GeckoTerminal rows, with the contract code unchecked (no code hash, upgrade, blacklist or custom-logic check). Looks OK means those rows raised no flag, not that the contract behaves like a standard jetton.");
   return {verdict:(level===2?"high-risk":level===1?"risky":unknowns.length?"unknown":"looks-ok") as JettonCheck["verdict"],reasons,unknowns};
 }

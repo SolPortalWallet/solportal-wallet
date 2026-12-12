@@ -4,6 +4,10 @@ import { Address } from "@ton/core";
 import { formatJettonSupply,jettonVerdict,parseJettonHolders,parseJettonMaster,parseJettonPools } from "./jetton-check.ts";
 import { USDT_MASTER } from "./ton-jetton.ts"; import { tonAddressIdentity } from "./ton-parse.ts";
 const addr=(n:number)=>new Address(0,Buffer.alloc(32,n)).toString(); const M=addr(7),id=tonAddressIdentity(M)!;
+// One GeckoTerminal pool row with proven identity by default: this master as base,
+// native TON placeholder (addr(0)) as quote, checksum-valid pool address.
+const poolRow=(over:Record<string,unknown>={},rel?:unknown,master=M)=>({attributes:{address:addr(20),name:"X / TON",reserve_in_usd:"50000",volume_usd:{h24:"1000"},transactions:{h24:{buys:100,sells:90}},pool_created_at:"2025-01-01T00:00:00Z",...over},
+ relationships:rel??{base_token:{data:{id:`ton_${master}`}},quote_token:{data:{id:`ton_${addr(0)}`}}}});
 describe("Jetton Check",()=>{
  it("master identity, controls and copycat",()=>{
   const x=parseJettonMaster({jetton_masters:[{address:id,total_supply:"1000",mintable:true,admin_address:addr(8),jetton_content:{name:"Tether USD",symbol:"USDT",decimals:"6"}}],metadata:{[id]:{token_info:[{type:"jetton_masters",is_scam:false}]}}},M)!;
@@ -15,9 +19,7 @@ describe("Jetton Check",()=>{
   assert.equal(parseJettonHolders({jetton_wallets:rows},M,"1000")?.top10Pct,70);
   assert.equal(parseJettonHolders({jetton_wallets:[...rows].reverse()},M,"1000")?.top10Pct,null);});
  it("fake pools excluded and missing data never looks ok",()=>{
-  const p=parseJettonPools({data:[
-   {attributes:{address:"a",name:"X / TON",reserve_in_usd:"50000",volume_usd:{h24:"1000"},pool_created_at:"2025-01-01T00:00:00Z"},relationships:{base_token:{data:{id:`ton_${M}`}}}},
-   {attributes:{address:"b",reserve_in_usd:"5000000000",volume_usd:{h24:"1"}}}]},M)!;
+  const p=parseJettonPools({data:[poolRow(),poolRow({address:addr(21),reserve_in_usd:"5000000000",volume_usd:{h24:"1"}})]},M)!;
   assert.equal(p.pools.length,1);assert.equal(p.excluded,1);
   const v=jettonVerdict({master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:null,pools:p.pools,excludedPools:1,at:Date.parse("2026-12-11")});
   assert.equal(v.verdict,"unknown");});
@@ -49,4 +51,49 @@ describe("Jetton Check",()=>{
   const u=parseJettonMaster({jetton_masters:[{address:USDT_MASTER,total_supply:"1000",mintable:true,admin_address:raw,jetton_content:{}}]},USDT_MASTER)!;
   assert.equal(u.admin,Address.parseRaw(raw).toString({bounceable:false,testOnly:false}));
   assert.equal(tonAddressIdentity(u.admin!),raw);});
+ it("pool identity is required: both tokens, this master, checksum-valid pool (M-A2)",()=>{
+  const rel=(b?:string,q?:string)=>({...(b?{base_token:{data:{id:`ton_${b}`}}}:{}),...(q?{quote_token:{data:{id:`ton_${q}`}}}:{})});
+  const badChecksum=addr(20).slice(0,47)+(addr(20).endsWith("A")?"B":"A");
+  const cases=[
+   poolRow({},{}), // no relationships at all
+   poolRow({},rel(M)), // quote missing
+   poolRow({},rel(undefined,M)), // base missing
+   poolRow({},rel(addr(9),addr(0))), // neither side is this master
+   poolRow({},rel(M,M)), // both sides the same token
+   poolRow({},rel("not-an-address",addr(0))),
+   poolRow({address:"a"}), // pool address is any string
+   poolRow({address:badChecksum}),
+  ];
+  for(const row of cases){const p=parseJettonPools({data:[row]},M)!;assert.equal(p.pools.length,0,JSON.stringify(row));assert.equal(p.excluded,1);}
+  // Master as the quote side, and EQ/UQ/raw copies of one pool, still work once.
+  const quoted=parseJettonPools({data:[poolRow({},rel(addr(0),M))]},M)!;
+  assert.equal(quoted.pools.length,1);
+  const dup=parseJettonPools({data:[poolRow(),poolRow({address:new Address(0,Buffer.alloc(32,20)).toString({bounceable:false})}),poolRow({address:tonAddressIdentity(addr(20))})]},M)!;
+  assert.equal(dup.pools.length,1,"one pool in three encodings is one pool");});
+ it("reserve-vs-volume floors: $900M on $101 and missing volume never retained (M-A2)",()=>{
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"900000000",volume_usd:{h24:"101"}})]},M)!.pools.length,0);
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"500000",volume_usd:{}})]},M)!.pools.length,0);
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"500000",volume_usd:{h24:"50"},transactions:{h24:{buys:1,sells:0}}})]},M)!.pools.length,0);
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"0"})]},M)!.pools.length,0);
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"12000000",volume_usd:{h24:"1200000"}})]},M)!.pools.length,1,"deep active pool stays");});
+ it("admin present scores, and Looks OK always carries the indexer-only label (M-A2)",()=>{
+  const pools=parseJettonPools({data:[poolRow({reserve_in_usd:"500000",volume_usd:{h24:"50000"}})]},M)!.pools;
+  const base={master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:20},pools,excludedPools:0,at:Date.parse("2026-12-11")};
+  const ok=jettonVerdict(base);
+  assert.equal(ok.verdict,"looks-ok");
+  assert.ok(ok.reasons.some(r=>r.includes("Indexer data only")&&r.includes("contract code unchecked")));
+  const admin=jettonVerdict({...base,admin:addr(8)});
+  assert.equal(admin.verdict,"risky","admin + non-mintable is not nothing");
+  assert.ok(admin.reasons.some(r=>r.startsWith("Know this: an admin address is still present")));});
+ it("official USDT phone case still Looks OK through the real pool parser, fake identity does not",()=>{
+  const row=poolRow({name:"USDT / TON",reserve_in_usd:"11995255",volume_usd:{h24:"1269561"},pool_created_at:"2024-04-19T00:00:00Z"},undefined,USDT_MASTER);
+  const parsed=parseJettonPools({data:[row]},USDT_MASTER)!;
+  assert.equal(parsed.pools.length,1);
+  const usdt={master:USDT_MASTER,name:"Tether USD",symbol:"USDT",decimals:6,totalSupplyUnits:"14299760025100000",mintable:true,admin:addr(8),adminKnown:true,indexerScam:false,officialPinned:true,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:81.42},pools:parsed.pools,excludedPools:parsed.excluded,at:Date.parse("2026-12-11")};
+  const ok=jettonVerdict(usdt);
+  assert.equal(ok.verdict,"looks-ok");
+  assert.ok(ok.reasons.some(r=>r.includes("Indexer data only")));
+  // No USDT exemption for pool identity or reserve floors.
+  assert.equal(parseJettonPools({data:[poolRow({}, {}, USDT_MASTER)]},USDT_MASTER)!.pools.length,0);
+  assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"900000000",volume_usd:{h24:"101"}},undefined,USDT_MASTER)]},USDT_MASTER)!.pools.length,0);});
 });

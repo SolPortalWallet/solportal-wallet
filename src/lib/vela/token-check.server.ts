@@ -17,17 +17,27 @@
  *   any other host fails the request in production, and outside production (a local mock)
  *   is called without the key.
  * Every endpoint degrades on its own: a plan-gated or failing call is noted and skipped.
+ *
+ * One more read, not CoinGecko: the mint account itself over the shared, budgeted
+ * Helius RPC (getAccountInfo, jsonParsed), so the token program and any Token-2022
+ * extensions are actually checked (audit 2026-12-12 M-A1). One call per cold check,
+ * inside the route's cold limits and the shared Helius minute/hour/day budget; when
+ * it cannot be read the verdict says so and never gives an unqualified "Looks OK".
  */
 import { env } from "@/lib/env.server";
 import { isProductionEnv } from "@/lib/rate-store";
+import { heliusRpc } from "@/lib/vela/helius.server";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import {
   COINGECKO_ATTRIBUTION,
   TOKEN_CHECK_DISCLAIMER,
+  biggestPool,
   buildVerdict,
   crediblePoolSelection,
   type AuthorityFlag,
   type TokenCheckData,
   type TokenCheckHolder,
+  type TokenCheckMintCheck,
   type TokenCheckPool,
   type TokenCheckResponse,
   type TokenCheckSources,
@@ -158,9 +168,10 @@ export function parsePools(body: unknown, mint: string) {
     if (i.type === "dex") dexNames.set(String(i.id), str(obj(i.attributes).name) ?? String(i.id));
   }
   const pools: TokenCheckPool[] = [];
-  let priceUsd: number | null = null;
-  let fdvUsd: number | null = null;
-  let marketCapUsd: number | null = null;
+  // Price/FDV candidates stay attached to their own pool row until the reserve
+  // filter has run (audit M-A1): an excluded, duplicate or null-reserve pool must
+  // never set the paper value the verdict then reasons about.
+  const candidates: { pool: TokenCheckPool; priceUsd: number | null; fdvUsd: number | null; marketCapUsd: number | null }[] = [];
   for (const item of arr(root.data).slice(0, MAX_POOLS)) {
     const p = obj(item);
     const a = obj(p.attributes);
@@ -168,17 +179,10 @@ export function parsePools(body: unknown, mint: string) {
     const dexId = str(obj(obj(obj(p.relationships).dex).data).id);
     const baseId = str(obj(obj(obj(p.relationships).base_token).data).id);
     const weAreBase = !baseId || baseId.endsWith(`_${mint}`);
-    if (priceUsd === null) {
-      priceUsd = num(a.token_price_usd) ?? num(weAreBase ? a.base_token_price_usd : a.quote_token_price_usd);
-      if (weAreBase) {
-        fdvUsd = num(a.fdv_usd);
-        marketCapUsd = num(a.market_cap_usd);
-      }
-    }
     // A pool's buys/sells count trades of its base token; flip them when our token is the quote side.
     const buys = num(tx.buys);
     const sells = num(tx.sells);
-    pools.push({
+    const pool: TokenCheckPool = {
       address: str(a.address) ?? "",
       name: str(a.name) ?? "Pool",
       dex: dexId ? (dexNames.get(dexId) ?? dexId) : null,
@@ -188,9 +192,128 @@ export function parsePools(body: unknown, mint: string) {
       buys24h: weAreBase ? buys : sells,
       sells24h: weAreBase ? sells : buys,
       priceChange24hPct: weAreBase ? num(obj(a.price_change_percentage).h24) : null,
+    };
+    pools.push(pool);
+    const positive = (v: number | null) => (v !== null && v > 0 ? v : null);
+    candidates.push({
+      pool,
+      priceUsd: positive(num(a.token_price_usd) ?? num(weAreBase ? a.base_token_price_usd : a.quote_token_price_usd)),
+      // FDV/market cap on a pool row describe its base token only.
+      fdvUsd: weAreBase ? positive(num(a.fdv_usd)) : null,
+      marketCapUsd: weAreBase ? positive(num(a.market_cap_usd)) : null,
     });
   }
-  return { pools, priceUsd, fdvUsd, marketCapUsd };
+  // Deepest retained pool first, so price and paper value come from the pool a
+  // real trade would most plausibly use, never from upstream row order.
+  const retained = new Set(crediblePoolSelection(pools).credible);
+  const usable = candidates
+    .filter((c) => retained.has(c.pool))
+    .sort((a, b) => (b.pool.liquidityUsd ?? 0) - (a.pool.liquidityUsd ?? 0));
+  return {
+    pools,
+    priceUsd: usable.find((c) => c.priceUsd !== null)?.priceUsd ?? null,
+    fdvUsd: usable.find((c) => c.fdvUsd !== null)?.fdvUsd ?? null,
+    marketCapUsd: usable.find((c) => c.marketCapUsd !== null)?.marketCapUsd ?? null,
+  };
+}
+
+/** Token-2022 mint extensions that carry no holder control by themselves. */
+const BENIGN_EXTENSIONS = new Set([
+  "metadataPointer",
+  "tokenMetadata",
+  "groupPointer",
+  "tokenGroup",
+  "groupMemberPointer",
+  "tokenGroupMember",
+  "confidentialTransferMint",
+  "confidentialTransferFeeConfig",
+  "confidentialMintBurn",
+]);
+
+/**
+ * The mint account from Solana RPC `getAccountInfo` (jsonParsed). Identity is the
+ * owning program, never metadata: an ordinary SPL mint has no extensions to check,
+ * a Token-2022 mint is read extension by extension, and anything this code does not
+ * know how to read lands in `unchecked` so it blocks "Looks OK" (audit M-A1).
+ * Null when the account is missing, not a mint, or owned by neither token program.
+ */
+export function parseMintCheck(body: unknown): TokenCheckMintCheck | null {
+  const value = obj(obj(obj(body).result).value);
+  const parsed = obj(obj(value.data).parsed);
+  if (parsed.type !== "mint") return null;
+  const program = value.owner === TOKEN_PROGRAM_ID ? "spl-token" : value.owner === TOKEN_2022_PROGRAM_ID ? "token-2022" : null;
+  if (!program) return null;
+  const info = obj(parsed.info);
+  if (info.extensions !== undefined && !Array.isArray(info.extensions)) {
+    return { program, extensions: [], risks: [], unchecked: ["extension list"] };
+  }
+  const extensions: string[] = [];
+  const risks: TokenCheckMintCheck["risks"] = [];
+  const unchecked: string[] = [];
+  const risk = (key: string, severity: "warn" | "danger", title: string, detail: string) => risks.push({ key, severity, title, detail });
+  for (const raw of arr(info.extensions)) {
+    const ext = obj(raw);
+    const name = str(ext.extension);
+    if (!name || extensions.includes(name)) {
+      if (!name) unchecked.push("unnamed extension");
+      continue;
+    }
+    extensions.push(name);
+    if (program === "spl-token") {
+      unchecked.push(name);
+      continue;
+    }
+    if (BENIGN_EXTENSIONS.has(name)) continue;
+    const state = ext.state && typeof ext.state === "object" && !Array.isArray(ext.state) ? obj(ext.state) : null;
+    if (!state && name !== "nonTransferable") {
+      unchecked.push(name);
+      continue;
+    }
+    const st = state ?? {};
+    switch (name) {
+      case "permanentDelegate":
+        if (str(st.delegate)) risk("permanent-delegate", "danger", "Permanent delegate", "A permanent delegate can move or burn tokens out of any holder's account, even with mint and freeze off.");
+        else if (st.delegate !== null) unchecked.push(name);
+        break;
+      case "transferHook":
+        if (str(st.programId)) risk("transfer-hook", "warn", "Transfer hook", "A custom program runs on every transfer and can refuse it, so selling can be blocked by code Token Check does not audit.");
+        else if (str(st.authority)) risk("transfer-hook", "warn", "Transfer hook can be added", "An authority can still point this token at a custom transfer-hook program later.");
+        else if (st.programId !== null) unchecked.push(name);
+        break;
+      case "transferFeeConfig": {
+        const bps = Math.max(num(obj(st.newerTransferFee).transferFeeBasisPoints) ?? 0, num(obj(st.olderTransferFee).transferFeeBasisPoints) ?? 0);
+        if (bps >= 1000) risk("transfer-fee", "danger", `Transfer fee up to ${bps / 100}%`, "The mint itself takes a large cut of every transfer.");
+        else if (bps > 0) risk("transfer-fee", "warn", `Transfer fee up to ${bps / 100}%`, "The mint itself takes a cut of every transfer, on top of pool fees.");
+        else if (str(st.transferFeeConfigAuthority)) risk("transfer-fee", "warn", "Transfer fee can be raised", "The fee is zero now, but an authority can still change it.");
+        break;
+      }
+      case "defaultAccountState":
+        if (st.accountState === "frozen") risk("default-frozen", "danger", "New accounts start frozen", "Balances start frozen until the issuer thaws them, so you may not be able to sell what you buy.");
+        else if (st.accountState !== "initialized") unchecked.push(name);
+        break;
+      case "nonTransferable":
+        risk("non-transferable", "danger", "Non-transferable", "This token cannot be transferred between accounts, so there is no real exit.");
+        break;
+      case "pausableConfig":
+        if (st.paused === true) risk("pausable", "danger", "Token is paused", "The mint is paused right now; transfers are blocked.");
+        else if (str(st.authority)) risk("pausable", "warn", "Token can be paused", "An authority can pause all transfers later.");
+        else if (st.paused !== false) unchecked.push(name);
+        break;
+      case "mintCloseAuthority":
+        if (str(st.closeAuthority)) risk("mint-close", "warn", "Mint close authority", "An authority can close the mint once supply is zero; a control most tokens do not carry.");
+        else if (st.closeAuthority !== null) unchecked.push(name);
+        break;
+      case "interestBearingConfig":
+        if (str(st.rateAuthority)) risk("interest-bearing", "warn", "Interest rate can change", "An authority sets the displayed interest rate; the balance you can sell is not the displayed amount alone.");
+        break;
+      case "scaledUiAmountConfig":
+        if (str(st.authority)) risk("scaled-ui-amount", "warn", "Displayed amount can be rescaled", "An authority can change the multiplier wallets display, so check raw amounts before trading.");
+        break;
+      default:
+        unchecked.push(name);
+    }
+  }
+  return { program, extensions, risks, unchecked };
 }
 
 export function parseTopHolders(body: unknown): TokenCheckHolder[] {
@@ -267,7 +390,13 @@ export class TokenCheckUnavailableError extends Error {
   }
 }
 
-export type TokenCheckDeps = { fetchJson?: FetchJson; config?: CoinGeckoConfig; now?: () => number };
+export type TokenCheckDeps = {
+  fetchJson?: FetchJson;
+  config?: CoinGeckoConfig;
+  now?: () => number;
+  /** Solana RPC getAccountInfo for the mint; injectable so tests never call a live RPC. */
+  mintRpc?: (mint: string) => Promise<unknown>;
+};
 
 const cache = new Map<string, { at: number; value: TokenCheckResponse }>();
 const inflight = new Map<string, Promise<TokenCheckResponse>>();
@@ -308,12 +437,17 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   const token = `${base}/tokens/${encodeURIComponent(mint)}`;
   const paid = cfg.plan === "pro";
 
-  const [info, pools, holders, tokenTrades] = await Promise.all([
+  const mintRpc =
+    deps.mintRpc ??
+    ((m: string) => heliusRpc("getAccountInfo", [m, { encoding: "jsonParsed", commitment: "confirmed" }], TOKEN_CHECK_UPSTREAM_TIMEOUT_MS));
+  const [info, pools, holders, tokenTrades, mintAccount] = await Promise.all([
     settle(get(`${token}/info`, cfg.headers)),
     settle(get(`${token}/pools?page=1&include=dex`, cfg.headers)),
     // Analyst-plan endpoints: only asked for on the pro base so demo keys don't spend calls on 401s.
     paid ? settle(get(`${token}/top_holders?holders=10`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
     paid ? settle(get(`${token}/trades`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
+    // The mint account itself, on the shared budgeted Helius RPC (see header).
+    settle(mintRpc(mint)),
   ]);
 
   if (isOutage(info) && isOutage(pools)) {
@@ -326,6 +460,8 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   if (!info.ok) notes.push(gatedNote("Token security info", info.status, cfg.plan));
   const parsedPools = pools.ok ? parsePools(pools.value, mint) : { pools: [], priceUsd: null, fdvUsd: null, marketCapUsd: null };
   if (!pools.ok && pools.status !== 404) notes.push(gatedNote("Pools", pools.status, cfg.plan));
+  const mintCheck = mintAccount.ok ? parseMintCheck(mintAccount.value) : null;
+  if (!mintCheck) notes.push("Mint account unavailable right now, so the token program and Token-2022 extensions are unchecked.");
 
   let topHolders: TokenCheckHolder[] | null = null;
   if (holders.ok) topHolders = parseTopHolders(holders.value);
@@ -333,9 +469,10 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
 
   let trades: TokenCheckTrades | null = null;
   if (tokenTrades.ok) trades = parseTrades(tokenTrades.value, mint, "token");
-  else if (crediblePoolSelection(parsedPools.pools).credible[0]?.address) {
-    // All plans: latest trades in the first credible pool, never an implausible-reserve pool.
-    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(crediblePoolSelection(parsedPools.pools).credible[0].address)}/trades`, cfg.headers));
+  else if (biggestPool(parsedPools.pools)?.address) {
+    // All plans: latest trades in the biggest pool retained after the reserve
+    // filter, never an excluded pool and never just upstream row order.
+    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(biggestPool(parsedPools.pools)!.address)}/trades`, cfg.headers));
     if (poolTrades.ok) trades = parseTrades(poolTrades.value, mint, "pool");
     else notes.push(gatedNote("Recent trades", poolTrades.status, cfg.plan));
   }
@@ -354,6 +491,7 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     mintAuthority: parsedInfo?.mintAuthority ?? null,
     freezeAuthority: parsedInfo?.freezeAuthority ?? null,
     isHoneypot: parsedInfo?.isHoneypot ?? null,
+    mintCheck,
     holderCount: parsedInfo?.holderCount ?? null,
     top10Pct: holderTop10 ?? parsedInfo?.top10Pct ?? null,
     top10Source: holderTop10 !== null ? "top_holders" : parsedInfo?.top10Pct != null ? "info" : null,
@@ -361,7 +499,7 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     pools: parsedPools.pools,
     trades,
   };
-  const sources: TokenCheckSources = { info: info.ok, pools: pools.ok, topHolders: holders.ok, trades: trades !== null };
+  const sources: TokenCheckSources = { info: info.ok, pools: pools.ok, topHolders: holders.ok, trades: trades !== null, mintAccount: mintCheck !== null };
   return {
     address: mint,
     network: "solana",
