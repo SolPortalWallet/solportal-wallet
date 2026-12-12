@@ -12,6 +12,7 @@
  * accepted for processing, so a redelivered request is a replay, not a second approval.
  * `ret` return URLs are never opened in v1. Open beta, not independently audited.
  */
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useRef, useState } from "react";
 import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -497,11 +498,12 @@ function AppIdentity({ manifest, manifestUrl, manifestFinalUrl }: { manifest: To
   );
 }
 
-function AppIcon({ src, name }: { src: string; name: string }) {
+function AppIcon({ src: rawSrc, name }: { src: string; name: string }) {
   const [failed, setFailed] = useState(false);
-  if (failed || !src.startsWith("https://"))
+  const src = privateImageSrc(rawSrc);
+  if (failed || !src)
     return <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 font-mono text-accent">{name.slice(0, 1)}</span>;
-  return <img src={src} alt="" className="size-11 shrink-0 rounded-full border border-line object-cover" onError={() => setFailed(true)} />;
+  return <img src={src} referrerPolicy="no-referrer" alt="" className="size-11 shrink-0 rounded-full border border-line object-cover" onError={() => setFailed(true)} />;
 }
 
 export default TonConnectHost;

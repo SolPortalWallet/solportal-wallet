@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useMemo, useState } from "react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
@@ -482,12 +483,13 @@ function WatchedStakePanel({
   );
 }
 
-function ValidatorMark({ name, src }: { name: string; src: string | null }) {
+function ValidatorMark({ name, src: rawSrc }: { name: string; src: string | null }) {
+  const src = privateImageSrc(rawSrc);
   const [failed, setFailed] = useState(false);
   if (src && !failed) {
     return (
       <span className="grid size-10 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2">
-        <img src={src} alt="" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img src={src} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
       </span>
     );
   }

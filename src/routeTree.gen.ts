@@ -30,6 +30,7 @@ import { Route as ApiDomainRiskRouteImport } from './routes/api/domain-risk'
 import { Route as ApiExploreRouteImport } from './routes/api/explore'
 import { Route as ApiFrameCheckRouteImport } from './routes/api/frame-check'
 import { Route as ApiHistoryRouteImport } from './routes/api/history'
+import { Route as ApiImageRouteImport } from './routes/api/image'
 import { Route as ApiIncineratorRouteImport } from './routes/api/incinerator'
 import { Route as ApiJettonCheckRouteImport } from './routes/api/jetton-check'
 import { Route as ApiMainnetActivityRouteImport } from './routes/api/mainnet-activity'
@@ -184,6 +185,11 @@ const ApiFrameCheckRoute = ApiFrameCheckRouteImport.update({
 const ApiHistoryRoute = ApiHistoryRouteImport.update({
   id: '/api/history',
   path: '/api/history',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiImageRoute = ApiImageRouteImport.update({
+  id: '/api/image',
+  path: '/api/image',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiIncineratorRoute = ApiIncineratorRouteImport.update({
@@ -460,6 +466,7 @@ export interface FileRoutesByFullPath {
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/image': typeof ApiImageRoute
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
@@ -533,6 +540,7 @@ export interface FileRoutesByTo {
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/image': typeof ApiImageRoute
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
@@ -607,6 +615,7 @@ export interface FileRoutesById {
   '/api/explore': typeof ApiExploreRoute
   '/api/frame-check': typeof ApiFrameCheckRoute
   '/api/history': typeof ApiHistoryRoute
+  '/api/image': typeof ApiImageRoute
   '/api/incinerator': typeof ApiIncineratorRoute
   '/api/jetton-check': typeof ApiJettonCheckRoute
   '/api/mainnet-activity': typeof ApiMainnetActivityRoute
@@ -682,6 +691,7 @@ export interface FileRouteTypes {
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
+    | '/api/image'
     | '/api/incinerator'
     | '/api/jetton-check'
     | '/api/mainnet-activity'
@@ -755,6 +765,7 @@ export interface FileRouteTypes {
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
+    | '/api/image'
     | '/api/incinerator'
     | '/api/jetton-check'
     | '/api/mainnet-activity'
@@ -828,6 +839,7 @@ export interface FileRouteTypes {
     | '/api/explore'
     | '/api/frame-check'
     | '/api/history'
+    | '/api/image'
     | '/api/incinerator'
     | '/api/jetton-check'
     | '/api/mainnet-activity'
@@ -902,6 +914,7 @@ export interface RootRouteChildren {
   ApiExploreRoute: typeof ApiExploreRoute
   ApiFrameCheckRoute: typeof ApiFrameCheckRoute
   ApiHistoryRoute: typeof ApiHistoryRoute
+  ApiImageRoute: typeof ApiImageRoute
   ApiIncineratorRoute: typeof ApiIncineratorRoute
   ApiJettonCheckRoute: typeof ApiJettonCheckRoute
   ApiMainnetActivityRoute: typeof ApiMainnetActivityRoute
@@ -1101,6 +1114,13 @@ declare module '@tanstack/react-router' {
       path: '/api/history'
       fullPath: '/api/history'
       preLoaderRoute: typeof ApiHistoryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/image': {
+      id: '/api/image'
+      path: '/api/image'
+      fullPath: '/api/image'
+      preLoaderRoute: typeof ApiImageRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/incinerator': {
@@ -1478,6 +1498,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiExploreRoute: ApiExploreRoute,
   ApiFrameCheckRoute: ApiFrameCheckRoute,
   ApiHistoryRoute: ApiHistoryRoute,
+  ApiImageRoute: ApiImageRoute,
   ApiIncineratorRoute: ApiIncineratorRoute,
   ApiJettonCheckRoute: ApiJettonCheckRoute,
   ApiMainnetActivityRoute: ApiMainnetActivityRoute,

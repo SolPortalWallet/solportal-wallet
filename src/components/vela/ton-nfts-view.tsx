@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowLeft, Images, TriangleAlert } from "lucide-react";
 import type { TonNft, TonNfts } from "@/lib/vela/ton-nfts";
@@ -42,7 +43,7 @@ export function TonNftsView() {
         <h2 className="text-xl font-extrabold tracking-tight">{name} <span className="text-muted">· {items.length}</span></h2>
         <div className="mt-4 grid grid-cols-2 gap-3">
           {items.map((n) => <button key={n.address} type="button" onClick={() => setOpen(open?.address === n.address ? null : n)} className="overflow-hidden rounded-2xl border-2 border-[#e0b86a]/45 bg-black text-left">
-            {n.image ? <img src={n.image} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full object-cover" />
+            {privateImageSrc(n.image) ? <img src={privateImageSrc(n.image)!} alt="" loading="lazy" referrerPolicy="no-referrer" className="aspect-square w-full object-cover" />
               : <div className="flex aspect-square w-full items-center justify-center bg-[#1a1409]">{n.scam || n.nsfw ? <TriangleAlert className="size-10 text-red-300" /> : <img src="/solportal-mark.jpg" alt="" className="size-16 rounded-2xl object-cover opacity-70" />}</div>}
             <div className="p-3"><p className="truncate font-extrabold">{n.name ?? "Unnamed NFT"}</p>
               {n.scam ? <p className="text-sm font-black text-red-300">Flagged spam / scam</p> : n.nsfw ? <p className="text-sm font-black text-amber-200">Flagged NSFW</p> : n.index ? <p className="text-sm text-muted">#{n.index}</p> : null}</div>

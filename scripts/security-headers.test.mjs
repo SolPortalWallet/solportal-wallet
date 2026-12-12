@@ -33,7 +33,7 @@ test("H2: CSP locks down scripts and plugins, keeps what the app loads", () => {
   assert.deepEqual(script, ["'self'", "'unsafe-inline'"], "edge policy: own origin, plus inline for static public/*.html");
   assert.ok(!script.includes("'unsafe-eval'"), "no eval");
   assert.ok(!script.includes("https:") && !script.includes("*"), "no wildcard script hosts");
-  assert.ok(directive("img-src").includes("https:"), "token logos from any https host");
+  assert.deepEqual(directive("img-src"), ["'self'", "data:", "blob:"], "remote art only through the same-origin privacy proxy");
   assert.ok(directive("frame-src").includes("https:"), "in-app dApp browser");
   const connect = directive("connect-src");
   for (const host of ["'self'", "https://*.jup.ag", "https://*.helius-rpc.com", "https://connect.ton.org"]) assert.ok(connect.includes(host), host);

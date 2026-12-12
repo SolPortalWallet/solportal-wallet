@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ChevronDown, Search } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
@@ -402,15 +403,16 @@ function NetworkSheet({
 function NetIcon({ id, icon, name, className }: { id: string; icon: string; name: string; className?: string }) {
   const [failed, setFailed] = useState(false);
   const box = className ?? "size-5";
-  if (id === ALL_NETWORK && !failed) {
-    return <img src={icon} alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
+  const src = privateImageSrc(icon);
+  if (id === ALL_NETWORK && src && !failed) {
+    return <img src={src} referrerPolicy="no-referrer" alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
   }
-  if (failed) {
+  if (failed || !src) {
     return (
       <span className={`grid ${box} place-items-center rounded-full bg-[#27272a] text-[10px] font-semibold text-fg`}>
         {name.slice(0, 1).toUpperCase()}
       </span>
     );
   }
-  return <img src={icon} alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
+  return <img src={src} referrerPolicy="no-referrer" alt="" className={`${box} rounded-full object-cover`} onError={() => setFailed(true)} />;
 }

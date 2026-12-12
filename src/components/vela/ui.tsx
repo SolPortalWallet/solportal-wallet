@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useRef, useState, type ButtonHTMLAttributes, type HTMLAttributes, type ReactNode } from "react";
 import { customTokenLookup, TOKEN_MAP } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
@@ -24,13 +25,13 @@ export function BrandBadge({ className, logoClassName = "size-8", label = false 
 export function TokenMark({ symbol, src, small }: { symbol: string; src?: string | null; small?: boolean }) {
   const box = small ? "size-7 text-[10px]" : "size-10 text-xs";
   const market = useMarket();
-  const image = src ?? market.tokens[symbol]?.image ?? customTokenLookup(symbol)?.image ?? null;
+  const image = privateImageSrc(src ?? market.tokens[symbol]?.image ?? customTokenLookup(symbol)?.image ?? null);
   const [failed, setFailed] = useState(false);
   const standard = TOKEN_MAP[symbol]?.standard;
   if (image && !failed) {
     return (
       <span className={`relative grid ${box} shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2`}>
-        <img src={image} alt="" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img src={image} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
         {standard === "token-2022" ? <span className="sr-only">Token-2022</span> : null}
       </span>
     );

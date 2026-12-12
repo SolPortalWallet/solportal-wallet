@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useState } from "react";
 import type { Keypair } from "@solana/web3.js";
 import { ArrowDownLeft, ArrowUpRight, Droplets, ExternalLink, Flame, FlaskConical, ImagePlus, RefreshCw } from "lucide-react";
@@ -374,8 +375,8 @@ export default function DevnetPage() {
                     setTo("");
                   }}
                 >
-                  {nft.image ? (
-                    <img src={nft.image} alt="" className="aspect-square w-full rounded-card border border-line object-cover" />
+                  {privateImageSrc(nft.image) ? (
+                    <img src={privateImageSrc(nft.image)!} referrerPolicy="no-referrer" alt="" className="aspect-square w-full rounded-card border border-line object-cover" />
                   ) : (
                     <div className="nft-night aspect-square w-full rounded-card border border-line" />
                   )}

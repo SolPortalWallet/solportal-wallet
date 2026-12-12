@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
 import { initialsOf } from "@/lib/vela/discover";
@@ -21,13 +22,14 @@ export function SectionHeader({ title, onMore, right }: { title: string; onMore?
 }
 
 /** Rounded-square app logo with an initials fallback when the image fails. */
-export function AppLogo({ src, name, size = "md" }: { src?: string | null; name: string; size?: "sm" | "md" | "lg" }) {
+export function AppLogo({ src: rawSrc, name, size = "md" }: { src?: string | null; name: string; size?: "sm" | "md" | "lg" }) {
   const [failed, setFailed] = useState(false);
+  const src = privateImageSrc(rawSrc);
   const box = size === "sm" ? "size-6 rounded-md text-[9px]" : size === "lg" ? "size-16 rounded-2xl text-base" : "size-11 rounded-xl text-xs";
   if (src && !failed) {
     return (
       <span className={`grid ${box} shrink-0 place-items-center overflow-hidden border border-line bg-surface-2`}>
-        <img src={src} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
       </span>
     );
   }
@@ -39,13 +41,14 @@ export function AppLogo({ src, name, size = "md" }: { src?: string | null; name:
 }
 
 /** Round token image with a letter fallback. */
-export function CoinImage({ src, symbol, small }: { src?: string | null; symbol: string; small?: boolean }) {
+export function CoinImage({ src: rawSrc, symbol, small }: { src?: string | null; symbol: string; small?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const src = privateImageSrc(rawSrc);
   const box = small ? "size-9" : "size-10";
   if (src && !failed) {
     return (
       <span className={`grid ${box} shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2`}>
-        <img src={src} alt="" loading="lazy" className="size-full object-cover" onError={() => setFailed(true)} />
+        <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailed(true)} />
       </span>
     );
   }
