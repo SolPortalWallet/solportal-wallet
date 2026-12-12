@@ -119,3 +119,42 @@ export function takeTonHomeAddWalletRequest(): boolean {
   tonHomeAddRequested = false;
   return r;
 }
+
+/* ---------------- "land on Home after switching wallets" hand-off (memory only) ---------------- */
+
+let homeIntent: { walletId: string; at: number } | null = null;
+
+/**
+ * Remembers "this switch ends on Home" for the web Solana app. The switcher only lives on
+ * the Mainnet Wallet details / lock screen, so without this a switch that needs the password
+ * (or opens straight away) strands the person on that subpage instead of the normal Home card.
+ * Holds only the target wallet's local id, never keys or passwords. Telegram never sets it:
+ * TON Home's switcher rules (mode.ts) stay exact.
+ */
+export function requestHomeAfterSwitch(walletId: string, now: number = Date.now()): void {
+  homeIntent = { walletId, at: now };
+}
+
+/** Drops a waiting request, but only the one for `walletId` (the lock screen remounts on a switch, and the old wallet's screen must not clear the new wallet's request). */
+export function clearHomeAfterSwitch(walletId?: string): void {
+  if (!walletId || homeIntent?.walletId === walletId) homeIntent = null;
+}
+
+/**
+ * Read once the moment the active wallet is unlocked: where unlock lands.
+ * An explicit "go to Swap" wins; a deliberate destination already waiting on this page
+ * (Send/Receive sheet, cross-chain target) stays put and drops the Home request; otherwise
+ * a fresh switch request for exactly this wallet lands on Home. Expired requests are dropped.
+ */
+export function takeUnlockLanding(
+  walletId: string,
+  deliberate: boolean,
+  now: number = Date.now(),
+): { kind: "swap"; prefill: SwapPrefill | null } | { kind: "home" } | null {
+  const swap = takeSwapAfterUnlock(now);
+  const home = homeIntent;
+  homeIntent = null;
+  if (swap) return { kind: "swap", prefill: swap.prefill };
+  if (deliberate || !home || home.walletId !== walletId || now - home.at > SWAP_AFTER_UNLOCK_TTL_MS) return null;
+  return { kind: "home" };
+}

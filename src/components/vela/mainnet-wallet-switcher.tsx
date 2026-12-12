@@ -6,6 +6,7 @@ import { onSessionChange, readActiveWallet, readWallets, securityState, switchWa
 import { shortAddr } from "@/lib/vela/format";
 import { useVela } from "@/lib/vela/store";
 import { useTelegramMode, walletSwitcherNavigation } from "@/lib/telegram/mode";
+import { requestHomeAfterSwitch } from "@/lib/vela/mainnet-intent";
 import { Overlay } from "@/components/vela/ui";
 
 /**
@@ -52,9 +53,13 @@ export function WalletSwitcher({
         onDone?.();
         if (id === active.id) return;
         const target = wallets.find((w) => w.id === id);
+        // Web Solana: a switch ends on the normal Home card, not this details subpage.
+        // Remembered before switching, so it covers both opening straight away and
+        // needing the password first; Telegram's TON Home rules below stay exact.
+        if (!telegram) requestHomeAfterSwitch(id);
         void switchWallet(id).then(() => {
           // From TON Home every pick stays there; elsewhere Telegram + private key goes to
-          // TON Home's unavailable state, and phrase wallets and the web stay where they were.
+          // TON Home's unavailable state; the web's Home landing is the intent above, read on unlock.
           const nav = target ? walletSwitcherNavigation(telegram, target.kind, fromTonHome) : null;
           if (nav) useVela.setState(nav);
         });
