@@ -589,3 +589,358 @@
     transition: none;
   }
 }
+
+/* ---------- Token Check instruments ----------
+ * Original CSS only: engraved gold on near-black, no images, no purple. These live in the
+ * components layer on purpose, so a Tailwind utility on the same element (padding, radius,
+ * width, position) always wins. Shells set NO padding and NO width: layout stays with the caller.
+ * --tc-tone recolours the seal (default brand gold); --tc-fill is the range slider's filled %. */
+@layer components {
+  .tc-instrument {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 1.625rem;
+    border: 1px solid rgb(224 184 106 / 0.42);
+    background:
+      radial-gradient(58% 42% at 50% 0%, rgb(246 222 162 / 0.14), transparent 70%),
+      radial-gradient(90% 64% at 50% -12%, rgb(224 184 106 / 0.12), transparent 62%),
+      radial-gradient(46% 34% at 88% 108%, rgb(184 137 58 / 0.1), transparent 70%),
+      radial-gradient(42% 30% at 8% 104%, rgb(224 184 106 / 0.07), transparent 70%),
+      repeating-radial-gradient(circle at 50% -18%, rgb(224 184 106 / 0.055) 0 1px, transparent 1px 13px),
+      repeating-conic-gradient(from -90deg at 50% -18%, rgb(224 184 106 / 0.035) 0deg 1deg, transparent 1deg 7.5deg),
+      linear-gradient(168deg, #201809 0%, #120e08 38%, #090705 72%, #0d0a06 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 238 196 / 0.22),
+      inset 0 0 0 1px rgb(0 0 0 / 0.55),
+      inset 0 -28px 56px -32px rgb(0 0 0 / 0.9),
+      0 24px 64px -28px rgb(0 0 0 / 0.95),
+      0 10px 40px -18px rgb(224 184 106 / 0.22);
+  }
+  /* Double engraved inner rule, like the frame cut into a coin die. */
+  .tc-instrument::before {
+    content: "";
+    position: absolute;
+    inset: 9px;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 1.15rem;
+    border: 1px solid rgb(224 184 106 / 0.22);
+    box-shadow: inset 0 0 0 3px rgb(0 0 0 / 0.28), inset 0 0 0 4px rgb(224 184 106 / 0.1);
+  }
+  /* Guilloche rosette bleeding off the top edge, faded out before it can fight the text. */
+  .tc-instrument::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    pointer-events: none;
+    background:
+      repeating-radial-gradient(circle at 50% -6%, transparent 0 7px, rgb(246 222 162 / 0.07) 7px 8px, transparent 8px 15px),
+      repeating-radial-gradient(circle at 38% -10%, transparent 0 9px, rgb(224 184 106 / 0.05) 9px 10px, transparent 10px 19px),
+      repeating-radial-gradient(circle at 62% -10%, transparent 0 9px, rgb(224 184 106 / 0.05) 9px 10px, transparent 10px 19px);
+    mask-image: radial-gradient(78% 46% at 50% 0%, #000 12%, transparent 78%);
+    -webkit-mask-image: radial-gradient(78% 46% at 50% 0%, #000 12%, transparent 78%);
+  }
+  .tc-instrument > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .tc-panel {
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    border-radius: 1.25rem;
+    border: 1px solid rgb(224 184 106 / 0.26);
+    background:
+      radial-gradient(72% 52% at 50% 0%, rgb(224 184 106 / 0.1), transparent 68%),
+      repeating-radial-gradient(circle at 50% -30%, rgb(224 184 106 / 0.04) 0 1px, transparent 1px 12px),
+      linear-gradient(172deg, rgb(34 26 15 / 0.92) 0%, rgb(17 13 9 / 0.94) 46%, rgb(10 8 6 / 0.96) 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 238 196 / 0.14),
+      inset 0 0 0 1px rgb(0 0 0 / 0.4),
+      0 16px 40px -24px rgb(0 0 0 / 0.9);
+  }
+  .tc-panel::before {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 0.95rem;
+    border: 1px solid rgb(224 184 106 / 0.12);
+  }
+  .tc-panel > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .tc-eyebrow {
+    font-family: var(--font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+    color: var(--color-accent);
+  }
+
+  /* Ornamental divider: hairline fading at both ends, cut diamond at the centre. */
+  .tc-rule {
+    position: relative;
+    height: 9px;
+    border: 0;
+    background: linear-gradient(90deg, transparent, rgb(224 184 106 / 0.5) 18%, rgb(224 184 106 / 0.5) 82%, transparent) center / 100% 1px no-repeat;
+  }
+  .tc-rule::before {
+    content: "";
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    transform: translate(-50%, -50%) rotate(45deg);
+    background: linear-gradient(135deg, #f6dea2, #b8893a);
+    box-shadow: 0 0 0 3px #100c07, 0 0 10px rgb(224 184 106 / 0.45);
+  }
+
+  /* Circular verdict seal. Caller sets the size and --tc-tone; contents stay centred. */
+  .tc-seal {
+    --tc-tone: #e0b86a;
+    position: relative;
+    isolation: isolate;
+    display: grid;
+    place-items: center;
+    aspect-ratio: 1;
+    border-radius: 9999px;
+    color: var(--tc-tone);
+    border: 1px solid color-mix(in srgb, var(--tc-tone) 68%, transparent);
+    background:
+      radial-gradient(circle at 36% 28%, color-mix(in srgb, var(--tc-tone) 34%, transparent), transparent 58%),
+      repeating-radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--tc-tone) 13%, transparent) 0 1px, transparent 1px 6px),
+      radial-gradient(circle at 50% 50%, #1c150c 0%, #0d0a07 72%, #080604 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 240 210 / 0.2),
+      inset 0 0 0 3px rgb(0 0 0 / 0.45),
+      inset 0 -10px 18px -10px rgb(0 0 0 / 0.9),
+      0 0 24px -6px color-mix(in srgb, var(--tc-tone) 55%, transparent),
+      0 10px 24px -12px rgb(0 0 0 / 0.9);
+  }
+  .tc-seal::before {
+    content: "";
+    position: absolute;
+    inset: 6px;
+    z-index: 0;
+    pointer-events: none;
+    border-radius: 9999px;
+    border: 1px dashed color-mix(in srgb, var(--tc-tone) 45%, transparent);
+  }
+  .tc-seal > * {
+    position: relative;
+    z-index: 1;
+  }
+
+  .tc-search-shell {
+    position: relative;
+    isolation: isolate;
+    border-radius: 1.375rem;
+    border: 1px solid rgb(224 184 106 / 0.34);
+    background:
+      radial-gradient(80% 90% at 50% 0%, rgb(224 184 106 / 0.12), transparent 66%),
+      repeating-radial-gradient(circle at 50% -60%, rgb(224 184 106 / 0.05) 0 1px, transparent 1px 11px),
+      linear-gradient(180deg, rgb(30 23 14 / 0.94), rgb(12 10 7 / 0.96));
+    box-shadow:
+      inset 0 1px 0 rgb(255 238 196 / 0.16),
+      0 30px 70px -34px rgb(224 184 106 / 0.4),
+      0 20px 54px -26px rgb(0 0 0 / 0.95);
+    transition: border-color 180ms ease, box-shadow 180ms ease;
+  }
+  .tc-search-shell:focus-within {
+    border-color: rgb(224 184 106 / 0.65);
+    box-shadow:
+      inset 0 1px 0 rgb(255 238 196 / 0.2),
+      0 0 0 3px rgb(224 184 106 / 0.14),
+      0 30px 70px -30px rgb(224 184 106 / 0.5),
+      0 20px 54px -26px rgb(0 0 0 / 0.95);
+  }
+
+  .tc-stat {
+    position: relative;
+    border-radius: 0.875rem;
+    border: 1px solid rgb(224 184 106 / 0.18);
+    background:
+      linear-gradient(180deg, rgb(255 238 196 / 0.05), transparent 42%),
+      radial-gradient(90% 80% at 50% 0%, rgb(224 184 106 / 0.07), transparent 70%),
+      rgb(0 0 0 / 0.38);
+    box-shadow: inset 0 1px 0 rgb(255 238 196 / 0.09), inset 0 -12px 20px -16px rgb(0 0 0 / 0.9);
+  }
+
+  .tc-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.3rem 0.7rem;
+    border-radius: 9999px;
+    border: 1px solid rgb(224 184 106 / 0.3);
+    background: linear-gradient(180deg, rgb(224 184 106 / 0.1), rgb(224 184 106 / 0.03)), rgb(0 0 0 / 0.32);
+    box-shadow: inset 0 1px 0 rgb(255 238 196 / 0.12);
+  }
+
+  /* Decorative engraved rosette for the landing hero; caller sizes and positions it. */
+  .tc-landing-art {
+    background:
+      radial-gradient(circle at 50% 50%, rgb(224 184 106 / 0.16), transparent 34%),
+      repeating-radial-gradient(circle at 50% 50%, rgb(224 184 106 / 0.14) 0 1px, transparent 1px 12px),
+      repeating-radial-gradient(circle at 36% 50%, rgb(224 184 106 / 0.07) 0 1px, transparent 1px 17px),
+      repeating-radial-gradient(circle at 64% 50%, rgb(224 184 106 / 0.07) 0 1px, transparent 1px 17px),
+      repeating-conic-gradient(from -90deg at 50% 50%, rgb(224 184 106 / 0.1) 0deg 0.8deg, transparent 0.8deg 6deg);
+    mask-image: radial-gradient(circle at 50% 50%, #000 8%, transparent 72%);
+    -webkit-mask-image: radial-gradient(circle at 50% 50%, #000 8%, transparent 72%);
+  }
+
+  /* Exit Check slider: gold rail filled to --tc-fill, struck-coin thumb. */
+  .tc-range {
+    --tc-fill: 0%;
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 36px;
+    margin: 0;
+    background: transparent;
+    cursor: pointer;
+  }
+  .tc-range::-webkit-slider-runnable-track {
+    height: 8px;
+    border-radius: 9999px;
+    border: 1px solid rgb(224 184 106 / 0.35);
+    background:
+      linear-gradient(180deg, rgb(255 244 214 / 0.35), transparent 55%),
+      linear-gradient(90deg, #b8893a 0%, #e0b86a var(--tc-fill), rgb(0 0 0 / 0.62) var(--tc-fill));
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.7), 0 1px 0 rgb(255 238 196 / 0.08);
+  }
+  .tc-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 30px;
+    height: 30px;
+    margin-top: -12px;
+    border-radius: 9999px;
+    border: 1px solid #8a6526;
+    background:
+      radial-gradient(circle at 50% 50%, transparent 0 6px, rgb(138 101 38 / 0.85) 6px 7px, transparent 7px),
+      radial-gradient(circle at 34% 28%, #fff3d2 0%, #f6dea2 30%, #e0b86a 58%, #b8893a 84%, #7d5a20 100%);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.65), inset 0 -4px 7px rgb(90 63 18 / 0.55), 0 4px 14px rgb(0 0 0 / 0.65), 0 0 18px -4px rgb(224 184 106 / 0.7);
+    transition: box-shadow 160ms ease;
+  }
+  .tc-range::-moz-range-track {
+    height: 8px;
+    border-radius: 9999px;
+    border: 1px solid rgb(224 184 106 / 0.35);
+    background: rgb(0 0 0 / 0.62);
+    box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.7);
+  }
+  .tc-range::-moz-range-progress {
+    height: 8px;
+    border-radius: 9999px;
+    background: linear-gradient(90deg, #b8893a, #e0b86a 55%, #f6dea2);
+  }
+  .tc-range::-moz-range-thumb {
+    width: 28px;
+    height: 28px;
+    border-radius: 9999px;
+    border: 1px solid #8a6526;
+    background:
+      radial-gradient(circle at 50% 50%, transparent 0 6px, rgb(138 101 38 / 0.85) 6px 7px, transparent 7px),
+      radial-gradient(circle at 34% 28%, #fff3d2 0%, #f6dea2 30%, #e0b86a 58%, #b8893a 84%, #7d5a20 100%);
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / 0.65), 0 4px 14px rgb(0 0 0 / 0.65), 0 0 18px -4px rgb(224 184 106 / 0.7);
+  }
+  .tc-range:focus-visible {
+    outline: 2px solid rgb(224 184 106 / 0.8);
+    outline-offset: 4px;
+    border-radius: 9999px;
+  }
+
+  /* Pool coin: reeded edge, domed face. Caller sets width/height from real relative depth. */
+  .tc-coin {
+    position: relative;
+    display: grid;
+    place-items: center;
+    border-radius: 9999px;
+    border: 1px solid rgb(224 184 106 / 0.62);
+    background:
+      radial-gradient(circle at 34% 26%, rgb(255 240 205 / 0.5), transparent 46%),
+      repeating-conic-gradient(from 0deg at 50% 50%, rgb(224 184 106 / 0.16) 0deg 2deg, transparent 2deg 5deg),
+      radial-gradient(circle at 50% 50%, #3a2b14 0%, #1d150b 62%, #0c0906 100%);
+    box-shadow:
+      inset 0 1px 0 rgb(255 240 210 / 0.3),
+      inset 0 0 0 3px rgb(0 0 0 / 0.35),
+      inset 0 -10px 16px -8px rgb(0 0 0 / 0.9),
+      0 8px 20px -10px rgb(0 0 0 / 0.9),
+      0 0 22px -8px rgb(224 184 106 / 0.55);
+  }
+  .tc-coin::before {
+    content: "";
+    position: absolute;
+    inset: 13%;
+    pointer-events: none;
+    border-radius: 9999px;
+    border: 1px solid rgb(224 184 106 / 0.42);
+    box-shadow: inset 0 0 0 2px rgb(0 0 0 / 0.3);
+  }
+
+  .tc-sweep {
+    transform-origin: 180px 172px;
+    animation: tc-sweep 11s linear infinite;
+    will-change: transform;
+  }
+  .tc-rise {
+    animation: tc-rise 560ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  }
+  .tc-halo {
+    animation: tc-halo 2.8s ease-in-out infinite;
+  }
+  .tc-readout {
+    transition: color 180ms ease;
+  }
+  .tc-bar {
+    transition: width 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+
+@keyframes tc-sweep {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes tc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tc-halo {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 0.9;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-sweep,
+  .tc-rise,
+  .tc-halo {
+    animation: none !important;
+  }
+  .tc-readout,
+  .tc-bar,
+  .tc-search-shell {
+    transition: none !important;
+  }
+}

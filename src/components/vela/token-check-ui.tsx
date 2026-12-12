@@ -22,7 +22,7 @@ import {
 import { isSolanaAddress } from "@/lib/vela/address";
 import { DangerButton, Overlay } from "@/components/vela/ui";
 import { useVisibility } from "@/lib/telegram/mode";
-import { ShareVerdict, TokenCheckVisuals } from "@/components/vela/token-check-visuals";
+import { ShareVerdict, TokenCheckVisuals, TrapMapInstrument } from "@/components/vela/token-check-visuals";
 
 // ---------- data hook ----------
 
@@ -93,19 +93,22 @@ export function useTokenCheck(mint: string | null): TokenCheckState & { retry: (
 
 // ---------- pieces ----------
 
-export const LEVEL_STYLE: Record<TokenCheckLevel, { text: string; border: string; bg: string; dot: string }> = {
-  ok: { text: "text-emerald-300", border: "border-emerald-400/40", bg: "bg-emerald-400/10", dot: "bg-emerald-400" },
-  careful: { text: "text-amber-300", border: "border-amber-400/45", bg: "bg-amber-400/10", dot: "bg-amber-400" },
-  high: { text: "text-danger", border: "border-danger/55", bg: "bg-danger/10", dot: "bg-danger" },
-  unknown: { text: "text-muted", border: "border-line", bg: "bg-surface", dot: "bg-muted" },
+export const LEVEL_STYLE: Record<TokenCheckLevel, { text: string; border: string; bg: string; dot: string; tone: string }> = {
+  ok: { text: "text-emerald-300", border: "border-emerald-400/40", bg: "bg-emerald-400/10", dot: "bg-emerald-400", tone: "#5ee0a0" },
+  careful: { text: "text-amber-300", border: "border-amber-400/45", bg: "bg-amber-400/10", dot: "bg-amber-400", tone: "#f5c451" },
+  high: { text: "text-danger", border: "border-danger/55", bg: "bg-danger/10", dot: "bg-danger", tone: "#ff6b4a" },
+  unknown: { text: "text-muted", border: "border-line", bg: "bg-surface", dot: "bg-muted", tone: "#8d8577" },
 };
 
-const SEVERITY_ICON: Record<ReasonSeverity, { Icon: typeof Info; cls: string }> = {
-  danger: { Icon: XCircle, cls: "text-danger" },
-  warn: { Icon: AlertTriangle, cls: "text-amber-300" },
-  info: { Icon: Info, cls: "text-accent" },
-  good: { Icon: CheckCircle2, cls: "text-emerald-300" },
+const SEVERITY_ICON: Record<ReasonSeverity, { Icon: typeof Info; cls: string; tone: string }> = {
+  danger: { Icon: XCircle, cls: "text-danger", tone: "#ff6b4a" },
+  warn: { Icon: AlertTriangle, cls: "text-amber-300", tone: "#f5c451" },
+  info: { Icon: Info, cls: "text-accent", tone: "#e0b86a" },
+  good: { Icon: CheckCircle2, cls: "text-emerald-300", tone: "#5ee0a0" },
 };
+
+/** Tone for the engraved `.tc-seal` ring; the colour is the accent, never a flat verdict box. */
+const toneStyle = (tone: string) => ({ "--tc-tone": tone }) as React.CSSProperties;
 
 export function LevelIcon({ level, className }: { level: TokenCheckLevel; className?: string }) {
   const cls = `${LEVEL_STYLE[level].text} ${className ?? "size-5"}`;
@@ -145,15 +148,21 @@ export function CoinGeckoAttribution({ className }: { className?: string }) {
 
 export function ReasonList({ reasons, detailed }: { reasons: TokenCheckReason[]; detailed?: boolean }) {
   return (
-    <ul className="space-y-2.5">
+    <ul className={detailed ? "divide-y divide-accent/10" : "space-y-2.5"}>
       {reasons.map((r) => {
-        const { Icon, cls } = SEVERITY_ICON[r.severity];
+        const { Icon, cls, tone } = SEVERITY_ICON[r.severity];
         return (
-          <li key={r.key} className="flex items-start gap-2.5">
-            <Icon className={`mt-0.5 size-4 shrink-0 ${cls}`} aria-hidden />
-            <span className="min-w-0 text-sm text-pretty">
-              <span className="font-medium text-fg">{r.title}</span>
-              {detailed ? <span className="mt-0.5 block text-[13px] leading-snug text-muted">{r.detail}</span> : null}
+          <li key={r.key} className={`flex items-start ${detailed ? "gap-3.5 py-3.5 first:pt-1 last:pb-1" : "gap-2.5"}`}>
+            {detailed ? (
+              <span className="tc-seal grid size-9 shrink-0 place-items-center" style={toneStyle(tone)} aria-hidden="true">
+                <Icon className={`size-4 ${cls}`} />
+              </span>
+            ) : (
+              <Icon className={`mt-0.5 size-4 shrink-0 ${cls}`} aria-hidden />
+            )}
+            <span className="min-w-0 pt-0.5 text-sm text-pretty">
+              <span className="font-semibold break-words text-fg">{r.title}</span>
+              {detailed ? <span className="mt-0.5 block max-w-3xl text-[13px] leading-relaxed break-words text-muted">{r.detail}</span> : null}
             </span>
           </li>
         );
@@ -168,18 +177,20 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
   if (state.kind === "idle") return null;
   if (state.kind === "loading") {
     return (
-      <div className="mt-3 rounded-card border border-line bg-surface p-3" aria-busy="true" aria-label="Token Check loading">
-        <div className="flex items-center gap-2 text-sm text-muted">
-          <ShieldQuestion className="size-4 animate-pulse text-accent" aria-hidden />
-          Checking {symbol} before you swap…
+      <div className="tc-panel mt-3 p-3.5" aria-busy="true" aria-label="Token Check loading">
+        <div className="flex items-center gap-2.5 text-sm text-muted">
+          <span className="tc-seal grid size-8 shrink-0 place-items-center" style={toneStyle("#e0b86a")} aria-hidden="true">
+            <ShieldQuestion className="size-4 animate-pulse text-accent" />
+          </span>
+          <span className="min-w-0 truncate">Checking {symbol} before you swap…</span>
         </div>
-        <CoinGeckoAttribution className="mt-1.5" />
+        <CoinGeckoAttribution className="mt-2 pl-10.5" />
       </div>
     );
   }
   if (state.kind === "error") {
     return (
-      <div className="mt-3 flex items-center justify-between gap-3 rounded-card border border-line bg-surface p-3 text-sm">
+      <div className="tc-panel mt-3 flex items-center justify-between gap-3 p-3.5 text-sm">
         <span className="flex min-w-0 items-center gap-2 text-muted">
           <ShieldQuestion className="size-4 shrink-0" aria-hidden />
           <span className="min-w-0 text-pretty">Token Check unavailable. {state.message}</span>
@@ -195,13 +206,16 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
   const { verdict } = state.result;
   const style = LEVEL_STYLE[verdict.level];
   return (
-    <section className={`mt-3 rounded-card border ${style.border} ${style.bg} p-3`} aria-label={`Token Check: ${verdict.label}`}>
-      <button type="button" onClick={onDetails} className="flex w-full items-center gap-2.5 text-left">
-        <LevelIcon level={verdict.level} />
+    <section className="tc-panel relative mt-3 overflow-hidden p-3.5" aria-label={`Token Check: ${verdict.label}`}>
+      <span className="absolute inset-y-0 left-0 w-0.5" style={{ background: style.tone }} aria-hidden="true" />
+      <button type="button" onClick={onDetails} className="flex w-full items-center gap-3 text-left">
+        <span className="tc-seal grid size-10 shrink-0 place-items-center" style={toneStyle(style.tone)} aria-hidden="true">
+          <LevelIcon level={verdict.level} className="size-5" />
+        </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-2">
-            <span className={`text-sm font-semibold ${style.text}`}>{verdict.label}</span>
-            <span className="font-mono text-[10px] tracking-[0.14em] text-muted uppercase">Token Check</span>
+          <span className="flex min-w-0 items-center gap-2">
+            <span className={`truncate text-sm font-semibold ${style.text}`}>{verdict.label}</span>
+            <span className="shrink-0 font-mono text-[10px] tracking-[0.14em] text-muted uppercase">Token Check</span>
           </span>
           <span className="block truncate text-xs text-muted">{verdict.reasons[0]?.title ?? verdict.summary}</span>
         </span>
@@ -210,7 +224,7 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
           <ChevronRight className="size-3.5" aria-hidden />
         </span>
       </button>
-      <CoinGeckoAttribution className="mt-1.5 pl-7.5" />
+      <CoinGeckoAttribution className="mt-2 pl-13" />
     </section>
   );
 }
@@ -219,19 +233,27 @@ export function TokenCheckCard({ state, symbol, onDetails, onRetry }: { state: T
 
 function Stat({ label, value, sub }: { label: string; value: string; sub?: string }) {
   return (
-    <div className="rounded-control border border-line bg-bg/40 p-3">
-      <p className="text-[11px] text-muted">{label}</p>
-      <p className="mt-0.5 text-base font-semibold tabular-nums">{value}</p>
-      {sub ? <p className="text-[11px] text-muted">{sub}</p> : null}
+    <div className="tc-stat min-w-0 p-3.5 sm:p-4">
+      <p className="font-mono text-[10px] leading-snug font-medium tracking-[0.14em] text-muted uppercase">{label}</p>
+      <p className="mt-1.5 text-lg font-semibold tracking-tight break-words tabular-nums">{value}</p>
+      {sub ? <p className="mt-0.5 text-[11px] leading-snug text-pretty text-muted">{sub}</p> : null}
     </div>
   );
 }
 
-function TokenImg({ symbol, src }: { symbol: string; src: string | null }) {
+/** Token art in an engraved double ring; a missing or broken image falls back to the symbol's initial. */
+function TokenImg({ symbol, src, compact = false }: { symbol: string; src: string | null; compact?: boolean }) {
   const [failed, setFailed] = useState(false);
   return (
-    <span className="grid size-11 shrink-0 place-items-center overflow-hidden rounded-full border border-line bg-surface-2 font-mono text-sm text-accent">
-      {src && !failed ? <img src={src} alt="" className="size-full object-cover" onError={() => setFailed(true)} /> : symbol.slice(0, 1)}
+    <span
+      className={`relative grid shrink-0 place-items-center rounded-full border border-accent/45 bg-black/50 p-1 shadow-[0_0_28px_rgba(224,184,106,.14)] ${
+        compact ? "size-14" : "size-16 sm:size-20"
+      }`}
+    >
+      <span className="absolute -inset-1.5 rounded-full border border-dashed border-accent/25" aria-hidden="true" />
+      <span className="grid size-full place-items-center overflow-hidden rounded-full border border-accent/20 bg-surface-2 font-mono text-lg text-accent">
+        {src && !failed ? <img src={src} alt="" className="size-full object-cover" onError={() => setFailed(true)} /> : symbol.slice(0, 1)}
+      </span>
     </span>
   );
 }
@@ -256,108 +278,176 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const sells = pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
   const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
   return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-3">
-        <TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} />
-        <div className="min-w-0">
-          <p className="truncate text-lg font-semibold">{data.name ?? "Unknown token"}</p>
-          <p className="truncate font-mono text-xs text-muted">
-            {data.symbol ? `${data.symbol} · ` : ""}
-            {shortAddr(data.address)}
-            {data.priceUsd !== null ? ` · ${priceText(data.priceUsd)}` : ""}
-          </p>
-        </div>
-      </div>
+    <div className={compact ? "space-y-3.5" : "space-y-4 sm:space-y-5"}>
+      {/*
+        One instrument: identity and verdict share the top band, then the Trap Map runs the full
+        width underneath. TrapMapInstrument carries its own evidence list, so squeezing it into a
+        half column would cramp the very thing people came to read.
+      */}
+      <section className={`tc-instrument overflow-hidden ${compact ? "p-4" : "p-5 sm:p-7 lg:p-8"}`} aria-label="Token Check report">
+        <div className={compact ? "" : "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-10"}>
+          <div className="flex min-w-0 items-center gap-4 sm:gap-5">
+            <TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} compact={compact} />
+            <div className="min-w-0">
+              <p className="tc-eyebrow">Token Check report</p>
+              <h2 className={`mt-1.5 font-semibold tracking-[-0.02em] break-words text-balance ${compact ? "text-xl" : "text-2xl sm:text-[32px] sm:leading-[1.1]"}`}>
+                {data.name ?? "Unknown token"}
+              </h2>
+              <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted">
+                {data.symbol ? <span className="max-w-full truncate font-medium text-accent">{data.symbol}</span> : null}
+                <span title={data.address}>{shortAddr(data.address)}</span>
+                {data.priceUsd !== null ? <span className="tabular-nums text-fg/85">{priceText(data.priceUsd)}</span> : null}
+              </p>
+            </div>
+          </div>
 
-      <div className={`rounded-card border ${style.border} ${style.bg} p-4`}>
-        <div className="flex items-center gap-2">
-          <LevelIcon level={verdict.level} className="size-6" />
-          <p className={`text-xl font-semibold ${style.text}`}>{verdict.label}</p>
+          <div className={compact ? "mt-5" : "lg:border-l lg:border-accent/15 lg:pl-10"}>
+            <div className="flex items-start gap-4">
+              <span className={`tc-seal grid shrink-0 place-items-center ${compact ? "size-12" : "size-14 sm:size-16"}`} style={toneStyle(style.tone)} aria-hidden="true">
+                <LevelIcon level={verdict.level} className={compact ? "size-6" : "size-7"} />
+              </span>
+              <div className="min-w-0 pt-0.5">
+                <p className="tc-eyebrow">Verdict</p>
+                <p className={`mt-1 font-semibold tracking-tight break-words ${style.text} ${compact ? "text-xl" : "text-2xl sm:text-[28px] sm:leading-[1.15]"}`}>{verdict.label}</p>
+                <p className="mt-1.5 max-w-xl text-sm leading-relaxed text-pretty text-fg/85">{verdict.summary}</p>
+              </div>
+            </div>
+          </div>
         </div>
-        <p className="mt-1 text-sm text-pretty text-fg/90">{verdict.summary}</p>
-      </div>
 
-      <TokenCheckVisuals result={result} now={now} compact={compact} />
-      <CoinGeckoAttribution />
-      {!compact ? <ShareVerdict result={result} /> : null}
+        {/* No extra rule here: the Trap Map brings its own hairline title. */}
+        <div className={compact ? "mt-5" : "mt-7 sm:mt-8"}>
+          <TrapMapInstrument result={result} now={now} compact={compact} />
+        </div>
+      </section>
+
+      <TokenCheckVisuals result={result} now={now} compact={compact} includeTrapMap={false} />
+
+      {compact ? (
+        <CoinGeckoAttribution />
+      ) : (
+        <div className="tc-panel flex flex-col gap-3 p-4 sm:flex-row sm:items-center sm:justify-between sm:gap-6 sm:px-5">
+          <div className="min-w-0">
+            <p className="tc-eyebrow">Share the verdict</p>
+            <CoinGeckoAttribution className="mt-1.5" />
+          </div>
+          <div className="shrink-0 sm:w-80">
+            <ShareVerdict result={result} />
+          </div>
+        </div>
+      )}
+
       {verdict.reasons.length ? (
-        <section className="rounded-card border border-line bg-bg/30 p-4" aria-label="Why Token Check gave this verdict">
-          <p className="mb-3 font-mono text-[10px] font-semibold tracking-[0.2em] text-accent uppercase">Why this verdict</p>
+        <section className={`tc-panel ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="Why Token Check gave this verdict">
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+            <h3 className="text-lg font-semibold tracking-tight">Why this verdict</h3>
+            <p className="tc-eyebrow">The evidence</p>
+          </div>
+          <div className="tc-rule mt-3 mb-2" aria-hidden="true" />
           <ReasonList reasons={verdict.reasons} detailed />
         </section>
       ) : null}
 
-      <div className="grid grid-cols-2 gap-2">
-        <Stat label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
-        <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
-        <Stat label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
-        <Stat
-          label="Top 10 holders"
-          value={data.top10Pct !== null ? pctText(data.top10Pct) : "—"}
-          sub={data.holderCount !== null ? `${data.holderCount.toLocaleString("en-US")} holders` : undefined}
-        />
-        <Stat label="Mint authority" value={data.mintAuthority === "yes" ? "On" : data.mintAuthority === "no" ? "Off" : "—"} sub="Can more be created?" />
-        <Stat label="Freeze authority" value={data.freezeAuthority === "yes" ? "On" : data.freezeAuthority === "no" ? "Off" : "—"} sub="Can balances be frozen?" />
-      </div>
-
-      {data.trades ? (
-        <p className="text-xs text-pretty text-muted">
-          Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top pool" : ""}: {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
-          {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).
-        </p>
-      ) : null}
-
-      {pools.length ? (
-        <div>
-          <p className="mb-1.5 text-xs font-medium tracking-wide text-muted uppercase">Credible top pools</p>
-          <ul className="divide-y divide-line rounded-card border border-line">
-            {pools.slice(0, 3).map((p) => (
-              <li key={p.address} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <span className="min-w-0">
-                  <span className="block truncate font-medium">{p.name}</span>
-                  <span className="block truncate text-[11px] text-muted">
-                    {p.dex ?? "DEX"}
-                    {p.createdAt ? ` · ${ageText(Math.max(0, now - p.createdAt))} old` : ""}
-                  </span>
-                </span>
-                <span className="shrink-0 text-right tabular-nums">
-                  <span className="block">{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</span>
-                  <span className="block text-[11px] text-muted">liquidity</span>
-                </span>
-              </li>
-            ))}
-          </ul>
+      <section aria-label="Token numbers">
+        {compact ? null : <p className="tc-eyebrow mb-3">The numbers</p>}
+        <div className={`grid grid-cols-2 gap-2.5 ${compact ? "" : "sm:gap-3 lg:grid-cols-3"}`}>
+          <Stat label="Liquidity (credible pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} implausible reserve${excludedPools.length === 1 ? "" : "s"} excluded` : "Credible returned top pools"} />
+          <Stat label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Age of oldest credible top pool" : undefined} />
+          <Stat label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
+          <Stat
+            label="Top 10 holders"
+            value={data.top10Pct !== null ? pctText(data.top10Pct) : "—"}
+            sub={data.holderCount !== null ? `${data.holderCount.toLocaleString("en-US")} holders` : undefined}
+          />
+          <Stat label="Mint authority" value={data.mintAuthority === "yes" ? "On" : data.mintAuthority === "no" ? "Off" : "—"} sub="Can more be created?" />
+          <Stat label="Freeze authority" value={data.freezeAuthority === "yes" ? "On" : data.freezeAuthority === "no" ? "Off" : "—"} sub="Can balances be frozen?" />
         </div>
-      ) : null}
+        {data.trades ? (
+          <p className="tc-panel mt-2.5 px-4 py-3 text-xs leading-relaxed text-pretty text-muted sm:mt-3">
+            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top pool" : ""}: {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
+            {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).
+          </p>
+        ) : null}
+      </section>
 
-      {data.topHolders?.length ? (
-        <div>
-          <p className="mb-1.5 text-xs font-medium tracking-wide text-muted uppercase">Largest holders</p>
-          <ul className="divide-y divide-line rounded-card border border-line">
-            {data.topHolders.slice(0, 5).map((h) => (
-              <li key={h.address} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-                <span className="min-w-0 truncate font-mono text-xs">{h.label ?? shortAddr(h.address)}</span>
-                <span className="shrink-0 tabular-nums">{pctText(h.pct)}</span>
-              </li>
-            ))}
-          </ul>
+      {pools.length || data.topHolders?.length ? (
+        <div className={`grid items-start gap-3.5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-4 lg:grid-cols-2" : ""}`}>
+          {pools.length ? (
+            <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Credible top pools">
+              <h3 className="tc-eyebrow">Credible top pools</h3>
+              <ul className="mt-2 divide-y divide-accent/10">
+                {pools.slice(0, 3).map((p, i) => (
+                  <li key={p.address} className="flex items-center gap-3 py-3 text-sm last:pb-1">
+                    <span className="shrink-0 font-mono text-[11px] tracking-[0.14em] text-accent/70" aria-hidden="true">
+                      {String(i + 1).padStart(2, "0")}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium" title={p.name}>
+                        {p.name}
+                      </span>
+                      <span className="mt-0.5 block truncate text-[11px] text-muted">
+                        {p.dex ?? "DEX"}
+                        {p.createdAt ? ` · ${ageText(Math.max(0, now - p.createdAt))} old` : ""}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right tabular-nums">
+                      <span className="block font-semibold">{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</span>
+                      <span className="block text-[11px] text-muted">liquidity</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+
+          {data.topHolders?.length ? (
+            <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Largest holders">
+              <h3 className="tc-eyebrow">Largest holders</h3>
+              <ul className="mt-2 divide-y divide-accent/10">
+                {data.topHolders.slice(0, 5).map((h) => (
+                  <li key={h.address} className="py-2.5 text-sm last:pb-1">
+                    <span className="flex items-center justify-between gap-3">
+                      <span className="min-w-0 truncate font-mono text-xs" title={h.address}>
+                        {h.label ?? shortAddr(h.address)}
+                      </span>
+                      <span className="shrink-0 font-medium tabular-nums">{pctText(h.pct)}</span>
+                    </span>
+                    <span className="mt-1.5 block h-1 overflow-hidden rounded-full bg-white/[0.06]" aria-hidden="true">
+                      <span className="block h-full rounded-full bg-accent/70" style={{ width: `${Math.max(0, Math.min(100, h.pct))}%` }} />
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
         </div>
       ) : null}
 
       {result.notes.length ? (
-        <ul className="space-y-1 text-[11px] text-muted">
-          {result.notes.map((n) => (
-            <li key={n}>· {n}</li>
-          ))}
-        </ul>
+        <section className={`tc-panel ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Data notes">
+          <h3 className="tc-eyebrow">Data notes</h3>
+          <ul className="mt-2.5 space-y-1.5 text-[11px] leading-relaxed text-muted">
+            {result.notes.map((n) => (
+              <li key={n} className="flex gap-2">
+                <span className="text-accent/70" aria-hidden="true">
+                  ·
+                </span>
+                <span className="min-w-0 text-pretty break-words">{n}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       ) : null}
 
-      <div className="border-t border-line pt-3">
-        <CoinGeckoAttribution />
-        <p className="mt-1 text-[11px] text-pretty text-muted">
-          {result.disclaimer} Checked {new Date(result.generatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · Solana mainnet.
-        </p>
-      </div>
+      <footer>
+        <div className="tc-rule" aria-hidden="true" />
+        <div className="pt-3.5">
+          <CoinGeckoAttribution />
+          <p className="mt-1.5 max-w-3xl text-[11px] leading-relaxed text-pretty text-muted">
+            {result.disclaimer} Checked {new Date(result.generatedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · Solana mainnet.
+          </p>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -366,8 +456,12 @@ export function TokenCheckSheet({ result, onClose }: { result: TokenCheckRespons
   return (
     <Overlay label="Token Check details" onClose={onClose}>
       <TokenCheckReport result={result} compact />
-      <a href={`/token-check?address=${encodeURIComponent(result.address)}`} className="mt-4 block text-center text-sm font-medium text-accent">
+      <a
+        href={`/token-check?address=${encodeURIComponent(result.address)}`}
+        className="tc-panel mt-3.5 flex h-12 items-center justify-center gap-1 px-4 text-center text-sm font-semibold text-accent"
+      >
         Open full Token Check page
+        <ChevronRight className="size-4" aria-hidden />
       </a>
     </Overlay>
   );
@@ -379,12 +473,18 @@ export function HighRiskConfirm({ result, onCancel, onConfirm }: { result: Token
   const symbol = result.data.symbol ?? "this token";
   return (
     <Overlay label="High risk token" onClose={onCancel}>
-      <div className="flex items-center gap-2">
-        <ShieldAlert className="size-6 text-danger" aria-hidden />
-        <h2 className="text-xl font-semibold text-danger">High risk: {symbol}</h2>
+      <div className="flex items-center gap-3.5">
+        <span className="tc-seal grid size-12 shrink-0 place-items-center" style={toneStyle("#ff6b4a")} aria-hidden="true">
+          <ShieldAlert className="size-6 text-danger" />
+        </span>
+        <div className="min-w-0">
+          <p className="tc-eyebrow">Token Check</p>
+          <h2 className="mt-0.5 text-xl font-semibold tracking-tight break-words text-danger">High risk: {symbol}</h2>
+        </div>
       </div>
-      <p className="mt-1 text-sm text-pretty text-muted">Token Check found serious warning signs. Read them before you swap.</p>
-      <div className="mt-3 rounded-card border border-danger/40 bg-danger/10 p-3">
+      <p className="mt-3 text-sm text-pretty text-muted">Token Check found serious warning signs. Read them before you swap.</p>
+      <div className="tc-panel relative mt-3 overflow-hidden p-4">
+        <span className="absolute inset-y-0 left-0 w-0.5 bg-danger" aria-hidden="true" />
         <ReasonList reasons={result.verdict.reasons.filter((r) => r.severity === "danger" || r.severity === "warn")} detailed />
       </div>
       <label className="mt-4 flex cursor-pointer items-start gap-3 text-sm text-pretty">
