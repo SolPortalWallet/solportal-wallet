@@ -164,3 +164,36 @@ export function tonAddressIdentity(value: string): string | null {
     return `0:${hex}`;
   } catch { return null; }
 }
+
+function crc16Xmodem(bytes: Uint8Array): number {
+  let crc = 0;
+  for (const b of bytes) {
+    crc ^= b << 8;
+    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+  }
+  return crc;
+}
+
+/**
+ * Display form for a workchain-0 address: a friendly address is kept as given;
+ * Toncenter's raw "0:<hex>" becomes the non-bounceable UQ… form (the raw form
+ * carries no bounce tag, so this is display/copy only, never a send decision).
+ */
+export function friendlyTonAddress(value: string): string | null {
+  const v = value.trim();
+  const id = tonAddressIdentity(v);
+  if (!id) return null;
+  if (v.length === 48) return v;
+  const hex = id.slice(2);
+  const body = new Uint8Array(34);
+  body[0] = 0x51;
+  for (let i = 0; i < 32; i++) body[i + 2] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  const crc = crc16Xmodem(body);
+  const bytes = new Uint8Array(36);
+  bytes.set(body);
+  bytes[34] = crc >> 8;
+  bytes[35] = crc & 0xff;
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_");
+}

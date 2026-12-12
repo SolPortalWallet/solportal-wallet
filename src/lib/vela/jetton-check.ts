@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure Jetton Check parsers/verdict. Read-only; identity is the master address, never metadata. */
-import { tonAddressIdentity } from "./ton-parse.ts";
+import { friendlyTonAddress, tonAddressIdentity } from "./ton-parse.ts";
 import { sanitizeJettonText } from "./ton-jettons.ts";
 import { PINNED_JETTONS } from "./ton-jetton-registry.ts";
 
@@ -33,9 +33,11 @@ export function parseJettonMaster(json:unknown,master:string){
   return {
     name,symbol,decimals:pinned?.decimals??(d!==null&&Number.isInteger(d)&&d>=0&&d<=18?d:null),
     totalSupplyUnits:digits(row.total_supply),mintable:typeof row.mintable==="boolean"?row.mintable:null,
-    admin:typeof adminRaw==="string"&&tonAddressIdentity(adminRaw)?adminRaw:null,
+    admin:typeof adminRaw==="string"?friendlyTonAddress(adminRaw):null,
     adminKnown:adminRaw===null||(typeof adminRaw==="string"&&Boolean(tonAddressIdentity(adminRaw))),
-    indexerScam:info.is_scam===true,officialPinned:Boolean(pinned),
+    // The verdict exemption below is for pinned official USDT specifically,
+    // not for any future registry entry.
+    indexerScam:info.is_scam===true,officialPinned:pinned?.id==="usdt",
     copycatWarning:!pinned&&(/^(usdt|tether)/i.test(symbol??"")||/tether/i.test(name??"")),
   };
 }
@@ -74,6 +76,15 @@ export function parseJettonPools(json:unknown,master:string){
   return {pools,excluded};
 }
 
+/** Smallest units -> grouped human supply using the jetton's decimals, exact bigint math. */
+export function formatJettonSupply(units:string|null,decimals:number|null):string|null{
+  if(!units||!/^\d{1,40}$/.test(units)||decimals===null||!Number.isInteger(decimals)||decimals<0||decimals>18)return null;
+  const n=BigInt(units),base=10n**BigInt(decimals);
+  const whole=(n/base).toString().replace(/\B(?=(\d{3})+(?!\d))/g,",");
+  const frac=decimals?(n%base).toString().padStart(decimals,"0").replace(/0+$/,""):"";
+  return frac?`${whole}.${frac}`:whole;
+}
+
 export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">){
   const reasons:string[]=[],unknowns:string[]=[]; let level=0;
   const risk=(n:number,s:string)=>{level=Math.max(level,n);reasons.push(s)};
@@ -87,6 +98,10 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   if(x.decimals===null)unknowns.push("Decimals");
   if(!x.totalSupplyUnits)unknowns.push("Total supply");
   if(!x.holders||x.holders.top10Pct===null)unknowns.push("Top-holder share");
+  // Pinned official USDT only: issuer/exchange/pool concentration is expected,
+  // so it is context, never a risk level by itself. Scam flag, missing core
+  // data and pool/liquidity/volume/age checks below still gate "Looks OK".
+  else if(x.officialPinned&&x.holders.top10Pct>=50)reasons.push(`Top 10 wallets hold ${x.holders.top10Pct}% of supply. For pinned official USDT that is shown as context, not scored by itself: pools, exchanges and the issuer can be among them.`);
   else if(x.holders.top10Pct>=80)risk(2,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
   else if(x.holders.top10Pct>=50)risk(1,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
   if(x.pools===null)unknowns.push("DEX pools");
