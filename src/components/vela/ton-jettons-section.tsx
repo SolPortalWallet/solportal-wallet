@@ -3,7 +3,8 @@ import { useEffect, useState } from "react";
 import { fetchTonJettons } from "@/lib/vela/ton-jettons-client";
 import type { TonJettonsReply } from "@/lib/vela/ton-jettons";
 import { formatPinnedUnits, pinnedJetton } from "@/lib/vela/ton-jetton-registry";
-import { shortAddr } from "@/lib/vela/format";
+import { useTonContacts } from "@/components/vela/ton-contacts";
+import { tonContactFor } from "@/lib/vela/ton-contacts";
 
 /**
  * Read-only jettons on TON Home, below the pinned USDT row. Two collapsed sections:
@@ -19,6 +20,7 @@ export function TonJettonsSection({
   address: string;
   refreshKey: string;
 }) {
+  const contacts = useTonContacts();
   const [data, setData] = useState<{ key: string; reply: TonJettonsReply } | null>(null);
   useEffect(() => {
     const ctrl = new AbortController();
@@ -41,7 +43,7 @@ export function TonJettonsSection({
     <>
       {history !== null && history.length > 0 ? (
         <details
-          className="mt-3 rounded-card border border-line bg-surface"
+          className="mt-3 rounded-card border-2 border-[#e0b86a]/45 bg-surface"
           data-testid="ton-jetton-history"
         >
           <summary className="flex min-h-12 cursor-pointer items-center px-4 text-sm font-semibold">
@@ -64,6 +66,7 @@ export function TonJettonsSection({
                   : t.direction === "out"
                     ? "Sent"
                     : "Self transfer";
+              const contact = tonContactFor(contacts, t.counterparty);
               const sign = t.direction === "in" ? "+" : t.direction === "out" ? "−" : "";
               return (
                 <li key={`${t.hash}|${t.lt}|${t.direction}`}>
@@ -74,13 +77,9 @@ export function TonJettonsSection({
                     className="flex min-h-14 items-center justify-between gap-3 px-4 py-3 active:bg-white/5"
                   >
                     <span className="min-w-0">
-                      <span className="block text-sm font-semibold">{label}</span>
-                      <span className="block truncate text-xs text-muted">
-                        {t.counterparty
-                          ? `${t.direction === "in" ? "From" : "To"} ${shortAddr(t.counterparty)} · `
-                          : ""}
-                        {when}
-                      </span>
+                      <span className="block text-sm font-extrabold">{label} {entry.symbol}{contact ? ` · ${contact.name}` : ""}</span>
+                      <span className="block text-xs text-muted">{when}</span>
+                      {t.counterparty ? <span className="block font-mono text-[10px] break-all text-muted">{t.counterparty}</span> : null}
                     </span>
                     <span className="shrink-0 text-sm font-semibold tabular-nums">
                       {sign}

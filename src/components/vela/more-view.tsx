@@ -5,6 +5,7 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 // After a deploy, an open tab can ask for a chunk that no longer exists; lazyWithReload reloads once (see chunk-reload.ts).
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
+const TonContactsPage = lazyWithReload(() => import("@/components/vela/ton-contacts"));
 const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-links-page"));
 // Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
@@ -18,6 +19,7 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BookOpen,
+  BookUser,
   ChartNoAxesCombined,
   Check,
   Copy,
@@ -124,6 +126,7 @@ export function MoreView() {
   if (!moreRouteAllowed(more, telegram)) return <MoreRoot />;
   if (more === "assets") return <TelegramAssetsPage />;
   if (more === "solana-market") return <TelegramSolanaMarketPage />;
+  if (more === "ton-contacts") return <Suspense fallback={<PageBar title="TON contacts" />}><TonContactsPage /></Suspense>;
 
   // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
   if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;
@@ -285,6 +288,9 @@ function MoreRoot() {
         <SettingsGroup title="Wallet">
           {show.jettonCheck ? (
             <SettingsRow art="tokencheck" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} />
+          ) : null}
+          {show.tonContacts ? (
+            <SettingsRow art="wallets" icon={BookUser} tone="gold" title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} />
           ) : null}
           {show.tonNfts ? (
             <SettingsRow art="collectibles" icon={Images} tone="gold" title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => void (async () => { // Dynamic: key-handling code must stay out of the startup graph.

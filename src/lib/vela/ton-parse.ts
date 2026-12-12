@@ -83,7 +83,11 @@ export function parseToncenterTx(raw: unknown): TonTx | null {
   let amount = 0n;
   let counterparty: string | null = null;
   const outValue = outs.reduce((sum, m) => sum + (nano(m?.value) ?? 0n), 0n);
-  if (outs.length > 0 && outValue > 0n) {
+  // A wallet transaction that both receives internal TON and sends TON may be a
+  // contract/jetton flow. Do not call the outgoing leg a plain user send.
+  if (inSource && inValue > 0n && outValue > 0n) {
+    counterparty = inSource;
+  } else if (outs.length > 0 && outValue > 0n) {
     direction = "out";
     amount = outValue;
     const dests = [...new Set(outs.map((m) => addr(m?.destination)).filter((d): d is string => d !== null))];

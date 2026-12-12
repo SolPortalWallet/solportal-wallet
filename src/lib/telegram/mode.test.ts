@@ -68,16 +68,18 @@ describe("telegram mode visibility", () => {
     assert.equal(v.assetsEntry, false);
     assert.equal(v.tonHomeBanners, false);
     assert.equal(v.jettonCheck, false);
+    assert.equal(v.tonContacts, false);
     assert.equal(v.tonNfts, false);
     for (const k of FLAGS) assert.equal(v[k], true, k);
     // Every key is pinned here, so a new flag can't silently change the web app.
-    assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "tonHomeBanners", "assetsEntry", "jettonCheck", "tonNfts"].sort());
+    assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "tonHomeBanners", "assetsEntry", "jettonCheck", "tonContacts", "tonNfts"].sort());
   });
 
   it("outside Telegram every More page opens as before, Assets doesn't exist, and every link out is allowed", () => {
     for (const r of ALL_ROUTES) assert.equal(moreRouteAllowed(r, false), true, r);
     assert.equal(moreRouteAllowed("assets", false), false);
     assert.equal(moreRouteAllowed("solana-market", false), false);
+    assert.equal(moreRouteAllowed("ton-contacts", false), false);
     for (const url of ["https://solscan.io/tx/abc", "https://jup.ag/swap/SOL-USDC", "https://etherscan.io/address/0x1", "https://x.com/intent/post"]) {
       assert.equal(outboundLinkAllowed(url, false), true, url);
     }
@@ -90,6 +92,7 @@ describe("telegram mode visibility", () => {
     assert.equal(v.solanaHome, false);
     assert.equal(v.assetsEntry, true);
     assert.equal(v.jettonCheck, true);
+    assert.equal(v.tonContacts, true);
     assert.equal(v.tonNfts, true);
     assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore"));
   });
@@ -118,7 +121,7 @@ describe("telegram mode visibility", () => {
   });
 
   it("More pages in Telegram: only the allowlist opens, every other route is refused", () => {
-    const allowed: MoreRoute[] = ["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support"];
+    const allowed: MoreRoute[] = ["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support", "ton-contacts"];
     for (const r of allowed) assert.equal(moreRouteAllowed(r, true), true, r);
     // Not a denylist: pages outside the allowlist stay shut even when nothing names them as hidden.
     for (const r of ALL_ROUTES.filter((route) => !allowed.includes(route))) assert.equal(moreRouteAllowed(r, true), false, r);
