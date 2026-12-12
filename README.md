@@ -94,6 +94,26 @@ Captured on a local dev build against live CoinGecko data (Analyst key) on Dec 3
 | ![BONK looks OK](docs/longtail/03-token-check-bonk-looks-ok.png) | ![Token Check card in Swap](docs/longtail/04-swap-token-check-card.png) |
 | ![Extra confirm before a High risk swap](docs/longtail/05-swap-high-risk-confirm.png) | |
 
+## Long Tail hackathon: Solana Survival Radar (built Dec 11 2026)
+
+**"What actually survives on Solana?"** A second, genuinely separate Long Tail project for the **Analytics, Data & Media** track, built Dec 11 2026. Token Check above is the Consumer Apps entry and answers "is this one token a trap?" Survival Radar never grades one token and has no buy or swap action: it is a market-wide data story about launch survival. It is also not the older GeckoTerminal Market/memecoin feed renamed — no GeckoTerminal data feeds it, as core or fallback.
+
+**Live route:** `/survival-radar`, backed by `GET /api/survival-radar`. Code: `src/lib/vela/survival-radar.ts` (pure cohort maths), `src/lib/vela/survival-radar.server.ts` (CoinGecko client), `src/lib/vela/survival-radar-api.server.ts`, `src/components/vela/survival-radar-view.tsx`, `src/routes/survival-radar.tsx`, `src/routes/api/survival-radar.ts`, tests in `src/lib/vela/survival-radar.test.ts`.
+
+### How CoinGecko API is used
+
+CoinGecko on-chain data is the whole product. All calls are server-side to **Megafilter** (`GET /onchain/pools/megafilter`, `networks=solana`, `sort=pool_created_at_desc`, `include=base_token,quote_token,dex,network`), the only documented endpoint with retrospective pool-age filters (`pool_created_hour_min/max`): `new_pools` covers 48 hours with no age filters, and trending/search have no creation-age filter. Megafilter is Analyst plan and above, so a Demo/keyless deployment shows a clean unavailable state and fakes nothing. Setup is the same two server-only variables as Token Check — `COINGECKO_API_KEY` and `COINGECKO_API_PLAN=pro` for paid plans; no real keys in this repo, and the key only ever goes to `api.coingecko.com` / `pro-api.coingecko.com` over https. Every data surface carries CoinGecko attribution. One cold report costs at most 36 calls, cached 30 minutes in memory and at the CDN, with per-IP and cold-build budgets. No wallet data, tracking, or database.
+
+### Methodology and limits
+
+- Predeclared cohorts: pools created about **0–24 hours**, **168–192 hours (7–8 days)** and **720–744 hours (30–31 days)** ago. CoinGecko does not document whether the hour bounds are inclusive.
+- **No liquidity or volume floor** is sent in the denominator queries, so dead pools are not filtered out before counting.
+- Each 24-hour window is split into **six 4-hour slices**; each slice reads at most **2 pages of up to 20 pools**, newest first. A slice ending on a full page is marked truncated. The result is a systematic age-sliced sample — never random, never complete — with sample size, slices, pages and truncation shown per cohort.
+- The denominator is **pools CoinGecko Megafilter still returns** for the stated window, deduped by exact pool address. It is not every Solana launch: CoinGecko guarantees no total count, archive completeness, or retention of inactive pools, and one token can have several pools.
+- States use current data only, and are SolPortal's own labels, not CoinGecko fields. **Alive:** at least $10,000 liquidity and at least $1,000 of 24h volume. **Dead or dormant:** under $1,000 liquidity or under $10 of 24h volume. **Thin:** in between. **Unknown:** liquidity or volume missing. CoinGecko documents no initial liquidity, so no decline-from-launch is calculated.
+- Cohorts are different launch days compared side by side, not the same pools followed over time. Older cohorts can look healthier than reality if dead pools stop being returned; the deterministic insight text says so when the numbers point that way, and never hardcodes "most launches die".
+- Insight over numbers: an alive-share heartline, state shares including unknowns, median liquidity/volume, top-10 liquidity concentration, DEX breakdowns from documented DEX identifiers only (launchpads are never guessed from names or suffixes), a shareable "Today's Long Tail" daily report with copy/share/PNG card, and an explorable sample. Analytics, not financial advice. A single-pool liquidity above $1B is treated as unknown, because CoinGecko CLMM reserves can be implausibly inflated.
+
 ## SOL to GRAM (TON) with partner ref links
 
 Status: **implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set**. This repo does not state whether any given deployment has it set.
