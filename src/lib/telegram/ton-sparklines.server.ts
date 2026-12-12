@@ -33,6 +33,7 @@ import { mapLimited, parseGeckoOhlcv, SPARK_CANDLES, type SparkPoint } from "@/l
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { Redis } from "@upstash/redis";
 import { getRateStore, redisCredentials } from "@/lib/rate-store";
+import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 
 export const TON_SPARK_BATCH_SIZE = 12;
@@ -43,6 +44,9 @@ const MISS_TTL_MS = 10 * 60_000;
 export const TON_SPARK_UPSTREAM_PER_MIN = 24;
 /** Sustained ceiling so junk pools cannot burn the free tier all day; warm pools are cache hits and never spend it. */
 export const TON_SPARK_UPSTREAM_PER_DAY = 12_000;
+/** Per-IP upstream MISSES only (audit 2026-12-12 M2): cache hits are free, one junk-pool script cannot take the shared minute or day. 18/min still lets a cold Market open land most visible graphs, then retryMs paces the rest. */
+export const TON_SPARK_IP_MISS_PER_MIN = 18;
+export const TON_SPARK_IP_MISS_PER_DAY = 600;
 const DEFAULT_COOLDOWN_MS = 60_000;
 const GECKO_TON = "https://api.geckoterminal.com/api/v2/networks/ton";
 
@@ -68,6 +72,7 @@ export function clearTonSparkCache(): void {
   inflight.clear();
   cooldownUntil = 0;
   getRateStore().reset("gecko:ton-spark");
+  getRateStore().reset("upstream:geckoterminal"); getRateStore().reset("upstream:hour:geckoterminal"); getRateStore().reset("upstream:day:geckoterminal");
 }
 
 /**
@@ -126,11 +131,17 @@ const sharedStore: TonSparkStore = {
  * stays per-instance (a shared cooldown flag would need a write on the error
  * path; the shared minute budget already stops the pile-up).
  */
-async function reserveUpstream(now: number): Promise<number> {
+async function reserveUpstream(now: number, ip?: string): Promise<number> {
   const r = await getRateStore().consume(now, [
     { key: "gecko:ton-spark", limit: TON_SPARK_UPSTREAM_PER_MIN, windowMs: 60_000 },
     { key: "gecko:ton-spark:day", limit: TON_SPARK_UPSTREAM_PER_DAY, windowMs: 24 * 60 * 60_000 },
+    ...upstreamBudgetOps("geckoterminal", 1),
+    ...(ip ? [
+      { key: `gecko:ton-spark:ip:${ip}`, limit: TON_SPARK_IP_MISS_PER_MIN, windowMs: 60_000 },
+      { key: `gecko:ton-spark:day:ip:${ip}`, limit: TON_SPARK_IP_MISS_PER_DAY, windowMs: 24 * 60 * 60_000 },
+    ] : []),
   ]);
+  if (!r.ok) noteBudgetDenial("geckoterminal", now);
   return r.ok ? 0 : Math.max(1_000, r.retryAfterSec * 1000);
 }
 
@@ -156,7 +167,7 @@ const defaultDeps: TonSparkDeps = {
   },
 };
 
-export async function loadTonSparklinesDetailed(pools: readonly string[], deps: TonSparkDeps = defaultDeps): Promise<TonSparkResult> {
+export async function loadTonSparklinesDetailed(pools: readonly string[], deps: TonSparkDeps = defaultDeps, ip?: string): Promise<TonSparkResult> {
   const now = deps.now ?? Date.now;
   const wanted = validTonPools(pools).slice(0, TON_SPARK_BATCH_SIZE);
   const sparks: Record<string, SparkPoint[]> = {};
@@ -189,7 +200,7 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
     const jobs = mapLimited(todo, 6, async (pool) => {
       const stale = cache.get(pool)?.points ?? [];
       if (now() < cooldownUntil) return { points: stale, transient: stale.length < 2 }; // 429 hard stop
-      const budgetWait = await reserveUpstream(now());
+      const budgetWait = await reserveUpstream(now(), ip);
       if (budgetWait > 0) { waitMs = Math.max(waitMs, budgetWait); return { points: stale, transient: stale.length < 2 }; }
       try {
         const res = await deps.get(`${GECKO_TON}/pools/${encodeURIComponent(pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=base`);

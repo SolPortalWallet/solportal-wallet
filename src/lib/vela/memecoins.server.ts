@@ -11,6 +11,7 @@ import {
   type MemeFeed,
   type MemeSafety,
 } from "@/lib/vela/memecoins";
+import { requireUpstream } from "@/lib/upstream-budget.server";
 
 /** Free, keyless sources only. */
 const GECKO_NEW_POOLS = "https://api.geckoterminal.com/api/v2/networks/solana/new_pools?include=base_token&page=1";
@@ -41,6 +42,7 @@ async function getJson(url: string, timeoutMs = 7_000): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await requireUpstream(url);
     const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
     if (!res.ok) throw new Error(`http ${res.status}`);
     return await res.json();

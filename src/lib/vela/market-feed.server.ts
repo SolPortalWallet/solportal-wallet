@@ -20,6 +20,7 @@ import { ALL_NETWORK, ALL_NETWORK_PARTS, dexChain, geckoSlug, isNetworkId, merge
 import { TOKENS } from "@/lib/vela/tokens";
 import { isXchainChainId } from "@/lib/vela/xchain-targets";
 import { withTransientRetry } from "@/lib/retry-429.server";
+import { spendUpstream } from "@/lib/upstream-budget.server";
 
 const INSTASWAP_TOKENS = "https://walletlessapi.instaswap.com/tokens";
 const GECKO = "https://api.geckoterminal.com/api/v2/networks";
@@ -65,6 +66,7 @@ export function clearMarketCoinCache(): void {
 async function getJson(url: string, timeoutMs = 5_000): Promise<unknown | null> {
   try {
     const res = await withTransientRetry(async () => {
+      if (!(await spendUpstream(url))) return new Response(null, { status: 403 }); // shared ceiling: no retry, DexScreener/stale fallback
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try { return await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } }); }

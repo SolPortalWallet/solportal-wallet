@@ -44,7 +44,7 @@
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { sleepMs } from "@/lib/retry-429.server";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { coingeckoBudgetOps, noteBudgetDenial, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { fetchNativeUnits } from "@/lib/vela/chain-balance.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { PINNED_JETTONS } from "@/lib/vela/ton-jetton-registry";
@@ -233,13 +233,14 @@ async function loadPrices(coin: string, days: number, deps: Deps, now: number): 
   if (running) return running;
   const job = (async () => {
     // Shared cold budget: CoinGecko Demo is ~10k calls/month across the app.
+    const cfg = coingeckoConfig();
     const rate = await getRateStore().consume(now, [
       { key: "cg:balgraph", limit: 8, windowMs: 60_000 },
       { key: "cg:balgraph:day", limit: 96, windowMs: DAY },
+      ...coingeckoBudgetOps(1, cfg.plan),
     ]);
-    if (!rate.ok) return hit?.points ?? null;
+    if (!rate.ok) { noteBudgetDenial("coingecko", now); return hit?.points ?? null; }
     try {
-      const cfg = coingeckoConfig();
       const res = await (deps.fetch ?? fetch)(`${cfg.baseUrl}/coins/${coin}/market_chart?vs_currency=usd&days=${days}`, { headers: cfg.headers, signal: AbortSignal.timeout(7_000) });
       if (!res.ok) return hit?.points ?? null;
       const points = parsePrices(await res.json().catch(() => null));

@@ -99,24 +99,24 @@ describe("Redis deny cache is scoped to the exact op (M1)", () => {
 });
 
 describe("one IP cannot spend the Toncenter budget (M1)", () => {
-  it("the per-IP counter is shared across tiers: half the minute, a tenth of the day", async () => {
+  it("the per-IP counter is shared across tiers: a third of the minute, a twentieth of the day", async () => {
     const store = new MemoryRateStore();
-    // Switching tiers buys nothing: 45 read + 45 send is this IP's 90.
-    assert.equal((await store.consume(1, toncenterBudgetOps("read", 45, {}, "203.0.113.7"))).ok, true);
-    assert.equal((await store.consume(2, toncenterBudgetOps("send", 45, {}, "203.0.113.7"))).ok, true);
+    // Switching tiers buys nothing: 30 read + 30 send is this IP's 60.
+    assert.equal((await store.consume(1, toncenterBudgetOps("read", 30, {}, "203.0.113.7"))).ok, true);
+    assert.equal((await store.consume(2, toncenterBudgetOps("send", 30, {}, "203.0.113.7"))).ok, true);
     const denied = await store.consume(3, toncenterBudgetOps("send", 1, {}, "203.0.113.7"));
     assert.equal(denied.ok, false);
     assert.equal(denied.failedKey, "upstream:toncenter:ip:203.0.113.7");
-    // The other half of the shared minute is still there for everyone else.
-    assert.equal((await store.consume(4, toncenterBudgetOps("send", 90, {}, "203.0.113.8"))).ok, true);
+    // The rest of the shared minute is still there for everyone else.
+    assert.equal((await store.consume(4, toncenterBudgetOps("send", 60, {}, "203.0.113.8"))).ok, true);
 
     const day = new MemoryRateStore();
     const env = { UPSTREAM_TONCENTER_PER_MIN: "10000", UPSTREAM_TONCENTER_PER_DAY: "1000" };
-    assert.equal((await day.consume(1, toncenterBudgetOps("send", 100, env, "203.0.113.7"))).ok, true);
+    assert.equal((await day.consume(1, toncenterBudgetOps("send", 50, env, "203.0.113.7"))).ok, true);
     const dayDenied = await day.consume(2, toncenterBudgetOps("send", 1, env, "203.0.113.7"));
     assert.equal(dayDenied.ok, false);
     assert.equal(dayDenied.failedKey, "upstream:day:toncenter:ip:203.0.113.7");
-    assert.equal((await day.consume(3, toncenterBudgetOps("send", 100, env, "203.0.113.8"))).ok, true);
+    assert.equal((await day.consume(3, toncenterBudgetOps("send", 50, env, "203.0.113.8"))).ok, true);
   });
 
   it("no IP in the key means no per-IP ops, and shared defaults are unchanged", () => {
@@ -125,7 +125,7 @@ describe("one IP cannot spend the Toncenter budget (M1)", () => {
       ["upstream:toncenter", 180],
       ["upstream:day:toncenter", 60_000],
     ]);
-    assert.deepEqual(toncenterBudgetOps("send", 3, {}, "203.0.113.7").map((o) => o.limit), [180, 60_000, 90, 6_000]);
+    assert.deepEqual(toncenterBudgetOps("send", 3, {}, "203.0.113.7").map((o) => o.limit), [180, 60_000, 60, 3_000]);
   });
 });
 
@@ -186,17 +186,17 @@ describe("send route validates before charging (M1)", () => {
     const ops = fake.calls.find((c) => c.method === "consume")?.ops ?? [];
     const byKey = new Map(ops.map((o) => [o.key, o]));
     assert.equal(byKey.get("upstream:toncenter")?.n, 1);
-    assert.equal(byKey.get("upstream:toncenter:ip:203.0.113.7")?.limit, 90);
-    assert.equal(byKey.get("upstream:day:toncenter:ip:203.0.113.7")?.limit, 6_000);
+    assert.equal(byKey.get("upstream:toncenter:ip:203.0.113.7")?.limit, 60);
+    assert.equal(byKey.get("upstream:day:toncenter:ip:203.0.113.7")?.limit, 3_000);
   });
 
-  it("one IP hammering confirm stops at half the minute, across routes; others still send", async () => {
+  it("one IP hammering confirm stops at a third of the minute, across routes; others still send", async () => {
     setRateStore(new MemoryRateStore());
     const upstream = toncenterFetch();
     const now = 2_000_000;
-    // Confirm costs 3, so 30 polls is this IP's 90 — well under the route's
+    // Confirm costs 3, so 20 polls is this IP's 60 — well under the route's
     // own 60 req/min, which used to allow the whole 180.
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 20; i++) {
       assert.equal((await handleTonSend(sendRequest({ action: "confirm", address: ADDR, baselineLt: "0" }), { fetch: upstream.fetch, now })).status, 200, `poll ${i}`);
     }
     assert.equal((await handleTonSend(sendRequest({ action: "confirm", address: ADDR, baselineLt: "0" }), { fetch: upstream.fetch, now })).status, 429);

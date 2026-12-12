@@ -17,7 +17,7 @@ export async function handleTelegramTonSparklines(request: Request, now = Date.n
   const pools = validTonPools((new URL(request.url).searchParams.get("pools") ?? "").split(","));
   if (!pools.length) return Response.json({ error: "no valid pools" }, { status: 400 });
   if (pools.length > TON_SPARK_BATCH_SIZE) return Response.json({ error: `at most ${TON_SPARK_BATCH_SIZE} pools` }, { status: 400 });
-  const { sparks, retryMs } = await loadTonSparklinesDetailed(pools).catch(() => ({ sparks: {}, retryMs: 5_000 }));
+  const { sparks, retryMs } = await loadTonSparklinesDetailed(pools, undefined, ip).catch(() => ({ sparks: {}, retryMs: 5_000 }));
   const complete = retryMs === 0 && Object.keys(sparks).length === pools.length;
   return Response.json(
     { sparks, retryMs },
