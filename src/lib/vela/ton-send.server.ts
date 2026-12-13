@@ -11,6 +11,7 @@
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
@@ -21,7 +22,7 @@ import { TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBro
 const TIMEOUT_MS = 8_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
-export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; sleep?: (ms: number) => Promise<void> };
 
 async function toncenter(deps: Deps, path: string, body?: unknown, version = "v2"): Promise<{ status: number; json: unknown } | null> {
   const f = deps.fetch ?? fetch;
@@ -277,14 +278,34 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   ]);
   if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
 
+  // State and USDT are sequential read-only calls (Trade review fires one
+  // right after the other), so unpaced they routinely lost to anonymous
+  // Toncenter's ~1 rps 429 — reproduced 2026-12-12, see
+  // toncenter-pacing.server.ts. Pace those two actions and retry a
+  // 429/5xx/network answer at most twice per request, each retry charged
+  // one more send-tier budget unit as it happens (a denied charge stops
+  // the retry, so the budget ceiling is never exceeded and a quiet request
+  // costs exactly what it did before). Broadcast NEVER goes through this
+  // (an ambiguous broadcast is never resent); confirm polls on its own
+  // cadence and the fee estimate is retried by the client.
+  const readDeps: Deps = b.action === "state" || b.action === "usdt"
+    ? {
+        ...deps,
+        fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { // inside the route's 30 s function limit
+          retries: 2,
+          onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("send", 1, process.env, ip))).ok,
+        }),
+      }
+    : deps;
+
   if (b.action === "state" && address) {
-    const own = await account(deps, address);
+    const own = await account(readDeps, address);
     if (!own) return json({ error: "Couldn't read the TON wallet. Try again." }, 502);
-    const seqno = await seqnoOf(deps, address, own.state);
+    const seqno = await seqnoOf(readDeps, address, own.state);
     if (seqno === null) return json({ error: "Couldn't read the TON wallet seqno. Nothing was sent." }, 502);
     let destinationState: TonAccountState | null = null;
     if (destination) {
-      destinationState = (await account(deps, destination))?.state ?? null;
+      destinationState = (await account(readDeps, destination))?.state ?? null;
       if (!destinationState) return json({ error: "Couldn't check the destination. Nothing was sent." }, 502);
     }
     return json({ ...own, seqno, destinationState });
@@ -315,7 +336,7 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     });
   }
   if (b.action === "usdt" && address) {
-    const wallet = await readUsdtWallet(deps, address);
+    const wallet = await readUsdtWallet(readDeps, address);
     if (!wallet) return json({ error: "Couldn't read the USDT balance. Try again." }, 502);
     return json(wallet);
   }

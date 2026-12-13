@@ -27,8 +27,12 @@
  * Derived identity (pool, both vaults, asset order, volatile) is cached in
  * memory for 5 minutes because derivation is deterministic and anonymous
  * Toncenter is ~1 rps; account states, reserves and the estimate are read
- * fresh for every quote. Requests are sequential, never retried, and a 429
- * stops the whole quote immediately. Toncenter remains trusted transport for
+ * fresh for every quote. Requests are sequential and, at the route, paced
+ * past anonymous Toncenter's ~1 rps window with at most three budgeted
+ * 429/5xx/network retries (toncenter-pacing.server.ts — unpaced, the USDT
+ * read right before this quote 429d on the phone 2026-12-12, and this
+ * 6-11 call quote was next); a 429 that survives those retries still stops
+ * the whole quote immediately. Toncenter remains trusted transport for
  * get-methods (same residual as the USDT read); a quote can be
  * understated by a lying RPC, but the signer pins destination/recipient and
  * the reviewed minimum is enforced on-chain by the pool.
@@ -36,6 +40,7 @@
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
   DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_POOL_TYPE_VOLATILE, DEDUST_USDT_VAULT,
@@ -49,7 +54,7 @@ const IDENTITY_TTL_MS = 5 * 60_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 
 export type DedustIdentity = { pool: string; nativeVault: string; usdtVault: string; nativeIndex: 0 | 1; atMs: number };
-export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; cache?: Map<string, DedustIdentity> };
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; cache?: Map<string, DedustIdentity>; sleep?: (ms: number) => Promise<void> };
 const identityCache = new Map<string, DedustIdentity>();
 
 class RateLimited extends Error {}
@@ -241,7 +246,17 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
     ...toncenterBudgetOps("optional", dedustQuoteCost(deps, now), process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
-  const quote = await readDedustQuote(deps, parsed.request, now);
+  // Read-only get-methods, paced like the state/USDT reads before them;
+  // each retry is charged one optional-tier unit as it happens and a denied
+  // charge stops retrying, so a quiet quote costs exactly dedustQuoteCost.
+  const live: Deps = {
+    ...deps,
+    fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { // inside the route's 30 s function limit
+      retries: 3,
+      onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("optional", 1, process.env, ip))).ok,
+    }),
+  };
+  const quote = await readDedustQuote(live, parsed.request, now);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
   if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Nothing was sent." }, 502);
   return json(quote);

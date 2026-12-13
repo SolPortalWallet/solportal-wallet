@@ -43,7 +43,8 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { sleepMs } from "@/lib/retry-429.server";
+import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
+export { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { coingeckoBudgetOps, noteBudgetDenial, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { fetchNativeUnits } from "@/lib/vela/chain-balance.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
@@ -270,78 +271,6 @@ async function byDeadline<T>(job: Promise<T>, deadlineAt: number): Promise<T | n
   try {
     return await Promise.race([job, new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), ms); })]);
   } finally { clearTimeout(timer); }
-}
-
-/**
- * One paced, bounded-retry fetch for EVERY Toncenter call this route makes
- * (phone, 2026-12-11: an empty 0 TON / 0 USDT wallet showed "Graph
- * unavailable"). Live checks that day proved every shape the parsers expect
- * — v3 transactions/jetton transfers for an uninitialized account are
- * `{transactions: [], address_book: {}}` / `{jetton_transfers: [], …}`,
- * v2 balance is `{ok: true, result: "0"}`, the derived USDT wallet is
- * `state: "uninitialized"`, and funded rows carry raw `0:<hex>` accounts,
- * string lt/amount/balances and numeric times — but only when the calls
- * were spaced out. As shipped, the two v3 calls retried once while the TON
- * balance (chain-balance) and the USDT contract reads (ton-send) had no
- * retry and nothing paced the 5-6 sequential calls, each answering in
- * ~0.2-0.8 s, against anonymous Toncenter's ~1 rps tier on shared
- * serverless egress, with Home's balance/history/jetton reads in the same
- * second. ton-history.server.ts records the same failure: "one unretried
- * call routinely lost to a 429". Any one 429 here made the whole graph
- * unavailable, empty wallet included.
- *
- * So: without an API key, Toncenter call starts are spaced past the
- * 1-second window; 429/5xx/network answers retry with a backoff that
- * clears it (a Retry-After over 3 s is respected by not retrying), at most
- * 3 attempts per call and at most 6 retries across the whole request, so
- * the worst case is the base calls (6, or 8 on a 1d request with its two
- * new-wallet probes) + 6 retries = the 12 or 14 units charged below.
- * Read-only GETs and get-methods only — nothing here can send.
- * Each attempt gets a fresh timeout signal (a caller's signal that already
- * timed out would abort every retry instantly). Non-Toncenter URLs
- * (CoinGecko prices) pass through untouched.
- */
-export function pacedToncenterFetch(deps: Deps, deadlineAt = Number.POSITIVE_INFINITY): typeof fetch {
-  const base = deps.fetch ?? fetch;
-  const sleep = deps.sleep ?? sleepMs;
-  const keyed = Boolean((deps.env ?? process.env).TONCENTER_API_KEY?.trim());
-  let lastStart = 0;
-  let retriesLeft = 6;
-  return (async (input: string | URL | Request, init?: RequestInit) => {
-    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!url.startsWith("https://toncenter.com/")) return base(input as never, init);
-    for (let attempt = 0; ; attempt++) {
-      if (!keyed && lastStart) {
-        const wait = lastStart + 1_100 - Date.now();
-        // Never sleep or start a call the budget cannot finish: the callers
-        // all read a throw as unavailable, which beats a function timeout.
-        if (wait > 0) {
-          if (Date.now() + wait >= deadlineAt) throw new Error("ton balance budget");
-          await sleep(wait);
-        }
-      }
-      const remaining = deadlineAt - Date.now();
-      if (remaining <= 0) throw new Error("ton balance budget");
-      lastStart = Date.now();
-      let res: Response;
-      try {
-        res = await base(input as never, { ...init, signal: AbortSignal.timeout(Math.min(8_000, remaining)) });
-      } catch (e) {
-        const backoff = attempt ? 1_800 : 1_200;
-        if (attempt >= 2 || retriesLeft <= 0 || Date.now() + backoff >= deadlineAt) throw e;
-        retriesLeft--;
-        await sleep(backoff);
-        continue;
-      }
-      if (res.status !== 429 && res.status < 500) return res;
-      const retryAfter = Number(res.headers.get("retry-after"));
-      if (Number.isFinite(retryAfter) && retryAfter > 3) return res;
-      const backoff = Math.max(attempt ? 1_800 : 1_200, Number.isFinite(retryAfter) ? retryAfter * 1_000 : 0);
-      if (attempt >= 2 || retriesLeft <= 0 || Date.now() + backoff >= deadlineAt) return res;
-      retriesLeft--;
-      await sleep(backoff);
-    }
-  }) as typeof fetch;
 }
 
 async function toncenter(deps: Deps, path: string): Promise<unknown | null> {
