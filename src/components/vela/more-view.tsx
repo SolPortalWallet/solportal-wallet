@@ -222,7 +222,6 @@ function MoreRoot() {
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   const allActions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void; on: boolean }> = [
-    { label: "Tools for Solana", art: "wallets", icon: WalletCards, tone: "emerald", run: () => setMore("assets"), on: show.assetsEntry },
     { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.buy },
     { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaStake },
     { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.xray },
@@ -234,6 +233,13 @@ function MoreRoot() {
     { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: !telegram },
   ];
   const actions = allActions.filter((a) => a.on);
+  // Dynamic, on tap only: key-handling code stays out of the startup graph and
+  // More itself makes no network read. Locked/private-key wallets open the
+  // read-only page without an address, exactly as the old rows did.
+  const openTonPage = (path: "/ton-nfts" | "/ton-xray") => void (async () => {
+    const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
+    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}` : path);
+  })();
 
   // This root reads the vault itself, so it can mount before its own read lands: in Telegram stay
   // blank until then rather than show a Demo badge, demo profile, Revenue or Erase demo wallet.
@@ -255,7 +261,8 @@ function MoreRoot() {
           <ProfileCard
             name={mainnetName ?? "Mainnet Wallet"}
             address={mainnetVault.address}
-            kindLabel="Mainnet wallet"
+            addressLabel={telegram ? "Solana" : undefined}
+            kindLabel={telegram ? (mainnetVault.kind === "mnemonic" ? "TON wallet in Telegram" : "Private-key wallet · no TON address") : "Mainnet wallet"}
             watching={false}
             switchLabel="Open"
             onSwitch={() => setMore("mainnet")}
@@ -270,6 +277,17 @@ function MoreRoot() {
         />
         )}
 
+        {telegram ? (
+          <section className="mt-6" aria-label="TON tools">
+            <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-[#e0b86a] uppercase">TON tools</h2>
+            <div className="grid grid-cols-2 gap-3">
+              {show.tonXray ? <TonToolCard art="xray" icon={ScanLine} title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
+              {show.jettonCheck ? <TonToolCard art="tokencheck" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
+              {show.tonNfts ? <TonToolCard art="collectibles" icon={Images} title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => openTonPage("/ton-nfts")} /> : null}
+              {show.tonContacts ? <TonToolCard art="wallets" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
+            </div>
+          </section>
+        ) : (
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3 rounded-card border border-line/70 bg-surface/90 px-2 py-4">
           {actions.map((action) => (
             <button
@@ -283,31 +301,13 @@ function MoreRoot() {
             </button>
           ))}
         </div>
+        )}
 
-
-        <SettingsGroup title="Wallet">
-          {show.jettonCheck ? (
-            <SettingsRow art="tokencheck" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} />
-          ) : null}
-          {show.tonContacts ? (
-            <SettingsRow art="wallets" icon={BookUser} tone="gold" title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} />
-          ) : null}
-          {show.tonNfts ? (
-            <SettingsRow art="collectibles" icon={Images} tone="gold" title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => void (async () => { // Dynamic: key-handling code must stay out of the startup graph.
-              const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
-              window.location.assign(m?.kind === "ok" ? `/ton-nfts?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-nfts");
-            })()} />
-          ) : null}
-          {show.tonXray ? (
-            <SettingsRow art="xray" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => void (async () => { // Dynamic: key-handling code must stay out of the startup graph.
-              const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
-              window.location.assign(m?.kind === "ok" ? `/ton-xray?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-xray");
-            })()} />
-          ) : null}
+        <SettingsGroup title={telegram ? "Also in your wallet" : "Wallet"}>
           {show.assetsEntry ? (
             <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
           ) : null}
-          {show.xray ? (
+          {show.xray && !telegram ? (
           <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
           ) : null}
           {show.solanaExtras ? (
@@ -345,7 +345,7 @@ function MoreRoot() {
           {show.invite && referralLinksEnabled() ? (
             <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
           ) : null}
-          {show.tokenCheck ? (
+          {show.tokenCheck && !telegram ? (
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
           ) : null}
           {show.survivalRadar && !telegram ? (
@@ -362,7 +362,7 @@ function MoreRoot() {
           ) : null}
         </SettingsGroup>
 
-        {show.solanaStake || show.buy ? (
+        {!telegram && (show.solanaStake || show.buy) ? (
         <SettingsGroup title="Earn & Buy">
           {show.solanaStake ? (
           <SettingsRow
@@ -486,9 +486,27 @@ function MoreRoot() {
   );
 }
 
+/** One engraved-gold TON destination in Telegram More. Art is the repo's existing More artwork. */
+function TonToolCard({ art, icon, title, subtitle, onClick }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="relative min-h-36 overflow-hidden rounded-card border border-[#e0b86a]/35 p-4 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.14)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]"
+      style={{ background: "linear-gradient(145deg, #262014 0%, #171410 58%, #1d1a14 100%)" }}
+    >
+      <span aria-hidden className="pointer-events-none absolute -top-12 -right-10 size-32 rounded-full" style={{ background: "radial-gradient(circle, rgb(224 184 106 / 0.20) 0%, transparent 70%)" }} />
+      <span className="relative block"><IconTile icon={icon} tone="gold" size="lg" art={art} /></span>
+      <span className="relative mt-3 block text-[16px] leading-tight font-semibold tracking-tight">{title}</span>
+      <span className="relative mt-1 block text-xs leading-snug text-muted">{subtitle}</span>
+    </button>
+  );
+}
+
 function ProfileCard({
   name,
   address,
+  addressLabel,
   kindLabel,
   watching,
   onSwitch,
@@ -496,6 +514,7 @@ function ProfileCard({
 }: {
   name: string;
   address: string;
+  addressLabel?: string;
   kindLabel: string | null;
   watching: boolean;
   onSwitch: () => void;
@@ -546,9 +565,10 @@ function ProfileCard({
           <button
             type="button"
             onClick={() => void copy()}
-            aria-label="Copy address"
+            aria-label={addressLabel ? `Copy ${addressLabel} address` : "Copy address"}
             className="mt-0.5 inline-flex items-center gap-1.5 rounded-md font-mono text-xs text-muted active:text-fg"
           >
+            {addressLabel ? <span className="font-sans">{addressLabel}</span> : null}
             {address ? shortAddr(address) : "No address"}
             {copied ? <Check className="size-3.5 text-emerald-300" aria-hidden /> : <Copy className="size-3.5" aria-hidden />}
             {copied ? <span className="font-sans text-emerald-300">Copied</span> : null}
