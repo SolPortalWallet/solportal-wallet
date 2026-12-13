@@ -36,7 +36,9 @@ import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
 import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
 import { TonCoinChart } from "@/components/vela/ton-coin-chart";
-import { tradableJetton, type DedustDirection } from "@/lib/vela/mainnet-core";
+import { tradableJetton, type DedustDirection, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { coinDeepLink, coinLinkOpening } from "@/lib/telegram/coin-link";
+import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
@@ -198,8 +200,8 @@ function TonMarketDivider() {
   );
 }
 
-export function TelegramMarketView() {
-  return <TelegramMarket network="ton" />;
+export function TelegramMarketView({ coinLinkId = null, onCoinLinkConsumed }: { coinLinkId?: TradableJettonId | null; onCoinLinkConsumed?: () => void } = {}) {
+  return <TelegramMarket network="ton" coinLinkId={coinLinkId} onCoinLinkConsumed={onCoinLinkConsumed} />;
 }
 
 /** Solana prices, secondary: only opened from Tools for Solana, never a tab or a Home banner. */
@@ -213,7 +215,7 @@ export function TelegramSolanaMarketPage() {
   );
 }
 
-function TelegramMarket({ network, embedded = false }: { network: TelegramMarketNetwork; embedded?: boolean }) {
+function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLinkConsumed }: { network: TelegramMarketNetwork; embedded?: boolean; coinLinkId?: TradableJettonId | null; onCoinLinkConsumed?: () => void }) {
   const [tab, setTab] = useState<MarketTab>("trending");
   const [sort, setSort] = useState<MarketSortKey>("popularity");
   const [query, setQuery] = useState("");
@@ -235,6 +237,20 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   // TON tab only, from this same loaded feed; searching, stale and
   // unavailable states get no banner (lib/telegram/market.ts).
   const banner = network === "ton" ? tonMarketBannerCoin(feed?.coins ?? [], feed, query) : null;
+
+  // Partner coin link: once the feed settles, open the exact pinned row
+  // (local id only, honest blanks on a miss) and consume the intent for
+  // this page load. No quote happens until the user's own tap.
+  useEffect(() => {
+    if (network !== "ton" || !coinLinkId) return;
+    const opening = coinLinkOpening(telegramMarketCoins(feed?.coins ?? [], "ton"), coinLinkId, loading, tradableJettonIdForCoin);
+    if (opening.kind === "wait") return;
+    if (opening.kind === "open") {
+      setQuery("");
+      setReadOnly(opening.row);
+    }
+    onCoinLinkConsumed?.();
+  }, [network, coinLinkId, feed, loading, onCoinLinkConsumed]);
 
   function open(coin: MarketCoin) {
     const action = telegramMarketAction(coin);
@@ -396,6 +412,7 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
   const tradeId = tradableJettonIdForCoin(coin);
   const entry = tradableJetton(tradeId);
   const [direction, setDirection] = useState<DedustDirection | null>(null);
+  const [linkCopied, setLinkCopied] = useState<"copied" | "failed" | null>(null);
   const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   const change = coin.change24hPct;
   const units = tradeId ? holdings?.[tradeId] : undefined;
@@ -466,6 +483,16 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
             {coin.address?.length === 48 ? (
               <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
                 Jetton Check
+              </button>
+            ) : null}
+            {tradeId ? (
+              <button
+                type="button"
+                data-testid="ton-coin-copy-link"
+                onClick={() => void copyTextNow(coinDeepLink(tradeId)).then((ok) => setLinkCopied(ok ? "copied" : "failed"))}
+                className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a]/70 font-black text-[#e0b86a]"
+              >
+                {linkCopied === "copied" ? "Link copied" : linkCopied === "failed" ? "Copy failed — try again" : "Copy coin link"}
               </button>
             ) : null}
             {tradeId ? (

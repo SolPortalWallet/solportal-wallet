@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
 import { Blueprint } from "@/components/vela/blueprint";
 import { BrowserView } from "@/components/vela/browser-view";
@@ -16,13 +16,17 @@ import { useVela, type Tab } from "@/lib/vela/store";
 import { appGate, mainnetVaultPresent, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
-import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab } from "@/lib/telegram/mode";
+import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
+import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
+import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
 // TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
 // the host, the bridge client or its session crypto.
 const TonConnectHost = lazyWithReload(() => import("@/components/vela/ton-connect-host"));
+// Wallet state for a pending partner coin link, same on-demand rule.
+const TonCoinLinkGate = lazyWithReload(() => import("@/components/vela/ton-coin-link-gate"));
 
 const TABS: Array<{ id: Tab; label: string; icon: typeof Wallet }> = [
   { id: "home", label: "Home", icon: Wallet },
@@ -66,6 +70,25 @@ export function VelaApp() {
   // Telegram before the vault list has been read at all: blank, so neither set up nor the app flashes.
   const blank = telegram && vaultHint === null && !net.ready;
 
+  // Partner coin link (lib/telegram/coin-link.ts): the intent comes only
+  // from the signed, server-verified start_param, lives in page-load
+  // memory, waits through set up / locked / private-key states, then
+  // opens Market once. Nothing is stored or tracked.
+  const coinIntent = telegram && telegramSigning ? coinLinkIdFromSignedStartParam(telegramSigning.startParam) : null;
+  const [coinWallet, setCoinWallet] = useState<TonWalletState>("loading");
+  const [coinDelivered, setCoinDelivered] = useState(false);
+  const [coinConsumed, setCoinConsumed] = useState(false);
+  const coinNavigated = useRef(false);
+  const consumeCoinLink = useCallback(() => setCoinConsumed(true), []);
+  useEffect(() => {
+    if (coinNavigated.current) return;
+    if (coinLinkStep({ intent: coinIntent, consumed: coinConsumed, inApp, wallet: coinWallet }) !== "open") return;
+    coinNavigated.current = true;
+    setCoinDelivered(true);
+    setTab("market");
+  }, [coinIntent, coinConsumed, inApp, coinWallet, setTab]);
+  const coinLinkId = coinDelivered && !coinConsumed && coinWallet === "ready" ? coinIntent : null;
+
   useEffect(() => {
     void useVela.persist.rehydrate();
   }, []);
@@ -87,7 +110,7 @@ export function VelaApp() {
           {blank ? (
             <div className="px-5 pt-5 pb-6" />
           ) : inApp ? (
-            <WalletBody tab={shownTab} telegram={telegram} swapFromAssets={telegram && shownTab === "swap"} />
+            <WalletBody tab={shownTab} telegram={telegram} swapFromAssets={telegram && shownTab === "swap"} coinLinkId={coinLinkId} onCoinLinkConsumed={consumeCoinLink} />
           ) : gate === "telegram-setup" ? (
             <TelegramOnboarding />
           ) : (
@@ -102,6 +125,11 @@ export function VelaApp() {
         {telegram && telegramSigning && inApp ? (
           <Suspense fallback={null}>
             <TonConnectHost />
+          </Suspense>
+        ) : null}
+        {coinIntent && !coinConsumed ? (
+          <Suspense fallback={null}>
+            <TonCoinLinkGate onWallet={setCoinWallet} />
           </Suspense>
         ) : null}
         {toast ? (
@@ -120,12 +148,12 @@ export function VelaApp() {
   );
 }
 
-function WalletBody({ tab, telegram = false, swapFromAssets = false }: { tab: Tab; telegram?: boolean; swapFromAssets?: boolean }) {
+function WalletBody({ tab, telegram = false, swapFromAssets = false, coinLinkId = null, onCoinLinkConsumed }: { tab: Tab; telegram?: boolean; swapFromAssets?: boolean; coinLinkId?: TradableJettonId | null; onCoinLinkConsumed?: () => void }) {
   if (tab === "home") return <HomeView />;
   if (tab === "explore") return <ExploreView />;
   if (tab === "swap" && swapFromAssets) return <AssetsSwap />;
   if (tab === "swap") return <SwapView />;
-  if (tab === "market") return telegram ? <TelegramMarketView /> : <MarketView />;
+  if (tab === "market") return telegram ? <TelegramMarketView coinLinkId={coinLinkId} onCoinLinkConsumed={onCoinLinkConsumed} /> : <MarketView />;
   return <MoreView />;
 }
 
