@@ -151,8 +151,10 @@ describe("telegram expanded TON market", () => {
     assert.equal(jettons.length, 2);
     assert.equal(jettons[0]?.priceUsd, 0.0000000051); // most liquid pool
     assert.equal(jettons[0]?.rank, 0); // earlier source rank
-    assert.equal(telegramMarketCoins(jettons, "ton").length, 5); // 2 feed rows + the 3 pinned tradable rows
-    assert.equal(searchTelegramMarket(jettons, EQ)[0]?.address, UQ); // any encoding finds it
+    const listed = telegramMarketCoins(jettons, "ton");
+    assert.equal(listed.length, 9); // native GRAM + the 8 pinned tradable rows only
+    assert.ok(listed.every((c) => c.address !== EQ && c.address !== UQ && c.address !== RAW && c.address !== "EQother"));
+    assert.equal(searchTelegramMarket(jettons, EQ)[0]?.address, UQ); // feed search itself still matches any encoding
     assert.equal(searchTelegramMarket(jettons, RAW).length, 1);
   });
 

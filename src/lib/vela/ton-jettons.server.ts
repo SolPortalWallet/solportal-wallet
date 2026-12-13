@@ -4,7 +4,7 @@
  * history for the wallet's own TON address, through Toncenter v3 (anonymous tier
  * 1 rps; the existing optional TONCENTER_API_KEY is read if set, never added).
  *   /jetton/wallets?owner_address=…&exclude_zero_balance=true  (unverified rows)
- *   /jetton/transfers?owner_address=…&jetton_master=<pinned>   (per registry entry)
+ *   /jetton/transfers?owner_address=…&jetton_master=<pinned>   (JETTON_HISTORY_IDS only)
  * Proxied so the page CSP stays as it is, one short cache serves everyone, and
  * addresses are not logged or tracked. The indexer is display-only: nothing here
  * can send, price into a total, or promote a symbol to an identity (ton-jettons.ts).
@@ -21,6 +21,7 @@ import { clientIp } from "@/lib/vela/xchain.server";
 import { PINNED_JETTONS } from "@/lib/vela/ton-jetton-registry";
 import {
   MAX_JETTON_HISTORY,
+  JETTON_HISTORY_IDS,
   MAX_OTHER_JETTONS,
   parseOtherJettons,
   parsePinnedJettonHoldings,
@@ -38,7 +39,7 @@ export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<strin
 export type TonJettonsServerReply = {
   other: OtherJetton[] | null;
   history: JettonTransfer[] | null;
-  /** Non-zero NOT/DOGS display balances from the same wallets answer; no extra read. */
+  /** Non-zero pinned non-USDT display balances from the same wallets answer; no extra read. */
   pinned: PinnedJettonHoldings | null;
   at: number;
 };
@@ -69,13 +70,15 @@ export async function fetchTonJettons(
     `jetton/wallets?owner_address=${owner}&exclude_zero_balance=true&limit=100&offset=0`,
   );
   const other = wallets === null ? null : parseOtherJettons(wallets, address, MAX_OTHER_JETTONS);
-  // Same answer, second parser: NOT/DOGS display holdings cost no extra
+  // Same answer, second parser: pinned display holdings cost no extra
   // Toncenter call and no extra budget charge.
   const pinned = wallets === null ? null : parsePinnedJettonHoldings(wallets, address);
-  // History only for pinned masters, formatted with registry decimals in the UI.
-  // If any pinned read fails the whole history is unavailable rather than partial.
+  // History only for JETTON_HISTORY_IDS (never the whole registry: each
+  // entry is an automatic Toncenter read, and the budget test sums them),
+  // formatted with registry decimals in the UI. If any read fails the
+  // whole history is unavailable rather than partial.
   let history: JettonTransfer[] | null = [];
-  for (const entry of PINNED_JETTONS) {
+  for (const entry of PINNED_JETTONS.filter((e) => JETTON_HISTORY_IDS.includes(e.id as (typeof JETTON_HISTORY_IDS)[number]))) {
     const json = await toncenterV3(
       deps,
       `jetton/transfers?owner_address=${owner}&jetton_master=${encodeURIComponent(entry.master)}&limit=${MAX_JETTON_HISTORY}&offset=0&sort=desc`,
@@ -121,11 +124,12 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
   const rate = await getRateStore().consume(now, [
     { key: "tonjettons:global", limit: 300, windowMs: 60_000 },
     { key: `tonjettons:${ip}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + PINNED_JETTONS.length, process.env, ip),
+    ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + JETTON_HISTORY_IDS.length, process.env, ip),
   ]);
   if (!rate.ok)
     return json({ other: null, history: null, pinned: null, at: now } satisfies TonJettonsServerReply);
-  // Three pinned entries = four sequential reads; space them past anonymous
+  // Three history entries = four sequential reads, however many coins are
+  // pinned; space them past anonymous
   // Toncenter's 1 rps window (#216 pacing, no retries so the budget charge
   // above stays exact — a 429 still reads unavailable, never a loop).
   const reply = await fetchTonJettons(address, { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { retries: 0 }) });

@@ -1,4 +1,4 @@
-> **Superseded.** #215 shipped Telegram-only TON/USDT trading and the liquid-jettons PR adds NOT/DOGS (id-keyed table in `mainnet-core.ts`, evidence in `docs/ton-jetton-registry.md`). This file is the historical quotes-only record; its caps and status below are stale.
+> **Superseded.** #215 shipped Telegram-only TON/USDT trading and liquid-jettons work added NOT/DOGS and then FISH/UTYA/DUREV/Mittens/Yoda (id-keyed table in `mainnet-core.ts`, evidence in `docs/ton-jetton-registry.md`). This file is the historical quotes-only record; its caps and status below are stale.
 
 # DeDust GRAM ↔ USDT — quotes only
 

@@ -19,6 +19,7 @@ import type { VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { WrongPasswordError } from "../../../extension/src/shared/vault-error.ts";
 import { MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, OVER_CAP_MESSAGE, OVER_SEND_CAP_MESSAGE } from "../../../extension/src/shared/networks.ts";
 import { newPasswordProblem } from "../../../extension/src/shared/password-strength.ts";
+import type { JettonWalletLayout } from "./ton-usdt-wallet.ts";
 
 // Key derivation, import parsing and vault records live in mainnet-vault.ts (keystore chunk).
 // This module stays free of key-handling code so UI loaded at startup can use its constants.
@@ -395,14 +396,29 @@ export function quizWrongMessage(position: number): string {
  * TON side at review), the library wallet code's behaviour was not audited,
  * get_jetton_data reads mintable=true with NO admin address (not described
  * as unmintable), and no project page naming the contract was found, so
- * identity is triangulated. Nothing here is safe or audited; a pin is an
- * identity, not an endorsement. PX / DUST / LABR stay view-only.
+ * identity is triangulated. FISH, UTYA, DUREV, Mittens and Yoda
+ * (2026-12-13 UTC, same read-only method; docs/ton-jetton-registry.md):
+ * tonkeeper/ton-assets commit d630895c30a2d2adcfcc389bc6945b72ccac9c15,
+ * factory-derived volatile pools (assets exactly native + master, vault
+ * is_ready, 0.25% fee), 9 decimals, thin pools. Every one FAILED the
+ * status4 layout on all four wallet vectors and matched the explicit
+ * standard-code-ref variant (balance:Coins=0, owner, master,
+ * ^wallet_code) on all four, so the layout is a pinned per-entry field
+ * and an unknown one throws — never a silent fallback. All five read
+ * mintable=true with the ZERO address as admin (not addr_none, and not
+ * described as "no admin" or unmintable); wallet-code behaviour was not
+ * audited; identity gaps (Mittens TonAPI whitelist unproven after a 429,
+ * no independently extracted contract page for every coin, Yoda
+ * franchise-name IP caution) are recorded in the registry doc, not
+ * backfilled. Nothing here is safe or audited; a pin is an identity, not
+ * an endorsement. PX / SCALE-DUST / LABR and the rest of the rejected
+ * list stay untradable.
  */
 export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
 export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
 
 export type DedustDirection = "TON_TO_JETTON" | "JETTON_TO_TON";
-export type TradableJettonId = "usdt" | "not" | "dogs";
+export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda";
 
 export type TradableJetton = {
   id: TradableJettonId;
@@ -420,6 +436,8 @@ export type TradableJetton = {
   capReviewDate: string;
   walletCodeHex: string;
   walletCodeHash: string;
+  /** Proven initial-data layout, from this table only (ton-usdt-wallet.ts). */
+  walletLayout: JettonWalletLayout;
   /** Thin/volatile non-stable pool: the panel warns before any buy. */
   thin: boolean;
 };
@@ -435,10 +453,36 @@ export type TradableJetton = {
  * 25 GRAM about 938,134, cap 900,000 (about 24.0 GRAM). Price falls and a
  * full buy may need two sells; price rises and the cap exceeds its review
  * value — per-trade caps bound one mistake, not total exposure, and there
- * is no price oracle in the signer, ever. USDT is byte-for-byte the #215
+ * is no price oracle in the signer, ever. The 2026-12-13 five, same rule
+ * at their exact review reserves (docs/ton-jetton-registry.md): FISH
+ * 8,000,000,000 (about 22.72 GRAM at spot; the cap is 8e18 units, below
+ * 2^64, while the pool's jetton reserve itself exceeds 2^64 — all
+ * reserve/quote math stays BigInt), UTYA 1,000 (22.80), DUREV 7,000
+ * (24.29), Mittens 200,000 (22.90), Yoda 45,000 (23.78). Mittens'
+ * 8,037 GRAM review reserve is slightly below NOT's 8,802, said plainly
+ * in the doc; its 24h pool volume was above DOGS' in the same snapshot.
+ * USDT is byte-for-byte the #215
  * entry (25 units, Tether code cell; tests cross-check it against
  * ton-usdt-wallet.ts so the two spellings can never drift).
  */
+/**
+ * Shared jetton-wallet code cells, one constant each so entries sharing a
+ * cell can never drift apart. NOT/DOGS: one library-reference cell.
+ * FISH/UTYA/Mittens: the beb068 cell (819-byte BoC); DUREV/Yoda: the
+ * different a760 cell (836 bytes) — identical initial data does not prove
+ * identical transfer behaviour, and neither was audited. Each came from
+ * its masters' own get_jetton_data; derivation hash-checks before use.
+ */
+const NOT_DOGS_WALLET_CODE = { hex: "b5ee9c7241010101002300084202ba2918c8947e9b25af9ac1b883357754173e5812f807a3d6e642a14709595395237ae3c3", hash: "8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de" } as const;
+const BEB068_WALLET_CODE = {
+  hex: "b5ee9c7241021101000323000114ff00f4a413f4bcf2c80b0102016202100202cc03060201d4040500c30831c02497c138007434c0c05c6c2544d7c0fc03383e903e900c7e800c5c75c87e800c7e800c1cea6d0000b4c7e08403e29fa954882ea54c4d167c0278208405e3514654882ea58c511100fc02b80d60841657c1ef2ea4d67c02f817c12103fcbc2000113e910c1c2ebcb85360020120070f020120080a01f1503d33ffa00fa4021f001ed44d0fa00fa40fa40d4305136a1522ac705f2e2c128c2fff2e2c254344270542013541403c85004fa0258cf1601cf16ccc922c8cb0112f400f400cb00c920f9007074c8cb02ca07cbffc9d004fa40f40431fa0020d749c200f2e2c4778018c8cb055008cf1670fa0217cb6b13cc809009e8210178d4519c8cb1f19cb3f5007fa0222cf165006cf1625fa025003cf16c95005cc2391729171e25008a813a08209c9c380a014bcf2e2c504c98040fb001023c85004fa0258cf1601cf16ccc9ed540201200b0e02f73b51343e803e903e90350c0234cffe80145468017e903e9014d6f1c1551cdb5c150804d50500f214013e809633c58073c5b33248b232c044bd003d0032c0327e401c1d3232c0b281f2fff274140371c1472c7cb8b0c2be80146a2860822625a019ad822860822625a028062849e5c412440e0dd7c138c34975c2c0600c0d00705279a018a182107362d09cc8cb1f5230cb3f58fa025007cf165007cf16c9718010c8cb0524cf165006fa0215cb6a14ccc971fb0010241023007cc30023c200b08e218210d53276db708010c8cb055008cf165004fa0216cb6a12cb1f12cb3fc972fb0093356c21e203c85004fa0258cf1601cf16ccc9ed5400d73b51343e803e903e90350c01f4cffe803e900c145468549271c17cb8b049f0bffcb8b08160824c4b402805af3cb8b0e0841ef765f7b232c7c572cfd400fe8088b3c58073c5b25c60063232c14933c59c3e80b2dab33260103ec01004f214013e809633c58073c5b3327b55200083d40106b90f6a2687d007d207d206a1802698fc1080bc6a28ca9105d41083deecbef09dd0958f97162e99f98fd001809d02811e428027d012c678b00e78b6664f6aa4001ba0f605da89a1f401f481f481a861bb5c4775",
+  hash: "beb0683ebeb8927fe9fc8ec0a18bc7dd17899689825a121eab46c5a3a860d0ce",
+} as const;
+const A760_WALLET_CODE = {
+  hex: "b5ee9c7241021201000334000114ff00f4a413f4bcf2c80b0102016202110202cc03060201d4040500c30831c02497c138007434c0c05c6c2544d7c0fc02f83e903e900c7e800c5c75c87e800c7e800c1cea6d0000b4c7e08403e29fa954882ea54c4d167c0238208405e3514654882ea58c511100fc02780d60841657c1ef2ea4d67c02b817c12103fcbc2000113e910c1c2ebcb85360020148070e020120080a01f100f4cffe803e90087c007b51343e803e903e90350c144da8548ab1c17cb8b04a30bffcb8b0950d109c150804d50500f214013e809633c58073c5b33248b232c044bd003d0032c032483e401c1d3232c0b281f2fff274013e903d010c7e800835d270803cb8b11de0063232c1540233c59c3e8085f2dac4f3200900ae8210178d4519c8cb1f19cb3f5007fa0222cf165006cf1625fa025003cf16c95005cc2391729171e25008a813a08208e4e1c0aa008208989680a0a014bcf2e2c504c98040fb001023c85004fa0258cf1601cf16ccc9ed5403f73b51343e803e903e90350c0234cffe80145468017e903e9014d6f1c1551cdb5c150804d50500f214013e809633c58073c5b33248b232c044bd003d0032c0327e401c1d3232c0b281f2fff274140371c1472c7cb8b0c2be80146a2860822625a020822625a004ad8228608239387028062849f8c3c975c2c070c008e00b0c0d00705279a018a182107362d09cc8cb1f5230cb3f58fa025007cf165007cf16c9718010c8cb0524cf165006fa0215cb6a14ccc971fb0010241023000e10491038375f040076c200b08e218210d53276db708010c8cb055008cf165004fa0216cb6a12cb1f12cb3fc972fb0093356c21e203c85004fa0258cf1601cf16ccc9ed540201200f1000db3b51343e803e903e90350c01f4cffe803e900c145468549271c17cb8b049f0bffcb8b0a0823938702a8005a805af3cb8b0e0841ef765f7b232c7c572cfd400fe8088b3c58073c5b25c60063232c14933c59c3e80b2dab33260103ec01004f214013e809633c58073c5b3327b55200083200835c87b51343e803e903e90350c0134c7e08405e3514654882ea0841ef765f784ee84ac7cb8b174cfcc7e800c04e81408f214013e809633c58073c5b3327b5520001ba0f605da89a1f401f481f481a861f0a7d84b",
+  hash: "a760d629d5343e76d045017d9dc216fc8a307a8377815feb2b0a5c490e733486",
+} as const;
+
 export const TRADABLE_JETTONS: readonly TradableJetton[] = [
   {
     id: "usdt", symbol: "USDT", name: "Tether USD",
@@ -448,7 +492,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonCapUnits: 25_000_000n, jettonCapText: "25", capReviewDate: "2026-12-12",
     walletCodeHex: "b5ee9c72010101010023000842028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
     walletCodeHash: "89468f02c78e570802e39979c8516fc38df07ea76a48357e0536f2ba7b3ee37b",
-    thin: false,
+    walletLayout: "status4", thin: false,
   },
   {
     id: "not", symbol: "NOT", name: "Notcoin",
@@ -456,9 +500,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     pool: "EQCUhnOllvxtLDEj3_9k0yMeTQ4Wv6rFBtXr2wnzKzucZeER",
     jettonVault: "EQAJxbmwhwJw-FomFlt1RYukdeTltiCmWlsurQsQMRJhZfdB",
     jettonCapUnits: 80_000_000_000_000n, jettonCapText: "80,000", capReviewDate: "2026-12-13",
-    walletCodeHex: "b5ee9c7241010101002300084202ba2918c8947e9b25af9ac1b883357754173e5812f807a3d6e642a14709595395237ae3c3",
-    walletCodeHash: "8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de",
-    thin: true,
+    walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    walletLayout: "status4", thin: true,
   },
   {
     id: "dogs", symbol: "DOGS", name: "Dogs",
@@ -466,9 +509,53 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     pool: "EQBjB_2TLdpOhhj25F_gYmM6fMb8hbI3rx-EA4g_ALr9O0RJ",
     jettonVault: "EQDK7GXQoAL5so_kUhe-pjl7GqXM2S_-rJcnEOPXIvjRu5Ii",
     jettonCapUnits: 900_000_000_000_000n, jettonCapText: "900,000", capReviewDate: "2026-12-13",
-    walletCodeHex: "b5ee9c7241010101002300084202ba2918c8947e9b25af9ac1b883357754173e5812f807a3d6e642a14709595395237ae3c3",
-    walletCodeHash: "8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de",
-    thin: true,
+    walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    walletLayout: "status4", thin: true,
+  },
+  {
+    id: "fish", symbol: "FISH", name: "TON FISH MEMECOIN",
+    master: "EQATcUc69sGSCCMSadsVUKdGwM1BMKS-HKCWGPk60xZGgwsK", decimals: 9,
+    pool: "EQBhi3261F0w9I3wqLv3AMuGGB6U-G7666rPMnDALHfUb767",
+    jettonVault: "EQA7_udkPzrx4FwrrEwlZ9jk5OrQBMJZO1MOGxHJxJGsIaLZ",
+    jettonCapUnits: 8000000000000000000n, jettonCapText: "8,000,000,000", capReviewDate: "2026-12-13",
+    walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    walletLayout: "standard-code-ref", thin: true,
+  },
+  {
+    id: "utya", symbol: "UTYA", name: "Utya",
+    master: "EQBaCgUwOoc6gHCNln_oJzb0mVs79YG7wYoavh-o1ItaneLA", decimals: 9,
+    pool: "EQAfBh_H7aVslVbzQNrx6js37dQZz10uAp8uikQwFbd3aUvM",
+    jettonVault: "EQCnCOnsb2G_I_2Wsmsi1XnGDVH7Y12XjpIdCnT7WSlqNj3u",
+    jettonCapUnits: 1000000000000n, jettonCapText: "1,000", capReviewDate: "2026-12-13",
+    walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    walletLayout: "standard-code-ref", thin: true,
+  },
+  {
+    id: "durev", symbol: "DUREV", name: "povel durev",
+    master: "EQB02DJ0cdUD4iQDRbBv4aYG3htePHBRK1tGeRtCnatescK0", decimals: 9,
+    pool: "EQCCsJOGdUdSGq0ambJFgSptdHfDPkaQlKlLIKTqtazhhcps",
+    jettonVault: "EQB_0ZmfV8bFhm_J_2tcNvdTuOCGT2i_t4FrTArZhXyxizoW",
+    jettonCapUnits: 7000000000000n, jettonCapText: "7,000", capReviewDate: "2026-12-13",
+    walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
+    walletLayout: "standard-code-ref", thin: true,
+  },
+  {
+    id: "mittens", symbol: "Mittens", name: "Telegram's Cat",
+    master: "EQBwy-wJ-wCqh0mfJHoWjmulJ0oIRKEJJt75ULyrJNPcnn5z", decimals: 9,
+    pool: "EQACB70wbAjxLIersc1YwNMsoB4Conx2Yb50bC4LXuWqrHt3",
+    jettonVault: "EQBUeOcBJgpm4sbtvaVt6-030UlgloHRuM27Qnbrn6dVpzgg",
+    jettonCapUnits: 200000000000000n, jettonCapText: "200,000", capReviewDate: "2026-12-13",
+    walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    walletLayout: "standard-code-ref", thin: true,
+  },
+  {
+    id: "yoda", symbol: "Yoda", name: "Baby Yoda",
+    master: "EQC7vuKEYLdC72YhUWt3AUVA-Oi66Q1DxTHXH7r6pXaV50j7", decimals: 9,
+    pool: "EQBjBklMBO8hh8cFSeyVNB0GEimYOO9IZ6WDLXjuL45Dsbxu",
+    jettonVault: "EQCTRA6xPsdt447xfLgJEs12SQ7KOlb9oZ4R1pH0R-4qx6SN",
+    jettonCapUnits: 45000000000000n, jettonCapText: "45,000", capReviewDate: "2026-12-13",
+    walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
+    walletLayout: "standard-code-ref", thin: true,
   },
 ];
 

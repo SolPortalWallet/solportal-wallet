@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * POST /api/dedust-quote: DeDust TON <-> pinned jetton (USDT/NOT/DOGS) quotes for the Telegram
+ * POST /api/dedust-quote: DeDust TON <-> pinned jetton quotes for the Telegram
  * trade panel. Read-only Toncenter get-methods; no signing, no swap message, no
  * broadcast here (the device signer builds it from pins), no wallet address
  * accepted or needed, no tracking, no new env

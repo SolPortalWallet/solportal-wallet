@@ -111,6 +111,9 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   if(x.indexerScam)risk(2,"Toncenter's indexer flags this master as scam.");
   if(x.copycatWarning)risk(2,"It uses a USDT/Tether name but is not SolPortal's pinned official USDT master.");
   if(x.officialPinned)reasons.push("This is the pinned official USDT master. Issuer mint/admin controls are expected for USDT.");
+  // Zero-address admin is not addr_none and not "no admin": the flag stays
+  // mintable and the code is unchecked, so it still scores — honestly worded.
+  else if(x.mintable&&x.admin&&tonAddressIdentity(x.admin)===`0:${"0".repeat(64)}`)risk(1,"The contract says mintable=true with the zero address as admin (not addr_none). Jetton Check does not read the contract code, so what that allows is unproven here.");
   else if(x.mintable&&x.admin)risk(1,"An admin can mint more supply.");
   else if(x.mintable)risk(1,"The contract says it is mintable.");
   // Admin present but not mintable still scores (M-A2): with no contract-code

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy for DeDust TON <-> pinned jetton quotes (USDT, NOT, DOGS). Nothing here signs or
+ * Pure policy for DeDust TON <-> pinned jetton quotes. Nothing here signs or
  * broadcasts: the keystore signer (mainnet-multichain.ts) builds the one swap
  * message from pins, and ton-trade-client.ts re-quotes before asking it to.
  *
@@ -29,7 +29,7 @@ export const QUOTE_SLIPPAGE_MAX_BPS = DEDUST_SLIPPAGE_MAX_BPS;
 export const QUOTE_MAX_INPUT_RESERVE_BPS = 100n;
 /**
  * Lying-quote bounds (adversarial review 2026-12-12). The pinned pools' real
- * fees are 0.10% (USDT) and 0.25% (NOT/DOGS, read on-chain 2026-12-13) and
+ * fees are 0.10% (USDT) and 0.25% (every other pin, read on-chain 2026-12-13) and
  * an input capped at 1% of its reserve cannot move a
  * constant-product pool more than about 99 bps, so a fee over 1% of the input
  * or an estimate more than 200 bps from the after-fee spot rate on the SAME
@@ -66,7 +66,7 @@ export function parseDedustQuoteRequest(input: unknown): { ok: true; request: De
   if (!b || typeof b !== "object") return { ok: false, error: "Bad request." };
   const entry = tradableJetton(b.jettonId);
   if (!entry || (b.direction !== "TON_TO_JETTON" && b.direction !== "JETTON_TO_TON"))
-    return { ok: false, error: "Only GRAM with USDT, NOT or DOGS quotes are available. Reload the app if this keeps happening." };
+    return { ok: false, error: "Quotes are only for GRAM with a coin SolPortal trades. Reload the app if this keeps happening." };
   if (typeof b.amountUnits !== "string" || !/^\d{1,20}$/.test(b.amountUnits)) return { ok: false, error: "Enter an amount." };
   const amountIn = BigInt(b.amountUnits);
   if (amountIn <= 0n) return { ok: false, error: "Enter an amount above zero." };

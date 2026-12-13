@@ -25,6 +25,7 @@ import {
   telegramMarketStatus,
   telegramMarketUrl,
   tonHomeMarketRows,
+  unpinnedJettonCheckAddress,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
 import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
@@ -43,7 +44,7 @@ const PinnedCoinTrade = lazyWithReload(() => import("@/components/vela/ton-coin-
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
  * The Market tab is TON only; the Solana list is reached from Tools for Solana. Rules live in
- * lib/telegram/market.ts: one network, read-only TON tokens, no links out.
+ * lib/telegram/market.ts: TON is GRAM plus the tradable pins only, no links out.
  * Prices are public, so locked and private-key wallets can read them; native TON
  * taps go to TON Home, which already shows unlock or the no-phrase note.
  */
@@ -87,7 +88,7 @@ function loadFeed(url: string): Promise<Feed> {
       if (!feed.unavailable) {
         feedCache.set(url, { at: Date.now(), feed });
         // TON feed only (Solana rows carry no pool): cached graphs render now, the rest warm in the background from Home.
-        seedTonSparks(feed.sparks); prewarmTonSparks(feed.coins.map((c) => c.poolAddress));
+        seedTonSparks(feed.sparks); prewarmTonSparks(feed.coins.filter((c) => c.network !== "ton" || c.native || tradableJettonIdForCoin(c)).map((c) => c.poolAddress));
       }
       return feed;
     })
@@ -112,6 +113,17 @@ function useTelegramMarketFeed(network: TelegramMarketNetwork, tab: string, atte
     return () => { live = false; };
   }, [network, tab, attempt, enabled]);
   return { feed, loading };
+}
+
+/** A pasted unpinned contract: read-only Jetton Check, never a coin row or trade. */
+function CheckContractButton({ query }: { query: string }) {
+  const address = unpinnedJettonCheckAddress(query);
+  if (!address) return null;
+  return (
+    <button type="button" data-testid="ton-check-contract" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(address)}`)} className="mt-3 h-11 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
+      Check this contract
+    </button>
+  );
 }
 
 export function TelegramMarketView() {
@@ -165,11 +177,13 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           <IconTile art="activity" icon={BarChart3} tone="gold" size="lg" />
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-            <p className="text-sm text-muted">Tap a coin for its chart. USDT, NOT and DOGS trade right there.</p>
+            <p className="text-sm text-muted">GRAM plus every coin SolPortal trades. Tap a token for its chart and Buy/Sell.</p>
           </div>
         </div>
       ) : null}
 
+      {network === "sol" ? (
+        <>
       <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-3 gap-2 px-5">
         {TABS.map((item) => (
           <button
@@ -201,6 +215,8 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           </button>
         ))}
       </div>
+        </>
+      ) : null}
 
       <label className="mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent">
         <Search className="size-4 shrink-0 text-muted" aria-hidden />
@@ -208,7 +224,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={network === "ton" ? "Search TON tokens" : "Search Solana tokens"}
+          placeholder={network === "ton" ? "Search coins, or paste a contract" : "Search Solana tokens"}
           aria-label="Search tokens"
           autoComplete="off"
           spellCheck={false}
@@ -229,7 +245,8 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
         </ul>
       ) : !rows.length ? (
         <div className="mx-5 mt-3 rounded-card border border-line bg-surface px-4 py-6 text-center">
-          <p className="text-sm text-muted">{query ? `No tokens match "${query.trim()}".` : telegramMarketStatus(feed)}</p>
+          <p className="text-sm text-muted">{query ? (network === "ton" && unpinnedJettonCheckAddress(query) ? "That contract isn't in SolPortal's tradable list." : `No tokens match "${query.trim()}".`) : telegramMarketStatus(feed)}</p>
+          {network === "ton" ? <CheckContractButton query={query} /> : null}
           {!query ? (
             <button type="button" className="mt-3 h-10 rounded-control bg-accent px-4 text-sm font-semibold text-on-accent" onClick={() => setAttempt((n) => n + 1)}>
               Try again
@@ -277,10 +294,10 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
 /**
  * One coin, straight from its row (Joe, 2026-12-13: no wall of text, no
  * detour to another screen): icon, price, 24h and the big real chart, then —
- * for the three pinned masters only, by contract identity — Buy/Sell right
+ * for a pinned master only, by contract identity — Buy/Sell right
  * there, mounting the existing trade panel with ONLY the local table id.
- * A copycat or any other jetton gets the chart, one prices-only line and
- * Jetton Check, never a Buy/Sell. Opening this sheet reads no Toncenter:
+ * Unpinned coins no longer list at all; defensively, one handed here
+ * still gets no Buy/Sell, only the line and Jetton Check. Opening this sheet reads no Toncenter:
  * the chart is the row's cached feed series, balances are whatever Home
  * already proved, and a quote happens only on its explicit tap.
  */
@@ -352,9 +369,9 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
  * Below the TON rows, an unlocked wallet also gets one secondary "Your other assets" SOL
  * row (own balance, tap to Tools for Solana); locked, loading and search states never draw it.
  * Charts are the exact pool's real GeckoTerminal OHLCV, lazy per visible row;
- * no candles means no line. GRAM leads, then USDT/NOT/DOGS as ordinary rows
+ * no candles means no line. GRAM leads, then all eight tradable jettons
  * (a proven non-zero holding is one gold line on its row; zero or unknown
- * shows nothing), then the feed. Other jettons stay read-only, native
+ * shows nothing) — nine rows, no prices-only dead ends. Native
  * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
  */
 export function TonHomeMarket({
@@ -431,7 +448,7 @@ export function TonHomeMarket({
           type="search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder="Search name, symbol, or paste token address"
+          placeholder="Search coins, or paste a contract"
           aria-label="Search TON tokens"
           autoComplete="off"
           spellCheck={false}
@@ -458,8 +475,9 @@ export function TonHomeMarket({
       ) : !rows.length ? (
         <div className="mt-3 rounded-card border border-line bg-surface px-4 py-6 text-center">
           <p className="text-sm text-muted">
-            {query ? `No TON tokens match "${query.trim()}".` : telegramMarketStatus(feed)}
+            {query ? (unpinnedJettonCheckAddress(query) ? "That contract isn't in SolPortal's tradable list." : `No TON tokens match "${query.trim()}".`) : telegramMarketStatus(feed)}
           </p>
+          <CheckContractButton query={query} />
           {!query ? (
             <button
               type="button"

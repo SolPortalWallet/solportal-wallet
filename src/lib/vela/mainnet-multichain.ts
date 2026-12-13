@@ -460,7 +460,7 @@ export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceTyp
 export async function signDedustTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
   const entry = tradableJetton(args.jettonId);
   if (!entry || (args.direction !== "TON_TO_JETTON" && args.direction !== "JETTON_TO_TON"))
-    throw new Error("Only GRAM with USDT, NOT or DOGS trades are available. Nothing was sent.");
+    throw new Error("Only GRAM with a coin SolPortal trades is available. Nothing was sent.");
   assertDedustTradeCap(entry, args.direction, args.amountIn);
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
@@ -480,8 +480,7 @@ export async function signDedustTradeWithKey(privateKey: Uint8Array, args: Dedus
   const own = ton.Address.parse(from);
   const { body } = dedustSwapBody(ton, own, entry, { ...args, minimumOut });
   // Native: amount + fixed gas to the pinned native vault. Jetton: fixed attach
-  // to this wallet's OWN locally derived jetton wallet (#214 layout, the
-  // entry's pinned code), bounceable contracts.
+  // to this wallet's OWN locally derived jetton wallet (the entry's pinned layout and code), bounceable contracts.
   const destination = args.direction === "TON_TO_JETTON" ? ton.Address.parse(DEDUST_NATIVE_VAULT) : derivePinnedJettonWallet(ton, entry, own);
   const value = args.direction === "TON_TO_JETTON" ? args.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
   const { code, data } = v4Cells(ton, pub);

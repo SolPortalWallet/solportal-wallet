@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Executing one DeDust TON <-> pinned jetton trade (USDT/NOT/DOGS, id only) from the browser (Telegram
+ * Executing one DeDust TON <-> pinned jetton trade (id only) from the browser (Telegram
  * ONLY, Joe 2026-12-12: prepare and execute both require the server-verified
  * Telegram launch, mini-app.ts — not the spoofable hash UI hint — the entry
  * button mounts only on that verified launch, the session signer in mainnet.ts
@@ -204,7 +204,7 @@ async function assertVerifiedTelegram(deps: TradeDeps): Promise<void> {
 function checkedInput(input: TradeInput): TradableJetton {
   const entry = tradableJetton(input.jettonId);
   if (!entry || (input.direction !== "TON_TO_JETTON" && input.direction !== "JETTON_TO_TON"))
-    throw new Error("Only GRAM with USDT, NOT or DOGS trades are available. Nothing was sent.");
+    throw new Error("Only GRAM with a coin SolPortal trades is available. Nothing was sent.");
   assertDedustTradeCap(entry, input.direction, input.amountIn);
   if (dedustMinimumOut(10_000n, input.slippageBps) === null) throw new Error("Slippage must be between 0% and 1%.");
   return entry;
