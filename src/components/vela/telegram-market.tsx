@@ -35,7 +35,7 @@ import {
 } from "@/lib/telegram/market";
 import { PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
-import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
+import { GramSparkline, TonSparkline, prewarmTonSparks, seedTonSparks, useGramMarketSpark } from "@/components/vela/ton-sparkline";
 import { TonCoinChart } from "@/components/vela/ton-coin-chart";
 import { tradableJetton, type DedustDirection, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { coinDeepLink, coinLinkOpening } from "@/lib/telegram/coin-link";
@@ -326,10 +326,14 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   // honestly unknown and the quote tap re-reads either way.
   const proven = network === "ton" ? provenTonBalances(net.mainnetAddress, net.unlocked) : null;
   const { feed, loading } = useTelegramMarketFeed(network, tab, attempt);
+  // GRAM's own cached coin-screen candles: its row graph and 24h, and the
+  // same 24h rides into the GRAM screen on tap. Dash when unavailable.
+  const gramSpark = useGramMarketSpark(network === "ton");
 
   const rows = useMemo(
-    () => sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(feed?.coins ?? [], network), query), network, sort, "24h"),
-    [feed, network, query, sort],
+    () => sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(feed?.coins ?? [], network), query), network, sort, "24h")
+      .map((coin) => telegramMarketAction(coin) === "ton-gram" ? { ...coin, change24hPct: gramSpark.change24hPct } : coin),
+    [feed, network, query, sort, gramSpark.change24hPct],
   );
   // TON tab only, from this same loaded feed; searching, stale and
   // unavailable states get no banner (lib/telegram/market.ts).
@@ -497,7 +501,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
                   </span>
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
-                {network === "ton" ? <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} /> : null}
+                {network === "ton" ? (telegramMarketAction(coin) === "ton-gram" ? <GramSparkline spark={gramSpark} /> : <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />) : null}
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span className={`block text-xs tabular-nums ${(coin.change24hPct ?? 0) < 0 ? "text-danger" : "text-muted"}`}>
@@ -699,7 +703,7 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
           </div>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-muted">
-          GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart is GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance Home already proved shows here; anything else stays unknown, never guessed.
+          GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart and 24h are GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance Home already proved shows here; anything else stays unknown, never guessed.
         </p>
         <Suspense fallback={<p className="mt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm text-muted">Checking your wallet…</p>}>
           <TonGramActions gramBalance={provenGram} usdtUnits={usdtUnits} returnTo={returnTo} onDone={onTradeDone} onClose={onClose} />
@@ -755,7 +759,12 @@ export function TonHomeMarket({
   const { feed, loading } = useTelegramMarketFeed("ton", "trending", attempt, near);
   const solVisible = showSolHomeRow({ query, unlocked, solAddress });
   const sol = useSolHomeRow(near && unlocked ? solAddress : null);
-  const rows = useMemo(() => tonHomeMarketRows(feed?.coins ?? [], query), [feed, query]);
+  const gramSpark = useGramMarketSpark(near);
+  const rows = useMemo(
+    () => tonHomeMarketRows(feed?.coins ?? [], query)
+      .map((coin) => telegramMarketAction(coin) === "ton-gram" ? { ...coin, change24hPct: gramSpark.change24hPct } : coin),
+    [feed, query, gramSpark.change24hPct],
+  );
   useEffect(() => {
     rememberProvenTonBalances({ wallet: solAddress, unlocked, gramBalance, holdings });
   }, [solAddress, unlocked, gramBalance, holdings]);
@@ -866,7 +875,7 @@ export function TonHomeMarket({
                     <span className="block truncate text-xs text-muted">{coin.name}</span>
                   )}
                 </span>
-                <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />
+                {telegramMarketAction(coin) === "ton-gram" ? <GramSparkline spark={gramSpark} /> : <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />}
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span

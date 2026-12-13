@@ -127,3 +127,33 @@ export function chartRetryDelay(retryMs: unknown, retriesDone: number): number |
 export function axisLabelHidden(axisY: number, lastY: number): boolean {
   return Number.isFinite(axisY) && Number.isFinite(lastY) && Math.abs(axisY - lastY) < 10;
 }
+
+/**
+ * A Market-row sparkline and 24h change from the coin screen's own real
+ * 15m candles (native GRAM: the pinned DeDust GRAM/USDT pool's quote-token
+ * series, #255) — the same candles, never another pool, a symbol lookup
+ * or a line built from a % change. Only candles inside the last 24h of
+ * the newest one draw, so a sparse series spanning days is never dressed
+ * as a day. The % is the newest close against the open of the oldest
+ * candle in that window, and line and % alike only when the window
+ * really spans at least 23h (96 complete 15m candles span 23.75h) with
+ * at least half its candles, inside sanity bounds; anything shorter,
+ * sparser, absurd, broken or older than two hours stays an honest dash
+ * with no line — a few candles stretched full width is not a day. Callers must also refuse a server-flagged stale chart:
+ * a row has nowhere to label it.
+ */
+export function marketSpark24h(
+  candles: readonly CoinCandle[],
+  now: number,
+): { points: Array<{ t: number; p: number }>; change24hPct: number | null } {
+  const none = { points: [], change24hPct: null };
+  const clean = cleanCoinCandles(candles);
+  const last = clean.at(-1);
+  if (!last || !Number.isFinite(now) || last.t > now + 15 * 60_000 || now - last.t > 2 * 60 * 60_000) return none;
+  const window = clean.filter((c) => c.t >= last.t - 24 * 60 * 60_000);
+  const first = window[0];
+  if (!first || window.length < 48 || last.t - first.t < 23 * 60 * 60_000) return none;
+  const change = (last.c / first.o - 1) * 100;
+  if (!Number.isFinite(change) || Math.abs(change) > 10_000) return none;
+  return { points: window.map((c) => ({ t: c.t, p: c.c })), change24hPct: change };
+}
