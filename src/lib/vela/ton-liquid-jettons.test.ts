@@ -448,7 +448,7 @@ describe("client, balance action, market", () => {
     // USDT Send is handed to its Market sheet (holder or unknown read).
     assert.match(home, /data-testid="ton-trade-entry"/);
     assert.match(home, /BigInt\(usdtWallet\.units\) > 0n/);
-    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt \? \(\) => setSendingUsdt\(true\) : undefined\}/);
+    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
     assert.match(market, /data-testid="ton-usdt-send-entry"/);
     assert.match(market, /tradeId === "usdt" \? onSendUsdt : undefined/);
     assert.match(market, /pinnedHoldingText\(coin, holdings\)/);

@@ -597,7 +597,7 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
               </>
             ) : null}
             {sendUsdt ? (
-              <button type="button" data-testid="ton-usdt-send-entry" onClick={() => { onClose(); sendUsdt(); }} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
+              <button type="button" data-testid="ton-usdt-send-entry" onClick={sendUsdt} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
                 Send USDT
               </button>
             ) : null}
@@ -656,7 +656,7 @@ export function TonHomeMarket({
   solAddress?: string | null;
   /** Proven non-zero pinned balances only; locked/no-phrase wallets pass none. */
   holdings?: PinnedMarketHoldings;
-  /** Opens Home's USDT send panel; passed only for a holder or an unknown balance read. */
+  /** Opens Home's full-screen Send on USDT above this coin sheet (closing it returns here); passed only for a holder or an unknown balance read. */
   onSendUsdt?: () => void;
   /** Home's already-proven GRAM balance, for the coin screen; never re-read here. */
   gramBalance?: string | null;

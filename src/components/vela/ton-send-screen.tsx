@@ -1,9 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Full-screen Telegram TON Send (GRAM or official USDT): recipient, big amount on our own
- * keypad, review, one signed broadcast. Built to replace ton-send-panel.tsx and
- * ton-usdt-panel.tsx; NOT wired anywhere yet (Joe, 2026-12-13: X-ray and the buy screen land
- * first, Send is wired last).
+ * keypad, review, one signed broadcast. TON Home's only Send: Home's Send opens it on GRAM and
+ * the Market USDT coin sheet's Send USDT on USDT (lib/vela/ton-send-entry.ts). It replaced the
+ * old ton-send-panel.tsx / ton-usdt-panel.tsx, which are deleted.
  *
  * UI only. Preparing, signing, broadcasting and confirming go through the EXISTING clients
  * unchanged (prepareTonTransfer / executeTonTransfer, prepareUsdtTransfer /

@@ -16,8 +16,8 @@ import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
-import { TonSendPanel } from "@/components/vela/ton-send-panel";
-import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
+import { TonSendScreen } from "@/components/vela/ton-send-screen";
+import { TON_SEND_FROM_HOME, TON_SEND_FROM_MARKET_USDT, tonSendScreenInput, type TonSendOpen } from "@/lib/vela/ton-send-entry";
 import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
@@ -46,7 +46,7 @@ function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButt
 
 /**
  * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
- * phrase, its TON balance, Send (75 GRAM beta cap), Receive (QR + copy) and recent TON history. Solana and
+ * phrase, its TON balance, Send (full-screen TonSendScreen: 75 GRAM / 50 USDT beta caps), Receive (QR + copy) and recent TON history. Solana and
  * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
@@ -64,8 +64,9 @@ export function TonHome() {
   const ton = multi?.kind === "ok" ? multi.addresses.ton : null;
   const [refresh, setRefresh] = useState(0);
   const [receiving, setReceiving] = useState(false);
-  const [sending, setSending] = useState(false);
-  const [sendingUsdt, setSendingUsdt] = useState(false);
+  // The full-screen Send (GRAM from Home's Send, USDT from the Market coin sheet). Closing it
+  // returns to where it opened: Home, or the coin sheet still open beneath it.
+  const [sendOpen, setSendOpen] = useState<TonSendOpen | null>(null);
   const [trading, setTrading] = useState<TradableJettonId | null>(null);
   // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
   const verifiedLaunch = useVerifiedTelegramLaunch();
@@ -216,7 +217,7 @@ export function TonHome() {
           />
 
           <div className="mt-4 grid grid-cols-3 gap-2">
-            <TonPrimaryButton onClick={() => setSending(true)} data-testid="ton-send-entry">
+            <TonPrimaryButton onClick={() => setSendOpen(TON_SEND_FROM_HOME)} data-testid="ton-send-entry">
               <ArrowUpRight className="mr-1 size-4" aria-hidden /> Send
             </TonPrimaryButton>
             <TonPrimaryButton onClick={() => setReceiving(true)}>
@@ -246,7 +247,7 @@ export function TonHome() {
             holdings={holdings}
             gramBalance={bal ?? null}
             onTradeDone={refreshHome}
-            onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendingUsdt(true) : undefined}
+            onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
           />
 
           <p className="mt-4 flex gap-2 rounded-control border border-line bg-surface px-3 py-2.5 text-xs text-pretty text-muted" data-testid="ton-own-address-note">
@@ -280,15 +281,13 @@ export function TonHome() {
             )}
           </ul>
 
-          {sending ? (
-            <Overlay label="Send GRAM" surface="plain" onClose={() => setSending(false)}>
-              <TonSendPanel from={ton!} onDone={refreshHome} />
-            </Overlay>
-          ) : null}
-          {sendingUsdt ? (
-            <Overlay label="Send USDT" surface="plain" onClose={() => setSendingUsdt(false)}>
-              <TonUsdtPanel from={ton!} onDone={refreshHome} />
-            </Overlay>
+          {/* Rendered after the Market section, so it draws above a coin sheet left open there. */}
+          {sendOpen ? (
+            <TonSendScreen
+              {...tonSendScreenInput(sendOpen, { from: ton, walletState: state, unlocked: net.unlocked, gramBalance: bal, usdtWallet })}
+              onDone={refreshHome}
+              onClose={() => setSendOpen(null)}
+            />
           ) : null}
           {trading && verifiedLaunch ? (
             <Overlay label="Trade GRAM and USDT" surface="plain" onClose={() => setTrading(null)}>
