@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { StrictMode, useCallback, useEffect, useState } from "react";
+import { StrictMode, useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
@@ -104,16 +104,23 @@ function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () 
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  /** Synchronous in-flight flag: state alone can be stale across a double submit. The background guard serializes too. */
+  const unlockingRef = useRef(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (unlockingRef.current) return;
+    unlockingRef.current = true;
     setBusy(true);
     setError("");
     try {
       await api({ type: "ui:unlock", password: pw });
+      setPw("");
       onDone();
     } catch (err) {
+      setPw("");
       setError((err as Error).message);
     } finally {
+      unlockingRef.current = false;
       setBusy(false);
     }
   }

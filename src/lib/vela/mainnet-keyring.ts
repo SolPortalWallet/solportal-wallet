@@ -666,20 +666,61 @@ export function passwordLockRemaining(store: KeyValueStore, now: number = Date.n
 }
 
 /**
+ * One password check at a time in this page, in arrival order (the extension background has
+ * the same queue in password-guard.ts; kept local here so the keystore chunk loads no new
+ * module). A failed attempt never blocks the ones queued behind it.
+ */
+let passwordAttemptTail: Promise<void> = Promise.resolve();
+function queuePasswordAttempt<T>(run: () => Promise<T>): Promise<T> {
+  const result = passwordAttemptTail.then(run);
+  passwordAttemptTail = result.then(
+    () => undefined,
+    () => undefined,
+  );
+  return result;
+}
+
+/**
  * Runs `check` (which throws WrongPasswordError on a wrong password) under the guard. Locked: throws
  * PasswordLockedError without running it. Wrong: counts it and throws WrongPasswordTriesError, or
  * PasswordLockedError on the last try. Right: clears the count. Other errors pass through, uncounted.
  */
 export async function withPasswordGuard<T>(store: KeyValueStore, check: () => Promise<T>, now: () => number = Date.now): Promise<T> {
+  // Serialized, never just button-disabled: this page's attempts queue in arrival order,
+  // and a Web Lock (where the browser has one) extends that to other tabs of this origin,
+  // so every check reads the guard the previous check wrote. No caller nests this guard.
+  return queuePasswordAttempt(async () => {
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks) {
+      let started = false;
+      try {
+        return await locks.request("solportal.password-guard", () => {
+          started = true;
+          return withPasswordGuardInner(store, check, now);
+        });
+      } catch (error) {
+        // A webview whose lock request itself fails falls back to this page's queue;
+        // once the check started, its verdict (or error) is never re-run.
+        if (started) throw error;
+      }
+    }
+    return withPasswordGuardInner(store, check, now);
+  });
+}
+
+async function withPasswordGuardInner<T>(store: KeyValueStore, check: () => Promise<T>, now: () => number): Promise<T> {
   const left = passwordLockRemaining(store, now());
   if (left > 0) throw new PasswordLockedError(left);
   try {
     const result = await check();
-    writeExportGuard(store, { v: 1, fails: 0, lockedUntil: 0 });
+    // Monotonic even without Web Locks: a pause another tab wrote during this check stands.
+    if (passwordLockRemaining(store, now()) === 0) writeExportGuard(store, { v: 1, fails: 0, lockedUntil: 0 });
     return result;
   } catch (error) {
     if (!(error instanceof WrongPasswordError)) throw error;
     const state = readExportGuard(store);
+    const stillLocked = passwordLockRemaining(store, now());
+    if (stillLocked > 0) throw new PasswordLockedError(stillLocked);
     const fails = (state.lockedUntil > 0 ? 0 : state.fails) + 1;
     if (fails >= EXPORT_MAX_TRIES) {
       writeExportGuard(store, { v: 1, fails: 0, lockedUntil: now() + EXPORT_LOCKOUT_MS });

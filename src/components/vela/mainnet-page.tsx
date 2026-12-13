@@ -108,6 +108,7 @@ import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
+import { shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
 
 const GOLD = "#e0b86a";
 const TITLE = "Mainnet Wallet";
@@ -575,6 +576,9 @@ function Setup({
       }
       reset();
     } catch (e) {
+      // Locked add-wallet: a wrong or paused existing password is never left typed for
+      // one-character guessing. A brand-new password being chosen is not a verdict.
+      if (passwordMode === "existing" && shouldClearUnlockPassword(e)) setPassword("");
       setError(e instanceof WrongPasswordError ? (adding ? WRONG_PASSWORD_ADD_TEXT : "Wrong SolPortal password.") : e instanceof Error ? e.message : "Couldn't save the wallet.");
     } finally {
       setBusy(false);
