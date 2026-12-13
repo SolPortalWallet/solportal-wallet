@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import {
+  incineratorBackRoute,
   isTelegramMode,
   isTonExplorerUrl,
   moreRouteAllowed,
@@ -291,6 +292,23 @@ describe("telegram mode visibility", () => {
     // Bare art names keep meaning .webp; an explicit extension is honoured.
     assert.match(ui, /art\.includes\("\."\) \? art : `\$\{art\}\.webp`/);
     assert.match(art, /^<svg[^>]*><image[^>]*href="data:image\/webp;base64,/);
+  });
+
+  it("Incinerator back: Tools for Solana in Telegram, the Mainnet Wallet on web", () => {
+    // Phone bug 2026-12-13: back from Telegram cleanup landed on the full
+    // Solana wallet screen. The tools list is its Telegram home, and that
+    // list still offers the Solana wallet on purpose (private key too).
+    assert.equal(incineratorBackRoute(true), "assets");
+    assert.equal(incineratorBackRoute(false), "mainnet", "web unchanged");
+    assert.equal(moreRouteAllowed(incineratorBackRoute(true), true), true);
+    const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
+    const page = more.slice(more.indexOf("function IncineratorPage()"), more.indexOf("function ActivityPage()"));
+    assert.match(page, /onBack=\{\(\) => setMore\(incineratorBackRoute\(telegram\)\)\}/);
+    assert.doesNotMatch(page, /setMore\("mainnet"\)/);
+    // Sibling check: Solana Market already returns to the same list, and
+    // Stake's shared shell defaults to More root, not the Solana wallet.
+    const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
+    assert.match(market, /<PageBar title="Solana Market" onBack=\{\(\) => setMore\("assets"\)\} \/>/);
   });
 
   it("isTelegramMode is false without a window (SSR / node)", () => {
