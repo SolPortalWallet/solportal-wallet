@@ -14,7 +14,8 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { PINNED_JETTONS } from "@/lib/vela/ton-jetton-registry";
@@ -31,7 +32,7 @@ const TIMEOUT_MS = 6_000;
 const CACHE_MS = 30_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 
-export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string> };
+export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; sleep?: (ms: number) => Promise<void> };
 export type TonJettonsServerReply = {
   other: OtherJetton[] | null;
   history: JettonTransfer[] | null;
@@ -112,11 +113,14 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
   const rate = await getRateStore().consume(now, [
     { key: "tonjettons:global", limit: 300, windowMs: 60_000 },
     { key: `tonjettons:${ip}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 1 + PINNED_JETTONS.length, process.env, ip),
+    ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + PINNED_JETTONS.length, process.env, ip),
   ]);
   if (!rate.ok)
     return json({ other: null, history: null, at: now } satisfies TonJettonsServerReply);
-  const reply = await fetchTonJettons(address, deps);
+  // Three pinned entries = four sequential reads; space them past anonymous
+  // Toncenter's 1 rps window (#216 pacing, no retries so the budget charge
+  // above stays exact — a 429 still reads unavailable, never a loop).
+  const reply = await fetchTonJettons(address, { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { retries: 0 }) });
   // Cache failures briefly too, so a flaky upstream isn't hammered by retries.
   const failed = reply.other === null || reply.history === null;
   cache.set(address, { at: failed ? now - CACHE_MS + 10_000 : now, reply });

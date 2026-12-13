@@ -13,9 +13,9 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonComment,
+  TON_BROADCAST_NOT_SENT, TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonComment,
   checkTonRecipient, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx, tonValidUntil,
-  type TonAccountState, type TonLandedTx,
+  type TonAccountState, type TonBroadcastResult, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 
 export type TonWalletState = {
@@ -68,10 +68,33 @@ export type TonTransferDeps = {
 
 export const tonSendApi: TonSendApi = async (body) => {
   const res = await fetch("/api/ton-send", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const j = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok || !j) throw new Error(j?.error ?? "TON service didn't answer. Nothing was sent.");
+  const j = (await res.json().catch(() => null)) as { error?: string; code?: unknown; outcome?: unknown } | null;
+  // The structured pre-broadcast budget denial, and only that exact shape:
+  // a broadcast request, HTTP 429, the server's not-sent code and outcome
+  // together. A bare 429 (a proxy, a stale bundle's server), any other
+  // status, or a lost answer proves nothing and must stay an error the
+  // broadcast caller reads as unknown.
+  if (body.action === "broadcast" && res.status === 429 && j?.code === TON_BROADCAST_NOT_SENT && j?.outcome === "not_sent")
+    return { outcome: "not_sent" };
+  // Not-sent under any other shape (a 200 included) is not the server's
+  // denial and proves nothing.
+  if (!res.ok || !j || j.outcome === "not_sent") throw new Error(j?.error ?? "TON service didn't answer. Nothing was sent.");
   return j;
 };
+
+/** Plain words for the provably-not-sent budget denial. A later attempt re-reviews and re-signs; nothing here resends. */
+export const TON_NOT_SENT_MESSAGE = "Too many TON requests right now. Nothing was sent — wait a minute, then try again.";
+
+/**
+ * One broadcast attempt, never retried. "not_sent" only for the server's
+ * structured pre-upstream budget denial (tonSendApi above); "rejected" only
+ * for its explicit upstream refusal; a thrown/lost/malformed answer is
+ * "unknown" — it may have landed, so callers poll and never resend.
+ */
+export async function broadcastTonBoc(api: TonSendApi, boc: string): Promise<TonBroadcastResult> {
+  const r = (await api({ action: "broadcast", boc }).catch(() => null)) as { outcome?: unknown } | null;
+  return r?.outcome === "accepted" || r?.outcome === "rejected" || r?.outcome === "not_sent" ? r.outcome : "unknown";
+}
 
 const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
@@ -184,8 +207,10 @@ export async function executeTonTransfer(
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
     input.onPhase?.("sending");
-    const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
-    // A lost answer may still have landed: poll below, never resend.
+    const outcome = await broadcastTonBoc(api, signed.boc);
+    // A lost answer may still have landed: poll below, never resend. Only the
+    // structured budget denial is provably not sent, and it stops cleanly.
+    if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
     if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     for (;;) {

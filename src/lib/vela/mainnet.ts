@@ -784,7 +784,7 @@ export async function signTonConnectText(args: { domain: string; text: string; t
 export { decodeTonConnectMessages };
 
 /**
- * Sign one first-party DeDust TON/USDT trade. Telegram ONLY: the server-verified
+ * Sign one first-party DeDust TON/pinned-jetton trade. Telegram ONLY: the server-verified
  * launch (mini-app.ts) is re-checked here, at the session signer, so no web,
  * extension, dApp or TON Connect path can reach it — then the same unlocked
  * phrase-wallet gates as native TON.
@@ -792,7 +792,7 @@ export { decodeTonConnectMessages };
 export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
   const launch = await telegramLaunch().catch(() => null);
   if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("TON and USDT trading is inside Telegram only. Nothing was sent.");
+    throw new Error("TON jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignDedustTrade(mk, sealed, args);
   stillActive(address);

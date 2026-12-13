@@ -12,7 +12,7 @@ import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { parseToncenterTransactions, type TonTx } from "@/lib/vela/ton-parse";
 import { withTransientRetry } from "@/lib/retry-429.server";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 
 const TIMEOUT_MS = 4_000; // per attempt; bounded retries below
 const CACHE_MS = 30_000;
@@ -60,7 +60,7 @@ export async function handleTonHistory(request: Request, deps: Deps = {}): Promi
   const rate = await getRateStore().consume(now, [
     { key: `tonhist:global`, limit: 300, windowMs: 60_000 },
     { key: `tonhist:${ip}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 3, process.env, ip), // one call + up to two bounded retries
+    ...toncenterBudgetOps("read", TONCENTER_COST.history, process.env, ip),
   ]);
   if (!rate.ok) return json({ txs: null, at: now } satisfies TonHistoryReply);
   const txs = await fetchTonHistory(address, deps);

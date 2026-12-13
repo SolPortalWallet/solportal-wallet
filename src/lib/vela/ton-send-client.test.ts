@@ -2,7 +2,8 @@
 /** executeTonTransfer with a fake /api/ton-send and signer: no network, no keys, no funds. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { executeTonTransfer, prepareTonTransfer, type TonWalletState } from "./ton-send-client.ts";
+import { broadcastTonBoc, executeTonTransfer, prepareTonTransfer, tonSendApi, type TonWalletState } from "./ton-send-client.ts";
+import { TON_BROADCAST_NOT_SENT } from "./ton-send.ts";
 
 const FROM = "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm";
 const TO = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
@@ -99,6 +100,41 @@ describe("executeTonTransfer", () => {
     assert.deepEqual(r, { status: "unknown" });
     assert.equal(lost.count("broadcast"), 1, "ambiguous is never retried or rebuilt");
     assert.equal(lost.signed.length, 1);
+  });
+
+  it("only the exact structured 429 is not sent; bare 429, 5xx and lost answers stay unknown", async () => {
+    const real = globalThis.fetch;
+    let reply = () => new Response("{}", { status: 500 });
+    globalThis.fetch = (async () => reply()) as typeof fetch;
+    const json = (v: unknown, status: number) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+    try {
+      reply = () => json({ error: "busy", code: TON_BROADCAST_NOT_SENT, outcome: "not_sent" }, 429);
+      assert.deepEqual(await tonSendApi({ action: "broadcast", boc: "AAAA" }), { outcome: "not_sent" });
+      // Same body on a read, or under any other status, proves nothing.
+      await assert.rejects(tonSendApi({ action: "state", address: FROM }), /busy/);
+      reply = () => json({ error: "busy", code: TON_BROADCAST_NOT_SENT, outcome: "not_sent" }, 500);
+      assert.equal(await broadcastTonBoc(tonSendApi, "AAAA"), "unknown");
+      for (const r of [
+        () => json({ error: "Too many TON requests. Wait a minute." }, 429), // proxy/stale server
+        () => json({ outcome: "not_sent" }, 429), // no code
+        () => json({ code: TON_BROADCAST_NOT_SENT }, 429), // no outcome
+        () => json({ code: "other", outcome: "not_sent" }, 429),
+        () => new Response("<html>429</html>", { status: 429 }),
+        () => json({ error: "down" }, 502),
+      ]) { reply = r; assert.equal(await broadcastTonBoc(tonSendApi, "AAAA"), "unknown"); }
+      reply = () => json({ outcome: "unknown" }, 200); // upstream 429/5xx, server-side
+      assert.equal(await broadcastTonBoc(tonSendApi, "AAAA"), "unknown");
+      reply = () => json({ code: TON_BROADCAST_NOT_SENT, outcome: "not_sent" }, 200);
+      assert.equal(await broadcastTonBoc(tonSendApi, "AAAA"), "unknown");
+      reply = () => json({ outcome: "surprise" }, 200);
+      assert.equal(await broadcastTonBoc(tonSendApi, "AAAA"), "unknown");
+    } finally { globalThis.fetch = real; }
+    assert.equal(await broadcastTonBoc(async () => { throw new Error("lost"); }, "AAAA"), "unknown");
+    // The plain send stops cleanly on not-sent: no confirm polling, one attempt.
+    const h = harness({ broadcast: () => ({ outcome: "not_sent" }) });
+    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, h.deps), /Nothing was sent — wait a minute/);
+    assert.equal(h.count("broadcast"), 1);
+    assert.equal(h.count("confirm"), 0);
   });
 
   it("expired needs proof the seqno never moved; a bump with no out message is failed", async () => {

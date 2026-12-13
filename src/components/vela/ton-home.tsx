@@ -8,7 +8,9 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
 import { TON_NO_PHRASE_NOTE, tonWalletState, useVerifiedTelegramLaunch } from "@/lib/telegram/mode";
-import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet-intent";
+import { TON_TRADE_EVENT, requestPhraseWallet, requestTonHomeAddWallet, takeTonTradeRequest } from "@/lib/vela/mainnet-intent";
+import { TRADABLE_JETTONS, tradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -18,8 +20,7 @@ import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
 import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
-import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
-import { formatUsdt } from "@/lib/vela/ton-jetton";
+import { cachedPinnedHolding, clearPinnedHoldings, fetchUsdtWallet, loadPinnedHolding, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
 import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balance-graph";
@@ -67,7 +68,13 @@ export function TonHome() {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendingUsdt, setSendingUsdt] = useState(false);
-  const [trading, setTrading] = useState(false);
+  const [trading, setTrading] = useState<TradableJettonId | null>(null);
+  const [tradeIntent, setTradeIntent] = useState<{ id: string; at: number } | null>(null);
+  // NOT/DOGS balances are on demand only (below); this just re-renders when
+  // the in-memory session cache changes, and tracks one in-flight read.
+  const [, setHoldingsVersion] = useState(0);
+  const [holdingLoading, setHoldingLoading] = useState<string | null>(null);
+  const [holdingFailed, setHoldingFailed] = useState<Partial<Record<string, boolean>>>({});
   // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
   const verifiedLaunch = useVerifiedTelegramLaunch();
   const [switching, setSwitching] = useState(false);
@@ -86,6 +93,45 @@ export function TonHome() {
     void fetchUsdtWallet(ton).then((wallet) => !ctrl.signal.aborted && setUsdt({ key: k, wallet }));
     return () => ctrl.abort();
   }, [ton, refresh]);
+  // NOT/DOGS holdings are NOT auto-read (review 2026-12-13): both rows on
+  // every mount spent 6 of the 60/min per-IP Toncenter units, so cold Home
+  // + trade prepare + execute hit the ceiling exactly and one charged retry
+  // could deny the broadcast. Each row reads only on its Show tap, one asset
+  // at a time (the other Show is disabled meanwhile), then lives in the
+  // tab-memory session cache; USDT keeps its own auto read above.
+  async function showHolding(id: TradableJettonId) {
+    if (!ton || holdingLoading) return;
+    const address = ton;
+    setHoldingLoading(id);
+    const wallet = await loadPinnedHolding(id, address);
+    setHoldingFailed((f) => ({ ...f, [`${address}|${id}`]: !wallet }));
+    setHoldingLoading(null);
+    setHoldingsVersion((n) => n + 1);
+  }
+  // Refresh (the button, or a finished send/trade) drops shown NOT/DOGS
+  // balances instead of presenting them as fresh; Show reads them again.
+  function refreshHome() {
+    clearPinnedHoldings(ton);
+    setHoldingFailed({});
+    setHoldingsVersion((n) => n + 1);
+    setRefresh((n) => n + 1);
+  }
+  // Market's id-only Trade intent: validated against the table here, opened
+  // only on the verified launch with a ready wallet. Locked/no-phrase just
+  // shows Home's own state; the bounded intent is consumed either way once
+  // the wallet is ready, and an unknown id opens nothing.
+  useEffect(() => {
+    const take = () => { const id = takeTonTradeRequest(); if (id) setTradeIntent({ id, at: Date.now() }); };
+    take();
+    window.addEventListener(TON_TRADE_EVENT, take);
+    return () => window.removeEventListener(TON_TRADE_EVENT, take);
+  }, []);
+  useEffect(() => {
+    if (!tradeIntent || !verifiedLaunch || !ton) return;
+    const entry = Date.now() - tradeIntent.at <= 10 * 60 * 1000 ? tradableJetton(tradeIntent.id) : null;
+    setTradeIntent(null);
+    if (entry) setTrading(entry.id);
+  }, [tradeIntent, verifiedLaunch, ton]);
   const bal = balance?.key === key ? balance.value : undefined;
   const txs = history?.key === key ? history.txs : undefined;
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
@@ -100,7 +146,7 @@ export function TonHome() {
       type="button"
       aria-label="Refresh"
       disabled={loading}
-      onClick={() => setRefresh((n) => n + 1)}
+      onClick={refreshHome}
       className="grid size-6 shrink-0 place-items-center rounded-full disabled:opacity-50"
     >
       <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
@@ -208,23 +254,48 @@ export function TonHome() {
             </TonPrimaryButton>
           </div>
 
-          {/* The one supported jetton: Tether USD. Unavailable is a dash, never 0.
-              Receive is the same TON address above. Trading is TON <-> this USDT only. */}
-          <div className="mt-3 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid="ton-usdt-row">
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">USDT</span>
-              <span className="block truncate text-xs text-muted">Tether USD on TON · same address to receive</span>
-            </span>
-            <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid="ton-usdt-balance">
-              {usdtWallet === undefined ? "…" : usdtWallet === null ? "—" : `${formatUsdt(usdtWallet.units)} USDT`}
-            </span>
-            <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
-          </div>
+          {/* One pinned holdings list (Joe 2026-12-12: the standalone black
+              USDT row above Trade is gone). USDT stays first with its balance
+              — zero included — and its Send button; NOT/DOGS have no send
+              button (trading is not sending), their balances behind a Show tap
+              (budget, above). Unavailable is a dash, never 0;
+              the thin-pool warning lives in the panel. */}
+          {TRADABLE_JETTONS.map((e) => {
+            const w = e.id === "usdt" ? usdtWallet : ton ? cachedPinnedHolding(e.id, ton) : undefined;
+            return (
+              <div key={e.id} className="mt-2 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid={`ton-${e.id}-row`}>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{e.symbol}</span>
+                  <span className="block truncate text-xs text-muted">{e.id === "usdt" ? "Tether USD on TON · same address to receive" : `${e.name} on TON · thin pool, beta caps`}</span>
+                </span>
+                {e.id !== "usdt" && !w ? (
+                  <button
+                    type="button"
+                    disabled={holdingLoading !== null}
+                    onClick={() => void showHolding(e.id)}
+                    className="min-h-9 shrink-0 px-1 text-sm font-semibold text-accent disabled:opacity-50"
+                    data-testid={`ton-${e.id}-show`}
+                  >
+                    {holdingLoading === e.id ? "…" : holdingFailed[`${ton}|${e.id}`] ? "— Retry" : "Show"}
+                  </button>
+                ) : (
+                  <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid={`ton-${e.id}-balance`}>
+                    {w === undefined ? "…" : w === null ? "—" : `${formatPinnedUnits(w.units, e.decimals)} ${e.symbol}`}
+                  </span>
+                )}
+                {e.id === "usdt" ? (
+                  <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
+                ) : verifiedLaunch ? (
+                  <TonPrimaryButton compact onClick={() => setTrading(e.id)} data-testid={`ton-${e.id}-trade-entry`}>Trade</TonPrimaryButton>
+                ) : null}
+              </div>
+            );
+          })}
 
           {verifiedLaunch ? (
             <div className="mt-2">
-              <TonPrimaryButton onClick={() => setTrading(true)} data-testid="ton-trade-entry">
-                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT
+              <TonPrimaryButton onClick={() => setTrading("usdt")} data-testid="ton-trade-entry">
+                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT · NOT · DOGS
               </TonPrimaryButton>
             </div>
           ) : null}
@@ -268,17 +339,17 @@ export function TonHome() {
 
           {sending ? (
             <Overlay label="Send TON" surface="plain" onClose={() => setSending(false)}>
-              <TonSendPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+              <TonSendPanel from={ton!} onDone={refreshHome} />
             </Overlay>
           ) : null}
           {sendingUsdt ? (
             <Overlay label="Send USDT" surface="plain" onClose={() => setSendingUsdt(false)}>
-              <TonUsdtPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+              <TonUsdtPanel from={ton!} onDone={refreshHome} />
             </Overlay>
           ) : null}
           {trading && verifiedLaunch ? (
-            <Overlay label="Trade TON and USDT" surface="plain" onClose={() => setTrading(false)}>
-              <TonTradePanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+            <Overlay label="Trade TON jettons" surface="plain" onClose={() => setTrading(null)}>
+              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} />
             </Overlay>
           ) : null}
           {receiving ? (
