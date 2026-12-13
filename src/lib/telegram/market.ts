@@ -60,7 +60,10 @@ export function telegramMarketUrl(network: TelegramMarketNetwork, tab: string): 
  * by identity); with no feed row the tile falls back to initials.
  */
 function pinnedTonMarketRow(entry: TradableJetton, feed: MarketCoin | undefined): MarketCoin {
-  const priced = feed && feed.priceUsd !== null && Number.isFinite(feed.priceUsd) && feed.priceUsd > 0 ? feed : undefined;
+  // Defence in depth behind the server validation: only the exact pinned
+  // pool may price a pin — another pool for the same master is a dash.
+  const priced = feed && feed.priceUsd !== null && Number.isFinite(feed.priceUsd) && feed.priceUsd > 0
+    && feed.poolAddress && tonAddressIdentity(feed.poolAddress) === tonAddressIdentity(entry.pool) ? feed : undefined;
   const finite = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   return {
     id: `ton:${tonAddressIdentity(entry.master)}`,
@@ -68,7 +71,7 @@ function pinnedTonMarketRow(entry: TradableJetton, feed: MarketCoin | undefined)
     address: entry.master,
     symbol: entry.symbol,
     name: entry.name,
-    image: feed?.image ?? null,
+    image: priced?.image ?? null,
     decimals: entry.decimals,
     verified: false, // an identity pin, not a safe or audited token
     priceUsd: priced ? priced.priceUsd : null,
@@ -82,7 +85,8 @@ function pinnedTonMarketRow(entry: TradableJetton, feed: MarketCoin | undefined)
     xchainTarget: null,
     native: false,
     rank: feed?.rank ?? 0,
-    poolAddress: priced?.poolAddress && tonAddressIdentity(priced.poolAddress) ? priced.poolAddress : null,
+    poolAddress: priced ? entry.pool : null,
+    liquidityUsd: priced ? finite(priced.liquidityUsd) : null,
   };
 }
 

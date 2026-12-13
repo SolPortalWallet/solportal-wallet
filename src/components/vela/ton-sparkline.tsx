@@ -135,27 +135,3 @@ export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { 
   );
 }
 
-/**
- * The coin screen's big chart: the SAME real 24h series the row draws (the
- * exact feed pool's GeckoTerminal OHLCV, same cache and queue — opening a
- * coin whose row already charted costs no request), drawn large. No pool or
- * no candles says so plainly; a line is never invented, smoothed in from
- * another pool, or drawn from the pinned DeDust pool dressed as market data.
- */
-export function TonPoolChart({ pool, change24hPct }: { pool?: string | null; change24hPct?: number | null }) {
-  const { points, settled } = useTonSpark(pool, true);
-  return (
-    <div className="rounded-card border border-[#e0b86a]/35 bg-surface px-3 pt-3 pb-2" data-testid="ton-coin-chart">
-      <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">24h · market chart</p>
-      {points.length >= 2 ? (
-        <div className="mt-1 [&>svg]:h-auto [&>svg]:w-full">
-          <SparklineChart points={points} width={340} height={150} change24hPct={change24hPct} />
-        </div>
-      ) : (
-        <p className="grid h-[150px] place-items-center text-sm text-muted" data-testid="ton-coin-chart-empty">
-          {settled ? "Chart unavailable for this coin." : "Loading chart…"}
-        </p>
-      )}
-    </div>
-  );
-}

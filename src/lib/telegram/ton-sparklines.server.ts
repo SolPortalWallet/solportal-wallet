@@ -35,6 +35,8 @@ import { Redis } from "@upstash/redis";
 import { getRateStore, redisCredentials } from "@/lib/rate-store";
 import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
+import { tradableJetton } from "@/lib/vela/mainnet-core";
+import { COIN_TIMEFRAME_QUERY, isCoinTimeframe, parseCoinCandles, type CoinCandle } from "@/lib/telegram/coin-chart";
 
 export const TON_SPARK_BATCH_SIZE = 12;
 export const TON_SPARK_TTL_MS = 60 * 60_000;
@@ -71,6 +73,7 @@ export function clearTonSparkCache(): void {
   cache.clear();
   inflight.clear();
   cooldownUntil = 0;
+  candleCache.clear(); candleInflight.clear();
   getRateStore().reset("gecko:ton-spark");
   getRateStore().reset("upstream:geckoterminal"); getRateStore().reset("upstream:hour:geckoterminal"); getRateStore().reset("upstream:day:geckoterminal");
 }
@@ -233,4 +236,59 @@ export async function loadTonSparklinesDetailed(pools: readonly string[], deps: 
 
 export async function loadTonSparklines(pools: readonly string[], deps: TonSparkDeps = defaultDeps): Promise<Record<string, SparkPoint[]>> {
   return (await loadTonSparklinesDetailed(pools, deps)).sparks;
+}
+
+/**
+ * Coin-screen candles: ONE pinned pool by local table id only (a client pool
+ * address is never accepted here), one proven timeframe, through the same
+ * shared upstream budget, per-IP miss budget and 429 hard-stop cooldown as
+ * the row sparklines above. At most 8 coins x 4 timeframes can ever be
+ * cached, each for its timeframe's TTL, so a script cannot turn this into a
+ * general GeckoTerminal proxy. Default 15m loads on the explicit coin tap;
+ * other timeframes only on their explicit tap. Sparse stays sparse.
+ */
+const candleCache = new Map<string, { at: number; candles: CoinCandle[] }>();
+const candleInflight = new Map<string, Promise<{ candles: CoinCandle[]; retryMs: number }>>();
+
+export function clearTonCandleCache(): void { candleCache.clear(); candleInflight.clear(); }
+
+export async function loadPinnedCoinCandles(
+  coinId: unknown,
+  timeframe: unknown,
+  deps: TonSparkDeps = defaultDeps,
+  ip?: string,
+): Promise<{ candles: CoinCandle[]; retryMs: number } | null> {
+  const entry = tradableJetton(coinId);
+  if (!entry || !isCoinTimeframe(timeframe)) return null; // junk never reaches a URL
+  const now = deps.now ?? Date.now;
+  const q = COIN_TIMEFRAME_QUERY[timeframe];
+  const key = `${entry.id}:${timeframe}`;
+  const hit = candleCache.get(key);
+  if (hit && now() - hit.at < (hit.candles.length ? q.ttlMs : MISS_TTL_MS)) return { candles: hit.candles, retryMs: 0 };
+  const pending = candleInflight.get(key);
+  if (pending) return pending;
+  const job = (async (): Promise<{ candles: CoinCandle[]; retryMs: number }> => {
+    const stale = hit?.candles ?? [];
+    if (now() < cooldownUntil) return { candles: stale, retryMs: stale.length ? 0 : Math.max(1_000, cooldownUntil - now()) };
+    const budgetWait = await reserveUpstream(now(), ip);
+    if (budgetWait > 0) return { candles: stale, retryMs: stale.length ? 0 : budgetWait };
+    try {
+      const res = await deps.get(
+        `${GECKO_TON}/pools/${encodeURIComponent(entry.pool)}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=base`,
+      );
+      if (res.status === 429) {
+        const secs = Number(res.retryAfter);
+        cooldownUntil = now() + (Number.isFinite(secs) && secs > 0 ? Math.min(secs * 1000, 5 * 60_000) : DEFAULT_COOLDOWN_MS);
+        return { candles: stale, retryMs: stale.length ? 0 : Math.max(1_000, cooldownUntil - now()) };
+      }
+      if (res.status < 200 || res.status >= 300) return { candles: stale, retryMs: stale.length ? 0 : 5_000 };
+      const candles = parseCoinCandles(res.body, q.limit);
+      candleCache.set(key, { at: now(), candles });
+      return { candles, retryMs: 0 };
+    } catch {
+      return { candles: stale, retryMs: stale.length ? 0 : 5_000 };
+    }
+  })().finally(() => candleInflight.delete(key));
+  candleInflight.set(key, job);
+  return job;
 }

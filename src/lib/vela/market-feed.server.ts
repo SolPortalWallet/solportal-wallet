@@ -9,6 +9,7 @@ import { asArray, asRecord, asString } from "@/lib/vela/helius-parse";
 import { indexInstaswap, parseInstaswapTokens, type InstaswapIndex } from "@/lib/vela/instaswap-match";
 import {
   filterSwappable,
+  nativeCoins,
   isMarketTab,
   parseDexPairs,
   parseGeckoPools,
@@ -112,6 +113,14 @@ export function geckoUrl(slug: string, tab: MarketTab, page = 1): string {
 /** The cached first GeckoTerminal page this feed already loads, shared so Telegram does not refetch it. */
 export function loadGeckoFirstPage(slug: string, tab: MarketTab): Promise<unknown | null> {
   return loadGecko(slug, tab);
+}
+
+/** Native rows from the cached Instaswap catalog only — no pool/discovery call.
+ * Telegram TON prices its pinned jettons itself and must not spend a trending
+ * GeckoTerminal call just to learn GRAM's Instaswap price. Web feed unchanged. */
+export async function loadNativeMarketCoins(network: string): Promise<MarketCoin[]> {
+  const index = await loadIndex();
+  return index ? nativeCoins(index, network) : [];
 }
 
 async function loadGecko(slug: string, tab: MarketTab): Promise<unknown | null> {

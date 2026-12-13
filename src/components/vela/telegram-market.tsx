@@ -2,7 +2,7 @@
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Search, X } from "lucide-react";
-import { formatAmt } from "@/lib/vela/format";
+import { formatAmt, formatCompactUsd } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
 import { useVela } from "@/lib/vela/store";
 import { writePreference } from "@/lib/vela/network";
@@ -30,7 +30,10 @@ import {
 } from "@/lib/telegram/market";
 import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
-import { TonPoolChart, TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
+import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
+import { TonCoinChart } from "@/components/vela/ton-coin-chart";
+import { tradableJetton, type DedustDirection } from "@/lib/vela/mainnet-core";
+import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
@@ -292,14 +295,15 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
 }
 
 /**
- * One coin, straight from its row (Joe, 2026-12-13: no wall of text, no
- * detour to another screen): icon, price, 24h and the big real chart, then —
- * for a pinned master only, by contract identity — Buy/Sell right
- * there, mounting the existing trade panel with ONLY the local table id.
- * Unpinned coins no longer list at all; defensively, one handed here
- * still gets no Buy/Sell, only the line and Jetton Check. Opening this sheet reads no Toncenter:
- * the chart is the row's cached feed series, balances are whatever Home
- * already proved, and a quote happens only on its explicit tap.
+ * One pinned coin, SolPortal's own buy screen (Joe, 2026-12-13): icon,
+ * contract, big real pinned-pool price and 24h, real candles with a line
+ * toggle, proven balance only, pinned-pool liquidity and 24h volume, the
+ * thin-pool warning and Jetton Check — then sticky Sell / gold Buy opening
+ * the EXISTING trade panel in that direction with ONLY the local table id.
+ * No PnL, staking, star or share (none is real here), no automatic quote,
+ * no Toncenter read to open: balances are whatever Home already proved and
+ * a quote happens only on its explicit tap. Unpinned coins no longer list;
+ * defensively, one handed here still gets no chart trade, only Jetton Check.
  */
 function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTradeDone }: {
   coin: MarketCoin;
@@ -310,53 +314,88 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
   onTradeDone?: () => void;
 }) {
   const tradeId = tradableJettonIdForCoin(coin);
-  // USDT sending lives on its Market row: only the pinned master, and only
-  // when Home handed over the panel (a proven holder, or a balance read
-  // that came back unknown — the panel re-reads the contract fresh).
+  const entry = tradableJetton(tradeId);
+  const [direction, setDirection] = useState<DedustDirection | null>(null);
   const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   const change = coin.change24hPct;
+  const units = tradeId ? holdings?.[tradeId] : undefined;
+  const held = entry && typeof units === "string" && /^\d{1,40}$/.test(units) && BigInt(units) > 0n
+    ? `${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}` : null;
+  const stat = (label: string, value: string, testid: string) => (
+    <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid={testid}>
+      <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{label}</p>
+      <p className="mt-1 truncate text-base font-semibold tabular-nums">{value}</p>
+    </div>
+  );
   return (
     <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label={coin.symbol} onClick={onClose}>
       <div
-        className="max-h-[94dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/40 bg-bg px-5 pt-3 pb-[max(1.25rem,env(safe-area-inset-bottom))]"
+        className="max-h-[96dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
         onClick={(event) => event.stopPropagation()}
         data-testid="ton-coin-screen"
       >
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line" aria-hidden />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
         <div className="flex items-center gap-3">
+          <button type="button" aria-label={direction ? "Back to coin" : "Close"} onClick={() => direction ? setDirection(null) : onClose()} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
+            <X className="size-5" aria-hidden />
+          </button>
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
           <div className="min-w-0 flex-1">
-            <h2 className="truncate text-xl font-semibold">{coin.symbol} <span className="text-sm font-normal text-muted">{coin.name}</span></h2>
+            <h2 className="truncate text-xl font-semibold">{coin.name} <span className="text-sm font-bold text-[#e0b86a]">{coin.symbol}</span></h2>
             <p className="truncate font-mono text-[10px] text-muted">{coin.address}</p>
           </div>
-          <div className="shrink-0 text-right">
-            <p className="text-lg font-semibold tabular-nums">{coin.priceUsd === null ? "Price unavailable" : telegramPriceText(coin.priceUsd)}</p>
-            <p className={`text-xs tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
-              {change === null ? "— 24h" : `${change >= 0 ? "+" : ""}${change.toFixed(2)}% 24h`}
-            </p>
+        </div>
+        {direction && tradeId ? (
+          <div className="pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+            <Suspense fallback={<p className="mt-4 text-sm text-muted">Loading your wallet…</p>}>
+              <PinnedCoinTrade tradeId={tradeId} direction={direction} gramBalance={gramBalance} holdingUnits={holdings?.[tradeId]} onDone={onTradeDone} onClose={onClose} />
+            </Suspense>
           </div>
-        </div>
-        <div className="mt-3">
-          <TonPoolChart pool={coin.poolAddress} change24hPct={change} />
-        </div>
-        {tradeId ? (
-          <Suspense fallback={<p className="mt-4 text-sm text-muted">Loading your wallet…</p>}>
-            <PinnedCoinTrade tradeId={tradeId} gramBalance={gramBalance} holdingUnits={holdings?.[tradeId]} onDone={onTradeDone} onClose={onClose} />
-          </Suspense>
         ) : (
-          <p className="mt-3 text-sm text-muted" data-testid="ton-coin-prices-only">{jettonSheetCopy(coin)}</p>
+          <>
+            <p className="mt-4 text-[40px] leading-none font-semibold tabular-nums" data-testid="ton-coin-price">
+              {coin.priceUsd === null ? "Price unavailable" : telegramPriceText(coin.priceUsd)}
+            </p>
+            <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
+              {change === null ? "— 24h" : `${change >= 0 ? "↗ +" : "↘ "}${change.toFixed(2)}% 24h`}
+            </p>
+            <div className="mt-3">
+              {tradeId ? <TonCoinChart coinId={tradeId} /> : <p className="text-sm text-muted" data-testid="ton-coin-prices-only">{jettonSheetCopy(coin)}</p>}
+            </div>
+            {tradeId ? (
+              <>
+                <div className="mt-3 grid grid-cols-2 gap-2">
+                  {stat("Balance", held ?? "—", "ton-coin-balance")}
+                  {stat("GRAM", gramBalance ? `${gramBalance} GRAM` : "—", "ton-coin-gram")}
+                  {stat("Pool liquidity", coin.liquidityUsd != null ? formatCompactUsd(coin.liquidityUsd) : "—", "ton-coin-liquidity")}
+                  {stat("Volume 24h", coin.volume24hUsd != null ? formatCompactUsd(coin.volume24hUsd) : "—", "ton-coin-volume")}
+                </div>
+                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned DeDust pool SolPortal trades. A dash means not read or unavailable — never a guess. Balances are rechecked at quote.</p>
+                {entry?.thin ? (
+                  <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
+                    Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token. Beta caps apply.
+                  </p>
+                ) : null}
+              </>
+            ) : null}
+            {sendUsdt ? (
+              <button type="button" data-testid="ton-usdt-send-entry" onClick={() => { onClose(); sendUsdt(); }} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
+                Send USDT
+              </button>
+            ) : null}
+            {coin.address?.length === 48 ? (
+              <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
+                Jetton Check
+              </button>
+            ) : null}
+            {tradeId ? (
+              <div className="sticky bottom-0 -mx-4 mt-3 flex gap-2 border-t border-[#e0b86a]/25 bg-bg/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur" data-testid="ton-coin-sticky-trade">
+                <button type="button" data-testid="ton-coin-sell" onClick={() => setDirection("JETTON_TO_TON")} className="h-14 flex-1 rounded-full border border-line bg-surface text-base font-black">Sell</button>
+                <button type="button" data-testid="ton-coin-buy" onClick={() => setDirection("TON_TO_JETTON")} className="h-14 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)]">Buy</button>
+              </div>
+            ) : <div className="pb-[max(1.25rem,env(safe-area-inset-bottom))]" />}
+          </>
         )}
-        {sendUsdt ? (
-          <button type="button" data-testid="ton-usdt-send-entry" onClick={() => { onClose(); sendUsdt(); }} className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]">
-            Send USDT
-          </button>
-        ) : null}
-        {coin.address?.length === 48 ? (
-          <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className={`mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black ${tradeId ? "text-[#e0b86a]" : "bg-[#e0b86a] text-black"}`}>
-            Jetton Check
-          </button>
-        ) : null}
-        <button type="button" onClick={onClose} className="mt-2 h-11 w-full text-sm text-muted">Close</button>
       </div>
     </div>
   );

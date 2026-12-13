@@ -1,0 +1,108 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Real pinned-pool candles for the Telegram coin screen. Timeframes are only
+ * the GeckoTerminal OHLCV shapes this app already uses in production
+ * (minute/15, hour/1, hour/4, day/1 — helius.server.ts RANGE_QUERY). No 1s,
+ * and no 1m: a 1-minute series for thin pools is mostly empty and would need
+ * a short cache against a 30/min free upstream, so it is not budget-safe.
+ * Candles are never interpolated, smoothed or invented: a sparse pool draws
+ * the candles it really traded, gaps included, and broken rows are dropped.
+ */
+
+export type CoinCandle = { t: number; o: number; h: number; l: number; c: number; v: number | null };
+export type CoinTimeframe = "15m" | "1H" | "4H" | "1D";
+
+export const COIN_TIMEFRAMES: readonly CoinTimeframe[] = ["15m", "1H", "4H", "1D"];
+export const COIN_TIMEFRAME_QUERY: Record<CoinTimeframe, { timeframe: "minute" | "hour" | "day"; aggregate: number; limit: number; ttlMs: number }> = {
+  "15m": { timeframe: "minute", aggregate: 15, limit: 96, ttlMs: 15 * 60_000 },
+  "1H": { timeframe: "hour", aggregate: 1, limit: 96, ttlMs: 30 * 60_000 },
+  "4H": { timeframe: "hour", aggregate: 4, limit: 90, ttlMs: 60 * 60_000 },
+  "1D": { timeframe: "day", aggregate: 1, limit: 90, ttlMs: 6 * 60 * 60_000 },
+};
+
+export function isCoinTimeframe(value: unknown): value is CoinTimeframe {
+  return typeof value === "string" && (COIN_TIMEFRAMES as readonly string[]).includes(value);
+}
+
+type Rec = Record<string, unknown>;
+const rec = (v: unknown): Rec | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : null);
+const num = (v: unknown): number | null => {
+  const n = typeof v === "string" && v.trim() ? Number(v) : typeof v === "number" ? v : NaN;
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * GeckoTerminal OHLCV rows [time s, open, high, low, close, volume], oldest
+ * first. A row must be internally possible (positive prices, high >= every
+ * other price >= low, sane time) or it is dropped, never repaired. Duplicate
+ * timestamps keep the first valid row. Bounded to the timeframe's limit.
+ */
+export function parseCoinCandles(payload: unknown, limit = 96): CoinCandle[] {
+  const list = rec(rec(rec(payload)?.data)?.attributes)?.ohlcv_list;
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<number>();
+  const out: CoinCandle[] = [];
+  for (const row of list.slice(0, 500)) {
+    if (!Array.isArray(row)) continue;
+    const [ts, o, h, l, c, v] = [num(row[0]), num(row[1]), num(row[2]), num(row[3]), num(row[4]), num(row[5])];
+    if (ts === null || o === null || h === null || l === null || c === null) continue;
+    if (ts <= 0 || ts > 4_102_444_800) continue; // before epoch / past 2100: broken
+    if ([o, h, l, c].some((x) => x <= 0 || x > 1_000_000_000)) continue;
+    if (h < Math.max(o, c, l) || l > Math.min(o, c, h)) continue;
+    const t = Math.round(ts) * 1000;
+    if (seen.has(t)) continue;
+    seen.add(t);
+    out.push({ t, o, h, l, c, v: v !== null && v >= 0 ? v : null });
+  }
+  return out.sort((a, b) => a.t - b.t).slice(-Math.max(1, Math.min(limit, 365)));
+}
+
+/** Candles arriving from our own route, re-validated the same way (never trusted blind). */
+export function cleanCoinCandles(value: unknown): CoinCandle[] {
+  if (!Array.isArray(value)) return [];
+  return parseCoinCandles(
+    { data: { attributes: { ohlcv_list: value.map((x) => { const r = rec(x); return r ? [num(r.t) !== null ? num(r.t)! / 1000 : null, r.o, r.h, r.l, r.c, r.v] : []; }) } } },
+    365,
+  );
+}
+
+export type ChartGeometry = {
+  min: number; max: number;
+  /** Price -> y inside [top, top+height]. Flat series sits mid-chart. */
+  y: (price: number) => number;
+  /** Candle index -> centre x. Index spacing: gaps stay visible as fewer candles, times are labelled. */
+  x: (index: number) => number;
+  bodyWidth: number;
+  axis: number[];
+};
+
+/** Pure chart math so it is unit-tested without a DOM. Padding is 6% of range. */
+export function chartGeometry(candles: readonly CoinCandle[], width: number, height: number, top = 6): ChartGeometry | null {
+  if (!candles.length || width <= 0 || height <= 0) return null;
+  let lo = Math.min(...candles.map((c) => c.l));
+  let hi = Math.max(...candles.map((c) => c.h));
+  if (!Number.isFinite(lo) || !Number.isFinite(hi)) return null;
+  if (hi === lo) { const pad = hi * 0.01 || 1; lo -= pad; hi += pad; }
+  else { const pad = (hi - lo) * 0.06; lo -= pad; hi += pad; }
+  const step = width / candles.length;
+  return {
+    min: lo, max: hi,
+    y: (price) => top + (1 - (price - lo) / (hi - lo)) * height,
+    x: (i) => step * (i + 0.5),
+    bodyWidth: Math.max(1.5, Math.min(10, step * 0.62)),
+    axis: [0, 0.25, 0.5, 0.75, 1].map((f) => hi - f * (hi - lo)),
+  };
+}
+
+/** Up to three real candle times (first, middle, last), never invented ticks. */
+export function chartTimeLabels(candles: readonly CoinCandle[], tf: CoinTimeframe): Array<{ index: number; label: string }> {
+  if (!candles.length) return [];
+  const idx = [...new Set([0, Math.floor((candles.length - 1) / 2), candles.length - 1])];
+  return idx.map((index) => {
+    const d = new Date(candles[index]!.t);
+    const label = tf === "15m" || tf === "1H"
+      ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      : d.toLocaleDateString([], { month: "short", day: "numeric" });
+    return { index, label };
+  });
+}

@@ -68,7 +68,8 @@ describe("telegram coin screen wiring", () => {
 
   it("chart first, Buy/Sell right there, verified Telegram and a ready wallet only", () => {
     const market = src("../../components/vela/telegram-market.tsx");
-    assert.ok(market.indexOf("<TonPoolChart") < market.indexOf("<PinnedCoinTrade"), "graph above Buy/Sell");
+    assert.ok(market.includes("<TonCoinChart coinId={tradeId}"), "pinned candle chart by local id");
+    assert.match(market, /ton-coin-sticky-trade/);
     const gate = src("../../components/vela/ton-coin-trade.tsx");
     assert.match(gate, /telegramSigningAllowed\(r\.state\)/);
     assert.match(gate, /state === "locked"/);
@@ -92,13 +93,12 @@ describe("telegram coin screen wiring", () => {
     }
   });
 
-  it("the big chart is the row's real pool series or an honest unavailable", () => {
-    const spark = src("../../components/vela/ton-sparkline.tsx");
-    assert.match(spark, /export function TonPoolChart/);
-    assert.match(spark, /points\.length >= 2 \?/);
-    assert.match(spark, /Chart unavailable for this coin\./);
-    // Same shared cache/queue as the row; no second chart endpoint.
-    assert.equal(spark.match(/telegram-ton-sparklines/g)?.length, 1);
+  it("the big chart is the pinned pool's real candles or an honest unavailable", () => {
+    const chart = src("../../components/vela/ton-coin-chart.tsx");
+    assert.match(chart, /coin=\$\{encodeURIComponent\(coinId\)\}/, "local id only, never a client pool");
+    assert.match(chart, /Chart unavailable for this coin right now\./);
+    assert.match(chart, /Thin pool — only/);
+    assert.doesNotMatch(chart, /1s|interpolat.*candles\.push/);
   });
 
   it("Home's gold button is USDT only; the rest trade in Market", () => {

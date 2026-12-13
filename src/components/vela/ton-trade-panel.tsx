@@ -23,6 +23,8 @@ import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/li
 import { tonTransferInFlight, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { tradeQuickAmounts } from "@/lib/telegram/market";
+import { AmountKeypad } from "@/components/vela/amount-keypad";
+import { keypadAmount } from "@/lib/telegram/keypad";
 
 const PHASE_TEXT: Record<TonTransferPhase, string> = {
   signing: "Rechecking the price and signing on this device…",
@@ -46,7 +48,7 @@ function RiskNote({ entry }: { entry: TradableJetton }) {
   );
 }
 
-export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false }: {
+export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false, initialDirection }: {
   from: string;
   onDone: () => void;
   initialJettonId?: TradableJettonId;
@@ -56,9 +58,11 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   holdingUnits?: string;
   /** Inside a coin screen, which already shows the coin's name, price and chart. */
   embedded?: boolean;
+  /** Sticky Buy/Sell on the coin screen opens this exact direction; Home defaults to buy. */
+  initialDirection?: DedustDirection;
 }) {
   const entry = tradableJetton(initialJettonId) ?? TRADABLE_JETTONS[0]!;
-  const [direction, setDirection] = useState<DedustDirection>("TON_TO_JETTON");
+  const [direction, setDirection] = useState<DedustDirection>(initialDirection ?? "TON_TO_JETTON");
   const [amount, setAmount] = useState("");
   const [slippageBps, setSlippageBps] = useState(50);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +74,8 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   async function prepare() {
     if (busy || tradeUnknown) return;
     setError(null);
-    const amountIn = direction === "TON_TO_JETTON" ? parseTonAmount(amount) : parsePinnedAmount(amount, entry.decimals);
+    const exact = keypadAmount(amount);
+    const amountIn = direction === "TON_TO_JETTON" ? parseTonAmount(exact) : parsePinnedAmount(exact, entry.decimals);
     if (!amountIn) return setError(direction === "TON_TO_JETTON" ? "Enter an amount in GRAM, up to 9 decimals." : `Enter an amount in ${entry.symbol}, up to ${entry.decimals} decimals.`);
     setBusy("Getting a DeDust quote…");
     try { setReview(await prepareDedustTrade({ from, jettonId: entry.id, direction, amountIn, slippageBps })); }
@@ -149,24 +154,53 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           </button>
         ))}
       </div>
-      <div className="mt-3 flex items-baseline justify-between gap-2">
-        <label className="text-xs text-muted" htmlFor="trade-amount">You pay ({buying ? "GRAM" : entry.symbol})</label>
-        {buying && gramBalance ? (
-          <span className="text-xs tabular-nums text-muted" data-testid="ton-trade-balance">Balance {gramBalance} GRAM</span>
-        ) : !buying && held ? (
-          <span className="text-xs font-semibold tabular-nums text-[#e0b86a]" data-testid="ton-trade-balance">You hold {held}</span>
-        ) : null}
+      {/* SolPortal's own swap amount: Sell/Buy cards and a custom keypad.
+          No Limit tab, no automatic quote — the receive card stays a dash
+          until the explicit Get quote tap quotes the pinned pool. */}
+      <div className="mt-3 rounded-card border border-[#e0b86a]/40 bg-[linear-gradient(180deg,rgba(224,184,106,0.09),transparent)] px-4 py-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Sell</span>
+          {buying && gramBalance ? (
+            <span className="truncate text-xs tabular-nums text-muted" data-testid="ton-trade-balance">Balance {gramBalance} GRAM</span>
+          ) : !buying && held ? (
+            <span className="truncate text-xs font-semibold tabular-nums text-[#e0b86a]" data-testid="ton-trade-balance">You hold {held}</span>
+          ) : <span className="text-xs text-muted">Balance checked at quote</span>}
+        </div>
+        <div className="mt-1 flex items-baseline gap-2">
+          <span aria-live="polite" aria-label={`Amount ${amount || "0"} ${buying ? "GRAM" : entry.symbol}`} data-testid="ton-trade-amount" className={`min-w-0 flex-1 truncate font-semibold tabular-nums ${amount.length > 12 ? "text-2xl" : "text-4xl"} ${amount ? "" : "text-muted"}`}>{amount || "0"}</span>
+          <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-3 py-1 text-sm font-black text-[#e0b86a]">{buying ? "GRAM" : entry.symbol}</span>
+        </div>
       </div>
-      <input id="trade-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" className="mt-1 h-14 w-full rounded-control border border-[#e0b86a]/40 bg-bg px-3 text-2xl font-semibold tabular-nums focus:border-[#e0b86a] focus:outline-none" />
+      <div className="mt-2 rounded-card border border-line bg-surface px-4 py-3">
+        <div className="flex items-baseline justify-between gap-2">
+          <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Buy</span>
+          {!buying && gramBalance ? <span className="truncate text-xs tabular-nums text-muted">Balance {gramBalance} GRAM</span>
+            : buying && held ? <span className="truncate text-xs tabular-nums text-muted">You hold {held}</span> : null}
+        </div>
+        <div className="mt-1 flex items-baseline gap-2">
+          <span className="min-w-0 flex-1 truncate text-2xl font-semibold text-muted" data-testid="ton-trade-receive">—</span>
+          <span className="shrink-0 rounded-full border border-line px-3 py-1 text-sm font-black">{buying ? entry.symbol : "GRAM"}</span>
+        </div>
+        <p className="mt-1 text-[11px] text-muted">Exact amount and minimum come from the pinned pool when you tap Get quote.</p>
+      </div>
       {quick.length ? (
         <div className="mt-2 flex gap-2" role="group" aria-label="Quick amounts">
           {quick.map((q) => (
-            <button key={q.label} type="button" data-testid={`ton-trade-quick-${q.label}`} onClick={() => { setAmount(q.value); setError(null); }} className={`h-9 flex-1 rounded-full border text-xs font-semibold tabular-nums ${amount === q.value ? "border-[#e0b86a] text-[#e0b86a]" : "border-line text-muted"}`}>
+            <button key={q.label} type="button" data-testid={`ton-trade-quick-${q.label}`} onClick={() => { setAmount(q.value); setError(null); }} className={`h-11 flex-1 rounded-control border text-sm font-bold tabular-nums ${amount === q.value ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-surface text-fg"}`}>
               {q.label}
             </button>
           ))}
         </div>
       ) : null}
+      <div className="mt-2">
+        <AmountKeypad
+          value={amount}
+          onChange={(next) => { setAmount(next); setError(null); }}
+          decimals={buying ? 9 : entry.decimals}
+          maxWholeDigits={buying ? 9 : 12}
+          label={`Amount keypad, ${buying ? "GRAM" : entry.symbol}`}
+        />
+      </div>
       <p className="mt-2.5 text-xs text-muted">
         Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. DeDust pinned pool — the quote is its price, not the chart&apos;s.
       </p>
@@ -179,7 +213,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         </div>
       </div>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-      <PrimaryButton className="mt-4" disabled={Boolean(busy) || !amount.trim()} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
+      <PrimaryButton className="mt-4 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-black text-black" disabled={Boolean(busy) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
     </div>
   );
 }
