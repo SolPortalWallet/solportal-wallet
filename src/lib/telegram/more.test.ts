@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
@@ -45,5 +45,22 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.doesNotMatch(root, /\bfetch\(|localStorage|sessionStorage|analytics|track\(/);
     // Key-handling code is dynamic and tap-only, never a startup import.
     assert.doesNotMatch(more, /^import .*lib\/vela\/mainnet"/m);
+  });
+
+  it("uses the four approved full-card scenes, decoration only, with a soft fallback", () => {
+    for (const art of ["ton-xray-card.svg", "jetton-check-card.svg", "ton-collectibles-card.svg", "ton-contacts-card.svg"]) {
+      assert.ok(root.includes(`art="${art}"`), art);
+      const file = new URL(`../../../public/more-art/${art}`, import.meta.url);
+      const svg = readFileSync(file, "utf8");
+      assert.match(svg, /^<svg[^>]*width="640" height="640"/);
+      assert.match(svg, /data:image\/webp;base64,/);
+      assert.ok(statSync(file).size < 120_000, `${art} stays phone-sized`);
+      assert.doesNotMatch(svg, /<text|<script|href="http/);
+    }
+    const card = more.slice(more.indexOf("function TonToolCard"), more.indexOf("function ProfileCard"));
+    assert.match(card, /aspect-\[5\/6\]/); // fixed box: no layout shift
+    assert.match(card, /alt=""[\s\S]*?loading="lazy"/);
+    assert.match(card, /image\.failed/); // plain icon, same tap, if art cannot load
+    assert.doesNotMatch(card, /IconTile/); // no small generic tile left on these cards
   });
 });
