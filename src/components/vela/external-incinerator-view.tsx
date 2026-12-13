@@ -8,7 +8,6 @@
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowLeft,
   Check,
   ExternalLink,
   Flame,
@@ -50,6 +49,7 @@ import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { MainnetBanner } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 const LOGO_SRC = "/icons/icon-512.png";
 const GOLD = "#e0b86a";
@@ -198,13 +198,7 @@ export function ExternalIncineratorView() {
               Incinerator
             </span>
           </a>
-          <a
-            href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.05] px-3.5 text-sm font-semibold transition hover:border-accent/60 hover:text-accent"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Wallet
-          </a>
+          <ToolWalletBack />
         </div>
       </header>
 

@@ -6,7 +6,7 @@
  * Original CSS/SVG only, dark engraved gold, reduced motion respected.
  */
 import { useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Copy, Download, Radar, Share2 } from "lucide-react";
+import { Copy, Download, Radar, Share2 } from "lucide-react";
 import { CoinGeckoAttribution } from "@/components/vela/token-check-ui";
 import {
   STATE_LABEL,
@@ -18,6 +18,7 @@ import {
   type SurvivalRadarResponse,
   type SurvivalState,
 } from "@/lib/vela/survival-radar";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 const GOLD = "#e0b86a";
 const STATE_COLOR: Record<SurvivalState, string> = {
@@ -400,23 +401,18 @@ export function SurvivalRadarView() {
         <div className="app-atmosphere__grain" />
       </div>
       <header className="safe-header sticky top-0 z-30 border-b border-white/[0.06] bg-[#070605]/75 backdrop-blur-xl">
-        <div className="mx-auto flex h-16 w-full max-w-3xl items-center justify-between gap-3 px-5">
+        <div className="mx-auto flex h-16 w-full max-w-3xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-5">
           <a
             href="/survival-radar"
             className="flex min-w-0 items-center gap-2.5"
             aria-label="SolPortal Survival Radar"
           >
-            <Logo className="size-10" />
+            <Logo className="size-9" />
             <span className="text-[17px] font-extrabold tracking-tight">SolPortal</span>
             <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
             <span className="hidden text-[15px] text-muted min-[380px]:block">Survival Radar</span>
           </a>
-          <a
-            href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border-2 border-accent/50 bg-white/[0.04] px-3.5 text-sm font-bold transition hover:border-accent/50 hover:text-accent"
-          >
-            <ArrowLeft className="size-4" aria-hidden /> Wallet
-          </a>
+          <ToolWalletBack />
         </div>
       </header>
 

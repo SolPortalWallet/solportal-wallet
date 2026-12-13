@@ -1,11 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowLeft, ClipboardPaste, Download, Flame, ImageDown, Link2, Check, RotateCcw, Sparkles } from "lucide-react";
+import { ClipboardPaste, Download, Flame, ImageDown, Link2, Check, RotateCcw, Sparkles } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import type { XrayReport } from "@/lib/vela/xray";
 import { WRAPPED_URL, buildWrapped, fmtDust, wrappedShareText, type Wrapped } from "@/lib/vela/wrapped";
 import { GRADE_COLOR } from "@/components/vela/xray-shared";
 import { renderWrappedCard } from "@/components/vela/wrapped-card";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 type State = { kind: "idle" } | { kind: "loading" } | { kind: "error"; message: string } | { kind: "done"; wrapped: Wrapped };
 
@@ -94,13 +95,7 @@ export function WrappedView({ initialAddress }: { initialAddress?: string }) {
             <span className="text-[17px] font-bold tracking-tight text-white">SolPortal</span>
             <span className="hidden text-[15px] font-semibold text-accent min-[380px]:block">Wrapped</span>
           </a>
-          <a
-            href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.06] px-3.5 text-sm font-semibold text-white transition hover:border-accent/60 hover:text-accent"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Wallet
-          </a>
+          <ToolWalletBack />
         </div>
       </header>
 
