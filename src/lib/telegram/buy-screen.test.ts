@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { chartGeometry, chartTimeLabels, cleanCoinCandles, COIN_TIMEFRAMES, isCoinTimeframe, parseCoinCandles } from "./coin-chart.ts";
 import { keypadAmount, keypadKeyFor, keypadPress, type KeypadKey } from "./keypad.ts";
-import { tradeQuickAmounts } from "./market.ts";
+import { chartAxisPriceTexts, provenTonBalances, rememberProvenTonBalances, telegramPriceText, tradeCapError, tradeQuickAmounts } from "./market.ts";
 import { clearTonSparkCache, loadPinnedCoinCandles } from "./ton-sparklines.server.ts";
 import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
@@ -109,5 +109,70 @@ describe("buy screen wiring", () => {
     // Home mounts the same panel with no direction (defaults to buy) and Send is untouched.
     assert.match(src("../../components/vela/ton-home.tsx"), /<TonTradePanel key=\{trading\}/);
     assert.doesNotMatch(src("../../components/vela/amount-keypad.tsx"), /fetch|prepare|sign/i);
+  });
+});
+
+describe("chart and cap fix (Joe's phone, 2026-12-13)", () => {
+  it("53 GRAM refuses in the UI, at-cap passes, one nano over refuses, sell caps exact, never clamps", () => {
+    const fish = TRADABLE_JETTONS.find((e) => e.id === "fish")!;
+    const usdt = TRADABLE_JETTONS[0]!;
+    assert.match(tradeCapError(fish, "TON_TO_JETTON", "53")!, /up to 25 GRAM/);
+    assert.equal(tradeCapError(fish, "TON_TO_JETTON", "25"), null);
+    assert.equal(tradeCapError(fish, "TON_TO_JETTON", "25.000000000"), null);
+    assert.ok(tradeCapError(fish, "TON_TO_JETTON", "25.000000001"));
+    assert.equal(tradeCapError(fish, "JETTON_TO_TON", "8000000000"), null);
+    assert.ok(tradeCapError(fish, "JETTON_TO_TON", "8000000000.000000001"));
+    assert.equal(tradeCapError(usdt, "JETTON_TO_TON", "25"), null);
+    assert.ok(tradeCapError(usdt, "JETTON_TO_TON", "25.000001"));
+    for (const junk of ["", "0", "0.0", "1e3", "-5", "25.0000000001"]) assert.equal(tradeCapError(fish, "TON_TO_JETTON", junk), null, junk);
+    const panel = src("../../components/vela/ton-trade-panel.tsx");
+    assert.match(panel, /Boolean\(capError\)/);
+    assert.match(panel, /data-testid="ton-trade-cap"/);
+  });
+  it("tiny prices lose the zero wall and axis ticks never repeat", () => {
+    assert.equal(telegramPriceText(0.0000000022), "$0.0₈22");
+    assert.equal(telegramPriceText(0.0000000042), "$0.0₈42");
+    assert.equal(telegramPriceText(1e-12), "$0.0₁₁1");
+    assert.equal(telegramPriceText(0.0027), "$0.0027");
+    assert.equal(telegramPriceText(0.76), "$0.76");
+    assert.equal(telegramPriceText(0), "$0.00");
+    const fishAxis = [2.31e-9, 2.26e-9, 2.21e-9, 2.16e-9, 2.11e-9];
+    assert.equal(new Set(chartAxisPriceTexts(fishAxis)).size, 5);
+    const flatUsdt = [1.0012, 1.0006, 1.0, 0.9994, 0.9988];
+    assert.equal(new Set(chartAxisPriceTexts(flatUsdt)).size, 5, chartAxisPriceTexts(flatUsdt).join(" "));
+    const tight = [2.2004e-9, 2.2002e-9, 2.2e-9, 2.1998e-9, 2.1996e-9];
+    assert.equal(new Set(chartAxisPriceTexts(tight)).size, 5, chartAxisPriceTexts(tight).join(" "));
+    assert.deepEqual(chartAxisPriceTexts([1, 1]), chartAxisPriceTexts([1, 1]));
+  });
+  it("sparse intraday labels carry dates, one day stays time-only", () => {
+    const candle = (d: Date) => ({ t: d.getTime(), o: 1, h: 1, l: 1, c: 1, v: 1 });
+    const span = [candle(new Date(2026, 11, 11, 8, 45)), candle(new Date(2026, 11, 12, 5, 15)), candle(new Date(2026, 11, 13, 2, 45))];
+    const labels = chartTimeLabels(span, "15m").map((x) => x.label);
+    assert.match(labels[0]!, /11/); assert.match(labels[1]!, /12/); assert.match(labels[2]!, /13/);
+    const oneDay = [candle(new Date(2026, 11, 13, 1, 0)), candle(new Date(2026, 11, 13, 2, 45))];
+    assert.ok(chartTimeLabels(oneDay, "15m").every((x) => !/13/.test(x.label)));
+    assert.match(chartTimeLabels(span, "1D")[0]!.label, /11/);
+  });
+  it("Market reuses only the same unlocked wallet's proven balances, no new read", () => {
+    rememberProvenTonBalances({ wallet: "A", unlocked: false });
+    assert.equal(provenTonBalances("A", true), null);
+    rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "0", holdings: { fish: "5", dogs: "0", not: "junk" } });
+    assert.deepEqual(provenTonBalances("A", true), { gramBalance: "0", holdings: { fish: "5" } });
+    assert.equal(provenTonBalances("B", true), null, "another wallet never sees it");
+    assert.equal(provenTonBalances("A", false), null, "lock clears");
+    assert.equal(provenTonBalances("A", true), null);
+    rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "junk", holdings: undefined });
+    assert.equal(provenTonBalances("A", true), null, "junk is not proven");
+    const market = src("../../components/vela/telegram-market.tsx");
+    assert.match(market, /provenTonBalances\(net\.mainnetAddress, net\.unlocked\)/);
+    assert.match(market, /Checked at quote/);
+    assert.doesNotMatch(market, /fetchChainBalance|fetchTonHistory|fetchUsdtWallet/);
+    assert.match(src("../../components/vela/ton-coin-chart.tsx"), /flex-none px-3/, "Candles pill cannot clip");
+    const keypad = src("../../components/vela/amount-keypad.tsx");
+    assert.match(keypad, /h-12/, "48px touch targets, tighter sheet");
+    assert.match(keypad, /bg-clip-text/, "engraved-gold digits, not plain white");
+    assert.doesNotMatch(keypad, /text-fg active/);
+    const panel = src("../../components/vela/ton-trade-panel.tsx");
+    assert.match(panel, /sticky bottom-0[^"]*safe-area-inset-bottom/, "Get quote cannot be cut off");
   });
 });
