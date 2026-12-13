@@ -139,8 +139,9 @@ function CheckContractButton({ query }: { query: string }) {
 
 /**
  * The banner between Market search and the list (Joe, 2026-12-13): the
- * existing engraved market art, one data-driven Top mover from the feed
- * already loaded (lib/telegram/market.ts picks it; no sponsor, no new
+ * existing engraved bull art, one data-driven Top gainer from the feed
+ * already loaded (lib/telegram/market.ts picks it, gainers only, so a
+ * red coin never headlines the bull; no sponsor, no new
  * read), its real icon, price and 24h in the rows' own formatting. A tap
  * is the row's own tap — the same coin screen, no automatic quote. If
  * the art cannot load, the dark card and words stay.
@@ -170,7 +171,7 @@ function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => voi
       ) : null}
       <span aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,4,2,0.94)_0%,rgba(5,4,2,0.76)_54%,rgba(5,4,2,0.05)_100%)]" />
       <span className="relative flex h-full max-w-[74%] flex-col justify-center px-4">
-        <span className="text-[10px] font-black tracking-[0.24em] text-[#e0b86a]">TOP MOVER · 24H</span>
+        <span className="text-[10px] font-black tracking-[0.24em] text-[#e0b86a]">TOP GAINER · 24H</span>
         <span className="mt-1.5 flex min-w-0 items-center gap-2.5">
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
           <span className="min-w-0">
@@ -230,10 +231,11 @@ function TonMarketToolSlide({ testid, art, kicker, title, body, onOpen }: {
 }
 
 /**
- * Swipeable Market banners under search: Top mover first when the fresh
- * feed earns one, then Jetton Check, TON X-ray and (unlocked only)
- * SOL into GRAM. Manual swipe only — nothing auto-advances, so touch is
- * never fought and reduced motion is respected by construction; dots
+ * Swipeable Market banners under search: Top gainer first when the fresh
+ * feed earns one (no gainer, Jetton Check leads), then Jetton Check,
+ * TON X-ray and (unlocked only) SOL into GRAM. Manual swipe only —
+ * nothing auto-advances, so touch is never fought and reduced motion
+ * is respected by construction; dots
  * jump without animation under reduced motion. No storage, no tracking,
  * no read of its own: every slide is the loaded feed or a real tap.
  */
@@ -449,7 +451,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
       {network === "ton" && !query.trim() && !(loading && !feed?.coins.length) ? (
         <TonMarketCarousel slides={[
-          ...(banner ? [{ id: "top-mover", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> }] : []),
+          ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> }] : []),
           { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
           { id: "ton-xray", node: <TonMarketToolSlide testid="ton-market-slide-ton-xray" art="/more-art/ton-xray-card.svg" kicker="TON X-RAY" title="X-ray any TON wallet" body="Coins, spam and activity, read-only" onOpen={openTonXray} /> },
           ...(net.unlocked ? [{ id: "sol-to-gram", node: <TonMarketToolSlide testid="ton-market-slide-sol-to-gram" art="/more-art/sol-to-ton.webp" kicker="SOL → GRAM" title="Bring SOL into GRAM" body="In the app. No bridge site." onOpen={() => openXchain(destinationForTarget("ton.ton"), "market")} /> }] : []),
