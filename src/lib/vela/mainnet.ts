@@ -59,8 +59,11 @@ import {
   sealedSignTonProof,
   sealedTonConnectAccount,
   sealedSignTonTransfer,
+  disableTelegramFaceId,
+  enableTelegramFaceId,
   startKeyring,
   unlockWithFaceId,
+  unlockWithTelegramFaceId,
   unwrapWithPassword,
   walletStatus,
   webAuthnPrf,
@@ -74,6 +77,8 @@ import {
 } from "@/lib/vela/mainnet-keyring";
 import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
+import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
+export { TelegramFaceIdError } from "@/lib/vela/mainnet-keyring";
 export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply, TonSignDataTextReply };
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
@@ -155,6 +160,10 @@ export type SecurityState = {
   /** The one SolPortal password is set (keyring exists). False = first unlock after the update, or no wallet yet. */
   keyring: boolean;
   faceId: boolean;
+  /** Telegram Face ID / fingerprint copy exists on this device (separate from the Safari passkey). */
+  tgFaceId: boolean;
+  /** This session was unlocked by the password itself: the only session that may turn biometrics on. */
+  unlockedByPassword: boolean;
   /** A Face ID passkey was made; one more tap finishes setup (iOS 18 gives the PRF output on get only). */
   faceIdPending?: boolean;
   /** The master key is in memory: every wallet sealed under it opens without a password. */
@@ -178,12 +187,14 @@ export function securityState(): SecurityState {
     return {
       keyring: ring !== null,
       faceId: Boolean(ring?.faceId),
+      tgFaceId: Boolean(ring?.tgFaceId),
+      unlockedByPassword: getMasterKey() !== null && mkFromPassword,
       faceIdPending: !ring?.faceId && faceIdPending(localStorage),
       appUnlocked: getMasterKey() !== null,
       waiting: ring ? wallets.filter((w) => walletStatus(localStorage, w) === "needs-old-password").map((w) => w.address) : [],
     };
   } catch {
-    return { keyring: false, faceId: false, appUnlocked: false, waiting: [] };
+    return { keyring: false, faceId: false, tgFaceId: false, unlockedByPassword: false, appUnlocked: false, waiting: [] };
   }
 }
 
@@ -235,7 +246,7 @@ async function unlockWithPasswordInner(password: string): Promise<UnlockOutcome>
     if (!active.vault) throw new Error("This wallet needs the SolPortal password, which isn't set on this device.");
     try {
       const started = await startKeyring(store, listWallets(store), active, password);
-      setMasterKey(started.mk);
+      setMasterKey(started.mk, true);
       notePasswordUnlock(store, password);
       setSessionKey(started.keypair);
       persist();
@@ -258,7 +269,7 @@ async function unlockWithPasswordInner(password: string): Promise<UnlockOutcome>
     setSessionKey(kp);
     return { kind: "legacy-only" };
   }
-  setMasterKey(mk);
+  setMasterKey(mk, true);
   // The SolPortal password itself opened the keyring: remember (flag only) whether to suggest an upgrade.
   notePasswordUnlock(store, password);
   return openActiveWithMk();
@@ -287,9 +298,13 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
   if (listWallets(store).length > 0) throw new Error("A mainnet wallet already exists on this device.");
   let mk = getMasterKey();
   const fresh = !hasKeyring(store);
+  let proved = fresh; // a fresh keyring means the password was just set here
   if (fresh) mk = newMasterKey();
   // A keyring with no wallets left should not exist (removing the last wallet deletes it); if it does, use it.
-  else if (!mk) mk = await withPasswordGuard(store, () => unwrapWithPassword(store, password));
+  else if (!mk) {
+    mk = await withPasswordGuard(store, () => unwrapWithPassword(store, password));
+    proved = true;
+  }
   if (!mk) throw new Error("Unlock SolPortal to continue.");
   const sealed = await sealSecret(mk, secret);
   writeSealed(store, sealed);
@@ -298,7 +313,7 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
     clearPasswordUpgrade(store, sessionStore());
   }
   const w = addWallet(store, { name: DEFAULT_PRIMARY_NAME, address: sealed.address, kind: sealed.kind });
-  setMasterKey(mk);
+  setMasterKey(mk, proved || mkFromPassword);
   setSessionKey(await openSealed(mk, sealed));
   persist();
   return w;
@@ -315,7 +330,7 @@ export async function addMainnetWallet(name: string, secret: StoredSecret, passw
   if (!mk) {
     if (!password) throw new Error("Enter your SolPortal password.");
     mk = await withPasswordGuard(store, () => unwrapWithPassword(store, password));
-    setMasterKey(mk);
+    setMasterKey(mk, true);
   }
   const sealed = await sealSecret(mk, secret);
   const address = sealed.address;
@@ -349,10 +364,13 @@ export async function switchWallet(id: string): Promise<void> {
 
 /** Changes the password and revokes the old one's legacy backups (audit M12), under the guard. */
 export async function changeAppPassword(current: string, next: string): Promise<void> {
+  const tgWasOn = Boolean(readKeyring(localStorage)?.tgFaceId);
   await withPasswordGuard(localStorage, () =>
     changeKeyringPassword(localStorage, current, next, undefined, { wallets: listWallets(localStorage), ops: legacyVaultOps(localStorage) }),
   );
   clearPasswordUpgrade(localStorage, sessionStore());
+  if (masterKey) mkFromPassword = true; // the current password was just proved
+  await dropTelegramToken(tgWasOn);
   notify();
 }
 
@@ -379,7 +397,7 @@ export function recoveryInfo(): RecoveryInfo | null {
     name: active.name,
     address: active.address,
     others: planRecovery(listWallets(store), active.address).others,
-    faceIdOn: Boolean(ring?.faceId),
+    faceIdOn: Boolean(ring?.faceId || ring?.tgFaceId),
     faceIdCanKeepAll: Boolean(ring?.faceId) && sealedFor(store, active.address) !== null,
   };
 }
@@ -417,7 +435,8 @@ export async function recoverWithSecret(secret: StoredSecret, mode: ImportMode, 
     ops: recoveryWalletOps(store),
   });
   clearPasswordUpgrade(store, sessionStore());
-  setMasterKey(out.mk);
+  await dropTelegramToken(out.faceIdWasOn);
+  setMasterKey(out.mk, true); // phrase/key proved, new password just set
   setSessionKey(out.keypair);
   persist();
   return { kept: out.kept.length, removed: out.removed.length, faceIdOff: out.faceIdWasOn };
@@ -433,6 +452,7 @@ export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, new
   const active = activeWallet(store);
   if (!active) return Promise.reject(new Error("No mainnet wallet on this device."));
   // unlockWithFaceId's first await is the WebAuthn get() itself.
+  const tgWasOn = Boolean(readKeyring(store)?.tgFaceId);
   return unlockWithFaceId(store, auth).then(async (mk) => {
     try {
       await resetPasswordWithMasterKey(store, mk, { active, secret, mode, newPassword, legacy: { wallets: listWallets(store), ops: legacyVaultOps(store) } });
@@ -441,6 +461,7 @@ export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, new
       throw error;
     }
     clearPasswordUpgrade(store, sessionStore());
+    await dropTelegramToken(tgWasOn);
     setMasterKey(mk);
     await openActiveWithMk();
     persist();
@@ -496,6 +517,51 @@ export function turnOffFaceId(): void {
   notify();
 }
 
+/* ---------------- Telegram Face ID ---------------- */
+
+/**
+ * Turns Telegram Face ID / fingerprint on, from an explicit tap. The biometric client exists only
+ * for a server-verified Telegram launch, and the master key is handed over only when this session
+ * was unlocked by the password itself — a locked or biometric-only session is refused in the
+ * keyring, before any prompt. Never called on load.
+ */
+/** Best-effort: after a wrap is revoked (change/reset/wipe), take the secret out of Telegram too. */
+async function dropTelegramToken(wasOn: boolean): Promise<void> {
+  if (!wasOn) return;
+  const auth = await resolveTelegramBiometric().catch(() => null);
+  await auth?.updateToken("").catch(() => false);
+}
+
+export async function turnOnTelegramFaceId(): Promise<void> {
+  touch(); // the tap counts: the idle lock must not fire under the native prompt
+  const auth = await resolveTelegramBiometric();
+  await enableTelegramFaceId(localStorage, mkFromPassword ? getMasterKey() : null, auth);
+  touch();
+  notify();
+}
+
+/** Telegram Face ID: the native prompt releases the device secret, the wrap gives back the master key. */
+export async function unlockWithTelegramFaceIdNow(): Promise<UnlockOutcome> {
+  const auth = await resolveTelegramBiometric();
+  const mk = await unlockWithTelegramFaceId(localStorage, auth);
+  setMasterKey(mk);
+  try {
+    return await openActiveWithMk();
+  } catch (error) {
+    lock(); // a master key that opens nothing here is never kept in memory
+    throw error;
+  }
+}
+
+/** Off: local wrap deleted first (that revokes it), Telegram token removed best-effort. */
+export async function turnOffTelegramFaceId(): Promise<boolean> {
+  const auth = await resolveTelegramBiometric().catch(() => null);
+  const removed = await disableTelegramFaceId(localStorage, auth);
+  notify();
+  return removed;
+}
+
+
 export function renameMainnetWallet(id: string, name: string): void {
   renameWallet(localStorage, id, name);
   notify();
@@ -513,7 +579,9 @@ export function removeWalletFromDevice(id: string): void {
   removeWallet(store, id);
   if (target) removeSealed(store, target.address);
   if (listWallets(store).length === 0) {
+    const tgWasOn = Boolean(readKeyring(store)?.tgFaceId);
     deleteKeyring(store);
+    void dropTelegramToken(tgWasOn);
     clearPasswordUpgrade(store, sessionStore());
     try {
       store.removeItem(MAINNET_WALLETS_V2_KEY);
@@ -563,6 +631,8 @@ let session: Keypair | null = null;
 /** Public receive addresses on other chains for the unlocked wallet. Memory only; cleared on lock and switch. */
 let multichain: { sol: string; addresses: MultichainAddresses } | null = null;
 let masterKey: Uint8Array | null = null;
+/** The master key in memory came from the password (or a just-set one), not from biometrics. */
+let mkFromPassword = false;
 let lastActive = Date.now();
 const listeners = new Set<() => void>();
 
@@ -584,9 +654,10 @@ function setSessionKey(kp: Keypair | null): void {
   notify();
 }
 
-function setMasterKey(mk: Uint8Array): void {
+function setMasterKey(mk: Uint8Array, fromPassword = false): void {
   if (masterKey && masterKey !== mk) wipe(masterKey);
   masterKey = mk;
+  mkFromPassword = fromPassword;
   lastActive = Date.now();
   watchIdle();
 }
@@ -625,6 +696,7 @@ export function lock(): void {
   multichain = null;
   wipe(masterKey);
   masterKey = null;
+  mkFromPassword = false;
   notify();
 }
 export function onSessionChange(fn: () => void): () => void {

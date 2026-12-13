@@ -210,7 +210,7 @@ function WalletMenu({
 export function TonHomeWalletSwitcherSheet({ onClose, onAdd }: { onClose: () => void; onAdd: () => void }) {
   const [wallets, setWallets] = useState<MainnetWallet[]>([]);
   const [active, setActive] = useState<MainnetWallet | null>(null);
-  const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, appUnlocked: false, waiting: [] });
+  const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, tgFaceId: false, unlockedByPassword: false, appUnlocked: false, waiting: [] });
   useEffect(() => {
     const sync = () => {
       setWallets(readWallets());

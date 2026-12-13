@@ -68,13 +68,32 @@ export type FaceIdWrap = {
   createdAt: number;
 };
 
+/** MK wrapped for Telegram Face ID / fingerprint. Ciphertext only; the device secret never lands here. */
+export type TelegramFaceIdWrap = {
+  v: 1;
+  /** base64 32-byte HKDF salt */
+  salt: string;
+  iv: string;
+  ct: string;
+  createdAt: number;
+};
+
 export type KeyringRecord = {
   v: 1;
   createdAt: number;
   /** MK (base64) encrypted by the app password. */
   pw: VaultBlob;
   faceId?: FaceIdWrap;
+  tgFaceId?: TelegramFaceIdWrap;
 };
+
+/** The record with any Telegram Face ID copy dropped: removing the wrap revokes it, token or not. */
+function withoutTgFaceId(ring: KeyringRecord): KeyringRecord {
+  if (!ring.tgFaceId) return ring;
+  const { tgFaceId: _drop, ...rest } = ring;
+  void _drop;
+  return rest;
+}
 
 export type SealedWallet = {
   v: 2;
@@ -259,7 +278,10 @@ export async function changeKeyringPassword(store: KeyValueStore, current: strin
     const snapshot = snapshotKeys(store, [MAINNET_KEYRING_KEY, ...(legacy?.ops.keys ?? [])]);
     try {
       for (const r of rewrites) legacy!.ops.rewriteVault(r.wallet, r.record);
-      writeKeyring(store, { ...ring, pw });
+      // Telegram Face ID turns off on a password change: its wrap is bound to the old password
+      // copy (AAD below) and is dropped here, so an old wrap can never unlock after the change.
+      // The Safari passkey wrap stays, as before. Turn Telegram Face ID back on from Security.
+      writeKeyring(store, { ...withoutTgFaceId(ring), pw });
     } catch (error) {
       restoreKeys(store, snapshot);
       throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
@@ -878,7 +900,8 @@ export async function recoverKeyringWithSecret(
         v: 1,
         at: Date.now(),
         reason: "forgot-password",
-        keyring: oldRing,
+        // Never archive the Telegram Face ID copy: a reset revokes it, removed wallets included.
+        keyring: oldRing ? withoutTgFaceId(oldRing) : oldRing,
         sealed: removedSealed,
         removed: toRemove.map(({ id, name, address }) => ({ id, name, address })),
       };
@@ -908,7 +931,7 @@ export async function recoverKeyringWithSecret(
     keypair,
     kept: plan.others.filter((o) => o.keepsOldCopy).map((o) => o.address),
     removed: toRemove.map((o) => o.address),
-    faceIdWasOn: Boolean(oldRing?.faceId),
+    faceIdWasOn: Boolean(oldRing?.faceId || oldRing?.tgFaceId),
   };
 }
 
@@ -939,7 +962,8 @@ export async function resetPasswordWithMasterKey(
   const snapshot = snapshotKeys(store, [MAINNET_KEYRING_KEY, ...(legacy?.ops.keys ?? [])]);
   try {
     for (const r of rewrites) legacy!.ops.rewriteVault(r.wallet, r.record);
-    writeKeyring(store, { ...(readKeyring(store) ?? ring), pw });
+    // Same rule as a password change: the Telegram Face ID copy is revoked, not carried over.
+    writeKeyring(store, { ...withoutTgFaceId(readKeyring(store) ?? ring), pw });
   } catch (error) {
     restoreKeys(store, snapshot);
     throw new Error(`${error instanceof Error ? error.message : "Couldn't save."} Nothing was changed.`);
@@ -1121,6 +1145,234 @@ export function disableFaceId(store: KeyValueStore): void {
   const { faceId: _drop, ...rest } = ring;
   void _drop;
   writeKeyring(store, rest);
+}
+
+/* ---------------- Telegram Face ID (BiometricManager) ---------------- */
+
+/**
+ * Face ID / fingerprint inside Telegram, where passkeys don't exist. Telegram's BiometricManager
+ * keeps one app-supplied token in device secure storage and hands it back only after the native
+ * biometric prompt (Bot API 7.2+). The token here is a random 256-bit device secret, nothing
+ * else: never the password, phrase, private key or master key. On this device we store only MK
+ * wrapped under a key HKDF-derived from that secret (domain-separated, random salt), with the
+ * keyring's creation time and current password ciphertext as associated data — so the wrap opens
+ * for this keyring under this password copy and nothing else, and any password change, reset or
+ * wipe that drops or replaces either revokes it on this device (the token is removed best-effort
+ * too, mainnet.ts). Residual, same as the old password: MK is not rotated, so a keyring copy
+ * taken BEFORE the change, restored whole, plus the biometric prompt would still open it. No
+ * on-device change can reach a copy already taken.
+ *
+ * Trust, plainly: the Telegram client holds the device secret and decides when to release it, and
+ * script running in this page (XSS) could ask for the prompt like the app can. That is the same
+ * page-trust the password already has; biometrics remove password typing, they are not a second
+ * factor and never replace the password, which always works.
+ *
+ * The client itself is behind this interface (src/lib/telegram/biometric.ts adapts the SDK and
+ * hands one out only for a server-verified launch), so tests drive a fake and the keystore chunk
+ * loads no Telegram code.
+ */
+export type TelegramBiometricAuth = {
+  type: "face" | "finger" | "unknown";
+  accessRequested(): boolean;
+  accessGranted(): boolean;
+  tokenSaved(): boolean;
+  requestAccess(reason: string): Promise<boolean>;
+  /** The saved token after the native prompt, or null on cancel / failure / no answer. */
+  authenticate(reason: string): Promise<string | null>;
+  updateToken(token: string): Promise<boolean>;
+  openSettings(): void;
+};
+
+export type TelegramFaceIdFailure = "unavailable" | "locked" | "denied" | "cancelled" | "stale" | "refused";
+
+export class TelegramFaceIdError extends Error {
+  readonly failure: TelegramFaceIdFailure;
+  constructor(failure: TelegramFaceIdFailure, message: string) {
+    super(message);
+    this.name = "TelegramFaceIdError";
+    this.failure = failure;
+  }
+}
+
+const TG_FACE_ID_INFO = "solportal.mainnet.telegram-faceid.v1";
+const TG_TOKEN_PREFIX = "sp1.";
+
+function tgLabel(auth: TelegramBiometricAuth): string {
+  return auth.type === "finger" ? "Fingerprint" : auth.type === "face" ? "Face ID" : "Biometrics";
+}
+
+function tgAad(ring: KeyringRecord): Uint8Array {
+  return enc.encode(`${TG_FACE_ID_INFO}|${ring.createdAt}|${ring.pw.ct}`);
+}
+
+async function tgKey(secret: Uint8Array, salt: Uint8Array): Promise<CryptoKey> {
+  if (secret.length !== 32) throw new TelegramFaceIdError("stale", "Face ID didn't match this device's saved unlock. Use your password.");
+  const base = await globalThis.crypto.subtle.importKey("raw", secret as BufferSource, "HKDF", false, ["deriveKey"]);
+  return globalThis.crypto.subtle.deriveKey(
+    { name: "HKDF", hash: "SHA-256", salt: salt as BufferSource, info: enc.encode(TG_FACE_ID_INFO) as BufferSource },
+    base,
+    { name: "AES-GCM", length: 256 },
+    false,
+    ["encrypt", "decrypt"],
+  );
+}
+
+async function wrapForTelegram(ring: KeyringRecord, mk: Uint8Array, secret: Uint8Array): Promise<TelegramFaceIdWrap> {
+  const salt = globalThis.crypto.getRandomValues(new Uint8Array(32));
+  const iv = globalThis.crypto.getRandomValues(new Uint8Array(12));
+  const key = await tgKey(secret, salt);
+  const ct = new Uint8Array(
+    await globalThis.crypto.subtle.encrypt({ name: "AES-GCM", iv: iv as BufferSource, additionalData: tgAad(ring) as BufferSource }, key, mk as BufferSource),
+  );
+  return { v: 1, salt: toB64(salt), iv: toB64(iv), ct: toB64(ct), createdAt: Date.now() };
+}
+
+/** MK from a Telegram wrap and device secret. Any damage, swap or stale copy fails the same plain way. */
+export async function unwrapTelegramFaceId(ring: KeyringRecord, wrap: TelegramFaceIdWrap, secret: Uint8Array): Promise<Uint8Array> {
+  const stale = () => new TelegramFaceIdError("stale", "Face ID didn't match this device's saved unlock. Use your password, then turn Face ID off and on again.");
+  let salt: Uint8Array, iv: Uint8Array, ct: Uint8Array;
+  try {
+    if (!wrap || wrap.v !== 1) throw new Error("bad");
+    salt = fromB64(wrap.salt);
+    iv = fromB64(wrap.iv);
+    ct = fromB64(wrap.ct);
+  } catch {
+    throw stale();
+  }
+  if (salt.length !== 32 || iv.length !== 12 || ct.length !== 48) throw stale();
+  const key = await tgKey(secret, salt);
+  try {
+    const mk = new Uint8Array(
+      await globalThis.crypto.subtle.decrypt({ name: "AES-GCM", iv: iv as BufferSource, additionalData: tgAad(ring) as BufferSource }, key, ct as BufferSource),
+    );
+    if (mk.length !== 32 || mk.every((b) => b === 0)) throw new Error("bad");
+    return mk;
+  } catch {
+    throw stale();
+  }
+}
+
+/** A Telegram Face ID copy exists (even a damaged one, so Security can still turn it off). */
+export function telegramFaceIdEnabled(store: KeyValueStore): boolean {
+  return Boolean(readKeyring(store)?.tgFaceId);
+}
+
+/** One biometric prompt at a time, whatever the taps do: a double tap joins the first call. */
+let tgInFlight: { name: string; call: Promise<unknown> } | null = null;
+function tgOnce<T>(name: string, run: () => Promise<T>): Promise<T> {
+  if (tgInFlight?.name === name) return tgInFlight.call as Promise<T>;
+  if (tgInFlight) return tgInFlight.call.catch(() => undefined).then(() => tgOnce(name, run));
+  const call = run().finally(() => {
+    if (tgInFlight?.call === call) tgInFlight = null;
+  });
+  tgInFlight = { name, call };
+  return call;
+}
+
+/**
+ * Turns Telegram Face ID on. `auth` is null unless this is a server-verified Telegram launch with
+ * biometrics, and `mk` is passed only for a session the password unlocked (mainnet.ts) — locked,
+ * Face-ID-only and unverified sessions are refused here, before any prompt. Explicit tap only:
+ * nothing in this module ever prompts on load.
+ *
+ * Order: permission, wrap proved to open back to MK, token into Telegram's secure storage, wrap
+ * stored last. A crash before the last step leaves Face ID off and setup can simply run again
+ * (a fresh secret overwrites the token). A refused local write removes the token again.
+ */
+export function enableTelegramFaceId(store: KeyValueStore, mk: Uint8Array | null, auth: TelegramBiometricAuth | null): Promise<void> {
+  return tgOnce("enable", async () => {
+    if (!auth) throw new TelegramFaceIdError("unavailable", "Face ID isn't available here. Your password still works.");
+    const label = tgLabel(auth);
+    if (!mk || mk.length !== 32 || mk.every((b) => b === 0))
+      throw new TelegramFaceIdError("locked", `Unlock with your SolPortal password first, then turn on ${label}.`);
+    const ring = readKeyring(store);
+    if (!ring) throw new TelegramFaceIdError("locked", "Set your SolPortal password first.");
+    if (!auth.accessGranted()) {
+      const granted = await auth.requestAccess(`Use ${label} to unlock SolPortal on this device.`);
+      if (!granted)
+        throw new TelegramFaceIdError("denied", `${label} permission was declined. Your password still works.`);
+    }
+    // The idle lock can wipe the session array in place while the native prompt is up: a master
+    // key that went to zeros mid-setup is a locked session, never something to wrap.
+    if (mk.every((b) => b === 0))
+      throw new TelegramFaceIdError("locked", `SolPortal locked itself. Unlock with your password, then turn on ${label}.`);
+    const secret = globalThis.crypto.getRandomValues(new Uint8Array(32));
+    try {
+      const wrap = await wrapForTelegram(ring, mk, secret);
+      const back = await unwrapTelegramFaceId(ring, wrap, secret);
+      const same = back.length === mk.length && back.every((b, i) => b === mk[i]);
+      wipe(back);
+      if (!same) throw new TelegramFaceIdError("refused", `Couldn't verify ${label}. Nothing was changed.`);
+      if (!(await auth.updateToken(TG_TOKEN_PREFIX + toB64(secret))))
+        throw new TelegramFaceIdError("refused", `Telegram wouldn't save ${label} unlock. Nothing was changed.`);
+      // Prove the prompt itself before calling it on: one real biometric check, token must match.
+      if ((await auth.authenticate(`Confirm ${label} unlock for SolPortal.`)) !== TG_TOKEN_PREFIX + toB64(secret)) {
+        await auth.updateToken("").catch(() => false);
+        throw new TelegramFaceIdError("cancelled", `${label} wasn't confirmed. Nothing was changed.`);
+      }
+      if (mk.every((b) => b === 0)) {
+        await auth.updateToken("").catch(() => false);
+        throw new TelegramFaceIdError("locked", `SolPortal locked itself. Unlock with your password, then turn on ${label}.`);
+      }
+      try {
+        // Re-read: the password copy the wrap is bound to must still be the stored one.
+        const now = readKeyring(store);
+        if (!now || now.createdAt !== ring.createdAt || now.pw.ct !== ring.pw.ct)
+          throw new TelegramFaceIdError("stale", "Your password changed while setting up. Nothing was changed.");
+        writeKeyring(store, { ...now, tgFaceId: wrap });
+      } catch (error) {
+        await auth.updateToken("").catch(() => false); // no wrap, no reason to leave the secret behind
+        throw error;
+      }
+    } finally {
+      wipe(secret);
+    }
+  });
+}
+
+/**
+ * MK from Telegram Face ID. Cancel, denial, a revoked permission, a foreign or damaged token and
+ * a stale wrap all fail closed to the password; the wrong-password guard is untouched either way
+ * (biometrics neither spend nor reset password tries, so they can't be used to dodge the pause).
+ */
+export function unlockWithTelegramFaceId(store: KeyValueStore, auth: TelegramBiometricAuth | null): Promise<Uint8Array> {
+  return tgOnce("unlock", async () => {
+    if (!auth) throw new TelegramFaceIdError("unavailable", "Face ID isn't available here. Use your password.");
+    const label = tgLabel(auth);
+    const ring = readKeyring(store);
+    const wrap = ring?.tgFaceId;
+    if (!ring || !wrap) throw new TelegramFaceIdError("unavailable", `${label} unlock is off. Use your password.`);
+    if (!auth.accessGranted())
+      throw new TelegramFaceIdError("denied", `${label} permission is off in Telegram. Use your password.`);
+    const token = await auth.authenticate(`Unlock SolPortal with ${label}.`);
+    if (!token) throw new TelegramFaceIdError("cancelled", `${label} was cancelled. Use your password, or try again.`);
+    let secret: Uint8Array;
+    try {
+      if (!token.startsWith(TG_TOKEN_PREFIX)) throw new Error("bad");
+      secret = fromB64(token.slice(TG_TOKEN_PREFIX.length));
+    } catch {
+      throw new TelegramFaceIdError("stale", "Face ID didn't match this device's saved unlock. Use your password, then turn Face ID off and on again.");
+    }
+    try {
+      return await unwrapTelegramFaceId(ring, wrap, secret);
+    } finally {
+      wipe(secret);
+    }
+  });
+}
+
+/**
+ * Turns Telegram Face ID off. The local wrap goes first — that alone revokes it — then the token
+ * is removed from Telegram's secure storage best-effort. Returns whether the client confirmed
+ * the token removal, so the UI can say exactly what happened.
+ */
+export function disableTelegramFaceId(store: KeyValueStore, auth: TelegramBiometricAuth | null): Promise<boolean> {
+  return tgOnce("disable", async () => {
+    const ring = readKeyring(store);
+    if (ring?.tgFaceId) writeKeyring(store, withoutTgFaceId(ring));
+    if (!auth) return false;
+    return auth.updateToken("").catch(() => false);
+  });
 }
 
 /* ---------------- WebAuthn in the browser ---------------- */

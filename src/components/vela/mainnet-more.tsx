@@ -43,6 +43,8 @@ import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
 import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { TelegramFaceIdCard } from "@/components/vela/telegram-faceid";
+import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 
 function Shell({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -589,6 +591,7 @@ export function MainnetSecurityPage() {
   // something: unsupported browsers get the reason and a disabled button; a locked session is asked
   // to unlock first and the setup offer opens right after; an unlocked session opens setup.
   const faceAction = faceIdButtonAction({ unlocked, support });
+  const { bio, refresh: refreshBio } = useTelegramBiometric();
   function onFaceIdTap() {
     if (faceAction.action === "unsupported") return;
     requestFaceIdSetup();
@@ -606,7 +609,9 @@ export function MainnetSecurityPage() {
           sub="Encrypted on this device under your SolPortal password"
         />
         <SecRow icon={<Lock className="size-4" aria-hidden />} k="SolPortal password" v={!sec ? "…" : sec.keyring ? "Set" : "Set on next unlock"} />
-        <SecRow icon={<ScanFace className="size-4" aria-hidden />} k="Face ID unlock" v={faceLabel} sub="Passkey on this device unlocks your wallets" />
+        {bio ? null : (
+          <SecRow icon={<ScanFace className="size-4" aria-hidden />} k="Face ID unlock" v={faceLabel} sub="Passkey on this device unlocks your wallets" />
+        )}
         <SecRow
           icon={<Lock className="size-4" aria-hidden />}
           k="Session"
@@ -614,15 +619,22 @@ export function MainnetSecurityPage() {
           sub={`Locks itself after ${IDLE_LOCK_MIN} minutes idle`}
         />
       </ul>
-      <div className="mt-3 grid grid-cols-2 gap-2">
+      {bio && sec ? (
+        <div className="mt-3">
+          <TelegramFaceIdCard sec={sec} bio={bio} refresh={refreshBio} />
+        </div>
+      ) : null}
+      <div className={`mt-3 grid gap-2 ${bio ? "grid-cols-1" : "grid-cols-2"}`}>
         <GhostButton disabled={!unlocked} onClick={() => void lockNow()}>
           <Lock className="mr-1.5 size-4" aria-hidden /> Lock now
         </GhostButton>
-        <GhostButton disabled={faceAction.action === "unsupported"} onClick={onFaceIdTap}>
-          Face ID
-        </GhostButton>
+        {bio ? null : (
+          <GhostButton disabled={faceAction.action === "unsupported"} onClick={onFaceIdTap}>
+            Face ID
+          </GhostButton>
+        )}
       </div>
-      {faceAction.action === "unsupported" ? (
+      {bio ? null : faceAction.action === "unsupported" ? (
         <p className="mt-2 text-xs text-pretty text-muted" role="note">
           {faceAction.reason}
         </p>
