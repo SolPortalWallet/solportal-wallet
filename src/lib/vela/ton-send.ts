@@ -5,9 +5,9 @@
  * here: this module is reached only from the lazy TON panel, so a keystore import of it created
  * a keystore -> mainnet -> keystore chunk cycle (scripts/keystore-chunk.test.mjs).
  *
- * Cap semantics: 75 TON is the TRANSFER amount per send. The TON network fee is paid
+ * Cap semantics: 75 GRAM is the TRANSFER amount per send. The TON network fee is paid
  * separately, on top (send mode 3: PAY_GAS_SEPARATELY | IGNORE_ERRORS, paired with
- * landed-transaction verification), so the total debit can be slightly above 75 TON.
+ * landed-transaction verification), so the total debit can be slightly above 75 GRAM.
  */
 export { TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 import { validateTonAddress } from "./xchain.ts";
@@ -42,7 +42,7 @@ export function checkTonRecipient(value: unknown): { ok: true; address: string; 
  * A plain v4R2 transfer costs far less than this; if a fee estimate ever comes back above the
  * reserve the send is refused before broadcast rather than guessed at.
  */
-export const TON_FEE_RESERVE_NANO = 50_000_000n; // 0.05 TON
+export const TON_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM
 /** Signed message lifetime. Short, so an ambiguous broadcast resolves by expiry, not by retry. */
 export const TON_VALID_SECONDS = 120;
 
@@ -72,9 +72,9 @@ export function tonBounceFlag(bounceable: boolean, destinationState: TonAccountS
 
 /** Balance must cover the amount plus the fee reserve. All nanotons, no floats. */
 export function tonBalanceCheck(amountNano: bigint, balanceNano: bigint): { ok: true } | { ok: false; error: string } {
-  if (balanceNano < amountNano) return { ok: false, error: "Not enough TON for this amount." };
+  if (balanceNano < amountNano) return { ok: false, error: "Not enough GRAM for this amount." };
   if (balanceNano < amountNano + TON_FEE_RESERVE_NANO)
-    return { ok: false, error: "Leave at least 0.05 TON above the amount for the network fee." };
+    return { ok: false, error: "Leave at least 0.05 GRAM above the amount for the network fee." };
   return { ok: true };
 }
 

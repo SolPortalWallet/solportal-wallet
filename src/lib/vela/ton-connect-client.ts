@@ -28,7 +28,7 @@ import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
 export const TON_CONNECT_SESSIONS_KEY = "solportal.ton-connect.sessions.v1";
 export const TON_CONNECT_SESSIONS_EVENT = "solportal:ton-connect-sessions";
 /** A fee estimate above this is refused before broadcast, not guessed at (4 messages cost far less). */
-export const TON_CONNECT_MAX_FEE_NANO = 100_000_000n; // 0.1 TON
+export const TON_CONNECT_MAX_FEE_NANO = 100_000_000n; // 0.1 GRAM
 
 function parseSessions(json: unknown): TonConnectSession[] {
   if (!Array.isArray(json)) return [];
@@ -168,7 +168,7 @@ export async function executeTonConnectTx(
     if (state.state === "frozen") throw new TonConnectError(0, "This TON account is frozen, so it can't send.");
     const balance = BigInt(state.balanceNano);
     if (balance < total + TON_FEE_RESERVE_NANO)
-      throw new TonConnectError(0, "Not enough TON to cover this transaction and the network fee. Nothing was sent.");
+      throw new TonConnectError(0, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
     let usdtJettonWallet: string | null = null;
     const usdtTotal = args.decoded.reduce((n, m) => n + (m.usdt?.units ?? 0n), 0n);
     if (usdtTotal > 0n) {

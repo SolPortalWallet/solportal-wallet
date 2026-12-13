@@ -99,7 +99,7 @@ export function decimalToNano(input: unknown): bigint | null {
   return BigInt(whole || "0") * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
 }
 
-/** "50.0" -> "50" (normalized TON decimal, max 9 decimals, > 0, <= the 75 TON send cap, checked in nanotons), else null. */
+/** "50.0" -> "50" (normalized TON decimal, max 9 decimals, > 0, <= the 75 GRAM send cap, checked in nanotons), else null. */
 export function parseXchainTonAmount(input: unknown): string | null {
   const nano = decimalToNano(input);
   if (nano === null || nano <= 0n || nano > XCHAIN_MAX_TON_NANO) return null;
@@ -321,7 +321,7 @@ export function trimQuote(amountSol: string, raw: unknown): XchainQuote | null {
 /**
  * Reverse quote (ton.ton -> sol.sol): the same quote-lite fields, named for the coin that is
  * actually deposited. A separate type on purpose — amountSol / minAmountSol holding TON figures
- * is exactly how a screen ends up labelling 50 TON as 50 SOL. estimatedOut is SOL.
+ * is exactly how a screen ends up labelling 50 GRAM as 50 SOL. estimatedOut is SOL.
  */
 export type XchainTonQuote = {
   direction: "ton_to_sol";
@@ -609,7 +609,7 @@ export function trimTonSwap(
   if (typeof r.expiresAt !== "string" || r.expiresAt !== info.expiresAt)
     return tonTrimFail("Swap provider's deposit expiries don't agree.");
   if (info.depositToken !== "TON" || r.depositTokenSymbol !== "TON" || (r.depositToken !== undefined && String(r.depositToken).toUpperCase() !== "TON"))
-    return tonTrimFail("Swap provider asked for a deposit that isn't native TON.");
+    return tonTrimFail("Swap provider asked for a deposit that isn't native GRAM.");
   if (r.depositMemo !== null || r.memo !== null || info.depositMemo !== null || info.memo !== null)
     return tonTrimFail("Swap provider wants a deposit memo this version can't attach.");
   const deposit = validateTonAddress(r.depositAddress);
@@ -821,9 +821,9 @@ export function classifyXchainQuoteFailure(amountSol: string, status: number, ra
 /** The reverse route's amount failure: the minimum is TON, and is named so. */
 export type XchainTonAmountFailure = { error: string; reason: "minimum" | "no_route"; minAmountTon: number | null; minAmountUsd: number | null };
 
-/** classifyXchainQuoteFailure for ton.ton -> sol.sol: same evidence rules, TON figures and the 75 TON cap. */
+/** classifyXchainQuoteFailure for ton.ton -> sol.sol: same evidence rules, TON figures and the 75 GRAM cap. */
 export function classifyTonQuoteFailure(amountTon: string, status: number, raw: unknown): XchainTonAmountFailure | null {
-  const f = classifyDepositQuoteFailure(amountTon, status, raw, { symbol: "TON", cap: XCHAIN_MAX_TON, noRoute: "No route for this amount right now. Try a larger amount." });
+  const f = classifyDepositQuoteFailure(amountTon, status, raw, { symbol: "GRAM", cap: XCHAIN_MAX_TON, noRoute: "No route for this amount right now. Try a larger amount." });
   return f ? { error: f.error, reason: f.reason, minAmountTon: f.minimum, minAmountUsd: f.minAmountUsd } : null;
 }
 

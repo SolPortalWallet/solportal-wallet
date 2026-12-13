@@ -4,7 +4,7 @@
  * only (internal id ton.ton): USDT on TON is a jetton and never reaches this component.
  *
  * The only transaction SolPortal signs is a plain native TON transfer to the one-time
- * Instaswap deposit address, through the same prepare/execute path (and 75 TON signer cap,
+ * Instaswap deposit address, through the same prepare/execute path (and 75 GRAM signer cap,
  * fee reserve and confirmation rule) as a TON send, with no comment. The created order is
  * checked against the approved quote when it comes back AND again at signing, the local
  * record is saved before anything is signed, and an unconfirmed deposit is tracked, never

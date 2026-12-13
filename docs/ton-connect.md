@@ -35,7 +35,7 @@ Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 
   approval. One approval sheet at a time. Connected apps are listed on TON Home with Disconnect.
 - **Transactions.** Decoded by the one keystore payload policy before the sheet, and again by
   the signer. Fresh state through `/api/ton-send`, the shared one-send lock, a fee estimate
-  refused if unusually high (>0.1 TON), **one broadcast, never a resend**. Accepted or unknown
+  refused if unusually high (>0.1 GRAM), **one broadcast, never a resend**. Accepted or unknown
   returns the signed BoC (unknown may have gone through, and the sheet says so); only a clear
   upstream refusal is an RPC error. Signed expiry is the app's `valid_until` capped at 120
   seconds; an expired request refuses before signing.
@@ -43,7 +43,7 @@ Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 
 ## Beta limits (all in the signer)
 
 - Mainnet, workchain 0, friendly `EQ…`/`UQ…` addresses only (bounce is the address tag, exactly).
-- At most **4 messages**, **75 TON in total** (fees on top), **50 USDT in total** — sums, so
+- At most **4 messages**, **75 GRAM in total** (fees on top), **50 USDT in total** — sums, so
   splitting a send across messages buys nothing.
 - Plain and comment sends to this wallet itself are allowed (same caps, the sheet says
   "your own wallet"); a USDT transfer to self refuses. Found by the demo game, below.

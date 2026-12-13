@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** DeDust TON <-> pinned jetton trading in Telegram, first-party only.
  * The picker offers the id-keyed table in mainnet-core.ts and nothing else:
- * USDT, NOT, DOGS. Beta caps 25 TON buy / the entry's fixed unit sell cap,
+ * USDT, NOT, DOGS. Beta caps 25 GRAM buy / the entry's fixed unit sell cap,
  * quote on a tap (no polling), one fresh re-quote before signing, ambiguous
  * broadcasts never resent. NOT/DOGS pools are thin and the panel says so
  * before any buy, with Jetton Check linked; nothing here is called safe or
@@ -27,8 +27,8 @@ const PHASE_TEXT: Record<TonTransferPhase, string> = {
 };
 
 const fmtJetton = (e: TradableJetton, units: string) => `${formatPinnedUnits(units, e.decimals)} ${e.symbol}`;
-const fmtIn = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? `${formatTon(units)} TON` : fmtJetton(e, units));
-const fmtOut = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? fmtJetton(e, units) : `${formatTon(units)} TON`);
+const fmtIn = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? `${formatTon(units)} GRAM` : fmtJetton(e, units));
+const fmtOut = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? fmtJetton(e, units) : `${formatTon(units)} GRAM`);
 const impact = (bps: string) => (bps === "0" ? "under 0.01%" : `${(Number(bps) / 100).toFixed(2)}%`);
 
 /** Thin-pool warning shown before a NOT/DOGS buy and again at review. */
@@ -63,7 +63,7 @@ export function TonTradePanel({ from, onDone, initialJettonId }: { from: string;
     if (busy || tradeUnknown) return;
     setError(null);
     const amountIn = direction === "TON_TO_JETTON" ? parseTonAmount(amount) : parsePinnedAmount(amount, entry.decimals);
-    if (!amountIn) return setError(direction === "TON_TO_JETTON" ? "Enter an amount in TON, up to 9 decimals." : `Enter an amount in ${entry.symbol}, up to ${entry.decimals} decimals.`);
+    if (!amountIn) return setError(direction === "TON_TO_JETTON" ? "Enter an amount in GRAM, up to 9 decimals." : `Enter an amount in ${entry.symbol}, up to ${entry.decimals} decimals.`);
     setBusy("Getting a DeDust quote…");
     try { setReview(await prepareDedustTrade({ from, jettonId: entry.id, direction, amountIn, slippageBps })); }
     catch (e) { setError(e instanceof Error ? e.message : "Couldn't get a quote."); }
@@ -105,10 +105,10 @@ export function TonTradePanel({ from, onDone, initialJettonId }: { from: string;
           <div><dt className="text-xs text-muted">Estimated receive</dt><dd className="font-semibold">{fmtOut(e, review.direction, q.amountOut)}</dd></div>
           <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, DeDust rejects the trade instead of filling it.</dd></div>
           <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
-          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? "0.25 TON" : "0.3 TON"} attached for DeDust gas; some unused gas may come back, the exact amount isn&apos;t guaranteed. The network fee is estimated before broadcast and the trade is refused if the estimate is over 0.05 TON or can&apos;t be checked.</dd></div>
-          <div><dt className="text-xs text-muted">Where</dt><dd>DeDust TON / {e.name} pool, straight to this wallet. The price is rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
+          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? "0.25 GRAM" : "0.3 GRAM"} attached for DeDust gas; some unused gas may come back, the exact amount isn&apos;t guaranteed. The network fee is estimated before broadcast and the trade is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
+          <div><dt className="text-xs text-muted">Where</dt><dd>DeDust GRAM / {e.name} pool, straight to this wallet. The price is rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
           <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="font-mono text-[10px] break-all">{e.master}</dd></div>
-          <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} TON or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
+          <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
         </dl>
         {review.direction === "TON_TO_JETTON" ? <RiskNote entry={e} /> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -121,19 +121,19 @@ export function TonTradePanel({ from, onDone, initialJettonId }: { from: string;
     `h-11 flex-1 rounded-control border text-sm font-semibold ${active ? "border-[#e0b86a]/70 bg-[#e0b86a]/15 text-fg" : "border-line bg-surface text-muted"}`;
   return (
     <div className="pb-2" data-testid="ton-trade-form">
-      <h2 className="text-lg font-semibold">Trade TON and {entry.symbol}</h2>
-      <p className="mt-1 text-xs text-muted">DeDust, inside SolPortal. Beta cap {DEDUST_TRADE_CAP_TON} TON or {entry.jettonCapText} {entry.symbol} per trade, plus TON for gas. Only the pinned {entry.name} contract.</p>
+      <h2 className="text-lg font-semibold">Trade GRAM and {entry.symbol}</h2>
+      <p className="mt-1 text-xs text-muted">DeDust, inside SolPortal. Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. Only the pinned {entry.name} contract.</p>
       <div className="mt-4 flex gap-2" role="group" aria-label="Token">
         {TRADABLE_JETTONS.map((e) => (
           <button key={e.id} type="button" className={toggle(e.id === entry.id)} data-testid={`ton-trade-token-${e.id}`} onClick={() => { setJettonId(e.id); setAmount(""); setError(null); }}>{e.symbol}</button>
         ))}
       </div>
       <div className="mt-2 flex gap-2" role="group" aria-label="Direction">
-        <button type="button" className={toggle(direction === "TON_TO_JETTON")} onClick={() => { setDirection("TON_TO_JETTON"); setAmount(""); setError(null); }}>TON → {entry.symbol}</button>
-        <button type="button" className={toggle(direction === "JETTON_TO_TON")} onClick={() => { setDirection("JETTON_TO_TON"); setAmount(""); setError(null); }}>{entry.symbol} → TON</button>
+        <button type="button" className={toggle(direction === "TON_TO_JETTON")} onClick={() => { setDirection("TON_TO_JETTON"); setAmount(""); setError(null); }}>GRAM → {entry.symbol}</button>
+        <button type="button" className={toggle(direction === "JETTON_TO_TON")} onClick={() => { setDirection("JETTON_TO_TON"); setAmount(""); setError(null); }}>{entry.symbol} → GRAM</button>
       </div>
       {direction === "TON_TO_JETTON" ? <RiskNote entry={entry} /> : null}
-      <label className="mt-3 block text-xs text-muted" htmlFor="trade-amount">Amount ({direction === "TON_TO_JETTON" ? "TON" : entry.symbol})</label>
+      <label className="mt-3 block text-xs text-muted" htmlFor="trade-amount">Amount ({direction === "TON_TO_JETTON" ? "GRAM" : entry.symbol})</label>
       <input id="trade-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1" className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums" />
       <p className="mt-3 text-xs text-muted">Slippage limit</p>
       <div className="mt-1 flex gap-2" role="group" aria-label="Slippage limit">

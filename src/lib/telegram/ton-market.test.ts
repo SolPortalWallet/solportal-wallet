@@ -99,7 +99,7 @@ describe("telegram expanded TON market", () => {
       shared: async () => sharedFeed(mode === "down" ? [] : [native]),
     };
     const ok = await loadTelegramTonMarket("trending", deps);
-    assert.deepEqual(ok.coins.map((c) => c.symbol), ["TON", "NOT"]);
+    assert.deepEqual(ok.coins.map((c) => c.symbol), ["GRAM", "NOT"]);
     assert.deepEqual(ok.sources, ["geckoterminal"]);
 
     clearTelegramTonMarketCache();
@@ -108,7 +108,7 @@ describe("telegram expanded TON market", () => {
     clearTelegramTonMarketCache();
     mode = "fallback";
     const fallback = await loadTelegramTonMarket("trending", deps);
-    assert.deepEqual(fallback.coins.map((c) => c.symbol), ["TON"]);
+    assert.deepEqual(fallback.coins.map((c) => c.symbol), ["GRAM"]);
     assert.equal(fallback.coins[0]?.xchainTarget, null);
 
     // Same cache window still serves the good answer; a cold cache with everything down is unavailable.
@@ -188,7 +188,7 @@ describe("telegram expanded TON market", () => {
       { ...jettons[0]!, symbol: "USD₮", xchainTarget: "ton.usdt" },
       { ...jettons[2]!, address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c" },
     ]);
-    assert.deepEqual(fallback.map((c) => c.symbol), ["TON", "USDT"]);
+    assert.deepEqual(fallback.map((c) => c.symbol), ["GRAM", "USDT"]);
     assert.ok(fallback.every((c) => c.xchainTarget === null));
   });
 

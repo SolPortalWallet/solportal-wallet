@@ -28,10 +28,10 @@ describe("Telegram cross-chain dropdown", () => {
     for (const o of TELEGRAM_COIN_OPTIONS) assert.ok(telegramXchainIdAllowed(o.id, "sol_to_other"));
   });
 
-  it("names the native coin GRAM only in Telegram; web labels are unchanged", () => {
+  it("names the native coin GRAM in Telegram and web; network stays TON", () => {
     assert.equal(xchainDisplaySymbol("ton.ton", true), "GRAM");
     assert.equal(xchainDisplaySymbol("ton.usdt", true), "USDT");
-    assert.equal(xchainDisplaySymbol("ton.ton"), "TON");
+    assert.equal(xchainDisplaySymbol("ton.ton"), "GRAM");
     assert.equal(xchainDisplaySymbol("ton.gram"), "GRAM");
     assert.equal(xchainDisplayLabel("ton.ton", true), "GRAM");
     assert.equal(xchainDisplayLabel("ton.usdt", true), "USDT on TON");

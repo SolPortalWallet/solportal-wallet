@@ -58,7 +58,7 @@ export const OVER_SWAP_CAP_MESSAGE = `Over the beta swap limit (${MAINNET_SWAP_C
  * Native TON send policy the keystore signer enforces (PR B). It lives here, with the SOL caps,
  * because this module is already shared by startup UI and key-handling code: a separate module
  * imported only by the lazy TON panel and the keystore was assigned to the lazy mainnet chunk,
- * making keystore -> mainnet -> keystore. 75 TON is the TRANSFER amount per send (roughly the
+ * making keystore -> mainnet -> keystore. 75 GRAM is the TRANSFER amount per send (roughly the
  * 1 SOL send cap); the network fee is paid separately, on top, so total debit can be slightly
  * above 75. There is no send-all / carry-remaining-balance mode.
  */
@@ -70,19 +70,19 @@ export const TON_COMMENT_MAX_BYTES = 256;
 /** The cap check the signer runs on the exact nanotons it is about to sign. Throws, never clamps. */
 export function assertTonSendCap(amountNano: bigint): void {
   if (amountNano <= 0n) throw new Error("Enter an amount above zero.");
-  if (amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
+  if (amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} GRAM per send.`);
 }
 
 /**
  * USDT jetton send policy the keystore signer enforces (jettons PR A). 50 USDT per send,
- * in 6-decimal micro-units, roughly the 1 SOL / 75 TON beta caps. The signer also fixes
- * the attached jetton gas at 0.1 TON (official TON transfer example; covers deploying the
+ * in 6-decimal micro-units, roughly the 1 SOL / 75 GRAM beta caps. The signer also fixes
+ * the attached jetton gas at 0.1 GRAM (official TON transfer example; covers deploying the
  * recipient's jetton wallet, excess returned on the successful path) — callers cannot
  * raise either number.
  */
 export const USDT_SEND_CAP = 50;
 export const USDT_SEND_CAP_UNITS = 50_000_000n;
-export const USDT_GAS_NANO = 100_000_000n; // 0.1 TON attached to the jetton wallet message
+export const USDT_GAS_NANO = 100_000_000n; // 0.1 GRAM attached to the jetton wallet message
 
 /** The cap check the signer runs on the exact USDT micro-units it is about to sign. Throws, never clamps. */
 export function assertUsdtSendCap(amountUnits: bigint): void {
@@ -391,7 +391,7 @@ export function quizWrongMessage(position: number): string {
  * layout status:uint4=0, balance:Coins=0, owner, master matched each
  * master's get_wallet_address for four owners each (pool, vault, two
  * synthetic/undeployed — vectors in ton-liquid-jettons.test.ts). Honest gaps, said
- * in the UI and docs: both pools are THIN (about 8,802 / 10,228 TON on the
+ * in the UI and docs: both pools are THIN (about 8,802 / 10,228 GRAM on the
  * TON side at review), the library wallet code's behaviour was not audited,
  * get_jetton_data reads mintable=true with NO admin address (not described
  * as unmintable), and no project page naming the contract was found, so
@@ -425,14 +425,14 @@ export type TradableJetton = {
 };
 
 /**
- * Sell caps are fixed units, dated, each worth at most about the 25 TON buy
+ * Sell caps are fixed units, dated, each worth at most about the 25 GRAM buy
  * cap at its review price, and the quote's 1%-of-reserve guard binds on top
  * (for NOT/DOGS that guard is far above the cap today, so the unit cap is
  * the real bound; if a pool shrinks, the guard takes over). NOT: reserves
- * 8,802.2757 TON / 28,971,861.0545 NOT on 2026-12-13 = 3,291.4 NOT per TON,
- * so 25 TON was about 82,285 NOT and the cap is 80,000 (about 24.3 TON at
- * spot). DOGS: 10,228.2487 TON / 383,818,861.4273 DOGS = 37,525.4 per TON,
- * 25 TON about 938,134, cap 900,000 (about 24.0 TON). Price falls and a
+ * 8,802.2757 GRAM / 28,971,861.0545 NOT on 2026-12-13 = 3,291.4 NOT per TON,
+ * so 25 GRAM was about 82,285 NOT and the cap is 80,000 (about 24.3 GRAM at
+ * spot). DOGS: 10,228.2487 GRAM / 383,818,861.4273 DOGS = 37,525.4 per TON,
+ * 25 GRAM about 938,134, cap 900,000 (about 24.0 GRAM). Price falls and a
  * full buy may need two sells; price rises and the cap exceeds its review
  * value — per-trade caps bound one mistake, not total exposure, and there
  * is no price oracle in the signer, ever. USDT is byte-for-byte the #215
@@ -484,9 +484,9 @@ export const DEDUST_TRADE_CAP_USDT = 25;
 export const DEDUST_TRADE_CAP_USDT_UNITS = TRADABLE_JETTONS[0]!.jettonCapUnits;
 
 /**
- * Beta buy cap, deliberately below the 75 TON send cap: a trade is a
+ * Beta buy cap, deliberately below the 75 GRAM send cap: a trade is a
  * contract call, not a plain send, and trade + attached gas stays well
- * inside the signer send caps (25.25 TON native, 0.3 TON jetton attach).
+ * inside the signer send caps (25.25 GRAM native, 0.3 GRAM jetton attach).
  * Quotes use the same caps, so a quote can never advertise an untradeable size.
  */
 export const DEDUST_TRADE_CAP_TON = 25;
@@ -497,8 +497,8 @@ export const DEDUST_SLIPPAGE_MAX_BPS = 100; // 1%
 
 /**
  * Attached gas from DeDust's official swap guide, fixed in the signer:
- * native trade sends amount + 0.25 TON to the native vault; jetton trade
- * attaches 0.3 TON to the user's own jetton wallet with 0.25 TON forwarded.
+ * native trade sends amount + 0.25 GRAM to the native vault; jetton trade
+ * attaches 0.3 GRAM to the user's own jetton wallet with 0.25 GRAM forwarded.
  * What comes back unused is NOT promised anywhere: the exact refund net is
  * unproven until a fork/tiny mainnet test measures it, and a first buy that
  * must deploy the user's jetton wallet is likewise unproven per asset —
@@ -512,7 +512,7 @@ export const DEDUST_JETTON_FORWARD_NANO = 250_000_000n;
 export function assertDedustTradeCap(entry: TradableJetton, direction: DedustDirection, amountIn: bigint): void {
   if (amountIn <= 0n) throw new Error("Enter an amount above zero.");
   if (direction === "TON_TO_JETTON" && amountIn > DEDUST_TRADE_CAP_NANO)
-    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.`);
+    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM per trade.`);
   if (direction === "JETTON_TO_TON" && amountIn > entry.jettonCapUnits)
     throw new Error(`Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.`);
 }

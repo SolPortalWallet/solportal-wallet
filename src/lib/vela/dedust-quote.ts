@@ -10,7 +10,7 @@
  * that is not the pin.
  *
  * Single-hop, given-in only (DeDust implements only given_in). Integer
- * elementary units everywhere. Quote caps are the trading caps (25 TON buy,
+ * elementary units everywhere. Quote caps are the trading caps (25 GRAM buy,
  * the entry's fixed unit sell cap), so a quote can never advertise a size
  * the signer would refuse.
  */
@@ -66,12 +66,12 @@ export function parseDedustQuoteRequest(input: unknown): { ok: true; request: De
   if (!b || typeof b !== "object") return { ok: false, error: "Bad request." };
   const entry = tradableJetton(b.jettonId);
   if (!entry || (b.direction !== "TON_TO_JETTON" && b.direction !== "JETTON_TO_TON"))
-    return { ok: false, error: "Only TON with USDT, NOT or DOGS quotes are available. Reload the app if this keeps happening." };
+    return { ok: false, error: "Only GRAM with USDT, NOT or DOGS quotes are available. Reload the app if this keeps happening." };
   if (typeof b.amountUnits !== "string" || !/^\d{1,20}$/.test(b.amountUnits)) return { ok: false, error: "Enter an amount." };
   const amountIn = BigInt(b.amountUnits);
   if (amountIn <= 0n) return { ok: false, error: "Enter an amount above zero." };
   if (b.direction === "TON_TO_JETTON" && amountIn > DEDUST_TRADE_CAP_NANO)
-    return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.` };
+    return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM per trade.` };
   if (b.direction === "JETTON_TO_TON" && amountIn > entry.jettonCapUnits)
     return { ok: false, error: `Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.` };
   const slippageBps = b.slippageBps === undefined ? QUOTE_SLIPPAGE_DEFAULT_BPS : b.slippageBps;

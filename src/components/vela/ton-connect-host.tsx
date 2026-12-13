@@ -185,7 +185,7 @@ export function TonConnectHost() {
       return;
     }
     if (rpc.method !== "sendTransaction") {
-      await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain TON, comments, USDT transfers and plain-text signing only."));
+      await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain GRAM, comments, USDT transfers and plain-text signing only."));
       return;
     }
     let request: TonConnectTxRequest;
@@ -387,7 +387,7 @@ export function TonConnectHost() {
           <p className="mt-2 font-mono text-xs break-all text-muted">{wallet.kind === "ok" ? wallet.ton : ""}</p>
         </Engraved>
         <p className="mt-3 text-xs text-pretty text-muted">Check that host is the app you meant, and that you started this request in that app. A link someone sent you can point at a real app's manifest.</p>
-        <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 TON and 50 USDT per transaction, plain TON, comments and USDT transfers only — no contract calls.</p>
+        <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 GRAM and 50 USDT per transaction, plain GRAM, comments and USDT transfers only — no contract calls.</p>
         <PrimaryButton className="mt-4" disabled={busy} onClick={() => void approveConnect()}>{busy ? "Connecting…" : "Connect"}</PrimaryButton>
         <GhostButton className="mt-2" disabled={busy} onClick={declineConnect}>Decline</GhostButton>
       </Overlay>
@@ -408,9 +408,9 @@ export function TonConnectHost() {
           {p.decoded.map((m, i) => (
             <li key={i} className="rounded-card border border-line bg-surface px-4 py-3">
               <p className="text-base font-semibold tabular-nums">
-                {m.usdt ? `${formatUsdt(m.usdt.units.toString())} USDT` : `${formatTon(m.amountNano.toString())} TON`}
+                {m.usdt ? `${formatUsdt(m.usdt.units.toString())} USDT` : `${formatTon(m.amountNano.toString())} GRAM`}
               </p>
-              <p className="mt-1 text-xs text-muted">To{!m.usdt && tonAddressIdentity(m.address) === tonAddressIdentity(p.session.tonAddress) ? " — your own wallet (the TON comes back here; you pay the network fee)" : ""}</p>
+              <p className="mt-1 text-xs text-muted">To{!m.usdt && tonAddressIdentity(m.address) === tonAddressIdentity(p.session.tonAddress) ? " — your own wallet (the GRAM comes back here; you pay the network fee)" : ""}</p>
               <p className="font-mono text-xs break-all">{m.usdt ? m.usdt.recipient : m.address}</p>
               {m.usdt ? (
                 <div className="mt-2 space-y-1">
@@ -421,14 +421,14 @@ export function TonConnectHost() {
                 </div>
               ) : null}
               {m.comment ? <p className="mt-2 text-sm text-pretty">Comment (public): “{m.comment}”</p> : null}
-              {!m.bounce ? <p className="mt-1 text-xs text-[#e0b86a]">Non-bounceable address: if this account can't take it, the TON is not returned.</p> : null}
+              {!m.bounce ? <p className="mt-1 text-xs text-[#e0b86a]">Non-bounceable address: if this account can't take it, the GRAM is not returned.</p> : null}
             </li>
           ))}
         </ul>
-        <p className="mt-3 text-sm">Total <span className="font-semibold tabular-nums">{formatTon(total.toString())} TON</span> plus the network fee (refused if the estimate is unusually high).</p>
+        <p className="mt-3 text-sm">Total <span className="font-semibold tabular-nums">{formatTon(total.toString())} GRAM</span> plus the network fee (refused if the estimate is unusually high).</p>
         <p className="mt-1 text-xs text-pretty text-muted">
           {p.request.validUntil ? `The app's request expires ${new Date(p.request.validUntil * 1000).toLocaleTimeString()}. ` : ""}
-          SolPortal signs for at most 2 minutes. Sends are final. Open beta caps apply: 75 TON and 50 USDT per transaction.
+          SolPortal signs for at most 2 minutes. Sends are final. Open beta caps apply: 75 GRAM and 50 USDT per transaction.
         </p>
         {p.phase === "done" ? (
           <>

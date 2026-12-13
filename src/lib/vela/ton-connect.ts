@@ -10,7 +10,7 @@
  * chunk, mainnet-multichain.ts.
  *
  * Beta scope, on purpose: connect (+ ton_proof), disconnect, sendTransaction with at most
- * 4 messages under the existing signer caps (75 TON total, 50 USDT total) carrying no payload,
+ * 4 messages under the existing signer caps (75 GRAM total, 50 USDT total) carrying no payload,
  * a text comment, or a USDT transfer to this wallet's own jetton wallet, and SignData for
  * bounded plain TEXT only (shown verbatim; binary and cell stay refused). No SignMessage, no
  * EmbeddedRequest, no contract calls, no other jettons or NFTs. SolPortal is open beta and
@@ -300,12 +300,12 @@ export const TON_CONNECT_UNPROVEN_DOMAIN =
  * and the remainder BEFORE fees, never a promised refund.
  */
 export function usdtTonSheetLines(args: { attachedNano: bigint; forwardNano: bigint; response: string }): string[] {
-  const ton = (n: bigint) => `${formatTon(n.toString())} TON`;
+  const ton = (n: bigint) => `${formatTon(n.toString())} GRAM`;
   return [
     `${ton(args.attachedNano)} attached to your USDT wallet — not all of it is gas.`,
     args.forwardNano > 0n
       ? `${ton(args.forwardNano)} of it is forwarded to the USDT recipient and does not come back.`
-      : "0 TON is forwarded to the USDT recipient.",
+      : "0 GRAM is forwarded to the USDT recipient.",
     `${ton(args.attachedNano - args.forwardNano)} remains before jetton and network fees; what is left after those fees returns to ${args.response} (your wallet).`,
   ];
 }

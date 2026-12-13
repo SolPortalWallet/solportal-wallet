@@ -29,7 +29,7 @@ describe("xchain targets whitelist", () => {
   });
 
   it("names a stored target, falling back to GRAM for old swaps", () => {
-    assert.equal(targetSymbol("ton.ton"), "TON");
+    assert.equal(targetSymbol("ton.ton"), "GRAM");
     assert.equal(targetSymbol("ton.usdt"), "USDT");
     assert.equal(targetSymbol(undefined), "GRAM");
     assert.equal(targetSymbol("junk"), "GRAM");
@@ -81,8 +81,8 @@ describe("xchain targets whitelist", () => {
 
 describe("matchTonCoins", () => {
   it("finds the real TON coins by symbol, name or alias", () => {
-    assert.deepEqual(ids("ton"), ["ton.ton"]);
-    assert.deepEqual(ids("TONCOIN"), ["ton.ton"]);
+    assert.deepEqual(ids("ton"), ["ton.gram"]);
+    assert.deepEqual(ids("TONCOIN"), ["ton.gram"]);
     assert.deepEqual(ids("gram"), ["ton.gram"]);
     assert.deepEqual(ids("$GRAM"), ["ton.gram"]);
     assert.deepEqual(ids("usdt"), ["ton.usdt"]);
@@ -118,7 +118,7 @@ describe("TON-only cross-chain panel", () => {
 
   it("coerces every curated coin and a Market coin to native TON", () => {
     assert.equal(TON_ONLY_XCHAIN_ID, "ton.ton");
-    const nativeTon = { id: "ton.ton", chain: "ton", symbol: "TON", name: "Toncoin", native: true };
+    const nativeTon = { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram", native: true };
     for (const id of XCHAIN_TARGET_IDS) {
       assert.deepEqual(xchainPanelDestination(destinationForTarget(id), true), nativeTon, id);
     }

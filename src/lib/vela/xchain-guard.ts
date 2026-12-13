@@ -183,7 +183,7 @@ export function checkTonToSolOrder(approved: TonToSolApproved, created: TonToSol
   if (!deposit.ok || deposit.bounceable === null || deposit.address.length !== 48)
     return fail("mismatch_deposit", "The swap provider returned an invalid TON deposit address.");
   if (s.depositNetwork !== "ton" || s.depositToken !== "TON" || s.depositMemo !== null)
-    return fail("mismatch_deposit", "The swap provider asked for a deposit that isn't plain native TON.");
+    return fail("mismatch_deposit", "The swap provider asked for a deposit that isn't plain native GRAM.");
   const depositNano = decimalToNano(s.depositAmount);
   if (depositNano === null || depositNano !== askedNano || depositNano > XCHAIN_MAX_TON_NANO)
     return fail("mismatch_amount", "The swap provider asked for a different deposit amount than you approved.");
@@ -197,7 +197,7 @@ export function checkTonToSolOrder(approved: TonToSolApproved, created: TonToSol
   const fees = [serviceFeeFraction(approved.quote), serviceFeeFraction(created.quote)].filter((f): f is number => f !== null);
   const serviceFee = fees.length ? Math.max(...fees) : null;
   if (serviceFee !== null && serviceFee > XCHAIN_MAX_SERVICE_FEE) {
-    return fail("fee_too_high", `Fees on this route are about ${(serviceFee * 100).toFixed(1)}% of your TON, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`);
+    return fail("fee_too_high", `Fees on this route are about ${(serviceFee * 100).toFixed(1)}% of your GRAM, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit.`);
   }
   return { ok: true, minReceived, expectedOut: createdOut, serviceFee };
 }

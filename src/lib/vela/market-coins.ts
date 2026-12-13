@@ -163,7 +163,9 @@ export function xchainDestinationForCoin(coin: MarketCoin): XchainDestination | 
 
 function decorate(coin: MarketCoin, hit: InstaswapToken): MarketCoin {
   const target = xchainTargetFor(hit);
-  return { ...coin, xchainTarget: target, verified: target !== null || coin.verified, native: hit.native };
+  // Renamed coin, native identity only: a jetton calling itself TON/GRAM is not native and keeps its feed label/logo.
+  const gram = coin.network === "ton" && hit.native && (target === "ton.ton" || target === "ton.gram");
+  return { ...coin, ...(gram ? { symbol: "GRAM", name: "Gram" } : {}), xchainTarget: target, verified: target !== null || coin.verified, native: hit.native };
 }
 
 /**
@@ -194,17 +196,20 @@ export function filterSwappable(coins: MarketCoin[], index: InstaswapIndex): Mar
 export function nativeCoins(index: InstaswapIndex, network: string): MarketCoin[] {
   const rows: MarketCoin[] = [];
   let rank = 500;
+  const hasTonTon = index.tokens.some((t) => t.network === "ton" && t.native && xchainTargetFor(t) === "ton.ton");
   for (const token of index.tokens) {
     if (token.network !== network || !token.native) continue;
     if (/deprecated/i.test(token.symbol) || /deprecated/i.test(token.name)) continue;
     const target = xchainTargetFor(token);
     if (!target) continue;
+    if (hasTonTon && target === "ton.gram") continue; // one native GRAM row; ids unchanged, ton.ton kept for Telegram
+    const gram = network === "ton" && (target === "ton.ton" || target === "ton.gram");
     rows.push({
       id: `${network}:native:${token.symbol}`,
       network,
       address: null,
-      symbol: token.symbol,
-      name: token.name,
+      symbol: gram ? "GRAM" : token.symbol,
+      name: gram ? "Gram" : token.name,
       image: null,
       decimals: token.decimals,
       verified: target !== null,

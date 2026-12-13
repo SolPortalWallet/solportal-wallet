@@ -49,7 +49,7 @@ describe("/api/chain-balance", () => {
     assert.deepEqual(await read(`chain=eth&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["ETH", "0.01"]);
     assert.deepEqual(await read(`chain=bsc&address=${EVM}`).then((r) => [r.symbol, r.balance]), ["BNB", "1"]);
     assert.deepEqual(await read(`chain=btc&address=${BTC}`).then((r) => [r.symbol, r.balance]), ["BTC", "0.00101"]);
-    assert.deepEqual(await read(`chain=ton&address=${TON}`).then((r) => [r.symbol, r.balance]), ["TON", "2.5"]);
+    assert.deepEqual(await read(`chain=ton&address=${TON}`).then((r) => [r.symbol, r.balance]), ["GRAM", "2.5"]);
     assert.equal(calls.length, 4);
     await read(`chain=eth&address=${EVM}`);
     assert.equal(calls.length, 4, "served from the 30 s cache");

@@ -37,10 +37,10 @@ describe("balance-card skin: the pick every balance card shares", () => {
   });
 
   it("a long coin balance steps down in size instead of losing digits", () => {
-    assert.equal(balanceCardAmountClass("0 TON"), "");
+    assert.equal(balanceCardAmountClass("0 GRAM"), "");
     assert.equal(balanceCardAmountClass("$1,234.56"), "");
-    assert.equal(balanceCardAmountClass("0.001482 TON"), "text-[28px]");
-    assert.equal(balanceCardAmountClass("0.001482482 TON"), "text-[22px]");
-    assert.equal(balanceCardAmountClass("123456.001482482 TON"), "text-[18px]");
+    assert.equal(balanceCardAmountClass("0.001482 GRAM"), "text-[28px]");
+    assert.equal(balanceCardAmountClass("0.001482482 GRAM"), "text-[22px]");
+    assert.equal(balanceCardAmountClass("123456.001482482 GRAM"), "text-[18px]");
   });
 });

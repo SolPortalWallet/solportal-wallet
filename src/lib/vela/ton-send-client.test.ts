@@ -72,14 +72,14 @@ describe("executeTonTransfer", () => {
 
   it("refuses before broadcast: cap, raw address, own address, frozen, reserve, high fee, mismatch", async () => {
     const h = harness();
-    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 75_000_000_001n }, h.deps), /75 TON/);
+    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 75_000_000_001n }, h.deps), /75 GRAM/);
     await assert.rejects(executeTonTransfer({ from: FROM, destination: `0:${"a".repeat(64)}`, amountNano: 1n }, h.deps), /raw form/);
     await assert.rejects(executeTonTransfer({ from: FROM, destination: FROM, amountNano: 1n }, h.deps), /own TON address/);
     assert.equal(h.calls.length, 0);
     const frozen = harness({ state: () => ({ ...STATE, state: "frozen" }) });
     await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 1n }, frozen.deps), /frozen/);
     const poor = harness({ state: () => ({ ...STATE, balanceNano: "50010000000" }) });
-    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, poor.deps), /0\.05 TON/);
+    await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, poor.deps), /0\.05 GRAM/);
     const pricey = harness({ fee: () => ({ feeNano: "60000000" }) });
     await assert.rejects(executeTonTransfer({ from: FROM, destination: TO, amountNano: 50_000_000_000n }, pricey.deps), /unusually high/);
     assert.equal(pricey.count("broadcast"), 0);

@@ -241,7 +241,7 @@ function XchainItem({ coin, tonOnly = false, onPick }: { coin: XchainTarget; ton
   const net = XCHAIN_CHAINS[coin.chain];
   return (
     <li>
-      <button type="button" onClick={() => onPick(destinationForTarget(coin.id))} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens ${tonOnly ? "SOL → TON" : "Swap to other chains"}`}>
+      <button type="button" onClick={() => onPick(destinationForTarget(coin.id))} className="flex w-full items-center gap-3 px-3 py-3 text-left" aria-label={`${coin.symbol} on ${net.name}: ${coin.name}. Opens ${tonOnly ? "SOL → GRAM" : "Swap to other chains"}`}>
         <TokenMark symbol={`${coin.symbol}·${net.tag}`} src={coin.icon} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">

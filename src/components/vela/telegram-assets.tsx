@@ -31,8 +31,8 @@ export function TelegramAssetsPage() {
               art="sol-to-ton"
               icon={Repeat}
               tone="sky"
-              title="SOL → TON"
-              subtitle="Instaswap SOL to TON in the app"
+              title="SOL → GRAM"
+              subtitle="Instaswap SOL to GRAM in the app"
               onClick={() => openXchain(destinationForTarget("ton.ton"), "assets")}
             />
           ) : null}

@@ -6,7 +6,7 @@
  *
  * Instaswap walletless API v1.15 (base https://walletlessapi.instaswap.com):
  *   `to` is any Instaswap token id (ton.gram default; any id from GET /tokens-lite on a network the
- *   sheet supports — TON, Ethereum, BNB Chain, Bitcoin, Base). recipientAddress is checked for that
+ *   sheet supports — GRAM, Ethereum, BNB Chain, Bitcoin, Base). recipientAddress is checked for that
  *   network (validateXchainRecipient + strictRecipientCheck); anything else is 400 bad_target.
  *   POST /quote-lite  {affiliateId, from, to, amount, recipientAddress?, minMaxInfo}
  *   POST /swap-lite   {affiliateId, from, to, amount, recipientAddress, refundAddress, endUserIp?}
@@ -114,7 +114,7 @@ const QUOTE_TTL_MS = 15_000;
 /** Waits before each extra quote-lite try when Instaswap says the route is busy (two extra tries at most). */
 export const QUOTE_BUSY_BACKOFF_MS = [1_500, 3_000] as const;
 const quoteCache = new Map<string, { at: number; quote: XchainQuote }>();
-/** Reverse quotes cache apart from forward ones, and their keys name the direction too: 1 SOL and 1 TON must never meet. */
+/** Reverse quotes cache apart from forward ones, and their keys name the direction too: 1 SOL and 1 GRAM must never meet. */
 const tonQuoteCache = new Map<string, { at: number; quote: XchainTonQuote }>();
 
 export function clearXchainCaches(): void {
@@ -239,7 +239,7 @@ export async function handleQuote(request: Request, deps: Deps = {}): Promise<Re
   if (!direction) return BAD_TARGET();
   if (direction === "ton_to_sol") {
     const amount = parseXchainTonAmount(body?.amount);
-    if (!amount) return json({ error: `Enter an amount in TON, up to the ${XCHAIN_MAX_TON} TON beta limit.`, reason: "bad_amount" }, 400);
+    if (!amount) return json({ error: `Enter an amount in GRAM, up to the ${XCHAIN_MAX_TON} GRAM beta limit.`, reason: "bad_amount" }, 400);
     const r = await fetchTonQuote(aff, amount, subAffiliateFor(parseRefCode(body?.ref), deps.env), deps);
     if ("fail" in r) return r.fail;
     return json({ quote: r.quote, at: deps.now ?? Date.now(), direction, from: TON_TO_SOL_FROM_ID, to: TON_TO_SOL_TO_ID });
@@ -406,7 +406,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
  * POST /api/xchain/swap {direction:"ton_to_sol", from:"ton.ton", to:"sol.sol", amount (TON),
  * recipientAddress (the user's Solana address), refundAddress (their TON address), ref?, expectedOut}
  *
- * Fail-closed, in order: fixed route (routeDirection), amount <= 75 TON in nanotons, Solana
+ * Fail-closed, in order: fixed route (routeDirection), amount <= 75 GRAM in nanotons, Solana
  * recipient and friendly TON refund, the approved estimate required, the server's own re-quote
  * checked for the route minimum, 1% output and the 5% service-fee cap, then swap-lite, the
  * strict trimTonSwap, checkTonToSolOrder, and one owner-token status-lite read proving the
@@ -416,7 +416,7 @@ export async function handleSwap(request: Request, deps: Deps = {}): Promise<Res
  */
 async function handleTonSwap(request: Request, aff: string, body: Record<string, unknown>, deps: Deps): Promise<Response> {
   const amount = parseXchainTonAmount(body.amount);
-  if (!amount) return json({ error: `Enter an amount in TON, up to the ${XCHAIN_MAX_TON} TON beta limit.`, reason: "bad_amount" }, 400);
+  if (!amount) return json({ error: `Enter an amount in GRAM, up to the ${XCHAIN_MAX_TON} GRAM beta limit.`, reason: "bad_amount" }, 400);
   const recipient = validateRecipient(typeof body.recipientAddress === "string" ? body.recipientAddress : "");
   if (!recipient.ok) return json({ error: recipient.error, reason: "bad_recipient" }, 400);
   const refund = validateTonAddress(body.refundAddress);
@@ -431,7 +431,7 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
   if ("fail" in q) return q.fail;
   if (q.quote.minAmountTon !== null && Number(amount) < q.quote.minAmountTon) {
     return json(
-      { error: `Minimum for this route is about ${formatXchainMinimum(q.quote.minAmountTon)} TON.`, reason: "minimum", minAmountTon: q.quote.minAmountTon, minAmountUsd: q.quote.minAmountUsd },
+      { error: `Minimum for this route is about ${formatXchainMinimum(q.quote.minAmountTon)} GRAM.`, reason: "minimum", minAmountTon: q.quote.minAmountTon, minAmountUsd: q.quote.minAmountUsd },
       422,
     );
   }
@@ -440,7 +440,7 @@ async function handleTonSwap(request: Request, aff: string, body: Record<string,
   }
   const fee = serviceFeeFraction(q.quote);
   if (fee !== null && fee > XCHAIN_MAX_SERVICE_FEE) {
-    return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your TON, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
+    return json({ error: `Fees on this route are about ${(fee * 100).toFixed(1)}% of your GRAM, over SolPortal's ${XCHAIN_MAX_SERVICE_FEE * 100}% limit. Nothing was sent.`, reason: "fee_too_high" }, 422);
   }
 
   const now = deps.now ?? Date.now();

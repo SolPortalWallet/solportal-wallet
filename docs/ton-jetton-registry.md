@@ -35,13 +35,13 @@ itself enable sending.
       sum), chosen conservatively (roughly ≤ US$50 at review date), dated, and
       never auto-raised by a price. No price oracle in the signer.
 - [ ] Signer enforces its own cap and reconstructs the TEP-74 cell itself;
-      one jetton asset per TON Connect request initially, native 75 TON cap and
+      one jetton asset per TON Connect request initially, native 75 GRAM cap and
       bounded gas unchanged, response destination = self, custom payload none.
 - [ ] Confirmation needs outer landing plus balance drop; unknown is never resent.
 - [ ] Periodic re-review: if price rises the unit cap can exceed its review-date
       value, and admin/mint changes can change the asset under the same address.
 
-Beta caps stay 75 TON / 50 USDT until Joe changes them. Toncenter is trusted
+Beta caps stay 75 GRAM / 50 USDT until Joe changes them. Toncenter is trusted
 transport for get-methods and the indexer; do not claim a second-RPC cross-check
 until one is built and tested.
 
@@ -80,8 +80,8 @@ UTC, independently re-verified 04:40 UTC before building):
   approved building with that stated; caps must not rise on this evidence.
 - Pool and jetton vault factory-derived on-chain twice through the pinned
   DeDust factory (volatile, assets exactly native + master, vault
-  `is_ready`, 0.25% fee). Reserves at review: NOT 8,802.2757 TON /
-  28,971,861.0545 NOT; DOGS 10,228.2487 TON / 383,818,861.4273 DOGS. Thin
+  `is_ready`, 0.25% fee). Reserves at review: NOT 8,802.2757 GRAM /
+  28,971,861.0545 NOT; DOGS 10,228.2487 GRAM / 383,818,861.4273 DOGS. Thin
   pools (roughly $14k/$16k TVL then); the UI says thin/volatile, never safe.
   DeDust's REST API reserves were materially stale and are never used.
 - One shared library-reference wallet code cell (hash
@@ -91,8 +91,8 @@ UTC, independently re-verified 04:40 UTC before building):
   `ton-liquid-jettons.test.ts`. The library code's behaviour (transfer tax,
   blacklist, upgrade) was **not audited**; `get_jetton_data` reads
   mintable=true with no admin address — do not call either unmintable.
-- Caps: buy 25 TON; sell 80,000 NOT / 900,000 DOGS fixed units (about
-  24.3 / 24.0 TON at 2026-12-13 spot), signer-enforced, plus the quote's
+- Caps: buy 25 GRAM; sell 80,000 NOT / 900,000 DOGS fixed units (about
+  24.3 / 24.0 GRAM at 2026-12-13 spot), signer-enforced, plus the quote's
   1%-of-reserve, 1% fee and 200 bps impact guards. Per-trade only; no oracle.
 - Payloads byte-identical to `@dedust/sdk` 0.8.7 (harness first reproduced
   the #215 USDT fixture). **No mainnet-fork sandbox exists in this repo and

@@ -20,7 +20,7 @@ const LABELS: Record<BalanceRange, string> = { "1d": "1D", "1w": "1W", "1m": "1M
 
 /** What the line is, kept off the card face: chart title and screen-reader text only. */
 const GRAPH_NOTE =
-  "TON + USDT only — other tokens not included. Deposits and withdrawals show as jumps; this is wallet value, not profit.";
+  "GRAM + USDT only — other tokens not included. Deposits and withdrawals show as jumps; this is wallet value, not profit.";
 
 export type TonBalanceGraphState = {
   range: BalanceRange;
@@ -159,7 +159,7 @@ export function TonBalanceChart({ graph, theme }: { graph: TonBalanceGraphState;
           <>
             <svg
               viewBox="0 0 320 60" className="h-full w-full touch-pan-y" preserveAspectRatio="none" role="img"
-              aria-label={`Wallet value (TON + USDT) ${LABELS[shownRange]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
+              aria-label={`Wallet value (GRAM + USDT) ${LABELS[shownRange]}, from ${formatUsd(points[0]!.v)} to ${formatUsd(points[points.length - 1]!.v)}`}
               onPointerDown={onScrub} onPointerMove={(e) => { if (e.buttons) onScrub(e); }} onPointerLeave={() => setScrub(null)} onPointerUp={() => setScrub(null)} onPointerCancel={() => setScrub(null)}
             >
               <defs>

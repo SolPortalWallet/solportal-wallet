@@ -106,7 +106,7 @@ describe("ton balance graph helpers", () => {
     // The card's own chart slot (skin theme and all), not a separate box below it.
     assert.match(home, /chart=\{\(theme\) => <TonBalanceChart graph=\{graph\} theme=\{theme\} \/>\}/);
     assert.doesNotMatch(home, /<TonBalanceGraph/);
-    assert.match(home, /label="TON · real TON · sends are final"/);
+    assert.match(home, /label="TON · real GRAM · sends are final"/);
     // Refresh is part of the fetch key: a failure or too_many answer is recorded
     // under its own refresh only, so tapping refresh fetches again.
     assert.match(graph, /balanceGraphPlan\(cache, failed, address, key, range\)/);

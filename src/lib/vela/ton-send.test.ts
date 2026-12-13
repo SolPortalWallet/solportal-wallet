@@ -16,9 +16,9 @@ describe("TON send policy", () => {
     assert.equal(parseTonAmount(".5"), 500_000_000n);
     for (const bad of ["0", "-1", "1e3", "1.0000000001", "", "abc", "1,5"]) assert.equal(parseTonAmount(bad), null, bad);
   });
-  it("cap is 75 TON of transfer amount, boundary exact", () => {
+  it("cap is 75 GRAM of transfer amount, boundary exact", () => {
     assert.doesNotThrow(() => assertTonSendCap(TON_SEND_CAP_NANO));
-    assert.throws(() => assertTonSendCap(TON_SEND_CAP_NANO + 1n), /75 TON/);
+    assert.throws(() => assertTonSendCap(TON_SEND_CAP_NANO + 1n), /75 GRAM/);
     assert.throws(() => assertTonSendCap(0n));
   });
   it("recipient errors name the recipient, never your own wallet (the cross-chain check's wording)", () => {
@@ -128,7 +128,7 @@ describe("TON send policy", () => {
 
 describe("v4R2 signed message vectors", () => {
   // Byte-for-byte @ton/ton 16.3.0 WalletContractV4.createTransfer output (key = 32 bytes of
-  // 0x01, walletId 698983191, mode 3, 1.5 TON, comment "hi ✓", valid_until 1800000000).
+  // 0x01, walletId 698983191, mode 3, 1.5 GRAM, comment "hi ✓", valid_until 1800000000).
   const key = new Uint8Array(32).fill(1);
   const base = { destination: DEST, amountNano: 1_500_000_000n, bounce: false, comment: "hi ✓", validUntil: 1_800_000_000 };
   // The signer bounds expiry to device time; pin the clock to the vector's moment.
@@ -147,7 +147,7 @@ describe("v4R2 signed message vectors", () => {
     assert.equal(s.boc, "te6cckECFwEAA7YAA+OIAd9f6XWEQfEWXTHWOzn/mUd/x2zdnGNPrYsSGmG/r19KEY+6BfgHbvRqrkb6FUHEgYcPBP3qdW7Ogu27Gnw3o3Ydrj4q9nv5T0FN8MvWGcbXn9Z+T0EBxIeBU+8QM9lia0HFNTRi7Wk6QAAAAAAAAHABFRYBFP8A9KQT9LzyyAsCAgEgAxACAUgEBwLm0AHQ0wMhcbCSXwTgItdJwSCSXwTgAtMfIYIQcGx1Z70ighBkc3RyvbCSXwXgA/pAMCD6RAHIygfL/8nQ7UTQgQFA1yH0BDBcgQEI9ApvoTGzkl8H4AXTP8glghBwbHVnupI4MOMNA4IQZHN0crqSXwbjDQUGAHgB+gD0BDD4J28iMFAKoSG+8uBQghBwbHVngx6xcIAYUATLBSbPFlj6Ahn0AMtpF8sfUmDLPyDJgED7AAYAilAEgQEI9Fkw7UTQgQFA1yDIAc8W9ADJ7VQBcrCOI4IQZHN0coMesXCAGFAFywVQA88WI/oCE8tqyx/LP8mAQPsAkl8D4gIBIAgPAgEgCQ4CAVgKCwA9sp37UTQgQFA1yH0BDACyMoHy//J0AGBAQj0Cm+hMYAIBIAwNABmtznaiaEAga5Drhf/AABmvHfaiaEAQa5DrhY/AABG4yX7UTQ1wsfgAWb0kK29qJoQICga5D6AhhHDUCAhHpJN9KZEM5pA+n/mDeBKAG3gQFImHFZ8xhAT48oMI1xgg0x/TH9MfAvgju/Jk7UTQ0x/TH9P/9ATRUUO68qFRUbryogX5AVQQZPkQ8qP4ACSkyMsfUkDLH1Iwy/9SEPQAye1U+A8B0wchwACfbFGTINdKltMH1AL7AOgw4CHAAeMAIcAC4wABwAORMOMNA6TIyx8Syx/L/xESExQAbtIH+gDU1CL5AAXIygcVy//J0Hd0gBjIywXLAiLPFlAF+gIUy2sSzMzJc/sAyEAUgQEI9FHypwIAcIEBCNcY+gDTP8hUIEeBAQj0UfKnghBub3RlcHSAGMjLBcsCUAbPFlAE+gIUy2oSyx/LP8lz+wACAGyBAQjXGPoA0z8wUiSBAQj0WfKnghBkc3RycHSAGMjLBcsCUAXPFlAD+gITy2rLHxLLP8lz+wAACvQAye1UAFEAAAAAKamjF4qI4910CfGV/VLbLTy6XXLKZwm/HZQSG/N0iAG0D29cQAB8QgAZrMtdTmczEvX+64DOdqhJPg0EWMI1FE0q9+G+AOu+/KLLQXgAAAAAAAAAAAAAAAAAAAAAAABoaSDinJMyUVu8");
   });
   it("signer refuses over-cap, raw and testnet-shaped input", async () => {
-    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, amountNano: TON_SEND_CAP_NANO + 1n }), /75 TON/);
+    await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, amountNano: TON_SEND_CAP_NANO + 1n }), /75 GRAM/);
     await assert.rejects(signTonTransferWithKey(key, { ...base, seqno: 1, deploy: false, destination: "0:" + "a".repeat(64) }), /full TON/);
   });
   it("signer refuses far-future and past expiry, whatever the RPC said", async () => {

@@ -66,7 +66,7 @@ export function externalDepositUsable(swap: LocalSwap, state: XchainState, depos
   if (swap.external !== true || swap.depositMemo || state !== "awaiting_deposit" || depositSeen) return false;
   if (!telegramXchainIdAllowed(swap.to, "sol_to_other")) return false;
   if (!swap.refundAddress || !isSolanaAddress(swap.refundAddress)) return false;
-  if (!solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, "TON")) return false;
+  if (!solanaPayDepositUrl(swap.depositAddress, swap.depositAmount, "GRAM")) return false;
   const expiry = swap.expiresAt ? new Date(swap.expiresAt).getTime() : NaN;
   // The same five-minute margin as creation: a QR usable to the last second invites a late send
   // while the user is switching wallets.

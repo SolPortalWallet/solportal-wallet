@@ -236,9 +236,9 @@ describe("executeDedustTrade", () => {
     assert.equal((await executeDedustTrade(await prepareDedustTrade(input, unknown.deps), unknown.deps)).status, "unknown");
     assert.equal(unknown.count("broadcast"), 1);
 
-    await assert.rejects(prepareDedustTrade({ ...input, amountIn: 25_000_000_001n }, harness().deps), /25 TON/);
+    await assert.rejects(prepareDedustTrade({ ...input, amountIn: 25_000_000_001n }, harness().deps), /25 GRAM/);
     const poor = harness({ api: { state: () => ({ ...STATE, balanceNano: "1299999999" }) } });
-    await assert.rejects(prepareDedustTrade(input, poor.deps), /0.3 TON above/);
+    await assert.rejects(prepareDedustTrade(input, poor.deps), /0.3 GRAM above/);
     const noUsdt = harness({ quotes: () => usdtQuote(), api: { jetton: () => ({ jettonWallet: JW, units: "0", deployed: false }) } });
     await assert.rejects(prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps), /Not enough USDT/);
   });

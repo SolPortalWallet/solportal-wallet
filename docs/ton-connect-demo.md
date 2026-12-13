@@ -45,8 +45,8 @@ prizes, and no tracking of its own. Open beta, not independently audited.
 - **It cannot drain anyone.** There is no editable destination or amount anywhere. The only
   transactions it can build come from the connected raw address, converted to the friendly
   non-bounceable form, at fixed amounts, network `"-239"`, nanotons as strings:
-  0.01 TON plain to yourself, 0.01 TON with a comment to yourself, a hidden contract call
-  dressed as 0.01 TON to yourself (must be refused), and 76 TON to yourself (over the 75 TON
+  0.01 GRAM plain to yourself, 0.01 GRAM with a comment to yourself, a hidden contract call
+  dressed as 0.01 GRAM to yourself (must be refused), and 76 GRAM to yourself (over the 75 GRAM
   beta cap, must be refused before any sheet; a test pins it above the real cap constant).
   The money tests each need an explicit extra confirmation tap on the page, then approval in
   SolPortal. Nothing sends on its own.
@@ -76,7 +76,7 @@ suite should not spam `connect.ton.org`.
 ## Phone checklist (owner; iOS first)
 
 Nothing below has been done yet. The tiny-money steps are a separate decision, only with
-the owner's go, 0.01 TON at a time.
+the owner's go, 0.01 GRAM at a time.
 
 1. **BotFather first.** Telegram → @BotFather → `/mybots` → SolPortalWalletbot → Bot
    Settings → Configure Mini App. Screenshot it. Check a Main Mini App is enabled (not only
@@ -97,10 +97,10 @@ the owner's go, 0.01 TON at a time.
    "Session restored — no fresh proof."
 6. **Refusals (no money).** Run **Hidden contract call**, then tap **Open SolPortal** and
    unlock it. Expected: no approval sheet, a plain refusal toast in SolPortal; back in the
-   browser, "Refused, as expected". Repeat with **Over the beta cap — 76 TON**. If an
+   browser, "Refused, as expected". Repeat with **Over the beta cap — 76 GRAM**. If an
    approval sheet ever appears for either, tap Decline and report it.
 7. **Tiny money — separate go only.** Only if the owner decides: **Tiny send** → confirm on
-   the page → **Open SolPortal** → the sheet should show 0.01 TON, "your own wallet", the
+   the page → **Open SolPortal** → the sheet should show 0.01 GRAM, "your own wallet", the
    full address. Approve, check Recent activity, then back in the browser the signed
    transaction should be logged. Same for **Comment** (the sheet must show "SolPortal demo
    test" exactly). Also try declining one tiny request in SolPortal: the page should log no

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Executing one USDT jetton transfer from the browser (jettons PR A): fresh TON + USDT
+ * Executing one USDT jetton transfer from the browser (jettons PR A): fresh GRAM + USDT
  * state, one signed broadcast, then proof. Same rules as native TON: an ambiguous
  * broadcast is never retried or rebuilt, throws are pre-broadcast (nothing sent), and
  * "confirmed" needs the landed outer message to the jetton wallet AND the USDT balance

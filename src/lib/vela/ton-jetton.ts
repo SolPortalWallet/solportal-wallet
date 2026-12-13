@@ -37,13 +37,13 @@ export function formatUsdt(units: string): string {
 
 /**
  * Both balances must cover the send before anything is signed: enough USDT, and enough
- * native TON for the attached jetton gas (0.1 TON, excess returned by the jetton wallet
+ * native TON for the attached jetton gas (0.1 GRAM, excess returned by the jetton wallet
  * on the successful path) plus the usual outer fee reserve.
  */
 export function usdtBalanceCheck(amountUnits: bigint, usdtUnits: bigint, tonNano: bigint): { ok: true } | { ok: false; error: string } {
   if (usdtUnits < amountUnits) return { ok: false, error: "Not enough USDT for this amount." };
   if (tonNano < USDT_GAS_NANO + TON_FEE_RESERVE_NANO)
-    return { ok: false, error: "You need at least 0.15 TON for jetton gas and the network fee. Unused gas comes back." };
+    return { ok: false, error: "You need at least 0.15 GRAM for jetton gas and the network fee. Unused gas comes back." };
   return { ok: true };
 }
 

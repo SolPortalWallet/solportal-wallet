@@ -792,7 +792,7 @@ export { decodeTonConnectMessages };
 export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
   const launch = await telegramLaunch().catch(() => null);
   if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("TON jetton trading is inside Telegram only. Nothing was sent.");
+    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignDedustTrade(mk, sealed, args);
   stillActive(address);

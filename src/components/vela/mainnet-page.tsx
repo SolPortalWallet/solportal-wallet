@@ -349,7 +349,7 @@ function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void;
               <li>• SolPortal is in beta and has not had an independent security audit. Start with small amounts.</li>
               <li>• Each Solana send is limited to {MAINNET_SEND_CAP_SOL} SOL and each swap to {MAINNET_SWAP_CAP_SOL} SOL during the beta.</li>
               <li>• Your key is encrypted with your password and stays on this device. SolPortal never sees it, so your recovery phrase is your only backup.</li>
-              <li>• Send and receive TON (75 TON beta cap) and USDT (50 USDT beta cap), and see your balance and history here.</li>
+              <li>• Send and receive GRAM (75 GRAM beta cap) and USDT (50 USDT beta cap), and see your balance and history here.</li>
             </>
           ) : (
             <>
@@ -932,7 +932,7 @@ function Setup({
                 <p className="mt-1 text-xs text-muted">Phrases use the standard Solana path (m/44'/501'/0'/0'), the same as Phantom and Solflare.</p>
                 {tonFirstRun ? (
                   <p className="mt-2 text-xs text-pretty text-muted">
-                    Your TON address is SolPortal&apos;s own (wallet v4R2), made from this phrase on this device. Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address SolPortal shows on Home.
+                    Your TON address is SolPortal&apos;s own (wallet v4R2), made from this phrase on this device. Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive GRAM here using the address SolPortal shows on Home.
                   </p>
                 ) : null}
               </>
@@ -1134,7 +1134,7 @@ function WalletScreen({
   const setToast = useVela((state) => state.setToast);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
-  // Telegram mode: Swap, Burn (in-app cleanup) and SOL → TON stay (in-app features are allowed); links out
+  // Telegram mode: Swap, Burn (in-app cleanup) and SOL → GRAM stay (in-app features are allowed); links out
   // to Solscan become "copy transaction ID" (see OutLink).
   const show = useVisibility();
   const telegram = useTelegramMode();
@@ -1384,7 +1384,7 @@ function WalletScreen({
             }`}
           >
             <Gem className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-            <span className="min-w-0 flex-1 text-sm font-medium">{telegram ? "SOL → TON" : "Swap to other chains"}</span>
+            <span className="min-w-0 flex-1 text-sm font-medium">{telegram ? "SOL → GRAM" : "Swap to other chains"}</span>
             <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
           </button>
           ) : null}
@@ -1437,7 +1437,7 @@ function WalletScreen({
         ) : null}
 
         {gram ? (
-          <Overlay label={telegram ? "SOL → TON" : "Swap to other chains"} surface="plain" onClose={closeGram}>
+          <Overlay label={telegram ? "SOL → GRAM" : "Swap to other chains"} surface="plain" onClose={closeGram}>
             <SolToGramPanel
               address={address}
               balance={balance}

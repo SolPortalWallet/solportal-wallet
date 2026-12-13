@@ -71,7 +71,7 @@ export default function TonContactsPage() {
         <div className={`${panel} mt-4 flex gap-3`}>
           <img src="/more-art/wallets.webp" alt="" aria-hidden className="size-16 shrink-0 rounded-2xl object-cover" />
           <div>
-            <h2 className="text-lg font-extrabold">People you send TON to</h2>
+            <h2 className="text-lg font-extrabold">People you send GRAM to</h2>
             <p className="mt-1 text-sm text-pretty text-muted">Names and public addresses stay only on this device. No server copy, tracking, keys, comments or memos.</p>
           </div>
         </div>

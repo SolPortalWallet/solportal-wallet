@@ -99,9 +99,9 @@ export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native"
 }
 
 export const JETTON_READ_ONLY_COPY =
-  "Prices only for this token. You can't buy or swap it in SolPortal yet. TON, USDT, NOT and DOGS are on Home.";
+  "Prices only for this token. You can't buy or swap it in SolPortal yet. GRAM, USDT, NOT and DOGS are on Home.";
 export const USDT_SHEET_COPY =
-  "Prices only in Market, but USDT itself works in SolPortal: your USDT balance and sending are on Home, TON ↔ USDT trading is on Home too, and SOL → USDT is under SOL → TON. USDT → SOL isn't available yet.";
+  "Prices only in Market, but USDT itself works in SolPortal: your USDT balance and sending are on Home, GRAM ↔ USDT trading is on Home too, and SOL → USDT is under SOL → GRAM. USDT → SOL isn't available yet.";
 /**
  * The tradable table id for a Market row, by pinned master identity only —
  * never symbol, name or the feed's pool (its most-liquid pool may be another
