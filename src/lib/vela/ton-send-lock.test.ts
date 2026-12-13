@@ -7,10 +7,10 @@ import assert from "node:assert/strict";
 import { Address } from "@ton/core";
 import {
   IN_FLIGHT_MESSAGE, LOCK_STUCK_MESSAGE, LOCK_UNREADABLE_MESSAGE, LOCK_WRITE_FAILED_MESSAGE, RECOVERY_NEEDS_CHECK_MESSAGE, REFRESH_FAILED_MESSAGE,
-  REFRESH_PENDING_MESSAGE, UNKNOWN_RESULT_MESSAGE, canClose, canLeave, initialSendState, lockOpen, runCheckActivity, runPrepare, runRecover,
+  NOT_CONFIRMED_MESSAGE, REFRESH_PENDING_MESSAGE, UNKNOWN_RESULT_MESSAGE, canClose, canLeave, initialSendState, lockOpen, runCheckActivity, runPrepare, runRecover,
   runRefresh, runSend, sendReducer, type SendAction, type SendDeps, type SendState,
 } from "./ton-send-flow.ts";
-import { TON_SEND_LOCK_PREFIX, createSendLocks, parseSendLock, sendLockResolved, type SendLockStateRead, type SendLocks } from "./ton-send-lock.ts";
+import { TON_LOCK_EXPIRY_RECHECK_MS, TON_SEND_LOCK_PREFIX, createSendLocks, parseSendLock, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type SendLockStateRead, type SendLocks } from "./ton-send-lock.ts";
 import { recipientState, type SendBalances } from "./ton-send-rules.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, type PreparedTonTransfer, type TonBeforeBroadcast, type TonTransferResult, type TonWalletState } from "./ton-send-client.ts";
@@ -66,11 +66,12 @@ function screen(o: {
   seqno?: () => Promise<number | null>;
   state?: () => Promise<SendLockStateRead | null>;
   inFlight?: () => boolean;
+  wait?: (ms: number) => Promise<void>;
 }) {
   const locks = o.locks ?? createSendLocks(() => o.store);
   let from = o.from ?? WALLET_A;
   let state: SendState = initialSendState(from, "GRAM", lockOpen(locks.read(from))); // the screen's lazy init
-  const calls = { prepareTon: 0, prepareUsdt: 0, executeTon: 0, executeUsdt: 0, broadcast: 0, hook: [] as { seqno: number; validUntil: number }[], readState: 0, done: 0, dispatched: [] as SendAction[] };
+  const calls = { prepareTon: 0, prepareUsdt: 0, executeTon: 0, executeUsdt: 0, broadcast: 0, hook: [] as { seqno: number; validUntil: number }[], readState: 0, waits: [] as number[], done: 0, dispatched: [] as SendAction[] };
   async function client<R>(i: { expectedState: TonWalletState; beforeBroadcast: TonBeforeBroadcast }, r: Outcome<R>): Promise<R> {
     if (o.preError) throw o.preError;
     if (!o.noHook) {
@@ -103,6 +104,7 @@ function screen(o: {
       const n = await (o.seqno ?? (async () => null))();
       return n === null ? null : { seqno: n, syncUtime: null };
     },
+    wait: async (ms) => { calls.waits.push(ms); if (o.wait) await o.wait(ms); },
     gate: { held: false },
   };
   const dispatch = (a: SendAction) => { calls.dispatched.push(a); state = sendReducer(state, a); };
@@ -150,8 +152,8 @@ describe("unknown-send lock: what is stored", () => {
     await unknownSend(store, undefined, "USDT");
     assert.equal(JSON.parse(store.map.get(TON_SEND_LOCK_PREFIX + ID_A)!).asset, "USDT");
   });
-  it("confirmed, failed and expired clear the pre-broadcast lock; a pre-hook error never writes one", async () => {
-    for (const r of [{ status: "confirmed", hash: "abcdef0123456789", lt: "2", tx: {} as never }, { status: "failed" }, { status: "expired" }] as TonTransferResult[]) {
+  it("confirmed and failed clear the pre-broadcast lock (expired does not); a pre-hook error never writes one", async () => {
+    for (const r of [{ status: "confirmed", hash: "abcdef0123456789", lt: "2", tx: {} as never }, { status: "failed" }] as TonTransferResult[]) {
       const store = new MemStore();
       const sc = screen({ store, tonResult: r });
       await sc.review();
@@ -480,7 +482,12 @@ describe("expiry unlock: chain time from the state read only", () => {
       [v1, { seqno: SIGNED_SEQNO, syncUtime: VALID_UNTIL + 10_000_000 }, false, "v1 never expiry-unlocks"],
       [v1, { seqno: SIGNED_SEQNO + 1, syncUtime: null }, true, "v1 seqno advance"],
     ];
-    for (const [lock, read, want, why] of cases) assert.equal(sendLockResolved(lock, read), want, why);
+    // One read: only a seqno advance resolves. Two identical reads: the expiry rows resolve too.
+    for (const [lock, read, want, why] of cases) {
+      const advance = !!read && Number.isSafeInteger(read.seqno) && read.seqno > SIGNED_SEQNO;
+      assert.equal(sendLockResolved(lock, read), want && advance, `single read: ${why}`);
+      assert.equal(sendLockResolved(lock, read, read), want, `two reads: ${why}`);
+    }
   });
   it("Refresh: equal seqno + syncUtime > validUntil + 30 clears; == +30, less, or missing stays locked", async () => {
     for (const [syncUtime, clears] of [[VALID_UNTIL + 31, true], [VALID_UNTIL + 30, false], [VALID_UNTIL, false], [null, false]] as [number | null, boolean][]) {
@@ -491,6 +498,8 @@ describe("expiry unlock: chain time from the state read only", () => {
       assert.equal(sc.s.unknown, !clears, String(syncUtime));
       assert.equal(store.map.size, clears ? 0 : 1);
       assert.equal(sc.calls.done, clears ? 1 : 0);
+      assert.equal(sc.calls.readState, clears ? 2 : 1, "two reads only when the first looks expired");
+      assert.deepEqual(sc.calls.waits, clears ? [TON_LOCK_EXPIRY_RECHECK_MS] : []);
       if (!clears) assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
     }
   });
@@ -530,7 +539,7 @@ describe("expiry unlock: chain time from the state read only", () => {
 
 describe("reload mid-broadcast (mocked clients through the real controller)", () => {
   for (const asset of ["GRAM", "USDT"] as const) {
-    it(`${asset}: lock present after a simulated reload before the outcome; cleared on confirmed/failed/expired, kept on unknown`, async () => {
+    it(`${asset}: lock present after a simulated reload before the outcome; cleared on confirmed/failed, kept on unknown/expired`, async () => {
       const outcomes = asset === "GRAM"
         ? [{ status: "confirmed", hash: "abcdef0123456789", lt: "2", tx: {} as never }, { status: "failed" }, { status: "expired" }, { status: "unknown" }] as TonTransferResult[]
         : [{ status: "confirmed", hash: "fedcba9876543210" }, { status: "failed" }, { status: "expired" }, { status: "unknown" }] as UsdtResult[];
@@ -550,7 +559,7 @@ describe("reload mid-broadcast (mocked clients through the real controller)", ()
         assert.equal(after.calls.prepareTon + after.calls.prepareUsdt, 0);
         release();
         await sending;
-        const kept = outcome.status === "unknown";
+        const kept = outcome.status === "unknown" || outcome.status === "expired"; // expired is device-clock based
         assert.equal(store.map.has(TON_SEND_LOCK_PREFIX + ID_A), kept, outcome.status);
         assert.equal(sc.s.unknown, kept);
         assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 1, "one send");
@@ -574,12 +583,12 @@ describe("reload mid-broadcast (mocked clients through the real controller)", ()
   });
   it("a resolved outcome whose clear storage refuses stays locked behind Refresh (fail closed)", async () => {
     const store = new MemStore();
-    const sc = screen({ store, tonResult: { status: "expired" } });
+    const sc = screen({ store, tonResult: { status: "failed" } });
     await sc.review();
     store.fail.remove = true;
     await sc.send();
     assert.equal(sc.s.unknown, true);
-    assert.match(sc.s.result!, /expired/);
+    assert.match(sc.s.result!, /didn't go out/);
     assert.equal(sc.s.error, LOCK_STUCK_MESSAGE);
     assert.equal(createSendLocks(() => store).read(WALLET_A).locked, true);
   });
@@ -716,5 +725,227 @@ describe("corrupt-lock recovery", () => {
     await runRefresh(unflagged, WALLET_A, sc.deps, sc.dispatch, sc.onDone);
     assert.equal(sc.calls.readState, 0);
     assert.equal(sc.s.corrupt, true);
+  });
+});
+
+describe("chain proof only: client `expired` and split state reads (follow-up to #239)", () => {
+  const PAST = VALID_UNTIL + 31; // chain time that, on its own, looks expired
+  const NOT_YET = VALID_UNTIL + 30; // exactly +30: not expired
+  const BANNED = /expired|send again|nothing was sent/i;
+  /** Counts removals, so "clears exactly once" is checked on the storage itself. */
+  class CountingStore extends MemStore {
+    removes = 0;
+    override removeItem(k: string) { this.removes++; super.removeItem(k); }
+  }
+  /** A locked screen (v2, signed seqno 7, validUntil VALID_UNTIL) whose Refresh reads come from `reads` in order. */
+  async function lockedWith(asset: "GRAM" | "USDT", reads: (SendLockStateRead | null | Error)[], extra: { wait?: (ms: number) => Promise<void> } = {}) {
+    const store = new CountingStore();
+    const first = await unknownSend(store, undefined, asset);
+    let i = 0;
+    const sc = screen({
+      store, locks: first.locks, wait: extra.wait,
+      state: async () => { const r = reads[i++]; if (r instanceof Error) throw r; return r ?? null; },
+    });
+    assert.equal(sc.s.unknown, true);
+    return { store, sc, first };
+  }
+  const stillLocked = (store: MemStore, why: string) => {
+    assert.ok(store.map.has(TON_SEND_LOCK_PREFIX + ID_A), why);
+    assert.equal(createSendLocks(() => store).read(WALLET_A).locked, true, why);
+  };
+
+  for (const asset of ["GRAM", "USDT"] as const) {
+    it(`${asset}: fast device clock — the client says expired: lock kept, "Not confirmed yet" + Refresh, never cleared, never resent`, async () => {
+      const store = new CountingStore();
+      const sc = screen({ store, tonResult: { status: "expired" }, usdtResult: { status: "expired" }, state: async () => ({ seqno: SIGNED_SEQNO, syncUtime: VALID_UNTIL - 5 }) });
+      await sc.review(asset);
+      await sc.send();
+      assert.equal(sc.calls.broadcast, 1);
+      assert.equal(store.removes, 0, "no clear");
+      assert.deepEqual(JSON.parse(store.map.get(TON_SEND_LOCK_PREFIX + ID_A)!), { v: 2, from: WALLET_A, asset, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL });
+      assert.equal(sc.s.unknown, true, "Refresh shown, close/back/resend refused");
+      assert.equal(sc.s.result, NOT_CONFIRMED_MESSAGE);
+      assert.doesNotMatch(sc.s.result!, BANNED);
+      assert.equal(canLeave(sc.s), false);
+      assert.equal(sc.calls.done, 0, "not reported as resolved");
+      // The chain says it is NOT past validUntil yet: Refresh keeps it.
+      await sc.refresh();
+      assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+      stillLocked(store, "chain not past validUntil");
+      // A reopen still shows it locked, and a new send is refused before prepare/execute.
+      const again = screen({ store, locks: sc.locks });
+      assert.equal(again.s.unknown, true);
+      await runPrepare({ ...initialSendState(WALLET_A, asset), to: OTHER_UQ, step: "amount", amount: "1" }, WALLET_A, BAL, again.deps, again.dispatch);
+      await runSend({ ...initialSendState(WALLET_A, asset), step: "review", review: sc.s.review ?? { asset: "GRAM", p: preparedTon(WALLET_A, G) } }, WALLET_A, again.deps, again.dispatch, () => {});
+      assert.equal(again.calls.prepareTon + again.calls.prepareUsdt + again.calls.executeTon + again.calls.executeUsdt, 0);
+      assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 1);
+    });
+
+    it(`${asset}: both reads prove expiry → clears exactly once, after the injected wait`, async () => {
+      const { store, sc } = await lockedWith(asset, [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST + 3 }]);
+      await sc.refresh();
+      assert.equal(sc.s.unknown, false);
+      assert.equal(store.removes, 1, "one removal");
+      assert.equal(store.map.size, 0);
+      assert.equal(sc.calls.readState, 2);
+      assert.deepEqual(sc.calls.waits, [TON_LOCK_EXPIRY_RECHECK_MS]);
+      assert.ok(TON_LOCK_EXPIRY_RECHECK_MS >= 3_000);
+      assert.equal(sc.calls.done, 1);
+      await sc.refresh(); // nothing left to do
+      assert.equal(store.removes, 1);
+      assert.equal(sc.calls.readState, 2);
+      assert.equal(sc.calls.executeTon + sc.calls.executeUsdt, 0, "nothing resent");
+    });
+
+    it(`${asset}: equal syncUtime on both reads (≥, not >) clears`, async () => {
+      const { store, sc } = await lockedWith(asset, [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST }]);
+      await sc.refresh();
+      assert.equal(sc.s.unknown, false);
+      assert.equal(store.removes, 1);
+    });
+
+    const LOCKED: [string, (SendLockStateRead | null | Error)[], string, number][] = [
+      // [why, reads, expected error, expected readState calls]
+      ["null syncUtime on the first read", [{ seqno: SIGNED_SEQNO, syncUtime: null }, { seqno: SIGNED_SEQNO, syncUtime: PAST }], REFRESH_PENDING_MESSAGE, 1],
+      ["null syncUtime on the second read", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: null }], REFRESH_PENDING_MESSAGE, 2],
+      ["lagging node: lower seqno on the first read", [{ seqno: SIGNED_SEQNO - 1, syncUtime: PAST + 999 }, { seqno: SIGNED_SEQNO, syncUtime: PAST }], REFRESH_PENDING_MESSAGE, 1],
+      ["lagging node: lower seqno on the second read", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO - 1, syncUtime: PAST + 5 }], REFRESH_PENDING_MESSAGE, 2],
+      ["reads disagree: seqno differs (second higher)", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO + 1, syncUtime: PAST + 5 }], REFRESH_PENDING_MESSAGE, 2],
+      ["reads disagree: syncUtime goes backwards", [{ seqno: SIGNED_SEQNO, syncUtime: PAST + 10 }, { seqno: SIGNED_SEQNO, syncUtime: PAST + 9 }], REFRESH_PENDING_MESSAGE, 2],
+      ["second read fails (null)", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, null], REFRESH_FAILED_MESSAGE, 2],
+      ["second read throws", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, new Error("502")], REFRESH_FAILED_MESSAGE, 2],
+      ["second read has an invalid seqno", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: Number.NaN, syncUtime: PAST + 5 }], REFRESH_FAILED_MESSAGE, 2],
+      ["only the first read proves (second at exactly +30)", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: NOT_YET }], REFRESH_PENDING_MESSAGE, 2],
+      ["second read has a fractional syncUtime", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST + 0.5 }], REFRESH_PENDING_MESSAGE, 2],
+      ["exactly validUntil + 30 on both reads", [{ seqno: SIGNED_SEQNO, syncUtime: NOT_YET }, { seqno: SIGNED_SEQNO, syncUtime: NOT_YET }], REFRESH_PENDING_MESSAGE, 1],
+      ["first read fails", [null, { seqno: SIGNED_SEQNO, syncUtime: PAST }], REFRESH_FAILED_MESSAGE, 1],
+    ];
+    for (const [why, reads, error, readCalls] of LOCKED) {
+      it(`${asset}: ${why} → stays locked`, async () => {
+        const { store, sc } = await lockedWith(asset, reads);
+        await sc.refresh();
+        assert.equal(sc.s.unknown, true, why);
+        assert.equal(sc.s.error, error, why);
+        assert.equal(store.removes, 0, why);
+        stillLocked(store, why);
+        assert.equal(sc.calls.readState, readCalls, why);
+        assert.equal(sc.calls.done, 0);
+        assert.equal(sc.calls.executeTon + sc.calls.executeUsdt + sc.calls.prepareTon + sc.calls.prepareUsdt, 0, "never resent");
+      });
+    }
+
+    it(`${asset}: a seqno advance clears on one read, without the wait`, async () => {
+      const { store, sc } = await lockedWith(asset, [{ seqno: SIGNED_SEQNO + 1, syncUtime: null }]);
+      await sc.refresh();
+      assert.equal(sc.s.unknown, false);
+      assert.equal(store.removes, 1);
+      assert.equal(sc.calls.readState, 1);
+      assert.deepEqual(sc.calls.waits, []);
+    });
+  }
+
+  it("pure rule: a single read is only a candidate; higher, lower or v1 are never expiry candidates", () => {
+    const v2 = { v: 2 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL };
+    const v1 = { v: 1 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO };
+    assert.equal(sendLockExpiryCandidate(v2, { seqno: SIGNED_SEQNO, syncUtime: PAST }), true);
+    assert.equal(sendLockExpiryCandidate(v2, { seqno: SIGNED_SEQNO + 1, syncUtime: PAST }), false, "higher seqno is the advance path, not expiry");
+    assert.equal(sendLockExpiryCandidate(v2, { seqno: SIGNED_SEQNO - 1, syncUtime: PAST }), false);
+    assert.equal(sendLockExpiryCandidate(v2, { seqno: SIGNED_SEQNO, syncUtime: NOT_YET }), false);
+    assert.equal(sendLockExpiryCandidate(v2, null), false);
+    assert.equal(sendLockExpiryCandidate(v1, { seqno: SIGNED_SEQNO, syncUtime: 4_000_000_000 }), false);
+    assert.equal(sendLockSeqnoAdvanced(v2, { seqno: SIGNED_SEQNO, syncUtime: PAST }), false);
+    assert.equal(sendLockSeqnoAdvanced(v2, { seqno: SIGNED_SEQNO + 1, syncUtime: null }), true);
+    const ok = { seqno: SIGNED_SEQNO, syncUtime: PAST };
+    assert.equal(sendLockResolved(v2, ok), false, "one read never proves expiry");
+    assert.equal(sendLockResolved(v2, ok, null), false);
+    assert.equal(sendLockResolved(v2, ok, ok), true);
+    assert.equal(sendLockResolved(v2, ok, { seqno: SIGNED_SEQNO + 1, syncUtime: PAST + 1 }), false, "reads disagree on seqno");
+    assert.equal(sendLockResolved(v2, ok, { seqno: SIGNED_SEQNO, syncUtime: PAST - 1 }), false, "syncUtime regressed below the first (still > +30)");
+  });
+
+  it("a v1 lock never expiry-unlocks, even with two agreeing reads far past any validUntil", async () => {
+    const store = new CountingStore();
+    store.map.set(TON_SEND_LOCK_PREFIX + ID_A, JSON.stringify({ v: 1, from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO }));
+    const sc = screen({ store, state: async () => ({ seqno: SIGNED_SEQNO, syncUtime: 4_000_000_000 }) });
+    await sc.refresh();
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(store.removes, 0);
+    assert.deepEqual(sc.calls.waits, [], "v1 never starts the expiry check");
+    assert.equal(sendLockResolved({ v: 1, from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO }, { seqno: SIGNED_SEQNO, syncUtime: 4_000_000_000 }, { seqno: SIGNED_SEQNO, syncUtime: 4_000_000_001 }), false);
+  });
+
+  it("the lock turning corrupt during the wait goes to recovery, not an unlock", async () => {
+    const store = new CountingStore();
+    await unknownSend(store);
+    const sc = screen({
+      store, locks: createSendLocks(() => store), state: async () => ({ seqno: SIGNED_SEQNO, syncUtime: PAST }),
+      wait: async () => { store.map.set(TON_SEND_LOCK_PREFIX + ID_A, "{garbage"); },
+    });
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(sc.s.corrupt, true, "recovery offered");
+    assert.equal(sc.s.busy, null);
+    assert.equal(sc.s.error, LOCK_UNREADABLE_MESSAGE);
+    assert.equal(store.removes, 0);
+    assert.equal(store.map.get(TON_SEND_LOCK_PREFIX + ID_A), "{garbage");
+    assert.equal(sc.calls.readState, 1, "no second read");
+  });
+
+  it("a different lock written during the wait (another send) is not cleared by this Refresh", async () => {
+    const store = new CountingStore();
+    const first = await unknownSend(store);
+    const locks = createSendLocks(() => store); // fresh book: reads storage, no session mirror
+    const sc = screen({
+      store, locks, state: async () => ({ seqno: SIGNED_SEQNO, syncUtime: PAST }),
+      wait: async () => { store.map.set(TON_SEND_LOCK_PREFIX + ID_A, JSON.stringify({ v: 2, from: WALLET_A, asset: "USDT", seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL + 500 })); },
+    });
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+    assert.equal(store.removes, 0);
+    assert.equal(sc.calls.readState, 1);
+    assert.equal(first.calls.executeTon, 1);
+  });
+
+  it("a wait that rejects stays locked", async () => {
+    const { store, sc } = await lockedWith("GRAM", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST }], { wait: async () => { throw new Error("timer"); } });
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(store.removes, 0);
+    assert.equal(sc.calls.readState, 1);
+  });
+
+  it("double-tap Refresh during the wait: one check (two reads), one clear", async () => {
+    let release!: () => void;
+    const { store, sc } = await lockedWith("GRAM", [{ seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST }, { seqno: SIGNED_SEQNO, syncUtime: PAST }], {
+      wait: () => new Promise<void>((r) => { release = r; }),
+    });
+    const snapshot = sc.s;
+    const a = runRefresh(snapshot, WALLET_A, sc.deps, sc.dispatch, sc.onDone);
+    await new Promise((r) => setImmediate(r));
+    const b = runRefresh(snapshot, WALLET_A, sc.deps, sc.dispatch, sc.onDone);
+    await b;
+    release();
+    await a;
+    assert.equal(sc.calls.readState, 2);
+    assert.equal(store.removes, 1);
+    assert.equal(sc.calls.done, 1);
+    assert.equal(sc.s.unknown, false);
+  });
+
+  it("corrupt-lock recovery is unchanged: Refresh never clears it, recovery still does", async () => {
+    const store = new CountingStore();
+    store.map.set(TON_SEND_LOCK_PREFIX + ID_A, "{garbage");
+    const sc = screen({ store, state: async () => ({ seqno: SIGNED_SEQNO + 5, syncUtime: PAST }) });
+    assert.equal(sc.s.corrupt, true);
+    await sc.refresh();
+    assert.equal(store.removes, 0);
+    assert.equal(sc.calls.readState, 0);
+    sc.checkActivity();
+    sc.dispatch({ type: "duplicate_ack", from: WALLET_A, value: true });
+    await sc.recover();
+    assert.equal(store.removes, 1);
+    assert.equal(sc.s.unknown, false);
   });
 });

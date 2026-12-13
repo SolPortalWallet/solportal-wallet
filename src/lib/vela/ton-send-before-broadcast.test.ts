@@ -6,7 +6,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Address } from "@ton/core";
 import {
-  LOCK_WRITE_FAILED_MESSAGE, REFRESH_PENDING_MESSAGE, UNKNOWN_RESULT_MESSAGE, initialSendState, lockOpen, runPrepare, runRefresh, runSend,
+  LOCK_WRITE_FAILED_MESSAGE, NOT_CONFIRMED_MESSAGE, REFRESH_PENDING_MESSAGE, UNKNOWN_RESULT_MESSAGE, initialSendState, lockOpen, runPrepare, runRefresh, runSend,
   sendReducer, type SendAction, type SendDeps, type SendState,
 } from "./ton-send-flow.ts";
 import { TON_SEND_LOCK_PREFIX, createSendLocks } from "./ton-send-lock.ts";
@@ -38,6 +38,7 @@ function realScreen(o: { store: MemStore; replies?: Partial<Record<string, Reply
   let now = 1_000;
   const counts = new Map<string, number>();
   const signed: { seqno: number; validUntil: number }[] = [];
+  const waits: number[] = [];
   const replies: Record<string, Reply> = {
     state: () => STATE,
     usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "40000000" : "39000000", deployed: true }),
@@ -68,12 +69,13 @@ function realScreen(o: { store: MemStore; replies?: Partial<Record<string, Reply
     errText: (e) => (e instanceof Error ? e.message : "error"),
     lock: locks,
     readState: o.readState ?? (async () => null),
+    wait: async (ms) => { waits.push(ms); },
     gate: { held: false },
   };
   const dispatch = (a: SendAction) => { state = sendReducer(state, a); };
   let done = 0;
   return {
-    get s() { return state; }, deps, locks, signed, get done() { return done; },
+    get s() { return state; }, deps, locks, signed, waits, get done() { return done; },
     count: (a: string) => counts.get(a) ?? 0,
     async review(asset: "GRAM" | "USDT", to = TO) {
       dispatch({ type: "asset", asset });
@@ -183,6 +185,37 @@ describe("pre-broadcast lock with the real GRAM and USDT clients", () => {
       chain = SIGNED_VALID_UNTIL + 31;
       await sc.refresh();
       assert.equal(sc.s.unknown, false, asset);
+      assert.equal(store.map.size, 0);
+      assert.equal(sc.count("broadcast"), 1, "never resent");
+    }
+  });
+
+  it("fast device clock on the real clients: they call it expired from the device clock; the lock stays until two chain reads prove it", async () => {
+    for (const asset of ASSETS) {
+      const store = new MemStore();
+      let chain = SIGNED_VALID_UNTIL - 20; // the chain is still inside validUntil
+      const sc = realScreen({
+        store,
+        // Accepted, never matched, seqno unchanged: the client's device clock (advanced by its sleeps) passes validUntil + 30.
+        replies: { confirm: () => ({ seqno: 3, txs: [], windowComplete: true }) },
+        readState: async () => ({ seqno: 3, syncUtime: chain }),
+      });
+      await sc.review(asset);
+      await sc.send();
+      assert.equal(sc.count("broadcast"), 1, asset);
+      assert.equal(sc.s.unknown, true, `${asset}: not resolved by a device-clock expiry`);
+      assert.equal(sc.s.result, NOT_CONFIRMED_MESSAGE);
+      assert.doesNotMatch(sc.s.result!, /expired|send again|nothing was sent/i);
+      assert.deepEqual(JSON.parse(store.map.get(KEY)!), { v: 2, from: FROM, asset, seqno: 3, validUntil: SIGNED_VALID_UNTIL });
+      assert.equal(sc.done, 0);
+      await sc.refresh();
+      assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE, asset);
+      assert.ok(store.map.has(KEY));
+      assert.deepEqual(sc.waits, []);
+      chain = SIGNED_VALID_UNTIL + 31;
+      await sc.refresh();
+      assert.equal(sc.s.unknown, false, asset);
+      assert.deepEqual(sc.waits, [3_000]);
       assert.equal(store.map.size, 0);
       assert.equal(sc.count("broadcast"), 1, "never resent");
     }

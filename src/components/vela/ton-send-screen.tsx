@@ -14,7 +14,9 @@
  * navigation, review invalidation) live in lib/vela/ton-send-flow.ts. An unknown outcome is
  * persisted per wallet (lib/vela/ton-send-lock.ts, localStorage on this device), written before
  * the broadcast, and blocks that wallet's sends until Refresh proves the signed message can no
- * longer land (seqno past it, or chain time past its validUntil). A lock this device can't read
+ * longer land (seqno past it, or two agreeing state reads a few seconds apart with chain time past
+ * its validUntil). A client `expired` (device clock) is not proof: it shows "Not confirmed yet"
+ * and keeps the lock. A lock this device can't read
  * is cleared only through the explicit recovery below (check activity, then acknowledge that a
  * duplicate send is possible). No network read happens on open: the
  * balances and any USD price come in as props from state the app already holds, and USD is
@@ -59,6 +61,8 @@ const REAL_DEPS: SendDeps = {
     const syncUtime = typeof r.syncUtime === "number" && Number.isSafeInteger(r.syncUtime) && r.syncUtime > 0 ? r.syncUtime : null;
     return { seqno: r.seqno, syncUtime };
   },
+  // The pause between the two state reads an expiry unlock needs (runRefresh).
+  wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   // Module-level, so it also spans a remount mid-attempt.
   gate: { held: false },
 };

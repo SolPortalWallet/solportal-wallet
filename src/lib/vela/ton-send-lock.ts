@@ -22,7 +22,9 @@
  * Fails CLOSED: a lock that is present but unreadable, corrupt, for another wallet, or of an
  * unknown version reads as locked with `lock: null`, which no read can resolve; only the
  * Send screen's explicit recovery (activity check + duplicate-send acknowledgment) clears it.
- * A storage read that throws reads as locked too. The device clock is never used to unlock.
+ * A storage read that throws reads as locked too. The device clock is never used to unlock:
+ * an execute client's `expired` outcome (device-clock based) keeps the lock too, and only chain
+ * proof (sendLockResolved: a seqno advance, or two agreeing expiry reads) clears it.
  */
 import { tonAddressIdentity } from "./ton-parse.ts";
 import type { SendAsset } from "./ton-send-rules.ts";
@@ -30,6 +32,8 @@ import type { SendAsset } from "./ton-send-rules.ts";
 export const TON_SEND_LOCK_PREFIX = "solportal.ton.send-unknown.v1:";
 /** Chain seconds past validUntil before an unchanged seqno proves the message can no longer land (same grace as tonConfirmation). */
 export const TON_LOCK_EXPIRY_GRACE_SECONDS = 30;
+/** Gap between the two state reads an expiry unlock needs (runRefresh), so they are separate upstream reads. */
+export const TON_LOCK_EXPIRY_RECHECK_MS = 3_000;
 
 type Store = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
@@ -77,19 +81,40 @@ export function parseSendLock(raw: string, id: string): UnknownSendLock | null {
   return { v: 2, from: r.from, asset: r.asset, seqno: r.seqno, validUntil: r.validUntil };
 }
 
+/** This read's seqno is past the signed seqno: that seqno is consumed, so the locked message can never land later. */
+export function sendLockSeqnoAdvanced(lock: UnknownSendLock, read: SendLockStateRead | null): boolean {
+  return !!read && safeUint(read.seqno) && read.seqno > lock.seqno;
+}
+
 /**
- * Does this authoritative state read prove the locked message can never be accepted later?
- *  - the wallet's seqno is past the signed seqno (it landed or was superseded), or
- *  - the seqno is still the signed seqno AND the chain's own time (syncUtime from the same
- *    state read) is more than TON_LOCK_EXPIRY_GRACE_SECONDS past the signed validUntil.
+ * One read that, on its own, LOOKS like expiry: v2 lock, seqno exactly the signed seqno, and a
+ * valid integer chain syncUtime more than TON_LOCK_EXPIRY_GRACE_SECONDS past the signed
+ * validUntil. Not enough to unlock: seqno and syncUtime come from two separate upstream calls
+ * in the state read, so one read may pair a lagging seqno with a fresh syncUtime.
+ */
+export function sendLockExpiryCandidate(lock: UnknownSendLock, read: SendLockStateRead | null): boolean {
+  if (!read || lock.v !== 2 || !safeUint(read.seqno) || read.seqno !== lock.seqno) return false;
+  return safeUint(read.syncUtime) && read.syncUtime > lock.validUntil + TON_LOCK_EXPIRY_GRACE_SECONDS;
+}
+
+/**
+ * Do authoritative state reads prove the locked message can never be accepted later?
+ *  - `first` shows the wallet's seqno past the signed seqno (it landed or was superseded:
+ *    either way that seqno is consumed). One read is enough here; or
+ *  - EXPIRY, which needs TWO successful reads taken a few seconds apart (runRefresh waits
+ *    between them): both are expiry candidates (seqno exactly the signed seqno, valid integer
+ *    syncUtime > validUntil + grace), they agree on the seqno, and the second syncUtime is not
+ *    earlier than the first. A missing, failed, lower, stale or disagreeing second read is not
+ *    proof, and neither is a single read.
  * Everything else (lower/stale seqno, missing or invalid syncUtime, a v1 lock with no
  * validUntil, exactly validUntil + grace) is not proof. The device clock is never consulted.
  */
-export function sendLockResolved(lock: UnknownSendLock, read: SendLockStateRead | null): boolean {
-  if (!read || !safeUint(read.seqno)) return false;
-  if (read.seqno > lock.seqno) return true;
-  if (read.seqno !== lock.seqno || lock.v !== 2) return false;
-  return safeUint(read.syncUtime) && read.syncUtime > lock.validUntil + TON_LOCK_EXPIRY_GRACE_SECONDS;
+export function sendLockResolved(lock: UnknownSendLock, first: SendLockStateRead | null, second?: SendLockStateRead | null): boolean {
+  if (sendLockSeqnoAdvanced(lock, first)) return true;
+  if (!first || !second) return false;
+  if (!sendLockExpiryCandidate(lock, first) || !sendLockExpiryCandidate(lock, second)) return false;
+  if (second.seqno !== first.seqno) return false;
+  return (second.syncUtime as number) >= (first.syncUtime as number);
 }
 
 /**

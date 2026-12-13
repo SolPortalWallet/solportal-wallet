@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Address } from "@ton/core";
 import {
-  IN_FLIGHT_MESSAGE, UNKNOWN_RESULT_MESSAGE, WALLET_CHANGED_MESSAGE, canLeave, initialSendState, runPrepare, runRefresh, runSend,
+  IN_FLIGHT_MESSAGE, NOT_CONFIRMED_MESSAGE, UNKNOWN_RESULT_MESSAGE, WALLET_CHANGED_MESSAGE, canLeave, initialSendState, runPrepare, runRefresh, runSend,
   sendBlock, sendReducer, toReady, type SendAction, type SendDeps, type SendState,
 } from "./ton-send-flow.ts";
 import { recipientState, tonSendGate, type SendBalances } from "./ton-send-rules.ts";
@@ -57,6 +57,7 @@ function harness(opts: {
     errText: (e) => (e instanceof Error ? e.message : "error"),
     lock: createSendLocks(() => null),
     readState: async () => (opts.seqno == null ? null : { seqno: opts.seqno, syncUtime: null }),
+    wait: async () => {},
     gate: { held: false },
   };
   const dispatch = (a: SendAction) => { state = sendReducer(state, a); };
@@ -288,8 +289,10 @@ describe("TON Send flow: busy navigation", () => {
     assert.equal((seenBusy as SendState).busy, "Waiting for TON to confirm…");
     assert.equal(canLeave(seenBusy as SendState), false);
     assert.equal(sendReducer(seenBusy as SendState, { type: "back" }), seenBusy);
-    assert.equal(canLeave(h.s), true);
-    assert.match(h.s.result!, /expired/);
+    // A client `expired` is device-clock based: the outcome stays unresolved behind Refresh.
+    assert.equal(h.s.busy, null);
+    assert.equal(h.s.unknown, true);
+    assert.equal(h.s.result, NOT_CONFIRMED_MESSAGE);
   });
   it("another TON send in flight: message shown, prepare and execute refused", async () => {
     const h = harness({ inFlight: true });
