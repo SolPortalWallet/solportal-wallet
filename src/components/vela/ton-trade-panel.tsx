@@ -22,7 +22,7 @@ import {
 import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/lib/vela/ton-trade-client";
 import { tonTransferInFlight, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
-import { tradeQuickAmounts } from "@/lib/telegram/market";
+import { tradeCapError, tradeQuickAmounts } from "@/lib/telegram/market";
 import { AmountKeypad } from "@/components/vela/amount-keypad";
 import { keypadAmount } from "@/lib/telegram/keypad";
 
@@ -75,6 +75,8 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
     if (busy || tradeUnknown) return;
     setError(null);
     const exact = keypadAmount(amount);
+    const cap = tradeCapError(entry, direction, exact);
+    if (cap) return setError(cap);
     const amountIn = direction === "TON_TO_JETTON" ? parseTonAmount(exact) : parsePinnedAmount(exact, entry.decimals);
     if (!amountIn) return setError(direction === "TON_TO_JETTON" ? "Enter an amount in GRAM, up to 9 decimals." : `Enter an amount in ${entry.symbol}, up to ${entry.decimals} decimals.`);
     setBusy("Getting a DeDust quote…");
@@ -131,15 +133,16 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
     );
   }
   const toggle = (active: boolean) =>
-    `h-11 flex-1 rounded-control border text-sm font-semibold ${active ? "border-[#e0b86a]/70 bg-[#e0b86a]/15 text-fg" : "border-line bg-surface text-muted"}`;
+    `h-10 flex-1 rounded-control border text-sm font-black tabular-nums ${active ? "border-[#e0b86a]/70 bg-[#e0b86a]/15 text-fg" : "border-line bg-surface text-muted"}`;
   const buying = direction === "TON_TO_JETTON";
   const quick = tradeQuickAmounts({ entry, direction, gramBalance, holdingUnits });
   const held = holdingUnits && /^\d{1,40}$/.test(holdingUnits) && BigInt(holdingUnits) > 0n ? fmtJetton(entry, holdingUnits) : null;
+  const capError = tradeCapError(entry, direction, keypadAmount(amount));
   const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); };
   return (
     <div className="pb-2" data-testid="ton-trade-form">
       {embedded ? null : <h2 className="text-lg font-semibold">Trade GRAM ↔ {entry.symbol}</h2>}
-      <div className="mt-3 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={`Buy or sell ${entry.symbol}`}>
+      <div className="mt-2 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={`Buy or sell ${entry.symbol}`}>
         {([["TON_TO_JETTON", `Buy ${entry.symbol}`], ["JETTON_TO_TON", `Sell ${entry.symbol}`]] as const).map(([d, label]) => (
           <button
             key={d}
@@ -157,7 +160,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       {/* SolPortal's own swap amount: Sell/Buy cards and a custom keypad.
           No Limit tab, no automatic quote — the receive card stays a dash
           until the explicit Get quote tap quotes the pinned pool. */}
-      <div className="mt-3 rounded-card border border-[#e0b86a]/40 bg-[linear-gradient(180deg,rgba(224,184,106,0.09),transparent)] px-4 py-3">
+      <div className="mt-2 rounded-card border border-[#e0b86a]/40 bg-[linear-gradient(180deg,rgba(224,184,106,0.09),transparent)] px-4 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Sell</span>
           {buying && gramBalance ? (
@@ -167,11 +170,11 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           ) : <span className="text-xs text-muted">Balance checked at quote</span>}
         </div>
         <div className="mt-1 flex items-baseline gap-2">
-          <span aria-live="polite" aria-label={`Amount ${amount || "0"} ${buying ? "GRAM" : entry.symbol}`} data-testid="ton-trade-amount" className={`min-w-0 flex-1 truncate font-semibold tabular-nums ${amount.length > 12 ? "text-2xl" : "text-4xl"} ${amount ? "" : "text-muted"}`}>{amount || "0"}</span>
+          <span aria-live="polite" aria-label={`Amount ${amount || "0"} ${buying ? "GRAM" : entry.symbol}`} data-testid="ton-trade-amount" className={`min-w-0 flex-1 truncate bg-[linear-gradient(180deg,#fff3cf,#f0cd84_42%,#e0b86a_65%,#9a7434)] bg-clip-text font-black tabular-nums text-transparent drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)] ${amount.length > 12 ? "text-2xl" : "text-4xl"} ${amount ? "" : "opacity-45"}`}>{amount || "0"}</span>
           <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-3 py-1 text-sm font-black text-[#e0b86a]">{buying ? "GRAM" : entry.symbol}</span>
         </div>
       </div>
-      <div className="mt-2 rounded-card border border-line bg-surface px-4 py-3">
+      <div className="mt-2 rounded-card border border-line bg-surface px-4 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Buy</span>
           {!buying && gramBalance ? <span className="truncate text-xs tabular-nums text-muted">Balance {gramBalance} GRAM</span>
@@ -186,7 +189,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       {quick.length ? (
         <div className="mt-2 flex gap-2" role="group" aria-label="Quick amounts">
           {quick.map((q) => (
-            <button key={q.label} type="button" data-testid={`ton-trade-quick-${q.label}`} onClick={() => { setAmount(q.value); setError(null); }} className={`h-11 flex-1 rounded-control border text-sm font-bold tabular-nums ${amount === q.value ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-surface text-fg"}`}>
+            <button key={q.label} type="button" data-testid={`ton-trade-quick-${q.label}`} onClick={() => { setAmount(q.value); setError(null); }} className={`h-10 flex-1 rounded-control border text-sm font-black tabular-nums ${amount === q.value ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line bg-surface text-fg"}`}>
               {q.label}
             </button>
           ))}
@@ -201,19 +204,22 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           label={`Amount keypad, ${buying ? "GRAM" : entry.symbol}`}
         />
       </div>
-      <p className="mt-2.5 text-xs text-muted">
+      <p className="mt-2 text-xs text-muted">
         Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. DeDust pinned pool — the quote is its price, not the chart&apos;s.
       </p>
       {buying ? <RiskNote entry={entry} /> : null}
-      <div className="mt-3 flex items-center gap-2">
+      <div className="mt-2 flex items-center gap-2">
         <span className="text-xs text-muted">Slippage limit</span>
         <div className="flex flex-1 gap-2" role="group" aria-label="Slippage limit">
           <button type="button" className={toggle(slippageBps === 50)} onClick={() => setSlippageBps(50)}>0.5%</button>
           <button type="button" className={toggle(slippageBps === 100)} onClick={() => setSlippageBps(100)}>1%</button>
         </div>
       </div>
-      {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-      <PrimaryButton className="mt-4 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-black text-black" disabled={Boolean(busy) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
+      <div className="sticky bottom-0 mt-2 bg-bg/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur" data-testid="ton-trade-footer">
+        {capError ? <p className="mb-2 text-sm font-semibold text-danger" data-testid="ton-trade-cap">{capError}</p> : null}
+        {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
+        <PrimaryButton className="bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.3)]" disabled={Boolean(busy) || Boolean(capError) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
+      </div>
     </div>
   );
 }

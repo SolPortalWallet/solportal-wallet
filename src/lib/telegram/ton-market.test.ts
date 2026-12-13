@@ -151,7 +151,7 @@ describe("telegram pinned TON market", () => {
     assert.equal(telegramPriceText(0.76), "$0.76");
     assert.ok(!/^\$0\.0+$/.test(telegramPriceText(0.0000000042)));
     assert.match(telegramPriceText(0.0000000042), /42/);
-    assert.equal(telegramPriceText(1e-12), "< $0.000000001");
+    assert.equal(telegramPriceText(1e-12), "$0.0₁₁1");
     assert.equal(telegramPriceText(0), "$0.00");
     assert.equal(telegramPriceText(null), "—");
   });

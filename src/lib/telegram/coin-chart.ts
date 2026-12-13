@@ -94,15 +94,23 @@ export function chartGeometry(candles: readonly CoinCandle[], width: number, hei
   };
 }
 
-/** Up to three real candle times (first, middle, last), never invented ticks. */
+/**
+ * Up to three real candle times (first, middle, last), never invented
+ * ticks. A sparse 15m/1H series can span days — Joe's FISH chart read
+ * 8:45 AM / 5:15 AM / 2:45 AM with no dates, which looks backwards — so
+ * intraday labels carry the date whenever the series crosses a local
+ * day, and stay time-only inside one day. 4H/1D are dates.
+ */
 export function chartTimeLabels(candles: readonly CoinCandle[], tf: CoinTimeframe): Array<{ index: number; label: string }> {
   if (!candles.length) return [];
   const idx = [...new Set([0, Math.floor((candles.length - 1) / 2), candles.length - 1])];
+  const day = (t: number) => { const d = new Date(t); return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`; };
+  const crossesDay = day(candles[0]!.t) !== day(candles.at(-1)!.t);
   return idx.map((index) => {
     const d = new Date(candles[index]!.t);
-    const label = tf === "15m" || tf === "1H"
-      ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
-      : d.toLocaleDateString([], { month: "short", day: "numeric" });
+    const date = d.toLocaleDateString([], { month: "short", day: "numeric" });
+    const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    const label = tf === "4H" || tf === "1D" ? date : crossesDay ? `${date} ${time}` : time;
     return { index, label };
   });
 }
