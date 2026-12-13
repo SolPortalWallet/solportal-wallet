@@ -60,11 +60,27 @@ describe("/api/chain-balance", () => {
       clearBalanceCache();
       const { f } = fake(() => reply);
       for (const q of [`chain=eth&address=${EVM}`, `chain=btc&address=${BTC}`, `chain=ton&address=${TON}`]) {
-        const res = await handleChainBalance(get(q), { fetch: f, env: {} });
+        const res = await handleChainBalance(get(q), { fetch: f, env: {}, sleep: async () => {} });
         assert.equal(res.status, 200, q);
         assert.equal((await res.json()).balance, null, q);
       }
     }
+  });
+
+  it("TON balance retries a 429 instead of —, and a failure is never cached", async () => {
+    // Phone 2026-12-12: "— TON" over a loading graph. Balance was the one
+    // Home read with no retry against anonymous Toncenter's ~1 rps.
+    let n = 0;
+    const { f } = fake(() => (++n === 1 ? { status: 429, json: {} } : { json: { ok: true, result: "0" } }));
+    const r = await (await handleChainBalance(get(`chain=ton&address=${TON}`), { fetch: f, env: {}, sleep: async () => {} })).json();
+    assert.equal(r.balance, "0");
+    assert.equal(n, 2);
+    // Exhausted retries answer —, but refresh really tries again.
+    clearBalanceCache();
+    let m = 0;
+    const busy = fake(() => (++m <= 3 ? { status: 429, json: {} } : { json: { ok: true, result: "1000000000" } }));
+    assert.equal((await (await handleChainBalance(get(`chain=ton&address=${TON}`), { fetch: busy.f, env: {}, sleep: async () => {} })).json()).balance, null);
+    assert.equal((await (await handleChainBalance(get(`chain=ton&address=${TON}`), { fetch: busy.f, env: {}, sleep: async () => {} })).json()).balance, "1");
   });
 
   it("refuses other chains, bad addresses and cross-site callers without calling out", async () => {

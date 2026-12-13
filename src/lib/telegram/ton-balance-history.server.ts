@@ -324,7 +324,7 @@ export function isProvenNewWallet(firstTon: FirstActivity, firstUsdt: FirstActiv
  * rules new out (older, or unknown), so an established wallet pays one extra
  * call on its day request and only a possibly-new one pays two. A probe that
  * fails or runs out of request budget answers unknown, never an error: the
- * day series is already proven and must not be lost to the age check.
+ * caller falls through to the full range and balance reads.
  */
 async function provenNewWallet(live: Deps, address: string, now: number): Promise<{ newWallet: boolean; noHistory: boolean }> {
   const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&limit=1&offset=0&sort=asc`);
@@ -367,6 +367,24 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   // reads included — goes through the one paced, retrying fetch.
   const deadlineAt = Date.now() + (deps.budgetMs ?? TON_BALANCE_BUDGET_MS);
   const live: Deps = { ...deps, fetch: pacedToncenterFetch(deps, deadlineAt) };
+  // Day probes FIRST (phone again, 2026-12-12: an empty Wallet 3 sat on
+  // "Loading chart…" while Home's balance, history, USDT and jetton reads
+  // fought the graph for anonymous Toncenter's ~1 rps). #194 already skipped
+  // the balance/contract reads for a proven-new wallet, but still spent the
+  // two limit=1000 day-row calls before the two limit=1 probes that prove
+  // it: four paced calls minimum, each a fresh chance to lose a 429 to
+  // Home's own reads and retry. Reproduced read-only that night with the
+  // shipped handlers and a public zero wallet: history 500/429 retries
+  // collided with the graph and the empty answer took 9.4 s. No TON
+  // transaction and no official-USDT transfer EVER already proves both
+  // balances zero and both day rows empty, so a brand-new wallet now answers
+  // flat $0 in the two probes alone. Anything else — history, older, or a
+  // probe that failed/rate-limited (unproven, never an error) — falls
+  // through to the full range and balance reads exactly as before, reusing
+  // the age answer so no wallet is probed twice. Other ranges never probe;
+  // the client always fetches the day first.
+  const age = range === "1d" ? await provenNewWallet(live, address, now) : null;
+  if (age?.noHistory) return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, true);
   const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&start_utime=${startSec}&end_utime=${endSec}&limit=${MAX_ROWS}&offset=0&sort=asc`);
   const txs = txJson === null ? null : parseTonBalanceTxs(txJson, address);
   if (txs === "too_many") return reply("too_many");
@@ -375,20 +393,6 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const moves = moveJson === null ? null : parseUsdtMoves(moveJson, address);
   if (moves === "too_many") return reply("too_many");
   if (!moves) return reply("unavailable");
-  // Quiet day: age BEFORE the balance reads (phone, 2026-12-11: an empty
-  // wallet sat on "Loading chart…" over a minute). The old order spent seven
-  // sequential paced Toncenter calls on a brand-new wallet — day rows, TON
-  // balance, USDT contract derive + state, then the two probes — each spaced
-  // past the anonymous 1 s window and retrying 429s against Home's own reads,
-  // so the commonest wallet was also the slowest and the likeliest to run the
-  // request budget out. No TON transaction and no official-USDT transfer
-  // EVER already proves both balances zero, so that wallet answers flat $0
-  // in four calls and never touches the contract reads. Anything unproven
-  // (a probe that failed or rate-limited) falls through to the full reads
-  // below, exactly as before; a busy day still probes last, so a slow probe
-  // can never blank a proven series.
-  const age = range === "1d" && !txs.length && !moves.length ? await provenNewWallet(live, address, now) : null;
-  if (age?.noHistory) return reply("empty", [{ t: start, v: 0 }, { t: now, v: 0 }], null, true);
   const tonCurrent = deps.tonUnits ? await deps.tonUnits() : await fetchNativeUnits("ton", address, live);
   if (tonCurrent === null) return reply("unavailable");
   const usdtCurrent = deps.usdtUnits ? await deps.usdtUnits() : await readUsdtWallet(live, address).then((w) => (w ? BigInt(w.units) : null));
@@ -406,8 +410,9 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const points = buildPoints({ start, now, tonCurrent, usdtCurrent, txs, moves, tonPrices, usdtPrices });
   if (!points) return reply("unavailable");
   const fresh = [tonPrices, usdtPrices].filter((p): p is BalancePoint[] => Boolean(p)).map((p) => p[p.length - 1]!.t);
-  // A busy day probes last, only on a proven series: a slow or rate-limited
-  // probe can only leave the wallet unproven (real per-range fetches), never
-  // blank it. A quiet day already probed above and reuses that answer.
-  return reply("ok", points, fresh.length ? Math.min(...fresh) : null, age?.newWallet ?? (range === "1d" && (await provenNewWallet(live, address, now)).newWallet));
+  // The day already probed first above; a failed probe left the wallet
+  // unproven (real per-range fetches). It can spend up to two of the
+  // request retries first, so a busy wallet under 429s may still end
+  // unavailable+Retry rather than a proven series.
+  return reply("ok", points, fresh.length ? Math.min(...fresh) : null, age?.newWallet ?? false);
 }

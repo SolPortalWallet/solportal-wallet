@@ -25,10 +25,15 @@ export function TonJettonsSection({
   useEffect(() => {
     const ctrl = new AbortController();
     const k = `${address}|${refreshKey}`;
-    void fetchTonJettons(address, ctrl.signal).then(
-      (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),
-    );
-    return () => ctrl.abort();
+    // Collapsed and non-essential, so it goes last: at mount its two unpaced
+    // Toncenter calls stole the anonymous ~1 rps window from the balance and
+    // the graph (phone, 2026-12-12: "— TON", chart still loading).
+    const timer = window.setTimeout(() => {
+      void fetchTonJettons(address, ctrl.signal).then(
+        (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),
+      );
+    }, 3_500);
+    return () => { window.clearTimeout(timer); ctrl.abort(); };
   }, [address, refreshKey]);
   const reply = data?.key === `${address}|${refreshKey}` ? data.reply : undefined;
   if (reply === undefined) return null;

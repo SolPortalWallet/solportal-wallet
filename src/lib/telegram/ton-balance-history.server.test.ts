@@ -196,7 +196,7 @@ describe("ton balance history", () => {
     const slow = (async (url: string | URL) => {
       const u = String(url);
       if (!u.includes("toncenter.com")) await new Promise((r) => setTimeout(r, 600));
-      const json = u.includes("/transactions?") ? { transactions: [] } : u.includes("jetton/transfers") ? { jetton_transfers: [] } : { prices: [[START, 2], [NOW, 3]] };
+      const json = u.includes("/transactions?") ? { transactions: u.includes("&limit=1&") ? [tx("5", "0", "1000000000", Math.floor(NOW / 1000) - 90 * 86_400)] : [] } : u.includes("jetton/transfers") ? { jetton_transfers: [] } : { prices: [[START, 2], [NOW, 3]] };
       return new Response(JSON.stringify(json), { status: 200 });
     }) as typeof fetch;
     const began = Date.now();
@@ -281,7 +281,7 @@ describe("ton balance history", () => {
     assert.ok(store.calls[0]!.ops!.some((o) => o.key === "upstream:toncenter" && o.n === 12));
   });
 
-  it("brand-new wallet: four calls, no balance or contract reads", async () => {
+  it("brand-new wallet: two probe calls, no day rows, balance or contract reads", async () => {
     // Phone, 2026-12-11: empty 1D sat on "Loading chart…" over a minute.
     // No TON transaction and no USDT transfer ever already proves both
     // balances zero, so the TON balance and USDT contract reads are skipped.
@@ -296,7 +296,8 @@ describe("ton balance history", () => {
     assert.equal(body.newWallet, true);
     assert.deepEqual(body.points.map((p) => p.v), [0, 0]);
     assert.equal(balances, 0);
-    assert.equal(calls.length, 4); // day rows + the two earliest-row probes
+    assert.equal(calls.length, 2); // probes first (phone 2026-12-12): no limit=1000 day rows at all
+    assert.ok(calls.every((u) => u.includes("&limit=1&")));
     // Unproven probes never skip the reads: a rate-limited probe still gets
     // the full balance check before any $0 is claimed.
     setRateStore(new MemoryRateStore());
