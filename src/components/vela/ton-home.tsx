@@ -8,7 +8,9 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
 import { TON_NO_PHRASE_NOTE, tonWalletState, useVerifiedTelegramLaunch } from "@/lib/telegram/mode";
-import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet-intent";
+import { TON_TRADE_EVENT, requestPhraseWallet, requestTonHomeAddWallet, takeTonTradeRequest } from "@/lib/vela/mainnet-intent";
+import { TRADABLE_JETTONS, tradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -18,7 +20,7 @@ import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
 import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
-import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
+import { fetchPinnedJettonWallet, fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
@@ -67,7 +69,9 @@ export function TonHome() {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendingUsdt, setSendingUsdt] = useState(false);
-  const [trading, setTrading] = useState(false);
+  const [trading, setTrading] = useState<TradableJettonId | null>(null);
+  const [tradeIntent, setTradeIntent] = useState<{ id: string; at: number } | null>(null);
+  const [holdings, setHoldings] = useState<{ key: string; wallets: Partial<Record<string, UsdtWallet | null>> } | null>(null);
   // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
   const verifiedLaunch = useVerifiedTelegramLaunch();
   const [switching, setSwitching] = useState(false);
@@ -86,6 +90,39 @@ export function TonHome() {
     void fetchUsdtWallet(ton).then((wallet) => !ctrl.signal.aborted && setUsdt({ key: k, wallet }));
     return () => ctrl.abort();
   }, [ton, refresh]);
+  // NOT/DOGS holdings, lazy and sequential (one paced read at a time, never a
+  // burst at Toncenter); an undeployed wallet is the server's proven zero,
+  // unavailable stays a dash. USDT keeps its own row/read above.
+  useEffect(() => {
+    if (!ton) return;
+    let live = true;
+    const k = `${ton}|${refresh}`;
+    void (async () => {
+      const wallets: Partial<Record<string, UsdtWallet | null>> = {};
+      for (const e of TRADABLE_JETTONS.filter((x) => x.id !== "usdt")) {
+        wallets[e.id] = await fetchPinnedJettonWallet(e.id, ton);
+        if (!live) return;
+        setHoldings({ key: k, wallets: { ...wallets } });
+      }
+    })();
+    return () => { live = false; };
+  }, [ton, refresh]);
+  // Market's id-only Trade intent: validated against the table here, opened
+  // only on the verified launch with a ready wallet. Locked/no-phrase just
+  // shows Home's own state; the bounded intent is consumed either way once
+  // the wallet is ready, and an unknown id opens nothing.
+  useEffect(() => {
+    const take = () => { const id = takeTonTradeRequest(); if (id) setTradeIntent({ id, at: Date.now() }); };
+    take();
+    window.addEventListener(TON_TRADE_EVENT, take);
+    return () => window.removeEventListener(TON_TRADE_EVENT, take);
+  }, []);
+  useEffect(() => {
+    if (!tradeIntent || !verifiedLaunch || !ton) return;
+    const entry = Date.now() - tradeIntent.at <= 10 * 60 * 1000 ? tradableJetton(tradeIntent.id) : null;
+    setTradeIntent(null);
+    if (entry) setTrading(entry.id);
+  }, [tradeIntent, verifiedLaunch, ton]);
   const bal = balance?.key === key ? balance.value : undefined;
   const txs = history?.key === key ? history.txs : undefined;
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
@@ -208,8 +245,8 @@ export function TonHome() {
             </TonPrimaryButton>
           </div>
 
-          {/* The one supported jetton: Tether USD. Unavailable is a dash, never 0.
-              Receive is the same TON address above. Trading is TON <-> this USDT only. */}
+          {/* Tether USD. Unavailable is a dash, never 0. Receive is the same TON
+              address above. NOT/DOGS rows follow; trading is the pinned table only. */}
           <div className="mt-3 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid="ton-usdt-row">
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">USDT</span>
@@ -221,10 +258,30 @@ export function TonHome() {
             <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
           </div>
 
+          {/* Pinned NOT/DOGS holdings: contract-read balances, no send button
+              (trading is not sending), thin-pool warning lives in the panel. */}
+          {TRADABLE_JETTONS.filter((e) => e.id !== "usdt").map((e) => {
+            const w = holdings?.key === key ? holdings.wallets[e.id] : undefined;
+            return (
+              <div key={e.id} className="mt-2 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid={`ton-${e.id}-row`}>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-sm font-semibold">{e.symbol}</span>
+                  <span className="block truncate text-xs text-muted">{e.name} on TON · thin pool, beta caps</span>
+                </span>
+                <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid={`ton-${e.id}-balance`}>
+                  {w === undefined ? "…" : w === null ? "—" : `${formatPinnedUnits(w.units, e.decimals)} ${e.symbol}`}
+                </span>
+                {verifiedLaunch ? (
+                  <TonPrimaryButton compact onClick={() => setTrading(e.id)} data-testid={`ton-${e.id}-trade-entry`}>Trade</TonPrimaryButton>
+                ) : null}
+              </div>
+            );
+          })}
+
           {verifiedLaunch ? (
             <div className="mt-2">
-              <TonPrimaryButton onClick={() => setTrading(true)} data-testid="ton-trade-entry">
-                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT
+              <TonPrimaryButton onClick={() => setTrading("usdt")} data-testid="ton-trade-entry">
+                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT · NOT · DOGS
               </TonPrimaryButton>
             </div>
           ) : null}
@@ -277,8 +334,8 @@ export function TonHome() {
             </Overlay>
           ) : null}
           {trading && verifiedLaunch ? (
-            <Overlay label="Trade TON and USDT" surface="plain" onClose={() => setTrading(false)}>
-              <TonTradePanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+            <Overlay label="Trade TON jettons" surface="plain" onClose={() => setTrading(null)}>
+              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={() => setRefresh((n) => n + 1)} />
             </Overlay>
           ) : null}
           {receiving ? (

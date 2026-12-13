@@ -24,6 +24,19 @@ export async function fetchUsdtWallet(address: string, api: TonSendApi = tonSend
   } catch { return null; }
 }
 
+/**
+ * One pinned tradable jetton's balance by table id (the server refuses any
+ * other id; no address for the token ever leaves the device). The answer
+ * must name the id asked for. Null is unavailable — never drawn as 0;
+ * an undeployed wallet is the server's proven zero.
+ */
+export async function fetchPinnedJettonWallet(id: string, address: string, api: TonSendApi = tonSendApi): Promise<UsdtWallet | null> {
+  try {
+    const w = (await api({ action: "jetton", id, address })) as UsdtWallet & { id?: unknown };
+    return w?.id === id && typeof w.jettonWallet === "string" && w.jettonWallet.length === 48 && /^\d{1,40}$/.test(w.units) && typeof w.deployed === "boolean" ? w : null;
+  } catch { return null; }
+}
+
 export type PreparedUsdt = {
   from: string; to: string; amountUnits: bigint; comment: string | null;
   state: TonWalletState; wallet: UsdtWallet;

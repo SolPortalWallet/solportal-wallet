@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * POST /api/dedust-quote: DeDust TON <-> official USDT quotes for the Telegram
+ * POST /api/dedust-quote: DeDust TON <-> pinned jetton (USDT/NOT/DOGS) quotes for the Telegram
  * trade panel. Read-only Toncenter get-methods; no signing, no swap message, no
  * broadcast here (the device signer builds it from pins), no wallet address
  * accepted or needed, no tracking, no new env
@@ -14,7 +14,7 @@
  *   -> [pool_addr slice]; volatile = 0. get_vault_address(asset:slice)
  *   -> [vault_addr slice]. Toncenter v3 returns slices as {type:"cell"}.
  * - Asset TL-B: native$0000; jetton$0001 workchain_id:int8 address:uint256.
- * - Pool get_assets -> [native, pinned USDT], is_stable -> 0x0,
+ * - Pool get_assets -> [native, pinned jetton], is_stable -> 0x0,
  *   get_reserves -> [num, num] (hex), estimate_swap_out(asset_in, amount_in)
  *   -> [asset_out, amount_out, trade_fee] in both directions.
  * - get_start_at is documented but the deployed pool exits 11 for it and the
@@ -25,7 +25,8 @@
  *   or buggy RPC naming a different pool through the factory gets no quote.
  *
  * Derived identity (pool, both vaults, asset order, volatile) is cached in
- * memory for 5 minutes because derivation is deterministic and anonymous
+ * memory for 5 minutes PER ENTRY (a warm USDT identity never warms NOT)
+ * because derivation is deterministic and anonymous
  * Toncenter is ~1 rps; account states, reserves and the estimate are read
  * fresh for every quote. Requests are sequential and, at the route, paced
  * past anonymous Toncenter's ~1 rps window with at most three budgeted
@@ -43,17 +44,17 @@ import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
-  DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_POOL_TYPE_VOLATILE, DEDUST_USDT_VAULT,
-  USDT_MASTER, checkPoolAssets, directionAssets,
+  DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL_TYPE_VOLATILE,
+  checkPoolAssets, directionAssets, tradableJetton,
   evaluateDedustQuote, parseDedustQuoteRequest,
-  type DedustAsset, type DedustQuote, type DedustQuoteRequest,
+  type DedustAsset, type DedustQuote, type DedustQuoteRequest, type TradableJetton,
 } from "@/lib/vela/dedust-quote";
 
 const TIMEOUT_MS = 8_000;
 const IDENTITY_TTL_MS = 5 * 60_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 
-export type DedustIdentity = { pool: string; nativeVault: string; usdtVault: string; nativeIndex: 0 | 1; atMs: number };
+export type DedustIdentity = { pool: string; nativeVault: string; jettonVault: string; nativeIndex: 0 | 1; atMs: number };
 export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; cache?: Map<string, DedustIdentity>; sleep?: (ms: number) => Promise<void> };
 const identityCache = new Map<string, DedustIdentity>();
 
@@ -102,15 +103,15 @@ async function accountActive(deps: Deps, address: string): Promise<boolean> {
 
 type Ton = typeof import("@ton/core");
 
-/** Asset cell per official TL-B. Only the two pinned assets can be built. */
-export function assetCell(ton: Ton, asset: DedustAsset) {
+/** Asset cell per official TL-B. Only native or the quoted table entry can be built. */
+export function assetCell(ton: Ton, asset: DedustAsset, entry: TradableJetton) {
   if (asset === "native") return ton.beginCell().storeUint(0, 4).endCell();
-  const master = ton.Address.parse(USDT_MASTER);
+  const master = ton.Address.parse(entry.master);
   return ton.beginCell().storeUint(1, 4).storeInt(master.workChain, 8).storeBuffer(master.hash).endCell();
 }
 
-/** Strict Asset parse: native, or the pinned USDT master exactly. Trailing bits/refs, extra currencies and copycats = null. */
-export function parseAssetCell(ton: Ton, e: StackEntry | undefined): DedustAsset | null {
+/** Strict Asset parse: native, or the quoted entry's master exactly (another pinned jetton is still the wrong asset here). Trailing bits/refs, extra currencies and copycats = null. */
+export function parseAssetCell(ton: Ton, e: StackEntry | undefined, entry: TradableJetton): DedustAsset | null {
   if (!e || (e.type !== "cell" && e.type !== "slice") || typeof e.value !== "string" || e.value.length > 4096) return null;
   try {
     const s = ton.Cell.fromBase64(e.value).beginParse();
@@ -120,7 +121,7 @@ export function parseAssetCell(ton: Ton, e: StackEntry | undefined): DedustAsset
     const workChain = s.loadInt(8);
     const hash = s.loadBuffer(32);
     if (s.remainingBits !== 0 || s.remainingRefs !== 0) return null;
-    return new ton.Address(workChain, hash).toRawString() === ton.Address.parse(USDT_MASTER).toRawString() ? "usdt" : null;
+    return new ton.Address(workChain, hash).toRawString() === ton.Address.parse(entry.master).toRawString() ? "jetton" : null;
   } catch {
     return null;
   }
@@ -139,29 +140,30 @@ function cellAddress(ton: Ton, e: StackEntry | undefined): string | null {
 
 const slice = (cell: { toBoc(): Buffer }) => ({ type: "slice", value: cell.toBoc().toString("base64") });
 
-async function identity(deps: Deps, ton: Ton, nowMs: number): Promise<DedustIdentity | null> {
+async function identity(deps: Deps, ton: Ton, entry: TradableJetton, nowMs: number): Promise<DedustIdentity | null> {
   const cache = deps.cache ?? identityCache;
-  const hit = cache.get(DEDUST_FACTORY);
+  const key = `${DEDUST_FACTORY}|${entry.id}`;
+  const hit = cache.get(key);
   if (hit && nowMs - hit.atMs < IDENTITY_TTL_MS && nowMs >= hit.atMs) return hit;
-  const native = slice(assetCell(ton, "native"));
-  const usdt = slice(assetCell(ton, "usdt"));
-  const poolStack = await runGet(deps, DEDUST_FACTORY, "get_pool_address", [{ type: "num", value: String(DEDUST_POOL_TYPE_VOLATILE) }, native, usdt]);
+  const native = slice(assetCell(ton, "native", entry));
+  const jetton = slice(assetCell(ton, "jetton", entry));
+  const poolStack = await runGet(deps, DEDUST_FACTORY, "get_pool_address", [{ type: "num", value: String(DEDUST_POOL_TYPE_VOLATILE) }, native, jetton]);
   const pool = poolStack?.length === 1 ? cellAddress(ton, poolStack[0]) : null;
   if (!pool) return null;
   const nativeVaultStack = await runGet(deps, DEDUST_FACTORY, "get_vault_address", [native]);
   const nativeVault = nativeVaultStack?.length === 1 ? cellAddress(ton, nativeVaultStack[0]) : null;
   if (!nativeVault) return null;
-  const usdtVaultStack = await runGet(deps, DEDUST_FACTORY, "get_vault_address", [usdt]);
-  const usdtVault = usdtVaultStack?.length === 1 ? cellAddress(ton, usdtVaultStack[0]) : null;
-  if (!usdtVault) return null;
-  if (pool !== DEDUST_POOL || nativeVault !== DEDUST_NATIVE_VAULT || usdtVault !== DEDUST_USDT_VAULT) return null;
+  const jettonVaultStack = await runGet(deps, DEDUST_FACTORY, "get_vault_address", [jetton]);
+  const jettonVault = jettonVaultStack?.length === 1 ? cellAddress(ton, jettonVaultStack[0]) : null;
+  if (!jettonVault) return null;
+  if (pool !== entry.pool || nativeVault !== DEDUST_NATIVE_VAULT || jettonVault !== entry.jettonVault) return null;
   const assets = await runGet(deps, pool, "get_assets", []);
-  const checked = assets ? checkPoolAssets(assets.map((e) => parseAssetCell(ton, e))) : null;
+  const checked = assets ? checkPoolAssets(assets.map((e) => parseAssetCell(ton, e, entry))) : null;
   if (!checked) return null;
   const stable = await runGet(deps, pool, "is_stable", []);
   if (!stable || stable.length !== 1 || stackNum(stable[0]) !== 0n) return null; // volatile only
-  const value: DedustIdentity = { pool, nativeVault, usdtVault, nativeIndex: checked.nativeIndex, atMs: nowMs };
-  cache.set(DEDUST_FACTORY, value);
+  const value: DedustIdentity = { pool, nativeVault, jettonVault, nativeIndex: checked.nativeIndex, atMs: nowMs };
+  cache.set(key, value);
   return value;
 }
 
@@ -175,15 +177,17 @@ export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; fac
  */
 export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
   try {
+    const entry = tradableJetton(request.jettonId);
+    if (!entry) return null;
     const ton = await import("@ton/core");
-    const id = await identity(deps, ton, startedMs);
+    const id = await identity(deps, ton, entry, startedMs);
     if (!id) return null;
     const { assetIn } = directionAssets(request.direction);
-    const vault = assetIn === "native" ? id.nativeVault : id.usdtVault;
+    const vault = assetIn === "native" ? id.nativeVault : id.jettonVault;
     if (!(await accountActive(deps, id.pool))) return null;
     if (!(await accountActive(deps, id.nativeVault))) return null;
-    if (!(await accountActive(deps, id.usdtVault))) return null;
-    const ready = await runGet(deps, id.usdtVault, "is_ready", []);
+    if (!(await accountActive(deps, id.jettonVault))) return null;
+    const ready = await runGet(deps, id.jettonVault, "is_ready", []);
     if (!ready || ready.length !== 1 || !stackTrue(ready[0])) return null;
     const reserves = await runGet(deps, id.pool, "get_reserves", []);
     if (!reserves || reserves.length !== 2) return null;
@@ -191,9 +195,9 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
     const reserve1 = stackNum(reserves[1]);
     if (reserve0 === null || reserve1 === null) return null;
     const nativeReserve = id.nativeIndex === 0 ? reserve0 : reserve1;
-    const usdtReserve = id.nativeIndex === 0 ? reserve1 : reserve0;
+    const jettonReserve = id.nativeIndex === 0 ? reserve1 : reserve0;
     const estimate = await runGet(deps, id.pool, "estimate_swap_out", [
-      slice(assetCell(ton, assetIn)),
+      slice(assetCell(ton, assetIn, entry)),
       { type: "num", value: request.amountIn.toString() },
     ]);
     if (!estimate || estimate.length !== 3) return null;
@@ -205,9 +209,9 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
     const quotedAtMs = deps.now ?? Date.now();
     const quote = evaluateDedustQuote({
       request,
-      reserveIn: assetIn === "native" ? nativeReserve : usdtReserve,
-      reserveOut: assetIn === "native" ? usdtReserve : nativeReserve,
-      assetOut: parseAssetCell(ton, estimate[0]),
+      reserveIn: assetIn === "native" ? nativeReserve : jettonReserve,
+      reserveOut: assetIn === "native" ? jettonReserve : nativeReserve,
+      assetOut: parseAssetCell(ton, estimate[0], entry),
       amountOut, tradeFee, quotedAtMs, nowMs: quotedAtMs,
     });
     return quote ? { ...quote, pool: id.pool, vault, factory: DEDUST_FACTORY } : null;
@@ -219,8 +223,8 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
 
 /** Worst-case upstream calls for this request: 6 fresh (pool, both vaults,
  *  is_ready, reserves, estimate), plus 5 identity calls on a cold cache. */
-export function dedustQuoteCost(deps: Deps, nowMs: number): number {
-  const hit = (deps.cache ?? identityCache).get(DEDUST_FACTORY);
+export function dedustQuoteCost(deps: Deps, nowMs: number, jettonId: string): number {
+  const hit = (deps.cache ?? identityCache).get(`${DEDUST_FACTORY}|${jettonId}`);
   return hit && nowMs >= hit.atMs && nowMs - hit.atMs < IDENTITY_TTL_MS ? 6 : 11;
 }
 
@@ -238,12 +242,12 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
   // signing) — no polling. Budget math at the defaults: a warm quote costs 6
   // and the optional tier is 60/min, so about 10 warm quotes a minute globally
   // (5 full trades) while send/read headroom stays untouched; a cold identity
-  // costs 11. Route limits sit just above that so the shared budget binds.
+  // costs 11, per entry (three entries, never pre-warmed by polling). Route limits sit just above that so the shared budget binds.
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "dedustquote:global", limit: 12, windowMs: 60_000 },
     { key: `dedustquote:${ip}`, limit: 6, windowMs: 60_000 },
-    ...toncenterBudgetOps("optional", dedustQuoteCost(deps, now), process.env, ip),
+    ...toncenterBudgetOps("optional", dedustQuoteCost(deps, now, parsed.request.jettonId), process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
   // Read-only get-methods, paced like the state/USDT reads before them;

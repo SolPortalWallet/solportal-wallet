@@ -12,18 +12,18 @@ const JW = "EQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RPp";
 const STATE: TonWalletState = { state: "active", balanceNano: "10000000000", seqno: 3, lastLt: "10", syncUtime: 1_000, destinationState: null };
 
 function quote(over: Record<string, unknown> = {}) {
-  const direction = (over.direction as string) ?? "TON_TO_USDT";
+  const direction = (over.direction as string) ?? "TON_TO_JETTON";
   return {
-    kind: "given_in", hops: 1, direction, amountIn: "1000000000", amountOut: "776435", minimumOut: "772552",
+    kind: "given_in", hops: 1, jettonId: "usdt", direction, amountIn: "1000000000", amountOut: "776435", minimumOut: "772552",
     tradeFee: "1000000", slippageBps: 50, reserveIn: "257073453824574", reserveOut: "199801526818",
-    inputReserveBps: "0", priceImpactBps: "0", caps: { ton: 25, usdt: 25 },
+    inputReserveBps: "0", priceImpactBps: "0", caps: { ton: 25, jettonUnits: "25000000" },
     quotedAtMs: 1_000_000, expiresAtMs: 1_030_000,
-    pool: DEDUST_POOL, vault: direction === "TON_TO_USDT" ? DEDUST_NATIVE_VAULT : DEDUST_USDT_VAULT, factory: DEDUST_FACTORY,
+    pool: DEDUST_POOL, vault: direction === "TON_TO_JETTON" ? DEDUST_NATIVE_VAULT : DEDUST_USDT_VAULT, factory: DEDUST_FACTORY,
     ...over,
   };
 }
 const usdtQuote = (over: Record<string, unknown> = {}) => quote({
-  direction: "USDT_TO_TON", amountIn: "10000000", amountOut: "12852931825", minimumOut: "12788667165", tradeFee: "10000",
+  direction: "JETTON_TO_TON", amountIn: "10000000", amountOut: "12852931825", minimumOut: "12788667165", tradeFee: "10000",
   reserveIn: "199801526818", reserveOut: "257073453824574", ...over,
 });
 /** A landed native-vault payout row as the confirm server parses it. */
@@ -45,7 +45,7 @@ function harness(over: {
   let quoteCalls = 0;
   const replies: Record<string, (n: number) => unknown> = {
     state: () => STATE,
-    usdt: () => ({ jettonWallet: JW, units: "20000000", deployed: true }),
+    jetton: () => ({ jettonWallet: JW, units: "20000000", deployed: true }),
     fee: () => ({ feeNano: "5000000" }),
     broadcast: () => ({ outcome: "accepted" }),
     confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "8745000000", txs: [{ lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: DEDUST_NATIVE_VAULT, valueNano: "1250000000" }] }] }),
@@ -56,16 +56,16 @@ function harness(over: {
       const action = String(body.action);
       const n = (counts.get(action) ?? 0) + 1;
       counts.set(action, n);
-      return replies[action]!(n);
+      const r = replies[action]!(n); return action === "jetton" && r && typeof r === "object" ? { ...(r as object), id: body.id } : r;
     },
     quoteApi: async () => (over.quotes ?? (() => quote()))(++quoteCalls),
     sign: async (args: Parameters<NonNullable<TradeDeps["sign"]>>[0]) => {
       signed.push(args);
       return over.sign?.(args) ?? {
         boc: "BOC", estimateBody: "UNSIGNED", bodyHash: "c".repeat(64), initCode: null, initData: null, from: FROM,
-        destination: args.direction === "TON_TO_USDT" ? DEDUST_NATIVE_VAULT : JW,
-        valueNano: args.direction === "TON_TO_USDT" ? "1250000000" : "300000000",
-        minimumOut: args.direction === "TON_TO_USDT" ? "772552" : "12788667165",
+        destination: args.direction === "TON_TO_JETTON" ? DEDUST_NATIVE_VAULT : JW,
+        valueNano: args.direction === "TON_TO_JETTON" ? "1250000000" : "300000000",
+        minimumOut: args.direction === "TON_TO_JETTON" ? "772552" : "12788667165",
       };
     },
     sleep: async (ms: number) => { now += ms / 1000; },
@@ -76,14 +76,14 @@ function harness(over: {
   };
   return { deps, signed, count: (a: string) => counts.get(a) ?? 0, quotes: () => quoteCalls };
 }
-const input = { from: FROM, direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
+const input = { from: FROM, jettonId: "usdt" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
 
 describe("trade quote check", () => {
   it("pins, request, minimum, caps and freshness all exact", () => {
     assert.ok(checkedTradeQuote(quote(), input, 1_000_000));
     for (const bad of [
       quote({ pool: JW }), quote({ vault: JW }), quote({ factory: JW }), quote({ amountIn: "2" }),
-      quote({ direction: "USDT_TO_TON" }), quote({ minimumOut: "1" }), quote({ caps: { ton: 75, usdt: 50 } }),
+      quote({ direction: "JETTON_TO_TON" }), quote({ minimumOut: "1" }), quote({ caps: { ton: 75, jettonUnits: "50000000" } }),
       quote({ slippageBps: 100 }), quote({ tradeFee: "1000000000" }), quote({ hops: 2 }), null, {},
     ]) assert.throws(() => checkedTradeQuote(bad, input, 1_000_000), /didn't check out/);
     assert.throws(() => checkedTradeQuote(quote(), input, 1_030_001), /didn't check out/); // stale
@@ -101,33 +101,33 @@ describe("trade quote check", () => {
       quote({ reserveIn: "50000000000" }), // input over 1% of reserve
     ]) assert.throws(() => checkedTradeQuote(bad, input, 1_000_000), /didn't check out/);
     // The real captured quotes pass both directions.
-    assert.ok(checkedTradeQuote(usdtQuote(), { direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, 1_000_000));
+    assert.ok(checkedTradeQuote(usdtQuote(), { jettonId: "usdt", direction: "JETTON_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, 1_000_000));
   });
 });
 
 describe("trade confirmation", () => {
   const base = {
-    outer: "confirmed" as const, direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, minimumOut: 772_552n,
-    beforeUsdtUnits: 20_000_000n, currentUsdtUnits: 20_000_000n, payout: false,
+    outer: "confirmed" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, minimumOut: 772_552n,
+    beforeJettonUnits: 20_000_000n, currentJettonUnits: 20_000_000n, payout: false,
     deadlineSeconds: 2_000, nowSeconds: 1_500,
   };
   it("outer landed alone is never success; refund-shaped no-change is unknown", () => {
     assert.equal(tradeConfirmation(base), "pending");
     assert.equal(tradeConfirmation({ ...base, nowSeconds: 2_001 }), "unknown");
-    assert.equal(tradeConfirmation({ ...base, currentUsdtUnits: 20_772_551n }), "pending"); // 1 under minimum
-    assert.equal(tradeConfirmation({ ...base, currentUsdtUnits: 20_772_552n }), "confirmed");
-    assert.equal(tradeConfirmation({ ...base, outer: "pending", currentUsdtUnits: 21_000_000n }), "pending");
+    assert.equal(tradeConfirmation({ ...base, currentJettonUnits: 20_772_551n }), "pending"); // 1 under minimum
+    assert.equal(tradeConfirmation({ ...base, currentJettonUnits: 20_772_552n }), "confirmed");
+    assert.equal(tradeConfirmation({ ...base, outer: "pending", currentJettonUnits: 21_000_000n }), "pending");
     assert.equal(tradeConfirmation({ ...base, outer: "expired" }), "expired");
   });
   it("USDT -> TON needs the USDT drop AND this trade's payout; TON balances prove nothing", () => {
-    const u = { ...base, direction: "USDT_TO_TON" as const, amountIn: 10_000_000n, minimumOut: 12_788_667_165n, currentUsdtUnits: 10_000_000n };
+    const u = { ...base, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, minimumOut: 12_788_667_165n, currentJettonUnits: 10_000_000n };
     assert.equal(tradeConfirmation(u), "pending"); // dropped, no payout yet
     assert.equal(tradeConfirmation({ ...u, nowSeconds: 2_001 }), "unknown"); // rejected/refunded shape
     assert.equal(tradeConfirmation({ ...u, payout: true }), "confirmed");
-    assert.equal(tradeConfirmation({ ...u, payout: true, currentUsdtUnits: 20_000_000n }), "pending"); // payout without the drop
+    assert.equal(tradeConfirmation({ ...u, payout: true, currentJettonUnits: 20_000_000n }), "pending"); // payout without the drop
     // Blocking review case: a SMALL trade whose minimum is under the gas and
     // fee-reserve slack. USDT dropped, refunds back, no payout: never settled.
-    const small = { ...u, amountIn: 100_000n, minimumOut: 127_000_000n, currentUsdtUnits: 19_900_000n };
+    const small = { ...u, amountIn: 100_000n, minimumOut: 127_000_000n, currentJettonUnits: 19_900_000n };
     assert.equal(tradeConfirmation(small), "pending");
     assert.equal(tradeConfirmation({ ...small, nowSeconds: 2_001 }), "unknown");
   });
@@ -155,14 +155,14 @@ describe("trade confirmation", () => {
 
 describe("executeDedustTrade", () => {
   it("re-quotes, signs the reviewed terms once, broadcasts once, confirms on balances", async () => {
-    const h = harness({ api: { usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "20776435", deployed: true }) } });
+    const h = harness({ api: { jetton: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "20776435", deployed: true }) } });
     const prepared = await prepareDedustTrade(input, h.deps);
     const r = await executeDedustTrade(prepared, h.deps);
     assert.equal(r.status, "confirmed");
     assert.equal(h.quotes(), 2); // review + fresh re-quote
     assert.equal(h.signed.length, 1);
     assert.deepEqual(h.signed[0], {
-      direction: "TON_TO_USDT", amountIn: 1_000_000_000n, estimatedOut: 776_435n, slippageBps: 50,
+      jettonId: "usdt", direction: "TON_TO_JETTON", amountIn: 1_000_000_000n, estimatedOut: 776_435n, slippageBps: 50,
       queryId: 42n, seqno: 3, validUntil: 1_120, deadline: 1_240, deploy: false,
     }); // no pool, vault, recipient, gas, minimum or BoC can be named
     assert.equal(h.count("broadcast"), 1);
@@ -172,11 +172,11 @@ describe("executeDedustTrade", () => {
     const h = harness({
       quotes: () => usdtQuote(),
       api: {
-        usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
+        jetton: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
         confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "22450000000", txs: [payoutTx(), { lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "300000000" }] }] }),
       },
     });
-    const prepared = await prepareDedustTrade({ from: FROM, direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
+    const prepared = await prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
     assert.equal((await executeDedustTrade(prepared, h.deps)).status, "confirmed");
     assert.equal(h.count("broadcast"), 1);
   });
@@ -188,7 +188,7 @@ describe("executeDedustTrade", () => {
     const h = harness({
       quotes: () => usdtQuote(),
       api: {
-        usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
+        jetton: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
         confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "30000000000", txs: [
           { lt: "13", hash: "d".repeat(64), inBodyHash: null, outs: [], inMsg: { source: JW, valueNano: "247000000", opcode: 0xd53276db, queryId: "42" } },
           payoutTx({ lt: "12" }, { queryId: "999" }), // someone else's payout shape, wrong query
@@ -196,7 +196,7 @@ describe("executeDedustTrade", () => {
         ] }),
       },
     });
-    const prepared = await prepareDedustTrade({ from: FROM, direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
+    const prepared = await prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
     assert.equal((await executeDedustTrade(prepared, h.deps)).status, "unknown");
     assert.equal(h.count("broadcast"), 1);
   });
@@ -239,8 +239,8 @@ describe("executeDedustTrade", () => {
     await assert.rejects(prepareDedustTrade({ ...input, amountIn: 25_000_000_001n }, harness().deps), /25 TON/);
     const poor = harness({ api: { state: () => ({ ...STATE, balanceNano: "1299999999" }) } });
     await assert.rejects(prepareDedustTrade(input, poor.deps), /0.3 TON above/);
-    const noUsdt = harness({ quotes: () => usdtQuote(), api: { usdt: () => ({ jettonWallet: JW, units: "0", deployed: false }) } });
-    await assert.rejects(prepareDedustTrade({ from: FROM, direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps), /Not enough USDT/);
+    const noUsdt = harness({ quotes: () => usdtQuote(), api: { jetton: () => ({ jettonWallet: JW, units: "0", deployed: false }) } });
+    await assert.rejects(prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps), /Not enough USDT/);
   });
 
   it("Telegram only: web, spoofed, latched and outage launches refuse before any call", async () => {
@@ -272,6 +272,6 @@ describe("executeDedustTrade", () => {
     const ext = new URL("../../../extension/", import.meta.url);
     for (const f of readdirSync(ext, { recursive: true }) as string[])
       if (/\.(ts|tsx|mjs)$/.test(f) && !f.includes("node_modules"))
-        assert.doesNotMatch(readFileSync(new URL(f, ext), "utf8"), /ton-trade|signDedust|DEDUST_/, f);
+        assert.doesNotMatch(readFileSync(new URL(f, ext), "utf8"), /ton-trade|signDedust|DEDUST_|TRADABLE_JETTONS|tradableJetton|requestTonTrade/, f);
   });
 });

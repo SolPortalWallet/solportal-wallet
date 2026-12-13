@@ -9,8 +9,11 @@
  * network + contract, so a feed that ever came back mixed still cannot put another
  * chain on the screen.
  *
- * TON token swaps are not shipped and Market itself stays read-only prices (USDT
- * balance/sending live on Home): no Buy or Swap button here, no external DEX link. Native TON goes to TON Home,
+ * Market itself stays read-only prices: the three pinned tradable jettons
+ * (USDT/NOT/DOGS, by contract identity only) get a Trade tap that carries
+ * ONLY the local table id to TON Home's panel — never a feed address, pool,
+ * decimals or price — and everything else is prices plus Jetton Check. No
+ * external DEX link. Native TON goes to TON Home,
  * where Send and Receive already handle locked and private-key wallets. A Solana coin
  * opens the existing in-app Solana swap, with its Token Check, caps, fees and guards.
  */
@@ -18,6 +21,7 @@ import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatTiny, formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
+import { TRADABLE_JETTONS, type TradableJettonId } from "@/lib/vela/mainnet-core";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -95,13 +99,29 @@ export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native"
 }
 
 export const JETTON_READ_ONLY_COPY =
-  "Prices only for this token. You can't buy, hold or swap it in SolPortal yet. TON and USDT are on Home.";
+  "Prices only for this token. You can't buy or swap it in SolPortal yet. TON, USDT, NOT and DOGS are on Home.";
 export const USDT_SHEET_COPY =
-  "Prices only in Market, but USDT itself works in SolPortal: your USDT balance and sending are on Home, and SOL → USDT is under SOL → TON. USDT → SOL isn't available yet.";
-/** Sheet copy by pinned contract identity, never symbol: a copycat USDT stays prices-only. */
+  "Prices only in Market, but USDT itself works in SolPortal: your USDT balance and sending are on Home, TON ↔ USDT trading is on Home too, and SOL → USDT is under SOL → TON. USDT → SOL isn't available yet.";
+/**
+ * The tradable table id for a Market row, by pinned master identity only —
+ * never symbol, name or the feed's pool (its most-liquid pool may be another
+ * DEX or a fake). A copycat NOT/DOGS/USDT is null and stays prices-only.
+ */
+export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "address">): TradableJettonId | null {
+  if (coin.network !== "ton" || coin.address === null) return null;
+  const id = tonAddressIdentity(coin.address);
+  return id ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
+}
+
+/** Sheet copy by pinned contract identity, never symbol: a copycat stays prices-only. */
 export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): string {
-  return coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER)
-    ? USDT_SHEET_COPY : JETTON_READ_ONLY_COPY;
+  if (coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER))
+    return USDT_SHEET_COPY;
+  const id = tradableJettonIdForCoin(coin);
+  const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
+  return entry
+    ? `${entry.symbol} trades in SolPortal on Home, in a thin, volatile DeDust pool with beta caps. That is an identity pin, not a safe or audited token — run Jetton Check first. The price above is the market feed's; the trade panel quotes the pinned pool itself.`
+    : JETTON_READ_ONLY_COPY;
 }
 
 /** Honest feed state line: stale and unavailable are said out loud, sources are credited. */

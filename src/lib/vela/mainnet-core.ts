@@ -366,37 +366,131 @@ export function quizWrongMessage(position: number): string {
 }
 
 /**
- * Pinned DeDust TON <-> official USDT identity and signer policy (Telegram-only
+ * Pinned DeDust TON <-> jetton identity and signer policy (Telegram-only
  * trading). It lives here, with the other beta caps, because a separate module
  * imported only by the lazy TON panel and the keystore was assigned to the lazy
  * mainnet chunk, making keystore -> mainnet -> keystore (keystore-chunk test).
  *
- * Provenance (re-verified 2026-12-12, read-only, no funds): the factory is
- * DeDust's official docs address; pool and both vaults were re-derived through
- * that factory on-chain (volatile pool, assets exactly native + the pinned
- * Tether master in ton-usdt-wallet.ts, pool and vaults active, jetton vault
- * is_ready, 0.10% pool fee). The quote server re-derives through the factory
- * every cache cycle AND refuses any answer that is not these pins, and the
- * signer signs only to these pins — no caller, server or RPC answer can name
- * a pool, vault, recipient, gas amount or payload.
+ * ONE id-keyed table is the only door: callers (panel, Market intent, quote
+ * request, signer) may name a local id and nothing else — never a master,
+ * pool, vault, recipient, gas amount or payload. The quote server re-derives
+ * pool and vaults through the pinned factory every cache cycle AND refuses
+ * any answer that is not these pins, and the signer signs only to these pins.
+ *
+ * Provenance. USDT (re-verified 2026-12-12, read-only, no funds): the factory
+ * is DeDust's official docs address; pool and both vaults were re-derived
+ * through that factory on-chain (volatile pool, assets exactly native + the
+ * pinned Tether master in ton-usdt-wallet.ts, pool and vaults active, jetton
+ * vault is_ready, 0.10% pool fee). NOT and DOGS (2026-12-13 UTC, read-only,
+ * paced Toncenter, no funds; docs/ton-jetton-registry.md): masters are the
+ * TonAPI-whitelisted contracts whose on-chain content points at the projects'
+ * own domains; pool and jetton vault were factory-derived on-chain twice
+ * (volatile, assets exactly native + master, vault is_ready, 0.25% fee);
+ * 9 decimals; the jetton-wallet code cell below came from each master's own
+ * get_jetton_data (one shared library-reference cell) and the initial-data
+ * layout status:uint4=0, balance:Coins=0, owner, master matched each
+ * master's get_wallet_address for four owners each (pool, vault, two
+ * synthetic/undeployed — vectors in ton-jetton.test.ts). Honest gaps, said
+ * in the UI and docs: both pools are THIN (about 8,802 / 10,228 TON on the
+ * TON side at review), the library wallet code's behaviour was not audited,
+ * get_jetton_data reads mintable=true with NO admin address (not described
+ * as unmintable), and no project page naming the contract was found, so
+ * identity is triangulated. Nothing here is safe or audited; a pin is an
+ * identity, not an endorsement. PX / DUST / LABR stay view-only.
  */
 export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
-export const DEDUST_POOL = "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r";
 export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
-export const DEDUST_USDT_VAULT = "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO";
 
-export type DedustDirection = "TON_TO_USDT" | "USDT_TO_TON";
+export type DedustDirection = "TON_TO_JETTON" | "JETTON_TO_TON";
+export type TradableJettonId = "usdt" | "not" | "dogs";
+
+export type TradableJetton = {
+  id: TradableJettonId;
+  symbol: string;
+  name: string;
+  master: string;
+  decimals: number;
+  pool: string;
+  jettonVault: string;
+  /** Fixed elementary-unit sell cap. Never derived from a price at runtime. */
+  jettonCapUnits: bigint;
+  /** The same cap in whole tokens, for copy only. */
+  jettonCapText: string;
+  /** ISO date the unit cap was priced; it drifts in value after this. */
+  capReviewDate: string;
+  walletCodeHex: string;
+  walletCodeHash: string;
+  /** Thin/volatile non-stable pool: the panel warns before any buy. */
+  thin: boolean;
+};
 
 /**
- * Beta trade caps, deliberately below the 75 TON / 50 USDT send caps: a trade
- * is a contract call, not a plain send, and trade + attached gas stays well
+ * Sell caps are fixed units, dated, each worth at most about the 25 TON buy
+ * cap at its review price, and the quote's 1%-of-reserve guard binds on top
+ * (for NOT/DOGS that guard is far above the cap today, so the unit cap is
+ * the real bound; if a pool shrinks, the guard takes over). NOT: reserves
+ * 8,802.2757 TON / 28,971,861.0545 NOT on 2026-12-13 = 3,291.4 NOT per TON,
+ * so 25 TON was about 82,285 NOT and the cap is 80,000 (about 24.3 TON at
+ * spot). DOGS: 10,228.2487 TON / 383,818,861.4273 DOGS = 37,525.4 per TON,
+ * 25 TON about 938,134, cap 900,000 (about 24.0 TON). Price falls and a
+ * full buy may need two sells; price rises and the cap exceeds its review
+ * value — per-trade caps bound one mistake, not total exposure, and there
+ * is no price oracle in the signer, ever. USDT is byte-for-byte the #215
+ * entry (25 units, Tether code cell; tests cross-check it against
+ * ton-usdt-wallet.ts so the two spellings can never drift).
+ */
+export const TRADABLE_JETTONS: readonly TradableJetton[] = [
+  {
+    id: "usdt", symbol: "USDT", name: "Tether USD",
+    master: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", decimals: 6,
+    pool: "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r",
+    jettonVault: "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO",
+    jettonCapUnits: 25_000_000n, jettonCapText: "25", capReviewDate: "2026-12-12",
+    walletCodeHex: "b5ee9c72010101010023000842028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
+    walletCodeHash: "89468f02c78e570802e39979c8516fc38df07ea76a48357e0536f2ba7b3ee37b",
+    thin: false,
+  },
+  {
+    id: "not", symbol: "NOT", name: "Notcoin",
+    master: "EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT", decimals: 9,
+    pool: "EQCUhnOllvxtLDEj3_9k0yMeTQ4Wv6rFBtXr2wnzKzucZeER",
+    jettonVault: "EQAJxbmwhwJw-FomFlt1RYukdeTltiCmWlsurQsQMRJhZfdB",
+    jettonCapUnits: 80_000_000_000_000n, jettonCapText: "80,000", capReviewDate: "2026-12-13",
+    walletCodeHex: "b5ee9c7241010101002300084202ba2918c8947e9b25af9ac1b883357754173e5812f807a3d6e642a14709595395237ae3c3",
+    walletCodeHash: "8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de",
+    thin: true,
+  },
+  {
+    id: "dogs", symbol: "DOGS", name: "Dogs",
+    master: "EQCvxJy4eG8hyHBFsZ7eePxrRsUQSFE_jpptRAYBmcG_DOGS", decimals: 9,
+    pool: "EQBjB_2TLdpOhhj25F_gYmM6fMb8hbI3rx-EA4g_ALr9O0RJ",
+    jettonVault: "EQDK7GXQoAL5so_kUhe-pjl7GqXM2S_-rJcnEOPXIvjRu5Ii",
+    jettonCapUnits: 900_000_000_000_000n, jettonCapText: "900,000", capReviewDate: "2026-12-13",
+    walletCodeHex: "b5ee9c7241010101002300084202ba2918c8947e9b25af9ac1b883357754173e5812f807a3d6e642a14709595395237ae3c3",
+    walletCodeHash: "8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de",
+    thin: true,
+  },
+];
+
+/** The only door: an exact local id, or null. Addresses, symbols and junk are null. */
+export function tradableJetton(id: unknown): TradableJetton | null {
+  return typeof id === "string" ? TRADABLE_JETTONS.find((e) => e.id === id) ?? null : null;
+}
+
+/** #215 spellings, derived from the table so they cannot drift from it. */
+export const DEDUST_POOL = TRADABLE_JETTONS[0]!.pool;
+export const DEDUST_USDT_VAULT = TRADABLE_JETTONS[0]!.jettonVault;
+export const DEDUST_TRADE_CAP_USDT = 25;
+export const DEDUST_TRADE_CAP_USDT_UNITS = TRADABLE_JETTONS[0]!.jettonCapUnits;
+
+/**
+ * Beta buy cap, deliberately below the 75 TON send cap: a trade is a
+ * contract call, not a plain send, and trade + attached gas stays well
  * inside the signer send caps (25.25 TON native, 0.3 TON jetton attach).
  * Quotes use the same caps, so a quote can never advertise an untradeable size.
  */
 export const DEDUST_TRADE_CAP_TON = 25;
 export const DEDUST_TRADE_CAP_NANO = 25_000_000_000n;
-export const DEDUST_TRADE_CAP_USDT = 25;
-export const DEDUST_TRADE_CAP_USDT_UNITS = 25_000_000n;
 
 export const DEDUST_SLIPPAGE_DEFAULT_BPS = 50; // 0.5%
 export const DEDUST_SLIPPAGE_MAX_BPS = 100; // 1%
@@ -404,21 +498,23 @@ export const DEDUST_SLIPPAGE_MAX_BPS = 100; // 1%
 /**
  * Attached gas from DeDust's official swap guide, fixed in the signer:
  * native trade sends amount + 0.25 TON to the native vault; jetton trade
- * attaches 0.3 TON to the user's own USDT wallet with 0.25 TON forwarded.
+ * attaches 0.3 TON to the user's own jetton wallet with 0.25 TON forwarded.
  * What comes back unused is NOT promised anywhere: the exact refund net is
- * unproven until a fork/tiny mainnet test measures it.
+ * unproven until a fork/tiny mainnet test measures it, and a first buy that
+ * must deploy the user's jetton wallet is likewise unproven per asset —
+ * insufficient gas reads as reject/unknown, never a clean fill.
  */
 export const DEDUST_NATIVE_GAS_NANO = 250_000_000n;
 export const DEDUST_JETTON_ATTACH_NANO = 300_000_000n;
 export const DEDUST_JETTON_FORWARD_NANO = 250_000_000n;
 
 /** The cap check the signer runs on the exact units it is about to sign. Throws, never clamps. */
-export function assertDedustTradeCap(direction: DedustDirection, amountIn: bigint): void {
+export function assertDedustTradeCap(entry: TradableJetton, direction: DedustDirection, amountIn: bigint): void {
   if (amountIn <= 0n) throw new Error("Enter an amount above zero.");
-  if (direction === "TON_TO_USDT" && amountIn > DEDUST_TRADE_CAP_NANO)
+  if (direction === "TON_TO_JETTON" && amountIn > DEDUST_TRADE_CAP_NANO)
     throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.`);
-  if (direction === "USDT_TO_TON" && amountIn > DEDUST_TRADE_CAP_USDT_UNITS)
-    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_USDT} USDT per trade.`);
+  if (direction === "JETTON_TO_TON" && amountIn > entry.jettonCapUnits)
+    throw new Error(`Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.`);
 }
 
 /**

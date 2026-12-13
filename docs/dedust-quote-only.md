@@ -1,3 +1,5 @@
+> **Superseded.** #215 shipped Telegram-only TON/USDT trading and the liquid-jettons PR adds NOT/DOGS (id-keyed table in `mainnet-core.ts`, evidence in `docs/ton-jetton-registry.md`). This file is the historical quotes-only record; its caps and status below are stale.
+
 # DeDust TON ↔ USDT — quotes only
 
 Status: **quotes only — swapping not enabled.** No signer change, no swap
