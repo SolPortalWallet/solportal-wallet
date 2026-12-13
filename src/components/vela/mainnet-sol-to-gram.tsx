@@ -435,10 +435,24 @@ export function SolToGramPanel({
 
   return (
     <div>
-      <div className="flex items-center justify-between gap-3">
-        <h3 className="font-semibold">{heading}</h3>
-        <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">{tonOnly ? (trackReverse || reverse ? "TON → Solana" : "Solana → TON") : `Solana → ${net.name}`}</span>
-      </div>
+      {tonOnly ? (
+        <div className="relative overflow-hidden rounded-[24px] border border-[#e0b86a]/40 px-4 py-3.5 shadow-[inset_0_1px_0_rgba(224,184,106,0.3)]">
+          <img src="/more-art/sol-to-ton.webp" alt="" aria-hidden draggable={false} className="absolute inset-0 size-full object-cover opacity-40" />
+          <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.97)_18%,rgba(10,8,5,0.72)_68%,rgba(10,8,5,0.35))]" />
+          <div className="relative flex items-center gap-3">
+            <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="size-12 shrink-0 rounded-2xl border border-[#e0b86a]/70 object-cover" />
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-[10px] font-bold tracking-[0.2em] text-[#e0b86a] uppercase">{trackReverse || reverse ? "TON → Solana" : "Solana → TON"}</p>
+              <h3 className="text-2xl leading-tight font-bold">{heading}</h3>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="font-semibold">{heading}</h3>
+          <span className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase">{`Solana → ${net.name}`}</span>
+        </div>
+      )}
 
       {tonOnly && stage.kind === "form" && !reverseLocked ? (
         <div className="mt-3 flex items-center gap-2">
@@ -453,7 +467,7 @@ export function SolToGramPanel({
                 setError(null);
                 setPicked(destinationForTarget(coin.id));
               }}
-              className="h-11 w-full rounded-control border border-white/10 bg-[#18181B] px-3 text-sm font-medium outline-none focus:border-[#e0b86a]"
+              className="h-12 w-full rounded-2xl border border-[#e0b86a]/35 bg-[#171208] px-3 text-sm font-semibold outline-none focus:border-[#e0b86a]"
             >
               {TELEGRAM_COIN_OPTIONS.map((o) => (
                 <option key={o.id} value={o.id}>
@@ -470,7 +484,7 @@ export function SolToGramPanel({
               setAck(false);
               setDirection((d) => (d === "ton_to_sol" ? "sol_to_other" : "ton_to_sol"));
             }}
-            className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-control border border-[#e0b86a]/50 px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/15"
+            className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-2xl border border-[#e0b86a]/55 bg-[#e0b86a]/10 px-3.5 text-sm font-semibold text-[#e0b86a] active:bg-[#e0b86a]/20"
           >
             <ArrowUpDown className="size-4" aria-hidden /> Flip
           </button>
@@ -553,20 +567,29 @@ export function SolToGramPanel({
               {([false, true] as const).map((ext) => (
                 <button key={String(ext)} type="button" role="radio" aria-checked={payExternal === ext} disabled={stage.kind === "creating"}
                   onClick={() => { setError(null); setPayExternal(ext); }}
-                  className={`min-h-11 rounded-control px-2 text-sm font-semibold ${payExternal === ext ? "border border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border border-transparent bg-[#18181B] text-fg"}`}>
+                  className={`flex min-h-14 items-center justify-center rounded-2xl px-3 text-center text-sm leading-tight font-semibold ${payExternal === ext ? "border border-[#e0b86a] bg-[linear-gradient(180deg,rgba(224,184,106,0.24),rgba(224,184,106,0.1))] text-[#e0b86a] shadow-[inset_0_1px_0_rgba(224,184,106,0.35)]" : "border border-white/10 bg-[#171410] text-fg"}`}>
                   {ext ? "Pay from another Solana wallet" : "Pay with SolPortal"}
                 </button>
               ))}
             </div>
           ) : null}
-          <p className="mt-2 text-xs text-muted">
-            Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. {tonOnly && target.id === "ton.ton" ? "GRAM is TON under its new name — same coin, same TON address. " : ""}{external ? `No wallet connection: you send the exact SOL yourself, up to ${XCHAIN_MAX_SOL} SOL per swap.` : `You only sign a SOL send, up to ${XCHAIN_MAX_SOL} SOL per swap.`} Powered by Instaswap.
+          <p className="mt-2.5 text-xs leading-relaxed text-muted">
+            {tonOnly ? (
+              <>
+                Up to {XCHAIN_MAX_SOL} SOL via Instaswap. {target.id === "ton.ton" ? "GRAM is TON's new name — same coin, same address. " : ""}
+                {external ? "No connection: you send the exact SOL yourself." : "You only sign the SOL send."}
+              </>
+            ) : (
+              <>
+                Swap SOL for {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}, delivered to {own ? "your own address there" : `your own ${net.name} wallet`}. {external ? `No wallet connection: you send the exact SOL yourself, up to ${XCHAIN_MAX_SOL} SOL per swap.` : `You only sign a SOL send, up to ${XCHAIN_MAX_SOL} SOL per swap.`} Powered by Instaswap.
+              </>
+            )}
           </p>
 
           <div className="relative mt-3">
-            <div className="rounded-card border border-line bg-surface p-4">
+            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_0%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : "rounded-card border border-line bg-surface p-4"}>
               <div className="flex items-center justify-between">
-                <p className="text-xs text-muted">You pay</p>
+                <p className="text-xs font-semibold tracking-wide text-muted uppercase">You pay</p>
                 <div className="flex gap-1.5">
                   {external ? null : [25, 50, 75, 100].map((pct) => (
                     <button
@@ -612,8 +635,8 @@ export function SolToGramPanel({
               <ArrowDown className="size-4" />
             </div>
             <div className="h-2" />
-            <div className="rounded-card border border-line bg-surface p-4">
-              <p className="text-xs text-muted">You receive</p>
+            <div className={tonOnly ? "rounded-[24px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_100%_0%,rgba(224,184,106,0.14),transparent_45%),linear-gradient(180deg,#211a10,#14110c)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.22)]" : "rounded-card border border-line bg-surface p-4"}>
+              <p className="text-xs font-semibold tracking-wide text-muted uppercase">You receive</p>
               <div className="mt-2 flex items-center gap-3">
                 <span className="inline-flex h-11 max-w-[60%] shrink-0 items-center gap-2 rounded-full border border-line bg-surface-2 py-1 pr-3 pl-1">
                   <span className="relative shrink-0">
@@ -659,7 +682,11 @@ export function SolToGramPanel({
           {quote ? <QuoteRows quote={quote} sym={sym} /> : null}
 
           <Field label={`Your ${net.name} address`}>
-            <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+            {tonOnly ? (
+              <textarea value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
+            ) : (
+              <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+            )}
           </Field>
           {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
           {isOwn ? <p className="mt-1.5 text-xs text-emerald-300">This wallet's own {net.name} address, from your recovery phrase.</p> : null}
@@ -697,7 +724,7 @@ export function SolToGramPanel({
           {external ? (
             <>
               <Field label="Sending wallet address — refunds go here">
-                <input value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
+                <textarea value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
               </Field>
               {sender.trim() && !senderCheck.ok ? <p className="mt-1.5 text-xs text-danger">{senderCheck.error}</p> : null}
               <p className="mt-1.5 text-xs text-muted">Public address only. Never paste a recovery phrase or private key. SolPortal does not connect to or control that wallet.</p>
@@ -710,7 +737,7 @@ export function SolToGramPanel({
 
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-          <div className="mt-4 grid grid-cols-2 gap-2">
+          <div className={tonOnly ? "sticky bottom-0 z-20 -mx-1 mt-4 grid grid-cols-2 gap-2 bg-[linear-gradient(180deg,transparent,#0E0E10_28%)] px-1 pt-4 pb-[max(0.25rem,env(safe-area-inset-bottom))]" : "mt-4 grid grid-cols-2 gap-2"}>
             <GhostButton plain onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={!canReview} onClick={() => void review()}>
               {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : external ? "Get deposit address" : "Review"}

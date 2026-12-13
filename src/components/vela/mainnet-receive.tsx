@@ -4,7 +4,7 @@ import { encode } from "uqr";
 import { AlertTriangle, Copy, ExternalLink } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
-import { GhostButton, HScrollFade } from "@/components/vela/ui";
+import { GhostButton, HScrollFade, PrimaryButton } from "@/components/vela/ui";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -13,7 +13,8 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { receivePhraseNote } from "@/components/vela/mainnet-wallet-text";
 
 export function QrSvg({ value }: { value: string }) {
-  const qr = useMemo(() => encode(value, { ecc: "M", border: 2 }), [value]);
+  // Four light modules are the QR quiet zone. Styling lives around this SVG, never over it.
+  const qr = useMemo(() => encode(value, { ecc: "M", border: 4 }), [value]);
   const path = useMemo(() => {
     let d = "";
     qr.data.forEach((row, y) => row.forEach((on, x) => (on ? (d += `M${x} ${y}h1v1h-1z`) : null)));
@@ -85,9 +86,25 @@ export function ReceivePanel({
     );
   }
 
+  const premiumTon = telegram && offered.length === 1 && chain === "ton";
   return (
-    <div className="mt-4 rounded-2xl bg-[#18181B] p-4">
-      <p className="text-xs font-medium text-muted">{offered.length === 1 ? `Your ${offered[0]!.name} address` : "Your addresses"}</p>
+    <div className={premiumTon ? "mt-2 overflow-hidden rounded-[28px] border border-[#e0b86a]/45 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.2),transparent_42%),linear-gradient(180deg,#211a10,#100e0a_58%)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.35),0_18px_50px_rgba(0,0,0,0.45)]" : "mt-4 rounded-2xl bg-[#18181B] p-4"}>
+      {premiumTon ? (
+        <div className="relative -mx-4 -mt-4 mb-4 overflow-hidden border-b border-[#e0b86a]/30 px-4 py-4">
+          <img src="/more-art/wallets.webp" alt="" aria-hidden draggable={false} className="absolute inset-0 size-full object-cover opacity-35" />
+          <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_20%,rgba(10,8,5,0.62)_68%,rgba(10,8,5,0.3))]" />
+          <div className="relative flex items-center gap-3">
+            <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)]" />
+            <div className="min-w-0">
+              <p className="font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase">SolPortal · TON</p>
+              <h3 className="mt-0.5 text-2xl leading-tight font-bold">Receive GRAM</h3>
+              <p className="text-xs text-white/70">Your TON address</p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <p className="text-xs font-medium text-muted">{offered.length === 1 ? `Your ${offered[0]!.name} address` : "Your addresses"}</p>
+      )}
       {offered.length > 1 ? (
       <HScrollFade role="tablist" aria-label="Network" fadeFrom="#18181B" className="mt-2 pb-1">
         {offered.map((c) => {
@@ -117,11 +134,15 @@ export function ReceivePanel({
       ) : !address ? (
         <p className="mt-4 text-xs text-muted">Making your {info?.name} address on this device…</p>
       ) : (
-        <div className="mt-4 flex flex-col items-center">
-          <QrSvg value={address} />
-          <p className="mt-3 text-center font-mono text-[11px] break-all">{address}</p>
+        <div className={`${premiumTon ? "mt-1" : "mt-4"} flex flex-col items-center`}>
+          <div className={premiumTon ? "rounded-[26px] border border-[#e0b86a]/70 bg-[linear-gradient(145deg,#f0d18a,#8a6428_45%,#e0b86a)] p-[3px] shadow-[0_14px_38px_rgba(0,0,0,0.5)]" : undefined}>
+            <div className={premiumTon ? "rounded-[23px] bg-[#f6f0e3] p-1.5" : undefined}>
+              <QrSvg value={address} />
+            </div>
+          </div>
+          <p className={premiumTon ? "mt-4 w-full rounded-2xl border border-[#e0b86a]/25 bg-black/45 px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all" : "mt-3 text-center font-mono text-[11px] break-all"}>{address}</p>
           {chain !== "sol" && info ? (
-            <p className="mt-1 text-xs text-muted tabular-nums">
+            <p className={premiumTon ? "mt-2.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/10 px-3 py-1 text-xs font-semibold text-[#e0b86a] tabular-nums" : "mt-1 text-xs text-muted tabular-nums"}>
               Balance: {bal ? (bal.value === null ? "—" : `${bal.value} ${info.symbol}`) : "…"}
             </p>
           ) : null}
@@ -134,9 +155,15 @@ export function ReceivePanel({
           </p>
           {chain !== "sol" && info ? <p className="mt-2 w-full text-xs text-muted">{receivePhraseNote(telegram, chain, info.name)}</p> : null}
           <div className="mt-3 grid w-full grid-cols-1 gap-2">
-            <GhostButton onClick={copy}>
-              <Copy className="mr-1 size-4" aria-hidden /> Copy address
-            </GhostButton>
+            {premiumTon ? (
+              <PrimaryButton onClick={copy} className="shadow-[0_10px_28px_rgba(224,184,106,0.22)]">
+                <Copy className="mr-1 size-4" aria-hidden /> Copy address
+              </PrimaryButton>
+            ) : (
+              <GhostButton onClick={copy}>
+                <Copy className="mr-1 size-4" aria-hidden /> Copy address
+              </GhostButton>
+            )}
           </div>
           {chain !== "sol" && info ? (
             <OutLink href={info.explorer(address)} className="mt-2 inline-flex items-center gap-1 text-xs text-muted">
