@@ -17,6 +17,7 @@ import { FakeRateStore, setRateStore } from "../rate-store.ts";
 import { jettonSheetCopy, tradableJettonIdForCoin } from "../telegram/market.ts";
 import { parseJettonMaster } from "./jetton-check.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
+import { readFileSync } from "node:fs";
 
 const NOT = tradableJetton("not")!;
 const DOGS = tradableJetton("dogs")!;
@@ -281,6 +282,19 @@ describe("client, balance action, market", () => {
     assert.equal(tradableJettonIdForCoin({ network: "sol", address: NOT.master }), null);
     assert.match(jettonSheetCopy({ network: "ton", address: NOT.master }), /thin, volatile/);
     assert.match(jettonSheetCopy({ network: "ton", address: DUMMY }), /Prices only/);
+  });
+  it("Home: no standalone black USDT row; USDT balance and Send live in the holdings list", () => {
+    const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    // The old hardcoded row is gone; one mapped holdings list covers the table.
+    assert.doesNotMatch(home, /data-testid="ton-usdt-row"/);
+    assert.match(home, /TRADABLE_JETTONS\.map/);
+    assert.doesNotMatch(home, /TRADABLE_JETTONS\.filter\(\(e\) => e\.id !== "usdt"\)\.map/);
+    // Zero USDT still shows (balance from usdtWallet, no nonzero filter) and
+    // Send plus the gold Trade entry stay reachable.
+    assert.match(home, /e\.id === "usdt" \? usdtWallet/);
+    assert.match(home, /data-testid="ton-usdt-send-entry"/);
+    assert.match(home, /data-testid="ton-trade-entry"/);
+    assert.match(home, /setSendingUsdt\(true\)/);
   });
   it("Jetton Check: NOT gets registry identity but no USDT exemptions", () => {
     const json = { jetton_masters: [{ address: tonAddressIdentity(NOT.master), total_supply: "102452655868343930134", mintable: true, admin_address: null, jetton_content: {} }], metadata: {} };

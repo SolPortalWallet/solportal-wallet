@@ -21,7 +21,6 @@ import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
 import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchPinnedJettonWallet, fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
-import { formatUsdt } from "@/lib/vela/ton-jetton";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection } from "@/components/vela/ton-jettons-section";
 import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balance-graph";
@@ -245,33 +244,25 @@ export function TonHome() {
             </TonPrimaryButton>
           </div>
 
-          {/* Tether USD. Unavailable is a dash, never 0. Receive is the same TON
-              address above. NOT/DOGS rows follow; trading is the pinned table only. */}
-          <div className="mt-3 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid="ton-usdt-row">
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-semibold">USDT</span>
-              <span className="block truncate text-xs text-muted">Tether USD on TON · same address to receive</span>
-            </span>
-            <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid="ton-usdt-balance">
-              {usdtWallet === undefined ? "…" : usdtWallet === null ? "—" : `${formatUsdt(usdtWallet.units)} USDT`}
-            </span>
-            <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
-          </div>
-
-          {/* Pinned NOT/DOGS holdings: contract-read balances, no send button
-              (trading is not sending), thin-pool warning lives in the panel. */}
-          {TRADABLE_JETTONS.filter((e) => e.id !== "usdt").map((e) => {
-            const w = holdings?.key === key ? holdings.wallets[e.id] : undefined;
+          {/* One pinned holdings list (Joe 2026-12-12: the standalone black
+              USDT row above Trade is gone). USDT stays first with its balance
+              — zero included — and its Send button; NOT/DOGS have no send
+              button (trading is not sending). Unavailable is a dash, never 0;
+              the thin-pool warning lives in the panel. */}
+          {TRADABLE_JETTONS.map((e) => {
+            const w = e.id === "usdt" ? usdtWallet : holdings?.key === key ? holdings.wallets[e.id] : undefined;
             return (
               <div key={e.id} className="mt-2 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid={`ton-${e.id}-row`}>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-semibold">{e.symbol}</span>
-                  <span className="block truncate text-xs text-muted">{e.name} on TON · thin pool, beta caps</span>
+                  <span className="block truncate text-xs text-muted">{e.id === "usdt" ? "Tether USD on TON · same address to receive" : `${e.name} on TON · thin pool, beta caps`}</span>
                 </span>
                 <span className="shrink-0 text-sm font-semibold tabular-nums" data-testid={`ton-${e.id}-balance`}>
                   {w === undefined ? "…" : w === null ? "—" : `${formatPinnedUnits(w.units, e.decimals)} ${e.symbol}`}
                 </span>
-                {verifiedLaunch ? (
+                {e.id === "usdt" ? (
+                  <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
+                ) : verifiedLaunch ? (
                   <TonPrimaryButton compact onClick={() => setTrading(e.id)} data-testid={`ton-${e.id}-trade-entry`}>Trade</TonPrimaryButton>
                 ) : null}
               </div>
