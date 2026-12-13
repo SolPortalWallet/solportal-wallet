@@ -63,4 +63,18 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.match(card, /image\.failed/); // plain icon, same tap, if art cannot load
     assert.doesNotMatch(card, /IconTile/); // no small generic tile left on these cards
   });
+  it("wears the main wallet card paint on the Telegram profile card, smaller", () => {
+    // Both Telegram profile states opt in; the web card stays plain.
+    assert.equal(root.match(/skinned=\{telegram\}/g)?.length, 2);
+    const card = more.slice(more.indexOf("function ProfileCard"), more.indexOf("const PLAYGROUND_TITLES"));
+    // Same pick and same soft fallback as the balance card, no new storage.
+    assert.match(card, /resolveCardSkin\(state\.cardSkins, state\.activeAccountId\)/);
+    assert.match(card, /cardSkinAfterArtError\(picked, failedSrc\)/);
+    assert.match(card, /onError=\{\(\) => setFailedSrc\(skin\.src\)\}/);
+    assert.match(card, /object-cover object-right/);
+    assert.match(card, /data-skin=\{skin\?\.id\}/);
+    // Decoration only: art never takes taps, and copy/taps are the ones already there.
+    assert.match(card, /pointer-events-none absolute inset-0 size-full/);
+    assert.doesNotMatch(card, /\bfetch\(|localStorage|sessionStorage|analytics/);
+  });
 });

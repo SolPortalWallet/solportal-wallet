@@ -51,7 +51,7 @@ import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim
 import { loadKeypair } from "@/lib/vela/devnet";
 import { type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
-import { resolveCardSkin } from "@/lib/vela/card-skins";
+import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
 import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
@@ -266,6 +266,7 @@ function MoreRoot() {
             watching={false}
             switchLabel="Open"
             onSwitch={() => setMore("mainnet")}
+            skinned={telegram}
           />
         ) : (
         <ProfileCard
@@ -274,6 +275,7 @@ function MoreRoot() {
           kindLabel={watching ? null : "Demo wallet · practice funds"}
           watching={watching}
           onSwitch={() => setSheet({ kind: "wallets" })}
+          skinned={telegram}
         />
         )}
 
@@ -536,6 +538,7 @@ function ProfileCard({
   watching,
   onSwitch,
   switchLabel = "Switch",
+  skinned = false,
 }: {
   name: string;
   address: string;
@@ -544,9 +547,16 @@ function ProfileCard({
   watching: boolean;
   onSwitch: () => void;
   switchLabel?: string;
+  /** Telegram: wear the main wallet card's chosen paint, smaller. */
+  skinned?: boolean;
 }) {
   const setToast = useVela((state) => state.setToast);
   const [copied, setCopied] = useState(false);
+  // The same global/per-wallet pick the main balance card draws, with the same soft
+  // fallback: artwork that cannot load drops to Classic, never a broken picture.
+  const picked = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId));
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const skin = skinned ? cardSkinAfterArtError(picked, failedSrc) : null;
 
   useEffect(() => {
     if (!copied) return;
@@ -569,7 +579,35 @@ function ProfileCard({
     <div
       className="relative mt-1 overflow-hidden rounded-card border border-[#e0b86a]/25 p-4"
       style={{ background: "linear-gradient(135deg, #1d1a14 0%, #15130f 55%, #262014 100%)" }}
+      data-skin={skin?.id}
     >
+      {skin?.src ? (
+        <>
+          <img
+            key={skin.id}
+            src={skin.src}
+            alt=""
+            aria-hidden
+            loading="eager"
+            decoding="async"
+            onError={() => setFailedSrc(skin.src)}
+            ref={(node) => {
+              if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailedSrc(skin.src);
+            }}
+            className="pointer-events-none absolute inset-0 size-full object-cover object-right"
+          />
+          {/* Heavier than the balance card's scrim: this card is small and every line is text,
+              and the light Skull King must stay readable under light type too. Art shows right. */}
+          <div
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{
+              background:
+                "linear-gradient(90deg, rgb(9 9 11 / 0.92) 0%, rgb(9 9 11 / 0.82) 48%, rgb(9 9 11 / 0.45) 78%, rgb(9 9 11 / 0.28) 100%), linear-gradient(0deg, rgb(9 9 11 / 0.78) 0%, rgb(9 9 11 / 0.25) 55%, rgb(9 9 11 / 0.1) 100%)",
+            }}
+          />
+        </>
+      ) : null}
       <span
         aria-hidden
         className="pointer-events-none absolute -top-16 -right-12 size-48 rounded-full"
@@ -602,7 +640,7 @@ function ProfileCard({
         <button
           type="button"
           onClick={onSwitch}
-          className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/40 bg-[#e0b86a]/10 px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/20"
+          className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-sm font-medium text-[#e0b86a] active:bg-[#e0b86a]/20 ${skin?.src ? "border-[#e0b86a]/50 bg-black/45 backdrop-blur-sm" : "border-[#e0b86a]/40 bg-[#e0b86a]/10"}`}
         >
           <ArrowLeftRight className="size-3.5" aria-hidden />
           {switchLabel}
