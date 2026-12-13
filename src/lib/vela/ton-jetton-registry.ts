@@ -84,6 +84,21 @@ const TRADABLE_PROVENANCE: Record<Exclude<TradableJettonId, "usdt">, { sources: 
     "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
     "Gaps, plainly: no official page naming the master independently verified; Baby Yoda name/art is a trademark/IP caution; mintable=true, zero-address admin; thin pool; a760 wallet code not audited",
   ] },
+  major: { tonAssetsCommit: null, sources: [
+    "TonAPI whitelist; STON.fi v2.2 plain CP GRAM pool verified on-chain 2026-12-13 (type/unlocked/router/wallets/fees lp70+protocol30)",
+    "Wallet code byte-identical to NOT/DOGS library cell; status4 router + 2 undeployed get_wallet_address vectors (stonfi.test.ts)",
+    "Gaps, plainly: mintable=true, admin addr_none (not bytecode proof); tax/freeze/upgrade unknown; thin/volatile; not safe or audited",
+  ] },
+  storm: { tonAssetsCommit: null, sources: [
+    "TonAPI whitelist; STON.fi v2.2 plain CP GRAM pool verified on-chain 2026-12-13 (type/unlocked/router/wallets/fees lp20+protocol10)",
+    "Wallet code byte-identical to NOT/DOGS library cell; status4 router + 2 undeployed get_wallet_address vectors (stonfi.test.ts)",
+    "Gaps, plainly: mintable=true, admin addr_none (not bytecode proof); tax/freeze/upgrade unknown; thin/volatile; not safe or audited",
+  ] },
+  px: { tonAssetsCommit: null, sources: [
+    "TonAPI whitelist; STON.fi v2.2 plain CP GRAM pool verified on-chain 2026-12-13 (type/unlocked/router/wallets/fees lp70+protocol30)",
+    "Wallet code byte-identical to NOT/DOGS library cell; status4 router + 2 undeployed get_wallet_address vectors (stonfi.test.ts)",
+    "Gaps, plainly: mintable=true, admin addr_none (not bytecode proof); tax/freeze/upgrade unknown; thin/volatile; not safe or audited",
+  ] },
 };
 
 export const PINNED_JETTONS: readonly PinnedJetton[] = [

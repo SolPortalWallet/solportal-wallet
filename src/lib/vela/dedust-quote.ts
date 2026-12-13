@@ -16,10 +16,10 @@
  */
 import {
   DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_SLIPPAGE_MAX_BPS, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON,
-  dedustMinimumOut, tradableJetton, type DedustDirection, type TradableJettonId,
+  dedustJetton, dedustMinimumOut, type DedustDirection, type TradableJettonId,
 } from "./mainnet-core.ts";
 
-export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, tradableJetton, type DedustDirection, type TradableJetton, type TradableJettonId } from "./mainnet-core.ts";
+export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, dedustJetton, tradableJetton, type DedustDirection, type DedustJetton, type TradableJetton, type TradableJettonId } from "./mainnet-core.ts";
 /** DeDust PoolType TL-B: volatile$0, stable$1. Only the volatile pool is quoted. */
 export const DEDUST_POOL_TYPE_VOLATILE = 0;
 
@@ -64,7 +64,7 @@ export type DedustQuoteRequest = { jettonId: TradableJettonId; direction: Dedust
 export function parseDedustQuoteRequest(input: unknown): { ok: true; request: DedustQuoteRequest } | { ok: false; error: string } {
   const b = input as { jettonId?: unknown; direction?: unknown; amountUnits?: unknown; slippageBps?: unknown } | null;
   if (!b || typeof b !== "object") return { ok: false, error: "Bad request." };
-  const entry = tradableJetton(b.jettonId);
+  const entry = dedustJetton(b.jettonId);
   if (!entry || (b.direction !== "TON_TO_JETTON" && b.direction !== "JETTON_TO_TON"))
     return { ok: false, error: "Quotes are only for GRAM with a coin SolPortal trades. Reload the app if this keeps happening." };
   if (typeof b.amountUnits !== "string" || !/^\d{1,20}$/.test(b.amountUnits)) return { ok: false, error: "Enter an amount." };
@@ -168,7 +168,7 @@ export function evaluateDedustQuote(args: {
   nowMs: number;
 }): DedustQuote | null {
   const { request, reserveIn, reserveOut, amountOut, tradeFee } = args;
-  const entry = tradableJetton(request.jettonId);
+  const entry = dedustJetton(request.jettonId);
   if (!entry) return null;
   // The signer refuses an estimate at or over 2^64 units; never show one.
   if (amountOut >= 2n ** 64n) return null;

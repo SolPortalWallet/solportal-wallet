@@ -52,7 +52,7 @@ import {
   openBlob,
   sealBlob,
   sealedMultichainAddresses,
-  sealedSignDedustTrade,
+  sealedSignDedustTrade, sealedSignStonfiTrade,
   sealedSignTonConnect,
   sealedSignTonConnectText,
   sealedSignTonJetton,
@@ -867,6 +867,17 @@ export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedu
     throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignDedustTrade(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
+
+/** STON.fi twin: identical verified-Telegram + unlocked phrase-wallet gates. */
+export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
+  const launch = await telegramLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state))
+    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignStonfiTrade(mk, sealed, args);
   stillActive(address);
   return signed;
 }

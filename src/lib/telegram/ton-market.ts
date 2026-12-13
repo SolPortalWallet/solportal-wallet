@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram TON Market prices: the eight pinned DeDust pools, nothing else.
+ * Telegram TON Market prices: the eleven pinned pools (DeDust + STON.fi), nothing else.
  *
  * The list was already pinned-only, but prices came from GeckoTerminal's
  * 1h trending discovery pages, so a pinned coin only priced when one of its
@@ -29,8 +29,8 @@ import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 export const TON_MARKET_MAX_PRICE_USD = 1_000_000_000;
 export const TON_MARKET_MAX_CHANGE_24H_PCT = 10_000;
 export const TON_MARKET_MAX_USD = 1_000_000_000_000;
-/** Hard cap on rows one feed answer carries (native GRAM plus the eight pins). */
-export const TON_MARKET_LIMIT = 9;
+/** Hard cap on rows one feed answer carries (native GRAM plus the eleven pins). */
+export const TON_MARKET_LIMIT = 12;
 
 /** GeckoTerminal represents native GRAM in TON pools with the zero address. */
 const TON_NATIVE_PLACEHOLDER_IDENTITY = `0:${"0".repeat(64)}`;

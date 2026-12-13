@@ -104,8 +104,7 @@ UTC, independently re-verified 04:40 UTC before building):
   traced unchanged into it; confirmation keeps unknown, never settled, on
   anything less than the payout-plus-drop proof.
 - Trading is not sending: no plain send, no TON Connect path, Jetton Check
-  exemptions stay USDT-only, the balance graph stays TON+USDT. PX (dormant,
-  1% fee), DUST (second layout, admin present, venue's own token) and LABR
+  exemptions stay USDT-only, the balance graph stays TON+USDT. PX was dormant on DeDust then (see STON.fi update below), DUST (second layout, admin present, venue's own token) and LABR
   stay view-only.
 
 ## FISH, UTYA, DUREV, Mittens, Yoda — tradable, not sendable (2026-12-13)
@@ -191,7 +190,7 @@ GeckoTerminal 429s were hard stops, not retried.
   a 3,523-byte nonstandard wallet code. Do not guess a layout.
 - **VIRUS / GOMINING** — live-looking admins (GOMINING also 18 decimals,
   no pair). **CATI / HMSTR / MAJOR / REDO / tsTON / stTON / STON / EVAA /
-  BLUM / STORM** — pinned DeDust native pools from dust to about 1,898
+  BLUM / STORM** (DeDust assessment; MAJOR/STORM/PX later added on STON.fi, below) — pinned DeDust native pools from dust to about 1,898
   GRAM (BLUM 0/0), several with live-looking admins or liquid-staking
   assets; activity elsewhere is a different route.
 - **PAWS** — discovered TON pool is dust (9,995,017 nanoGRAM / 1 unit),
@@ -213,3 +212,16 @@ estimate pair still passes the quote sanity bounds, as before); the
 market feed may miss a pinned coin, which shows blank price/graph,
 never an invented one. A tiny mainnet test needs Joe's separate go and
 funds.
+
+## MAJOR, STORM, PX — STON.fi venue change (2026-12-13)
+
+Deliberate venue change, not a DeDust reversal: pinned STON.fi v2.2 plain
+constant-product GRAM pools verified on-chain 2026-12-13 (constant_product,
+unlocked, exact router/router wallets, MAJOR/PX lp70+protocol30 bps, STORM
+20+10), 9 decimals, mintable=true, admin addr_none. Wallet code is the
+NOT/DOGS library cell byte-for-byte; status4 matched router + two undeployed
+get_wallet_address vectors. Sell caps 1,100 MAJOR / 9,700 STORM / 3,300 PX
+(dated 2026-12-13) plus 25 GRAM buy cap and live reserve/impact guards.
+SolPortal 0.5% output referral accrues in STON.fi Vaults. A pin is identity,
+not safe or audited; bytecode tax/freeze/upgrade/alternate mint unknown.
+No mainnet fill yet.

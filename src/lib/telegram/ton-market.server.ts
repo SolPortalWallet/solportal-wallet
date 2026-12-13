@@ -2,7 +2,7 @@
 /**
  * Telegram-only TON Market feed (see ton-market.ts for the validation rules).
  *
- * One budgeted GeckoTerminal pools/multi call for exactly the eight pinned
+ * One budgeted GeckoTerminal pools/multi call for exactly the eleven pinned
  * DeDust pools in TRADABLE_JETTONS — no trending/discovery page, no user input
  * in the URL, fewer upstream calls than the two pages this replaced. Native
  * GRAM's price comes from the cached Instaswap catalog alone (the shared web

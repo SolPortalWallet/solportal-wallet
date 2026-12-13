@@ -8,12 +8,13 @@ import type { MarketCoin } from "@/lib/vela/market-coins";
 import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 
 /** Real-ish pools/multi fixture: the 2026-12-13 07:32 UTC snapshot in
- * market-feed-gaps (8/8, DeDust, base = pinned master, quote = zero native). */
+ * market-feed-gaps (DeDust 8 + STON.fi 3 live 2026-12-13, base = pinned master, quote = zero native). */
 const SNAP: Record<string, [string, string, string, string]> = {
   usdt: ["0.998307", "0.012", "153323", "401155"], not: ["0.00023761", "-1.379", "1247", "13772"],
   dogs: ["0.000020686", "-2.477", "467", "15945"], fish: ["0.0000000022294", "4.287", "2290", "98152"],
   utya: ["0.017845", "1.261", "6393", "39820"], durev: ["0.0027051", "-0.42", "964", "61463"],
-  mittens: ["0.000092788", "0.597", "741", "12871"], yoda: ["0.00041186", "-0.74", "240", "26337"],
+  mittens: ["0.000092788", "0.597", "741", "12871"], yoda: ["0.00041186", "-0.74", "240", "26337"], major: ["0.0176995", "13.545", "36665", "71198"],
+  storm: ["0.0020205", "1.28", "1399", "151209"], px: ["0.0056829", "-1.261", "1022", "36091"],
 };
 type Mut = (pool: any, tokens: any[], id: string) => any;
 function multi(mut?: Mut, extra: any[] = []) {
@@ -41,7 +42,7 @@ const native: MarketCoin = {
 };
 
 describe("telegram pinned TON market", () => {
-  it("8/8 pinned pools price with icons, liquidity and the traded pool; USDT is real, not $1", () => {
+  it("11/11 pinned pools price with icons, liquidity and the traded pool; USDT is real, not $1", () => {
     const rows = pinnedTonJettons(multi());
     assert.deepEqual(rows.map((c) => c.symbol), TRADABLE_JETTONS.map((e) => e.symbol));
     assert.equal(rows[0]?.priceUsd, 0.998307);
@@ -52,7 +53,7 @@ describe("telegram pinned TON market", () => {
       assert.ok(c.image && (c.liquidityUsd ?? 0) > 0 && !c.verified && c.xchainTarget === null);
     }
     const listed = telegramMarketCoins(telegramTonMarketCoins(native, rows), "ton");
-    assert.equal(listed.length, 9);
+    assert.equal(listed.length, 12);
     assert.ok(listed.every((c) => c.priceUsd !== null));
     assert.equal(listed[0]?.change24hPct, null, "GRAM 24h stays an honest dash");
     assert.equal(listed[0]?.priceUsd, 0.78);
@@ -65,7 +66,7 @@ describe("telegram pinned TON market", () => {
       return pool;
     });
     assert.ok(!pinnedTonJettons(copycat).some((c) => c.symbol === "FISH"));
-    assert.equal(pinnedTonJettons(copycat).length, 7, "only that coin dashes");
+    assert.equal(pinnedTonJettons(copycat).length, 10, "only that coin dashes");
     const swapped = multi((pool, _t, id) => id === "utya"
       ? { ...pool, relationships: { base_token: pool.relationships.quote_token, quote_token: pool.relationships.base_token } } : pool);
     assert.ok(!pinnedTonJettons(swapped).some((c) => c.symbol === "UTYA"));
@@ -78,7 +79,7 @@ describe("telegram pinned TON market", () => {
       return pool;
     }, [{ id: "ton_extra", attributes: { address: `0:${"2".repeat(64)}`, base_token_price_usd: "5", reserve_in_usd: "999999", volume_usd: { h24: "9999" }, price_change_percentage: { h24: "1" } },
       relationships: { base_token: { data: { id: "t_not" } }, quote_token: { data: { id: "t_usdt" } } } }]);
-    assert.deepEqual(pinnedTonJettons(broken).map((c) => c.symbol), ["USDT", "FISH", "UTYA"]);
+    assert.deepEqual(pinnedTonJettons(broken).map((c) => c.symbol), ["USDT", "FISH", "UTYA", "MAJOR", "STORM", "PX"]);
     // Reordered answer still lands in table order, by identity not position.
     const m = multi(); m.data.reverse();
     assert.deepEqual(pinnedTonJettons(m).map((c) => c.symbol), TRADABLE_JETTONS.map((e) => e.symbol));
@@ -101,7 +102,7 @@ describe("telegram pinned TON market", () => {
       natives: async () => [native], now: () => now,
     };
     const ok = await loadTelegramTonMarket("trending", deps);
-    assert.equal(ok.coins.length, 9); assert.deepEqual(ok.sources, ["geckoterminal"]);
+    assert.equal(ok.coins.length, 12); assert.deepEqual(ok.sources, ["geckoterminal"]);
     assert.deepEqual(urls, [PINNED_TON_POOLS_URL]);
     assert.match(urls[0]!, /pools\/multi\//); assert.doesNotMatch(urls[0]!, /trending/);
     for (const e of TRADABLE_JETTONS) assert.ok(urls[0]?.includes(e.pool), e.id);
@@ -109,7 +110,7 @@ describe("telegram pinned TON market", () => {
     assert.equal(urls.length, 1, "one cache entry whatever the tab");
     now += 121_000; mode = "down"; // down, 429 and budget denial all arrive as null
     const stale = await loadTelegramTonMarket("trending", deps);
-    assert.equal(stale.stale, true); assert.equal(stale.coins.length, 9);
+    assert.equal(stale.stale, true); assert.equal(stale.coins.length, 12);
     clearTelegramTonMarketCache();
     const cold = await loadTelegramTonMarket("nonsense", { ...deps, natives: async () => [] });
     assert.equal(cold.unavailable, true); assert.equal(cold.tab, "trending");

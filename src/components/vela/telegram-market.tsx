@@ -590,7 +590,7 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
                   {stat("Pool liquidity", coin.liquidityUsd != null ? formatCompactUsd(coin.liquidityUsd) : "—", "ton-coin-liquidity")}
                   {stat("Volume 24h", coin.volume24hUsd != null ? formatCompactUsd(coin.volume24hUsd) : "—", "ton-coin-volume")}
                 </div>
-                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned DeDust pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.</p>
+                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned {entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.</p>
                 {entry?.thin ? (
                   <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
                     Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token. Beta caps apply.

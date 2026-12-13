@@ -282,6 +282,6 @@ describe("executeDedustTrade", () => {
     const ext = new URL("../../../extension/", import.meta.url);
     for (const f of readdirSync(ext, { recursive: true }) as string[])
       if (/\.(ts|tsx|mjs)$/.test(f) && !f.includes("node_modules"))
-        assert.doesNotMatch(readFileSync(new URL(f, ext), "utf8"), /ton-trade|signDedust|DEDUST_|TRADABLE_JETTONS|tradableJetton|requestTonTrade/, f);
+        assert.doesNotMatch(readFileSync(new URL(f, ext), "utf8"), /ton-trade|signDedust|signStonfi|stonfi|STONFI_|DEDUST_|TRADABLE_JETTONS|tradableJetton|requestTonTrade/, f);
   });
 });

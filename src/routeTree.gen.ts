@@ -48,6 +48,7 @@ import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
 import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
 import { Route as ApiStakeWalletRouteImport } from './routes/api/stake-wallet'
+import { Route as ApiStonfiQuoteRouteImport } from './routes/api/stonfi-quote'
 import { Route as ApiSupportRouteImport } from './routes/api/support'
 import { Route as ApiSurvivalRadarRouteImport } from './routes/api/survival-radar'
 import { Route as ApiSwapBuildRouteImport } from './routes/api/swap-build'
@@ -279,6 +280,11 @@ const ApiStakeWalletRoute = ApiStakeWalletRouteImport.update({
   path: '/api/stake-wallet',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiStonfiQuoteRoute = ApiStonfiQuoteRouteImport.update({
+  id: '/api/stonfi-quote',
+  path: '/api/stonfi-quote',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSupportRoute = ApiSupportRouteImport.update({
   id: '/api/support',
   path: '/api/support',
@@ -496,6 +502,7 @@ export interface FileRoutesByFullPath {
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
+  '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
@@ -572,6 +579,7 @@ export interface FileRoutesByTo {
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
+  '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
@@ -649,6 +657,7 @@ export interface FileRoutesById {
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
   '/api/stake-wallet': typeof ApiStakeWalletRoute
+  '/api/stonfi-quote': typeof ApiStonfiQuoteRoute
   '/api/support': typeof ApiSupportRoute
   '/api/survival-radar': typeof ApiSurvivalRadarRoute
   '/api/swap-build': typeof ApiSwapBuildRoute
@@ -727,6 +736,7 @@ export interface FileRouteTypes {
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
+    | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
     | '/api/swap-build'
@@ -803,6 +813,7 @@ export interface FileRouteTypes {
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
+    | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
     | '/api/swap-build'
@@ -879,6 +890,7 @@ export interface FileRouteTypes {
     | '/api/sparks'
     | '/api/stake'
     | '/api/stake-wallet'
+    | '/api/stonfi-quote'
     | '/api/support'
     | '/api/survival-radar'
     | '/api/swap-build'
@@ -956,6 +968,7 @@ export interface RootRouteChildren {
   ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
   ApiStakeWalletRoute: typeof ApiStakeWalletRoute
+  ApiStonfiQuoteRoute: typeof ApiStonfiQuoteRoute
   ApiSupportRoute: typeof ApiSupportRoute
   ApiSurvivalRadarRoute: typeof ApiSurvivalRadarRoute
   ApiSwapBuildRoute: typeof ApiSwapBuildRoute
@@ -1268,6 +1281,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiStakeWalletRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/stonfi-quote': {
+      id: '/api/stonfi-quote'
+      path: '/api/stonfi-quote'
+      fullPath: '/api/stonfi-quote'
+      preLoaderRoute: typeof ApiStonfiQuoteRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/support': {
       id: '/api/support'
       path: '/api/support'
@@ -1556,6 +1576,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
   ApiStakeWalletRoute: ApiStakeWalletRoute,
+  ApiStonfiQuoteRoute: ApiStonfiQuoteRoute,
   ApiSupportRoute: ApiSupportRoute,
   ApiSurvivalRadarRoute: ApiSurvivalRadarRoute,
   ApiSwapBuildRoute: ApiSwapBuildRoute,

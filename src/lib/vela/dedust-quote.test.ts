@@ -7,9 +7,9 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as ton from "@ton/core";
 import {
-  DEDUST_FACTORY, checkPoolAssets, evaluateDedustQuote, isQuoteFresh, parseDedustQuoteRequest, slippageLimit, tradableJetton,
+  DEDUST_FACTORY, checkPoolAssets, evaluateDedustQuote, isQuoteFresh, parseDedustQuoteRequest, dedustJetton, slippageLimit,
 } from "./dedust-quote.ts";
-const USDT = tradableJetton("usdt")!;
+const USDT = dedustJetton("usdt")!;
 import { assetCell, handleDedustQuote, parseAssetCell, readDedustQuote, stackNum, type Deps } from "./dedust-quote.server.ts";
 import { getRateStore } from "@/lib/rate-store";
 

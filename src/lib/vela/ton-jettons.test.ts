@@ -31,23 +31,23 @@ const OTHER = tonAddressIdentity(addr(3).toString())!;
 const USDT_RAW = tonAddressIdentity(USDT_MASTER)!;
 
 describe("pinned registry", () => {
-  it("eight pins, valid, with per-coin provenance; only USDT is sendable", () => {
+  it("eleven pins (2026-12-13 STON.fi venue change), valid, with per-coin provenance; only USDT is sendable", () => {
     assert.deepEqual(registryProblems(PINNED_JETTONS), []);
-    assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda"]);
+    assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px"]);
     assert.equal(pinnedJetton("fish")!.tonAssetsCommit, "d630895c30a2d2adcfcc389bc6945b72ccac9c15");
     assert.equal(pinnedJetton("not")!.tonAssetsCommit, null);
     assert.match(pinnedJetton("mittens")!.sources.join(" "), /whitelist unproven/);
     assert.match(pinnedJetton("yoda")!.sources.join(" "), /trademark\/IP/);
-    assert.ok(PINNED_JETTONS.slice(3).every((e) => /mintable=true/.test(e.sources.join(" ")) && /zero-address admin/.test(e.sources.join(" "))));
+    assert.ok(PINNED_JETTONS.slice(3, 8).every((e) => /mintable=true/.test(e.sources.join(" ")) && /zero-address admin/.test(e.sources.join(" "))));
     assert.equal(pinnedJetton("usdt")!.master, USDT_MASTER);
     assert.equal(pinnedJetton("usdt")!.sendCapUnits, 50_000_000n);
     // Trading is not sending: non-USDT pins carry no send cap, so no
     // plain-send or TON Connect path exists. Rejected coins stay out.
-    for (const id of ["not", "dogs", "fish", "utya", "durev", "mittens", "yoda"]) {
+    for (const id of ["not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px"]) {
       assert.equal(pinnedJetton(id)!.status, "read-only");
       assert.equal(pinnedJetton(id)!.sendCapUnits, null);
     }
-    for (const id of ["px", "dust", "scale", "labr", "lab", "dyor", "sqd", "paws", "mtonga"]) assert.equal(pinnedJetton(id), null);
+    for (const id of ["dust", "scale", "labr", "lab", "dyor", "sqd", "paws", "mtonga"]) assert.equal(pinnedJetton(id), null);
   });
   it("duplicate master/id, bad decimals, missing provenance and cap/status mismatches are problems", () => {
     const usdt = PINNED_JETTONS[0]!;
@@ -285,7 +285,7 @@ describe("/api/ton-jettons", () => {
       /\/api\/v3\/jetton\/transfers\?owner_address=.+&jetton_master=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&/,
     );
     await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {}, sleep: async () => {} });
-    assert.equal(calls.length, 4); // wallets + three history coins only, eight pins or not, cached after
+    assert.equal(calls.length, 4); // wallets + three history coins only, eleven pins or not, cached after
   });
   it("429/failure is null parts, never zero or empty", async () => {
     for (const mode of ["429", "throw"] as const) {
@@ -344,10 +344,10 @@ describe("pinned display holdings from the wallets answer", () => {
     assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(pinnedJetton("dogs")!.master, "7")] }, OWNER), { dogs: "7" });
     assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [] }, OWNER), {});
   });
-  it("all seven non-USDT pins from the same answer; copycat and unverified stay separate", () => {
+  it("all ten non-USDT pins from the same answer; copycat and unverified stay separate", () => {
     const rows = PINNED_JETTONS.slice(1).map((e, i) => walletRow(tonAddressIdentity(e.master)!, String(i + 11)));
     const out = parsePinnedJettonHoldings({ jetton_wallets: [...rows, walletRow(COPYCAT, "999"), walletRow(USDT_RAW, "5")] }, OWNER)!;
-    assert.deepEqual(Object.keys(out).sort(), ["dogs", "durev", "fish", "mittens", "not", "utya", "yoda"]);
+    assert.deepEqual(Object.keys(out).sort(), ["dogs", "durev", "fish", "major", "mittens", "not", "px", "storm", "utya", "yoda"]);
     // The owned unverified copycat is still visible as other, raw and view-only.
     const other = parseOtherJettons({ jetton_wallets: [...rows, walletRow(COPYCAT, "999")], metadata: {}, address_book: {} }, OWNER)!;
     assert.deepEqual(other.map((r) => r.units), ["999"]);
