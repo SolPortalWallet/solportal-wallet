@@ -102,6 +102,8 @@ export type Visibility = {
   tonContacts: boolean;
   /** Read-only TON NFTs/Collectibles in Telegram More. */
   tonNfts: boolean;
+  /** Read-only TON X-ray entry in Telegram More (direct route also works on web). */
+  tonXray: boolean;
   /** In-app Solana liquid staking (fully in-app: quote, simulate, sign; no outbound links). */
   solanaStake: boolean;
   /** Buy (card on-ramp). */
@@ -143,6 +145,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       jettonCheck: false,
       tonContacts: false,
       tonNfts: false,
+      tonXray: false,
       solanaStake: true,
       buy: true,
       invite: true,
@@ -171,6 +174,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     jettonCheck: true,
     tonContacts: true,
     tonNfts: true,
+    tonXray: true,
     solanaStake: true,
     buy: false,
     invite: false,

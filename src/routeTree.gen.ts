@@ -18,6 +18,7 @@ import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
 import { Route as TokenCheckRouteImport } from './routes/token-check'
 import { Route as TonConnectDemoRouteImport } from './routes/ton-connect-demo'
 import { Route as TonNftsRouteImport } from './routes/ton-nfts'
+import { Route as TonXrayRouteImport } from './routes/ton-xray'
 import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
@@ -65,6 +66,7 @@ import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
 import { Route as ApiTonJettonsRouteImport } from './routes/api/ton-jettons'
 import { Route as ApiTonNftsRouteImport } from './routes/api/ton-nfts'
 import { Route as ApiTonSendRouteImport } from './routes/api/ton-send'
+import { Route as ApiTonXrayRouteImport } from './routes/api/ton-xray'
 import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-session'
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
@@ -125,6 +127,11 @@ const TonConnectDemoRoute = TonConnectDemoRouteImport.update({
 const TonNftsRoute = TonNftsRouteImport.update({
   id: '/ton-nfts',
   path: '/ton-nfts',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TonXrayRoute = TonXrayRouteImport.update({
+  id: '/ton-xray',
+  path: '/ton-xray',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WrappedRoute = WrappedRouteImport.update({
@@ -363,6 +370,11 @@ const ApiTonSendRoute = ApiTonSendRouteImport.update({
   path: '/api/ton-send',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonXrayRoute = ApiTonXrayRouteImport.update({
+  id: '/api/ton-xray',
+  path: '/api/ton-xray',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTransakSessionRoute = ApiTransakSessionRouteImport.update({
   id: '/api/transak-session',
   path: '/api/transak-session',
@@ -454,6 +466,7 @@ export interface FileRoutesByFullPath {
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/ton-nfts': typeof TonNftsRoute
+  '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -501,6 +514,7 @@ export interface FileRoutesByFullPath {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -528,6 +542,7 @@ export interface FileRoutesByTo {
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/ton-nfts': typeof TonNftsRoute
+  '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -575,6 +590,7 @@ export interface FileRoutesByTo {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -603,6 +619,7 @@ export interface FileRoutesById {
   '/token-check': typeof TokenCheckRoute
   '/ton-connect-demo': typeof TonConnectDemoRoute
   '/ton-nfts': typeof TonNftsRoute
+  '/ton-xray': typeof TonXrayRoute
   '/wrapped': typeof WrappedRoute
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
@@ -650,6 +667,7 @@ export interface FileRoutesById {
   '/api/ton-jettons': typeof ApiTonJettonsRoute
   '/api/ton-nfts': typeof ApiTonNftsRoute
   '/api/ton-send': typeof ApiTonSendRoute
+  '/api/ton-xray': typeof ApiTonXrayRoute
   '/api/transak-session': typeof ApiTransakSessionRoute
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
@@ -679,6 +697,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/ton-connect-demo'
     | '/ton-nfts'
+    | '/ton-xray'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -726,6 +745,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -753,6 +773,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/ton-connect-demo'
     | '/ton-nfts'
+    | '/ton-xray'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -800,6 +821,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -827,6 +849,7 @@ export interface FileRouteTypes {
     | '/token-check'
     | '/ton-connect-demo'
     | '/ton-nfts'
+    | '/ton-xray'
     | '/wrapped'
     | '/xray'
     | '/api/chain-balance'
@@ -874,6 +897,7 @@ export interface FileRouteTypes {
     | '/api/ton-jettons'
     | '/api/ton-nfts'
     | '/api/ton-send'
+    | '/api/ton-xray'
     | '/api/transak-session'
     | '/api/version'
     | '/api/wallet'
@@ -902,6 +926,7 @@ export interface RootRouteChildren {
   TokenCheckRoute: typeof TokenCheckRoute
   TonConnectDemoRoute: typeof TonConnectDemoRoute
   TonNftsRoute: typeof TonNftsRoute
+  TonXrayRoute: typeof TonXrayRoute
   WrappedRoute: typeof WrappedRoute
   XrayRoute: typeof XrayRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
@@ -949,6 +974,7 @@ export interface RootRouteChildren {
   ApiTonJettonsRoute: typeof ApiTonJettonsRoute
   ApiTonNftsRoute: typeof ApiTonNftsRoute
   ApiTonSendRoute: typeof ApiTonSendRoute
+  ApiTonXrayRoute: typeof ApiTonXrayRoute
   ApiTransakSessionRoute: typeof ApiTransakSessionRoute
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
@@ -1030,6 +1056,13 @@ declare module '@tanstack/react-router' {
       path: '/ton-nfts'
       fullPath: '/ton-nfts'
       preLoaderRoute: typeof TonNftsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/ton-xray': {
+      id: '/ton-xray'
+      path: '/ton-xray'
+      fullPath: '/ton-xray'
+      preLoaderRoute: typeof TonXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/wrapped': {
@@ -1361,6 +1394,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTonSendRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-xray': {
+      id: '/api/ton-xray'
+      path: '/api/ton-xray'
+      fullPath: '/api/ton-xray'
+      preLoaderRoute: typeof ApiTonXrayRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/transak-session': {
       id: '/api/transak-session'
       path: '/api/transak-session'
@@ -1486,6 +1526,7 @@ const rootRouteChildren: RootRouteChildren = {
   TokenCheckRoute: TokenCheckRoute,
   TonConnectDemoRoute: TonConnectDemoRoute,
   TonNftsRoute: TonNftsRoute,
+  TonXrayRoute: TonXrayRoute,
   WrappedRoute: WrappedRoute,
   XrayRoute: XrayRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
@@ -1533,6 +1574,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTonJettonsRoute: ApiTonJettonsRoute,
   ApiTonNftsRoute: ApiTonNftsRoute,
   ApiTonSendRoute: ApiTonSendRoute,
+  ApiTonXrayRoute: ApiTonXrayRoute,
   ApiTransakSessionRoute: ApiTransakSessionRoute,
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,

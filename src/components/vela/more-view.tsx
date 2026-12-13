@@ -298,6 +298,12 @@ function MoreRoot() {
               window.location.assign(m?.kind === "ok" ? `/ton-nfts?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-nfts");
             })()} />
           ) : null}
+          {show.tonXray ? (
+            <SettingsRow art="xray" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => void (async () => { // Dynamic: key-handling code must stay out of the startup graph.
+              const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
+              window.location.assign(m?.kind === "ok" ? `/ton-xray?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-xray");
+            })()} />
+          ) : null}
           {show.assetsEntry ? (
             <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
           ) : null}
