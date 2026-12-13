@@ -12,7 +12,7 @@ import {
   tonConfirmation, tonMatchingTx, tonValidUntil, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 import { USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, usdtBalanceCheck, usdtConfirmation } from "@/lib/vela/ton-jetton";
-import { beginTonSend, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
+import { TON_NOT_SENT_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
 
 export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
 
@@ -22,6 +22,49 @@ export async function fetchUsdtWallet(address: string, api: TonSendApi = tonSend
     const w = (await api({ action: "usdt", address })) as UsdtWallet;
     return typeof w?.jettonWallet === "string" && w.jettonWallet.length === 48 && /^\d{1,40}$/.test(w.units) && typeof w.deployed === "boolean" ? w : null;
   } catch { return null; }
+}
+
+/**
+ * One pinned tradable jetton's balance by table id (the server refuses any
+ * other id; no address for the token ever leaves the device). The answer
+ * must name the id asked for. Null is unavailable — never drawn as 0;
+ * an undeployed wallet is the server's proven zero.
+ */
+export async function fetchPinnedJettonWallet(id: string, address: string, api: TonSendApi = tonSendApi): Promise<UsdtWallet | null> {
+  try {
+    const w = (await api({ action: "jetton", id, address })) as UsdtWallet & { id?: unknown };
+    return w?.id === id && typeof w.jettonWallet === "string" && w.jettonWallet.length === 48 && /^\d{1,40}$/.test(w.units) && typeof w.deployed === "boolean" ? w : null;
+  } catch { return null; }
+}
+
+/**
+ * On-demand NOT/DOGS Home balances (review 2026-12-13). Auto-reading both
+ * on every Home mount spent 6 send-tier units of the 60/min per-IP Toncenter
+ * budget, so a cold Home + trade prepare + execute hit the ceiling exactly
+ * and one charged retry could deny the broadcast. Now a row reads only when
+ * the person taps Show, one asset at a time, and a proven answer is kept in
+ * this tab's memory for the session (never storage, never a server address
+ * cache — /api/ton-send stays uncached), so leaving and returning to Home
+ * costs nothing. Display only: signing paths always take the fresh
+ * fetchPinnedJettonWallet above, USDT (auto-read, sendable) is refused
+ * here, a failure is never cached, and Home refresh clears the wallet's
+ * entries rather than presenting a stale balance as fresh.
+ */
+const holdingSession = new Map<string, UsdtWallet>();
+export function cachedPinnedHolding(id: string, address: string): UsdtWallet | undefined {
+  return holdingSession.get(`${address}|${id}`);
+}
+export async function loadPinnedHolding(id: string, address: string, api: TonSendApi = tonSendApi): Promise<UsdtWallet | null> {
+  if (id === "usdt") return null;
+  const hit = cachedPinnedHolding(id, address);
+  if (hit) return hit;
+  const wallet = await fetchPinnedJettonWallet(id, address, api);
+  if (wallet) holdingSession.set(`${address}|${id}`, wallet);
+  return wallet;
+}
+export function clearPinnedHoldings(address: string | null): void {
+  if (!address) return;
+  for (const key of holdingSession.keys()) if (key.startsWith(`${address}|`)) holdingSession.delete(key);
 }
 
 export type PreparedUsdt = {
@@ -94,7 +137,10 @@ export async function executeUsdtTransfer(
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
     input.onPhase?.("sending");
-    const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
+    const outcome = await broadcastTonBoc(api, signed.boc);
+    // Provably not sent (server budget denied it before Toncenter): a clean
+    // refusal, never the ambiguous unknown a lost/upstream answer gets.
+    if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
     if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     // Jetton credit is asynchronous: allow well past outer expiry before calling unknown.

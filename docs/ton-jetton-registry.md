@@ -3,9 +3,11 @@
 The registry is `src/lib/vela/ton-jetton-registry.ts`. Identity is the pinned
 master contract, never a symbol. It is vendored in code and never fetched at
 runtime; an indexer, market feed or token list can suggest a candidate but can
-never add one. Currently: **USDT only** (pinned before this checklist existed,
-with Tether/TON-docs provenance in `ton-jetton.ts`; its ton-assets commit and
-on-chain check date are recorded as unknown rather than backfilled).
+never add one. Currently: **USDT** (pinned before this checklist existed,
+with Tether/TON-docs provenance in `ton-jetton.ts`), plus **NOT and DOGS**
+(2026-12-13, below) as read-only registry entries that are tradable only
+through the id-keyed table in `mainnet-core.ts`. ton-assets commits were not
+recorded for any of them and are not backfilled.
 
 Everything not in the registry is "Other tokens — unverified": view-only, raw
 units, full master address, no price, no USD total, no Send/Swap. There is no
@@ -64,3 +66,43 @@ code/layout this way first. Remaining trust: Toncenter still supplies the
 balance, account state and confirmation reads (no proof-bearing RPC), so a lying
 RPC can misstate a balance or withhold service, but it can no longer substitute
 another jetton contract for signing. Caps and recipient checks are unchanged.
+
+## NOT and DOGS — tradable, not sendable (2026-12-13)
+
+Evidence, all read-only and paced, no funds (research 2026-12-13 04:34–04:38
+UTC, independently re-verified 04:40 UTC before building):
+
+- Masters `EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT` and
+  `EQCvxJy4eG8hyHBFsZ7eePxrRsUQSFE_jpptRAYBmcG_DOGS`: TonAPI whitelist,
+  on-chain content on the projects' own domains, 9 decimals. **Gap:** no
+  project page naming the contract and no ton-assets commit were found, so
+  the pin gate above is NOT fully met — identity is triangulated. Joe
+  approved building with that stated; caps must not rise on this evidence.
+- Pool and jetton vault factory-derived on-chain twice through the pinned
+  DeDust factory (volatile, assets exactly native + master, vault
+  `is_ready`, 0.25% fee). Reserves at review: NOT 8,802.2757 TON /
+  28,971,861.0545 NOT; DOGS 10,228.2487 TON / 383,818,861.4273 DOGS. Thin
+  pools (roughly $14k/$16k TVL then); the UI says thin/volatile, never safe.
+  DeDust's REST API reserves were materially stale and are never used.
+- One shared library-reference wallet code cell (hash
+  `8d28ea421b77e805fea52acf335296499f03aec8e9fd21ddb5f2564aa65c48de`, from
+  each master's `get_jetton_data`), layout `status:uint4=0, balance:Coins=0,
+  owner, master`, four `get_wallet_address` vectors each in
+  `ton-liquid-jettons.test.ts`. The library code's behaviour (transfer tax,
+  blacklist, upgrade) was **not audited**; `get_jetton_data` reads
+  mintable=true with no admin address — do not call either unmintable.
+- Caps: buy 25 TON; sell 80,000 NOT / 900,000 DOGS fixed units (about
+  24.3 / 24.0 TON at 2026-12-13 spot), signer-enforced, plus the quote's
+  1%-of-reserve, 1% fee and 200 bps impact guards. Per-trade only; no oracle.
+- Payloads byte-identical to `@dedust/sdk` 0.8.7 (harness first reproduced
+  the #215 USDT fixture). **No mainnet-fork sandbox exists in this repo and
+  none was run**; gas sufficiency, first-buy wallet deployment and the full
+  jetton-wallet-to-payout trace per asset remain unproven until a fork or a
+  tiny mainnet test Joe separately approves. Sampled instead: both pools
+  send `0xad4eb6f5` to the same pinned native vault, and NOT's query id
+  traced unchanged into it; confirmation keeps unknown, never settled, on
+  anything less than the payout-plus-drop proof.
+- Trading is not sending: no plain send, no TON Connect path, Jetton Check
+  exemptions stay USDT-only, the balance graph stays TON+USDT. PX (dormant,
+  1% fee), DUST (second layout, admin present, venue's own token) and LABR
+  stay view-only.

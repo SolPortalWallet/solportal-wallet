@@ -47,7 +47,7 @@ export function TonJettonsSection({
           data-testid="ton-jetton-history"
         >
           <summary className="flex min-h-12 cursor-pointer items-center px-4 text-sm font-semibold">
-            USDT activity
+            Token activity
             <span className="ml-2 text-xs font-normal text-muted">from the Toncenter indexer</span>
           </summary>
           <ul className="divide-y divide-line border-t border-line">

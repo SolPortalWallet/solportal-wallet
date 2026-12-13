@@ -12,7 +12,8 @@
  * Executing follows the plain-send rules: fresh state, the shared one-send lock, one
  * broadcast, never a resend. An accepted OR unknown broadcast returns the signed BoC to
  * the app (the protocol's success shape); unknown may have gone through and the sheet says
- * so. Only a clear upstream refusal is an RPC error.
+ * so. Only a clear upstream refusal, or the server's structured pre-broadcast
+ * budget denial (provably not sent), is an RPC error.
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
@@ -21,7 +22,7 @@ import {
 } from "@/lib/vela/ton-connect";
 import { bytesOfB64, decryptTonConnectMessage, encryptTonConnectMessage } from "@/lib/vela/ton-connect-crypto";
 import { TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
-import { beginTonSend, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonWalletState } from "@/lib/vela/ton-send-client";
+import { TON_NOT_SENT_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonWalletState } from "@/lib/vela/ton-send-client";
 import type { DecodedTonConnectMessage } from "@/lib/vela/mainnet";
 
 export const TON_CONNECT_SESSIONS_KEY = "solportal.ton-connect.sessions.v1";
@@ -191,7 +192,10 @@ export async function executeTonConnectTx(
       .catch((e: unknown) => { throw new TonConnectError(0, e instanceof Error ? e.message : "Couldn't check the TON network fee, so nothing was sent."); });
     if (feeNano > TON_CONNECT_MAX_FEE_NANO || balance < total + feeNano)
       throw new TonConnectError(0, "The estimated network fee is unusually high, so nothing was sent.");
-    const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
+    const outcome = await broadcastTonBoc(api, signed.boc);
+    // Provably not sent (server budget denied it before Toncenter): an RPC
+    // error, never the success BoC an accepted/unknown broadcast returns.
+    if (outcome === "not_sent") throw new TonConnectError(0, TON_NOT_SENT_MESSAGE);
     if (outcome === "rejected") throw new TonConnectError(0, "TON refused the message. Nothing was sent.");
     return { boc: signed.boc, outcome: outcome === "accepted" ? "accepted" : "unknown" };
   } finally {

@@ -36,15 +36,35 @@ type TonCore = typeof import("@ton/core");
  * Throws on a non-workchain-0 owner or if the pinned code stops hashing to its pin.
  */
 export function deriveUsdtJettonWallet(ton: TonCore, owner: InstanceType<TonCore["Address"]>) {
+  return derivePinnedJettonWallet(ton, { symbol: "USDT", master: USDT_MASTER, walletCodeHex: USDT_WALLET_CODE_HEX, walletCodeHash: USDT_WALLET_CODE_HASH }, owner);
+}
+
+/**
+ * The same proven layout for one pinned tradable entry (mainnet-core.ts table
+ * only — callers resolve an id through that table and pass the entry; no
+ * request, feed or RPC answer may supply these pins). NOT and DOGS share one
+ * library-reference wallet code cell and exactly this layout, verified
+ * 2026-12-13 against each master's own get_jetton_data code cell and
+ * get_wallet_address for four owners each (vectors in ton-jetton.test.ts).
+ * A jetton with a different layout (DUST, for one) must NOT be added through
+ * this function; it needs its own proven variant. The server read still
+ * fails closed on any get_wallet_address disagreement, so a master that
+ * changes wallet code stops reads instead of using a stale derivation.
+ */
+export function derivePinnedJettonWallet(
+  ton: TonCore,
+  pins: { symbol: string; master: string; walletCodeHex: string; walletCodeHash: string },
+  owner: InstanceType<TonCore["Address"]>,
+) {
   if (owner.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
-  const code = ton.Cell.fromHex(USDT_WALLET_CODE_HEX);
-  if (code.hash().toString("hex") !== USDT_WALLET_CODE_HASH)
-    throw new Error("Pinned USDT wallet code mismatch. Nothing was sent.");
+  const code = ton.Cell.fromHex(pins.walletCodeHex);
+  if (code.hash().toString("hex") !== pins.walletCodeHash)
+    throw new Error(`Pinned ${pins.symbol} wallet code mismatch. Nothing was sent.`);
   const data = ton.beginCell()
     .storeUint(0, 4) // status
     .storeCoins(0) // initial balance
     .storeAddress(owner)
-    .storeAddress(ton.Address.parse(USDT_MASTER))
+    .storeAddress(ton.Address.parse(pins.master))
     .endCell();
   return ton.contractAddress(0, { code, data });
 }

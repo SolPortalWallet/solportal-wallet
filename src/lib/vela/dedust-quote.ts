@@ -1,26 +1,25 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy for DeDust TON <-> official USDT quotes. Nothing here signs or
+ * Pure policy for DeDust TON <-> pinned jetton quotes (USDT, NOT, DOGS). Nothing here signs or
  * broadcasts: the keystore signer (mainnet-multichain.ts) builds the one swap
  * message from pins, and ton-trade-client.ts re-quotes before asking it to.
  *
- * Identity is pinned in mainnet-core.ts, never symbol- or API-chosen. The
- * server still re-derives pool/vaults through the pinned factory and refuses
- * any answer that is not the pin. USDT is the pinned Tether master.
+ * Identity is the id-keyed table in mainnet-core.ts, never symbol- or
+ * API-chosen: a request names a local id and nothing else. The server still
+ * re-derives pool/vaults through the pinned factory and refuses any answer
+ * that is not the pin.
  *
  * Single-hop, given-in only (DeDust implements only given_in). Integer
- * elementary units everywhere: nanotons for TON, 6-decimal micro-units for
- * USDT. Quote caps are the trading caps (25 TON / 25 USDT), so a quote can
- * never advertise a size the signer would refuse.
+ * elementary units everywhere. Quote caps are the trading caps (25 TON buy,
+ * the entry's fixed unit sell cap), so a quote can never advertise a size
+ * the signer would refuse.
  */
 import {
   DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_SLIPPAGE_MAX_BPS, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON,
-  DEDUST_TRADE_CAP_USDT, DEDUST_TRADE_CAP_USDT_UNITS, dedustMinimumOut, type DedustDirection,
+  dedustMinimumOut, tradableJetton, type DedustDirection, type TradableJettonId,
 } from "./mainnet-core.ts";
-import { USDT_MASTER } from "./ton-jetton.ts";
 
-export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, type DedustDirection } from "./mainnet-core.ts";
-export { USDT_MASTER };
+export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, tradableJetton, type DedustDirection, type TradableJetton, type TradableJettonId } from "./mainnet-core.ts";
 /** DeDust PoolType TL-B: volatile$0, stable$1. Only the volatile pool is quoted. */
 export const DEDUST_POOL_TYPE_VOLATILE = 0;
 
@@ -29,8 +28,9 @@ export const QUOTE_SLIPPAGE_MAX_BPS = DEDUST_SLIPPAGE_MAX_BPS;
 /** Refuse a quote whose input is more than 1% of the input reserve. */
 export const QUOTE_MAX_INPUT_RESERVE_BPS = 100n;
 /**
- * Lying-quote bounds (adversarial review 2026-12-12). The pinned pool's real
- * fee is 0.10% and an input capped at 1% of its reserve cannot move a
+ * Lying-quote bounds (adversarial review 2026-12-12). The pinned pools' real
+ * fees are 0.10% (USDT) and 0.25% (NOT/DOGS, read on-chain 2026-12-13) and
+ * an input capped at 1% of its reserve cannot move a
  * constant-product pool more than about 99 bps, so a fee over 1% of the input
  * or an estimate more than 200 bps from the after-fee spot rate on the SAME
  * answer's reserves is not this pool talking — it is a buggy or lying RPC
@@ -44,44 +44,50 @@ export const QUOTE_MAX_FEE_BPS = 100n;
 export const QUOTE_MAX_IMPACT_BPS = 200n;
 export const QUOTE_FRESH_MS = 30_000;
 
-export type DedustAsset = "native" | "usdt";
+/** Native, or THE entry being quoted — never a named third asset. */
+export type DedustAsset = "native" | "jetton";
 
 export const directionAssets = (d: DedustDirection): { assetIn: DedustAsset; assetOut: DedustAsset } =>
-  d === "TON_TO_USDT" ? { assetIn: "native", assetOut: "usdt" } : { assetIn: "usdt", assetOut: "native" };
+  d === "TON_TO_JETTON" ? { assetIn: "native", assetOut: "jetton" } : { assetIn: "jetton", assetOut: "native" };
 
-export type DedustQuoteRequest = { direction: DedustDirection; amountIn: bigint; slippageBps: number };
+export type DedustQuoteRequest = { jettonId: TradableJettonId; direction: DedustDirection; amountIn: bigint; slippageBps: number };
 
 /**
- * Bounded request: exact direction, integer elementary units as a decimal
- * string (no floats, exponents, signs, or symbols), beta cap, slippage an
- * integer 0..100 bps defaulting to 50. Unknown fields are ignored by the
- * caller; nothing here can name a pool, vault, token, or recipient.
+ * Bounded request: an exact table id, exact direction, integer elementary
+ * units as a decimal string (no floats, exponents, signs, or symbols), beta
+ * cap, slippage an integer 0..100 bps defaulting to 50. Unknown fields are
+ * ignored by the caller; nothing here can name a pool, vault, token address,
+ * or recipient — an address or symbol where the id belongs is refused. The
+ * #215 direction strings are refused cleanly too: a stale cached bundle
+ * gets a plain error until it reloads, never a silent alias.
  */
 export function parseDedustQuoteRequest(input: unknown): { ok: true; request: DedustQuoteRequest } | { ok: false; error: string } {
-  const b = input as { direction?: unknown; amountUnits?: unknown; slippageBps?: unknown } | null;
+  const b = input as { jettonId?: unknown; direction?: unknown; amountUnits?: unknown; slippageBps?: unknown } | null;
   if (!b || typeof b !== "object") return { ok: false, error: "Bad request." };
-  if (b.direction !== "TON_TO_USDT" && b.direction !== "USDT_TO_TON") return { ok: false, error: "Only TON and USDT quotes are available." };
+  const entry = tradableJetton(b.jettonId);
+  if (!entry || (b.direction !== "TON_TO_JETTON" && b.direction !== "JETTON_TO_TON"))
+    return { ok: false, error: "Only TON with USDT, NOT or DOGS quotes are available. Reload the app if this keeps happening." };
   if (typeof b.amountUnits !== "string" || !/^\d{1,20}$/.test(b.amountUnits)) return { ok: false, error: "Enter an amount." };
   const amountIn = BigInt(b.amountUnits);
   if (amountIn <= 0n) return { ok: false, error: "Enter an amount above zero." };
-  if (b.direction === "TON_TO_USDT" && amountIn > DEDUST_TRADE_CAP_NANO)
+  if (b.direction === "TON_TO_JETTON" && amountIn > DEDUST_TRADE_CAP_NANO)
     return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.` };
-  if (b.direction === "USDT_TO_TON" && amountIn > DEDUST_TRADE_CAP_USDT_UNITS)
-    return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_USDT} USDT per trade.` };
+  if (b.direction === "JETTON_TO_TON" && amountIn > entry.jettonCapUnits)
+    return { ok: false, error: `Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.` };
   const slippageBps = b.slippageBps === undefined ? QUOTE_SLIPPAGE_DEFAULT_BPS : b.slippageBps;
   if (typeof slippageBps !== "number" || !Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > QUOTE_SLIPPAGE_MAX_BPS)
     return { ok: false, error: "Slippage must be between 0% and 1%." };
-  return { ok: true, request: { direction: b.direction, amountIn, slippageBps } };
+  return { ok: true, request: { jettonId: entry.id, direction: b.direction, amountIn, slippageBps } };
 }
 
 /** Minimum-output limit the signer recomputes (mainnet-core.ts). */
 export const slippageLimit = dedustMinimumOut;
 
-/** Pool assets must be exactly native + pinned USDT, in either order. Returns native's index. */
+/** Pool assets must be exactly native + the quoted entry, in either order. Returns native's index. */
 export function checkPoolAssets(assets: readonly (DedustAsset | null)[]): { nativeIndex: 0 | 1 } | null {
   if (assets.length !== 2) return null;
-  if (assets[0] === "native" && assets[1] === "usdt") return { nativeIndex: 0 };
-  if (assets[0] === "usdt" && assets[1] === "native") return { nativeIndex: 1 };
+  if (assets[0] === "native" && assets[1] === "jetton") return { nativeIndex: 0 };
+  if (assets[0] === "jetton" && assets[1] === "native") return { nativeIndex: 1 };
   return null;
 }
 
@@ -92,6 +98,7 @@ export function isQuoteFresh(quotedAtMs: number, nowMs: number): boolean {
 export type DedustQuote = {
   kind: "given_in";
   hops: 1;
+  jettonId: TradableJettonId;
   direction: DedustDirection;
   /** Elementary units, decimal strings. */
   amountIn: string;
@@ -109,7 +116,8 @@ export type DedustQuote = {
    *  the estimate sits below the spot rate on the after-fee input. Reserves and
    *  estimate are separate reads, so a pool that moved between them can read 0. */
   priceImpactBps: string;
-  caps: { ton: number; usdt: number };
+  /** Buy cap in TON; sell cap in elementary units (a JS number cannot hold meme caps). */
+  caps: { ton: number; jettonUnits: string };
   quotedAtMs: number;
   expiresAtMs: number;
 };
@@ -160,6 +168,10 @@ export function evaluateDedustQuote(args: {
   nowMs: number;
 }): DedustQuote | null {
   const { request, reserveIn, reserveOut, amountOut, tradeFee } = args;
+  const entry = tradableJetton(request.jettonId);
+  if (!entry) return null;
+  // The signer refuses an estimate at or over 2^64 units; never show one.
+  if (amountOut >= 2n ** 64n) return null;
   if (args.assetOut !== directionAssets(request.direction).assetOut) return null;
   const sanity = dedustQuoteSanity({ amountIn: request.amountIn, amountOut, tradeFee, reserveIn, reserveOut });
   if (!sanity) return null;
@@ -169,6 +181,7 @@ export function evaluateDedustQuote(args: {
   return {
     kind: "given_in",
     hops: 1,
+    jettonId: entry.id,
     direction: request.direction,
     amountIn: request.amountIn.toString(),
     amountOut: amountOut.toString(),
@@ -179,7 +192,7 @@ export function evaluateDedustQuote(args: {
     reserveOut: reserveOut.toString(),
     inputReserveBps: sanity.inputReserveBps,
     priceImpactBps: sanity.priceImpactBps,
-    caps: { ton: DEDUST_TRADE_CAP_TON, usdt: DEDUST_TRADE_CAP_USDT },
+    caps: { ton: DEDUST_TRADE_CAP_TON, jettonUnits: entry.jettonCapUnits.toString() },
     quotedAtMs: args.quotedAtMs,
     expiresAtMs: args.quotedAtMs + QUOTE_FRESH_MS,
   };
