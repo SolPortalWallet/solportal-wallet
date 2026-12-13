@@ -22,10 +22,12 @@ import {
   sortTelegramMarket,
   telegramMarketAction,
   telegramMarketCoins,
+  telegramMarketStaleNotice,
   telegramMarketStatus,
   telegramMarketUrl,
   tonHomeMarketRows,
   tonMarketBannerCoin,
+  tonMarketRetryDelayMs,
   tonMarketYourGramText,
   unpinnedJettonCheckAddress,
   forgetProvenTonBalances,
@@ -116,13 +118,24 @@ function useTelegramMarketFeed(network: TelegramMarketNetwork, tab: string, atte
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setLoading(true);
-    void loadFeed(telegramMarketUrl(network, tab)).then((body) => {
-      if (!live) return;
-      setFeed(body);
-      setLoading(false);
-    });
-    return () => { live = false; };
+    // A blank TON answer shows its rows and Try again at once, then asks
+    // again on the bounded schedule in lib/telegram/market.ts (twice at
+    // most, each past the origin's failure cooldown plus jitter, so a
+    // retry is a real upstream ask and never a storm). Leaving,
+    // switching or a manual Try again cancels the pending one.
+    const run = (retriesDone: number) => {
+      void loadFeed(telegramMarketUrl(network, tab)).then((body) => {
+        if (!live) return;
+        setFeed(body);
+        setLoading(false);
+        const delay = tonMarketRetryDelayMs(network, body, retriesDone, Math.random());
+        if (delay !== null) timer = setTimeout(() => run(retriesDone + 1), delay);
+      });
+    };
+    run(0);
+    return () => { live = false; if (timer) clearTimeout(timer); };
   }, [network, tab, attempt, enabled]);
   return { feed, loading };
 }
@@ -519,7 +532,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
         ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetProvenTonBalances} />
-        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} />) : null}
+        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </div>
   );
 }
@@ -535,8 +548,10 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
  * a quote happens only on its explicit tap. Unpinned coins no longer list;
  * defensively, one handed here still gets no chart trade, only Jetton Check.
  */
-function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTradeDone }: {
+function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBalance, onTradeDone }: {
   coin: MarketCoin;
+  /** The feed's stale warning with its age (lib/telegram/market.ts), or null when fresh. Display only; the trade panel never sees it. */
+  staleNotice?: string | null;
   onClose: () => void;
   holdings?: PinnedMarketHoldings;
   onSendUsdt?: () => void;
@@ -590,6 +605,11 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
             <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
               {change === null ? "— 24h" : `${change >= 0 ? "↗ +" : "↘ "}${change.toFixed(2)}% 24h`}
             </p>
+            {staleNotice && coin.priceUsd !== null ? (
+              <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-stale">
+                {staleNotice} A quote re-reads the pinned pool before anything can sign.
+              </p>
+            ) : null}
             <div className="mt-3">
               {tradeId ? <TonCoinChart coinId={tradeId} /> : <p className="text-sm text-muted" data-testid="ton-coin-prices-only">{jettonSheetCopy(coin)}</p>}
             </div>
@@ -925,7 +945,7 @@ export function TonHomeMarket({
       ) : null}
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
         ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={gramBalance} usdtUnits={usdtUnits ?? holdings?.usdt ?? null} returnTo="ton-home" onTradeDone={onTradeDone} />
-        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} />) : null}
+        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </section>
   );
 }

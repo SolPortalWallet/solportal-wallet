@@ -34,6 +34,7 @@ import { USDT_MASTER } from "@/lib/vela/ton-jetton";
 import { DEDUST_NATIVE_GAS_NANO, STONFI_BUY_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
 import { parseTonAmount, TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
+import { TON_MARKET_FAILURE_COOLDOWN_MS } from "@/lib/telegram/ton-market";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -47,6 +48,37 @@ export const TELEGRAM_MARKET_DEFAULT: TelegramMarketNetwork = "ton";
 export function telegramMarketUrl(network: TelegramMarketNetwork, tab: string): string {
   if (network === "ton") return `/api/telegram-ton-market?tab=${encodeURIComponent(tab)}`;
   return `/api/market-coins?network=sol&tab=${encodeURIComponent(tab)}`;
+}
+
+/**
+ * Waits before TON auto-retry 1 and 2, each counted from the last answer
+ * settling. Derived from the origin's failure cooldown, never restated:
+ * a retry inside the cooldown would only re-read the same parked blank,
+ * so each wait lands past it (the cooldown starts when the server's
+ * upstream call settled, before this client even saw the answer).
+ */
+export const TON_MARKET_RETRY_DELAYS_MS = [TON_MARKET_FAILURE_COOLDOWN_MS + 5_000, TON_MARKET_FAILURE_COOLDOWN_MS + 15_000] as const;
+/** Most a retry's jitter may add, so clients that blanked together do not all ask in the same instant. */
+export const TON_MARKET_RETRY_JITTER_MS = 10_000;
+
+/**
+ * Bounded auto-retry for a blank TON Market (Joe's phone 2026-12-13: one
+ * transient native-only answer, then nothing asked again until he did).
+ * TON unavailable only, twice at most; a real answer — fresh, partial or
+ * stale last-good — and the Solana list are never retried. Unavailable
+ * answers are no-store and never client-cached, so each retry really
+ * reaches the origin, whose per-instance cooldown (not the client) is
+ * what bounds GeckoTerminal calls while degraded. `jitter` is the
+ * caller's random fraction in [0, 1] — an input, so this stays pure —
+ * clamped, junk read as none, and only ever added: no jitter can pull a
+ * retry back inside the cooldown. Null means stop: Try again stays.
+ */
+export function tonMarketRetryDelayMs(network: TelegramMarketNetwork, feed: { unavailable?: boolean } | null, retriesDone: number, jitter = 0): number | null {
+  if (network !== "ton" || !feed?.unavailable) return null;
+  const base = TON_MARKET_RETRY_DELAYS_MS[retriesDone];
+  if (base === undefined) return null;
+  const fraction = Number.isFinite(jitter) ? Math.min(1, Math.max(0, jitter)) : 0;
+  return base + Math.round(fraction * TON_MARKET_RETRY_JITTER_MS);
 }
 
 /**
@@ -373,12 +405,49 @@ export function provenTonBalances(wallet: string | null | undefined, unlocked: b
   return { gramBalance: provenTon.gramBalance, holdings: { ...provenTon.holdings } };
 }
 
-/** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
-export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[] } | null): string {
+/**
+ * How old a stale answer is, in plain words, or null when its time is
+ * missing or junk — an age is never invented. A time slightly ahead of
+ * this clock (the server tolerates a few minutes) reads as just loaded,
+ * never negative; hours carry their minutes, so 1h59m is never rounded
+ * down to a younger-looking "1 hour".
+ */
+export function marketStaleAgeText(updatedAt: number | undefined, now = Date.now()): string | null {
+  if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt) || updatedAt <= 0 || !Number.isFinite(now)) return null;
+  const minutes = Math.floor(Math.max(0, now - updatedAt) / 60_000);
+  if (minutes < 1) return "less than a minute ago";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  if (minutes < 24 * 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return `${hours} hour${hours === 1 ? "" : "s"}${rest ? ` ${rest} minute${rest === 1 ? "" : "s"}` : ""} ago`;
+  }
+  const days = Math.floor(minutes / (24 * 60));
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * The stale warning for one feed, age included, or null for a fresh or
+ * unavailable one. One wording for the list's status line and the coin
+ * sheet, so a price can never look live in one place and old in another.
+ * TON's updatedAt is when the pinned jettons actually came from upstream
+ * (GRAM is read separately), so this is never shown on the GRAM sheet.
+ */
+export function telegramMarketStaleNotice(feed: { stale?: boolean; unavailable?: boolean; updatedAt?: number } | null, now = Date.now()): string | null {
+  if (!feed?.stale || feed.unavailable) return null;
+  const age = marketStaleAgeText(feed.updatedAt, now);
+  return age
+    ? `Showing the last prices we could load, from ${age}. They may be out of date.`
+    : "Showing the last prices we could load. They may be out of date.";
+}
+
+/** Honest feed state line: stale (with its age) and unavailable are said out loud, sources are credited. */
+export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[]; updatedAt?: number } | null, now = Date.now()): string {
   if (!feed || feed.unavailable) return "Market prices are unavailable right now. Try again in a moment.";
   const names = (feed.sources ?? []).map((s) => (s === "geckoterminal" ? "GeckoTerminal" : s === "dexscreener" ? "DexScreener" : s));
   const credit = names.length ? `Prices from ${names.join(" and ")}.` : "Prices from the market feed.";
-  return feed.stale ? `Showing the last prices we could load. They may be out of date. ${credit}` : credit;
+  const stale = telegramMarketStaleNotice(feed, now);
+  return stale ? `${stale} ${credit}` : credit;
 }
 
 /**
