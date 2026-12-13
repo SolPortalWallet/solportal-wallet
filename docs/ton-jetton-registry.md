@@ -43,17 +43,24 @@ Beta caps stay 75 TON / 50 USDT until Joe changes them. Toncenter is trusted
 transport for get-methods and the indexer; do not claim a second-RPC cross-check
 until one is built and tested.
 
-**Known residual — jetton-wallet identity (2026-12-11 internal audit, A-M4).**
-Toncenter is trusted for asset identity, not merely availability. The honest path
-derives the sender's USDT wallet through the pinned master's `get_wallet_address`
-and checks `get_wallet_data` owner + master, failing closed on frozen/malformed —
-but every one of those answers comes from Toncenter, and the signer does not
-independently derive the wallet. A lying RPC could name the user's wallet for a
-different jetton and fabricate the checks, moving up to 50,000,000 elementary
-units of that other asset (or the 0.1 TON gas) to the displayed recipient; it
-cannot raise the unit/TON caps or change the recipient. Closing this needs the
-USDT jetton wallet derived locally from pinned wallet code/data constants, proven
-against on-chain vectors recorded here first (code hash, data layout, sample
-owner → wallet addresses from more than one source). Those constants are not yet
-proven in this repo, so none are guessed in; until that review lands, do not claim
-the jetton wallet is independently verified.
+**Jetton-wallet identity — closed for USDT (2026-12-12, audit B-M2).**
+The USDT wallet is derived locally from pinned constants in
+`src/lib/vela/ton-usdt-wallet.ts`: Tether's library-reference wallet code cell
+(hash `89468f02c78e570802e39979c8516fc38df07ea76a48357e0536f2ba7b3ee37b`) and
+initial data `status:uint4=0, balance:Coins=0, owner, master`. Proven
+2026-12-12, not copied on faith: TON docs publish that code cell but a different
+data layout that matches no live wallet; the layout above matched the pinned
+master's own `get_wallet_address` for six public owners (four deployed, two
+undeployed — vectors pinned in `ton-jetton.test.ts`), a deployed wallet's
+on-chain code cell (same hash) and data cell (exactly this layout), and an
+independent indexer naming the same wallet. Enforcement is in three places: the
+server read derives locally and fails closed unless Toncenter's
+`get_wallet_address` names that exact address (so a Tether code change stops
+reads instead of using a stale derivation); the in-app signer re-derives on the
+device and refuses any other contract; TON Connect policy does the same and
+refuses a supplied wallet that disagrees. A registry entry without a pinned
+local derivation is refused by the reader — adding an asset means proving its
+code/layout this way first. Remaining trust: Toncenter still supplies the
+balance, account state and confirmation reads (no proof-bearing RPC), so a lying
+RPC can misstate a balance or withhold service, but it can no longer substitute
+another jetton contract for signing. Caps and recipient checks are unchanged.

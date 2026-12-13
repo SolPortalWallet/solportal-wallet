@@ -3,9 +3,10 @@
  * Toncenter (live-captured v3 shape), client with a fake API. No network, no funds. */
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import * as tonCore from "@ton/core";
 import { Address, Cell, beginCell, loadMessage, loadMessageRelaxed } from "@ton/core";
-import { USDT_MASTER, USDT_SEND_CAP_UNITS, formatUsdt, parseUsdtAmount, usdtBalanceCheck, usdtConfirmation } from "./ton-jetton.ts";
-import { signTonJettonWithKey } from "./mainnet-multichain.ts";
+import { USDT_MASTER, USDT_SEND_CAP_UNITS, USDT_WALLET_CODE_HASH, USDT_WALLET_CODE_HEX, deriveUsdtJettonWallet, formatUsdt, parseUsdtAmount, usdtBalanceCheck, usdtConfirmation } from "./ton-jetton.ts";
+import { signTonJettonWithKey, tonConnectAccountWithKey } from "./mainnet-multichain.ts";
 import { readUsdtWallet } from "./ton-send.server.ts";
 import { executeUsdtTransfer } from "./ton-jetton-client.ts";
 import type { TonWalletState } from "./ton-send-client.ts";
@@ -37,9 +38,39 @@ describe("USDT policy", () => {
   });
 });
 
+describe("local USDT derivation (audit B-M2)", () => {
+  // Captured 2026-12-12 from the pinned master's own get_wallet_address on mainnet:
+  // four deployed wallets, then two undeployed owners. A deployed wallet's on-chain
+  // code cell hashed to USDT_WALLET_CODE_HASH and its data was exactly
+  // status:uint4, balance:Coins, owner, master; tonapi named the same wallet for
+  // the fourth owner. TON docs' different data layout matched none of these.
+  const VECTORS: [string, string][] = [
+    ["EQBehRIx6FzdxsfsBvxVw5DZmgG-W-_M1UyNOzoOE4DPvn1D", "EQAAAABc7L3CPp_kFdUwre5mfvNbTT20zEkIi08xkXmob5lS"],
+    ["EQA-q-yjb4Sp0L9FrrJQGL3Qx1AcJtq0BGyE6kJju86a27to", "EQAAAAQByB6u3tbbFEI3boBvkfKFsRrCnXEBtoSppFdyH9n2"],
+    ["EQBluohcvAYxuN2wQp_TFJnL3MFc8TpAs18n7dLDgJZzAru4", "EQAAAAVOLBFORBDYLAxp05x456GOHyrq7XREcvvtr3opgSgj"],
+    ["EQBpY9MNLFOnwqL2A8dqMuefpgrcUDED2t2uWWPaHNibyWWu", "EQAAAAaspKzFrhVPzoznjo4hH7iSM5ZtPQH_hz3LUy6RB44N"],
+    ["EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQB118QGS7-Vav0autPcwAt7y2jql9GUWjpFJHYfNjn0_Roe"],
+    ["EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQDDvpI0mkS3MrOXCJFc5PelbsWOm1fvDaFRW2ITx96vg2b2"],
+  ];
+  it("pinned code hashes to its pin and every on-chain vector derives exactly", () => {
+    assert.equal(Cell.fromHex(USDT_WALLET_CODE_HEX).hash().toString("hex"), USDT_WALLET_CODE_HASH);
+    for (const [owner, wallet] of VECTORS)
+      assert.equal(deriveUsdtJettonWallet(tonCore, Address.parse(owner)).toString(), wallet, owner);
+    // Bounceable/non-bounceable forms of one owner are one wallet; wc -1 refuses.
+    assert.equal(
+      deriveUsdtJettonWallet(tonCore, Address.parse(Address.parse(VECTORS[0]![0]).toString({ bounceable: false }))).toString(),
+      VECTORS[0]![1]);
+    assert.throws(() => deriveUsdtJettonWallet(tonCore, new Address(-1, Buffer.alloc(32))), /workchain 0/);
+  });
+});
+
 describe("USDT signer", () => {
   const key = new Uint8Array(32).fill(1);
-  const base = { jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1", seqno: 3, validUntil: 2_000_000_000, deploy: false };
+  let base = { jettonWallet: JW, destination: DEST, amountUnits: 12_500_000n, queryId: 42n, comment: "memo-1" as string | null, seqno: 3, validUntil: 2_000_000_000, deploy: false };
+  before(async () => {
+    const own = (await tonConnectAccountWithKey(key)).friendly;
+    base = { ...base, jettonWallet: deriveUsdtJettonWallet(tonCore, Address.parse(own)).toString() };
+  });
   // The signer bounds expiry to device time; pin the clock to the vector's moment.
   const realNow = Date.now;
   before(() => { Date.now = () => (2_000_000_000 - 120) * 1000; });
@@ -58,7 +89,7 @@ describe("USDT signer", () => {
     const inner = loadMessageRelaxed(body.loadRef().beginParse());
     assert.equal(inner.info.type, "internal");
     if (inner.info.type !== "internal") return;
-    assert.equal(inner.info.dest.toString(), JW);
+    assert.equal(inner.info.dest.toString(), base.jettonWallet);
     assert.equal(inner.info.value.coins, 100_000_000n);
     assert.equal(inner.info.bounce, true);
     const t = inner.body.beginParse();
@@ -80,13 +111,17 @@ describe("USDT signer", () => {
     await assert.rejects(signTonJettonWithKey(key, { ...base, destination: s.from }), /own TON/);
     await assert.rejects(signTonJettonWithKey(key, { ...base, jettonWallet: "0:" + "a".repeat(64) }), /full TON/);
     await assert.rejects(signTonJettonWithKey(key, { ...base, validUntil: base.validUntil + 86_400 }), /Bad message expiry/);
+    // A lying server naming any other contract is refused in the signer itself.
+    await assert.rejects(signTonJettonWithKey(key, { ...base, jettonWallet: JW }), /Jetton wallet mismatch/);
+    await assert.rejects(signTonJettonWithKey(key, { ...base, jettonWallet: USDT_MASTER }), /Jetton wallet mismatch/);
   });
 });
 
 describe("readUsdtWallet", () => {
   const owner = DEST;
+  const JW = deriveUsdtJettonWallet(tonCore, Address.parse(owner)).toString();
   const addrCell = (a: string) => ({ type: "cell", value: beginCell().storeAddress(Address.parse(a)).endCell().toBoc().toString("base64") });
-  function fake(state: string, data?: unknown[]) {
+  function fake(state: string, data?: unknown[], named = JW) {
     return (async (url: string, init?: { body?: string }) => {
       const json = (v: unknown) => ({ status: 200, json: async () => v });
       if (String(url).includes("getAddressInformation"))
@@ -94,7 +129,7 @@ describe("readUsdtWallet", () => {
       const body = JSON.parse(init?.body ?? "{}") as { method: string; address: string };
       if (body.method === "get_wallet_address") {
         assert.equal(body.address, USDT_MASTER); // pinned master only
-        return json({ exit_code: 0, stack: [addrCell(JW)] });
+        return json({ exit_code: 0, stack: [addrCell(named)] });
       }
       return json({ exit_code: 0, stack: data });
     }) as unknown as typeof fetch;
@@ -102,6 +137,12 @@ describe("readUsdtWallet", () => {
   it("undeployed is proven 0; frozen is unavailable", async () => {
     assert.deepEqual(await readUsdtWallet({ fetch: fake("uninitialized") }, owner), { jettonWallet: JW, units: "0", deployed: false });
     assert.equal(await readUsdtWallet({ fetch: fake("frozen") }, owner), null);
+    // Toncenter naming any contract but the locally derived wallet fails closed,
+    // even with a fully fabricated active balance behind it.
+    const other = new Address(0, Buffer.alloc(32, 9)).toString();
+    const fabricated = [{ type: "num", value: "0xbebc20" }, addrCell(owner), addrCell(USDT_MASTER)];
+    assert.equal(await readUsdtWallet({ fetch: fake("active", fabricated, other) }, owner), null);
+    assert.equal(await readUsdtWallet({ fetch: fake("uninitialized", undefined, other) }, owner), null);
   });
   it("active balance only when owner and master match; hex numbers", async () => {
     const good = [{ type: "num", value: "0xbebc20" }, addrCell(owner), addrCell(USDT_MASTER), addrCell(JW)];

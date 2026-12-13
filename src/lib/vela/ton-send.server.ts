@@ -15,6 +15,7 @@ import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { pinnedJetton, type PinnedJetton } from "@/lib/vela/ton-jetton-registry";
+import { USDT_MASTER, deriveUsdtJettonWallet } from "@/lib/vela/ton-usdt-wallet";
 import { TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
@@ -121,9 +122,14 @@ export function broadcastOutcome(r: { status: number; json: unknown } | null): T
 /**
  * Pinned jetton wallet + balance, read-only (USDT was first, jettons PR A). The entry
  * comes from the reviewed registry only — never an arbitrary master from a request.
- * The wallet is derived through the pinned master itself (TEP-74 get_wallet_address,
- * Toncenter v3 runGetMethod — shape captured live 2026-12-11: {exit_code,
- * stack:[{type,value}]}, numbers hex), never guessed from a symbol or an indexer row.
+ * The wallet is derived LOCALLY from the pinned code and master (ton-usdt-wallet.ts,
+ * audit B-M2), then the pinned master's TEP-74 get_wallet_address (Toncenter v3
+ * runGetMethod — shape captured live 2026-12-11: {exit_code, stack:[{type,value}]},
+ * numbers hex) must name that exact address or the read fails closed: a lying RPC
+ * cannot substitute another contract, and a Tether code change stops reads instead
+ * of silently using a stale derivation. Never guessed from a symbol or indexer row.
+ * An entry without a pinned local derivation is refused outright — adding one to
+ * the registry means proving its code/layout the same way first.
  * Uninitialized is the only proven zero; frozen or any malformed answer is unavailable.
  * An active wallet's get_wallet_data must name this owner and the pinned master before
  * its balance is trusted.
@@ -141,12 +147,18 @@ export async function readPinnedJettonWallet(deps: Deps, entry: PinnedJetton, ow
     if (!e || (e.type !== "cell" && e.type !== "slice") || typeof e.value !== "string" || e.value.length > 4096) return null;
     try { return ton.Cell.fromBase64(e.value).beginParse().loadAddress()?.toString() ?? null; } catch { return null; }
   };
+  if (tonAddressIdentity(entry.master) !== tonAddressIdentity(USDT_MASTER)) return null;
   let ownerCell: string;
-  try { ownerCell = ton.beginCell().storeAddress(ton.Address.parse(owner)).endCell().toBoc().toString("base64"); }
-  catch { return null; }
+  let local: string;
+  try {
+    const ownerAddress = ton.Address.parse(owner);
+    ownerCell = ton.beginCell().storeAddress(ownerAddress).endCell().toBoc().toString("base64");
+    local = deriveUsdtJettonWallet(ton, ownerAddress).toString();
+  } catch { return null; }
   const derived = await runGet(deps, entry.master, "get_wallet_address", [{ type: "slice", value: ownerCell }]);
-  const jettonWallet = derived?.length === 1 ? cellAddress(derived[0]) : null;
-  if (!jettonWallet || jettonWallet.length !== 48) return null;
+  const named = derived?.length === 1 ? cellAddress(derived[0]) : null;
+  if (!named || tonAddressIdentity(named) !== tonAddressIdentity(local)) return null;
+  const jettonWallet = local;
   const state = (await account(deps, jettonWallet))?.state;
   if (state === "uninitialized") return { jettonWallet, units: "0", deployed: false };
   if (state !== "active") return null; // frozen/unknown is unavailable, never zero

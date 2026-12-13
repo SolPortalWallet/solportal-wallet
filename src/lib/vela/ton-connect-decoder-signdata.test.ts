@@ -13,10 +13,13 @@ import {
   tonSignDataTextDigest, tonSignDataTextMessageBytes,
 } from "./mainnet-multichain.ts";
 import { parseSignData, TonConnectError } from "./ton-connect.ts";
+import * as tonCore from "@ton/core";
+import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1); // public test key, never funds
 const OWN = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
-const JETTON_WALLET_EQ = "EQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVaSr";
+// OWN's real locally derived USDT wallet (vectors in ton-jetton.test.ts).
+const JETTON_WALLET_EQ = deriveUsdtJettonWallet(tonCore, tonCore.Address.parse(OWN)).toString();
 const RECIPIENT = "UQAEumNikj21IkDvgbqy-BOEmtzF-_FSdifbjqso1feSUMMa";
 const CTX = { ownAddress: OWN, usdtJettonWallet: JETTON_WALLET_EQ };
 const msg = (payload: string, address = JETTON_WALLET_EQ) => [{ address, amountNano: 100_000_000n, payload }];
