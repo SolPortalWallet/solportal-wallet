@@ -130,6 +130,34 @@ describe("unverified discovery", () => {
     assert.equal(parseOtherJettons(null, OWNER), null);
     assert.deepEqual(parseOtherJettons({ jetton_wallets: [] }, OWNER), []);
   });
+  it("live uppercase metadata/address-book keys resolve; conflicting spellings refused", () => {
+    // Toncenter keys records 0:<UPPERCASE hex> live; identity is lowercase.
+    // A master with hex letters is the regression (0202… fixtures hid it).
+    const master = `0:${"ab".repeat(32)}`;
+    const meta = { token_info: [{ type: "jetton_masters", symbol: "ZAZA", name: "Zaza Coin", is_scam: false }] };
+    const rows = parseOtherJettons({
+      jetton_wallets: [walletRow(master.toUpperCase(), "8459000000000")],
+      metadata: { [master.toUpperCase()]: meta },
+      address_book: { [master.toUpperCase()]: { user_friendly: new Address(0, Buffer.from(master.slice(2), "hex")).toString() } },
+    }, OWNER)!;
+    assert.equal(rows[0]!.symbol, "ZAZA"); assert.equal(rows[0]!.name, "Zaza Coin");
+    assert.equal(rows[0]!.master.length, 48); assert.equal(rows[0]!.units, "8459000000000");
+    const clash = parseOtherJettons({
+      jetton_wallets: [walletRow(master, "1")],
+      metadata: { [master]: meta, [master.toUpperCase()]: { token_info: [{ type: "jetton_masters", symbol: "EVIL" }] } },
+      address_book: {},
+    }, OWNER)!;
+    assert.equal(clash[0]!.symbol, null); // disagreement proves no name
+    // Live spam symbol: unlock site never reaches an unverified row; scam in
+    // either spelling survives, and a bad-checksum address book is refused.
+    const spam = parseOtherJettons({
+      jetton_wallets: [walletRow(master, "1")],
+      metadata: { [master.toUpperCase()]: { token_info: [{ type: "jetton_masters", symbol: "USDT - unlocker.click", name: "https://phish.example/x @scammer", is_scam: true }] } },
+      address_book: { [master.toUpperCase()]: { user_friendly: `${new Address(0, Buffer.from(master.slice(2), "hex")).toString().slice(0, -1)}A` } },
+    }, OWNER)!;
+    assert.equal(spam[0]!.symbol, "USDT"); assert.equal(spam[0]!.name, null);
+    assert.equal(spam[0]!.indexerScam, true); assert.equal(spam[0]!.master, master);
+  });
   it("row cap applies", () => {
     const many = Array.from({ length: 60 }, (_, i) =>
       walletRow(tonAddressIdentity(addr(10 + i).toString())!, "1"),
@@ -142,6 +170,10 @@ describe("unverified discovery", () => {
     assert.equal(sanitizeJettonText("\u202e\u200b", 16), null);
     assert.equal(sanitizeJettonText(42, 16), null);
     assert.equal([...sanitizeJettonText("x".repeat(100), 16)!].length, 16);
+    // Shared sanitizer keeps domains for copycat detection / Ston.fi.
+    assert.equal(sanitizeJettonText("Ston.fi", 32), "Ston.fi");
+    assert.equal(sanitizeJettonText("USDT.io", 16), "USDT.io");
+    assert.equal(sanitizeJettonText("SUR-3.5", 16), "SUR-3.5");
   });
 });
 

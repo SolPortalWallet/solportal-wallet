@@ -2,7 +2,7 @@
 /** Pure Jetton Check parsers/verdict. Read-only; identity is the master address, never metadata. */
 import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "./ton-parse.ts";
 import { isReserveSupportedByTrading } from "./token-check.ts";
-import { sanitizeJettonText } from "./ton-jettons.ts";
+import { indexedToncenter, sanitizeJettonText } from "./ton-jettons.ts";
 import { PINNED_JETTONS } from "./ton-jetton-registry.ts";
 
 export type JettonPool = { address: string; name: string | null; dex: string | null; liquidityUsd: number; volume24hUsd: number | null; createdAt: number | null };
@@ -23,7 +23,7 @@ export function parseJettonMaster(json:unknown,master:string){
   const row=j.jetton_masters.map(rec).find(r=>r&&typeof r.address==="string"&&tonAddressIdentity(r.address)===id);
   if(!row)return null;
   const content=rec(row.jetton_content)??{};
-  const meta=rec(rec(j.metadata)?.[id]); const infos=Array.isArray(meta?.token_info)?meta.token_info:[];
+  const meta=rec(indexedToncenter(rec(j.metadata)??{},id)); const infos=Array.isArray(meta?.token_info)?meta.token_info:[];
   const info=infos.map(rec).find(x=>x?.type==="jetton_masters")??{};
   const extra=rec(info.extra)??{};
   const d=num(content.decimals??extra.decimals);

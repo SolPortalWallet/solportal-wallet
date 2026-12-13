@@ -21,7 +21,7 @@
  * Anything malformed is dropped; a malformed top-level answer is null
  * (unavailable), never an empty/zero wallet.
  */
-import { base64ToHex, tonAddressIdentity } from "./ton-parse.ts";
+import { base64ToHex, isValidTonAddress, tonAddressIdentity } from "./ton-parse.ts";
 import { PINNED_JETTONS, pinnedMasterIdentities, type PinnedJetton } from "./ton-jetton-registry.ts";
 import type { TradableJettonId } from "./mainnet-core.ts";
 
@@ -68,10 +68,12 @@ const DIGITS = /^\d{1,40}$/;
  * characters removed (so a symbol cannot visually reorder the row or hide inside
  * it), whitespace collapsed, hard length cap. Confusable letters are NOT rewritten:
  * the row stays labelled unverified with the full master, which is the identity.
+ * Domains stay here: Jetton Check copycat detection and DEX names (Ston.fi) need
+ * them. Unverified display rows defang separately below.
  */
 export function sanitizeJettonText(value: unknown, maxLength: number): string | null {
   if (typeof value !== "string") return null;
-  const cleaned = value
+  const cleaned = value.slice(0, 1000)
     .normalize("NFKC")
     .replace(
       // eslint-disable-next-line no-control-regex
@@ -84,13 +86,40 @@ export function sanitizeJettonText(value: unknown, maxLength: number): string | 
   return [...cleaned].slice(0, maxLength).join("");
 }
 
+/** Unverified-row display text: live spam jettons put unlock sites in their symbol. */
+function displayJettonText(value: unknown, maxLength: number): string | null {
+  const s = sanitizeJettonText(value, 200);
+  if (!s) return null;
+  const out = s
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?:\/\S*)?/gi, "")
+    .replace(/@\w{3,}/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/[\s\-–—|·:]+$/, "");
+  return out ? [...out].slice(0, maxLength).join("") : null;
+}
+
 type Book = Record<string, { user_friendly?: unknown } | undefined>;
+
+/**
+ * Indexer record lookup by raw identity. Toncenter keys metadata/address_book
+ * with UPPERCASE hex live (verified 2026-12-13: a busy wallet's 76 rows all
+ * had names, all missed) while tonAddressIdentity lowercases, so try both
+ * spellings. Conflicting case variants prove nothing and are refused.
+ */
+export function indexedToncenter<T>(record: Record<string, T | undefined>, identity: string): T | undefined {
+  const lower = record[identity];
+  const upper = record[identity.toUpperCase()];
+  return lower !== undefined && upper !== undefined && lower !== upper ? undefined : lower ?? upper;
+}
 
 /** Full address for display: friendly only when it is the same account as the raw form. */
 function fullAddress(raw: string, book: Book): string {
-  const friendly = book[raw]?.user_friendly;
+  const friendly = indexedToncenter(book, raw)?.user_friendly;
   return typeof friendly === "string" &&
     friendly.length === 48 &&
+    isValidTonAddress(friendly) &&
     tonAddressIdentity(friendly) === raw
     ? friendly
     : raw;
@@ -127,16 +156,22 @@ export function parseOtherJettons(
     if (typeof w.balance !== "string" || !DIGITS.test(w.balance) || BigInt(w.balance) === 0n)
       continue;
     seen.add(master);
-    const infos = metadata[master]?.token_info;
+    const infos = indexedToncenter(metadata, master)?.token_info;
     const info = (Array.isArray(infos) ? infos : []).find(
       (t) => (t as { type?: unknown } | null)?.type === "jetton_masters",
     ) as { name?: unknown; symbol?: unknown; is_scam?: unknown } | undefined;
+    // A scam assertion in either key spelling survives a name conflict.
+    const scam = [master, master.toUpperCase()].some((k) =>
+      (Array.isArray(metadata[k]?.token_info) ? metadata[k]!.token_info as unknown[] : []).some(
+        (t) => (t as { type?: unknown; is_scam?: unknown } | null)?.type === "jetton_masters" &&
+          (t as { is_scam?: unknown }).is_scam === true,
+      ));
     out.push({
       master: fullAddress(master, book),
-      symbol: sanitizeJettonText(info?.symbol, 16),
-      name: sanitizeJettonText(info?.name, 40),
+      symbol: displayJettonText(info?.symbol, 16),
+      name: displayJettonText(info?.name, 40),
       units: w.balance,
-      indexerScam: info?.is_scam === true,
+      indexerScam: scam,
     });
     if (out.length >= limit) break;
   }

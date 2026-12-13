@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { MemoryRateStore, resetRateStoreCache, setRateStore, type RateConsume } from "../rate-store.ts";
 import { PINNED_JETTONS } from "./ton-jetton-registry.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
-import { parseClientTonXray, parseTonAccount } from "./ton-xray.ts";
+import { formatXrayAmount, formatXrayExact, parseClientTonXray, parseTonAccount } from "./ton-xray.ts";
 import { clearTonXrayCache, handleTonXray, parseXrayPinned } from "./ton-xray.server.ts";
 
 const UQ = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
@@ -61,6 +61,26 @@ describe("TON X-ray parsers", () => {
     assert.deepEqual(parseXrayPinned(wallets([row(m, "5"), row(m, "6")]), UQ), []);
     assert.equal(parseXrayPinned(wallets([row(m, "1500000"), row(m, "1500000")]), UQ)?.[0]?.amount, "1.5");
     assert.equal(parseXrayPinned({}, UQ), null);
+  });
+  it("amounts: phone vectors, commas, truncation marked, tiny non-zero never zero, no float", () => {
+    // Joe's 2026-12-13 busy-wallet screenshot, exact values.
+    assert.equal(formatXrayAmount("1800538.191782789"), "≈1,800,538.19");
+    assert.equal(formatXrayExact("1800538.191782789"), "1,800,538.191782789");
+    assert.equal(formatXrayAmount("38634687.196366"), "≈38,634,687.19");
+    assert.equal(formatXrayAmount("659660226.655403289"), "≈659,660,226.65");
+    assert.equal(formatXrayAmount("4516802672.132862593"), "≈4,516,802,672.13");
+    assert.equal(formatXrayExact("8459000000000"), "8,459,000,000,000");
+    assert.equal(formatXrayExact("353399168425409585680031709"), "353,399,168,425,409,585,680,031,709");
+    assert.equal(formatXrayAmount("0"), "0");
+    assert.equal(formatXrayAmount("0.000000001"), "0.000000001");
+    assert.equal(formatXrayAmount("0.000012345"), "≈0.00001234");
+    assert.equal(formatXrayAmount("999.99999"), "≈999.9999"); // truncated, never rounded up
+    assert.equal(formatXrayAmount("1000.001"), "≈1,000");
+    assert.equal(formatXrayAmount("1.5000"), "1.5");
+    assert.equal(formatXrayAmount("12345678901234567890.123456789"), "≈12,345,678,901,234,567,890.12");
+    for (const bad of ["", "-1", "1e9", "1,000", "1.", ".5", "NaN", "1".repeat(41)]) {
+      assert.equal(formatXrayAmount(bad), "—", bad); assert.equal(formatXrayExact(bad), "—", bad);
+    }
   });
   it("client re-parser drops junk rows and keeps null parts null", () => {
     const p = parseClientTonXray({ address: UQ, account: null, at: 1, jettons: { known: [{ id: "usdt", symbol: "USDT", name: "x", master: "junk", amount: "1", units: "1" }], other: [{ master: FAKE, symbol: null, name: null, units: "0", indexerScam: false }], otherTotal: 1, scamFlagged: 0, truncated: false } });

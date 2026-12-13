@@ -4,7 +4,7 @@ import { ArrowLeft, Copy, Images, ScanLine } from "lucide-react";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatTon, friendlyTonAddress, isValidTonAddress, parseClientTonTxs, type TonTx } from "@/lib/vela/ton-parse";
-import { parseClientTonXray, type TonXrayReply } from "@/lib/vela/ton-xray";
+import { formatXrayAmount, formatXrayExact, parseClientTonXray, type TonXrayReply } from "@/lib/vela/ton-xray";
 
 const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const stateLabel = { active: "Active", uninitialized: "Not deployed yet", frozen: "Frozen" } as const;
@@ -46,7 +46,8 @@ export function TonXrayView() {
     } catch { setTxs(null); } finally { setTxBusy(false); }
   };
 
-  const gram = result?.account ? `${formatTon(result.account.balanceNano)} GRAM` : "— GRAM";
+  const gramExact = result?.account ? formatTon(result.account.balanceNano) : null;
+  const gram = gramExact ? `${formatXrayAmount(gramExact)} GRAM` : "— GRAM";
   return <main className="mx-auto min-h-screen w-full max-w-lg bg-black px-4 pt-5 pb-12 text-fg">
     <button type="button" onClick={() => history.length > 1 ? history.back() : location.assign("/")} className="flex min-h-11 items-center gap-2 font-bold text-accent"><ArrowLeft className="size-5" />Back</button>
     <div className="mt-3 text-center"><img src="/solportal-mark.jpg" alt="SolPortal" className="mx-auto size-24 rounded-3xl border-2 border-[#e0b86a] object-cover" />
@@ -68,8 +69,8 @@ export function TonXrayView() {
             <p className="text-sm font-black tracking-widest text-[#e0b86a]">TON X-RAY</p>
             <span className="rounded-full border border-[#e0b86a]/60 bg-black/70 px-3 py-1 text-xs font-black">{result.account ? stateLabel[result.account.state] : "Unknown"}</span>
           </div>
-          <p className={`mt-8 text-4xl font-black tracking-tight ${balanceCardAmountClass(gram)}`}>{gram}</p>
-          <p className="mt-1 text-sm font-semibold text-muted">{result.account ? "Exact balance from Toncenter" : "Balance Unknown right now — not zero"}</p>
+          <p className={`mt-8 text-4xl font-black tracking-tight break-all ${balanceCardAmountClass(gram)}`}>{gram}</p>
+          <p className="mt-1 text-sm font-semibold text-muted break-all">{gramExact ? `Exact: ${formatXrayExact(gramExact)} GRAM · Toncenter` : "Balance Unknown right now — not zero"}</p>
           <p className="mt-5 font-mono text-xs break-all">{result.address}</p>
           <button type="button" onClick={() => void copyTextNow(result.address).then(setCopied)} className="mt-2 flex min-h-11 items-center gap-2 font-bold text-[#e0b86a]"><Copy className="size-4" />{copied ? "Copied" : "Copy address"}</button>
           <p className="text-xs font-semibold text-muted">Read-only · nothing to connect. This may be a contract, pool or exchange address, not a personal wallet.</p>
@@ -88,8 +89,9 @@ export function TonXrayView() {
         : result.jettons.known.length ? <ul className="mt-3 divide-y divide-[#e0b86a]/20">
             {result.jettons.known.map((r) => <li key={r.id} className="py-3">
               <a className="block" href={`/jetton-check?address=${encodeURIComponent(r.master)}`}>
-                <span className="flex items-baseline justify-between gap-3"><strong>{r.symbol}</strong><span className="font-black">{r.amount}</span></span>
+                <span className="flex flex-wrap items-baseline justify-between gap-x-3"><strong>{r.symbol}</strong><span className="font-black break-all">{formatXrayAmount(r.amount)}</span></span>
                 <span className="text-sm text-muted">{r.name}</span>
+                {formatXrayAmount(r.amount).startsWith("≈") ? <span className="block text-xs font-semibold text-muted break-all">Exact: {formatXrayExact(r.amount)}</span> : null}
                 <span className="block font-mono text-xs break-all text-muted">{r.master}</span>
               </a></li>)}
           </ul>
@@ -98,13 +100,14 @@ export function TonXrayView() {
 
       <section className={card}>
         <h2 className="text-xl font-extrabold">Other tokens — unverified</h2>
-        <p className="mt-1 text-sm text-muted">Anyone can create a token with any name, including a fake USDT. The contract is the only identity, and amounts are raw units.</p>
+        <p className="mt-1 text-sm text-muted">Anyone can create a token with any name, including a fake USDT. The contract is the only identity, and amounts are exact raw units, because a token can lie about its decimals.</p>
         {!result.jettons ? <p className="mt-3 font-semibold">Unknown right now.</p> : <>
           <p className="mt-3 font-bold">{result.jettons.otherTotal} found{result.jettons.scamFlagged ? ` · ${result.jettons.scamFlagged} flagged as scam by the indexer` : ""}{result.jettons.truncated ? " · first 100 token wallets only, list may be incomplete" : ""}{result.jettons.otherTotal > result.jettons.other.length ? ` · showing ${result.jettons.other.length}` : ""}</p>
           <ul className="mt-2 divide-y divide-[#e0b86a]/20">
             {result.jettons.other.map((r) => { const friendly = friendlyTonAddress(r.master); return <li key={r.master} className="py-3">
-              <span className="flex items-baseline justify-between gap-3"><strong className="min-w-0 truncate">{r.symbol ?? "Unknown token"}</strong><span className="font-mono text-xs break-all text-right">{r.units}</span></span>
-              {r.name ? <span className="block text-sm text-muted">{r.name}</span> : null}
+              <strong className="block break-words">{r.symbol ?? r.name ?? "Unnamed token"}</strong>
+              {r.symbol && r.name && r.name !== r.symbol ? <span className="block text-sm text-muted break-words">{r.name}</span> : null}
+              <span className="block font-bold break-all">{formatXrayExact(r.units)} <span className="text-xs font-semibold text-muted">raw units</span></span>
               {r.indexerScam ? <span className="block text-sm font-black text-red-300">Flagged as scam by the indexer</span> : null}
               <span className="block font-mono text-xs break-all text-muted">{r.master}</span>
               {friendly ? <a className="mt-1 inline-flex min-h-11 items-center font-bold text-[#e0b86a]" href={`/jetton-check?address=${encodeURIComponent(friendly)}`}>Jetton Check</a> : null}
@@ -118,7 +121,7 @@ export function TonXrayView() {
         : txs === null ? <><p className="mt-3 font-semibold">Activity Unknown right now.</p><button type="button" onClick={() => void loadActivity()} className="min-h-11 font-black text-[#e0b86a]">Try again</button></>
         : txs.length ? <ul className="mt-3 divide-y divide-[#e0b86a]/20">{txs.map((t) => <li key={t.hash} className="py-3">
             <a href={`https://tonviewer.com/transaction/${t.hash}`} target="_blank" rel="noreferrer" className="block">
-              <span className="flex justify-between gap-3"><strong>{t.direction === "in" ? "Received" : t.direction === "out" ? "Sent" : "Other"}</strong><span className="font-black">{formatTon(t.amountNano)} GRAM</span></span>
+              <span className="flex flex-wrap justify-between gap-x-3"><strong>{t.direction === "in" ? "Received" : t.direction === "out" ? "Sent" : "Other"}</strong><span className="font-black break-all">{formatXrayAmount(formatTon(t.amountNano))} GRAM</span></span>
               <span className="text-sm text-muted">{new Date(t.utime * 1000).toLocaleString()}</span>
               {t.counterparty ? <span className="block font-mono text-xs break-all text-muted">{t.counterparty}</span> : null}
             </a></li>)}</ul>
