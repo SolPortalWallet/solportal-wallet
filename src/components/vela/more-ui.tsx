@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { imageRetryDelayMs, imageRetrySrc } from "@/lib/vela/image-retry";
@@ -130,11 +130,16 @@ export function PageBar({ title, right, onBack, backDisabled = false }: { title:
   );
 }
 
-export function SettingsGroup({ title, children }: { title: string; children: ReactNode }) {
+/** Web More opts in per group; Telegram and every other caller keep the exact default rows. */
+const SettingsEmphasis = createContext(false);
+
+export function SettingsGroup({ title, emphasis = false, children }: { title: string; emphasis?: boolean; children: ReactNode }) {
   return (
     <section className="mt-6">
-      <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">{title}</h2>
-      <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">{children}</ul>
+      <h2 className={`mb-2 px-1 font-mono text-[11px] tracking-[0.14em] uppercase ${emphasis ? "font-semibold text-[#e0b86a]" : "text-muted"}`}>{title}</h2>
+      <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
+        <SettingsEmphasis.Provider value={emphasis}>{children}</SettingsEmphasis.Provider>
+      </ul>
     </section>
   );
 }
@@ -161,6 +166,7 @@ export function SettingsRow({
   danger?: boolean;
   chevron?: boolean;
 }) {
+  const emphasis = useContext(SettingsEmphasis);
   return (
     <li className="group relative">
       <button
@@ -170,8 +176,8 @@ export function SettingsRow({
       >
         <IconTile icon={icon} tone={tone} art={art} />
         <span className="min-w-0 flex-1">
-          <span className={`block text-[15px] leading-tight font-medium ${danger ? "text-danger" : ""}`}>{title}</span>
-          {subtitle ? <span className="mt-0.5 block truncate text-xs text-muted">{subtitle}</span> : null}
+          <span className={`block leading-tight ${emphasis ? "text-base font-semibold" : "text-[15px] font-medium"} ${danger ? "text-danger" : ""}`}>{title}</span>
+          {subtitle ? <span className={`mt-0.5 block text-xs ${emphasis ? "leading-snug font-medium text-fg/70" : "truncate text-muted"}`}>{subtitle}</span> : null}
         </span>
         {value !== undefined && value !== null ? (
           <span className="max-w-[40%] shrink-0 truncate text-sm text-muted tabular-nums">{value}</span>
