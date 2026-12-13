@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** Browser side of /api/ton-jettons. Any failure leaves both parts null (unavailable, never zero). */
+/** Browser side of /api/ton-jettons. Any failure leaves every part null (unavailable, never zero). */
 import { parseClientTonJettons, type TonJettonsReply } from "@/lib/vela/ton-jettons";
 
 export async function fetchTonJettons(
@@ -11,9 +11,9 @@ export async function fetchTonJettons(
       cache: "no-store",
       signal,
     });
-    if (!res.ok) return { other: null, history: null };
+    if (!res.ok) return { other: null, history: null, pinned: null };
     return parseClientTonJettons(await res.json());
   } catch {
-    return { other: null, history: null };
+    return { other: null, history: null, pinned: null };
   }
 }

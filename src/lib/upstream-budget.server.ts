@@ -105,7 +105,7 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * defaults are fractions of the shared budget, not new upstream facts: a third
  * of the minute (60 of 180, audit 2026-12-12: two IPs could spend the old
  * half-share minute; review 2026-12-13: an uncached cold Home is 27 units
- * with NOT/DOGS balances on demand only, and cold Home + trade prepare +
+ * with NOT/DOGS display balances riding the jettons read, and cold Home + trade prepare +
  * execute + one charged retry is 57 of 60, tested against TONCENTER_COST — one
  * person still fits, with little to spare) and a twentieth
  * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs. Tune with

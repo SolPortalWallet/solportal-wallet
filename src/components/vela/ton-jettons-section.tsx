@@ -7,22 +7,20 @@ import { useTonContacts } from "@/components/vela/ton-contacts";
 import { tonContactFor } from "@/lib/vela/ton-contacts";
 
 /**
- * Read-only jettons on TON Home, below the pinned USDT row. Two collapsed sections:
+ * Read-only jettons on TON Home. Two collapsed sections:
  * pinned-jetton activity (indexer-derived, labelled as such) and "Other tokens —
  * unverified" discovery. Unverified rows have no Send/Swap button, no price and no
  * USD total, and show raw units plus the full master address, because a copycat
  * controls its own name, symbol and decimals. Unavailable is said plainly, never 0.
  */
-export function TonJettonsSection({
-  address,
-  refreshKey,
-}: {
-  address: string;
-  refreshKey: string;
-}) {
-  const contacts = useTonContacts();
+/**
+ * The one delayed /api/ton-jettons read, owned by Home so the collapsed
+ * sections and the Market rows' NOT/DOGS holdings share it — no second call.
+ */
+export function useTonJettons(address: string | null, refreshKey: string): TonJettonsReply | undefined {
   const [data, setData] = useState<{ key: string; reply: TonJettonsReply } | null>(null);
   useEffect(() => {
+    if (!address) return;
     const ctrl = new AbortController();
     const k = `${address}|${refreshKey}`;
     // Collapsed and non-essential, so it goes last: at mount its two unpaced
@@ -35,7 +33,11 @@ export function TonJettonsSection({
     }, 3_500);
     return () => { window.clearTimeout(timer); ctrl.abort(); };
   }, [address, refreshKey]);
-  const reply = data?.key === `${address}|${refreshKey}` ? data.reply : undefined;
+  return data?.key === `${address}|${refreshKey}` ? data.reply : undefined;
+}
+
+export function TonJettonsSection({ reply }: { reply: TonJettonsReply | undefined }) {
+  const contacts = useTonContacts();
   if (reply === undefined) return null;
   const { other, history } = reply;
   if (other === null && history === null)

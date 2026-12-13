@@ -23,9 +23,11 @@ import {
   MAX_JETTON_HISTORY,
   MAX_OTHER_JETTONS,
   parseOtherJettons,
+  parsePinnedJettonHoldings,
   parsePinnedJettonTransfers,
   type JettonTransfer,
   type OtherJetton,
+  type PinnedJettonHoldings,
 } from "@/lib/vela/ton-jettons";
 
 const TIMEOUT_MS = 6_000;
@@ -36,8 +38,11 @@ export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<strin
 export type TonJettonsServerReply = {
   other: OtherJetton[] | null;
   history: JettonTransfer[] | null;
+  /** Non-zero NOT/DOGS display balances from the same wallets answer; no extra read. */
+  pinned: PinnedJettonHoldings | null;
   at: number;
 };
+type TonJettonsParts = Omit<TonJettonsServerReply, "at">;
 
 async function toncenterV3(deps: Deps, path: string): Promise<unknown | null> {
   const f = deps.fetch ?? fetch;
@@ -57,13 +62,16 @@ async function toncenterV3(deps: Deps, path: string): Promise<unknown | null> {
 export async function fetchTonJettons(
   address: string,
   deps: Deps = {},
-): Promise<{ other: OtherJetton[] | null; history: JettonTransfer[] | null }> {
+): Promise<TonJettonsParts> {
   const owner = encodeURIComponent(address);
   const wallets = await toncenterV3(
     deps,
     `jetton/wallets?owner_address=${owner}&exclude_zero_balance=true&limit=100&offset=0`,
   );
   const other = wallets === null ? null : parseOtherJettons(wallets, address, MAX_OTHER_JETTONS);
+  // Same answer, second parser: NOT/DOGS display holdings cost no extra
+  // Toncenter call and no extra budget charge.
+  const pinned = wallets === null ? null : parsePinnedJettonHoldings(wallets, address);
   // History only for pinned masters, formatted with registry decimals in the UI.
   // If any pinned read fails the whole history is unavailable rather than partial.
   let history: JettonTransfer[] | null = [];
@@ -87,12 +95,12 @@ export async function fetchTonJettons(
     );
     history = history.slice(0, MAX_JETTON_HISTORY);
   }
-  return { other, history };
+  return { other, history, pinned };
 }
 
 const cache = new Map<
   string,
-  { at: number; reply: { other: OtherJetton[] | null; history: JettonTransfer[] | null } }
+  { at: number; reply: TonJettonsParts }
 >();
 export function clearTonJettonsCache(): void {
   cache.clear();
@@ -116,7 +124,7 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
     ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + PINNED_JETTONS.length, process.env, ip),
   ]);
   if (!rate.ok)
-    return json({ other: null, history: null, at: now } satisfies TonJettonsServerReply);
+    return json({ other: null, history: null, pinned: null, at: now } satisfies TonJettonsServerReply);
   // Three pinned entries = four sequential reads; space them past anonymous
   // Toncenter's 1 rps window (#216 pacing, no retries so the budget charge
   // above stays exact — a 429 still reads unavailable, never a loop).

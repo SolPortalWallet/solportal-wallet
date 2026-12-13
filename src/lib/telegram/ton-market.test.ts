@@ -151,7 +151,7 @@ describe("telegram expanded TON market", () => {
     assert.equal(jettons.length, 2);
     assert.equal(jettons[0]?.priceUsd, 0.0000000051); // most liquid pool
     assert.equal(jettons[0]?.rank, 0); // earlier source rank
-    assert.equal(telegramMarketCoins(jettons, "ton").length, 2);
+    assert.equal(telegramMarketCoins(jettons, "ton").length, 5); // 2 feed rows + the 3 pinned tradable rows
     assert.equal(searchTelegramMarket(jettons, EQ)[0]?.address, UQ); // any encoding finds it
     assert.equal(searchTelegramMarket(jettons, RAW).length, 1);
   });
