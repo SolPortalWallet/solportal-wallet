@@ -84,6 +84,16 @@ export const tonSendApi: TonSendApi = async (body) => {
 
 /** Plain words for the provably-not-sent budget denial. A later attempt re-reviews and re-signs; nothing here resends. */
 export const TON_NOT_SENT_MESSAGE = "Too many TON requests right now. Nothing was sent — wait a minute, then try again.";
+/** Plain words for the explicit upstream refusal ("rejected" in broadcastTonBoc): nothing was sent. Same text as before. */
+export const TON_REJECTED_MESSAGE = "TON refused the message. Nothing was sent.";
+
+/**
+ * Optional pre-broadcast hook for execute callers. Called at most once, with exactly the
+ * seqno and validUntil that were signed, after every pre-broadcast check and immediately
+ * before the one broadcast. A throw (or rejection) aborts before broadcast: nothing is sent.
+ * It sees nothing else (no body, recipient, amount or key) and changes nothing that is signed.
+ */
+export type TonBeforeBroadcast = (signed: { seqno: number; validUntil: number }) => void | Promise<void>;
 
 /**
  * One broadcast attempt, never retried. "not_sent" only for the server's
@@ -174,7 +184,7 @@ export function endTonSend(): void {
  * never be resent on this evidence.
  */
 export async function executeTonTransfer(
-  input: TonTransferInput & { expectedState?: TonWalletState; onPhase?: (phase: TonTransferPhase) => void },
+  input: TonTransferInput & { expectedState?: TonWalletState; onPhase?: (phase: TonTransferPhase) => void; beforeBroadcast?: TonBeforeBroadcast },
   deps: TonTransferDeps = {},
 ): Promise<TonTransferResult> {
   if (inFlight) throw new Error("A TON send is already in progress. Nothing was sent.");
@@ -206,12 +216,13 @@ export async function executeTonTransfer(
     if (signed.from !== input.from) throw new Error("Wallet mismatch. Nothing was sent.");
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    await input.beforeBroadcast?.({ seqno: state.seqno, validUntil }); // the values just signed; a throw stops here
     input.onPhase?.("sending");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // A lost answer may still have landed: poll below, never resend. Only the
     // structured budget denial is provably not sent, and it stops cleanly.
     if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
-    if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
+    if (outcome === "rejected") throw new Error(TON_REJECTED_MESSAGE);
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     for (;;) {
       const c = (await api({ action: "confirm", address: input.from, baselineLt: state.lastLt }).catch(() => ({ seqno: null, txs: [], windowComplete: false }))) as { seqno: number | null; txs: TonLandedTx[]; windowComplete?: boolean };

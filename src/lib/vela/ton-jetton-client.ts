@@ -12,7 +12,7 @@ import {
   tonConfirmation, tonMatchingTx, tonValidUntil, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 import { USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, usdtBalanceCheck, usdtConfirmation } from "@/lib/vela/ton-jetton";
-import { TON_NOT_SENT_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
+import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi, type SignedTonMessage, type TonBeforeBroadcast, type TonSendApi, type TonTransferPhase, type TonWalletState } from "@/lib/vela/ton-send-client";
 
 export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
 
@@ -83,7 +83,7 @@ export async function prepareUsdtTransfer(
 export type UsdtResult = { status: "confirmed"; hash: string } | { status: "failed" | "expired" | "unknown" };
 
 export async function executeUsdtTransfer(
-  input: { from: string; destination: string; amountUnits: bigint; comment?: string | null; expectedState?: TonWalletState; onPhase?: (p: TonTransferPhase) => void },
+  input: { from: string; destination: string; amountUnits: bigint; comment?: string | null; expectedState?: TonWalletState; onPhase?: (p: TonTransferPhase) => void; beforeBroadcast?: TonBeforeBroadcast },
   deps: UsdtDeps = {},
 ): Promise<UsdtResult> {
   if (!beginTonSend()) throw new Error("A TON send is already in progress. Nothing was sent.");
@@ -106,12 +106,13 @@ export async function executeUsdtTransfer(
     if (signed.from !== input.from) throw new Error("Wallet mismatch. Nothing was sent.");
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    await input.beforeBroadcast?.({ seqno: state.seqno, validUntil }); // the values just signed; a throw stops here
     input.onPhase?.("sending");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // Provably not sent (server budget denied it before Toncenter): a clean
     // refusal, never the ambiguous unknown a lost/upstream answer gets.
     if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
-    if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
+    if (outcome === "rejected") throw new Error(TON_REJECTED_MESSAGE);
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     // Jetton credit is asynchronous: allow well past outer expiry before calling unknown.
     const deadline = validUntil + 180;

@@ -12,13 +12,16 @@
  * existing parseTonAmount / parseUsdtAmount; no floats. The keypad is the shared AmountKeypad
  * from the buy screen; all flow rules (wallet switch reset, unknown-outcome lock, busy
  * navigation, review invalidation) live in lib/vela/ton-send-flow.ts. An unknown outcome is
- * persisted per wallet (lib/vela/ton-send-lock.ts, localStorage on this device) and blocks
- * that wallet's sends until Refresh reads its seqno past the signed one. No network read happens on open: the
+ * persisted per wallet (lib/vela/ton-send-lock.ts, localStorage on this device), written before
+ * the broadcast, and blocks that wallet's sends until Refresh proves the signed message can no
+ * longer land (seqno past it, or chain time past its validUntil). A lock this device can't read
+ * is cleared only through the explicit recovery below (check activity, then acknowledge that a
+ * duplicate send is possible). No network read happens on open: the
  * balances and any USD price come in as props from state the app already holds, and USD is
  * hidden without a real price (USDT is never assumed to be $1). No analytics, no logging.
  */
 import { useEffect, useReducer, useState, type ReactNode } from "react";
-import { ArrowLeft, Info, Lock, TriangleAlert } from "lucide-react";
+import { ArrowLeft, ExternalLink, Info, Lock, TriangleAlert } from "lucide-react";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { formatTon } from "@/lib/vela/ton-parse";
 import { TON_SEND_CAP_TON, checkTonComment } from "@/lib/vela/ton-send";
@@ -32,7 +35,8 @@ import {
   sendMax, tonSendGate, usdValue, usdtGasState, type SendAsset, type SendBalances,
 } from "@/lib/vela/ton-send-rules";
 import {
-  canClose, canLeave, initialSendState, runPrepare, runRefresh, runSend, sendBlock, sendReducer, toReady, type SendDeps,
+  DUPLICATE_ACK_TEXT, canClose, canLeave, initialSendState, lockOpen, runCheckActivity, runPrepare, runRecover, runRefresh, runSend,
+  sendBlock, sendReducer, toReady, type SendDeps,
 } from "@/lib/vela/ton-send-flow";
 import { tonSendLocks } from "@/lib/vela/ton-send-lock";
 import { AmountKeypad } from "@/components/vela/amount-keypad";
@@ -48,10 +52,12 @@ const REAL_DEPS: SendDeps = {
   inFlight: tonTransferInFlight,
   errText: mainnetErrText,
   lock: tonSendLocks,
-  // The existing /api/ton-send state read (no destination): seqno, or a throw when unreadable.
-  readSeqno: async (from) => {
-    const r = (await tonSendApi({ action: "state", address: from })) as { seqno?: unknown } | null;
-    return typeof r?.seqno === "number" && Number.isSafeInteger(r.seqno) && r.seqno >= 0 ? r.seqno : null;
+  // The existing /api/ton-send state read (no destination): seqno + the chain's syncUtime, or a throw when unreadable.
+  readState: async (from) => {
+    const r = (await tonSendApi({ action: "state", address: from })) as { seqno?: unknown; syncUtime?: unknown } | null;
+    if (typeof r?.seqno !== "number" || !Number.isSafeInteger(r.seqno) || r.seqno < 0) return null;
+    const syncUtime = typeof r.syncUtime === "number" && Number.isSafeInteger(r.syncUtime) && r.syncUtime > 0 ? r.syncUtime : null;
+    return { seqno: r.seqno, syncUtime };
   },
   // Module-level, so it also spans a remount mid-attempt.
   gate: { held: false },
@@ -129,12 +135,12 @@ function Frame({ title, onBack, backLabel, children, footer, backDisabled = fals
 }
 
 function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPrice, onDone, onClose }: TonSendScreenProps & { from: string }) {
-  const [stored, dispatch] = useReducer(sendReducer, undefined, () => initialSendState(from, initialAsset, REAL_DEPS.lock.read(from).locked));
+  const [stored, dispatch] = useReducer(sendReducer, undefined, () => initialSendState(from, initialAsset, lockOpen(REAL_DEPS.lock.read(from))));
   // A wallet switch resets recipient, amount, review, result and error, and opens on that
   // wallet's persisted unknown-send lock if it has one. The render below never shows the old
   // wallet's state, even for the one frame before the reset.
-  useEffect(() => { dispatch({ type: "wallet", from, locked: REAL_DEPS.lock.read(from).locked }); }, [from]);
-  const s = stored.from === from ? stored : initialSendState(from, stored.asset, REAL_DEPS.lock.read(from).locked);
+  useEffect(() => { dispatch({ type: "wallet", from, locked: lockOpen(REAL_DEPS.lock.read(from)) }); }, [from]);
+  const s = stored.from === from ? stored : initialSendState(from, stored.asset, lockOpen(REAL_DEPS.lock.read(from)));
   // The existing in-flight flag has no subscription; re-read it on a light tick (no network).
   const [, tick] = useState(0);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 1500); return () => clearInterval(t); }, []);
@@ -159,13 +165,30 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
 
   if (s.result) return (
     <Frame title="Send" onBack={onClose} backLabel="Close" backDisabled={s.unknown ? !canClose(s) : !leave} footer={
-      s.unknown
-        ? <button type="button" className={goldButton} disabled={Boolean(busy)} onClick={() => void runRefresh(s, from, REAL_DEPS, dispatch, onDone)} data-testid="ton-send-refresh">{busy ?? "Refresh TON activity"}</button>
-        : <button type="button" className={ghostButton} onClick={onClose}>Done</button>
+      s.unknown && s.corrupt
+        ? <button type="button" className={goldButton} disabled={Boolean(busy) || !s.activityChecked || !s.duplicateAck} onClick={() => void runRecover(s, from, REAL_DEPS, dispatch, onDone)} data-testid="ton-send-recover">{busy ?? "Clear this wallet's send record"}</button>
+        : s.unknown
+          ? <button type="button" className={goldButton} disabled={Boolean(busy)} onClick={() => void runRefresh(s, from, REAL_DEPS, dispatch, onDone)} data-testid="ton-send-refresh">{busy ?? "Refresh TON activity"}</button>
+          : <button type="button" className={ghostButton} onClick={onClose}>Done</button>
     }>
       <div className={`mx-4 mt-6 rounded-card p-5 ${gold}`}>
         <p className="text-base text-pretty" data-testid="ton-send-screen-result">{s.result}</p>
       </div>
+      {s.unknown && s.corrupt ? (
+        <div className="mx-4 mt-3 space-y-3" data-testid="ton-send-recovery">
+          <Warn testId="ton-send-recovery-warning">This device&apos;s record of the earlier send can&apos;t be read, so TON can&apos;t tell us whether it landed. Check your TON activity for this wallet before clearing it.</Warn>
+          {/* The existing activity path: Home refetches balance + activity (onDone) and the wallet's explorer page opens, as on TON Home. */}
+          <a href={`https://tonviewer.com/${from}`} target="_blank" rel="noreferrer" onClick={() => runCheckActivity(s, from, dispatch, onDone)}
+            className={ghostButton} data-testid="ton-send-check-activity">
+            Check TON activity <ExternalLink className="ml-1 size-4" aria-hidden />
+          </a>
+          <label className={`flex gap-3 rounded-control p-3 text-sm text-pretty ${gold} ${s.activityChecked ? "" : "opacity-40"}`}>
+            <input type="checkbox" className="mt-0.5 size-4 shrink-0" disabled={!s.activityChecked || Boolean(busy)} checked={s.duplicateAck}
+              onChange={(e) => dispatch({ type: "duplicate_ack", from, value: e.target.checked })} data-testid="ton-send-duplicate-ack" />
+            <span>{DUPLICATE_ACK_TEXT}</span>
+          </label>
+        </div>
+      ) : null}
       {s.unknown && s.error ? <p className="mx-4 mt-3 text-sm text-pretty text-danger" role="alert" data-testid="ton-send-error">{s.error}</p> : null}
     </Frame>
   );
