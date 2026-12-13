@@ -156,3 +156,15 @@ test("fake depth cannot hide FDV, one-pool or whale risk", () => {
   assert.equal(whaleInsight(d).estimate, null);
   assert.match(whaleInsight(d).estimateWithheld!, /larger than the biggest pool/);
 });
+
+test("Trap Map: official USDC controls are issuer info, fake USDC stays unknown", () => {
+  const shape = { name: "USD Coin", symbol: "USDC", coingeckoCoinId: "usd-coin", mintAuthority: "yes" as const, freezeAuthority: "yes" as const, isHoneypot: "unknown" as const };
+  const real = trapMap(data({ ...shape, address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }), NOW).find((x) => x.key === "controls")!;
+  assert.equal(real.status, "info");
+  assert.match(real.detail, /Circle can mint and freeze/);
+  assert.match(real.detail, /missing, not answered/);
+  const fake = trapMap(data(shape), NOW).find((x) => x.key === "controls")!;
+  assert.deepEqual([fake.status, fake.headline], ["unknown", "Honeypot unknown"]);
+  const unread = trapMap(data({ ...shape, address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", mintCheck: null }), NOW).find((x) => x.key === "controls")!;
+  assert.equal(unread.status, "unknown");
+});

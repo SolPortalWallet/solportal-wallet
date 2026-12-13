@@ -115,6 +115,27 @@ export type TokenCheckResponse = {
   disclaimer: string;
 };
 
+/**
+ * Circle's official Solana USDC mint (developers.circle.com/stablecoins/usdc-contract-addresses).
+ * Identity is this exact, case-sensitive mint only — never a symbol, name or CoinGecko id,
+ * so a fake "USDC" gets nothing from it.
+ */
+export const OFFICIAL_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+export const isOfficialUsdc = (d: TokenCheckData): boolean => d.address === OFFICIAL_USDC_MINT;
+
+/**
+ * CoinGecko returns no honeypot answer for official USDC (seen live 2026-12-13), which made
+ * the plain SOL -> USDC swap say "Be careful" for that one missing field. The gap is excused
+ * only for the exact Circle mint whose mint account was actually read as an ordinary SPL mint
+ * with no risks or unchecked extensions. This is not a whitelist and not a safe claim:
+ * coverage still lists the honeypot check as missing, a "yes" answer still dangers, Circle's
+ * mint/freeze controls are still stated, and every other missing or bad check still warns.
+ */
+export function officialUsdcHoneypotGap(d: TokenCheckData): boolean {
+  return isOfficialUsdc(d) && d.isHoneypot !== "yes" && d.isHoneypot !== "no" &&
+    d.mintCheck?.program === "spl-token" && d.mintCheck.risks.length === 0 && d.mintCheck.unchecked.length === 0;
+}
+
 export const TOKEN_CHECK_DISCLAIMER = "A quick safety check from public market data, not financial advice. A token can look fine and still lose value.";
 
 export const LEVEL_LABEL: Record<TokenCheckLevel, string> = {
@@ -348,6 +369,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const add = (key: string, severity: ReasonSeverity, title: string, detail: string) => reasons.push({ key, severity, title, detail });
   // Listed on CoinGecko with its own coin page: issuer controls (like USDC's) are expected, not a red flag.
   const listed = Boolean(d.coingeckoCoinId);
+  const officialUsdc = isOfficialUsdc(d);
   const name = d.symbol ?? "this token";
 
   const hasAnything = d.pools.length > 0 || d.mintAuthority !== null || d.holderCount !== null || d.top10Pct !== null || d.gtScore !== null;
@@ -362,6 +384,11 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
 
   if (d.isHoneypot === "yes") {
     add("honeypot", "danger", "Flagged as a possible honeypot", "Honeypot tokens let you buy but block you from selling. You could be stuck with it.");
+  }
+
+  const honeypotGap = officialUsdcHoneypotGap(d);
+  if (honeypotGap) {
+    add("official-usdc", "info", "Official Circle USDC mint", "This is Circle's exact Solana USDC mint, and its mint account read as an ordinary SPL mint. CoinGecko did not answer its honeypot check, so that missing field alone is not treated as a warning here. That is identity, not a safety guarantee.");
   }
 
   // Token-2022 extensions read from the mint account itself (audit M-A1): a
@@ -409,13 +436,13 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
 
   // Mint / freeze authority (who can create more tokens or freeze balances).
   if (d.mintAuthority === "yes") {
-    if (listed) add("mint", "info", "Issuer can create more tokens", "The mint authority is still on. That's normal for stablecoins and company-run tokens, but it means supply can grow.");
+    if (listed || officialUsdc) add("mint", "info", "Issuer can create more tokens", "The mint authority is still on. That's normal for stablecoins and company-run tokens, but it means supply can grow.");
     else add("mint", "danger", "Mint authority still on", "Someone can still create more of this token at any time, which can crash its price.");
   } else if (d.mintAuthority === "no") {
     add("mint", "good", "Supply is fixed", "The mint authority is off, so nobody can create more of this token.");
   }
   if (d.freezeAuthority === "yes") {
-    if (listed) add("freeze", "info", "Issuer can freeze accounts", "The freeze authority is on, as with regulated stablecoins. The issuer could freeze your balance.");
+    if (listed || officialUsdc) add("freeze", "info", "Issuer can freeze accounts", officialUsdc ? "Circle's freeze authority is on. Circle could freeze your USDC balance." : "The freeze authority is on, as with regulated stablecoins. The issuer could freeze your balance.");
     else add("freeze", "danger", "Freeze authority still on", "The creator can freeze your tokens so you can't sell or move them.");
   }
 
@@ -490,11 +517,12 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   }
 
   const coverage = tokenCheckCoverage(d);
-  if (coverage.missing.length) {
+  const missing = honeypotGap ? coverage.missing.filter((m) => m !== "honeypot check") : coverage.missing;
+  if (missing.length) {
     add(
       "coverage",
       "warn",
-      `Missing core data: ${coverage.missing.join(", ")}`,
+      `Missing core data: ${missing.join(", ")}`,
       "Not every core check could be read (CoinGecko market data and the Solana mint account), so Token Check will not give this an unqualified Looks OK.",
     );
   }

@@ -21,6 +21,8 @@ import {
   crediblePoolSelection,
   estimatedExit,
   firstPoolAt,
+  isOfficialUsdc,
+  officialUsdcHoneypotGap,
   pctText,
   tokenCheckCoverage,
   totalLiquidity,
@@ -92,14 +94,14 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   let controls: TrapDimension;
   if (d.isHoneypot === "yes") controls = dim("controls", "Controls", "danger", "Possible honeypot", "CoinGecko flagged a possible honeypot.");
   else if (extensionDanger) controls = dim("controls", "Controls", "danger", extensionDanger.title, extensionDanger.detail);
-  else if (!listed && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
+  else if (!listed && !isOfficialUsdc(d) && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
     controls = dim("controls", "Controls", "danger", d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on" : "Freeze on", "Someone still holds a powerful control.");
   else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint or freeze authority was not returned.");
-  else if (d.isHoneypot !== "no") controls = dim("controls", "Controls", "unknown", "Honeypot unknown", "CoinGecko did not answer the honeypot check.");
+  else if (d.isHoneypot !== "no" && !officialUsdcHoneypotGap(d)) controls = dim("controls", "Controls", "unknown", "Honeypot unknown", "CoinGecko did not answer the honeypot check.");
   else if (!d.mintCheck || d.mintCheck.unchecked.length)
     controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");
   else if (extensionWarn) controls = dim("controls", "Controls", "caution", extensionWarn.title, extensionWarn.detail);
-  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", "Listed token; mint or freeze authority remains on.");
+  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", isOfficialUsdc(d) ? `Official Circle USDC mint; ${d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Circle can mint and freeze" : d.freezeAuthority === "yes" ? "Circle can freeze" : "Circle can mint"}.${officialUsdcHoneypotGap(d) ? " CoinGecko's honeypot field is missing, not answered." : ""}` : "Listed token; mint or freeze authority remains on.");
   else
     controls = dim(
       "controls",

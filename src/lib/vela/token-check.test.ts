@@ -381,3 +381,39 @@ test("mint check: ordinary SPL passes, Token-2022 controls score, unknown extens
   assert.deepEqual(future.unchecked, ["someFutureExtension"]);
   assert.equal(buildVerdict(data({ mintCheck: future }), NOW).level, "careful", "unchecked is missing core data, never safe");
 });
+
+test("official USDC: exact mint only, missing honeypot field alone is not Be careful", () => {
+  const usdc = (over: Partial<TokenCheckData> = {}) => data({
+    address: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", name: "USD Coin", symbol: "USDC",
+    coingeckoCoinId: "usd-coin", mintAuthority: "yes", freezeAuthority: "yes", isHoneypot: "unknown", ...over,
+  });
+  for (const isHoneypot of ["unknown", null] as const) {
+    const v = buildVerdict(usdc({ isHoneypot }), NOW);
+    assert.equal(v.level, "ok", String(isHoneypot));
+    assert.ok(!v.reasons.some((r) => r.key === "coverage"));
+    assert.equal(v.reasons[0].key, "official-usdc", "compact swap panel names the exact mint first");
+    assert.ok(v.reasons.some((r) => r.key === "official-usdc" && r.severity === "info" && /not a safety guarantee/.test(r.detail)));
+    assert.ok(v.reasons.some((r) => r.key === "freeze" && /Circle could freeze/.test(r.detail)));
+    // Coverage stays truthful: the field really is missing.
+    assert.ok(tokenCheckCoverage(usdc({ isHoneypot })).missing.includes("honeypot check"));
+  }
+  // Fake USDC by symbol/name/CoinGecko id, and a case-changed mint, get nothing.
+  for (const address of ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "epjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"]) {
+    const v = buildVerdict(usdc({ address }), NOW);
+    assert.equal(v.level, "careful", address);
+    assert.ok(v.reasons.some((r) => r.key === "coverage" && /honeypot check/.test(r.title)));
+    assert.ok(!v.reasons.some((r) => r.key === "official-usdc"));
+  }
+  // Not a whitelist: a honeypot yes, unread mint, other missing data and bad pools/holders still bite.
+  assert.equal(buildVerdict(usdc({ isHoneypot: "yes" }), NOW).level, "high");
+  assert.equal(buildVerdict(usdc({ mintCheck: null }), NOW).level, "careful");
+  assert.equal(buildVerdict(usdc({ mintCheck: { program: "token-2022", extensions: [], risks: [], unchecked: [] } }), NOW).level, "careful");
+  const noAge = buildVerdict(usdc({ pools: [pool({ createdAt: null })] }), NOW);
+  assert.equal(noAge.level, "careful");
+  assert.match(noAge.reasons.find((r) => r.key === "coverage")!.title, /pool age/);
+  assert.doesNotMatch(noAge.reasons.find((r) => r.key === "coverage")!.title, /honeypot/);
+  assert.equal(buildVerdict(usdc({ pools: [pool({ liquidityUsd: 5_000 })] }), NOW).level, "high");
+  assert.equal(buildVerdict(usdc({ top10Pct: 80 }), NOW).level, "high");
+  // Exact mint keeps issuer controls as info even if CoinGecko drops the coin id.
+  assert.ok(!buildVerdict(usdc({ coingeckoCoinId: null }), NOW).reasons.some((r) => (r.key === "mint" || r.key === "freeze") && r.severity === "danger"));
+});
