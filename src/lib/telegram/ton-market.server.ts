@@ -1,54 +1,51 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram-only expanded TON Market feed (see ton-market.ts for why it exists and
- * why the web/dApp Market is untouched).
+ * Telegram-only TON Market feed (see ton-market.ts for the validation rules).
  *
- * Sources: the same free GeckoTerminal TON pools the shared feed already reads,
- * first page from that feed's own cache plus one extra page cached here, without
- * the Instaswap-swappable filter. STON.fi's free API was checked and not added:
- * it covers one DEX's assets and pools, while GeckoTerminal already aggregates
- * the TON DEXes this list needs, so a second upstream would add a failure mode
- * and a merge rule for no clear gain. Native TON comes from the shared feed, so
- * its price matches the rest of the app. When GeckoTerminal gives nothing, the
- * shared (shorter, filtered) TON list is the fallback; when that is empty too,
- * the last good answer is served stale, or unavailable is said out loud.
- *
- * No user input reaches an upstream URL: the tab is one of three fixed values,
- * the network slug and pages are constants. Server cache plus in-flight
- * de-duplication keep upstream calls to at most one extra page per tab per
- * cache window, however many people open Market.
+ * One budgeted GeckoTerminal pools/multi call for exactly the eight pinned
+ * DeDust pools in TRADABLE_JETTONS — no trending/discovery page, no user input
+ * in the URL, fewer upstream calls than the two pages this replaced. Native
+ * GRAM's price comes from the cached Instaswap catalog alone (the shared web
+ * feed would spend a trending call just for that row); its 24h stays an
+ * honest dash. The tab parameter is still accepted but TON has one pinned
+ * answer, so there is one cache entry. 120s cache, in-flight de-duplication,
+ * stale last-good when the pinned call gives nothing, unavailable said out
+ * loud otherwise. A 429 goes through the existing bounded transient retry,
+ * every attempt spends the shared GeckoTerminal budget, and a budget denial
+ * is not retried.
  */
-import { isMarketTab, type MarketTab } from "@/lib/vela/market-coins";
-import { geckoUrl, loadGeckoFirstPage, loadMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
-import { expandedTonJettons, nativeTonPoolAddress, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
+import { isMarketTab, type MarketCoin, type MarketTab } from "@/lib/vela/market-coins";
+import { loadNativeMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
+import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { pinnedTonJettons, telegramNativeTon, telegramTonMarketCoins } from "@/lib/telegram/ton-market";
 import { withTransientRetry } from "@/lib/retry-429.server";
+import { spendUpstream } from "@/lib/upstream-budget.server";
 
 const FEED_TTL_MS = 120_000;
-const PAGE_TTL_MS = 300_000;
-const FAIL_TTL_MS = 5_000;
+
+/** The only GeckoTerminal URL this feed ever fetches: local constants only. */
+export const PINNED_TON_POOLS_URL =
+  `https://api.geckoterminal.com/api/v2/networks/ton/pools/multi/${TRADABLE_JETTONS.map((e) => e.pool).join(",")}` +
+  "?include=base_token,quote_token";
 
 export type TelegramTonMarketDeps = {
-  firstPage: (tab: MarketTab) => Promise<unknown | null>;
-  secondPage: (tab: MarketTab) => Promise<unknown | null>;
-  shared: (tab: MarketTab) => Promise<MarketCoinFeed>;
+  pinnedPools: (url: string) => Promise<unknown | null>;
+  natives: () => Promise<MarketCoin[]>;
+  now?: () => number;
 };
 
-type Stamp<T> = { at: number; value: T };
-const feedCache = new Map<MarketTab, Stamp<MarketCoinFeed>>();
-const feedInflight = new Map<MarketTab, Promise<MarketCoinFeed>>();
-const pageCache = new Map<MarketTab, Stamp<unknown | null>>();
-const pageInflight = new Map<MarketTab, Promise<unknown | null>>();
+let feedCache: { at: number; value: MarketCoinFeed } | null = null;
+let feedInflight: Promise<MarketCoinFeed> | null = null;
 
 export function clearTelegramTonMarketCache(): void {
-  feedCache.clear();
-  feedInflight.clear();
-  pageCache.clear();
-  pageInflight.clear();
+  feedCache = null;
+  feedInflight = null;
 }
 
 async function getJson(url: string, timeoutMs = 5_000): Promise<unknown | null> {
   try {
     const res = await withTransientRetry(async () => {
+      if (!(await spendUpstream(url))) return new Response(null, { status: 403 }); // shared ceiling: no retry storm
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeoutMs);
       try { return await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } }); }
@@ -61,81 +58,51 @@ async function getJson(url: string, timeoutMs = 5_000): Promise<unknown | null> 
   }
 }
 
-/** Second GeckoTerminal TON page, cached longer than the feed: it only widens the list, prices refresh with page one. */
-function loadSecondPage(tab: MarketTab): Promise<unknown | null> {
-  const now = Date.now();
-  const hit = pageCache.get(tab);
-  if (hit && now - hit.at < (hit.value ? PAGE_TTL_MS : FAIL_TTL_MS)) return Promise.resolve(hit.value);
-  const running = pageInflight.get(tab);
-  if (running) return running;
-  const job = getJson(geckoUrl("ton", tab, 2))
-    .then((payload) => {
-      pageCache.set(tab, { at: Date.now(), value: payload });
-      return payload;
-    })
-    .finally(() => pageInflight.delete(tab));
-  pageInflight.set(tab, job);
-  return job;
-}
-
 const defaultDeps: TelegramTonMarketDeps = {
-  firstPage: (tab) => loadGeckoFirstPage("ton", tab),
-  secondPage: loadSecondPage,
-  shared: (tab) => loadMarketCoins("ton", tab),
+  pinnedPools: (url) => getJson(url),
+  natives: () => loadNativeMarketCoins("ton"),
 };
 
-async function build(tab: MarketTab, deps: TelegramTonMarketDeps): Promise<MarketCoinFeed> {
-  const [first, second, shared] = await Promise.all([
-    deps.firstPage(tab).catch(() => null),
-    deps.secondPage(tab).catch(() => null),
-    deps.shared(tab).catch(() => null),
+async function build(deps: TelegramTonMarketDeps): Promise<MarketCoinFeed> {
+  const [payload, natives] = await Promise.all([
+    deps.pinnedPools(PINNED_TON_POOLS_URL).catch(() => null),
+    deps.natives().catch(() => [] as MarketCoin[]),
   ]);
-  const pages = [first, second].filter((page) => page !== null);
-  const jettons = expandedTonJettons(pages);
-  const native = telegramNativeTon(shared?.coins ?? []);
-  if (jettons.length) {
-    return {
-      network: "ton",
-      tab,
-      coins: telegramTonMarketCoins(native, jettons, nativeTonPoolAddress(pages)),
-      networks: [],
-      updatedAt: Date.now(),
-      // Second page alone can be up to PAGE_TTL_MS old: never dress it as live.
-      stale: first === null,
-      unavailable: false,
-      sources: ["geckoterminal"],
-    };
-  }
-  // GeckoTerminal gave nothing usable: the shared filtered TON list is still real prices.
-  const fallback = shared ? telegramTonMarketCoins(native, shared.coins) : [];
-  if (shared && fallback.length) {
-    return { ...shared, network: "ton", tab, networks: [], coins: fallback };
-  }
-  return { network: "ton", tab, coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] };
+  const jettons = pinnedTonJettons(payload);
+  const coins = telegramTonMarketCoins(telegramNativeTon(natives), jettons);
+  return {
+    network: "ton",
+    tab: "trending",
+    coins,
+    networks: [],
+    updatedAt: Date.now(),
+    stale: false,
+    unavailable: coins.length === 0,
+    sources: jettons.length ? ["geckoterminal"] : [],
+  };
 }
 
 export async function loadTelegramTonMarket(tabRaw: string, deps: TelegramTonMarketDeps = defaultDeps): Promise<MarketCoinFeed> {
   const tab: MarketTab = isMarketTab(tabRaw) ? tabRaw : "trending";
-  const now = Date.now();
-  const hit = feedCache.get(tab);
-  if (hit && now - hit.at < FEED_TTL_MS) return hit.value;
-  const running = feedInflight.get(tab);
-  if (running) return running;
-  const job = build(tab, deps)
+  const withTab = (feed: MarketCoinFeed) => ({ ...feed, tab });
+  const now = deps.now ?? Date.now;
+  if (feedCache && now() - feedCache.at < FEED_TTL_MS) return withTab(feedCache.value);
+  if (feedInflight) return feedInflight.then(withTab);
+  const job = build(deps)
     .then((feed) => {
-      if (feed.unavailable) {
-        const last = feedCache.get(tab);
-        return last ? { ...last.value, stale: true } : feed;
+      // Nothing pinned came back (down, 429, budget): last good stale beats
+      // a native-only or empty answer dressed as live. A partial pinned
+      // answer is real and is cached; missing coins dash honestly.
+      if (!feed.coins.some((c) => !c.native)) {
+        if (feedCache) return { ...feedCache.value, stale: true };
+        return feed;
       }
-      if (!feed.stale) feedCache.set(tab, { at: Date.now(), value: feed }); // stale is shown, not held for the whole TTL
+      feedCache = { at: now(), value: feed };
       return feed;
     })
-    .catch(() => {
-      const last = feedCache.get(tab);
-      if (last) return { ...last.value, stale: true };
-      return { network: "ton", tab, coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] } satisfies MarketCoinFeed;
-    })
-    .finally(() => feedInflight.delete(tab));
-  feedInflight.set(tab, job);
-  return job;
+    .catch(() => feedCache ? { ...feedCache.value, stale: true }
+      : { network: "ton", tab: "trending" as MarketTab, coins: [], networks: [], updatedAt: Date.now(), stale: false, unavailable: true, sources: [] })
+    .finally(() => { feedInflight = null; });
+  feedInflight = job;
+  return job.then(withTab);
 }

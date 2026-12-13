@@ -182,7 +182,7 @@ describe("telegram market", () => {
   });
   it("pinned jettons are ordinary Market rows: real feed data or blank, never invented, copycats inherit nothing", () => {
     const [usdt, not, dogs] = TRADABLE_JETTONS;
-    const feedNot = coin({ id: "ton:not", address: not!.master, symbol: "FAKE", name: "Renamed", decimals: 2, image: "https://img.example/not.png", priceUsd: 0.002, change24hPct: -3, poolAddress: dogs!.pool, verified: true, txns24h: 1 });
+    const feedNot = coin({ id: "ton:not", address: not!.master, symbol: "FAKE", name: "Renamed", decimals: 2, image: "https://img.example/not.png", priceUsd: 0.002, change24hPct: -3, poolAddress: not!.pool, verified: true, txns24h: 1 });
     const copycat = coin({ id: "ton:copy", address: "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j", symbol: "NOT", name: "Notcoin", image: "https://img.example/copy.png", priceUsd: 9, volume24hUsd: 999_999, txns24h: 999_999 });
     const rows = telegramMarketCoins([copycat, feedNot, ton], "ton");
     assert.deepEqual(rows.map((c) => c.symbol), TON_SYMBOLS);
@@ -190,7 +190,9 @@ describe("telegram market", () => {
     // Identity from the table, market data from that exact master's feed row.
     assert.equal(notRow.name, "Notcoin"); assert.equal(notRow.decimals, 9); assert.equal(notRow.verified, false);
     assert.equal(notRow.priceUsd, 0.002); assert.equal(notRow.change24hPct, -3);
-    assert.equal(notRow.poolAddress, dogs!.pool); assert.equal(telegramCoinLogo(notRow), "https://img.example/not.png");
+    assert.equal(notRow.poolAddress, not!.pool);
+    // The same master priced from any other pool is a dash, never a wrong-pool price.
+    assert.equal(telegramMarketCoins([{ ...feedNot, poolAddress: dogs!.pool }], "ton")[2]?.priceUsd, null); assert.equal(telegramCoinLogo(notRow), "https://img.example/not.png");
     // No feed row: blank price/graph/picture, local Tether logo by identity only.
     const dogsRow = rows[3]!;
     assert.deepEqual([dogsRow.priceUsd, dogsRow.change24hPct, dogsRow.poolAddress, telegramCoinLogo(dogsRow)], [null, null, null, null]);

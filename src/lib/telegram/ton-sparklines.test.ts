@@ -2,7 +2,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { cachedTonSparklines, clearTonSparkCache, loadTonSparklines, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, TON_SPARK_IP_MISS_PER_MIN, TON_SPARK_UPSTREAM_PER_MIN, validTonPools } from "./ton-sparklines.server.ts";
-import { expandedTonJettons, nativeTonPoolAddress } from "./ton-market.ts";
 
 const pool = (n: number) => `0:${n.toString(16).padStart(64, "0")}`;
 const ohlcv = { data: { attributes: { ohlcv_list: [[2000, 1, 1, 1, 2, 5], [1000, 1, 1, 1, 1, 5]] } } };
@@ -35,15 +34,6 @@ describe("telegram TON sparklines", () => {
     assert.equal(calls, 1);
     now += 61_000;
     assert.equal(Object.keys(await loadTonSparklines([pool(2)], deps)).length, 1);
-  });
-  it("row carries its most liquid pool; native pool by zero-address contract, not symbol", () => {
-    const page = (rows: Array<[string, string, string, string]>) => ({
-      data: rows.map(([_a, , reserve, p], i) => ({ id: `ton_${p}`, attributes: { address: p, base_token_price_usd: "1", reserve_in_usd: reserve, volume_usd: { h24: "9000" }, price_change_percentage: { h24: "1" } }, relationships: { base_token: { data: { id: `t${i}` } } } })),
-      included: rows.map(([a, s], i) => ({ type: "token", id: `t${i}`, attributes: { address: a, symbol: s, name: s } })),
-    });
-    const pages = [page([[pool(9), "JET", "5000", pool(1)], [`0:${"0".repeat(64)}`, "TON", "8000", pool(3)], [pool(8), "TON", "99999", pool(4)]]), page([[pool(9), "JET", "90000", pool(2)]])];
-    assert.equal(expandedTonJettons(pages).find((c) => c.symbol === "JET")?.poolAddress, pool(2));
-    assert.equal(nativeTonPoolAddress(pages), pool(3)); // copycat's bigger pool never wins
   });
   it("transient failure is retryable, never a cached blank; real empty is a miss", async () => {
     clearTonSparkCache();

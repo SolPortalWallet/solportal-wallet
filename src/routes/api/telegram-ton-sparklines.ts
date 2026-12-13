@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
-import { loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "@/lib/telegram/ton-sparklines.server";
+import { loadPinnedCoinCandles, loadTonSparklinesDetailed, TON_SPARK_BATCH_SIZE, validTonPools } from "@/lib/telegram/ton-sparklines.server";
 
 /**
  * GET /api/telegram-ton-sparklines?pools=a (the client asks per pool; up to 12 accepted).
@@ -14,7 +14,15 @@ export async function handleTelegramTonSparklines(request: Request, now = Date.n
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [{ key: `tgtonsparks:${ip}`, limit: 180, windowMs: 60_000 }]);
   if (!rate.ok) return Response.json({ sparks: {}, retryMs: 15_000 }, { status: 429, headers: { "cache-control": "no-store" } });
-  const pools = validTonPools((new URL(request.url).searchParams.get("pools") ?? "").split(","));
+  const params = new URL(request.url).searchParams;
+  // Coin-screen candles: local pinned id + proven timeframe only, never a
+  // client pool address. Same per-IP route limit, same shared upstream budget.
+  if (params.has("coin")) {
+    const out = await loadPinnedCoinCandles(params.get("coin"), params.get("tf") ?? "15m", undefined, ip).catch(() => ({ candles: [], retryMs: 5_000 }));
+    if (!out) return Response.json({ error: "unknown coin or timeframe" }, { status: 400, headers: { "cache-control": "no-store" } });
+    return Response.json(out, { headers: { "cache-control": out.candles.length && out.retryMs === 0 ? "public, max-age=60, s-maxage=300, stale-while-revalidate=900" : "no-store" } });
+  }
+  const pools = validTonPools((params.get("pools") ?? "").split(","));
   if (!pools.length) return Response.json({ error: "no valid pools" }, { status: 400 });
   if (pools.length > TON_SPARK_BATCH_SIZE) return Response.json({ error: `at most ${TON_SPARK_BATCH_SIZE} pools` }, { status: 400 });
   const { sparks, retryMs } = await loadTonSparklinesDetailed(pools, undefined, ip).catch(() => ({ sparks: {}, retryMs: 5_000 }));

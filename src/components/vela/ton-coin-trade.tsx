@@ -6,7 +6,7 @@ import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { tonWalletState } from "@/lib/telegram/mode";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { useVela } from "@/lib/vela/store";
-import type { TradableJettonId } from "@/lib/vela/mainnet-core";
+import type { DedustDirection, TradableJettonId } from "@/lib/vela/mainnet-core";
 
 /**
  * Buy/Sell for one pinned coin, gated exactly as Home's trade always was:
@@ -16,12 +16,13 @@ import type { TradableJettonId } from "@/lib/vela/mainnet-core";
  * caps and quote checks are the existing ones, untouched. Derivation and
  * launch verification read no Toncenter.
  */
-export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose }: {
+export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose, direction }: {
   tradeId: TradableJettonId;
   gramBalance?: string | null;
   holdingUnits?: string;
   onDone?: () => void;
   onClose: () => void;
+  direction?: DedustDirection;
 }) {
   const net = useWalletNetwork();
   const multi = useMultichainAddresses(net.mainnetAddress ?? "");
@@ -55,13 +56,14 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
   }
   return (
     <TonTradePanel
-      key={tradeId}
+      key={`${tradeId}:${direction ?? "buy"}`}
       from={ton}
       initialJettonId={tradeId}
       onDone={onDone ?? (() => {})}
       gramBalance={gramBalance}
       holdingUnits={holdingUnits}
       embedded
+      initialDirection={direction}
     />
   );
 }
