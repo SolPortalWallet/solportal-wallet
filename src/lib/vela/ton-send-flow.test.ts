@@ -5,13 +5,14 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Address } from "@ton/core";
 import {
-  IN_FLIGHT_MESSAGE, UNKNOWN_RESULT_MESSAGE, WALLET_CHANGED_MESSAGE, canLeave, initialSendState, runPrepare, runSend,
+  IN_FLIGHT_MESSAGE, UNKNOWN_RESULT_MESSAGE, WALLET_CHANGED_MESSAGE, canLeave, initialSendState, runPrepare, runRefresh, runSend,
   sendBlock, sendReducer, toReady, type SendAction, type SendDeps, type SendState,
 } from "./ton-send-flow.ts";
 import { recipientState, tonSendGate, type SendBalances } from "./ton-send-rules.ts";
 import type { PreparedTonTransfer, TonTransferResult, TonWalletState } from "./ton-send-client.ts";
 import type { PreparedUsdt, UsdtResult } from "./ton-jetton-client.ts";
 import { TON_NO_PHRASE_NOTE, tonWalletState } from "../telegram/mode.ts";
+import { createSendLocks } from "./ton-send-lock.ts";
 
 const G = 1_000_000_000n;
 // Public abandon-phrase vector (also used by ton-send.test.ts); not anyone's funds.
@@ -34,7 +35,7 @@ type Calls = { prepareTon: unknown[]; prepareUsdt: unknown[]; executeTon: Parame
 function harness(opts: {
   from?: string; inFlight?: boolean;
   tonResult?: TonTransferResult | Error; usdtResult?: UsdtResult | Error;
-  prepareFrom?: string; prepareGate?: Promise<void>;
+  prepareFrom?: string; prepareGate?: Promise<void>; seqno?: number | null;
 } = {}) {
   const from = opts.from ?? WALLET_A;
   let state: SendState = initialSendState(from);
@@ -54,6 +55,9 @@ function harness(opts: {
     },
     inFlight: () => opts.inFlight === true,
     errText: (e) => (e instanceof Error ? e.message : "error"),
+    lock: createSendLocks(() => null),
+    readSeqno: async () => opts.seqno ?? null,
+    gate: { held: false },
   };
   const dispatch = (a: SendAction) => { state = sendReducer(state, a); };
   return {
@@ -215,7 +219,7 @@ describe("TON Send flow: wallet switching", () => {
 
 describe("TON Send flow: unknown outcome", () => {
   it("unknown cannot be closed or navigated until Refresh TON activity, which clears amount and review", async () => {
-    const h = harness({ tonResult: { status: "unknown" } });
+    const h = harness({ tonResult: { status: "unknown" }, seqno: 8 });
     await h.toReview("4");
     await runSend(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
     assert.equal(h.s.unknown, true);
@@ -234,7 +238,7 @@ describe("TON Send flow: unknown outcome", () => {
     await runPrepare(h.s, WALLET_A, BAL, h.deps, h.dispatch);
     assert.equal(h.calls.executeTon.length, 1);
     assert.equal(h.calls.prepareTon.length, 1);
-    h.dispatch({ type: "refresh" });
+    await runRefresh(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
     assert.equal(h.s.unknown, false);
     assert.equal(h.s.amount, "");
     assert.equal(h.s.review, null);
@@ -246,7 +250,9 @@ describe("TON Send flow: unknown outcome", () => {
     const h = harness();
     await h.toReview("1");
     const before = h.s;
-    h.dispatch({ type: "refresh" });
+    h.dispatch({ type: "refresh", from: WALLET_A });
+    assert.equal(h.s, before);
+    await runRefresh(h.s, WALLET_A, h.deps, h.dispatch, h.onDone);
     assert.equal(h.s, before);
   });
 });
