@@ -87,7 +87,7 @@ describe("telegram market banner", () => {
     // No gainer means no slide, not a blank one: the conditional spread
     // is first and Jetton Check is the next slide, so it leads.
     assert.match(ui, /\.\.\.\(banner \? \[\{ id: "top-gainer"[\s\S]*?\] : \[\]\),\s*\{ id: "jetton-check"/);
-    assert.match(ui, /network === "ton" && !query\.trim\(\) && rows\.length && !\(loading && !feed\?\.coins\.length\) \? <TonMarketDivider \/>/);
+    assert.match(ui, /network === "ton" \? <TonMarketDivider \/> : null/);
     // The picker itself reads nothing: no fetch, storage or timer in its body.
     const lib = readFileSync(new URL("./market.ts", import.meta.url), "utf8");
     const picker = lib.slice(lib.indexOf("export function tonMarketBannerCoin"), lib.indexOf("TON_HOME_MARKET_LIMIT"));
@@ -117,7 +117,7 @@ describe("telegram market banner", () => {
     assert.equal(tonMarketYourGramText("0.000"), "0");
   });
 
-  it("UI: no generic clock, bold compact header, swipeable real slides, search hides them", () => {
+  it("UI: no generic clock, bold compact header, swipeable real slides, search below the divider", () => {
     const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.doesNotMatch(ui, /IconTile art="activity"|BarChart3|GRAM plus every coin/);
     assert.match(ui, /data-testid="ton-market-header"/);
@@ -145,8 +145,21 @@ describe("telegram market banner", () => {
     assert.match(ui, /net\.unlocked \? \[\{ id: "sol-to-gram"/);
     assert.match(ui, /openXchain\(destinationForTarget\("ton\.ton"\), "market"\)/);
     assert.doesNotMatch(ui.slice(ui.indexOf("ton-market-carousel") - 200, ui.indexOf("TonMarketDivider />")), /Sponsored|audited|risk-free/);
-    // Searching hides the whole carousel; TON tab only.
-    assert.match(ui, /network === "ton" && !query\.trim\(\) && !\(loading && !feed\?\.coins\.length\) \? \(\s*<TonMarketCarousel/);
+    // Joe, 2026-12-13: header, banners/dots, TON MARKET divider, then
+    // the search pill, then the list. Carousel and divider no longer
+    // hide while typing or loading, so the pill under them never
+    // disappears or jumps; the Top gainer slide alone drops out at the
+    // same height (picker above). TON tab only; Solana keeps its pill
+    // under its tabs, and it is the same one input either way.
+    assert.match(ui, /network === "ton" \? \(\s*<TonMarketCarousel/);
     assert.equal(ui.match(/<TonMarketCarousel /g)?.length, 1);
+    const view = ui.slice(ui.indexOf('data-testid={`telegram-market-${network}`}'), ui.indexOf("function JettonSheet"));
+    const order = ['data-testid="ton-market-header"', "<TonMarketCarousel", "<TonMarketDivider />", 'network === "ton" ? searchBar', 'aria-label={network === "ton" ? "TON tokens"'];
+    for (let i = 1; i < order.length; i++)
+      assert.ok(view.indexOf(order[i - 1]!) >= 0 && view.indexOf(order[i - 1]!) < view.indexOf(order[i]!), `${order[i - 1]} before ${order[i]}`);
+    assert.doesNotMatch(view, /!query\.trim\(\)[^\n]*(TonMarketCarousel|TonMarketDivider)/);
+    assert.match(view, /network === "sol" \? searchBar : null/);
+    assert.equal(ui.match(/placeholder=\{network === "ton" \? "Search coins, or paste a contract"/g)?.length, 1, "one Market search input, contract paste intact");
+    assert.match(ui, /aria-label="Clear search"[^\n]*onClick=\{\(\) => setQuery\(""\)\}/);
   });
 });

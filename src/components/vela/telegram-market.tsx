@@ -138,7 +138,7 @@ function CheckContractButton({ query }: { query: string }) {
 }
 
 /**
- * The banner between Market search and the list (Joe, 2026-12-13): the
+ * The banner above the TON MARKET divider and search (Joe, 2026-12-13): the
  * existing engraved bull art, one data-driven Top gainer from the feed
  * already loaded (lib/telegram/market.ts picks it, gainers only, so a
  * red coin never headlines the bull; no sponsor, no new
@@ -231,8 +231,8 @@ function TonMarketToolSlide({ testid, art, kicker, title, body, onOpen }: {
 }
 
 /**
- * Swipeable Market banners under search: Top gainer first when the fresh
- * feed earns one (no gainer, Jetton Check leads), then Jetton Check,
+ * Swipeable Market banners above the TON MARKET divider and search:
+ * Top gainer first when the fresh feed earns one (no gainer, Jetton Check leads), then Jetton Check,
  * TON X-ray and (unlocked only) SOL into GRAM. Manual swipe only —
  * nothing auto-advances, so touch is never fought and reduced motion
  * is respected by construction; dots
@@ -372,6 +372,29 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
     }
   }
 
+  // One search pill, exact behavior both networks: Solana keeps it under
+  // its tabs; TON puts it under the TON MARKET divider (Joe, 2026-12-13).
+  const searchBar = (
+    <label className={network === "ton" ? "mx-5 mt-3 flex h-12 items-center gap-2.5 rounded-full border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 shadow-[0_6px_22px_-12px_rgba(224,184,106,0.55)] focus-within:border-[#e0b86a]" : "mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent"}>
+      <Search className={network === "ton" ? "size-5 shrink-0 text-[#e0b86a]" : "size-4 shrink-0 text-muted"} aria-hidden />
+      <input
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder={network === "ton" ? "Search coins, or paste a contract" : "Search Solana tokens"}
+        aria-label="Search tokens"
+        autoComplete="off"
+        spellCheck={false}
+        className={network === "ton" ? "min-w-0 flex-1 bg-transparent text-base font-bold text-white outline-none placeholder:font-bold placeholder:text-[#f3e3bd]/70 [&::-webkit-search-cancel-button]:hidden" : "min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"}
+      />
+      {query ? (
+        <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
+          <X className="size-4" />
+        </button>
+      ) : null}
+    </label>
+  );
+
   return (
     <div className="pb-10" data-testid={`telegram-market-${network}`}>
       {!embedded ? (
@@ -430,26 +453,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
         </>
       ) : null}
 
-      <label className={network === "ton" ? "mx-5 mt-3 flex h-12 items-center gap-2.5 rounded-full border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 shadow-[0_6px_22px_-12px_rgba(224,184,106,0.55)] focus-within:border-[#e0b86a]" : "mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent"}>
-        <Search className={network === "ton" ? "size-5 shrink-0 text-[#e0b86a]" : "size-4 shrink-0 text-muted"} aria-hidden />
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder={network === "ton" ? "Search coins, or paste a contract" : "Search Solana tokens"}
-          aria-label="Search tokens"
-          autoComplete="off"
-          spellCheck={false}
-          className={network === "ton" ? "min-w-0 flex-1 bg-transparent text-base font-bold text-white outline-none placeholder:font-bold placeholder:text-[#f3e3bd]/70 [&::-webkit-search-cancel-button]:hidden" : "min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"}
-        />
-        {query ? (
-          <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
-            <X className="size-4" />
-          </button>
-        ) : null}
-      </label>
+      {network === "sol" ? searchBar : null}
 
-      {network === "ton" && !query.trim() && !(loading && !feed?.coins.length) ? (
+      {network === "ton" ? (
         <TonMarketCarousel slides={[
           ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> }] : []),
           { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
@@ -457,7 +463,11 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
           ...(net.unlocked ? [{ id: "sol-to-gram", node: <TonMarketToolSlide testid="ton-market-slide-sol-to-gram" art="/more-art/sol-to-ton.webp" kicker="SOL → GRAM" title="Bring SOL into GRAM" body="In the app. No bridge site." onOpen={() => openXchain(destinationForTarget("ton.ton"), "market")} /> }] : []),
         ]} />
       ) : null}
-      {network === "ton" && !query.trim() && rows.length && !(loading && !feed?.coins.length) ? <TonMarketDivider /> : null}
+      {network === "ton" ? <TonMarketDivider /> : null}
+      {/* Carousel and divider stay put while typing or loading (the Top
+          gainer slide alone drops out, same height), so the pill below
+          them never disappears or jumps under the keyboard. */}
+      {network === "ton" ? searchBar : null}
 
       {loading && !feed?.coins.length ? (
         <ul className="mt-3 px-5" aria-label="Loading markets">
