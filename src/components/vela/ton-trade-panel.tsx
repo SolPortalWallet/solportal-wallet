@@ -215,7 +215,10 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           <button type="button" className={toggle(slippageBps === 100)} onClick={() => setSlippageBps(100)}>1%</button>
         </div>
       </div>
-      <div className="sticky bottom-0 mt-2 bg-bg/95 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] backdrop-blur" data-testid="ton-trade-footer">
+      {/* Solid bar with a fade above it: the cap/risk/slippage lines scroll
+          under this footer, and a hard edge sliced their descenders off
+          mid-line on iPhone (commas read as periods). */}
+      <div className="sticky bottom-0 mt-2 border-t border-[#e0b86a]/25 bg-bg pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] before:pointer-events-none before:absolute before:inset-x-0 before:-top-7 before:h-7 before:bg-[linear-gradient(to_top,var(--color-bg),transparent)] before:content-['']" data-testid="ton-trade-footer">
         {capError ? <p className="mb-2 text-sm font-semibold text-danger" data-testid="ton-trade-cap">{capError}</p> : null}
         {error ? <p className="mb-2 text-sm text-danger">{error}</p> : null}
         <PrimaryButton className="bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.3)]" disabled={Boolean(busy) || Boolean(capError) || !keypadAmount(amount) || /^0(\.0*)?$/.test(keypadAmount(amount))} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>

@@ -374,8 +374,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
     <div className="pb-10" data-testid={`telegram-market-${network}`}>
       {!embedded ? (
         <div data-testid="ton-market-header" className="relative mx-5 mt-4 overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 py-3 shadow-[0_8px_28px_-14px_rgba(224,184,106,0.5)]">
-          <span aria-hidden className="pointer-events-none absolute -top-6 right-3 h-20 w-14 rounded-t-full border-2 border-b-0 border-[#e0b86a]/25" />
-          <span aria-hidden className="pointer-events-none absolute -top-6 right-6 h-20 w-8 rounded-t-full border border-b-0 border-[#e0b86a]/15" />
+          {/* Soft gold glow only: the old portal arches sat above the card,
+              so with the GRAM chip hidden just stray vertical lines showed. */}
+          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(180px_90px_at_88%_50%,rgba(224,184,106,0.16),transparent_70%)]" />
           <div className="relative flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-[28px] leading-none font-black tracking-[0.08em] text-white">MARKET</h1>
@@ -616,7 +617,7 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
               </button>
             ) : null}
             {tradeId ? (
-              <div className="sticky bottom-0 -mx-4 mt-3 flex gap-2 border-t border-[#e0b86a]/25 bg-bg/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] backdrop-blur" data-testid="ton-coin-sticky-trade">
+              <div className="sticky bottom-0 -mx-4 mt-3 flex gap-2 border-t border-[#e0b86a]/25 bg-bg px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] before:pointer-events-none before:absolute before:inset-x-0 before:-top-7 before:h-7 before:bg-[linear-gradient(to_top,var(--color-bg),transparent)] before:content-['']" data-testid="ton-coin-sticky-trade">
                 <button type="button" data-testid="ton-coin-sell" onClick={() => setDirection("JETTON_TO_TON")} className="h-14 flex-1 rounded-full border border-line bg-surface text-base font-black">Sell</button>
                 <button type="button" data-testid="ton-coin-buy" onClick={() => setDirection("TON_TO_JETTON")} className="h-14 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)]">Buy</button>
               </div>
