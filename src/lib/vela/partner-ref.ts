@@ -10,7 +10,7 @@
  * The first valid code seen on a device is kept (first touch) in localStorage and attached to every
  * SOL -> GRAM swap from that device. A later link does not overwrite it.
  */
-import { parseRefCode, refFromStartParam } from "@/lib/vela/xchain";
+import { isReservedRefCode, parseRefCode, refFromStartParam } from "@/lib/vela/xchain";
 import { isWalletRefCode } from "@/lib/vela/wallet-ref";
 import { referralLinksEnabled } from "@/lib/vela/claim-flags";
 
@@ -28,7 +28,8 @@ export function refFromLocation(loc: Loc, referralsEnabled: boolean = referralLi
     const fromQuery = parseRefCode(q.get("ref"));
     // With wallet referral links on (VITE_REFERRAL_LINKS), sp-… codes belong to wallet-ref.ts, never
     // to the partner slot. With the flag off this behaves exactly as before referral links existed.
-    if (fromQuery && !(referralsEnabled && isWalletRefCode(fromQuery))) return { code: fromQuery, source: "url" };
+    // Reserved namespaces (coin links, TON Connect) are never refs, in a query either.
+    if (fromQuery && !isReservedRefCode(fromQuery) && !(referralsEnabled && isWalletRefCode(fromQuery))) return { code: fromQuery, source: "url" };
     const hash = new URLSearchParams(loc.hash.replace(/^#/, ""));
     const fromTg = refFromStartParam(hash.get("tgWebAppStartParam") ?? q.get("tgWebAppStartParam"));
     if (fromTg) return { code: fromTg, source: "telegram" };
@@ -45,7 +46,8 @@ export function readPartnerRef(store: KV | null = safeLocal()): StoredRef | null
     if (!raw) return null;
     const v = JSON.parse(raw) as Partial<StoredRef>;
     const code = parseRefCode(v.code);
-    if (!code) return null;
+    // A reserved value stored before coin links existed never poisons the slot.
+    if (!code || isReservedRefCode(code)) return null;
     return { code, at: typeof v.at === "number" ? v.at : 0, source: v.source === "telegram" ? "telegram" : "url" };
   } catch {
     return null;

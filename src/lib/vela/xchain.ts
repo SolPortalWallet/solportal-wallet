@@ -205,11 +205,25 @@ export function parseRefCode(value: unknown): string | null {
   return v.toLowerCase();
 }
 
+/**
+ * Namespaces that are never partner refs: partner coin links (`coin_…`,
+ * lib/telegram/coin-link.ts) and TON Connect requests (`tonconnect-…`).
+ * The whole namespace, case-insensitively — `coin_unknown` must not
+ * become a ref either, and a packed Connect request must not rely on
+ * exceeding the code length to be refused.
+ */
+export function isReservedRefCode(value: string): boolean {
+  const v = value.toLowerCase();
+  return v.startsWith("coin_") || v.startsWith("tonconnect-");
+}
+
 /** Telegram start payloads may carry a "ref_" / "ref-" prefix (t.me/SolPortalWalletbot?start=ref_abc). */
 export function refFromStartParam(value: unknown): string | null {
   if (typeof value !== "string") return null;
-  const v = value.trim().replace(/^ref[_-]/i, "");
-  return parseRefCode(v);
+  const trimmed = value.trim();
+  if (isReservedRefCode(trimmed)) return null;
+  const v = trimmed.replace(/^ref[_-]/i, "");
+  return isReservedRefCode(v) ? null : parseRefCode(v);
 }
 
 /* ---------------- Instaswap payloads ---------------- */
