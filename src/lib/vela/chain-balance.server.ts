@@ -14,6 +14,7 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
+import { noteToncenterFailure, observeToncenterFetch, toncenterBudgetFailure } from "@/lib/toncenter-diagnostics.server";
 import { validateBtcAddress, validateEvmAddress } from "@/lib/vela/chain-address";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
@@ -116,9 +117,12 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   const rate = await getRateStore().consume(now, [
     { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
     { key: `chainbal:${ip}`, limit: 30, windowMs: 60_000 },
-    ...(chain === "ton" ? toncenterBudgetOps("read", TONCENTER_COST.chainBalance, process.env, ip) : []), // TON: one call + up to two bounded retries (#218), like ton-history
+    ...(chain === "ton" ? toncenterBudgetOps("balance", TONCENTER_COST.chainBalance, process.env, ip) : []), // TON: one call + up to two bounded retries (#218), like ton-history
   ]);
-  if (!rate.ok) return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
+  if (!rate.ok) {
+    if (chain === "ton") noteToncenterFailure("chain-balance", toncenterBudgetFailure(rate.failedKey), now);
+    return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
+  }
   // TON Home fires balance + history + USDT + jettons at once against
   // Toncenter's ~1 rps anonymous tier, and this was the one read with no
   // retry at all (phone, 2026-12-12: "— GRAM" over a loading graph while
@@ -126,8 +130,10 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   // is safe; the graph route passes its own paced fetch into
   // fetchNativeUnits directly and never comes through here. 8 s stays
   // inside this route's 10 s function default (vite.config.ts).
-  const live = chain === "ton" ? { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 8_000, { retries: 2 }) } : deps;
+  const seen = chain === "ton" ? observeToncenterFetch(deps.fetch ?? fetch) : null;
+  const live = seen ? { ...deps, fetch: pacedToncenterFetch({ ...deps, fetch: seen.fetch }, Date.now() + 8_000, { retries: 2 }) } : deps;
   const units = await fetchNativeUnits(chain, address, live);
+  if (seen && units === null) noteToncenterFailure("chain-balance", seen.failure(), now);
   const balance = units === null ? null : formatUnits(units, DECIMALS[chain]);
   // Failures are not cached: a cached "—" made refresh a no-op for ten
   // seconds. The bounded retry plus per-IP/global limits protect upstream.

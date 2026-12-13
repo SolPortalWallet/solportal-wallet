@@ -175,4 +175,16 @@ describe("chart and cap fix (Joe's phone, 2026-12-13)", () => {
     const panel = src("../../components/vela/ton-trade-panel.tsx");
     assert.match(panel, /sticky bottom-0[^"]*safe-area-inset-bottom/, "Get quote cannot be cut off");
   });
+  it("sticky Market bars fade scrolled text instead of slicing descenders", () => {
+    // iPhone ground truth: the grey cap line scrolled under the translucent
+    // Get quote bar with p/g descenders and commas cut at its hard edge.
+    for (const [file, testid] of [["ton-trade-panel.tsx", "ton-trade-footer"], ["telegram-market.tsx", "ton-coin-sticky-trade"]] as const) {
+      const line = src(`../../components/vela/${file}`).split("\n").find((l) => l.includes(testid))!;
+      assert.match(line, /sticky bottom-0/);
+      assert.match(line, /bg-bg /, "solid bar, nothing peeks through");
+      assert.doesNotMatch(line, /bg-bg\/95|backdrop-blur/);
+      assert.match(line, /before:-top-7 before:h-7 before:bg-\[linear-gradient\(to_top,var\(--color-bg\),transparent\)\]/, "fade above the bar");
+      assert.match(line, /before:pointer-events-none/, "fade never eats taps");
+    }
+  });
 });

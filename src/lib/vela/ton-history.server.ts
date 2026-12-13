@@ -13,6 +13,7 @@ import { clientIp } from "@/lib/vela/xchain.server";
 import { parseToncenterTransactions, type TonTx } from "@/lib/vela/ton-parse";
 import { withTransientRetry } from "@/lib/retry-429.server";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { noteToncenterFailure, observeToncenterFetch, toncenterBudgetFailure } from "@/lib/toncenter-diagnostics.server";
 
 const TIMEOUT_MS = 4_000; // per attempt; bounded retries below
 const CACHE_MS = 30_000;
@@ -62,8 +63,10 @@ export async function handleTonHistory(request: Request, deps: Deps = {}): Promi
     { key: `tonhist:${ip}`, limit: 20, windowMs: 60_000 },
     ...toncenterBudgetOps("read", TONCENTER_COST.history, process.env, ip),
   ]);
-  if (!rate.ok) return json({ txs: null, at: now } satisfies TonHistoryReply);
-  const txs = await fetchTonHistory(address, deps);
+  if (!rate.ok) { noteToncenterFailure("ton-history", toncenterBudgetFailure(rate.failedKey), now); return json({ txs: null, at: now } satisfies TonHistoryReply); }
+  const seen = observeToncenterFetch(deps.fetch ?? fetch);
+  const txs = await fetchTonHistory(address, { ...deps, fetch: seen.fetch });
+  if (txs === null) noteToncenterFailure("ton-history", seen.failure(), now);
   // Failures are not cached: "tap refresh to try again" must really try again. The
   // bounded retry above plus the per-IP/global rate limits keep upstream load in check,
   // and no long-lived address-keyed last-good copy is kept either.
