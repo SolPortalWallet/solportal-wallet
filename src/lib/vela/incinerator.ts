@@ -2,9 +2,10 @@
 import { isSolanaAddress } from "@/lib/vela/address";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { TOKENS, tokenByMint, type Token } from "@/lib/vela/tokens";
+import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 
-/** Rent-exempt minimum for a standard SPL token account. */
-export const TOKEN_ACCOUNT_RENT_LAMPORTS = 2_039_280;
+/** Estimate only: a NEW standard token account. Existing accounts use their actual lamports. */
+export const TOKEN_ACCOUNT_RENT_LAMPORTS = NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS;
 export const TOKEN_ACCOUNT_RENT_SOL = TOKEN_ACCOUNT_RENT_LAMPORTS / 1e9;
 
 /** Holdings at or below this USD value (or with no price) count as dead / dust. */

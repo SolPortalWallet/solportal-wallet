@@ -8,7 +8,7 @@
  */
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { Buffer } from "buffer";
-import { VersionedTransaction } from "@solana/web3.js";
+import { TransactionInstruction, TransactionMessage, VersionedTransaction, type Connection } from "@solana/web3.js";
 import { resolveKeys, summarizeTx, type TxSummary } from "../../../extension/src/shared/summary.ts";
 import { checkResimulation, checkSwapFeeTerms, swapWatchAccounts, swapWatchList, verifySwapTx } from "@/lib/vela/swap-verify";
 import { LAMPORTS } from "@/lib/vela/mainnet-core";
@@ -23,14 +23,17 @@ import {
   TOKEN_ACCOUNT_RENT,
   WSOL_MINT,
   type SwapBuildResponse,
+  type SwapFlow,
   type SwapCapResult,
 } from "@/lib/vela/mainnet-swap";
-import { findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
+import { findAssociatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
+import { step3RentFallbackLamports } from "@/lib/vela/rent";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { PublicKey } from "@solana/web3.js";
 import { assertPriorityWithinCap, readComputeBudget, SWAP_PRIORITY_GUARD_LAMPORTS } from "@/lib/vela/priority-fee";
 
 export type SwapRequest = {
+  flow?: SwapFlow;
   inputMint: string;
   outputMint: string;
   amountRaw: string;
@@ -101,7 +104,7 @@ export async function fetchSwapBuild(args: SwapRequest): Promise<{ body: SwapBui
     method: "POST",
     headers: { "content-type": "application/json" },
     cache: "no-store",
-    body: JSON.stringify({ inputMint: args.inputMint, outputMint: args.outputMint, amount: args.amountRaw, slippageBps: args.slippageBps, userPublicKey: args.user }),
+    body: JSON.stringify({ flow: args.flow ?? "swap", inputMint: args.inputMint, outputMint: args.outputMint, amount: args.amountRaw, slippageBps: args.slippageBps, userPublicKey: args.user }),
   });
   const body = (await res.json().catch(() => null)) as (SwapBuildResponse & { error?: string }) | null;
   if (!res.ok || !body?.transaction) throw new Error(body?.error ?? "Couldn't build the swap right now.");
@@ -117,12 +120,51 @@ export async function fetchSwapBuild(args: SwapRequest): Promise<{ body: SwapBui
   }
   assertPriorityWithinCap(swapComputeBudget(tx), SWAP_PRIORITY_GUARD_LAMPORTS);
   // H3: fee terms pinned to this build's config, then every instruction decoded and allowlisted.
-  const feeErr = checkSwapFeeTerms(body);
+  const feeErr = checkSwapFeeTerms(body, undefined, args.flow ?? "swap");
   if (feeErr) throw new Error(feeErr);
   const { keys } = await resolveKeys(mainnetConnection(), tx, "mainnet");
-  const verdict = verifySwapTx(tx, body, args.user, keys);
+  const verdict = verifySwapTx(tx, body, args.user, keys, undefined, body.quote, args.flow ?? "swap");
   if (!verdict.ok) throw new Error(verdict.reason);
   return { body, tx, bytes };
+}
+
+async function liveAccountRent(dataSize: number, c: Pick<Connection, "getMinimumBalanceForRentExemption"> = mainnetConnection()): Promise<number> {
+  try {
+    const rent = await c.getMinimumBalanceForRentExemption(dataSize);
+    return Number.isFinite(rent) && rent > 0 ? rent : step3RentFallbackLamports(dataSize);
+  } catch {
+    return step3RentFallbackLamports(dataSize);
+  }
+}
+
+type AccountSizeConnection = Pick<Connection, "getLatestBlockhash" | "simulateTransaction">;
+
+/**
+ * Exact Token-2022 ATA size from the token program itself. GetAccountDataSize is instruction 21;
+ * extension type 7 is ImmutableOwner, the extension every ATA receives. The program adds every
+ * account extension the mint requires and returns the size as a little-endian u64. Simulation only:
+ * nothing is signed or sent. Malformed or failed reads throw, so the caller never budgets a guess.
+ */
+export async function token2022AtaSize(c: AccountSizeConnection, user: string, mint: string): Promise<number> {
+  const { blockhash } = await c.getLatestBlockhash("confirmed");
+  const ix = new TransactionInstruction({
+    programId: new PublicKey(TOKEN_2022_PROGRAM_ID),
+    keys: [{ pubkey: new PublicKey(mint), isSigner: false, isWritable: false }],
+    data: Buffer.from([21, 7, 0]),
+  });
+  const tx = new VersionedTransaction(
+    new TransactionMessage({ payerKey: new PublicKey(user), recentBlockhash: blockhash, instructions: [ix] }).compileToV0Message(),
+  );
+  const sim = await c.simulateTransaction(tx, { sigVerify: false, commitment: "confirmed" });
+  const returned = sim.value.returnData;
+  if (sim.value.err || returned?.programId !== TOKEN_2022_PROGRAM_ID || returned.data[1] !== "base64") {
+    throw new Error("Couldn't read this Token-2022 account size.");
+  }
+  const bytes = Buffer.from(returned.data[0], "base64");
+  if (bytes.length !== 8) throw new Error("Couldn't read this Token-2022 account size.");
+  const size = bytes.readBigUInt64LE(0);
+  if (size < 170n || size > 10_000n) throw new Error("Couldn't read this Token-2022 account size.");
+  return Number(size);
 }
 
 export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwap> {
@@ -167,7 +209,7 @@ export async function prepareMainnetSwap(args: SwapRequest): Promise<PreparedSwa
     feeRaw,
     networkFeeLamports,
     networkFeeEstimated,
-    setupRentLamports: body.createsFeeAccount ? TOKEN_ACCOUNT_RENT : 0,
+    setupRentLamports: body.createsFeeAccount ? await liveAccountRent(165) : 0,
     simulatedOutflowLamports,
     valuation,
     preparedAt: Date.now(),
@@ -191,7 +233,7 @@ export async function verifyBeforeSigning(tx: VersionedTransaction, body: SwapBu
   const connection = mainnetConnection();
   const { keys } = await resolveKeys(connection, tx, "mainnet");
   // Audit M6/#4: the Jupiter instruction must enforce the input and minimum the user REVIEWED (p.build), not the rebuild's.
-  const shape = verifySwapTx(tx, body, p.request.user, keys, undefined, p.build.quote);
+  const shape = verifySwapTx(tx, body, p.request.user, keys, undefined, p.build.quote, p.request.flow ?? "swap");
   if (!shape.ok) throw new Error(shape.reason);
   // H4: watch the user's output account (even one this swap creates) and the fee account.
   const watch = swapWatchAccounts(body, p.request.user);
@@ -258,10 +300,11 @@ export async function swapAccountState(
   user: string,
   inputMint: string,
   outputMint: string,
+  flow: SwapFlow = "swap",
 ): Promise<SwapAccountState> {
   const c = mainnetConnection();
   // Fees off (mainnet-fees.ts): no fee account to open, so none is budgeted.
-  const fee = mainnetFeesEnabled() ? pickFeeMint(inputMint, outputMint) : null;
+  const fee = flow !== "stake" && mainnetFeesEnabled() ? pickFeeMint(inputMint, outputMint) : null;
   const solSide = inputMint === WSOL_MINT || outputMint === WSOL_MINT;
   const outIsSol = outputMint === WSOL_MINT;
   let outProgram = TOKEN_PROGRAM_ID;
@@ -283,9 +326,21 @@ export async function swapAccountState(
       )
     : [];
   const exists = (k: string | null) => (k ? Boolean(infos[present.indexOf(k)]) : true);
+  const classicMissing = [feeAta, wsolAta].some((k) => k && !exists(k)) || (outProgram === TOKEN_PROGRAM_ID && !exists(outAta));
+  const classicRent = classicMissing ? await liveAccountRent(165, c) : TOKEN_ACCOUNT_RENT;
+  let outputRent = 0;
+  if (!exists(outAta)) {
+    if (outProgram === TOKEN_2022_PROGRAM_ID) {
+      outputRent = await liveAccountRent(await token2022AtaSize(c, user, outputMint), c);
+    } else if (outProgram === TOKEN_PROGRAM_ID) {
+      outputRent = classicRent;
+    } else {
+      throw new Error("This output mint isn't owned by a token program SolPortal can budget.");
+    }
+  }
   return {
-    feeAccountSetupLamports: exists(feeAta) ? 0 : TOKEN_ACCOUNT_RENT,
-    outputAtaRentLamports: exists(outAta) ? 0 : TOKEN_ACCOUNT_RENT,
-    wsolTempRentLamports: exists(wsolAta) ? 0 : TOKEN_ACCOUNT_RENT,
+    feeAccountSetupLamports: exists(feeAta) ? 0 : classicRent,
+    outputAtaRentLamports: outputRent,
+    wsolTempRentLamports: exists(wsolAta) ? 0 : classicRent,
   };
 }

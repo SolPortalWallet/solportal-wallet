@@ -225,7 +225,7 @@ function QuantumVaultCardInner() {
       )}
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
       <p className="mt-3 text-xs text-pretty text-muted">
-        Your transaction fee is still paid with your normal devnet key. The first deposit also locks about 0.0084 SOL as the vault&apos;s rent deposit.
+        Your transaction fee is still paid with your normal devnet key. The first deposit also pays Solana&apos;s current rent deposits for the vault and its generation marker.
       </p>
     </div>
   );

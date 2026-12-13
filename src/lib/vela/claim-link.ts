@@ -37,6 +37,7 @@ import {
 import { MAINNET_BETA_CAP_SOL } from "../../../extension/src/shared/networks.ts";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
+import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS, SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -60,9 +61,9 @@ export const CLAIM_CAP_SOL = MAINNET_BETA_CAP_SOL;
 export const CLAIM_CAP_LAMPORTS = Math.round(CLAIM_CAP_SOL * LAMPORTS);
 export const OVER_CLAIM_CAP_MESSAGE = `Over the beta limit for claim links (${CLAIM_CAP_SOL} SOL of value per link).`;
 
-/** Rent-exempt minimum for a 0-byte system account, and for a 165-byte token account (fallbacks; the page asks the RPC). */
-export const SYSTEM_RENT_LAMPORTS = 890_880;
-export const TOKEN_ACCOUNT_RENT_LAMPORTS = 2_039_280;
+/** Step-3 new-account fallbacks; the sweep asks RPC for token rent first. */
+export const SYSTEM_RENT_LAMPORTS = SYSTEM_ACCOUNT_RENT_LAMPORTS;
+export const TOKEN_ACCOUNT_RENT_LAMPORTS = NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS;
 
 /** The sweep's fixed compute budget: enough for create-ATA + transferChecked + close + transfer. */
 export const SWEEP_CU_LIMIT = 60_000;

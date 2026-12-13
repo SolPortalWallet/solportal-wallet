@@ -4,9 +4,10 @@
  * LST -> SOL, through the exact same build / verify / simulate / rebuild-at-swipe path as Mainnet
  * Swap (mainnet-swap-client.ts). No native stake accounts on mainnet yet.
  *
- * NO FEE: staking never carries a SolPortal fee. If the swap builder ever returns fee terms for a
- * stake (e.g. mainnet swap fees are switched on later), the Stake page refuses to show the confirm
- * screen (stakeFeeRefusal). The swipe-time rebuild already refuses any fee change after review.
+ * NO FEE: staking never carries a SolPortal fee, even when normal mainnet swap fees are on. The
+ * exemption is not a caller-controlled discount flag: server and signer both require the exact
+ * pinned SOL <-> LST pair, the Stake page's 0.5% slippage and the 0.5 SOL beta cap. A normal Swap
+ * request keeps the normal fee. The swipe-time rebuild also refuses any fee change after review.
  */
 import { CAP_LAMPORTS, LAMPORTS, MAINNET_BETA_CAP_SOL } from "@/lib/vela/mainnet-core";
 import { WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
@@ -132,4 +133,39 @@ export function stakeFeeRefusal(build: Pick<SwapBuildResponse, "feeBps" | "fee" 
 export function stakeBuildMatches(build: Pick<SwapBuildResponse, "quote">, direction: StakeDirection, lst: MainnetLst): boolean {
   const { inputMint, outputMint } = stakeSwapMints(direction, lst);
   return build.quote.inputMint === inputMint && build.quote.outputMint === outputMint;
+}
+
+export type MainnetStakePair = { direction: StakeDirection; lst: MainnetLst };
+
+/** Exact pinned SOL <-> LST pair, or null. Symbols and server-supplied lists never qualify a mint. */
+export function mainnetStakePair(inputMint: string, outputMint: string): MainnetStakePair | null {
+  if (inputMint === WSOL_MINT) {
+    const lst = lstByMint(outputMint);
+    return lst ? { direction: "stake", lst } : null;
+  }
+  if (outputMint === WSOL_MINT) {
+    const lst = lstByMint(inputMint);
+    return lst ? { direction: "unstake", lst } : null;
+  }
+  return null;
+}
+
+/** Terms the no-fee Stake flow may request. Unstake value is checked again from the quote. */
+export function stakeRequestError(req: { inputMint: string; outputMint: string; amount: string; slippageBps: number }): string | null {
+  const pair = mainnetStakePair(req.inputMint, req.outputMint);
+  if (!pair) return "The no-fee Stake flow only covers SolPortal's pinned liquid staking tokens.";
+  if (req.slippageBps !== STAKE_SLIPPAGE_BPS) return "The no-fee Stake flow uses 0.5% max slippage.";
+  if (!/^\d+$/.test(req.amount) || BigInt(req.amount) <= 0n) return "The stake amount isn't readable.";
+  if (pair.direction === "stake" && BigInt(req.amount) > BigInt(CAP_LAMPORTS)) return `Over the ${MAINNET_BETA_CAP_SOL} SOL beta staking limit.`;
+  return null;
+}
+
+/** Quote terms the signer accepts for Stake: exact pair/slippage and 0.5 SOL on the SOL side. */
+export function stakeQuoteError(quote: Pick<SwapBuildResponse["quote"], "inputMint" | "outputMint" | "inAmount" | "outAmount" | "slippageBps">): string | null {
+  const requestError = stakeRequestError({ inputMint: quote.inputMint, outputMint: quote.outputMint, amount: quote.inAmount, slippageBps: quote.slippageBps });
+  if (requestError) return requestError;
+  const pair = mainnetStakePair(quote.inputMint, quote.outputMint)!;
+  if (!/^\d+$/.test(quote.outAmount) || BigInt(quote.outAmount) <= 0n) return "The stake quote isn't readable.";
+  if (pair.direction === "unstake" && BigInt(quote.outAmount) > BigInt(CAP_LAMPORTS)) return `Over the ${MAINNET_BETA_CAP_SOL} SOL beta staking limit.`;
+  return null;
 }

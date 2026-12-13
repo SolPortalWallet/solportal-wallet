@@ -16,7 +16,8 @@ import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress } from "@/lib/v
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { PLATFORM_FEE_BPS } from "@/lib/vela/jupiter";
-import { MAINNET_MAX_SLIPPAGE_BPS, minOutAfterSlippage, pickFeeMint, platformFeeRaw, quoteMathError, TREASURY_MINTS, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
+import { MAINNET_MAX_SLIPPAGE_BPS, minOutAfterSlippage, pickFeeMint, platformFeeRaw, quoteMathError, TREASURY_MINTS, WSOL_MINT, type SwapBuildResponse, type SwapFlow } from "@/lib/vela/mainnet-swap";
+import { STAKE_SLIPPAGE_BPS, stakeFeeRefusal, stakeQuoteError } from "@/lib/vela/mainnet-stake";
 
 export const JUPITER_V6_PROGRAM_ID = "JUP6LkbZbjS1jKKwapdHNy74zcZ3tLUZoi5QNyVTaV4";
 export const COMPUTE_BUDGET_PROGRAM_ID = "ComputeBudget111111111111111111111111111111";
@@ -33,7 +34,12 @@ export function clientFeePin(): FeePin {
 }
 
 /** Null when the server's fee terms are exactly what this client expects, else the reason. */
-export function checkSwapFeeTerms(body: SwapBuildResponse, pin: FeePin = clientFeePin()): string | null {
+export function checkSwapFeeTerms(body: SwapBuildResponse, pin: FeePin = clientFeePin(), flow: SwapFlow = "swap"): string | null {
+  if (flow === "stake") {
+    const terms = stakeQuoteError(body.quote);
+    if (terms) return `${SWAP_REFUSED} ${terms}`;
+    return stakeFeeRefusal(body) ? `${SWAP_REFUSED} Staking charges no SolPortal fee, but this build asked for one.` : null;
+  }
   const expected = pin.feesEnabled ? pickFeeMint(body.quote.inputMint, body.quote.outputMint) : null;
   if (!expected) {
     if (body.feeBps !== 0 || body.fee || body.feeAccount || body.createsFeeAccount || (body.quote.platformFeeAmount && body.quote.platformFeeAmount !== "0")) {
@@ -125,7 +131,7 @@ export function decodeJupiterRoute(data: Uint8Array): JupiterRouteArgs | null {
 export const MIN_OUT_ROUNDING_UNITS = 1n;
 
 /** Null when the Jupiter instruction enforces exactly what was approved, else why not. */
-export function checkJupiterRoute(data: Uint8Array, accounts: readonly string[], approved: ApprovedSwapTerms, user: string, expectedFeeBps: number): string | null {
+export function checkJupiterRoute(data: Uint8Array, accounts: readonly string[], approved: ApprovedSwapTerms, user: string, expectedFeeBps: number, exactSlippageBps?: number): string | null {
   const r = decodeJupiterRoute(data);
   if (!r) return "It uses a Jupiter instruction SolPortal can't read.";
   if (accounts[r.authorityIndex] !== user) return "The swap isn't signed by your wallet.";
@@ -134,6 +140,7 @@ export function checkJupiterRoute(data: Uint8Array, accounts: readonly string[],
   if (r.platformFeeBps !== expectedFeeBps) return `The swap's fee (${r.platformFeeBps} bps) isn't the ${expectedFeeBps} bps you were shown.`;
   if (r.positiveSlippageBps !== 0) return "The swap would take part of any better price.";
   if (r.slippageBps > MAINNET_MAX_SLIPPAGE_BPS) return "The swap allows more slippage than SolPortal does.";
+  if (exactSlippageBps !== undefined && r.slippageBps !== exactSlippageBps) return `The swap's slippage (${r.slippageBps} bps) isn't the ${exactSlippageBps} bps you were shown.`;
   if (!/^\d+$/.test(approved.otherAmountThreshold)) return "There is no approved minimum received.";
   const encodedMin = minOutAfterSlippage(r.quotedOutAmount, r.slippageBps);
   if (encodedMin + MIN_OUT_ROUNDING_UNITS < BigInt(approved.otherAmountThreshold)) return "The swap would accept less than the minimum you approved.";
@@ -154,13 +161,14 @@ export function verifySwapTx(
   pin: FeePin = clientFeePin(),
   /** Audit M6: the terms the user reviewed (default: this build's own quote). At swipe time, the reviewed build. */
   approved: ApprovedSwapTerms = body.quote,
+  flow: SwapFlow = "swap",
 ): SwapTxCheck {
-  const fee = checkSwapFeeTerms(body, pin);
+  const fee = checkSwapFeeTerms(body, pin, flow);
   if (fee) return { ok: false, reason: fee };
   // Audit M7: the quote's minimum and fee must add up; never take the server's numbers on trust.
   const math = quoteMathError(body);
   if (math) return no(math);
-  const expectedFeeBps = pin.feesEnabled && pickFeeMint(body.quote.inputMint, body.quote.outputMint) ? pin.feeBps : 0;
+  const expectedFeeBps = flow !== "stake" && pin.feesEnabled && pickFeeMint(body.quote.inputMint, body.quote.outputMint) ? pin.feeBps : 0;
   const approvedTerms = approved;
   if (tx.message.staticAccountKeys[0]?.toBase58() !== user) return no("Your wallet isn't the fee payer.");
   if (tx.message.header.numRequiredSignatures !== 1) return no("It needs another signer.");
@@ -211,7 +219,7 @@ export function verifySwapTx(
         jupiter += 1;
         if (feeAccount && !ix.accounts.includes(feeAccount)) return no(`The swap doesn't pay the fee to SolPortal's fee account ${at}.`);
         // Audit M6: the amounts the program will actually enforce, bound to what the user approved.
-        const bind = checkJupiterRoute(ix.data, ix.accounts, approvedTerms, user, expectedFeeBps);
+        const bind = checkJupiterRoute(ix.data, ix.accounts, approvedTerms, user, expectedFeeBps, flow === "stake" ? STAKE_SLIPPAGE_BPS : undefined);
         if (bind) return no(`${bind} ${at}`);
         break;
       }

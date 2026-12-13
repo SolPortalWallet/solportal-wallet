@@ -164,7 +164,7 @@ test("mainnet: rent checks for a new recipient and for what's left behind", () =
   const rent = RENT_EXEMPT_MIN_LAMPORTS;
   const base = { balanceLamports: 2_500_000, feeLamports: 5000, rentMinLamports: rent };
   // New account below rent: blocked
-  const small = checkSend({ ...base, amountLamports: 500_000, recipientExists: false });
+  const small = checkSend({ ...base, amountLamports: rent - 1, recipientExists: false });
   assert.equal(small.ok, false);
   assert.match(small.ok ? "" : small.reason, /never held SOL/);
   // Same amount to an existing account: fine
@@ -172,7 +172,7 @@ test("mainnet: rent checks for a new recipient and for what's left behind", () =
   // Exactly rent to a new account: fine
   assert.deepEqual(checkSend({ ...base, amountLamports: rent, recipientExists: false }), { ok: true });
   // Leaving dust below rent in this wallet: blocked
-  const dust = checkSend({ ...base, amountLamports: 2_000_000, recipientExists: true });
+  const dust = checkSend({ ...base, amountLamports: 2_200_000, recipientExists: true });
   assert.equal(dust.ok, false);
   assert.match(dust.ok ? "" : dust.reason, /keep an account open/);
   // Send all (balance - fee, leaves 0): allowed
@@ -206,11 +206,11 @@ test("mainnet: Send all empties the wallet to exactly 0 (no rent reserve)", () =
   // Exactly 0 remaining is not dust; 1 lamport up to rent - 1 is; rent and above is fine
   assert.equal(leavesDust(0, rent), false);
   assert.equal(leavesDust(1, rent), true);
-  assert.equal(leavesDust(650_240, rent), true);
+  assert.equal(leavesDust(650_240, rent), false); // above the step-3 minimum
   assert.equal(leavesDust(rent - 1, rent), true);
   assert.equal(leavesDust(rent, rent), false);
-  // Partial sends still keep rent: 0.00065024 SOL left behind is blocked
-  const partial = checkSend({ amountLamports: 2_500_000 - 5000 - 650_240, balanceLamports: 2_500_000, feeLamports: 5000, recipientExists: true, rentMinLamports: rent });
+  // Partial sends still keep rent: one lamport below the current minimum is blocked
+  const partial = checkSend({ amountLamports: 2_500_000 - 5000 - (rent - 1), balanceLamports: 2_500_000, feeLamports: 5000, recipientExists: true, rentMinLamports: rent });
   assert.equal(partial.ok, false);
   assert.match(partial.ok ? "" : partial.reason, /Send all to empty the wallet/);
   // Over the cap, Send all is capped and the remainder follows the rent rule

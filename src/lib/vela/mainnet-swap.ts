@@ -6,7 +6,7 @@
  * whose mint is the swap's input or output mint (ExactIn). SolPortal collects only in
  * "treasury" mints (wSOL, then USDC, then USDT), into the fee wallet's associated token account.
  * A pair with none of them pays no platform fee. If that ATA does not exist yet, the swap
- * transaction creates it idempotently first (the swapper pays its ~0.00204 SOL rent once per
+ * transaction creates it idempotently first (the swapper pays its new-account rent once per
  * mint, ever; the account belongs to the fee wallet). The confirm screen shows that line.
  *
  * BETA SWAP CAP (MAINNET_SWAP_CAP_SOL = 2 SOL of value per swap; sends and dApp approvals stay at
@@ -20,14 +20,15 @@
  */
 import { LAMPORTS, MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
+import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const USDT_MINT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 /** Fee mints in order of preference. All three are classic SPL Token mints. */
 export const TREASURY_MINTS = [WSOL_MINT, USDC_MINT, USDT_MINT] as const;
-/** Rent for a 165-byte token account (the fee ATA, or a new output account). */
-export const TOKEN_ACCOUNT_RENT = 2_039_280;
+/** Fallback rent for a new standard 165-byte token account; the client asks RPC first. */
+export const TOKEN_ACCOUNT_RENT = NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS;
 /** Highest slippage the mainnet beta accepts (10%). */
 export const MAINNET_MAX_SLIPPAGE_BPS = 1_000;
 
@@ -175,7 +176,11 @@ export function feeLine(fee: FeeSide | null, feeBps: number): string {
   return `${(feeBps / 100).toFixed(2)}%`;
 }
 
+/** Normal Swap keeps its fee. Stake is validated against pinned LST terms before any exemption. */
+export type SwapFlow = "swap" | "stake";
+
 export type SwapBuildRequestBody = {
+  flow?: SwapFlow;
   inputMint: string;
   outputMint: string;
   amount: string;
@@ -216,6 +221,7 @@ export function parseSwapBuildBody(body: unknown, isAddress: (v: string) => bool
   const userPublicKey = typeof b.userPublicKey === "string" ? b.userPublicKey.trim() : "";
   const amount = typeof b.amount === "string" ? b.amount.trim() : "";
   const slippageBps = typeof b.slippageBps === "number" ? b.slippageBps : 50;
+  if (b.flow !== undefined && b.flow !== "swap" && b.flow !== "stake") return { ok: false, error: "invalid flow" };
   if (!isAddress(inputMint)) return { ok: false, error: "invalid inputMint" };
   if (!isAddress(outputMint)) return { ok: false, error: "invalid outputMint" };
   if (inputMint === outputMint) return { ok: false, error: "inputMint and outputMint must differ" };
@@ -225,7 +231,7 @@ export function parseSwapBuildBody(body: unknown, isAddress: (v: string) => bool
     return { ok: false, error: `slippageBps must be 1–${MAINNET_MAX_SLIPPAGE_BPS}` };
   }
   if (inputMint === WSOL_MINT && BigInt(amount) > BigInt(SWAP_CAP_LAMPORTS)) return { ok: false, error: OVER_SWAP_CAP_MESSAGE };
-  return { ok: true, value: { inputMint, outputMint, amount, slippageBps, userPublicKey } };
+  return { ok: true, value: { flow: b.flow === "stake" ? "stake" : "swap", inputMint, outputMint, amount, slippageBps, userPublicKey } };
 }
 
 /* ---------------- rebuild at send time ---------------- */
@@ -369,7 +375,7 @@ export function readableSwapError(raw: string, logs: string[] = []): string {
   if (/0x1771|SlippageToleranceExceeded|"Custom":\s*6001\b/i.test(text))
     return "The price moved more than your slippage allows. Refresh the quote, or raise slippage a little.";
   if (/InsufficientFundsForRent/i.test(text))
-    return "This would leave your wallet below Solana's rent minimum (about 0.00089 SOL). Swap a little less.";
+    return "This would leave your wallet below Solana's rent minimum. Swap a little less.";
   if (/InsufficientFundsForFee/i.test(text)) return "Not enough SOL left for the network fee.";
   if (/AccountNotFound|Attempt to debit an account but found no record/i.test(text))
     return "This wallet has no SOL on mainnet yet. Send some SOL to it first.";

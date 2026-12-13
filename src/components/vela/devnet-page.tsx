@@ -280,8 +280,8 @@ export default function DevnetPage() {
                     disabled={!balance}
                     onPick={(pct) => {
                       if (!balance) return;
-                      // 100% empties the wallet minus the fee; a partial send keeps rent (0.00089088 SOL) too.
-                      const max = pct >= 100 ? balance - NETWORK_FEE : balance - NETWORK_FEE - 0.00089088;
+                      // 100% empties the wallet minus the fee; a partial send keeps the step-3 rent minimum (0.0003296 SOL) too.
+                      const max = pct >= 100 ? balance - NETWORK_FEE : balance - NETWORK_FEE - 0.0003296;
                       setAmount(percentAmount(balance, max, pct));
                     }}
                   />

@@ -100,7 +100,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
           <div className="min-w-0">
             <p className="font-medium">Close token accounts, reclaim rent</p>
             <p className="mt-1 text-sm text-pretty text-muted">
-              Closes unused token accounts in your Mainnet Wallet and returns their rent (~0.002 SOL each).{" "}
+              Closes unused token accounts in your Mainnet Wallet and returns each account&apos;s actual rent. A new standard account holds about 0.00075 SOL; older or larger accounts can hold more.{" "}
               {feeBps > 0 ? `${feeBps / 100}% of the reclaimed SOL goes to SolPortal in the same transaction.` : "No SolPortal fee: you keep all the reclaimed SOL."}
             </p>
           </div>

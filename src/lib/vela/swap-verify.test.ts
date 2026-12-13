@@ -5,10 +5,11 @@ import { Buffer } from "buffer";
 import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, TransactionInstruction, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { checkResimulation, checkSwapFeeTerms, decodeJupiterRoute, JUPITER_ROUTE_V2_DISCRIMINATOR, JUPITER_SHARED_ROUTE_V2_DISCRIMINATOR, JUPITER_V6_PROGRAM_ID, swapWatchAccounts, verifySwapTx, type FeePin } from "@/lib/vela/swap-verify";
 import { USDC_MINT, WSOL_MINT, type SwapBuildResponse } from "@/lib/vela/mainnet-swap";
-import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, findAssociatedTokenAddress, TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
-import { sendPreparedSwap, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
+import { sendPreparedSwap, token2022AtaSize, type PreparedSwap } from "@/lib/vela/mainnet-swap-client";
 import type { TxSummary, WatchedAccount } from "../../../extension/src/shared/summary.ts";
+import { lstBySymbol } from "@/lib/vela/mainnet-stake";
 
 const user = Keypair.generate().publicKey;
 const U = user.toBase58();
@@ -397,4 +398,74 @@ test("M7: a quote whose threshold or fee doesn't add up is refused before signin
   const inflated = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta, quote: { ...body().quote, platformFeeAmount: "850000" } });
   const f = verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), inflated, U, undefined, FEES_ON);
   assert.ok(!f.ok && /fee doesn't match/.test(f.reason), JSON.stringify(f));
+});
+
+test("Stake signer binding: fees on still requires 0 bps, and only for pinned capped LST terms", () => {
+  const jito = lstBySymbol("JitoSOL")!;
+  const stake = body({ quote: { ...body().quote, outputMint: jito.mint, outAmount: "8000000", otherAmountThreshold: "7960000" } });
+  assert.equal(checkSwapFeeTerms(stake, FEES_ON, "stake"), null);
+  // The same pair through normal Swap does not inherit the exemption.
+  assert.match(checkSwapFeeTerms(stake, FEES_ON, "swap")!, /isn't SolPortal's 85 bps/);
+  // A normal pair, wider slippage, over-cap stake, or any fee terms cannot use Stake.
+  assert.match(checkSwapFeeTerms(body(), FEES_ON, "stake")!, /pinned/);
+  assert.match(checkSwapFeeTerms({ ...stake, quote: { ...stake.quote, slippageBps: 51 } }, FEES_ON, "stake")!, /0.5%/);
+  assert.match(checkSwapFeeTerms({ ...stake, quote: { ...stake.quote, inAmount: "500000001" } }, FEES_ON, "stake")!, /beta staking/);
+  assert.match(checkSwapFeeTerms({ ...stake, feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta }, FEES_ON, "stake")!, /no SolPortal fee/);
+
+  const userJito = new PublicKey(findAssociatedTokenAddress(U, jito.mint));
+  const route = (feeBps: number) => new TransactionInstruction({
+    programId: JUP,
+    keys: [k(user, true), k(userWsol), k(userJito), k(WSOL, false, false), k(new PublicKey(jito.mint), false, false), k(TOKEN, false, false), k(TOKEN, false, false)],
+    data: routeData({ quotedOut: 8_000_000n, feeBps }),
+  });
+  assert.deepEqual(verifySwapTx(swapTx(route(0)), stake, U, undefined, FEES_ON, stake.quote, "stake"), { ok: true });
+  const encodedFee = verifySwapTx(swapTx(route(85)), stake, U, undefined, FEES_ON, stake.quote, "stake");
+  assert.ok(!encodedFee.ok && /fee \(85 bps\) isn't the 0 bps/.test(encodedFee.reason), JSON.stringify(encodedFee));
+
+  // Wider encoded slippage is refused even if an inflated quoted output still meets the minimum.
+  const wide = new TransactionInstruction({
+    programId: JUP,
+    keys: [k(user, true), k(userWsol), k(userJito), k(WSOL, false, false), k(new PublicKey(jito.mint), false, false), k(TOKEN, false, false), k(TOKEN, false, false)],
+    data: routeData({ quotedOut: 9_000_000n, slippageBps: 500, feeBps: 0 }),
+  });
+  const wideCheck = verifySwapTx(swapTx(wide), stake, U, undefined, FEES_ON, stake.quote, "stake");
+  assert.ok(!wideCheck.ok && /slippage \(500 bps\) isn't the 50 bps/.test(wideCheck.reason), JSON.stringify(wideCheck));
+
+  // Unstake direction has the same encoded 0 bps binding.
+  const unstake = body({ quote: { ...body().quote, inputMint: jito.mint, outputMint: WSOL_MINT, inAmount: "8000000", outAmount: "10000000", otherAmountThreshold: "9950000" } });
+  const unstakeRoute = (feeBps: number) => new TransactionInstruction({
+    programId: JUP,
+    keys: [k(user, true), k(userJito), k(userWsol), k(new PublicKey(jito.mint), false, false), k(WSOL, false, false), k(TOKEN, false, false), k(TOKEN, false, false)],
+    data: routeData({ inAmount: 8_000_000n, quotedOut: 10_000_000n, feeBps }),
+  });
+  const unstakeTx = (feeBps: number) => new VersionedTransaction(new TransactionMessage({
+    payerKey: user,
+    recentBlockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N",
+    instructions: [unstakeRoute(feeBps)],
+  }).compileToV0Message());
+  assert.deepEqual(verifySwapTx(unstakeTx(0), unstake, U, undefined, FEES_ON, unstake.quote, "stake"), { ok: true });
+  const unstakeFee = verifySwapTx(unstakeTx(85), unstake, U, undefined, FEES_ON, unstake.quote, "stake");
+  assert.ok(!unstakeFee.ok && /fee \(85 bps\) isn't the 0 bps/.test(unstakeFee.reason), JSON.stringify(unstakeFee));
+});
+
+test("Token-2022 ATA rent size comes from GetAccountDataSize, not the classic 165 bytes", async () => {
+  const mint = Keypair.generate().publicKey.toBase58();
+  let seen: VersionedTransaction | null = null;
+  const returned = Buffer.alloc(8);
+  returned.writeBigUInt64LE(179n);
+  const fake = {
+    getLatestBlockhash: async () => ({ blockhash: "EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N", lastValidBlockHeight: 1 }),
+    simulateTransaction: async (tx: VersionedTransaction) => {
+      seen = tx;
+      return { value: { err: null, returnData: { programId: TOKEN_2022_PROGRAM_ID, data: [returned.toString("base64"), "base64"] } } };
+    },
+  } as unknown as Parameters<typeof token2022AtaSize>[0];
+  assert.equal(await token2022AtaSize(fake, U, mint), 179);
+  assert.deepEqual([...seen!.message.compiledInstructions[0]!.data], [21, 7, 0]); // GetAccountDataSize + ImmutableOwner
+
+  const malformed = {
+    getLatestBlockhash: fake.getLatestBlockhash,
+    simulateTransaction: async () => ({ value: { err: null, returnData: { programId: TOKEN_2022_PROGRAM_ID, data: [Buffer.from([179]).toString("base64"), "base64"] } } }),
+  } as unknown as Parameters<typeof token2022AtaSize>[0];
+  await assert.rejects(token2022AtaSize(malformed, U, mint), /account size/);
 });

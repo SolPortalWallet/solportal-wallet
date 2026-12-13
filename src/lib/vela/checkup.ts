@@ -7,7 +7,6 @@
  * What is stored per subscription: the Telegram chat id, the public wallet address, and the last scan's
  * grade, score and check counts (to say what changed). Nothing else: no keys, no names, no tracking.
  */
-import { TOKEN_ACCOUNT_RENT_SOL } from "@/lib/vela/incinerator";
 import {
   GRADE_TITLES,
   truncateAddress,
@@ -39,6 +38,8 @@ export type CheckupSnapshot = {
   spam: number;
   empty: number;
   emptyRentSol: number;
+  /** Actual rent in spam accounts when the scan read every account; absent in older snapshots. */
+  spamRentSol?: number;
   /** When this snapshot was taken (ms). */
   at: number;
 };
@@ -84,6 +85,9 @@ export function snapshotFromReport(report: XrayReport, at: number): CheckupSnaps
     spam: report.spam.length,
     empty: report.empty.length,
     emptyRentSol: report.emptyRentSol,
+    ...(report.spam.every((row) => typeof row.rentSol === "number" && Number.isFinite(row.rentSol))
+      ? { spamRentSol: report.spam.reduce((sum, row) => sum + Math.max(0, row.rentSol ?? 0), 0) }
+      : {}),
     at,
   };
 }
@@ -183,10 +187,8 @@ export function checkupMessage(
     );
   }
   if (next.spam > 0) {
-    const rent = next.spam * TOKEN_ACCOUNT_RENT_SOL;
-    lines.push(
-      `• ${plural(next.spam, "likely spam token")}${newPart(prev, next.spam, "spam")}. Don't open their links. Burning them reclaims about ${fmtRentSol(rent)} of rent.`,
-    );
+    const rent = typeof next.spamRentSol === "number" && next.spamRentSol > 0 ? ` Their accounts hold ${fmtRentSol(next.spamRentSol)} of refundable rent.` : " Their accounts also hold refundable rent.";
+    lines.push(`• ${plural(next.spam, "likely spam token")}${newPart(prev, next.spam, "spam")}. Don't open their links.${rent}`);
   }
   if (next.empty > 0) {
     lines.push(

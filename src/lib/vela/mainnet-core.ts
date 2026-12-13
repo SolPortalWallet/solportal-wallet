@@ -12,6 +12,7 @@
  * parseVaultRecord, writing the new format under the same key only after it decrypts.
  */
 import { PublicKey } from "@solana/web3.js";
+import { SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 import type { StoredSecret } from "../../../extension/src/shared/keys.ts";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { wordlist as BIP39_WORDS } from "@scure/bip39/wordlists/english.js";
@@ -37,8 +38,8 @@ export const MIN_PASSWORD = 12;
 /** Passwords set before round 2 may be 8-11 characters; they keep working for unlock and migration. */
 export const LEGACY_MIN_PASSWORD = 8;
 export const LAMPORTS = 1_000_000_000;
-/** Rent-exempt minimum for a 0-byte system account (890,880 lamports). The page asks the RPC and uses this as fallback. */
-export const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
+/** Step-3 fallback for a 0-byte system account. Pages ask the RPC first where they can. */
+export const RENT_EXEMPT_MIN_LAMPORTS = SYSTEM_ACCOUNT_RENT_LAMPORTS;
 /** Base fee for one signature; the page asks getFeeForMessage and falls back to this. */
 export const DEFAULT_FEE_LAMPORTS = 5_000;
 /** General 0.5 SOL beta limit (staking, dApp signing). */

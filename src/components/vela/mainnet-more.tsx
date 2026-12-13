@@ -111,7 +111,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
     setAccountStateFailed(false);
     let live = true;
     void importFresh(() => import("@/lib/vela/mainnet-swap-client"))
-      .then((m) => m.swapAccountState(address, pair.inputMint, pair.outputMint))
+      .then((m) => m.swapAccountState(address, pair.inputMint, pair.outputMint, "stake"))
       .then(
         (v) => live && setAccountState(v),
         () => live && setAccountStateFailed(true),
@@ -167,6 +167,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
     try {
       const { prepareMainnetSwap } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
       const p = await prepareMainnetSwap({
+        flow: "stake",
         inputMint: pair.inputMint,
         outputMint: pair.outputMint,
         amountRaw: rawIn,

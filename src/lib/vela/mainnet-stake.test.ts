@@ -13,8 +13,11 @@ import {
   stakeCapPrecheck,
   stakeFeeRefusal,
   stakeSwapMints,
+  mainnetStakePair,
+  stakeQuoteError,
+  stakeRequestError,
 } from "@/lib/vela/mainnet-stake";
-import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
+import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
 import { CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { fallbackStakeMarket } from "@/lib/vela/stake";
 import { TOKEN_MAP } from "@/lib/vela/tokens";
@@ -128,4 +131,18 @@ test("audit M5: the unstake cap only uses a live SOL-per-token rate", () => {
   const live = mainnetLstRows({ lsts: snap.lsts.map((r) => ({ ...r, source: "live" as const, solPerToken: 1.2, solPerTokenLive: true })) });
   assert.equal(live.find((r) => r.symbol === "JitoSOL")!.capSolPerToken, 1.2);
   assert.equal(stakeCapPrecheck({ direction: "unstake", amountRaw: "100000000", solPerToken: 1.2, decimals: 9 }), null);
+});
+
+test("no-fee Stake exemption cannot dress a normal swap up as staking", () => {
+  assert.equal(mainnetStakePair(WSOL_MINT, jito.mint)?.direction, "stake");
+  assert.equal(mainnetStakePair(jito.mint, WSOL_MINT)?.direction, "unstake");
+  assert.equal(mainnetStakePair(WSOL_MINT, USDC_MINT), null);
+  assert.equal(mainnetStakePair(jito.mint, msol.mint), null);
+  assert.match(stakeRequestError({ inputMint: WSOL_MINT, outputMint: USDC_MINT, amount: "1000", slippageBps: 50 })!, /pinned/);
+  assert.match(stakeRequestError({ inputMint: WSOL_MINT, outputMint: jito.mint, amount: "1000", slippageBps: 51 })!, /0.5%/);
+  assert.match(stakeRequestError({ inputMint: WSOL_MINT, outputMint: jito.mint, amount: String(CAP_LAMPORTS + 1), slippageBps: 50 })!, /beta staking/);
+  assert.equal(stakeRequestError({ inputMint: WSOL_MINT, outputMint: jito.mint, amount: String(CAP_LAMPORTS), slippageBps: 50 }), null);
+  // Unstake is capped on the SOL the quote would return, not a caller-supplied valuation.
+  assert.match(stakeQuoteError({ inputMint: jito.mint, outputMint: WSOL_MINT, inAmount: "1", outAmount: String(CAP_LAMPORTS + 1), slippageBps: 50 })!, /beta staking/);
+  assert.equal(stakeQuoteError({ inputMint: jito.mint, outputMint: WSOL_MINT, inAmount: "1", outAmount: String(CAP_LAMPORTS), slippageBps: 50 }), null);
 });

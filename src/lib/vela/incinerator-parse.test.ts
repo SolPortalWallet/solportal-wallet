@@ -52,4 +52,17 @@ describe("parseTokenAccountsByOwner", () => {
     assert.equal(rows[1]?.amount, 0);
     assert.ok(Math.abs((rows[0]?.rentSol ?? 0) - 0.00203928) < 1e-12);
   });
+
+  it("does not invent rent for an existing account when lamports are missing", () => {
+    const rows = parseTokenAccountsByOwner({
+      result: [{
+        pubkey: "Acc3333333333333333333333333333333333333333",
+        account: { data: { parsed: { info: {
+          mint: "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm",
+          tokenAmount: { amount: "0", decimals: 6, uiAmount: 0 },
+        } } } },
+      }],
+    });
+    assert.equal(rows[0]?.rentSol, 0);
+  });
 });

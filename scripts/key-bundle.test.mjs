@@ -77,6 +77,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/priority-fee.ts",
   // Audit B-M2: import-free pinned USDT master/code + local jetton-wallet derivation.
   "src/lib/vela/ton-usdt-wallet.ts",
+  // Import-free SIMD-0437 rent fallback constants used by mainnet-core.ts.
+  "src/lib/vela/rent.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
