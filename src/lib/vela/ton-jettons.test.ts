@@ -30,12 +30,18 @@ const OTHER = tonAddressIdentity(addr(3).toString())!;
 const USDT_RAW = tonAddressIdentity(USDT_MASTER)!;
 
 describe("pinned registry", () => {
-  it("USDT only, valid, capped, with provenance", () => {
+  it("USDT/NOT/DOGS, valid, with provenance; only USDT is sendable", () => {
     assert.deepEqual(registryProblems(PINNED_JETTONS), []);
-    assert.equal(PINNED_JETTONS.length, 1);
+    assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs"]);
     assert.equal(pinnedJetton("usdt")!.master, USDT_MASTER);
     assert.equal(pinnedJetton("usdt")!.sendCapUnits, 50_000_000n);
-    assert.equal(pinnedJetton("not"), null);
+    // Trading is not sending: NOT/DOGS carry no send cap, so no plain-send
+    // or TON Connect path exists for them. PX/DUST/LABR stay out entirely.
+    for (const id of ["not", "dogs"]) {
+      assert.equal(pinnedJetton(id)!.status, "read-only");
+      assert.equal(pinnedJetton(id)!.sendCapUnits, null);
+    }
+    for (const id of ["px", "dust", "labr"]) assert.equal(pinnedJetton(id), null);
   });
   it("duplicate master/id, bad decimals, missing provenance and cap/status mismatches are problems", () => {
     const usdt = PINNED_JETTONS[0]!;
@@ -221,9 +227,9 @@ describe("/api/ton-jettons", () => {
     }) as typeof fetch;
     return { calls, f };
   }
-  it("sequential v3 reads for the owner and pinned master, cached", async () => {
+  it("sequential v3 reads for the owner and pinned masters, cached", async () => {
     const { calls, f } = fake("ok");
-    const res = await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} });
+    const res = await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {}, sleep: async () => {} });
     assert.equal(res.status, 200);
     const body = (await res.json()) as { other: unknown[]; history: unknown[] };
     assert.equal(body.other.length, 1);
@@ -236,15 +242,15 @@ describe("/api/ton-jettons", () => {
       calls[1]!,
       /\/api\/v3\/jetton\/transfers\?owner_address=.+&jetton_master=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&/,
     );
-    await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} });
-    assert.equal(calls.length, 2);
+    await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {}, sleep: async () => {} });
+    assert.equal(calls.length, 4); // wallets + one history read per pinned entry, cached after
   });
   it("429/failure is null parts, never zero or empty", async () => {
     for (const mode of ["429", "throw"] as const) {
       clearTonJettonsCache();
       const { f } = fake(mode);
       const body = (await (
-        await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {} })
+        await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {}, sleep: async () => {} })
       ).json()) as Record<string, unknown>;
       assert.equal(body.other, null);
       assert.equal(body.history, null);
@@ -252,7 +258,7 @@ describe("/api/ton-jettons", () => {
   });
   it("rejects bad/raw addresses and cross-site callers without upstream calls", async () => {
     const { calls, f } = fake("ok");
-    assert.equal((await handleTonJettons(get("address=nope"), { fetch: f, env: {} })).status, 400);
+    assert.equal((await handleTonJettons(get("address=nope"), { fetch: f, env: {}, sleep: async () => {} })).status, 400);
     assert.equal(
       (
         await handleTonJettons(get(`address=${OWNER}`, { "sec-fetch-site": "cross-site" }), {

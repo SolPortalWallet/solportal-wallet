@@ -10,6 +10,7 @@ import { Address, beginCell } from "@ton/core";
 import { FakeRateStore, setRateStore } from "../rate-store.ts";
 import { USDT_MASTER, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { handleTonSend } from "./ton-send.server.ts";
+import { TON_BROADCAST_NOT_SENT } from "./ton-send.ts";
 
 const OWNER = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY"; // public abandon-phrase vector
 const JW = deriveUsdtJettonWallet(tonCore, Address.parse(OWNER)).toString();
@@ -95,6 +96,27 @@ describe("ton-send read pacing (Trade USDT balance)", () => {
       assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), f.deps)).status, 502);
       assert.equal(f.calls.length, 1); // no uncharged retry
     } finally { delete process.env.UPSTREAM_TONCENTER_PER_MIN; }
+  });
+
+  it("budget-denied broadcast is structured not-sent, zero upstream; reads stay plain 429", async () => {
+    setRateStore(new FakeRateStore());
+    process.env.UPSTREAM_TONCENTER_PER_IP_PER_MIN = "1"; // the first read spends it
+    try {
+      const f = fake();
+      assert.equal((await handleTonSend(req({ action: "state", address: OWNER }), f.deps)).status, 200);
+      const before = f.calls.length;
+      const denied = await handleTonSend(req({ action: "broadcast", boc: "AAAA" }), f.deps);
+      assert.equal(denied.status, 429);
+      assert.deepEqual(await denied.json(), {
+        error: "Too many TON requests. Wait a minute.", code: TON_BROADCAST_NOT_SENT, outcome: "not_sent",
+      });
+      assert.equal(f.calls.length, before, "denied before Toncenter: provably not sent");
+      // A denied read is not a broadcast result and carries no not-sent code.
+      const read = await handleTonSend(req({ action: "state", address: OWNER }), f.deps);
+      assert.equal(read.status, 429);
+      assert.deepEqual(await read.json(), { error: "Too many TON requests. Wait a minute." });
+      assert.equal(f.calls.length, before);
+    } finally { delete process.env.UPSTREAM_TONCENTER_PER_IP_PER_MIN; }
   });
 
   it("broadcast is never paced or retried: a 429 stays one ambiguous call", async () => {

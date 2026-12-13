@@ -45,7 +45,7 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 export { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
-import { coingeckoBudgetOps, noteBudgetDenial, toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, coingeckoBudgetOps, noteBudgetDenial, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { fetchNativeUnits } from "@/lib/vela/chain-balance.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { PINNED_JETTONS } from "@/lib/vela/ton-jetton-registry";
@@ -356,7 +356,7 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
     // fetch's request-wide cap of 6 retries either way. The IP is passed so
     // this route also spends the shared per-IP Toncenter counters (#187), like
     // every other Toncenter route.
-    ...toncenterBudgetOps("read", range === "1d" ? 14 : 12, process.env, ip),
+    ...toncenterBudgetOps("read", range === "1d" ? TONCENTER_COST.balanceGraphDay : TONCENTER_COST.balanceGraph, process.env, ip),
   ]);
   if (!rate.ok) return reply("unavailable");
 

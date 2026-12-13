@@ -78,8 +78,18 @@ export function tonBalanceCheck(amountNano: bigint, balanceNano: bigint): { ok: 
   return { ok: true };
 }
 
-/** What a broadcast attempt means. Only a clear upstream refusal is "rejected". */
+/** What an upstream broadcast attempt means. Only a clear upstream refusal is "rejected". */
 export type TonBroadcastOutcome = "accepted" | "rejected" | "unknown";
+/**
+ * The one pre-broadcast refusal the client may read as provably not sent:
+ * the server's rate/budget consume denied the broadcast BEFORE any Toncenter
+ * call was made (ton-send.server.ts — that branch is the only place this
+ * code is minted, and broadcast is never paced or retried). Everything after
+ * the consume succeeds can be ambiguous, so an upstream 429/5xx/timeout, a
+ * lost answer and every other HTTP error stay "unknown", never this.
+ */
+export const TON_BROADCAST_NOT_SENT = "ton_broadcast_not_sent";
+export type TonBroadcastResult = TonBroadcastOutcome | "not_sent";
 
 /**
  * Send mode 3 ignores action-phase errors, so a seqno bump alone is not success: confirmation

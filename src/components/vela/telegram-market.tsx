@@ -9,6 +9,7 @@ import { writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   jettonSheetCopy,
+  tradableJettonIdForCoin,
   SOL_HOME_LOGO,
   loadSolHomeQuote,
   telegramCoinLogo,
@@ -30,6 +31,7 @@ import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
+import { requestTonTrade } from "@/lib/vela/mainnet-intent";
 
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
@@ -156,7 +158,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           <IconTile art="activity" icon={BarChart3} tone="gold" size="lg" />
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-            <p className="text-sm text-muted">TON first. Prices here; TON and USDT are on Home.</p>
+            <p className="text-sm text-muted">TON first. Prices here; trading is on Home.</p>
           </div>
         </div>
       ) : null}
@@ -261,6 +263,10 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
 }
 
 function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void }) {
+  const setTabNav = useVela((s) => s.setTab);
+  // Pinned master identity only; the intent carries the local id and nothing
+  // from the feed. Home re-validates and gates on the verified launch.
+  const tradeId = tradableJettonIdForCoin(coin);
   return (
     <div
       className="fixed inset-0 z-50 flex items-end bg-black/60"
@@ -280,8 +286,18 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
         </h2>
         <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
         <p className="mt-3 text-[15px] leading-relaxed text-muted">{jettonSheetCopy(coin)}</p>
+        {tradeId ? (
+          <button
+            type="button"
+            data-testid="market-trade-entry"
+            onClick={() => { requestTonTrade(tradeId); onClose(); setTabNav("home"); }}
+            className="mt-4 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black"
+          >
+            Trade on Home
+          </button>
+        ) : null}
         {coin.address?.length === 48 ? (
-          <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className="mt-4 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black">
+          <button type="button" onClick={() => window.location.assign(`/jetton-check?address=${encodeURIComponent(coin.address!)}`)} className={`mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black ${tradeId ? "text-[#e0b86a]" : "bg-[#e0b86a] text-black"}`}>
             Jetton Check
           </button>
         ) : null}

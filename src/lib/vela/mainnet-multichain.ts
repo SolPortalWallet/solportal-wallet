@@ -29,10 +29,10 @@ import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
-import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { derivePinnedJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
   DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
-  DEDUST_POOL, DEDUST_USDT_VAULT, assertDedustTradeCap, dedustMinimumOut, type DedustDirection,
+  assertDedustTradeCap, dedustMinimumOut, tradableJetton, type DedustDirection, type TradableJetton, type TradableJettonId,
 } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
@@ -386,13 +386,13 @@ export async function signTonJettonFromPhrase(phrase: string, args: TonJettonArg
   } finally { seed.fill(0); }
 }
 
-/* ---------------- DeDust TON <-> official USDT (first-party, Telegram) ---------------- */
+/* ---------------- DeDust TON <-> pinned jettons (first-party, Telegram) ---------------- */
 
 /**
  * The ONE first-party DEX signer, deliberately not TON Connect: apps still get
- * DEX opcodes refused below. The caller names only direction, exact input, the
- * reviewed estimate and slippage — never a BoC, pool, vault, recipient, gas or
- * minimum. Identity comes from mainnet-core.ts, the recipient is always this
+ * DEX opcodes refused below. The caller names only a table id, direction, exact
+ * input, the reviewed estimate and slippage — never a BoC, master, pool, vault,
+ * recipient, gas or minimum. Identity comes from mainnet-core.ts, the recipient is always this
  * wallet, gas is the official guide's fixed amounts, and the minimum is
  * recomputed here from estimate + slippage. Payloads are byte-identical to
  * @dedust/sdk 0.8.7 output for fixed vectors (ton-trade-signer.test.ts):
@@ -400,8 +400,10 @@ export async function signTonJettonFromPhrase(phrase: string, args: TonJettonArg
  * transfer, params = deadline, own recipient, no referral/fulfill/reject.
  */
 export type DedustTradeArgs = {
+  /** Table id only (mainnet-core.ts); an address or symbol here refuses. */
+  jettonId: TradableJettonId;
   direction: DedustDirection;
-  /** Nanotons for TON_TO_USDT, USDT micro-units for USDT_TO_TON. Cap asserted here. */
+  /** Nanotons for TON_TO_JETTON, the entry's elementary units for JETTON_TO_TON. Cap asserted here. */
   amountIn: bigint;
   /** Reviewed estimate in the output asset's units; the limit is recomputed from it. */
   estimatedOut: bigint;
@@ -427,15 +429,16 @@ function dedustParams(ton: typeof import("@ton/core"), own: InstanceType<TonCore
 
 /**
  * The swap body cells, exported for SDK byte vectors. Pins only: there is no
- * parameter for pool or vault; the signer passes only its own address. Returns the body to sign and, for
+ * parameter for pool or vault, only the table entry the signer resolved from
+ * an id; the signer passes only its own address. Returns the body to sign and, for
  * the jetton direction, the forward cell inside it.
  */
-export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, args: {
+export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, entry: TradableJetton, args: {
   direction: DedustDirection; amountIn: bigint; minimumOut: bigint; queryId: bigint; deadline: number;
 }) {
-  const pool = ton.Address.parse(DEDUST_POOL);
+  const pool = ton.Address.parse(entry.pool);
   const params = dedustParams(ton, own, args.deadline);
-  if (args.direction === "TON_TO_USDT") {
+  if (args.direction === "TON_TO_JETTON") {
     // swap#ea06185d query_id amount pool given_in(0):1bit limit next:none params
     const body = ton.beginCell()
       .storeUint(0xea06185d, 32).storeUint(args.queryId, 64).storeCoins(args.amountIn)
@@ -448,15 +451,17 @@ export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceTyp
     .storeCoins(args.minimumOut).storeBit(0).storeRef(params).endCell();
   const body = ton.beginCell()
     .storeUint(0x0f8a7ea5, 32).storeUint(args.queryId, 64).storeCoins(args.amountIn)
-    .storeAddress(ton.Address.parse(DEDUST_USDT_VAULT)).storeAddress(own)
+    .storeAddress(ton.Address.parse(entry.jettonVault)).storeAddress(own)
     .storeBit(0).storeCoins(DEDUST_JETTON_FORWARD_NANO).storeBit(1).storeRef(forward).endCell();
   return { body, forward };
 }
 
 /** Sign one DeDust trade with a raw TON key. Exported for vectors; app code uses the phrase path. */
 export async function signDedustTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  if (args.direction !== "TON_TO_USDT" && args.direction !== "USDT_TO_TON") throw new Error("Only TON and USDT trades are available.");
-  assertDedustTradeCap(args.direction, args.amountIn);
+  const entry = tradableJetton(args.jettonId);
+  if (!entry || (args.direction !== "TON_TO_JETTON" && args.direction !== "JETTON_TO_TON"))
+    throw new Error("Only TON with USDT, NOT or DOGS trades are available. Nothing was sent.");
+  assertDedustTradeCap(entry, args.direction, args.amountIn);
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
   if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
@@ -473,11 +478,12 @@ export async function signDedustTradeWithKey(privateKey: Uint8Array, args: Dedus
   const pub = ed25519.getPublicKey(privateKey);
   const from = tonFriendlyAddress(tonV4R2AccountId(pub));
   const own = ton.Address.parse(from);
-  const { body } = dedustSwapBody(ton, own, { ...args, minimumOut });
+  const { body } = dedustSwapBody(ton, own, entry, { ...args, minimumOut });
   // Native: amount + fixed gas to the pinned native vault. Jetton: fixed attach
-  // to this wallet's OWN locally derived USDT wallet (#214), bounceable contracts.
-  const destination = args.direction === "TON_TO_USDT" ? ton.Address.parse(DEDUST_NATIVE_VAULT) : deriveUsdtJettonWallet(ton, own);
-  const value = args.direction === "TON_TO_USDT" ? args.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
+  // to this wallet's OWN locally derived jetton wallet (#214 layout, the
+  // entry's pinned code), bounceable contracts.
+  const destination = args.direction === "TON_TO_JETTON" ? ton.Address.parse(DEDUST_NATIVE_VAULT) : derivePinnedJettonWallet(ton, entry, own);
+  const value = args.direction === "TON_TO_JETTON" ? args.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
   const { code, data } = v4Cells(ton, pub);
   const init = args.deploy ? { code, data } : undefined;
   const signing = ton.beginCell()
