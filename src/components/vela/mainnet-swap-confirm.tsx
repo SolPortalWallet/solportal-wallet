@@ -2,8 +2,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ExternalLink, RefreshCw, X } from "lucide-react";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
-import { formatSol, MAINNET_SWAP_CAP_SOL } from "@/lib/vela/mainnet-core";
-import { feeLine, readableSwapError } from "@/lib/vela/mainnet-swap";
+import { formatSol } from "@/lib/vela/mainnet-core";
+import { betaCapLine, feeLine, readableSwapError } from "@/lib/vela/mainnet-swap";
 import type { PreparedSwap } from "@/lib/vela/mainnet-swap-client";
 import { rawToUi, slippageLabel } from "@/lib/vela/swap-quote";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
@@ -194,7 +194,7 @@ export function MainnetSwapConfirm({
             ) : null}
             <p className={`mt-2 text-xs ${prepared.cap.ok ? "text-muted" : "font-semibold text-danger"}`}>
               {prepared.cap.ok
-                ? `Beta swap limit: about ${formatSol(prepared.cap.spendLamports)} of ${MAINNET_SWAP_CAP_SOL} SOL (${prepared.cap.basis}).`
+                ? betaCapLine(prepared.cap, prepared.request.flow, prepared.request.capLamports)
                 : prepared.cap.reason}
             </p>
             {stage.kind === "error" ? (

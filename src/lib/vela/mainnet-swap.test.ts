@@ -12,6 +12,7 @@ import {
   USDC_MINT,
   USDT_MINT,
   WSOL_MINT,
+  betaCapLine,
   feeLine,
   parseSwapBuildBody,
   pickFeeMint,
@@ -134,6 +135,39 @@ test("the swap cap doesn't leak: sends stay at 1 SOL, staking and dApp approvals
   assert.equal(sendOverCap(2, "mainnet"), true);
   // dApp signing: 0.5 SOL
   assert.equal(capStatus({ signerIsFeePayer: true, decodedOutSol: 0.6, simulation: { ok: false } }, "mainnet").overCap, true);
+});
+
+test("cap line names the flow and cap actually enforced (Joe's stake review read as the 2 SOL swap limit)", () => {
+  // Joe's iPhone review: stake 0.0001 SOL, new LST account rent on top, simulation succeeded.
+  const stake = swapCapCheck({ ...base, inAmount: "100000", simulatedOutflowLamports: 854_475, capLamports: CAP_LAMPORTS });
+  assert.equal(stake.ok, true);
+  assert.equal(
+    stake.ok ? betaCapLine(stake, "stake", CAP_LAMPORTS) : "",
+    "Beta staking limit: about 0.000854475 of 0.5 SOL (simulated SOL leaving your wallet, before the network fee).",
+  );
+  // Unstake: SOL comes back, so the SOL-side value is what the 0.5 cap is checked against.
+  const unstake = swapCapCheck({
+    ...base,
+    inputMint: BONK,
+    outputMint: WSOL_MINT,
+    inAmount: "5",
+    outAmount: "100000000",
+    feeRaw: 0n,
+    feeSide: null,
+    simulatedOutflowLamports: 0,
+    capLamports: CAP_LAMPORTS,
+  });
+  assert.equal(unstake.ok, true);
+  assert.match(unstake.ok ? betaCapLine(unstake, "stake", CAP_LAMPORTS) : "", /^Beta staking limit: about 0\.1 of 0\.5 SOL /);
+  // Rent counts: a full 0.5 SOL stake plus new-account rent is refused, not waved through.
+  const rentOver = swapCapCheck({ ...base, inAmount: String(CAP_LAMPORTS), simulatedOutflowLamports: CAP_LAMPORTS + 754_475, capLamports: CAP_LAMPORTS });
+  assert.equal(rentOver.ok, false);
+  assert.match(rentOver.ok ? "" : rentOver.reason, /max 0\.5 SOL/);
+  // Normal swap is untouched: still the 2 SOL swap limit, with or without an explicit flow.
+  const swap = swapCapCheck(base);
+  assert.equal(swap.ok, true);
+  assert.match(swap.ok ? betaCapLine(swap, "swap") : "", /^Beta swap limit: about 0\.102 of 2 SOL /);
+  assert.equal(swap.ok ? betaCapLine(swap, undefined) : "", swap.ok ? betaCapLine(swap, "swap") : "x");
 });
 
 test("form pre-check and request validation", () => {

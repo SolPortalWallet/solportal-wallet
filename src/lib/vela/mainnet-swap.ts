@@ -18,7 +18,7 @@
  *  - any other pair: Jupiter's swapUsdValue converted at the live SOL/USD price.
  * A non-SOL pair with no USD value or no SOL price is refused (we can't prove it's under the cap).
  */
-import { LAMPORTS, MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { formatSol, LAMPORTS, MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 
@@ -152,7 +152,7 @@ export function swapCapCheck(s: SwapCapInput): SwapCapResult {
     };
   }
   const spend = Math.max(value, sim);
-  if (sim > value) basis = "simulated SOL leaving your wallet";
+  if (sim > value) basis = "simulated SOL leaving your wallet, before the network fee";
   const cap = s.capLamports ?? SWAP_CAP_LAMPORTS;
   if (spend > cap) {
     const reason =
@@ -178,6 +178,18 @@ export function feeLine(fee: FeeSide | null, feeBps: number): string {
 
 /** Normal Swap keeps its fee. Stake is validated against pinned LST terms before any exemption. */
 export type SwapFlow = "swap" | "stake";
+
+/**
+ * The confirm sheet's cap line, named for the flow that was actually checked and using the cap
+ * that was actually enforced. Stake and unstake share the swap sheet but pass their own 0.5 SOL
+ * capLamports, so they must never read as the 2 SOL swap limit. swapCapCheck compares the larger
+ * of the SOL-side value and the simulated outflow (rent included, network fee excluded) with
+ * that cap, which is exactly what spendLamports and basis describe here.
+ */
+export function betaCapLine(cap: Extract<SwapCapResult, { ok: true }>, flow: SwapFlow | undefined, capLamports?: number): string {
+  const limit = (capLamports ?? SWAP_CAP_LAMPORTS) / LAMPORTS;
+  return `Beta ${flow === "stake" ? "staking" : "swap"} limit: about ${formatSol(cap.spendLamports)} of ${limit} SOL (${cap.basis}).`;
+}
 
 export type SwapBuildRequestBody = {
   flow?: SwapFlow;
