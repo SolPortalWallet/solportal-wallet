@@ -8,8 +8,8 @@ import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
 import { TON_NO_PHRASE_NOTE, tonWalletState, useVerifiedTelegramLaunch } from "@/lib/telegram/mode";
-import { TON_TRADE_EVENT, requestPhraseWallet, requestTonHomeAddWallet, takeTonTradeRequest } from "@/lib/vela/mainnet-intent";
-import { tradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet-intent";
+import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import type { PinnedMarketHoldings } from "@/lib/telegram/market";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
@@ -69,7 +69,6 @@ export function TonHome() {
   const [sending, setSending] = useState(false);
   const [sendingUsdt, setSendingUsdt] = useState(false);
   const [trading, setTrading] = useState<TradableJettonId | null>(null);
-  const [tradeIntent, setTradeIntent] = useState<{ id: string; at: number } | null>(null);
   // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
   const verifiedLaunch = useVerifiedTelegramLaunch();
   const [switching, setSwitching] = useState(false);
@@ -98,22 +97,6 @@ export function TonHome() {
   function refreshHome() {
     setRefresh((n) => n + 1);
   }
-  // Market's id-only Trade intent: validated against the table here, opened
-  // only on the verified launch with a ready wallet. Locked/no-phrase just
-  // shows Home's own state; the bounded intent is consumed either way once
-  // the wallet is ready, and an unknown id opens nothing.
-  useEffect(() => {
-    const take = () => { const id = takeTonTradeRequest(); if (id) setTradeIntent({ id, at: Date.now() }); };
-    take();
-    window.addEventListener(TON_TRADE_EVENT, take);
-    return () => window.removeEventListener(TON_TRADE_EVENT, take);
-  }, []);
-  useEffect(() => {
-    if (!tradeIntent || !verifiedLaunch || !ton) return;
-    const entry = Date.now() - tradeIntent.at <= 10 * 60 * 1000 ? tradableJetton(tradeIntent.id) : null;
-    setTradeIntent(null);
-    if (entry) setTrading(entry.id);
-  }, [tradeIntent, verifiedLaunch, ton]);
   const bal = balance?.key === key ? balance.value : undefined;
   const txs = history?.key === key ? history.txs : undefined;
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
@@ -246,7 +229,7 @@ export function TonHome() {
           {verifiedLaunch ? (
             <div className="mt-2">
               <TonPrimaryButton onClick={() => setTrading("usdt")} data-testid="ton-trade-entry">
-                <Repeat className="mr-1 size-4" aria-hidden /> Trade GRAM ↔ USDT · NOT · DOGS
+                <Repeat className="mr-1 size-4" aria-hidden /> Trade GRAM ↔ USDT
               </TonPrimaryButton>
             </div>
           ) : null}
@@ -260,6 +243,8 @@ export function TonHome() {
             unlocked={net.unlocked}
             solAddress={net.mainnetAddress}
             holdings={holdings}
+            gramBalance={bal ?? null}
+            onTradeDone={refreshHome}
             onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendingUsdt(true) : undefined}
           />
 
@@ -305,8 +290,8 @@ export function TonHome() {
             </Overlay>
           ) : null}
           {trading && verifiedLaunch ? (
-            <Overlay label="Trade GRAM and jettons" surface="plain" onClose={() => setTrading(null)}>
-              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} />
+            <Overlay label="Trade GRAM and USDT" surface="plain" onClose={() => setTrading(null)}>
+              <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} gramBalance={bal ?? null} holdingUnits={holdings[trading]} />
             </Overlay>
           ) : null}
           {receiving ? (

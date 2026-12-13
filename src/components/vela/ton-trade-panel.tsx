@@ -1,11 +1,15 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** DeDust TON <-> pinned jetton trading in Telegram, first-party only.
- * The picker offers the id-keyed table in mainnet-core.ts and nothing else:
- * USDT, NOT, DOGS. Beta caps 25 GRAM buy / the entry's fixed unit sell cap,
- * quote on a tap (no polling), one fresh re-quote before signing, ambiguous
- * broadcasts never resent. NOT/DOGS pools are thin and the panel says so
- * before any buy, with Jetton Check linked; nothing here is called safe or
- * audited. TON Connect DEX swaps for apps stay refused. */
+ * One fixed coin per panel, by local table id and nothing else: Home's gold
+ * button is USDT only, NOT/DOGS trade from their Market coin screens
+ * (Joe, 2026-12-13), and this is the one panel both mount — no second
+ * signing path. Buy/Sell tabs, quick amounts only from balances already
+ * proved (lib/telegram/market.ts), beta caps 25 GRAM buy / the entry's
+ * fixed unit sell cap, quote on an explicit tap (no polling, no automatic
+ * reads), one fresh re-quote before signing, ambiguous broadcasts never
+ * resent. NOT/DOGS pools are thin and the panel says so before any buy;
+ * nothing here is called safe or audited. TON Connect DEX swaps for apps
+ * stay refused. */
 import { useState } from "react";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { parseTonAmount } from "@/lib/vela/ton-send";
@@ -18,6 +22,7 @@ import {
 import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/lib/vela/ton-trade-client";
 import { tonTransferInFlight, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { tradeQuickAmounts } from "@/lib/telegram/market";
 
 const PHASE_TEXT: Record<TonTransferPhase, string> = {
   signing: "Rechecking the price and signing on this device…",
@@ -31,25 +36,28 @@ const fmtIn = (e: TradableJetton, d: DedustDirection, units: string) => (d === "
 const fmtOut = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? fmtJetton(e, units) : `${formatTon(units)} GRAM`);
 const impact = (bps: string) => (bps === "0" ? "under 0.01%" : `${(Number(bps) / 100).toFixed(2)}%`);
 
-/** Thin-pool warning shown before a NOT/DOGS buy and again at review. */
+/** Thin-pool warning, one line, before a NOT/DOGS buy and again at review. The coin screen's Jetton Check button sits right under the panel. */
 function RiskNote({ entry }: { entry: TradableJetton }) {
   if (!entry.thin) return null;
   return (
-    <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-surface px-3 py-2.5 text-xs text-pretty" data-testid="ton-trade-risk">
-      {entry.symbol} trades in a thin, volatile pool — the price can move a lot, the token can lose
-      value fast, and this is not a safe or audited token. A pin here only means the contract is the
-      one named below, not that it is a good buy.{" "}
-      <a className="font-semibold text-accent" href={`/jetton-check?address=${encodeURIComponent(entry.master)}`}>
-        Run Jetton Check first
-      </a>
-      .
+    <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-trade-risk">
+      Thin pool — the price can move fast and {entry.symbol} can lose value. A pin is the contract, not a safe or audited token.
     </p>
   );
 }
 
-export function TonTradePanel({ from, onDone, initialJettonId }: { from: string; onDone: () => void; initialJettonId?: TradableJettonId }) {
-  const [jettonId, setJettonId] = useState<TradableJettonId>(tradableJetton(initialJettonId)?.id ?? "usdt");
-  const entry = tradableJetton(jettonId) ?? TRADABLE_JETTONS[0]!;
+export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false }: {
+  from: string;
+  onDone: () => void;
+  initialJettonId?: TradableJettonId;
+  /** Home's proven GRAM balance (decimal string); unknown on the Market tab. Display and shortcuts only — the quote tap re-reads. */
+  gramBalance?: string | null;
+  /** Proven non-zero pinned holding in units, if Home read one. */
+  holdingUnits?: string;
+  /** Inside a coin screen, which already shows the coin's name, price and chart. */
+  embedded?: boolean;
+}) {
+  const entry = tradableJetton(initialJettonId) ?? TRADABLE_JETTONS[0]!;
   const [direction, setDirection] = useState<DedustDirection>("TON_TO_JETTON");
   const [amount, setAmount] = useState("");
   const [slippageBps, setSlippageBps] = useState(50);
@@ -99,49 +107,79 @@ export function TonTradePanel({ from, onDone, initialJettonId }: { from: string;
     const e = tradableJetton(review.jettonId) ?? entry;
     return (
       <div className="pb-2" data-testid="ton-trade-review">
-        <h2 className="text-lg font-semibold">Review trade</h2>
+        <h2 className="text-lg font-semibold">Review {review.direction === "TON_TO_JETTON" ? "buy" : "sell"} · {e.symbol}</h2>
         <dl className="mt-3 space-y-2 text-sm">
           <div><dt className="text-xs text-muted">You pay</dt><dd className="font-semibold">{fmtIn(e, review.direction, q.amountIn)}</dd></div>
           <div><dt className="text-xs text-muted">Estimated receive</dt><dd className="font-semibold">{fmtOut(e, review.direction, q.amountOut)}</dd></div>
-          <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, DeDust rejects the trade instead of filling it.</dd></div>
+          <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, DeDust rejects it.</dd></div>
           <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
-          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? "0.25 GRAM" : "0.3 GRAM"} attached for DeDust gas; some unused gas may come back, the exact amount isn&apos;t guaranteed. The network fee is estimated before broadcast and the trade is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
-          <div><dt className="text-xs text-muted">Where</dt><dd>DeDust GRAM / {e.name} pool, straight to this wallet. The price is rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
+          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? "0.25 GRAM" : "0.3 GRAM"} for DeDust gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
+          <div><dt className="text-xs text-muted">Where</dt><dd>Pinned DeDust GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
           <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="font-mono text-[10px] break-all">{e.master}</dd></div>
           <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
         </dl>
         {review.direction === "TON_TO_JETTON" ? <RiskNote entry={e} /> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-        <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void trade()}>{busy ?? "Trade"}</PrimaryButton>
+        <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void trade()}>{busy ?? (review.direction === "TON_TO_JETTON" ? "Confirm buy" : "Confirm sell")}</PrimaryButton>
         <GhostButton className="mt-2" disabled={Boolean(busy)} onClick={() => setReview(null)}>Back</GhostButton>
       </div>
     );
   }
   const toggle = (active: boolean) =>
     `h-11 flex-1 rounded-control border text-sm font-semibold ${active ? "border-[#e0b86a]/70 bg-[#e0b86a]/15 text-fg" : "border-line bg-surface text-muted"}`;
+  const buying = direction === "TON_TO_JETTON";
+  const quick = tradeQuickAmounts({ entry, direction, gramBalance, holdingUnits });
+  const held = holdingUnits && /^\d{1,40}$/.test(holdingUnits) && BigInt(holdingUnits) > 0n ? fmtJetton(entry, holdingUnits) : null;
+  const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); };
   return (
     <div className="pb-2" data-testid="ton-trade-form">
-      <h2 className="text-lg font-semibold">Trade GRAM and {entry.symbol}</h2>
-      <p className="mt-1 text-xs text-muted">DeDust, inside SolPortal. Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. Only the pinned {entry.name} contract.</p>
-      <div className="mt-4 flex gap-2" role="group" aria-label="Token">
-        {TRADABLE_JETTONS.map((e) => (
-          <button key={e.id} type="button" className={toggle(e.id === entry.id)} data-testid={`ton-trade-token-${e.id}`} onClick={() => { setJettonId(e.id); setAmount(""); setError(null); }}>{e.symbol}</button>
+      {embedded ? null : <h2 className="text-lg font-semibold">Trade GRAM ↔ {entry.symbol}</h2>}
+      <div className="mt-3 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={`Buy or sell ${entry.symbol}`}>
+        {([["TON_TO_JETTON", `Buy ${entry.symbol}`], ["JETTON_TO_TON", `Sell ${entry.symbol}`]] as const).map(([d, label]) => (
+          <button
+            key={d}
+            type="button"
+            role="tab"
+            aria-selected={direction === d}
+            data-testid={d === "TON_TO_JETTON" ? "ton-trade-buy" : "ton-trade-sell"}
+            onClick={() => switchTo(d)}
+            className={`h-11 rounded-[10px] text-sm font-black ${direction === d ? "bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black" : "text-muted"}`}
+          >
+            {label}
+          </button>
         ))}
       </div>
-      <div className="mt-2 flex gap-2" role="group" aria-label="Direction">
-        <button type="button" className={toggle(direction === "TON_TO_JETTON")} onClick={() => { setDirection("TON_TO_JETTON"); setAmount(""); setError(null); }}>GRAM → {entry.symbol}</button>
-        <button type="button" className={toggle(direction === "JETTON_TO_TON")} onClick={() => { setDirection("JETTON_TO_TON"); setAmount(""); setError(null); }}>{entry.symbol} → GRAM</button>
+      <div className="mt-3 flex items-baseline justify-between gap-2">
+        <label className="text-xs text-muted" htmlFor="trade-amount">You pay ({buying ? "GRAM" : entry.symbol})</label>
+        {buying && gramBalance ? (
+          <span className="text-xs tabular-nums text-muted" data-testid="ton-trade-balance">Balance {gramBalance} GRAM</span>
+        ) : !buying && held ? (
+          <span className="text-xs font-semibold tabular-nums text-[#e0b86a]" data-testid="ton-trade-balance">You hold {held}</span>
+        ) : null}
       </div>
-      {direction === "TON_TO_JETTON" ? <RiskNote entry={entry} /> : null}
-      <label className="mt-3 block text-xs text-muted" htmlFor="trade-amount">Amount ({direction === "TON_TO_JETTON" ? "GRAM" : entry.symbol})</label>
-      <input id="trade-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1" className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums" />
-      <p className="mt-3 text-xs text-muted">Slippage limit</p>
-      <div className="mt-1 flex gap-2" role="group" aria-label="Slippage limit">
-        <button type="button" className={toggle(slippageBps === 50)} onClick={() => setSlippageBps(50)}>0.5%</button>
-        <button type="button" className={toggle(slippageBps === 100)} onClick={() => setSlippageBps(100)}>1%</button>
+      <input id="trade-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" className="mt-1 h-14 w-full rounded-control border border-[#e0b86a]/40 bg-bg px-3 text-2xl font-semibold tabular-nums focus:border-[#e0b86a] focus:outline-none" />
+      {quick.length ? (
+        <div className="mt-2 flex gap-2" role="group" aria-label="Quick amounts">
+          {quick.map((q) => (
+            <button key={q.label} type="button" data-testid={`ton-trade-quick-${q.label}`} onClick={() => { setAmount(q.value); setError(null); }} className={`h-9 flex-1 rounded-full border text-xs font-semibold tabular-nums ${amount === q.value ? "border-[#e0b86a] text-[#e0b86a]" : "border-line text-muted"}`}>
+              {q.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <p className="mt-2.5 text-xs text-muted">
+        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. DeDust pinned pool — the quote is its price, not the chart&apos;s.
+      </p>
+      {buying ? <RiskNote entry={entry} /> : null}
+      <div className="mt-3 flex items-center gap-2">
+        <span className="text-xs text-muted">Slippage limit</span>
+        <div className="flex flex-1 gap-2" role="group" aria-label="Slippage limit">
+          <button type="button" className={toggle(slippageBps === 50)} onClick={() => setSlippageBps(50)}>0.5%</button>
+          <button type="button" className={toggle(slippageBps === 100)} onClick={() => setSlippageBps(100)}>1%</button>
+        </div>
       </div>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-      <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void prepare()}>{busy ?? "Review trade"}</PrimaryButton>
+      <PrimaryButton className="mt-4" disabled={Boolean(busy) || !amount.trim()} onClick={() => void prepare()}>{busy ?? "Get quote"}</PrimaryButton>
     </div>
   );
 }

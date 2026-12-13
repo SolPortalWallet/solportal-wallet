@@ -158,28 +158,3 @@ export function takeUnlockLanding(
   if (deliberate || !home || home.walletId !== walletId || now - home.at > SWAP_AFTER_UNLOCK_TTL_MS) return null;
   return { kind: "home" };
 }
-
-/* ---------------- "trade this pinned jetton on TON Home" hand-off (memory only) ---------------- */
-
-let tonTradeIntent: { jettonId: string; at: number } | null = null;
-export const TON_TRADE_EVENT = "solportal:ton-trade";
-
-/**
- * Market's Trade tap: carries ONLY a local table id string — never a feed
- * address, pool, decimals or price. TON Home validates the id against the
- * tradable table again and opens the panel only on a verified Telegram
- * launch with a ready, unlocked TON wallet; a locked wallet just lands on
- * Home's own unlock state and the intent waits (bounded) or expires.
- */
-export function requestTonTrade(jettonId: string, now: number = Date.now()): void {
-  tonTradeIntent = { jettonId, at: now };
-  if (typeof window !== "undefined") window.dispatchEvent(new Event(TON_TRADE_EVENT));
-}
-
-/** Read once: the id, or null when none/expired. Always clears it. */
-export function takeTonTradeRequest(now: number = Date.now()): string | null {
-  const r = tonTradeIntent;
-  tonTradeIntent = null;
-  if (!r || now - r.at > SWAP_AFTER_UNLOCK_TTL_MS) return null;
-  return r.jettonId;
-}

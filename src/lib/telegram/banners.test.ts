@@ -10,9 +10,9 @@ describe("telegram TON banners", () => {
     assert.deepEqual(
       TON_HOME_BANNERS.map((b) => [b.title, b.body, b.destination]),
       [
-        ["Your TON wallet, inside Telegram", "Send, receive and history.", "ton-receive"],
-        ["Bring SOL into TON", "In the app. No bridge site.", "sol-to-ton"],
-        ["TON Market", "Live TON prices, one tap.", "ton-market"],
+        ["Your GRAM wallet, inside Telegram", "Send, receive and history.", "ton-receive"],
+        ["Turn SOL into GRAM", "In the app. No bridge site.", "sol-to-ton"],
+        ["GRAM Market", "Live GRAM prices, one tap.", "ton-market"],
       ],
     );
     for (const b of TON_HOME_BANNERS) {
@@ -48,7 +48,11 @@ describe("telegram TON banners", () => {
     ]) {
       assert.ok(!copy.toLowerCase().includes(word), word);
     }
-    // The one Solana mention brings SOL into TON.
+    // Joe, 2026-12-13: the three Home banners say GRAM, not TON, in every
+    // visible field (eyebrow, headline, subcopy, button). TON Connect, the
+    // network and security copy elsewhere keep TON; these slides do not.
+    for (const b of TON_HOME_BANNERS) assert.doesNotMatch(`${b.kicker} ${b.title} ${b.body} ${b.cta}`, /\bTON\b/, b.id);
+    // The one Solana mention turns SOL into GRAM.
     assert.equal(
       TON_HOME_BANNERS.filter((b) => /SOL/.test(`${b.kicker} ${b.title} ${b.body}`)).length,
       1,

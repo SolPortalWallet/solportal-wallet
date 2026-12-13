@@ -14,9 +14,11 @@
  * Market rows (Joe, 2026-12-13: the plain Home boxes with Show buttons are
  * gone). Their price, picture and graph are the feed row's own when the feed
  * carries that exact master, and blank when it does not — never invented,
- * never another token's. A Trade tap carries
- * ONLY the local table id to TON Home's panel — never a feed address, pool,
- * decimals or price — and everything else is prices plus Jetton Check. No
+ * never another token's. A pinned row's tap opens its coin screen (real
+ * feed chart plus Buy/Sell right there, Joe 2026-12-13) carrying ONLY the
+ * local table id into the existing trade panel — never a feed address,
+ * pool, decimals or price — and everything else is prices plus Jetton
+ * Check, with no Buy/Sell at all. No
  * external DEX link. Native TON goes to TON Home,
  * where Send and Receive already handle locked and private-key wallets. A Solana coin
  * opens the existing in-app Solana swap, with its Token Check, caps, fees and guards.
@@ -25,8 +27,9 @@ import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatTiny, formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
-import { TRADABLE_JETTONS, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
-import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
+import { DEDUST_NATIVE_GAS_NANO, DEDUST_TRADE_CAP_NANO, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
+import { TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -199,6 +202,52 @@ export function pinnedHoldingText(
   const units = id ? holdings?.[id] : undefined;
   if (!entry || typeof units !== "string" || !/^\d{1,40}$/.test(units) || BigInt(units) === 0n) return null;
   return `You hold ${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}`;
+}
+
+/**
+ * Quick amounts for the coin screen's Buy/Sell, or none. Percentages only
+ * ever come from a balance the app already proved (Home's GRAM read, a
+ * proven non-zero pinned holding) — never a fresh automatic read and never
+ * a guess — and they are shares of what may actually trade: a buy keeps the
+ * fixed DeDust gas plus the fee reserve back, and both sides stop at the
+ * beta cap, so "Max" is the cap when the cap binds. An unknown GRAM balance
+ * (the Market tab has no Home read) gets plain fixed sizes well under the
+ * cap; the explicit quote tap still re-reads both balances and refuses
+ * what the wallet cannot cover. An unknown holding gets no sell shortcuts.
+ * Junk, zero and too-small balances get none rather than a dead button.
+ */
+export type TradeQuickAmount = { label: string; value: string };
+export function tradeQuickAmounts(args: {
+  entry: TradableJetton;
+  direction: DedustDirection;
+  /** Home's proven GRAM balance as a decimal string; null/undefined = unknown. */
+  gramBalance?: string | null;
+  /** Proven non-zero pinned holding in elementary units, if Home read one. */
+  holdingUnits?: string;
+}): TradeQuickAmount[] {
+  const shares = (spendable: bigint, decimals: number): TradeQuickAmount[] => {
+    if (spendable <= 0n) return [];
+    const seen = new Set<string>();
+    return ([[25, "25%"], [50, "50%"], [75, "75%"], [100, "Max"]] as const).flatMap(([pct, label]) => {
+      const units = (spendable * BigInt(pct)) / 100n;
+      const value = formatPinnedUnits(units.toString(), decimals);
+      if (units <= 0n || seen.has(value)) return [];
+      seen.add(value);
+      return [{ label, value }];
+    });
+  };
+  if (args.direction === "JETTON_TO_TON") {
+    const units = args.holdingUnits;
+    if (typeof units !== "string" || !/^\d{1,40}$/.test(units)) return [];
+    const held = BigInt(units);
+    return shares(held < args.entry.jettonCapUnits ? held : args.entry.jettonCapUnits, args.entry.decimals);
+  }
+  if (args.gramBalance === null || args.gramBalance === undefined)
+    return [1, 5, 10].map((n) => ({ label: `${n} GRAM`, value: String(n) }));
+  const nano = parsePinnedAmount(args.gramBalance, 9);
+  if (nano === null) return [];
+  const spendable = nano - DEDUST_NATIVE_GAS_NANO - TON_FEE_RESERVE_NANO;
+  return shares(spendable < DEDUST_TRADE_CAP_NANO ? spendable : DEDUST_TRADE_CAP_NANO, 9);
 }
 
 /** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
