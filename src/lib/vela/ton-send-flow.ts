@@ -15,7 +15,8 @@
  * validUntil; a refused write aborts before broadcast. So the lock outlives this screen and a
  * reload mid-broadcast: prepare and execute read it before anything else and refuse for that
  * wallet. runSend clears it on confirmed / failed and on a provably-not-sent broadcast
- * (not_sent, rejected), and keeps it on unknown, on `expired` (the clients decide that from the
+ * (not_sent, rejected) — only by compare-and-delete of the exact record it armed (clearIfSame),
+ * never another tab's newer lock — and keeps it on unknown, on `expired` (the clients decide that from the
  * DEVICE clock, which proves nothing about the chain) and on any other post-hook error.
  * runRefresh clears it only on chain proof (sendLockResolved): a seqno advance, or two agreeing
  * expiry reads a few seconds apart. A corrupt lock is cleared only by
@@ -30,7 +31,7 @@ import { amountState, recipientState, sendKeypadPress, type SendAsset, type Send
 import { checkTonComment } from "./ton-send.ts";
 import { formatTon } from "./ton-parse.ts";
 import { formatUsdt } from "./ton-jetton.ts";
-import { TON_LOCK_EXPIRY_RECHECK_MS, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type SendLockRead, type SendLockStateRead, type SendLocks, type UnknownSendLock } from "./ton-send-lock.ts";
+import { TON_LOCK_EXPIRY_RECHECK_MS, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type ClearIfSame, type SendLockRead, type SendLockStateRead, type SendLocks, type UnknownSendLock } from "./ton-send-lock.ts";
 
 export type SendStep = "to" | "amount" | "review";
 export type SendReview = { asset: "GRAM"; p: PreparedTonTransfer } | { asset: "USDT"; p: PreparedUsdt };
@@ -273,7 +274,14 @@ function provablyNotSent(e: unknown): boolean {
  * The wallet lock is written in the client's beforeBroadcast hook, with the seqno and
  * validUntil the client just signed; if the write is refused, the hook throws and the client
  * stops before broadcasting. After the hook:
- *  - confirmed / failed, or a thrown not_sent / rejected broadcast: clear the lock;
+ *  - confirmed / failed, or a thrown not_sent / rejected broadcast: clear the lock, but ONLY
+ *    through clearIfSame(from, the exact record armed in the hook). The execute await is long,
+ *    and meanwhile another tab's Refresh can legitimately clear this lock (seqno advanced) and
+ *    lock a newer send of its own; a blind clear here would delete that newer lock. Only
+ *    "cleared" frees the wallet. "changed" (the mirror adopts the newer lock), "missing"
+ *    (another tab already cleared it: only the existing Refresh path may treat that as
+ *    resolved), "unreadable" keep the screen locked behind Refresh (LOCK_STUCK_MESSAGE);
+ *    "corrupt" goes to the corrupt-lock recovery. Nothing is deleted in any of those cases;
  *  - unknown, or any other throw: keep it (the broadcast may have landed);
  *  - expired: keep it and show NOT_CONFIRMED_MESSAGE with Refresh. The clients call it expired
  *    from the DEVICE clock (tonConfirmation nowSeconds), so a fast clock could call a message
@@ -291,7 +299,10 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
   deps.gate.held = true;
   const phases = PHASE_TEXT[review.asset];
   const onPhase = (phase: TonTransferPhase) => dispatch({ type: "busy", from, text: phases[phase] });
-  let armed = false; // the lock for this broadcast is written and verified
+  /** The exact lock record written and verified in the hook for this broadcast; null until then. */
+  let armed: UnknownSendLock | null = null;
+  /** Outcome of removing a lock record the hook wrote but storage refused; null when the write never failed. */
+  let setFailed: ClearIfSame | null = null;
   let hookCalls = 0;
   const beforeBroadcast: TonBeforeBroadcast = ({ seqno, validUntil }) => {
     // Called once, after every pre-broadcast check; any throw here means nothing is sent.
@@ -299,14 +310,20 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
     // Both clients refuse unless fresh seqno === reviewed seqno, so anything else is a bug: stop.
     if (seqno !== review.p.state.seqno || !Number.isSafeInteger(validUntil) || validUntil <= 0) throw new Error(LOCK_WRITE_FAILED_MESSAGE);
     if (deps.lock.read(from).locked) throw new Error(LOCK_WRITE_FAILED_MESSAGE); // another tab/screen locked it meanwhile
+    const record: UnknownSendLock = { v: 2, from, asset: review.asset, seqno, validUntil }; // exactly what set() writes
     if (!deps.lock.set({ from, asset: review.asset, seqno, validUntil })) {
-      deps.lock.clear(from); // drop the session mirror: nothing will be sent
+      // Nothing will be sent. Remove only our own record (usually just this tab's mirror entry);
+      // a lock another tab holds in storage is never touched.
+      setFailed = deps.lock.clearIfSame(from, record);
       throw new Error(LOCK_WRITE_FAILED_MESSAGE);
     }
-    armed = true;
+    armed = record;
   };
-  /** Resolved outcome: clear the lock; true when the wallet is free again. */
-  const release = () => !armed || deps.lock.clear(from);
+  /**
+   * Resolved outcome: compare-and-delete the exact armed record. "cleared" = the wallet is free.
+   * No armed record (the hook never ran) = nothing was written by this send, nothing is cleared.
+   */
+  const release = (): ClearIfSame => armed ? deps.lock.clearIfSame(from, armed) : (setFailed ?? "cleared");
   dispatch({ type: "busy", from, text: phases.signing });
   try {
     let status: TonTransferResult["status"];
@@ -333,8 +350,14 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
     }
     const text = status === "confirmed" ? `Sent ${shown}. Transaction ${hash.slice(0, 12)}…`
       : "The wallet processed the message but the transfer didn't go out. Check activity before trying again.";
-    if (release()) dispatch({ type: "result", from, text, unknown: false });
-    else { dispatch({ type: "result", from, text, unknown: true }); dispatch({ type: "failed", from, error: LOCK_STUCK_MESSAGE }); }
+    const freed = release();
+    if (freed === "cleared") dispatch({ type: "result", from, text, unknown: false });
+    else if (freed === "corrupt") {
+      // Recovery first (it resets the result text), then keep this send's own outcome on screen.
+      dispatch({ type: "locked", from, corrupt: true });
+      dispatch({ type: "result", from, text, unknown: true });
+      dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE });
+    } else { dispatch({ type: "result", from, text, unknown: true }); dispatch({ type: "failed", from, error: LOCK_STUCK_MESSAGE }); }
     onDone();
   } catch (e) {
     if (armed && !provablyNotSent(e)) {
@@ -343,8 +366,12 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
       return;
     }
     const error = await deps.errText(e);
-    if (release()) dispatch({ type: "failed", from, error });
-    else { dispatch({ type: "locked", from }); dispatch({ type: "failed", from, error: LOCK_STUCK_MESSAGE }); }
+    const freed = release(); // after the errText await: compare against storage as it is now
+    if (freed === "cleared") dispatch({ type: "failed", from, error });
+    else {
+      dispatch({ type: "locked", from, corrupt: freed === "corrupt" });
+      dispatch({ type: "failed", from, error: !armed ? error : freed === "corrupt" ? LOCK_UNREADABLE_MESSAGE : LOCK_STUCK_MESSAGE });
+    }
   } finally {
     deps.gate.held = false;
   }
@@ -366,7 +393,9 @@ const sameLock = (a: UnknownSendLock, b: UnknownSendLock) => JSON.stringify(a) =
  *    time; two agreeing reads seconds apart narrow that.
  * A failed, stale (lower), unchanged-and-unexpired read, a missing syncUtime, a second read
  * that fails, disagrees (seqno differs, syncUtime goes back) or doesn't prove, a lock that
- * changed during the wait, or a lock this device can't read keeps it locked. Nothing is
+ * changed during the wait, or a lock this device can't read keeps it locked. The final clear
+ * is a compare-and-delete against storage (clearIfSame), so a lock another tab replaced,
+ * corrupted or removed during any of the awaits is never removed by this Refresh. Nothing is
  * re-signed or resent, and the device clock is never used.
  */
 export async function runRefresh(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
@@ -393,7 +422,13 @@ export async function runRefresh(s: SendState, from: string, deps: SendDeps, dis
       if (!validRead(second)) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
       if (!sendLockResolved(lock, first, second)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
     }
-    if (!deps.lock.clear(from)) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
+    // Compare-and-delete against storage itself (not this tab's mirror): another tab may have
+    // replaced, corrupted or removed the lock while the reads above were awaited. Only the exact
+    // lock this Refresh proved is removed (ton-send-lock.ts clearIfSame).
+    const cleared = deps.lock.clearIfSame(from, lock);
+    if (cleared === "corrupt") { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); dispatch({ type: "locked", from, corrupt: true }); return; }
+    if (cleared === "changed" || cleared === "missing") { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+    if (cleared !== "cleared") { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
     dispatch({ type: "refresh", from });
     onDone();
   } finally {
