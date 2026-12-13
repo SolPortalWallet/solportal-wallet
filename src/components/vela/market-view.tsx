@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useState } from "react";
-import { BadgeCheck, ExternalLink, Search, X } from "lucide-react";
+import { useEffect, useState } from "react";
+import { BadgeCheck, ExternalLink } from "lucide-react";
 import { formatUsd, formatWhen } from "@/lib/vela/format";
 import type { PickerToken } from "@/lib/vela/token-picker";
 import { useVela } from "@/lib/vela/store";
@@ -14,16 +14,21 @@ import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
 import { MarketBoard } from "@/components/vela/market-board";
 import { WatchStar } from "@/components/vela/watch-star";
+import { marketMintQuery } from "@/lib/vela/market-search";
 
 export function MarketView() {
   const [network, setNetwork] = useState(ALL_NETWORK);
+  const [query, setQuery] = useState("");
   const solana = network === ALL_NETWORK || network === "sol";
+  // A pasted mint gets only the explicit Check this mint tap in the board —
+  // no remote search, quote or trade runs for it automatically.
+  const remote = solana && query.trim() && !marketMintQuery(query, network);
   return (
     <div className="bg-[#0E0E10] pt-5 pb-8">
-      <MarketBoard network={network} onNetwork={setNetwork} />
-      {solana ? (
+      <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} />
+      {remote ? (
         <div className="px-5">
-          <MarketSearch />
+          <MarketSearchResults query={query} />
         </div>
       ) : null}
       <NewsTicker />
@@ -35,12 +40,13 @@ export function MarketView() {
 
 const SEARCH_PREVIEW = 6;
 
-function MarketSearch() {
-  const [query, setQuery] = useState("");
+/** Existing debounced Solana token search, shown under the locally filtered list. Same endpoint and budget as before. */
+function MarketSearchResults({ query }: { query: string }) {
   const [showAll, setShowAll] = useState(false);
   const { results, searching, error } = useTokenSearch(query);
   const setSheet = useVela((state) => state.setSheet);
   const q = query.trim();
+  useEffect(() => setShowAll(false), [q]);
   const open = (token: PickerToken) =>
     setSheet({
       kind: "asset",
@@ -57,28 +63,7 @@ function MarketSearch() {
   const rows = showAll ? results : results.slice(0, SEARCH_PREVIEW);
   return (
     <div className="mt-3">
-      <label className="flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent">
-        <Search className="size-4 shrink-0 text-muted" aria-hidden />
-        <input
-          type="search"
-          value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
-            setShowAll(false);
-          }}
-          placeholder="Search any Solana token or paste mint"
-          aria-label="Search tokens"
-          autoComplete="off"
-          spellCheck={false}
-          enterKeyHint="search"
-          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
-        />
-        {query ? (
-          <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
-            <X className="size-4" />
-          </button>
-        ) : null}
-      </label>
+      <p className="font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">More on Solana</p>
       {q ? (
         <div className="mt-2" aria-live="polite">
           {searching && !results.length ? (

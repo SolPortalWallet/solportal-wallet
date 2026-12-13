@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheck, ChevronDown, Search } from "lucide-react";
+import { BadgeCheck, ChevronDown, Search, ShieldCheck, X } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
 import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
@@ -9,6 +9,7 @@ import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
+import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
 
 const STORAGE_KEY = "solportal.market-network";
 
@@ -62,7 +63,7 @@ function money(value: number | null): string {
   return value !== null && Number.isFinite(value) && value > 0 ? formatCompactUsd(value) : "—";
 }
 
-export function MarketBoard({ network, onNetwork }: { network: string; onNetwork: (id: string) => void }) {
+export function MarketBoard({ network, onNetwork, query, onQuery }: { network: string; onNetwork: (id: string) => void; query: string; onQuery: (value: string) => void }) {
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
@@ -119,10 +120,14 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
   const watchedSolMints = useMemo(() => watched.filter((item) => !item.network || item.network === "sol").map((item) => item.mint), [watched]);
   const live = useLivePrices(tab === "watchlist" ? watchedSolMints : [], 30_000);
   const watchRows = useMemo(() => watched.map((item) => coinFromWatchItem(item, live[item.mint] ?? null)), [watched, live]);
-  const rows = useMemo(
+  const sorted = useMemo(
     () => (tab === "watchlist" ? (sort === "popularity" ? watchRows : sortMarketCoins(watchRows, sort, range)) : sortMarketCoins(feed?.coins ?? [], sort, range)),
     [tab, watchRows, feed, sort, range],
   );
+  // Local filter over the loaded rows only; the pill itself never fetches.
+  const rows = useMemo(() => filterMarketCoins(sorted, query, network), [sorted, query, network]);
+  const searching = query.trim().length > 0;
+  const mintCheck = marketMintCheckHref(query, network);
 
   function chooseTab(next: BoardTab) {
     setTab(next);
@@ -183,6 +188,33 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
         </button>
       </div>
 
+      <div className="mt-4 px-5">
+        <label className="flex h-12 items-center gap-2.5 rounded-full border border-[#e0b86a]/45 bg-[#18181B] px-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.18)] focus-within:border-[#e0b86a]">
+          <Search className="size-4.5 shrink-0 text-[#e0b86a]" aria-hidden />
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => onQuery(event.target.value)}
+            placeholder={network === ALL_NETWORK || network === "sol" ? "Search coins or paste mint" : "Search coins"}
+            aria-label="Search coins"
+            autoComplete="off"
+            spellCheck={false}
+            enterKeyHint="search"
+            className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+          />
+          {query ? (
+            <button type="button" aria-label="Clear search" className="-mr-1.5 grid size-8 shrink-0 place-items-center text-muted" onClick={() => onQuery("")}>
+              <X className="size-4" />
+            </button>
+          ) : null}
+        </label>
+        {mintCheck ? (
+          <a href={mintCheck} className="mt-2 flex h-11 items-center justify-center gap-2 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 text-sm font-semibold text-[#e0b86a]">
+            <ShieldCheck className="size-4" aria-hidden /> Check this mint
+          </a>
+        ) : null}
+      </div>
+
       <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-4 gap-2 px-5">
         {TABS.map((item) => {
           const on = tab === item.id;
@@ -220,7 +252,9 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
       ) : empty ? (
         <div className="mx-5 mt-3 rounded-2xl bg-[#18181B] px-4 py-6 text-center">
           <p className="text-sm text-pretty text-fg">
-            {watching
+            {searching
+              ? "No loaded coins match that search."
+              : watching
               ? network === ALL_NETWORK
                 ? "Tap the star on any coin to add it to your watchlist."
                 : `No starred coins on ${current.name} yet. Tap the star on any coin to add it.`
@@ -230,7 +264,7 @@ export function MarketBoard({ network, onNetwork }: { network: string; onNetwork
                 ? "No coins to show right now."
                 : `No coins Instaswap can swap to on ${current.name} yet.`}
           </p>
-          {!watching && feed?.unavailable ? (
+          {!searching && !watching && feed?.unavailable ? (
             <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 h-11 px-4 text-sm font-semibold text-accent">
               Try again
             </button>
