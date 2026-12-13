@@ -138,6 +138,8 @@ export const TONCENTER_COST = {
   retry: 1,
   jettonCheck: 2,
   nfts: 1,
+  tonXrayCore: 2, // account + jetton wallets, 0 retries (cold Home 27 + 2 + prepare 16 + execute 13 + retry 1 = 59/60)
+  tonXrayActivity: 1, // tap-only; core + activity in that minute = 60/60 exactly, more reads busy
 } as const;
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;

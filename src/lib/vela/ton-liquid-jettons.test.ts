@@ -478,6 +478,11 @@ describe("client, balance action, market", () => {
     assert.equal(PINNED_JETTONS.length, 8);
     assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
     assert.ok(home + (PINNED_JETTONS.length - JETTON_HISTORY_IDS.length) + prepare + execute + c.retry > perIp.limit);
+    // TON X-ray: core fits that minute, tap-only activity fills it exactly,
+    // and collectibles on top is over (that read says busy, never fakes data).
+    assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 59);
+    assert.equal(home + c.tonXrayCore + c.tonXrayActivity + prepare + execute + c.retry, perIp.limit);
+    assert.ok(home + c.tonXrayCore + c.tonXrayActivity + c.nfts + prepare + execute + c.retry > perIp.limit);
     // The old auto-read of both rows is exactly what broke it.
     assert.ok(home + 2 * c.jettonWallet + prepare + execute + c.retry > perIp.limit);
     for (const [file, names] of [
@@ -487,6 +492,7 @@ describe("client, balance action, market", () => {
       ["../telegram/ton-balance-history.server.ts", ["balanceGraphDay", "balanceGraph"]],
       ["./ton-send.server.ts", ["state", "fee", "broadcast", "confirm", "jettonWallet", "retry"]],
       ["./dedust-quote.server.ts", ["dedustQuoteWarm", "dedustQuoteCold", "retry"]],
+      ["./ton-xray.server.ts", ["tonXrayCore", "tonXrayActivity"]],
     ] as const) {
       const src = readFileSync(new URL(file, import.meta.url), "utf8");
       for (const n of names) assert.match(src, new RegExp(`TONCENTER_COST\\.${n}\\b`), `${file} charges ${n}`);
