@@ -14,9 +14,11 @@
  * through the execute clients' beforeBroadcast hook, with exactly the signed seqno and
  * validUntil; a refused write aborts before broadcast. So the lock outlives this screen and a
  * reload mid-broadcast: prepare and execute read it before anything else and refuse for that
- * wallet. runSend clears it on confirmed / failed / expired and on a provably-not-sent broadcast
- * (not_sent, rejected), and keeps it on unknown or any other post-hook error. runRefresh clears
- * it only on an authoritative state read (sendLockResolved). A corrupt lock is cleared only by
+ * wallet. runSend clears it on confirmed / failed and on a provably-not-sent broadcast
+ * (not_sent, rejected), and keeps it on unknown, on `expired` (the clients decide that from the
+ * DEVICE clock, which proves nothing about the chain) and on any other post-hook error.
+ * runRefresh clears it only on chain proof (sendLockResolved): a seqno advance, or two agreeing
+ * expiry reads a few seconds apart. A corrupt lock is cleared only by
  * runRecover, after the user checked activity and acknowledged a duplicate send is possible.
  * A synchronous gate (deps.gate) is taken before the first await, so a double tap or
  * concurrent confirm runs prepare/execute at most once and a refused tap dispatches nothing.
@@ -28,7 +30,7 @@ import { amountState, recipientState, sendKeypadPress, type SendAsset, type Send
 import { checkTonComment } from "./ton-send.ts";
 import { formatTon } from "./ton-parse.ts";
 import { formatUsdt } from "./ton-jetton.ts";
-import { sendLockResolved, type SendLockRead, type SendLockStateRead, type SendLocks } from "./ton-send-lock.ts";
+import { TON_LOCK_EXPIRY_RECHECK_MS, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type SendLockRead, type SendLockStateRead, type SendLocks, type UnknownSendLock } from "./ton-send-lock.ts";
 
 export type SendStep = "to" | "amount" | "review";
 export type SendReview = { asset: "GRAM"; p: PreparedTonTransfer } | { asset: "USDT"; p: PreparedUsdt };
@@ -92,6 +94,8 @@ export const PHASE_TEXT: Readonly<Record<SendAsset, Record<TonTransferPhase, str
 export const IN_FLIGHT_MESSAGE = "Another TON send is still in progress on this device. Wait for it to finish before sending again.";
 export const WALLET_CHANGED_MESSAGE = "The wallet changed since review. Nothing was sent — check the details again.";
 export const UNKNOWN_RESULT_MESSAGE = "Couldn't confirm this send. It may have gone through. Check your TON activity before sending again.";
+/** A client `expired` (device clock) before any chain proof: no "expired", "send again" or "nothing was sent". */
+export const NOT_CONFIRMED_MESSAGE = "Not confirmed yet. Refresh TON activity to check.";
 export const REFRESH_PENDING_MESSAGE = "TON doesn't show this send as settled yet. Sending stays paused for this wallet — try Refresh again in a minute.";
 export const REFRESH_FAILED_MESSAGE = "Couldn't read this wallet from TON. Sending stays paused for this wallet — try Refresh again in a minute.";
 export const LOCK_UNREADABLE_MESSAGE = "This device's record of the unconfirmed send can't be read, so sending stays paused for this wallet.";
@@ -209,6 +213,8 @@ export type SendDeps = {
   lock: SendLocks;
   /** This wallet's seqno and the chain's syncUtime from the existing /api/ton-send state read; null when it can't be read. */
   readState: (from: string) => Promise<SendLockStateRead | null>;
+  /** Waits between the two state reads an expiry unlock needs (TON_LOCK_EXPIRY_RECHECK_MS); injectable for tests. */
+  wait: (ms: number) => Promise<void>;
   /** Taken synchronously before any await; one prepare / send / refresh at a time per screen. */
   gate: { held: boolean };
 };
@@ -267,8 +273,11 @@ function provablyNotSent(e: unknown): boolean {
  * The wallet lock is written in the client's beforeBroadcast hook, with the seqno and
  * validUntil the client just signed; if the write is refused, the hook throws and the client
  * stops before broadcasting. After the hook:
- *  - confirmed / failed / expired, or a thrown not_sent / rejected broadcast: clear the lock;
- *  - unknown, or any other throw: keep it (the broadcast may have landed).
+ *  - confirmed / failed, or a thrown not_sent / rejected broadcast: clear the lock;
+ *  - unknown, or any other throw: keep it (the broadcast may have landed);
+ *  - expired: keep it and show NOT_CONFIRMED_MESSAGE with Refresh. The clients call it expired
+ *    from the DEVICE clock (tonConfirmation nowSeconds), so a fast clock could call a message
+ *    expired that the chain can still accept. Only runRefresh's chain proof clears it.
  * A clear storage refuses keeps the wallet locked behind Refresh (fail closed).
  */
 export async function runSend(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
@@ -314,16 +323,16 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
       status = r.status; if (r.status === "confirmed") hash = r.hash;
       shown = `${formatUsdt(p.amountUnits.toString())} USDT`;
     }
-    if (status === "unknown") {
-      // Keep the pre-broadcast lock. A client that reported unknown without calling the hook
-      // gets the #235 seqno-only lock (v1, never expiry-unlocked).
+    if (status === "unknown" || status === "expired") {
+      // Keep the pre-broadcast lock. A client that reported this without calling the hook
+      // gets the #235 seqno-only lock (v1, never expiry-unlocked). `expired` is device-clock
+      // based, so it is NOT proof: same lock, Refresh decides from chain reads.
       if (!armed) deps.lock.set({ from, asset: review.asset, seqno: review.p.state.seqno });
-      dispatch({ type: "result", from, text: UNKNOWN_RESULT_MESSAGE, unknown: true });
+      dispatch({ type: "result", from, text: status === "expired" ? NOT_CONFIRMED_MESSAGE : UNKNOWN_RESULT_MESSAGE, unknown: true });
       return;
     }
     const text = status === "confirmed" ? `Sent ${shown}. Transaction ${hash.slice(0, 12)}…`
-      : status === "failed" ? "The wallet processed the message but the transfer didn't go out. Check activity before trying again."
-      : "The signed message expired without landing. Check activity, then you can try again.";
+      : "The wallet processed the message but the transfer didn't go out. Check activity before trying again.";
     if (release()) dispatch({ type: "result", from, text, unknown: false });
     else { dispatch({ type: "result", from, text, unknown: true }); dispatch({ type: "failed", from, error: LOCK_STUCK_MESSAGE }); }
     onDone();
@@ -341,13 +350,24 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
   }
 }
 
+const validRead = (r: SendLockStateRead | null): r is SendLockStateRead =>
+  !!r && typeof r.seqno === "number" && Number.isSafeInteger(r.seqno) && r.seqno >= 0;
+const sameLock = (a: UnknownSendLock, b: UnknownSendLock) => JSON.stringify(a) === JSON.stringify(b);
+
 /**
- * "Refresh TON activity" on a locked wallet. Clears the lock only when an authoritative state
- * read resolves it (sendLockResolved): the seqno is past the signed seqno, or it is still the
- * signed seqno and the chain's syncUtime from that read is more than 30 s past the signed
- * validUntil (v2 locks only). A failed, stale (lower), unchanged-and-unexpired read, a missing
- * syncUtime, or a lock this device can't read keeps it locked. Nothing is re-signed or resent,
- * and the device clock is never used.
+ * "Refresh TON activity" on a locked wallet. Clears the lock only on chain proof
+ * (sendLockResolved):
+ *  - one read with the seqno past the signed seqno (that seqno is consumed, whoever used it), or
+ *  - EXPIRY (v2 locks only): a first read with the seqno exactly the signed seqno and the
+ *    chain's syncUtime more than 30 s past the signed validUntil, then, after deps.wait
+ *    (TON_LOCK_EXPIRY_RECHECK_MS), a second successful read that says the same: same seqno,
+ *    valid syncUtime past validUntil + 30 and not earlier than the first. seqno and syncUtime
+ *    come from two separate upstream calls, so one read can pair a lagging seqno with fresh
+ *    time; two agreeing reads seconds apart narrow that.
+ * A failed, stale (lower), unchanged-and-unexpired read, a missing syncUtime, a second read
+ * that fails, disagrees (seqno differs, syncUtime goes back) or doesn't prove, a lock that
+ * changed during the wait, or a lock this device can't read keeps it locked. Nothing is
+ * re-signed or resent, and the device clock is never used.
  */
 export async function runRefresh(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
   if (deps.gate.held || s.from !== from || !s.unknown || s.busy) return;
@@ -356,10 +376,23 @@ export async function runRefresh(s: SendState, from: string, deps: SendDeps, dis
     const held = deps.lock.read(from);
     if (!held.locked) { dispatch({ type: "refresh", from }); onDone(); return; } // already resolved
     if (!held.lock) { dispatch({ type: "locked", from, corrupt: true }); dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
+    const lock = held.lock;
     dispatch({ type: "busy", from, text: "Checking TON activity…" });
-    const read = await deps.readState(from).catch(() => null);
-    if (!read || typeof read.seqno !== "number" || !Number.isSafeInteger(read.seqno) || read.seqno < 0) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
-    if (!sendLockResolved(held.lock, read)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+    const first = await deps.readState(from).catch(() => null);
+    if (!validRead(first)) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
+    if (!sendLockSeqnoAdvanced(lock, first)) {
+      if (!sendLockExpiryCandidate(lock, first)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+      // Looks expired on one read: wait, then require a second, independent read to agree.
+      try { await deps.wait(TON_LOCK_EXPIRY_RECHECK_MS); } catch { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+      const again = deps.lock.read(from);
+      if (!again.locked) { dispatch({ type: "refresh", from }); onDone(); return; }
+      // busy is set here, so end it first; "locked" then switches the screen to the corrupt-lock recovery.
+      if (!again.lock) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); dispatch({ type: "locked", from, corrupt: true }); return; }
+      if (!sameLock(again.lock, lock)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; } // another send re-locked it
+      const second = await deps.readState(from).catch(() => null);
+      if (!validRead(second)) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
+      if (!sendLockResolved(lock, first, second)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+    }
     if (!deps.lock.clear(from)) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
     dispatch({ type: "refresh", from });
     onDone();
