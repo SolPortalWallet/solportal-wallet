@@ -1,7 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
-import { Blueprint } from "@/components/vela/blueprint";
 import { BrowserView } from "@/components/vela/browser-view";
 import { ExploreView } from "@/components/vela/explore-view";
 import { HomeView } from "@/components/vela/home";
@@ -105,7 +104,7 @@ export function VelaApp() {
   return (
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
       <Atmosphere />
-      <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
+      <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:w-112 lg:max-w-none lg:shrink-0 lg:border-x">
         <div className="min-h-0 flex-1 overflow-y-auto">
           {blank ? (
             <div className="px-5 pt-5 pb-6" />
@@ -138,12 +137,6 @@ export function VelaApp() {
           </div>
         ) : null}
       </section>
-      {/* The wide-screen Flight manual is web only: Telegram never shows it, even full width. */}
-      {telegram ? null : (
-        <aside className="relative z-10 hidden min-h-0 flex-1 overflow-y-auto lg:block">
-          <Blueprint />
-        </aside>
-      )}
     </div>
   );
 }

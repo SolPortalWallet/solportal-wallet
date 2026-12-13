@@ -18,7 +18,6 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  BookOpen,
   BookUser,
   ChartNoAxesCombined,
   Check,
@@ -54,7 +53,6 @@ import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
 import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
-import { Blueprint } from "@/components/vela/blueprint";
 import { LearnGuide } from "@/components/vela/explore-learn";
 import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage, type Tone } from "@/components/vela/more-ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
@@ -173,7 +171,6 @@ export function MoreView() {
   if (more === "buy") return <BuyPage />;
   if (more === "sites") return <SitesPage />;
   if (more === "security") return <SecurityPage />;
-  if (more === "blueprint") return <BlueprintPage />;
   if (more === "support") return <SupportPage />;
   if (more === "revenue") return <RevenuePage />;
   if (more === "rewards") return <RewardsPage />;
@@ -368,11 +365,10 @@ function MoreRoot() {
 
         <SettingsGroup title="Help" emphasis={!telegram}>
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          {/* The Solana guide and the Flight manual are web only (blueprint isn't on Telegram's allowlist either). */}
+          {/* The Solana guide is web only. */}
           {telegram ? null : (
             <>
               <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-              <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
             </>
           )}
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
@@ -743,15 +739,6 @@ function StakePage() {
     <div>
       <PageBar title="Stake" />
       <StakeView />
-    </div>
-  );
-}
-
-function BlueprintPage() {
-  return (
-    <div>
-      <PageBar title="Flight manual" />
-      <Blueprint embedded />
     </div>
   );
 }
