@@ -57,7 +57,7 @@ import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
 import { Blueprint } from "@/components/vela/blueprint";
 import { LearnGuide } from "@/components/vela/explore-learn";
-import { IconTile, PageBar, SettingsGroup, SettingsRow, type Tone } from "@/components/vela/more-ui";
+import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage, type Tone } from "@/components/vela/more-ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
 import { GhostButton, Mark, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { Collectibles } from "@/components/vela/home";
@@ -281,10 +281,10 @@ function MoreRoot() {
           <section className="mt-6" aria-label="TON tools">
             <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-[#e0b86a] uppercase">TON tools</h2>
             <div className="grid grid-cols-2 gap-3">
-              {show.tonXray ? <TonToolCard art="xray" icon={ScanLine} title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
-              {show.jettonCheck ? <TonToolCard art="tokencheck" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
-              {show.tonNfts ? <TonToolCard art="collectibles" icon={Images} title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => openTonPage("/ton-nfts")} /> : null}
-              {show.tonContacts ? <TonToolCard art="wallets" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
+              {show.tonXray ? <TonToolCard art="ton-xray-card.svg" icon={ScanLine} title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
+              {show.jettonCheck ? <TonToolCard art="jetton-check-card.svg" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
+              {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => openTonPage("/ton-nfts")} /> : null}
+              {show.tonContacts ? <TonToolCard art="ton-contacts-card.svg" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
             </div>
           </section>
         ) : (
@@ -486,19 +486,44 @@ function MoreRoot() {
   );
 }
 
-/** One engraved-gold TON destination in Telegram More. Art is the repo's existing More artwork. */
-function TonToolCard({ art, icon, title, subtitle, onClick }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void }) {
+/** One full-card engraved TON destination in Telegram More (Joe-approved scenes, 2026-12-13).
+ * The picture is decoration only: same title, copy and tap with or without it, a fixed
+ * aspect ratio so nothing shifts, and the plain gold icon if the art cannot load. */
+function TonToolCard({ art, icon: Icon, title, subtitle, onClick }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void }) {
+  const src = `/more-art/${art}`;
+  const image = useRetryingImage(src);
   return (
     <button
       type="button"
       onClick={onClick}
-      className="relative min-h-36 overflow-hidden rounded-card border border-[#e0b86a]/35 p-4 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.14)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]"
+      className="relative aspect-[5/6] w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98]"
       style={{ background: "linear-gradient(145deg, #262014 0%, #171410 58%, #1d1a14 100%)" }}
     >
-      <span aria-hidden className="pointer-events-none absolute -top-12 -right-10 size-32 rounded-full" style={{ background: "radial-gradient(circle, rgb(224 184 106 / 0.20) 0%, transparent 70%)" }} />
-      <span className="relative block"><IconTile icon={icon} tone="gold" size="lg" art={art} /></span>
-      <span className="relative mt-3 block text-[16px] leading-tight font-semibold tracking-tight">{title}</span>
-      <span className="relative mt-1 block text-xs leading-snug text-muted">{subtitle}</span>
+      {image.failed ? (
+        <span aria-hidden className="absolute inset-x-0 top-0 grid h-3/5 place-items-center text-[#e0b86a]"><Icon className="size-10" aria-hidden /></span>
+      ) : (
+        <img
+          key={image.attempt}
+          src={image.src ?? src}
+          alt=""
+          aria-hidden
+          width={640}
+          height={640}
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          onError={image.onError}
+          ref={(node) => {
+            if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
+          }}
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+      <span aria-hidden className="pointer-events-none absolute inset-x-0 bottom-0 h-3/5" style={{ background: "linear-gradient(to top, rgb(10 8 5 / 0.96) 42%, rgb(10 8 5 / 0.55) 72%, transparent 100%)" }} />
+      <span className="absolute inset-x-0 bottom-0 block p-3.5">
+        <span className="block text-[16px] leading-tight font-bold tracking-tight text-white">{title}</span>
+        <span className="mt-1 block text-xs leading-snug font-medium text-white/75">{subtitle}</span>
+      </span>
     </button>
   );
 }
