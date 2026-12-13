@@ -85,9 +85,16 @@ export type TonSendScreenProps = {
   onClose: () => void;
 };
 
-const gold = "border border-[#e0b86a]/30 bg-[linear-gradient(160deg,#1d1a14_0%,#15130f_60%,#211b11_100%)] shadow-[0_1px_0_rgb(255_255_255/0.06)_inset,0_10px_24px_-18px_rgb(224_184_106/0.7)]";
-const goldButton = "flex h-12 w-full items-center justify-center rounded-control border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] px-4 text-base font-semibold text-black shadow-[0_1px_0_rgb(255_255_255/0.35)_inset,0_8px_20px_-10px_rgb(224_184_106/0.65)] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40";
-const ghostButton = "flex h-12 w-full items-center justify-center rounded-control border border-white/10 bg-white/[0.03] px-4 text-base font-medium text-fg active:bg-white/5 disabled:opacity-40";
+// Premium skin only (Joe, 2026-12-13 phone screenshot: wired Send worked but looked basic).
+// Same engraved-gold language as Market banners, premium Receive and the buy keypad: bundled
+// wallet art, the exact SolPortal mark, deep inset trays and thick type. No handler, rule,
+// cap, lock or signer behavior lives in these classes.
+const gold = "border-2 border-[#e0b86a]/50 bg-[radial-gradient(120%_150%_at_50%_0%,rgba(224,184,106,0.17),transparent_55%),linear-gradient(165deg,#241c10_0%,#14110b_58%,#1e170d_100%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.32),inset_0_0_28px_rgba(0,0,0,0.5),0_14px_34px_-18px_rgba(224,184,106,0.55)]";
+const goldButton = "flex min-h-14 w-full items-center justify-center rounded-[18px] border-2 border-[#f1d08e]/80 bg-[linear-gradient(180deg,#f7dd9f_0%,#e0b86a_52%,#bd8f3e_100%)] px-4 py-3 text-lg leading-snug font-black tracking-wide text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.55),inset_0_-10px_18px_rgba(122,84,24,0.35),0_12px_28px_-12px_rgba(224,184,106,0.8)] active:scale-[0.98] motion-reduce:transition-none disabled:pointer-events-none disabled:opacity-55";
+const ghostButton = "flex min-h-14 w-full items-center justify-center rounded-[18px] border-2 border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(240,205,132,0.13),rgba(224,184,106,0.04)_48%,rgba(0,0,0,0.4))] px-4 py-3 text-base leading-snug font-black text-[#f3e3bd] shadow-[inset_0_1px_0_rgba(240,205,132,0.3),inset_0_-8px_16px_rgba(0,0,0,0.45)] active:border-[#e0b86a]/80 disabled:opacity-40";
+const field = "w-full rounded-[18px] border-2 border-[#e0b86a]/40 bg-[linear-gradient(180deg,rgba(0,0,0,0.62),rgba(28,22,13,0.92))] px-4 text-[16px] leading-relaxed text-white shadow-[inset_0_2px_10px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(240,205,132,0.12)] outline-none placeholder:text-white/35 focus:border-[#e0b86a]";
+const fieldLabel = "block text-[11px] font-black tracking-[0.2em] text-[#e0b86a] uppercase";
+const goldText = "bg-[linear-gradient(180deg,#fff3cf_0%,#f0cd84_38%,#e0b86a_62%,#9a7434_100%)] bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]";
 
 export function TonSendScreen(props: TonSendScreenProps) {
   const gate = tonSendGate(props.walletState, props.unlocked);
@@ -97,23 +104,23 @@ export function TonSendScreen(props: TonSendScreenProps) {
       aria-modal="true"
       aria-label="Send"
       data-testid="ton-send-screen"
-      className="safe-header fixed inset-y-0 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col bg-[#0B0A09] lg:left-0 lg:w-112 lg:translate-x-0"
+      className="safe-header fixed inset-y-0 left-1/2 z-50 flex w-full max-w-lg -translate-x-1/2 flex-col bg-[radial-gradient(520px_300px_at_50%_-60px,rgba(224,184,106,0.16),transparent_70%),linear-gradient(180deg,#14100a_0%,#0B0A09_34%,#0d0a06_100%)] lg:left-0 lg:w-112 lg:translate-x-0"
     >
       <span aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-64 bg-[radial-gradient(420px_220px_at_50%_0%,rgb(224_184_106/0.12),transparent_70%)]" />
       {gate === "ready" && props.from ? (
         <SendFlow {...props} from={props.from} />
       ) : (
         <Frame title="Send" onBack={props.onClose} backLabel="Close">
-          <div className="px-5 pt-6" data-testid={`ton-send-gate-${gate}`}>
+          <div className={`mx-4 mt-5 rounded-card p-5 ${gold}`} data-testid={`ton-send-gate-${gate}`}>
             {gate === "locked" ? (
               <>
-                <p className="flex items-center gap-2 text-sm text-fg"><Lock className="size-4 shrink-0" aria-hidden /> Unlock your wallet to send.</p>
+                <p className="flex items-center gap-2 text-base font-black text-fg"><Lock className="size-5 shrink-0 text-[#e0b86a]" aria-hidden /> Unlock your wallet to send.</p>
                 <MainnetUnlock variant="page" purpose="send from your TON wallet" />
               </>
             ) : gate === "no-phrase" ? (
-              <p className="text-sm text-pretty text-fg" data-testid="ton-send-no-phrase">{TON_NO_PHRASE_NOTE}</p>
+              <p className="text-base leading-relaxed font-bold text-pretty text-fg" data-testid="ton-send-no-phrase">{TON_NO_PHRASE_NOTE}</p>
             ) : (
-              <p className="text-sm text-muted">Making your TON address on this device…</p>
+              <p className="text-base font-bold text-[#f3e3bd]">Making your TON address on this device…</p>
             )}
           </div>
         </Frame>
@@ -125,15 +132,20 @@ export function TonSendScreen(props: TonSendScreenProps) {
 function Frame({ title, onBack, backLabel, children, footer, backDisabled = false }: { title: string; onBack: () => void; backLabel: string; children: ReactNode; footer?: ReactNode; backDisabled?: boolean }) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
-      <header className="flex h-14 shrink-0 items-center justify-between gap-2 px-2">
-        <button type="button" aria-label={backLabel} disabled={backDisabled} onClick={() => { if (!backDisabled) onBack(); }} data-testid="ton-send-back" className="grid size-11 place-items-center rounded-full text-fg active:bg-white/5 disabled:opacity-30">
+      <header className="relative flex min-h-[76px] shrink-0 items-center justify-between gap-2 overflow-hidden border-b-2 border-[#e0b86a]/45 bg-[#12100c] px-3 py-2 shadow-[0_10px_30px_-16px_rgba(224,184,106,0.6)]">
+        <img src="/more-art/wallets.webp" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-right opacity-45" />
+        <span aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(7,5,3,0.97)_0%,rgba(7,5,3,0.84)_58%,rgba(7,5,3,0.35)_100%)]" />
+        <button type="button" aria-label={backLabel} disabled={backDisabled} onClick={() => { if (!backDisabled) onBack(); }} data-testid="ton-send-back" className="relative grid size-11 shrink-0 place-items-center rounded-full border-2 border-[#e0b86a]/55 bg-black/55 text-[#f0cd84] shadow-[inset_0_1px_0_rgba(240,205,132,0.35)] active:border-[#e0b86a] disabled:opacity-30">
           <ArrowLeft className="size-5" aria-hidden />
         </button>
-        <h1 className="text-base font-extrabold tracking-wide">{title}</h1>
-        <span className="size-11" aria-hidden />
+        <div className="relative min-w-0 text-center">
+          <p className="text-[9px] font-black tracking-[0.28em] text-[#e0b86a] uppercase">SolPortal · TON</p>
+          <h1 className="truncate text-xl leading-tight font-black tracking-wide text-white">{title}</h1>
+        </div>
+        <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="relative size-11 shrink-0 rounded-2xl border-2 border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.55)]" />
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
-      {footer ? <div className="shrink-0 px-4 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))]">{footer}</div> : null}
+      {footer ? <div className="shrink-0 border-t border-[#e0b86a]/25 bg-[#0d0a06]/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-14px_30px_-18px_rgba(224,184,106,0.5)]">{footer}</div> : null}
     </div>
   );
 }
@@ -176,7 +188,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
           : <button type="button" className={ghostButton} onClick={onClose}>Done</button>
     }>
       <div className={`mx-4 mt-6 rounded-card p-5 ${gold}`}>
-        <p className="text-base text-pretty" data-testid="ton-send-screen-result">{s.result}</p>
+        <p className="text-lg leading-relaxed font-black text-pretty" data-testid="ton-send-screen-result">{s.result}</p>
       </div>
       {s.unknown && s.corrupt ? (
         <div className="mx-4 mt-3 space-y-3" data-testid="ton-send-recovery">
@@ -211,22 +223,22 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
       }>
         <div className="px-4 pb-4" data-testid="ton-send-screen-review">
           <div className={`mt-2 rounded-card p-5 text-center ${gold}`}>
-            <p className="text-xs font-bold tracking-widest text-[#e0b86a] uppercase">You send</p>
-            <p className="mt-1 text-4xl font-extrabold tabular-nums break-all">{shownAmount} <span className="text-2xl text-[#e0b86a]">{review.asset}</span></p>
+            <p className="text-[11px] font-black tracking-[0.28em] text-[#e0b86a] uppercase">You send</p>
+            <p className="mt-2 text-5xl leading-tight font-black tabular-nums break-all">{shownAmount} <span className="text-2xl text-[#e0b86a]">{review.asset}</span></p>
             {review.asset === "USDT" ? <p className="mt-1 text-xs text-muted">Tether USD on TON</p> : null}
             {usd ? <p className="mt-1 text-sm text-muted tabular-nums" data-testid="ton-send-usd">≈ {usd}</p> : null}
           </div>
-          <dl className={`mt-3 space-y-3 rounded-card p-4 text-sm ${gold}`}>
+          <dl className={`mt-3 space-y-4 rounded-card p-5 text-[15px] leading-relaxed ${gold}`}>
             <div>
-              <dt className="text-xs font-bold text-muted">To (full address)</dt>
-              <dd><TonContactLabel address={p.to} /><span className="font-mono text-[13px] break-all" data-testid="ton-send-review-address">{p.to}</span></dd>
+              <dt className={fieldLabel}>To (full address)</dt>
+              <dd><TonContactLabel address={p.to} /><span className="mt-1.5 block rounded-control border border-[#e0b86a]/35 bg-black/50 px-3 py-2.5 font-mono text-[13px] leading-relaxed break-all select-all" data-testid="ton-send-review-address">{p.to}</span></dd>
             </div>
-            {p.comment ? <div><dt className="text-xs font-bold text-muted">Comment (public)</dt><dd className="break-words">{p.comment}</dd></div> : null}
+            {p.comment ? <div><dt className={fieldLabel}>Comment (public)</dt><dd className="break-words">{p.comment}</dd></div> : null}
             {review.asset === "GRAM"
-              ? <div><dt className="text-xs font-bold text-muted">Network fee</dt><dd>Paid on top of the amount. The fee is estimated before broadcast; the send is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
-              : <div><dt className="text-xs font-bold text-muted">Gas and fee</dt><dd>0.1 GRAM attached for jetton gas, unused gas comes back. The network fee is estimated before broadcast and the send is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>}
+              ? <div><dt className={fieldLabel}>Network fee</dt><dd>Paid on top of the amount. The fee is estimated before broadcast; the send is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
+              : <div><dt className={fieldLabel}>Gas and fee</dt><dd>0.1 GRAM attached for jetton gas, unused gas comes back. The network fee is estimated before broadcast and the send is refused if the estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>}
             <div>
-              <dt className="text-xs font-bold text-muted">Beta cap</dt>
+              <dt className={fieldLabel}>Beta cap</dt>
               <dd>{review.asset === "GRAM"
                 ? <>Up to {TON_SEND_CAP_TON} GRAM per send, fee on top. {review.p.state.state === "uninitialized" ? "This first send also deploys your TON wallet." : ""}</>
                 : <>Up to {USDT_SEND_CAP} USDT per send.</>}</dd>
@@ -234,7 +246,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
           </dl>
           {destWarn ? <Warn testId="ton-send-dest-warning">{destWarn}</Warn> : null}
           <Warn testId="ton-send-memo-warning">{MEMO_WARNING}</Warn>
-          <p className="mt-3 text-xs text-pretty text-muted">Sends on TON are final. Check the full address above, character by character.</p>
+          <p className="mt-3 text-[13px] leading-relaxed font-bold text-pretty text-[#f3e3bd]">Sends on TON are final. Check the full address above, character by character.</p>
           {s.error ?? block ? <p className="mt-3 text-sm text-danger" role="alert" data-testid="ton-send-error">{s.error ?? block}</p> : null}
         </div>
       </Frame>
@@ -254,15 +266,15 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
         <button type="button" className={goldButton} disabled={!canContinue} onClick={() => void runPrepare(s, from, balances, REAL_DEPS, dispatch)} data-testid="ton-send-continue">{busy ?? "Review"}</button>
       }>
         <div className="flex min-h-full flex-col px-4">
-          <p className="truncate text-center text-xs text-muted">To <span className="font-mono">{recipient.ok ? `${recipient.address.slice(0, 6)}…${recipient.address.slice(-6)}` : ""}</span></p>
-          <div className="flex min-h-[7.5rem] flex-1 flex-col items-center justify-center py-2" aria-live="polite">
-            <p className={`max-w-full text-center font-extrabold tabular-nums break-all ${size} ${s.amount === "" ? "text-white/30" : ""}`} data-testid="ton-send-amount">
+          <p className="mx-auto max-w-full truncate rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-1.5 text-center text-xs font-black tracking-wide text-[#f3e3bd]">To <span className="font-mono">{recipient.ok ? `${recipient.address.slice(0, 6)}…${recipient.address.slice(-6)}` : ""}</span></p>
+          <div className={`mt-3 flex min-h-[7.5rem] flex-1 flex-col items-center justify-center rounded-card px-4 py-3 ${gold}`} aria-live="polite">
+            <p className={`max-w-full text-center leading-tight font-black tabular-nums break-all ${size} ${s.amount === "" ? "text-white/25" : goldText}`} data-testid="ton-send-amount">
               {shown}
             </p>
-            <p className="mt-1 text-lg font-bold tracking-wide text-[#e0b86a]">{asset}</p>
+            <p className="mt-1 text-lg font-black tracking-[0.2em] text-[#e0b86a]">{asset}</p>
             {usd ? <p className="mt-1 text-sm text-muted tabular-nums" data-testid="ton-send-usd">≈ {usd}</p> : null}
           </div>
-          <p className="text-center text-xs text-muted tabular-nums" data-testid="ton-send-balance">
+          <p className="mt-3 rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 py-2 text-center text-xs leading-relaxed font-black text-[#f3e3bd] tabular-nums" data-testid="ton-send-balance">
             {balanceUnits === null
               ? `Balance unavailable here — checked fresh at review`
               : `Balance ${fromBaseUnits(balanceUnits, decimals)} ${asset}${max !== null ? ` · Max ${fromBaseUnits(max, decimals)}` : ""}`}
@@ -272,7 +284,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
             <div className="mt-2 grid grid-cols-4 gap-2" data-testid="ton-send-chips">
               {chips.map((c) => (
                 <button key={String(c.chip)} type="button" disabled={Boolean(busy)} onClick={() => dispatch({ type: "amount", value: c.value })}
-                  className={`h-9 rounded-full text-sm font-bold active:scale-[0.97] disabled:opacity-35 ${gold} ${c.chip === "max" ? "text-[#e0b86a]" : ""}`}>
+                  className={`h-11 rounded-full text-sm font-black active:scale-[0.97] motion-reduce:transition-none disabled:opacity-35 ${gold} ${c.chip === "max" ? "text-[#e0b86a]" : "text-[#f3e3bd]"}`}>
                   {c.label}
                 </button>
               ))}
@@ -301,15 +313,15 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
       <button type="button" className={goldButton} disabled={!ready || Boolean(busy)} onClick={() => dispatch({ type: "go", step: "amount" })} data-testid="ton-send-to-continue">Continue</button>
     }>
       <div className="px-4 pb-4">
-        <div role="radiogroup" aria-label="Coin" className={`grid grid-cols-2 gap-1 rounded-full p-1 ${gold}`}>
+        <div role="radiogroup" aria-label="Coin" className={`mt-1 grid grid-cols-2 gap-1.5 rounded-[22px] p-1.5 ${gold}`}>
           {(["GRAM", "USDT"] as const).map((a) => (
             <button key={a} type="button" role="radio" aria-checked={asset === a} disabled={Boolean(busy)} onClick={() => dispatch({ type: "asset", asset: a })}
-              className={`h-10 rounded-full text-sm font-extrabold tracking-wide ${asset === a ? "bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black" : "text-fg"}`}>
+              className={`h-12 rounded-[17px] text-base font-black tracking-wide ${asset === a ? "border border-[#f7dd9f]/80 bg-[linear-gradient(180deg,#f7dd9f_0%,#e0b86a_52%,#bd8f3e_100%)] text-black shadow-[inset_0_1px_0_rgba(255,255,255,0.55),0_8px_20px_-10px_rgba(224,184,106,0.85)]" : "text-[#f3e3bd] active:bg-white/5"}`}>
               {a === "GRAM" ? "GRAM" : "USDT · Tether"}
             </button>
           ))}
         </div>
-        <p className="mt-2 text-xs text-pretty text-muted">
+        <p className="mt-3 rounded-control border border-[#e0b86a]/30 bg-[#e0b86a]/[0.06] px-3 py-2.5 text-[13px] leading-relaxed font-bold text-pretty text-[#f3e3bd]">
           {asset === "GRAM"
             ? `Beta cap ${TON_SEND_CAP_TON} GRAM per send, network fee on top.`
             : `Tether USD on TON. Beta cap ${USDT_SEND_CAP} USDT per send, plus GRAM for gas.`} Check the address and any exchange memo carefully.
@@ -317,18 +329,18 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
         {asset === "USDT" && gas === "short" ? <Warn testId="ton-send-gas-short">{USDT_GAS_MESSAGE}</Warn> : null}
         {block ? <Warn testId="ton-send-in-flight-warning">{block}</Warn> : null}
 
-        <label className="mt-4 block text-xs font-bold text-muted" htmlFor="ton-send-to">Recipient&apos;s TON address</label>
+        <label className={`mt-5 ${fieldLabel}`} htmlFor="ton-send-to">Recipient&apos;s TON address</label>
         <textarea id="ton-send-to" rows={2} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={s.to}
           onChange={(e) => dispatch({ type: "to", value: e.target.value })} placeholder="UQ… or EQ…"
-          className="mt-1 w-full resize-none rounded-control border border-[#e0b86a]/30 bg-black/40 px-3 py-2.5 font-mono text-[16px] break-all" />
+          className={`mt-2 resize-none py-3 font-mono break-all ${field}`} />
         {recipient.ok ? <TonContactLabel address={recipient.address} /> : null}
-        {!recipient.ok && recipient.error ? <p className="mt-1.5 text-sm text-danger" role="alert" data-testid="ton-send-to-error">{recipient.error}</p> : null}
+        {!recipient.ok && recipient.error ? <p className="mt-2 text-sm leading-relaxed font-bold text-danger" role="alert" data-testid="ton-send-to-error">{recipient.error}</p> : null}
         <TonContactPicker onPick={(address) => dispatch({ type: "to", value: address })} />
 
-        <label className="mt-4 block text-xs font-bold text-muted" htmlFor="ton-send-comment">Comment / memo (optional, public)</label>
+        <label className={`mt-5 ${fieldLabel}`} htmlFor="ton-send-comment">Comment / memo (optional, public)</label>
         <input id="ton-send-comment" autoComplete="off" value={s.comment} onChange={(e) => dispatch({ type: "comment", value: e.target.value })}
-          className="mt-1 h-11 w-full rounded-control border border-[#e0b86a]/30 bg-black/40 px-3 text-[16px]" />
-        {!memo.ok ? <p className="mt-1.5 text-sm text-danger" role="alert">{memo.error}</p> : null}
+          className={`mt-2 h-12 ${field}`} />
+        {!memo.ok ? <p className="mt-2 text-sm leading-relaxed font-bold text-danger" role="alert">{memo.error}</p> : null}
         <Warn testId="ton-send-memo-note">{MEMO_WARNING}</Warn>
       </div>
     </Frame>
@@ -337,8 +349,8 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
 
 function Warn({ children, testId }: { children: ReactNode; testId: string }) {
   return (
-    <p className="mt-3 flex gap-2 rounded-control border border-[#e0b86a]/35 bg-[#e0b86a]/[0.06] px-3 py-2.5 text-xs text-pretty text-fg" data-testid={testId}>
-      {testId.includes("warning") || testId.includes("gas") ? <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden /> : <Info className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />}
+    <p className="mt-3 flex gap-2.5 rounded-[18px] border-2 border-[#e0b86a]/45 bg-[linear-gradient(160deg,rgba(224,184,106,0.13),rgba(224,184,106,0.04)_55%,rgba(0,0,0,0.35))] px-3.5 py-3 text-[13px] leading-relaxed font-semibold text-pretty text-fg shadow-[inset_0_1px_0_rgba(240,205,132,0.2)]" data-testid={testId}>
+      {testId.includes("warning") || testId.includes("gas") ? <TriangleAlert className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden /> : <Info className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />}
       <span>{children}</span>
     </p>
   );
