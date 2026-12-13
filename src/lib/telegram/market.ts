@@ -30,7 +30,7 @@ import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow
 import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
-import { DEDUST_NATIVE_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { DEDUST_NATIVE_GAS_NANO, STONFI_BUY_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
 import { parseTonAmount, TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
 
@@ -233,7 +233,7 @@ export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): 
   const id = tradableJettonIdForCoin(coin);
   const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
   return entry
-    ? `${entry.symbol} trades in SolPortal, in a thin, volatile DeDust pool with beta caps. That is an identity pin, not a safe or audited token — run Jetton Check first. Any price above is the market feed's; the trade panel quotes the pinned pool itself.`
+    ? `${entry.symbol} trades in SolPortal, in a thin, volatile ${entry.venue === "stonfi" ? "STON.fi" : "DeDust"} pool with beta caps. That is an identity pin, not a safe or audited token — run Jetton Check first. Any price above is the market feed's; the trade panel quotes the pinned pool itself.`
     : JETTON_READ_ONLY_COPY;
 }
 
@@ -298,7 +298,7 @@ export function tradeQuickAmounts(args: {
     return [1, 5, 10].map((n) => ({ label: `${n} GRAM`, value: String(n) }));
   const nano = parsePinnedAmount(args.gramBalance, 9);
   if (nano === null) return [];
-  const spendable = nano - DEDUST_NATIVE_GAS_NANO - TON_FEE_RESERVE_NANO;
+  const spendable = nano - (args.entry.venue === "stonfi" ? STONFI_BUY_GAS_NANO : DEDUST_NATIVE_GAS_NANO) - TON_FEE_RESERVE_NANO;
   return shares(spendable < DEDUST_TRADE_CAP_NANO ? spendable : DEDUST_TRADE_CAP_NANO, 9);
 }
 
@@ -434,15 +434,15 @@ export function tonMarketYourGramText(balance: string | null | undefined): strin
   return rest ? `${grouped}.${rest}` : grouped;
 }
 
-/** Rows on TON Home: GRAM plus all eight tradable jettons, exactly nine — the whole tradable list, nothing else. */
-export const TON_HOME_MARKET_LIMIT = 9;
-/** A search filters those same nine; the bound stays so the preview can never grow past the table. */
-export const TON_HOME_MARKET_SEARCH_LIMIT = 9;
+/** Rows on TON Home: GRAM plus all eleven tradable jettons, exactly twelve — the whole tradable list, nothing else. */
+export const TON_HOME_MARKET_LIMIT = 12;
+/** A search filters those same twelve; the bound stays so the preview can never grow past the table. */
+export const TON_HOME_MARKET_SEARCH_LIMIT = 12;
 
 /**
  * TON Home market rows, from the same cached TON feed as the Market tab. Same rules:
  * GRAM plus the pinned tradable table only, local search only. No query shows
- * all nine; a query filters them (a pasted unpinned contract gets Jetton
+ * all twelve; a query filters them (a pasted unpinned contract gets Jetton
  * Check in the UI, never a row).
  */
 export function tonHomeMarketRows(coins: readonly MarketCoin[], query: string): MarketCoin[] {

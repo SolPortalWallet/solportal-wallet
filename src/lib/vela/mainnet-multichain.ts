@@ -32,7 +32,8 @@ import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_B
 import { derivePinnedJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
   DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
-  assertDedustTradeCap, dedustMinimumOut, tradableJetton, type DedustDirection, type TradableJetton, type TradableJettonId,
+  STONFI_BUY_GAS_NANO, STONFI_FEE_ADDRESS, STONFI_JETTON_ATTACH_NANO, STONFI_JETTON_FORWARD_NANO, STONFI_REF_FEE_BPS,
+  assertDedustTradeCap, dedustJetton, dedustMinimumOut, stonfiJetton, type DedustDirection, type DedustJetton, type StonfiJetton, type TradableJettonId,
 } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
@@ -435,7 +436,7 @@ function dedustParams(ton: typeof import("@ton/core"), own: InstanceType<TonCore
  * an id; the signer passes only its own address. Returns the body to sign and, for
  * the jetton direction, the forward cell inside it.
  */
-export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, entry: TradableJetton, args: {
+export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, entry: DedustJetton, args: {
   direction: DedustDirection; amountIn: bigint; minimumOut: bigint; queryId: bigint; deadline: number;
 }) {
   const pool = ton.Address.parse(entry.pool);
@@ -460,7 +461,7 @@ export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceTyp
 
 /** Sign one DeDust trade with a raw TON key. Exported for vectors; app code uses the phrase path. */
 export async function signDedustTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  const entry = tradableJetton(args.jettonId);
+  const entry = dedustJetton(args.jettonId);
   if (!entry || (args.direction !== "TON_TO_JETTON" && args.direction !== "JETTON_TO_TON"))
     throw new Error("Only GRAM with a coin SolPortal trades is available. Nothing was sent.");
   assertDedustTradeCap(entry, args.direction, args.amountIn);
@@ -485,6 +486,13 @@ export async function signDedustTradeWithKey(privateKey: Uint8Array, args: Dedus
   // to this wallet's OWN locally derived jetton wallet (the entry's pinned layout and code), bounceable contracts.
   const destination = args.direction === "TON_TO_JETTON" ? ton.Address.parse(DEDUST_NATIVE_VAULT) : derivePinnedJettonWallet(ton, entry, own);
   const value = args.direction === "TON_TO_JETTON" ? args.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
+  return signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, minimumOut);
+}
+
+/** Shared v4R2 one-message signing tail for both first-party DEX signers. */
+function signTradeInternal(ton: TonCore, privateKey: Uint8Array, pub: Uint8Array, own: InstanceType<TonCore["Address"]>, from: string,
+  args: { seqno: number; validUntil: number; deploy: boolean }, destination: InstanceType<TonCore["Address"]>, value: bigint,
+  body: ReturnType<TonCore["beginCell"]> extends { endCell(): infer C } ? C : never, minimumOut: bigint): SignedDedustTrade {
   const { code, data } = v4Cells(ton, pub);
   const init = args.deploy ? { code, data } : undefined;
   const signing = ton.beginCell()
@@ -507,6 +515,79 @@ export async function signDedustTradeWithKey(privateKey: Uint8Array, args: Dedus
     initData: init ? data.toBoc().toString("base64") : null, from,
     destination: destination.toString(), valueNano: value.toString(), minimumOut: minimumOut.toString(),
   };
+}
+
+/* ---------------- STON.fi v2.2 CP (first-party, Telegram) ---------------- */
+
+/**
+ * Hand-built cells (no @ston-fi/sdk in key code), byte-identical to official
+ * SDK inline snapshots A-C in stonfi.test.ts before any 50 bps vector is
+ * trusted. The cell builders are exported only for those vectors; the signer
+ * below is the only production caller and supplies pins exclusively —
+ * recipient/refund/excesses are always this wallet, referral is always the
+ * pinned 50 bps + fee address, caps/minimum/gas are recomputed here.
+ */
+export function stonfiSwapPayloadCell(ton: typeof import("@ton/core"), a: {
+  tokenWallet1: InstanceType<TonCore["Address"]>; refund: InstanceType<TonCore["Address"]>;
+  excesses: InstanceType<TonCore["Address"]>; deadline: number; minimumOut: bigint;
+  receiver: InstanceType<TonCore["Address"]>; refFeeBps: number; refAddress: InstanceType<TonCore["Address"]>;
+}) {
+  return ton.beginCell()
+    .storeUint(0x6664de2a, 32).storeAddress(a.tokenWallet1).storeAddress(a.refund)
+    .storeAddress(a.excesses).storeUint(a.deadline, 64)
+    .storeRef(ton.beginCell().storeCoins(a.minimumOut).storeAddress(a.receiver)
+      .storeCoins(0).storeBit(0).storeCoins(0).storeBit(0)
+      .storeUint(a.refFeeBps, 16).storeAddress(a.refAddress).endCell())
+    .endCell();
+}
+export function stonfiPtonBodyCell(ton: typeof import("@ton/core"), a: { queryId: bigint; amountIn: bigint; refund: InstanceType<TonCore["Address"]>; payload: ReturnType<typeof stonfiSwapPayloadCell> }) {
+  return ton.beginCell().storeUint(0x01f3835d, 32).storeUint(a.queryId, 64).storeCoins(a.amountIn)
+    .storeAddress(a.refund).storeBit(1).storeRef(a.payload).endCell();
+}
+export function stonfiJettonBodyCell(ton: typeof import("@ton/core"), a: { queryId: bigint; amountIn: bigint; router: InstanceType<TonCore["Address"]>; own: InstanceType<TonCore["Address"]>; payload: ReturnType<typeof stonfiSwapPayloadCell> }) {
+  return ton.beginCell().storeUint(0x0f8a7ea5, 32).storeUint(a.queryId, 64).storeCoins(a.amountIn)
+    .storeAddress(a.router).storeAddress(a.own).storeBit(0)
+    .storeCoins(STONFI_JETTON_FORWARD_NANO).storeBit(1).storeRef(a.payload).endCell();
+}
+
+/** Production body from pins only. */
+export function stonfiSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, entry: StonfiJetton, args: {
+  direction: DedustDirection; amountIn: bigint; minimumOut: bigint; queryId: bigint; deadline: number;
+}) {
+  const buy = args.direction === "TON_TO_JETTON";
+  const payload = stonfiSwapPayloadCell(ton, {
+    tokenWallet1: ton.Address.parse(buy ? entry.routerJettonWallet : entry.routerPtonWallet),
+    refund: own, excesses: own, deadline: args.deadline, minimumOut: args.minimumOut,
+    receiver: own, refFeeBps: STONFI_REF_FEE_BPS, refAddress: ton.Address.parse(STONFI_FEE_ADDRESS),
+  });
+  return buy
+    ? stonfiPtonBodyCell(ton, { queryId: args.queryId, amountIn: args.amountIn, refund: own, payload })
+    : stonfiJettonBodyCell(ton, { queryId: args.queryId, amountIn: args.amountIn, router: ton.Address.parse(entry.router), own, payload });
+}
+
+export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
+  const entry = stonfiJetton(args.jettonId);
+  if (!entry || (args.direction !== "TON_TO_JETTON" && args.direction !== "JETTON_TO_TON"))
+    throw new Error("Only GRAM with a coin SolPortal trades on STON.fi is available. Nothing was sent.");
+  assertDedustTradeCap(entry, args.direction, args.amountIn);
+  if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
+  const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
+  if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  assertTonExpiry(args.validUntil);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(args.deadline) || args.deadline <= now || args.deadline < args.validUntil || args.deadline > now + 300)
+    throw new Error("Bad trade deadline. Nothing was sent — check the device clock and try again.");
+  if (args.queryId <= 0n || args.queryId >= 2n ** 63n) throw new Error("Bad query id.");
+  const ton = await loadTonCore();
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const own = ton.Address.parse(from);
+  const body = stonfiSwapBody(ton, own, entry, { ...args, minimumOut });
+  const buy = args.direction === "TON_TO_JETTON";
+  const destination = buy ? ton.Address.parse(entry.routerPtonWallet) : derivePinnedJettonWallet(ton, entry, own);
+  const value = buy ? args.amountIn + STONFI_BUY_GAS_NANO : STONFI_JETTON_ATTACH_NANO;
+  return signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, minimumOut);
 }
 
 /* ---------------- TON Connect (wallet side, Telegram beta) ---------------- */
@@ -989,3 +1070,5 @@ export const signTonConnectFromPhrase = (phrase: string, args: TonConnectSignArg
   withTonKey(phrase, (key) => signTonConnectWithKey(key, args));
 export const signDedustTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signDedustTradeWithKey(key, args));
+export const signStonfiTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
+  withTonKey(phrase, (key) => signStonfiTradeWithKey(key, args));

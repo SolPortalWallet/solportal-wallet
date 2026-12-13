@@ -25,10 +25,11 @@
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { telegramLaunch, telegramSigningAllowed, type TelegramLaunchResult } from "@/lib/telegram/mini-app";
 import { QUOTE_FRESH_MS, dedustQuoteSanity, type DedustQuote } from "@/lib/vela/dedust-quote";
+import { evaluateStonfiQuote, type StonfiQuote } from "@/lib/vela/stonfi-quote";
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import {
   DEDUST_FACTORY, DEDUST_JETTON_ATTACH_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
-  DEDUST_TRADE_CAP_TON,
+  DEDUST_TRADE_CAP_TON, STONFI_BUY_GAS_NANO, STONFI_JETTON_ATTACH_NANO,
   assertDedustTradeCap, dedustMinimumOut, tradableJetton,
   type DedustDirection, type TradableJetton, type TradableJettonId,
 } from "@/lib/vela/mainnet-core";
@@ -41,14 +42,14 @@ import {
   type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState,
 } from "@/lib/vela/ton-send-client";
 
-export type TradeQuote = DedustQuote & { pool: string; vault: string; factory: string };
+export type TradeQuote = (DedustQuote & { pool: string; vault: string; factory: string }) | (StonfiQuote & { pool: string; router: string });
 export type QuoteApi = (body: Record<string, unknown>) => Promise<unknown>;
 export type SignedTrade = SignedTonMessage & { destination: string; valueNano: string; minimumOut: string };
 
-const dedustQuoteApi: QuoteApi = async (body) => {
-  const res = await fetch("/api/dedust-quote", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+const quoteApiFor = (venue: "dedust" | "stonfi"): QuoteApi => async (body) => {
+  const res = await fetch(venue === "stonfi" ? "/api/stonfi-quote" : "/api/dedust-quote", { method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const j = (await res.json().catch(() => null)) as { error?: string } | null;
-  if (!res.ok || !j) throw new Error(j?.error ?? "Couldn't get a DeDust quote right now. Nothing was sent.");
+  if (!res.ok || !j) throw new Error(j?.error ?? `Couldn't get a ${venue === "stonfi" ? "STON.fi" : "DeDust"} quote right now. Nothing was sent.`);
   return j;
 };
 
@@ -64,9 +65,22 @@ const digits = (v: unknown): v is string => typeof v === "string" && /^\d{1,40}$
  * refuses before signing.
  */
 export function checkedTradeQuote(raw: unknown, request: { jettonId: TradableJettonId; direction: DedustDirection; amountIn: bigint; slippageBps: number }, nowMs: number | null): TradeQuote {
-  const q = raw as TradeQuote | null;
+  const q = raw as (DedustQuote & { pool: string; vault: string; factory: string }) | null;
   const entry = tradableJetton(request.jettonId);
   if (!entry) throw new Error("That token isn't tradable here. Nothing was sent.");
+  if (entry.venue === "stonfi") {
+    const sq = raw as (StonfiQuote & { pool: string; router: string }) | null;
+    // Recompute the whole quote from its own reserves and the pins: a server
+    // understating output, changing fees, or naming another pool refuses.
+    const local = sq && digits(sq.reserveIn) && digits(sq.reserveOut) && Number.isFinite(sq.quotedAtMs)
+      ? evaluateStonfiQuote({ request, reserveIn: BigInt(sq.reserveIn), reserveOut: BigInt(sq.reserveOut), lpFeeBps: entry.lpFeeBps, protocolFeeBps: entry.protocolFeeBps, quotedAtMs: sq.quotedAtMs, nowMs: sq.quotedAtMs })
+      : null;
+    if (!sq || !local || sq.pool !== entry.pool || sq.router !== entry.router ||
+      (nowMs !== null && (nowMs - sq.quotedAtMs > QUOTE_FRESH_MS || sq.quotedAtMs - nowMs > 5_000)) ||
+      Object.entries(local).some(([k, v]) => JSON.stringify((sq as unknown as Record<string, unknown>)[k]) !== JSON.stringify(v)))
+      throw new Error("That quote didn't check out. Nothing was sent — try again.");
+    return sq;
+  }
   const vault = request.direction === "TON_TO_JETTON" ? DEDUST_NATIVE_VAULT : entry.jettonVault;
   if (
     !q || q.kind !== "given_in" || q.hops !== 1 || q.jettonId !== entry.id || q.direction !== request.direction ||
@@ -92,7 +106,7 @@ export async function fetchTradeQuote(
   request: { jettonId: TradableJettonId; direction: DedustDirection; amountIn: bigint; slippageBps: number },
   deps: { quoteApi?: QuoteApi; nowMs?: () => number } = {},
 ): Promise<TradeQuote> {
-  const raw = await (deps.quoteApi ?? dedustQuoteApi)({
+  const raw = await (deps.quoteApi ?? quoteApiFor(tradableJetton(request.jettonId)?.venue ?? "dedust"))({
     jettonId: request.jettonId, direction: request.direction, amountUnits: request.amountIn.toString(), slippageBps: request.slippageBps,
   });
   return checkedTradeQuote(raw, request, deps.nowMs?.() ?? Date.now());
@@ -100,15 +114,16 @@ export async function fetchTradeQuote(
 
 /** Both balances must cover the trade, its fixed gas and the outer fee reserve. */
 export function tradeBalanceCheck(entry: TradableJetton, direction: DedustDirection, amountIn: bigint, tonNano: bigint, jetton: UsdtWallet): void {
+  const ston = entry.venue === "stonfi";
   if (direction === "TON_TO_JETTON") {
     if (tonNano < amountIn) throw new Error("Not enough GRAM for this amount.");
-    if (tonNano < amountIn + DEDUST_NATIVE_GAS_NANO + TON_FEE_RESERVE_NANO)
-      throw new Error("Leave at least 0.3 GRAM above the amount for DeDust gas and the network fee.");
+    if (tonNano < amountIn + (ston ? STONFI_BUY_GAS_NANO : DEDUST_NATIVE_GAS_NANO) + TON_FEE_RESERVE_NANO)
+      throw new Error(ston ? "Leave at least 0.36 GRAM above the amount for STON.fi gas and the network fee." : "Leave at least 0.3 GRAM above the amount for DeDust gas and the network fee.");
     return;
   }
   if (!jetton.deployed || BigInt(jetton.units) < amountIn) throw new Error(`Not enough ${entry.symbol} for this amount.`);
-  if (tonNano < DEDUST_JETTON_ATTACH_NANO + TON_FEE_RESERVE_NANO)
-    throw new Error("You need at least 0.35 GRAM for DeDust gas and the network fee.");
+  if (tonNano < (ston ? STONFI_JETTON_ATTACH_NANO : DEDUST_JETTON_ATTACH_NANO) + TON_FEE_RESERVE_NANO)
+    throw new Error(`You need at least 0.35 GRAM for ${ston ? "STON.fi" : "DeDust"} gas and the network fee.`);
 }
 
 /** DeDust TL-B payout#474f86cf query_id:uint64 payload:(Maybe ^Cell) (official docs). */
@@ -140,6 +155,27 @@ export function dedustTonPayout(txs: TonLandedTx[], afterLt: string, queryId: bi
     /^\d{1,30}$/.test(t.lt) && BigInt(t.lt) > BigInt(afterLt) &&
     t.inMsg?.source !== null && t.inMsg?.source !== undefined && tonAddressIdentity(t.inMsg.source) === vault &&
     t.inMsg.opcode === DEDUST_PAYOUT_OPCODE && t.inMsg.queryId === queryId.toString() &&
+    digits(t.inMsg.valueNano) && BigInt(t.inMsg.valueNano) >= minimumOut,
+  ) ?? null;
+}
+
+/**
+ * STON.fi sell payout, live-traffic proven 2026-12-13 (one real sell trace
+ * per pinned pool, read-only): the router's pTON wallet pays the user a
+ * pTON transfer#01f3835d carrying THIS trade's query id, value = output +
+ * leftover gas (never below the output the pool enforced min_out on). A
+ * sell refund returns the jetton, never this; excesses/bounces carry other
+ * opcodes/sources. Router ignores pay_to exit code and the final transfer
+ * has no swap_ok, so this bound payout + jetton drop is the proof — TON
+ * balance movement alone never is.
+ */
+export function stonfiTonPayout(txs: TonLandedTx[], afterLt: string, queryId: bigint, minimumOut: bigint, routerPtonWallet: string): TonLandedTx | null {
+  const wallet = tonAddressIdentity(routerPtonWallet);
+  if (!wallet || !/^\d{1,30}$/.test(afterLt)) return null;
+  return txs.find((t) =>
+    /^\d{1,30}$/.test(t.lt) && BigInt(t.lt) > BigInt(afterLt) &&
+    t.inMsg?.source !== null && t.inMsg?.source !== undefined && tonAddressIdentity(t.inMsg.source) === wallet &&
+    t.inMsg.opcode === 0x01f3835d && t.inMsg.queryId === queryId.toString() &&
     digits(t.inMsg.valueNano) && BigInt(t.inMsg.valueNano) >= minimumOut,
   ) ?? null;
 }
@@ -266,16 +302,19 @@ export async function executeDedustTrade(
     const queryId = deps.queryId?.() ?? (() => {
       let id = 0n;
       while (id === 0n) id = crypto.getRandomValues(new BigUint64Array(1))[0]!;
-      return id;
+      return entry.venue === "stonfi" ? (id & (2n ** 63n - 1n)) || 1n : id; // STON.fi API query_id is int64
     })();
-    const sign = deps.sign ?? (async (args) => (await loadMainnet()).signDedustTrade(args));
+    const sign = deps.sign ?? (async (args) => { const m = await loadMainnet(); return entry.venue === "stonfi" ? m.signStonfiTrade(args) : m.signDedustTrade(args); });
     const signed = await sign({
       jettonId: entry.id, direction: input.direction, amountIn: input.amountIn, estimatedOut: BigInt(input.quote.amountOut),
       slippageBps: input.slippageBps, queryId, seqno: state.seqno, validUntil, deadline,
       deploy: state.state === "uninitialized",
     });
-    const destination = input.direction === "TON_TO_JETTON" ? DEDUST_NATIVE_VAULT : jetton.jettonWallet;
-    const value = input.direction === "TON_TO_JETTON" ? input.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
+    const destination = input.direction !== "TON_TO_JETTON" ? jetton.jettonWallet
+      : entry.venue === "stonfi" ? entry.routerPtonWallet : DEDUST_NATIVE_VAULT;
+    const value = input.direction === "TON_TO_JETTON"
+      ? input.amountIn + (entry.venue === "stonfi" ? STONFI_BUY_GAS_NANO : DEDUST_NATIVE_GAS_NANO)
+      : entry.venue === "stonfi" ? STONFI_JETTON_ATTACH_NANO : DEDUST_JETTON_ATTACH_NANO;
     if (signed.from !== input.from || signed.destination !== destination || signed.valueNano !== value.toString() || signed.minimumOut !== input.quote.minimumOut)
       throw new Error("Trade mismatch. Nothing was sent.");
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
@@ -302,7 +341,9 @@ export async function executeDedustTrade(
         currentJettonUnits: current ? BigInt(current.units) : null,
         // After the outer message's own lt: the payout cannot precede it.
         payout: matched !== null && input.direction === "JETTON_TO_TON" &&
-          dedustTonPayout(c.txs, matched.lt, queryId, BigInt(input.quote.minimumOut)) !== null,
+          (entry.venue === "stonfi"
+            ? stonfiTonPayout(c.txs, matched.lt, queryId, BigInt(input.quote.minimumOut), entry.routerPtonWallet)
+            : dedustTonPayout(c.txs, matched.lt, queryId, BigInt(input.quote.minimumOut))) !== null,
         deadlineSeconds: pollUntil, nowSeconds: nowSeconds(),
       });
       if (status === "confirmed") return { status, hash: matched!.hash };

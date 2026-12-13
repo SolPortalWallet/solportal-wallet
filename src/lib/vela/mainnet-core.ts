@@ -411,23 +411,31 @@ export function quizWrongMessage(position: number): string {
  * no independently extracted contract page for every coin, Yoda
  * franchise-name IP caution) are recorded in the registry doc, not
  * backfilled. Nothing here is safe or audited; a pin is an identity, not
- * an endorsement. PX / SCALE-DUST / LABR and the rest of the rejected
- * list stay untradable.
+ * an endorsement. SCALE-DUST / LABR and the rest of the rejected list stay
+ * untradable. MAJOR/STORM/PX (2026-12-13, deliberate venue change, not a
+ * DeDust reversal): their DeDust pools were dust/dormant, but pinned STON.fi
+ * v2.2 plain constant-product GRAM pools were verified on-chain the same day
+ * (get_pool_type=constant_product, unlocked, exact router, token0=router coin
+ * wallet, token1=router pTON wallet, fees MAJOR/PX lp70+protocol30, STORM
+ * 20+10; 9 decimals, mintable=true, admin addr_none — not bytecode proof of
+ * no tax/freeze/upgrade/alternate mint). Their wallet code is byte-identical
+ * to the NOT/DOGS library cell (same hash) and status4 matched each master's
+ * get_wallet_address for the router and two synthetic undeployed owners
+ * (stonfi.test.ts). A pin is identity, not safe or audited.
  */
 export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
 export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
 
 export type DedustDirection = "TON_TO_JETTON" | "JETTON_TO_TON";
-export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda";
+export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda" | "major" | "storm" | "px";
 
-export type TradableJetton = {
+type TradableJettonBase = {
   id: TradableJettonId;
   symbol: string;
   name: string;
   master: string;
   decimals: number;
   pool: string;
-  jettonVault: string;
   /** Fixed elementary-unit sell cap. Never derived from a price at runtime. */
   jettonCapUnits: bigint;
   /** The same cap in whole tokens, for copy only. */
@@ -441,6 +449,20 @@ export type TradableJetton = {
   /** Thin/volatile non-stable pool: the panel warns before any buy. */
   thin: boolean;
 };
+/** Venue is part of the pin: a STON.fi entry has no jettonVault to fake, and
+ *  a DeDust entry has no router. Doors below narrow; cross-venue ids refuse. */
+export type DedustJetton = TradableJettonBase & { venue: "dedust"; jettonVault: string };
+export type StonfiJetton = TradableJettonBase & {
+  venue: "stonfi";
+  router: string;
+  /** Router's pTON wallet (GRAM side) and coin wallet, from get_pool_data. */
+  routerPtonWallet: string;
+  routerJettonWallet: string;
+  /** Exact expected pool fees (bps); a changed fee refuses the quote. */
+  lpFeeBps: number;
+  protocolFeeBps: number;
+};
+export type TradableJetton = DedustJetton | StonfiJetton;
 
 /**
  * Sell caps are fixed units, dated, each worth at most about the 25 GRAM buy
@@ -488,6 +510,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "usdt", symbol: "USDT", name: "Tether USD",
     master: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", decimals: 6,
     pool: "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r",
+    venue: "dedust",
     jettonVault: "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO",
     jettonCapUnits: 25_000_000n, jettonCapText: "25", capReviewDate: "2026-12-12",
     walletCodeHex: "b5ee9c72010101010023000842028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
@@ -498,6 +521,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "not", symbol: "NOT", name: "Notcoin",
     master: "EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT", decimals: 9,
     pool: "EQCUhnOllvxtLDEj3_9k0yMeTQ4Wv6rFBtXr2wnzKzucZeER",
+    venue: "dedust",
     jettonVault: "EQAJxbmwhwJw-FomFlt1RYukdeTltiCmWlsurQsQMRJhZfdB",
     jettonCapUnits: 80_000_000_000_000n, jettonCapText: "80,000", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
@@ -507,6 +531,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "dogs", symbol: "DOGS", name: "Dogs",
     master: "EQCvxJy4eG8hyHBFsZ7eePxrRsUQSFE_jpptRAYBmcG_DOGS", decimals: 9,
     pool: "EQBjB_2TLdpOhhj25F_gYmM6fMb8hbI3rx-EA4g_ALr9O0RJ",
+    venue: "dedust",
     jettonVault: "EQDK7GXQoAL5so_kUhe-pjl7GqXM2S_-rJcnEOPXIvjRu5Ii",
     jettonCapUnits: 900_000_000_000_000n, jettonCapText: "900,000", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
@@ -516,6 +541,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "fish", symbol: "FISH", name: "TON FISH MEMECOIN",
     master: "EQATcUc69sGSCCMSadsVUKdGwM1BMKS-HKCWGPk60xZGgwsK", decimals: 9,
     pool: "EQBhi3261F0w9I3wqLv3AMuGGB6U-G7666rPMnDALHfUb767",
+    venue: "dedust",
     jettonVault: "EQA7_udkPzrx4FwrrEwlZ9jk5OrQBMJZO1MOGxHJxJGsIaLZ",
     jettonCapUnits: 8000000000000000000n, jettonCapText: "8,000,000,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
@@ -525,6 +551,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "utya", symbol: "UTYA", name: "Utya",
     master: "EQBaCgUwOoc6gHCNln_oJzb0mVs79YG7wYoavh-o1ItaneLA", decimals: 9,
     pool: "EQAfBh_H7aVslVbzQNrx6js37dQZz10uAp8uikQwFbd3aUvM",
+    venue: "dedust",
     jettonVault: "EQCnCOnsb2G_I_2Wsmsi1XnGDVH7Y12XjpIdCnT7WSlqNj3u",
     jettonCapUnits: 1000000000000n, jettonCapText: "1,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
@@ -534,6 +561,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "durev", symbol: "DUREV", name: "povel durev",
     master: "EQB02DJ0cdUD4iQDRbBv4aYG3htePHBRK1tGeRtCnatescK0", decimals: 9,
     pool: "EQCCsJOGdUdSGq0ambJFgSptdHfDPkaQlKlLIKTqtazhhcps",
+    venue: "dedust",
     jettonVault: "EQB_0ZmfV8bFhm_J_2tcNvdTuOCGT2i_t4FrTArZhXyxizoW",
     jettonCapUnits: 7000000000000n, jettonCapText: "7,000", capReviewDate: "2026-12-13",
     walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
@@ -543,6 +571,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "mittens", symbol: "Mittens", name: "Telegram's Cat",
     master: "EQBwy-wJ-wCqh0mfJHoWjmulJ0oIRKEJJt75ULyrJNPcnn5z", decimals: 9,
     pool: "EQACB70wbAjxLIersc1YwNMsoB4Conx2Yb50bC4LXuWqrHt3",
+    venue: "dedust",
     jettonVault: "EQBUeOcBJgpm4sbtvaVt6-030UlgloHRuM27Qnbrn6dVpzgg",
     jettonCapUnits: 200000000000000n, jettonCapText: "200,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
@@ -552,10 +581,47 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "yoda", symbol: "Yoda", name: "Baby Yoda",
     master: "EQC7vuKEYLdC72YhUWt3AUVA-Oi66Q1DxTHXH7r6pXaV50j7", decimals: 9,
     pool: "EQBjBklMBO8hh8cFSeyVNB0GEimYOO9IZ6WDLXjuL45Dsbxu",
+    venue: "dedust",
     jettonVault: "EQCTRA6xPsdt447xfLgJEs12SQ7KOlb9oZ4R1pH0R-4qx6SN",
     jettonCapUnits: 45000000000000n, jettonCapText: "45,000", capReviewDate: "2026-12-13",
     walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
     walletLayout: "standard-code-ref", thin: true,
+  },
+  {
+    id: "major", symbol: "MAJOR", name: "Major",
+    master: "EQCuPm01HldiduQ55xaBF_1kaW_WAUy5DHey8suqzU_MAJOR", decimals: 9,
+    pool: "EQCItmol3T2MxI476jbvQa01EDqmBRIZ3xP_FtGdQewuWVUk",
+    venue: "stonfi", router: "EQCDT9dCT52pdfsLNW0e6qP5T3cgq7M4Ug72zkGYgP17tsWD",
+    routerPtonWallet: "EQCCgTcJEugMCmQjJDJLTFlu56od9fJDfkTSNv4QEGpHihJx",
+    routerJettonWallet: "EQCd3HcOX3HiBEAyn71uylPYoRLX-qRF5AQD6Pk8jIYDcGG8",
+    lpFeeBps: 70, protocolFeeBps: 30,
+    jettonCapUnits: 1100000000000n, jettonCapText: "1,100", capReviewDate: "2026-12-13",
+    walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    walletLayout: "status4", thin: true,
+  },
+  {
+    id: "storm", symbol: "STORM", name: "STORM",
+    master: "EQBsosmcZrD6FHijA7qWGLw5wo_aH8UN435hi935jJ_STORM", decimals: 9,
+    pool: "EQB95X5u5B7pfri4rtiB4yDkiMh2fssW_2iEOEFKfLmAeqVo",
+    venue: "stonfi", router: "EQByADL5Ra2dldrMSBctgfSm2X2W1P61NVW2RYDb8eJNJGx6",
+    routerPtonWallet: "EQBzIe_KYGrezmSS3ua9buM0P8vzEnMFDrsv1prFnwP43hFk",
+    routerJettonWallet: "EQBhsmeKXUwtseJDgth1QpZiVg0p0ZiOoxFHzN2g-ywlO0u1",
+    lpFeeBps: 20, protocolFeeBps: 10,
+    jettonCapUnits: 9700000000000n, jettonCapText: "9,700", capReviewDate: "2026-12-13",
+    walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    walletLayout: "status4", thin: true,
+  },
+  {
+    id: "px", symbol: "PX", name: "Not Pixel",
+    master: "EQB420yQsZobGcy0VYDfSKHpG2QQlw-j1f_tPu1J488I__PX", decimals: 9,
+    pool: "EQAOkcLROvIMcaXNnp4mE7x9u1eEOJoTrebPBK-UHPTlZbCe",
+    venue: "stonfi", router: "EQADEFMTMnC-gu5v2U0ZY8AYaGhAOk9TcECg1TOquAW3r-IE",
+    routerPtonWallet: "EQACuz151snlY46PKdUOkyiCf0zzcxMsN6XmKQkSKZjkvyFH",
+    routerJettonWallet: "EQCD9h3nwvP4vZYL0nx2bhlEnRaxRCjaOwKMiDwymBpZWSKi",
+    lpFeeBps: 70, protocolFeeBps: 30,
+    jettonCapUnits: 3300000000000n, jettonCapText: "3,300", capReviewDate: "2026-12-13",
+    walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    walletLayout: "status4", thin: true,
   },
 ];
 
@@ -563,10 +629,35 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
 export function tradableJetton(id: unknown): TradableJetton | null {
   return typeof id === "string" ? TRADABLE_JETTONS.find((e) => e.id === id) ?? null : null;
 }
+/** Venue doors: DeDust code can never resolve a STON.fi id, or vice versa. */
+export function dedustJetton(id: unknown): DedustJetton | null {
+  const e = tradableJetton(id);
+  return e?.venue === "dedust" ? e : null;
+}
+export function stonfiJetton(id: unknown): StonfiJetton | null {
+  const e = tradableJetton(id);
+  return e?.venue === "stonfi" ? e : null;
+}
+
+/**
+ * SolPortal's STON.fi referral fee, pinned here and nowhere caller-chosen:
+ * 50 bps (0.5%) of the OUTPUT (contract: ceil(base_out*50/10000), min_out
+ * checked after it), to this public workchain-0 fee address. It accrues in
+ * STON.fi Vault accounting for later withdrawal — never instant, and the UI
+ * must not say received. CPI gas (official SDK): buy attaches offer+0.3+0.01
+ * to the router pTON wallet; sell attaches 0.3, forwards 0.24.
+ */
+export const STONFI_FEE_ADDRESS = "UQDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyM4s";
+export const STONFI_REF_FEE_BPS = 50;
+export const STONFI_PTON_MASTER = "EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S";
+export const STONFI_NATIVE_SENTINEL = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c";
+export const STONFI_BUY_GAS_NANO = 310_000_000n; // 0.3 forward + 0.01
+export const STONFI_JETTON_ATTACH_NANO = 300_000_000n;
+export const STONFI_JETTON_FORWARD_NANO = 240_000_000n;
 
 /** #215 spellings, derived from the table so they cannot drift from it. */
 export const DEDUST_POOL = TRADABLE_JETTONS[0]!.pool;
-export const DEDUST_USDT_VAULT = TRADABLE_JETTONS[0]!.jettonVault;
+export const DEDUST_USDT_VAULT = (TRADABLE_JETTONS[0] as DedustJetton).jettonVault;
 export const DEDUST_TRADE_CAP_USDT = 25;
 export const DEDUST_TRADE_CAP_USDT_UNITS = TRADABLE_JETTONS[0]!.jettonCapUnits;
 

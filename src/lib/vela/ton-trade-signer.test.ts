@@ -6,8 +6,8 @@ import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as ton from "@ton/core";
 import { dedustSwapBody, signDedustTradeWithKey, tonConnectAccountWithKey } from "./mainnet-multichain.ts";
-import { DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, tradableJetton } from "./mainnet-core.ts";
-const USDT = tradableJetton("usdt")!;
+import { DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, dedustJetton } from "./mainnet-core.ts";
+const USDT = dedustJetton("usdt")!;
 import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 
 const DUMMY = "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j";

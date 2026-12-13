@@ -135,7 +135,7 @@ export default defineConfig(({ command, isPreview }) => ({
             // wallet's graph mid-retry; 30s gives the budget headroom. /api/ton-send state/USDT
             // reads and /api/dedust-quote pace the same way (a cold quote is 11 paced calls plus
             // bounded retries), so 10s would kill Trade review mid-quote; broadcast never retries.
-            vercel: { functionRules: { "/api/xray": { maxDuration: 20 }, "/api/cron/checkup": { maxDuration: 60 }, "/api/ton-balance-history": { maxDuration: 30 }, "/api/survival-radar": { maxDuration: 30 }, "/api/ton-send": { maxDuration: 30 }, "/api/dedust-quote": { maxDuration: 30 }, "/api/ton-xray": { maxDuration: 30 } }, config: { version: 3, routes: securityVercelRoutes() } },
+            vercel: { functionRules: { "/api/xray": { maxDuration: 20 }, "/api/cron/checkup": { maxDuration: 60 }, "/api/ton-balance-history": { maxDuration: 30 }, "/api/survival-radar": { maxDuration: 30 }, "/api/ton-send": { maxDuration: 30 }, "/api/dedust-quote": { maxDuration: 30 }, "/api/stonfi-quote": { maxDuration: 30 }, "/api/ton-xray": { maxDuration: 30 } }, config: { version: 3, routes: securityVercelRoutes() } },
           }),
         ]
       : []),

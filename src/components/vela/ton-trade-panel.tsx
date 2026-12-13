@@ -26,12 +26,12 @@ import { tradeCapError, tradeQuickAmounts } from "@/lib/telegram/market";
 import { AmountKeypad } from "@/components/vela/amount-keypad";
 import { keypadAmount } from "@/lib/telegram/keypad";
 
-const PHASE_TEXT: Record<TonTransferPhase, string> = {
+const phaseText = (venue: string): Record<TonTransferPhase, string> => ({
   signing: "Rechecking the price and signing on this device…",
   sending: "Sending…",
-  confirming: "Waiting for DeDust to settle…",
+  confirming: `Waiting for ${venue} to settle…`,
   confirming_unknown: "Answer lost — checking whether it landed. Don't trade again…",
-};
+});
 
 const fmtJetton = (e: TradableJetton, units: string) => `${formatPinnedUnits(units, e.decimals)} ${e.symbol}`;
 const fmtIn = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? `${formatTon(units)} GRAM` : fmtJetton(e, units));
@@ -62,6 +62,8 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   initialDirection?: DedustDirection;
 }) {
   const entry = tradableJetton(initialJettonId) ?? TRADABLE_JETTONS[0]!;
+  const venue = entry.venue === "stonfi" ? "STON.fi" : "DeDust";
+  const PHASE_TEXT = phaseText(venue);
   const [direction, setDirection] = useState<DedustDirection>(initialDirection ?? "TON_TO_JETTON");
   const [amount, setAmount] = useState("");
   const [slippageBps, setSlippageBps] = useState(50);
@@ -79,7 +81,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
     if (cap) return setError(cap);
     const amountIn = direction === "TON_TO_JETTON" ? parseTonAmount(exact) : parsePinnedAmount(exact, entry.decimals);
     if (!amountIn) return setError(direction === "TON_TO_JETTON" ? "Enter an amount in GRAM, up to 9 decimals." : `Enter an amount in ${entry.symbol}, up to ${entry.decimals} decimals.`);
-    setBusy("Getting a DeDust quote…");
+    setBusy(`Getting a ${venue} quote…`);
     try { setReview(await prepareDedustTrade({ from, jettonId: entry.id, direction, amountIn, slippageBps })); }
     catch (e) { setError(e instanceof Error ? e.message : "Couldn't get a quote."); }
     finally { setBusy(null); }
@@ -94,7 +96,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       if (r.status === "confirmed") { setResult(`Trade settled. Transaction ${r.hash.slice(0, 12)}… Check your balances and activity for the exact amount received.`); onDone(); }
       else if (r.status === "failed") { setResult("The wallet processed the message but the trade didn't go out. Check activity before trying again."); onDone(); }
       else if (r.status === "expired") { setResult("The signed message expired without landing. Check activity, then you can try again."); onDone(); }
-      else { setTradeUnknown(true); setResult("Couldn't confirm this trade. It may have filled, or DeDust may have rejected and refunded it. Check your TON activity and balances before trading again."); }
+      else { setTradeUnknown(true); setResult(`Couldn't confirm this trade. It may have filled, or ${venue} may have rejected and refunded it. Check your TON activity and balances before trading again.`); }
     } catch (e) {
       // A moved price refuses before signing: drop the stale review so the
       // next tap quotes fresh instead of re-trying the old terms.
@@ -118,10 +120,15 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         <dl className="mt-3 space-y-2 text-sm">
           <div><dt className="text-xs text-muted">You pay</dt><dd className="font-semibold">{fmtIn(e, review.direction, q.amountIn)}</dd></div>
           <div><dt className="text-xs text-muted">Estimated receive</dt><dd className="font-semibold">{fmtOut(e, review.direction, q.amountOut)}</dd></div>
-          <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, DeDust rejects it.</dd></div>
-          <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
-          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? "0.25 GRAM" : "0.3 GRAM"} for DeDust gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
-          <div><dt className="text-xs text-muted">Where</dt><dd>Pinned DeDust GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
+          <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, {venue} rejects it.</dd></div>
+          {"venue" in q && q.venue === "stonfi" ? (<>
+            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{((q.lpFeeBps + q.protocolFeeBps) / 100).toFixed(2)}% pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
+            <div><dt className="text-xs text-muted">SolPortal fee</dt><dd>0.5% ({fmtOut(e, review.direction, q.solportalFee)}), already taken out of the estimate above. It accrues in a STON.fi vault for later withdrawal.</dd></div>
+          </>) : (
+            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
+          )}
+          <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? (e.venue === "stonfi" ? "0.31 GRAM" : "0.25 GRAM") : "0.3 GRAM"} for {venue} gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
+          <div><dt className="text-xs text-muted">Where</dt><dd>Pinned {venue} GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
           <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="font-mono text-[10px] break-all">{e.master}</dd></div>
           <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
         </dl>
@@ -205,7 +212,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         />
       </div>
       <p className="mt-2 text-xs text-muted">
-        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. DeDust pinned pool — the quote is its price, not the chart&apos;s.
+        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.
       </p>
       {buying ? <RiskNote entry={entry} /> : null}
       <div className="mt-2 flex items-center gap-2">

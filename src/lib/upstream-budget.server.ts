@@ -166,6 +166,7 @@ export const TONCENTER_COST = {
   jettonWallet: 3, // derive wallet + account + wallet data
   dedustQuoteWarm: 6,
   dedustQuoteCold: 11, // warm + 5 identity calls
+  stonfiQuote: 2, // get_pool_type + get_pool_data (STON.fi simulate is route-limited, not Toncenter)
   retry: 1,
   jettonCheck: 2,
   nfts: 1,

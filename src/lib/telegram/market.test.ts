@@ -34,7 +34,7 @@ function coin(over: Partial<MarketCoin>): MarketCoin {
   };
 }
 const ton = coin({ id: "ton:native:TON", address: null, symbol: "TON", name: "Toncoin", native: true, rank: 500, txns24h: null });
-const TON_SYMBOLS = ["GRAM", "USDT", "NOT", "DOGS", "FISH", "UTYA", "DUREV", "Mittens", "Yoda"];
+const TON_SYMBOLS = ["GRAM", "USDT", "NOT", "DOGS", "FISH", "UTYA", "DUREV", "Mittens", "Yoda", "MAJOR", "STORM", "PX"];
 const usdtTon = coin({ id: "ton:equsdt", address: "EQusdt", symbol: "USDT", name: "Tether" });
 const mixed = [
   usdtTon, ton,
@@ -58,7 +58,7 @@ describe("telegram market", () => {
     assert.ok(!telegramMarketUrl("sol", "top").includes("all"));
   });
 
-  it("TON tab is GRAM plus the eight tradable pins ONLY; copycats and dead ends dropped", () => {
+  it("TON tab is GRAM plus the eleven tradable pins ONLY; copycats and dead ends dropped", () => {
     const rows = telegramMarketCoins(mixed, "ton");
     assert.deepEqual(rows.map((c) => c.symbol), TON_SYMBOLS);
     assert.equal(rows[0]!.native, true); assert.equal(rows[0]!.address, null);
@@ -93,7 +93,7 @@ describe("telegram market", () => {
   it("locked and private-key wallets still read public prices; native tap lands on TON Home's own states", () => {
     for (const kind of ["ok", "locked", "no-phrase"] as const) {
       assert.ok(tonWalletState(kind));
-      assert.equal(telegramMarketCoins(mixed, "ton").length, 9);
+      assert.equal(telegramMarketCoins(mixed, "ton").length, 12);
       assert.equal(telegramMarketAction(ton), "ton-home");
     }
   });
@@ -122,14 +122,14 @@ describe("telegram market", () => {
     assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "base", "ton", "btc"]);
   });
 
-  it("Home market: GRAM + all eight tradable, exactly nine; search filters them only", () => {
+  it("Home market: GRAM + all eleven tradable, exactly twelve; search filters them only", () => {
     const many = [
       ...mixed,
       ...Array.from({ length: 12 }, (_, i) => coin({ id: `ton:eq${i}`, address: `EQ${i}`, symbol: `T${i}`, name: `Token ${i}`, rank: i + 2 })),
       coin({ id: "ton:eqdeep", address: "EQdeep", symbol: "DEEP", name: "Deep token", rank: 99 }),
     ];
     const home = tonHomeMarketRows(many, "");
-    assert.equal(TON_HOME_MARKET_LIMIT, 9);
+    assert.equal(TON_HOME_MARKET_LIMIT, 12);
     assert.deepEqual(home.map((c) => c.symbol), TON_SYMBOLS);
     assert.ok(home.every((c) => c.network === "ton" && c.xchainTarget === null));
     assert.deepEqual(tonHomeMarketRows(many, "deep"), [], "unpinned feed coin is not a Home row");
@@ -203,7 +203,7 @@ describe("telegram market", () => {
     assert.equal(tradableJettonIdForCoin(copycat), null);
     assert.equal(pinnedHoldingText(copycat, { not: "1000000000" }), null);
     // A broken feed price is blank, pool and all; an empty feed still lists
-    // GRAM + the eight tradable coins with no numbers; Solana gains nothing.
+    // GRAM + the eleven tradable coins with no numbers; Solana gains nothing.
     const broken = telegramMarketCoins([coin({ address: usdt!.master, priceUsd: 0, poolAddress: usdt!.pool })], "ton")[1]!;
     assert.deepEqual([broken.priceUsd, broken.poolAddress], [null, null]);
     assert.deepEqual(telegramMarketCoins([], "ton").map((c) => [c.symbol, c.priceUsd]), TON_SYMBOLS.map((x) => [x, null]));

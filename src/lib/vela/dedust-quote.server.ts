@@ -45,9 +45,9 @@ import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
   DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL_TYPE_VOLATILE,
-  checkPoolAssets, directionAssets, tradableJetton,
+  checkPoolAssets, dedustJetton, directionAssets,
   evaluateDedustQuote, parseDedustQuoteRequest,
-  type DedustAsset, type DedustQuote, type DedustQuoteRequest, type TradableJetton,
+  type DedustAsset, type DedustJetton, type DedustQuote, type DedustQuoteRequest,
 } from "@/lib/vela/dedust-quote";
 
 const TIMEOUT_MS = 8_000;
@@ -104,14 +104,14 @@ async function accountActive(deps: Deps, address: string): Promise<boolean> {
 type Ton = typeof import("@ton/core");
 
 /** Asset cell per official TL-B. Only native or the quoted table entry can be built. */
-export function assetCell(ton: Ton, asset: DedustAsset, entry: TradableJetton) {
+export function assetCell(ton: Ton, asset: DedustAsset, entry: DedustJetton) {
   if (asset === "native") return ton.beginCell().storeUint(0, 4).endCell();
   const master = ton.Address.parse(entry.master);
   return ton.beginCell().storeUint(1, 4).storeInt(master.workChain, 8).storeBuffer(master.hash).endCell();
 }
 
 /** Strict Asset parse: native, or the quoted entry's master exactly (another pinned jetton is still the wrong asset here). Trailing bits/refs, extra currencies and copycats = null. */
-export function parseAssetCell(ton: Ton, e: StackEntry | undefined, entry: TradableJetton): DedustAsset | null {
+export function parseAssetCell(ton: Ton, e: StackEntry | undefined, entry: DedustJetton): DedustAsset | null {
   if (!e || (e.type !== "cell" && e.type !== "slice") || typeof e.value !== "string" || e.value.length > 4096) return null;
   try {
     const s = ton.Cell.fromBase64(e.value).beginParse();
@@ -140,7 +140,7 @@ function cellAddress(ton: Ton, e: StackEntry | undefined): string | null {
 
 const slice = (cell: { toBoc(): Buffer }) => ({ type: "slice", value: cell.toBoc().toString("base64") });
 
-async function identity(deps: Deps, ton: Ton, entry: TradableJetton, nowMs: number): Promise<DedustIdentity | null> {
+async function identity(deps: Deps, ton: Ton, entry: DedustJetton, nowMs: number): Promise<DedustIdentity | null> {
   const cache = deps.cache ?? identityCache;
   const key = `${DEDUST_FACTORY}|${entry.id}`;
   const hit = cache.get(key);
@@ -177,7 +177,7 @@ export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; fac
  */
 export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
   try {
-    const entry = tradableJetton(request.jettonId);
+    const entry = dedustJetton(request.jettonId);
     if (!entry) return null;
     const ton = await import("@ton/core");
     const id = await identity(deps, ton, entry, startedMs);
