@@ -52,6 +52,7 @@ import {
   openBlob,
   sealBlob,
   sealedMultichainAddresses,
+  sealedSignDedustTrade,
   sealedSignTonConnect,
   sealedSignTonConnectText,
   sealedSignTonJetton,
@@ -71,7 +72,8 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type MultichainAddresses, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply, TonSignDataTextReply };
 export { PasswordLockedError, WrongPasswordTriesError, EXPORT_LOCKOUT_MS, EXPORT_MAX_TRIES, type RevealedSecret } from "@/lib/vela/mainnet-keyring";
 export { RECOVERY_CONFIRM_WORD, RecoveryConfirmRequiredError, type RecoveryOther } from "@/lib/vela/mainnet-keyring";
@@ -780,6 +782,22 @@ export async function signTonConnectText(args: { domain: string; text: string; t
  * function: the signer runs it again on the exact values it signs.
  */
 export { decodeTonConnectMessages };
+
+/**
+ * Sign one first-party DeDust TON/USDT trade. Telegram ONLY: the server-verified
+ * launch (mini-app.ts) is re-checked here, at the session signer, so no web,
+ * extension, dApp or TON Connect path can reach it — then the same unlocked
+ * phrase-wallet gates as native TON.
+ */
+export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
+  const launch = await telegramLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state))
+    throw new Error("TON and USDT trading is inside Telegram only. Nothing was sent.");
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignDedustTrade(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
 
 /** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {

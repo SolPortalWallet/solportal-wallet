@@ -89,7 +89,7 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * Now all routes spend cost-weighted units (about one per upstream call,
  * retries included) from ONE minute and ONE day counter. The same counter is
  * consumed with a lower limit by lower tiers, which reserves headroom:
- * "optional" (DeDust quotes, no UI) may use the first third, "read"
+ * "optional" (DeDust quotes, tap-only, no polling) may use the first third, "read"
  * (balance/history/jettons) the first two thirds, and only "send"
  * (state/fee/broadcast/confirm/USDT) may use the whole budget. Defaults stay
  * above a single anonymous IP's 60/min because serverless egress and an

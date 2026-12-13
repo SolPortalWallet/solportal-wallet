@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** USDT (Tether jetton) sending in Telegram. 50 USDT beta cap, 0.1 TON gas attached
- * (unused comes back), no swaps. Ambiguous broadcasts are never resent. */
+ * (unused comes back). Trading is ton-trade-panel. Ambiguous broadcasts are never resent. */
 import { useState } from "react";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { USDT_SEND_CAP, formatUsdt, parseUsdtAmount } from "@/lib/vela/ton-jetton";

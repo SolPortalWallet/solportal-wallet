@@ -30,6 +30,10 @@ import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import {
+  DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
+  DEDUST_POOL, DEDUST_USDT_VAULT, assertDedustTradeCap, dedustMinimumOut, type DedustDirection,
+} from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";
@@ -382,6 +386,122 @@ export async function signTonJettonFromPhrase(phrase: string, args: TonJettonArg
   } finally { seed.fill(0); }
 }
 
+/* ---------------- DeDust TON <-> official USDT (first-party, Telegram) ---------------- */
+
+/**
+ * The ONE first-party DEX signer, deliberately not TON Connect: apps still get
+ * DEX opcodes refused below. The caller names only direction, exact input, the
+ * reviewed estimate and slippage — never a BoC, pool, vault, recipient, gas or
+ * minimum. Identity comes from mainnet-core.ts, the recipient is always this
+ * wallet, gas is the official guide's fixed amounts, and the minimum is
+ * recomputed here from estimate + slippage. Payloads are byte-identical to
+ * @dedust/sdk 0.8.7 output for fixed vectors (ton-trade-signer.test.ts):
+ * native vault swap#ea06185d, jetton forward swap#e3a0d482 inside a TEP-74
+ * transfer, params = deadline, own recipient, no referral/fulfill/reject.
+ */
+export type DedustTradeArgs = {
+  direction: DedustDirection;
+  /** Nanotons for TON_TO_USDT, USDT micro-units for USDT_TO_TON. Cap asserted here. */
+  amountIn: bigint;
+  /** Reviewed estimate in the output asset's units; the limit is recomputed from it. */
+  estimatedOut: bigint;
+  slippageBps: number;
+  queryId: bigint;
+  seqno: number;
+  validUntil: number;
+  /** Pool deadline (unix seconds), signer-bounded near device time. */
+  deadline: number;
+  deploy: boolean;
+};
+export type SignedDedustTrade = SignedTonTransfer & {
+  /** Exact internal destination/value signed, so the client can refuse a mismatch before broadcast. */
+  destination: string;
+  valueNano: string;
+  minimumOut: string;
+};
+
+/** Swap params cell: deadline:uint32 recipient referral:(addr_none) fulfill:none reject:none. */
+function dedustParams(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, deadline: number) {
+  return ton.beginCell().storeUint(deadline, 32).storeAddress(own).storeAddress(null).storeBit(0).storeBit(0).endCell();
+}
+
+/**
+ * The swap body cells, exported for SDK byte vectors. Pins only: there is no
+ * parameter for pool or vault; the signer passes only its own address. Returns the body to sign and, for
+ * the jetton direction, the forward cell inside it.
+ */
+export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, args: {
+  direction: DedustDirection; amountIn: bigint; minimumOut: bigint; queryId: bigint; deadline: number;
+}) {
+  const pool = ton.Address.parse(DEDUST_POOL);
+  const params = dedustParams(ton, own, args.deadline);
+  if (args.direction === "TON_TO_USDT") {
+    // swap#ea06185d query_id amount pool given_in(0):1bit limit next:none params
+    const body = ton.beginCell()
+      .storeUint(0xea06185d, 32).storeUint(args.queryId, 64).storeCoins(args.amountIn)
+      .storeAddress(pool).storeUint(0, 1).storeCoins(args.minimumOut).storeBit(0).storeRef(params).endCell();
+    return { body, forward: null };
+  }
+  // swap#e3a0d482 pool given_in(0):1bit limit next:none params, forwarded by TEP-74
+  const forward = ton.beginCell()
+    .storeUint(0xe3a0d482, 32).storeAddress(pool).storeUint(0, 1)
+    .storeCoins(args.minimumOut).storeBit(0).storeRef(params).endCell();
+  const body = ton.beginCell()
+    .storeUint(0x0f8a7ea5, 32).storeUint(args.queryId, 64).storeCoins(args.amountIn)
+    .storeAddress(ton.Address.parse(DEDUST_USDT_VAULT)).storeAddress(own)
+    .storeBit(0).storeCoins(DEDUST_JETTON_FORWARD_NANO).storeBit(1).storeRef(forward).endCell();
+  return { body, forward };
+}
+
+/** Sign one DeDust trade with a raw TON key. Exported for vectors; app code uses the phrase path. */
+export async function signDedustTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
+  if (args.direction !== "TON_TO_USDT" && args.direction !== "USDT_TO_TON") throw new Error("Only TON and USDT trades are available.");
+  assertDedustTradeCap(args.direction, args.amountIn);
+  if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
+  const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
+  if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  assertTonExpiry(args.validUntil);
+  // Deadline near device time whatever an RPC claimed: at/after the wallet
+  // expiry (the pool may settle after the outer message lands), never more
+  // than 5 minutes out, never already dead.
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(args.deadline) || args.deadline <= now || args.deadline < args.validUntil || args.deadline > now + 300)
+    throw new Error("Bad trade deadline. Nothing was sent — check the device clock and try again.");
+  if (args.queryId < 0n || args.queryId >= 2n ** 64n) throw new Error("Bad query id.");
+  const ton = await loadTonCore();
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const own = ton.Address.parse(from);
+  const { body } = dedustSwapBody(ton, own, { ...args, minimumOut });
+  // Native: amount + fixed gas to the pinned native vault. Jetton: fixed attach
+  // to this wallet's OWN locally derived USDT wallet (#214), bounceable contracts.
+  const destination = args.direction === "TON_TO_USDT" ? ton.Address.parse(DEDUST_NATIVE_VAULT) : deriveUsdtJettonWallet(ton, own);
+  const value = args.direction === "TON_TO_USDT" ? args.amountIn + DEDUST_NATIVE_GAS_NANO : DEDUST_JETTON_ATTACH_NANO;
+  const { code, data } = v4Cells(ton, pub);
+  const init = args.deploy ? { code, data } : undefined;
+  const signing = ton.beginCell()
+    .storeUint(TON_V4_SUBWALLET, 32)
+    .storeUint(args.validUntil, 32)
+    .storeUint(args.seqno, 32)
+    .storeUint(0, 8)
+    .storeUint(3, 8) // PAY_GAS_SEPARATELY | IGNORE_ERRORS, as every TON send here
+    .storeRef(ton.beginCell().store(ton.storeMessageRelaxed(ton.internal({
+      to: destination, value, bounce: true, body,
+    }))));
+  const signature = ed25519.sign(signing.endCell().hash(), privateKey);
+  const signedBody = ton.beginCell().storeBuffer(Buffer.from(signature)).storeBuilder(signing).endCell();
+  const estimateBody = ton.beginCell().storeBuffer(Buffer.alloc(64)).storeBuilder(signing).endCell();
+  const msg = ton.beginCell().store(ton.storeMessage(ton.external({ to: own, init, body: signedBody }))).endCell();
+  return {
+    boc: msg.toBoc().toString("base64"), estimateBody: estimateBody.toBoc().toString("base64"),
+    bodyHash: signedBody.hash().toString("hex"),
+    initCode: init ? code.toBoc().toString("base64") : null,
+    initData: init ? data.toBoc().toString("base64") : null, from,
+    destination: destination.toString(), valueNano: value.toString(), minimumOut: minimumOut.toString(),
+  };
+}
+
 /* ---------------- TON Connect (wallet side, Telegram beta) ---------------- */
 
 /**
@@ -572,7 +692,7 @@ type TonSlice = ReturnType<InstanceType<TonCore["Cell"]>["beginParse"]>;
  * legacy v1 0x25938561 (docs.ston.fi router reference), checked 2026-12-11.
  */
 const DEX_SWAP_OPS = new Set([0xea06185d, 0xe3a0d482, 0x6664de2a, 0x25938561]);
-const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign DEX swaps. Plain TON, comments and USDT transfers only.");
+const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign DEX swaps for apps. Plain TON, comments and USDT transfers only.");
 
 /**
  * A BoC must be exactly the bytes its own header declares. @ton/core silently ignores
@@ -860,3 +980,5 @@ export const signTonConnectTextFromPhrase = (phrase: string, args: { domain: str
   withTonKey(phrase, (key) => signTonConnectTextWithKey(key, args));
 export const signTonConnectFromPhrase = (phrase: string, args: TonConnectSignArgs) =>
   withTonKey(phrase, (key) => signTonConnectWithKey(key, args));
+export const signDedustTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
+  withTonKey(phrase, (key) => signDedustTradeWithKey(key, args));

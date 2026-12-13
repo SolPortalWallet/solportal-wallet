@@ -7,7 +7,7 @@ import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance } from "@/lib/vela/chain-balance-client";
 import { fetchTonHistory } from "@/lib/vela/ton-history-client";
 import { formatTon, type TonTx } from "@/lib/vela/ton-parse";
-import { TON_NO_PHRASE_NOTE, tonWalletState } from "@/lib/telegram/mode";
+import { TON_NO_PHRASE_NOTE, tonWalletState, useVerifiedTelegramLaunch } from "@/lib/telegram/mode";
 import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet-intent";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
@@ -16,6 +16,7 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendPanel } from "@/components/vela/ton-send-panel";
 import { TonUsdtPanel } from "@/components/vela/ton-usdt-panel";
+import { TonTradePanel } from "@/components/vela/ton-trade-panel";
 import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
@@ -66,6 +67,9 @@ export function TonHome() {
   const [receiving, setReceiving] = useState(false);
   const [sending, setSending] = useState(false);
   const [sendingUsdt, setSendingUsdt] = useState(false);
+  const [trading, setTrading] = useState(false);
+  // Trading is Telegram-only on the VERIFIED launch, not the spoofable hash hint.
+  const verifiedLaunch = useVerifiedTelegramLaunch();
   const [switching, setSwitching] = useState(false);
   const [usdt, setUsdt] = useState<{ key: string; wallet: UsdtWallet | null } | null>(null);
 
@@ -205,7 +209,7 @@ export function TonHome() {
           </div>
 
           {/* The one supported jetton: Tether USD. Unavailable is a dash, never 0.
-              Receive is the same TON address above. No swaps, no other jettons yet. */}
+              Receive is the same TON address above. Trading is TON <-> this USDT only. */}
           <div className="mt-3 flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4" data-testid="ton-usdt-row">
             <span className="min-w-0 flex-1">
               <span className="block text-sm font-semibold">USDT</span>
@@ -216,6 +220,14 @@ export function TonHome() {
             </span>
             <TonPrimaryButton compact onClick={() => setSendingUsdt(true)} data-testid="ton-usdt-send-entry">Send</TonPrimaryButton>
           </div>
+
+          {verifiedLaunch ? (
+            <div className="mt-2">
+              <TonPrimaryButton onClick={() => setTrading(true)} data-testid="ton-trade-entry">
+                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT
+              </TonPrimaryButton>
+            </div>
+          ) : null}
 
           <TonJettonsSection address={ton!} refreshKey={String(refresh)} />
 
@@ -262,6 +274,11 @@ export function TonHome() {
           {sendingUsdt ? (
             <Overlay label="Send USDT" surface="plain" onClose={() => setSendingUsdt(false)}>
               <TonUsdtPanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
+            </Overlay>
+          ) : null}
+          {trading && verifiedLaunch ? (
+            <Overlay label="Trade TON and USDT" surface="plain" onClose={() => setTrading(false)}>
+              <TonTradePanel from={ton!} onDone={() => setRefresh((n) => n + 1)} />
             </Overlay>
           ) : null}
           {receiving ? (
