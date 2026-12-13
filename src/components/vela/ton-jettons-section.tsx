@@ -17,22 +17,25 @@ import { tonContactFor } from "@/lib/vela/ton-contacts";
  * The one delayed /api/ton-jettons read, owned by Home so the collapsed
  * sections and the Market rows' pinned holdings share it — no second call.
  */
-export function useTonJettons(address: string | null, refreshKey: string): TonJettonsReply | undefined {
+export function useTonJettons(address: string | null, refreshKey: string, ready: boolean): TonJettonsReply | undefined {
   const [data, setData] = useState<{ key: string; reply: TonJettonsReply } | null>(null);
   useEffect(() => {
-    if (!address) return;
+    if (!address || !ready) return;
     const ctrl = new AbortController();
     const k = `${address}|${refreshKey}`;
-    // Collapsed and non-essential, so it goes last: at mount its two unpaced
-    // Toncenter calls stole the anonymous ~1 rps window from the balance and
-    // the graph (phone, 2026-12-12: "— GRAM", chart still loading).
+    // Collapsed and non-essential, so it goes last. A fixed 3.5 s delay was
+    // not last: a graph retrying under anonymous Toncenter's ~1 rps window
+    // was still running when these four paced calls started stealing it
+    // (phone, 2026-12-13). Home opens this gate only once the graph has
+    // settled for this refresh, and latches it, so a later pill fetch never
+    // aborts or repeats this read. One second clears the window first.
     const timer = window.setTimeout(() => {
       void fetchTonJettons(address, ctrl.signal).then(
         (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),
       );
-    }, 3_500);
+    }, 1_100);
     return () => { window.clearTimeout(timer); ctrl.abort(); };
-  }, [address, refreshKey]);
+  }, [address, refreshKey, ready]);
   return data?.key === `${address}|${refreshKey}` ? data.reply : undefined;
 }
 

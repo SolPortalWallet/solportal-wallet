@@ -114,7 +114,21 @@ describe("ton balance graph helpers", () => {
     // Wording, aria and scrub labels read the shown series, not the pill tapped.
     assert.match(graph, /describeBalanceChange\(points, shownRange\)/);
     assert.match(graph, /label\(shown\.t, shownRange\)/);
-    assert.match(home, /useTonBalanceGraph\(ton, String\(refresh\)\)/);
+    assert.match(home, /useTonBalanceGraph\(ton, String\(refresh\), firstReadsSettled \|\| graphGateTimedOut === key\)/);
+    // Sequenced, not fixed delays (phone, 2026-12-13: 0 GRAM loaded, graph
+    // unavailable): pacing is per server request, so the graph waits for
+    // balance/history/USDT to settle (bounded), and jettons wait for the
+    // graph, latched per refresh so a pill fetch never aborts them.
+    assert.match(home, /const firstReadsSettled = bal !== undefined && txs !== undefined && usdtWallet !== undefined/);
+    assert.match(home, /setTimeout\(\(\) => setGraphGateTimedOut\(k\), 8_000\)/);
+    assert.match(home, /if \(ton && graph\.status !== "loading"\) setGraphSettledKey\(key\)/);
+    assert.match(home, /useTonJettons\(ton, String\(refresh\), graphSettledKey === key\)/);
+    assert.match(graph, /if \(!address \|\| !fetchRange \|\| !fetchKey \|\| !ready\) return/);
+    assert.match(graph, /\}, \[fetchKey, ready\]\)/);
+    assert.doesNotMatch(graph, /1_200/);
+    const jettons = readFileSync(new URL("../../components/vela/ton-jettons-section.tsx", import.meta.url), "utf8");
+    assert.match(jettons, /if \(!address \|\| !ready\) return/);
+    assert.doesNotMatch(jettons, /3_500/);
     // A retry is a new attempt key, and the unavailable card offers it.
     assert.match(graph, /const key = `\$\{refreshKey\}#\$\{attempt\}`/);
     assert.match(graph, /onClick=\{retry\}/);
