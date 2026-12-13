@@ -620,7 +620,7 @@ export function SolToGramPanel({
                   value={amount}
                   onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))}
                   placeholder="0"
-                  className="w-full min-w-0 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
+                  className="w-full min-w-0 scroll-mb-36 bg-transparent text-right text-2xl font-semibold tabular-nums outline-none"
                 />
               </div>
               <div className="mt-2 flex items-center justify-between gap-3 text-xs text-muted">
@@ -683,7 +683,7 @@ export function SolToGramPanel({
 
           <Field label={`Your ${net.name} address`}>
             {tonOnly ? (
-              <textarea value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
+              <textarea value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none scroll-mb-36 rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
             ) : (
               <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
             )}
@@ -724,7 +724,7 @@ export function SolToGramPanel({
           {external ? (
             <>
               <Field label="Sending wallet address — refunds go here">
-                <textarea value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
+                <textarea value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none scroll-mb-36 rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
               </Field>
               {sender.trim() && !senderCheck.ok ? <p className="mt-1.5 text-xs text-danger">{senderCheck.error}</p> : null}
               <p className="mt-1.5 text-xs text-muted">Public address only. Never paste a recovery phrase or private key. SolPortal does not connect to or control that wallet.</p>
@@ -737,14 +737,22 @@ export function SolToGramPanel({
 
           {error ? <p className="mt-2 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
 
-          <div className={tonOnly ? "sticky bottom-0 z-20 -mx-1 mt-4 grid grid-cols-2 gap-2 bg-[linear-gradient(180deg,transparent,#0E0E10_28%)] px-1 pt-4 pb-[max(0.25rem,env(safe-area-inset-bottom))]" : "mt-4 grid grid-cols-2 gap-2"}>
+          {/* Telegram: Recent swaps sit above the sticky footer, never underneath it. The
+              footer is opaque and flush with the sheet edges (-mx-5/-bottom-6 undo the
+              sheet's px-5/pb-6), so no card or address can peek through or below it, and
+              because it stays in flow every field scrolls fully above it. */}
+          {tonOnly ? recentList : null}
+          <div
+            data-testid="sol-gram-actions"
+            className={tonOnly ? "sticky -bottom-6 z-20 -mx-5 mt-4 grid grid-cols-2 gap-2 border-t border-[#e0b86a]/25 bg-[#0E0E10] px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-[0_-12px_24px_rgb(0_0_0/0.45)]" : "mt-4 grid grid-cols-2 gap-2"}
+          >
             <GhostButton plain onClick={onClose}>Cancel</GhostButton>
             <PrimaryButton disabled={!canReview} onClick={() => void review()}>
               {stage.kind === "creating" ? "Preparing…" : overCapNow ? "Over limit" : external ? "Get deposit address" : "Review"}
             </PrimaryButton>
           </div>
 
-          {recentList}
+          {tonOnly ? null : recentList}
         </>
       ) : null}
 
