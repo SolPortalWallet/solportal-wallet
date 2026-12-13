@@ -219,8 +219,8 @@ export async function importFresh<T>(load: () => Promise<T>): Promise<T> {
   }
 }
 
-/** React.lazy with the same guard. While the reload is on its way the Suspense fallback stays up. */
-export function lazyWithReload<T extends ComponentType>(load: () => Promise<{ default: T }>): LazyExoticComponent<T> {
+/** React.lazy with the same guard (props allowed: ComponentType alone means no props). While the reload is on its way the Suspense fallback stays up. */
+export function lazyWithReload<T extends ComponentType<any>>(load: () => Promise<{ default: T }>): LazyExoticComponent<T> {
   return lazy(() =>
     importFresh(load).catch((error: unknown) => {
       if (error instanceof ChunkUpdateError && error.reloading) return new Promise<never>(() => {});

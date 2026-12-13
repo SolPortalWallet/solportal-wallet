@@ -28,8 +28,8 @@ export type TonBanner = {
 export const TON_HOME_BANNERS: readonly TonBanner[] = [
   {
     id: "ton-wallet",
-    kicker: "TON",
-    title: "Your TON wallet, inside Telegram",
+    kicker: "GRAM",
+    title: "Your GRAM wallet, inside Telegram",
     body: "Send, receive and history.",
     cta: "Receive GRAM",
     image: "/skins/portal-dragon.webp",
@@ -38,7 +38,7 @@ export const TON_HOME_BANNERS: readonly TonBanner[] = [
   {
     id: "sol-to-ton",
     kicker: "SOL → GRAM",
-    title: "Bring SOL into TON",
+    title: "Turn SOL into GRAM",
     body: "In the app. No bridge site.",
     cta: "Open SOL to GRAM",
     image: "/banners/buy.webp",
@@ -47,9 +47,9 @@ export const TON_HOME_BANNERS: readonly TonBanner[] = [
   {
     id: "ton-market",
     kicker: "Market",
-    title: "TON Market",
-    body: "Live TON prices, one tap.",
-    cta: "Open TON Market",
+    title: "GRAM Market",
+    body: "Live GRAM prices, one tap.",
+    cta: "Open GRAM Market",
     image: "/banners/market.webp",
     destination: "ton-market",
   },

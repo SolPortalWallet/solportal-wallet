@@ -93,10 +93,34 @@ function pump() {
   }
 }
 
+/** One pool's real series through the shared queue/cache. `settled` is true once the queue answered (points or an honest empty), so a big chart can say loading vs unavailable instead of spinning or faking a line. */
+function useTonSpark(pool: string | null | undefined, active: boolean): { points: SparkPoint[]; settled: boolean } {
+  const [state, setState] = useState<{ pool: string | null; points: SparkPoint[]; settled: boolean }>(() => {
+    loadStored();
+    const hit = pool ? cache.get(pool) : undefined;
+    return { pool: pool ?? null, points: hit ?? [], settled: Boolean(hit) || !pool };
+  });
+  useEffect(() => {
+    if (!active) return;
+    loadStored();
+    if (!pool) { setState({ pool: null, points: [], settled: true }); return; }
+    const hit = cache.get(pool);
+    if (hit) { setState({ pool, points: hit, settled: true }); return; }
+    setState((prev) => (prev.pool === pool ? prev : { pool, points: [], settled: false }));
+    let live = true;
+    const fn = (points: SparkPoint[]) => live && setState({ pool, points, settled: true });
+    if (!waiters.has(pool)) waiters.set(pool, new Set());
+    waiters.get(pool)!.add(fn);
+    enqueue(pool, true);
+    return () => { live = false; waiters.get(pool)?.delete(fn); };
+  }, [active, pool]);
+  return state.pool === (pool ?? null) ? state : { points: [], settled: !pool };
+}
+
 export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { pool?: string | null; change24hPct?: number | null; width?: number; height?: number }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [near, setNear] = useState(false);
-  const [points, setPoints] = useState<SparkPoint[]>(() => { loadStored(); return pool ? cache.get(pool) ?? [] : []; });
+  const { points } = useTonSpark(pool, near);
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === "undefined") { setNear(true); return; }
@@ -104,21 +128,34 @@ export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { 
     o.observe(el);
     return () => o.disconnect();
   }, []);
-  useEffect(() => {
-    if (!near || !pool) return;
-    loadStored();
-    const hit = cache.get(pool);
-    if (hit) { setPoints(hit); return; }
-    let live = true;
-    const fn = (p: SparkPoint[]) => live && setPoints(p);
-    if (!waiters.has(pool)) waiters.set(pool, new Set());
-    waiters.get(pool)!.add(fn);
-    enqueue(pool, true);
-    return () => { live = false; waiters.get(pool)?.delete(fn); };
-  }, [near, pool]);
   return (
     <span ref={ref} className="shrink-0" style={{ width, height }} aria-hidden={points.length < 2}>
       {points.length >= 2 ? <SparklineChart points={points} width={width} height={height} change24hPct={change24hPct} /> : null}
     </span>
+  );
+}
+
+/**
+ * The coin screen's big chart: the SAME real 24h series the row draws (the
+ * exact feed pool's GeckoTerminal OHLCV, same cache and queue — opening a
+ * coin whose row already charted costs no request), drawn large. No pool or
+ * no candles says so plainly; a line is never invented, smoothed in from
+ * another pool, or drawn from the pinned DeDust pool dressed as market data.
+ */
+export function TonPoolChart({ pool, change24hPct }: { pool?: string | null; change24hPct?: number | null }) {
+  const { points, settled } = useTonSpark(pool, true);
+  return (
+    <div className="rounded-card border border-[#e0b86a]/35 bg-surface px-3 pt-3 pb-2" data-testid="ton-coin-chart">
+      <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">24h · market chart</p>
+      {points.length >= 2 ? (
+        <div className="mt-1 [&>svg]:h-auto [&>svg]:w-full">
+          <SparklineChart points={points} width={340} height={150} change24hPct={change24hPct} />
+        </div>
+      ) : (
+        <p className="grid h-[150px] place-items-center text-sm text-muted" data-testid="ton-coin-chart-empty">
+          {settled ? "Chart unavailable for this coin." : "Loading chart…"}
+        </p>
+      )}
+    </div>
   );
 }
