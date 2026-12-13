@@ -19,6 +19,7 @@ function pool(over: Partial<TokenCheckPool> = {}): TokenCheckPool {
     buys24h: 1000,
     sells24h: 900,
     priceChange24hPct: 2,
+    poolKind: "simple",
     ...over,
   };
 }
@@ -128,6 +129,31 @@ test("parsePools flips buys/sells when the token is the quote side", () => {
   assert.equal(out.pools[0].sells24h, 3);
   assert.equal(out.pools[0].dex, "Raydium");
   assert.equal(out.priceUsd, 0.5);
+});
+
+test("parsePools reads concentrated venue and both-token identity, never symbols", () => {
+  const usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const row = (address: string, other: string, dex: string) => ({
+    attributes: { address, name: "X / USDC", reserve_in_usd: "236000000", pool_created_at: "2026-12-13T00:00:00Z", volume_usd: { h24: "3000000" }, transactions: { h24: { buys: 33, sells: 29 } } },
+    relationships: { base_token: { data: { id: `solana_${other}` } }, quote_token: { data: { id: `solana_${usdc}` } }, dex: { data: { id: dex } } },
+  });
+  const out = parsePools({
+    data: [row("nbr", "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR", "raydium-clmm"), row("bonk", MINT, "orca"), row("plain", MINT, "raydium")],
+    included: [
+      { id: "raydium-clmm", type: "dex", attributes: { name: "Raydium (CLMM)" } },
+      { id: "orca", type: "dex", attributes: { name: "Orca" } },
+      { id: "raydium", type: "dex", attributes: { name: "Raydium" } },
+      { id: `solana_${usdc}`, type: "token", attributes: { address: usdc, symbol: "USDC", coingecko_coin_id: "usd-coin" } },
+      { id: `solana_${MINT}`, type: "token", attributes: { address: MINT, symbol: "BONK", coingecko_coin_id: "bonk" } },
+      { id: "solana_GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR", type: "token", attributes: { address: "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR", symbol: "USDC", coingecko_coin_id: null } },
+    ],
+  }, usdc);
+  assert.deepEqual(out.pools.map((x) => [x.poolKind, x.bothTokensCoinGeckoListed]), [["concentrated", false], ["concentrated", true], ["simple", true]]);
+  for (const dex of ["meteora", "byreal", "pancakeswap-v3-solana", "defituna", "meteora-dlmm-pro", "saros-dlmm"])
+    assert.equal(parsePools({ data: [row(dex, MINT, dex)] }, usdc).pools[0].poolKind, "concentrated", dex);
+  for (const dex of ["meteora-dbc", "manifest", "pump-fun", "brand-new-dex"])
+    assert.equal(parsePools({ data: [row(dex, MINT, dex)] }, usdc).pools[0].poolKind, "unknown", dex);
+  assert.equal(out.pools[0].counterpartyMint, "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR");
 });
 
 test("parseTrades classifies by which side the mint is on", () => {
