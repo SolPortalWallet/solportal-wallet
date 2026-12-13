@@ -484,7 +484,9 @@ function priceWithSignificant(value: number, significant: number, keepTrailing: 
 export function telegramPriceText(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
   if (value === 0) return "$0.00";
-  if (Math.abs(value) >= 0.01) return formatUsd(value);
+  if (Math.abs(value) >= 1) return formatUsd(value);
+  // $0.01-$1 needs real digits: UTYA read $0.02 over a $0.01709-$0.01843 axis.
+  if (Math.abs(value) >= 0.01) return priceWithSignificant(value, 4, false);
   return priceWithSignificant(value, 3, false);
 }
 

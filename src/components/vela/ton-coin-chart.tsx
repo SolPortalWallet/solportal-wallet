@@ -7,7 +7,7 @@
  * honest unavailable, never a line from another pool or a % change. */
 import { useEffect, useState } from "react";
 import {
-  chartGeometry, chartTimeLabels, cleanCoinCandles, COIN_TIMEFRAMES,
+  axisLabelHidden, chartGeometry, chartRetryDelay, chartTimeLabels, cleanCoinCandles, COIN_TIMEFRAMES,
   type CoinCandle, type CoinTimeframe,
 } from "@/lib/telegram/coin-chart";
 import { chartAxisPriceTexts, telegramPriceText } from "@/lib/telegram/market";
@@ -20,7 +20,7 @@ const PLOT_H = 196;
 export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
   const [tf, setTf] = useState<CoinTimeframe>("15m");
   const [mode, setMode] = useState<"candles" | "line">("candles");
-  const [state, setState] = useState<{ key: string; candles: CoinCandle[]; settled: boolean }>({ key: "", candles: [], settled: false });
+  const [state, setState] = useState<{ key: string; candles: CoinCandle[]; settled: boolean; busy?: boolean; staleAsOf?: number }>({ key: "", candles: [], settled: false });
   const [attempt, setAttempt] = useState(0);
   const key = `${coinId}:${tf}`;
 
@@ -28,17 +28,30 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < 5 * 60_000) { setState({ key, candles: hit.candles, settled: true }); return; }
     let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ctrl = new AbortController();
     setState({ key, candles: [], settled: false });
-    void fetch(`/api/telegram-ton-sparklines?coin=${encodeURIComponent(coinId)}&tf=${tf}`)
-      .then((r) => (r.ok ? r.json() : null))
-      .catch(() => null)
-      .then((body: { candles?: unknown; retryMs?: number } | null) => {
-        if (!live) return;
-        const candles = cleanCoinCandles(body?.candles);
-        if (candles.length) cache.set(key, { at: Date.now(), candles });
-        setState({ key, candles, settled: true });
-      });
-    return () => { live = false; };
+    const load = (retries: number) => {
+      void fetch(`/api/telegram-ton-sparklines?coin=${encodeURIComponent(coinId)}&tf=${tf}`, { signal: ctrl.signal })
+        .then((r) => r.json().catch(() => null))
+        .catch(() => null)
+        .then((body: { candles?: unknown; retryMs?: number; stale?: unknown; asOf?: unknown } | null) => {
+          if (!live) return;
+          const candles = cleanCoinCandles(body?.candles);
+          if (candles.length) {
+            const staleAsOf = body?.stale === true && typeof body.asOf === "number" && Number.isFinite(body.asOf) ? body.asOf : undefined;
+            if (!staleAsOf) cache.set(key, { at: Date.now(), candles }); // stale never becomes phone-fresh
+            setState({ key, candles, settled: true, staleAsOf });
+            return;
+          }
+          const delay = chartRetryDelay(body ? body.retryMs : 5_000, retries);
+          if (delay === null) { setState({ key, candles: [], settled: true }); return; }
+          setState({ key, candles: [], settled: false, busy: true });
+          timer = setTimeout(() => { if (live) load(retries + 1); }, delay);
+        });
+    };
+    load(0);
+    return () => { live = false; ctrl.abort(); if (timer) clearTimeout(timer); };
   }, [coinId, tf, key, attempt]);
 
   const candles = state.key === key ? state.candles : [];
@@ -56,7 +69,7 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
           {g.axis.map((price, i) => (
             <g key={price}>
               <line x1={0} x2={PLOT_W} y1={g.y(price)} y2={g.y(price)} stroke="currentColor" strokeOpacity={0.1} />
-              <text x={PLOT_W + 6} y={g.y(price) + 3} fontSize={8.5} fill="currentColor" opacity={0.55}>{axisTexts[i]}</text>
+              {axisLabelHidden(g.y(price), g.y(last.c)) ? null : <text x={PLOT_W + 6} y={g.y(price) + 3} fontSize={8.5} fill="currentColor" opacity={0.55}>{axisTexts[i]}</text>}
             </g>
           ))}
           <line x1={0} x2={PLOT_W} y1={g.y(last.c)} y2={g.y(last.c)} stroke="#e0b86a" strokeDasharray="3 3" strokeWidth={1} />
@@ -84,11 +97,14 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
       ) : (
         <div className="grid h-[230px] place-items-center text-center" data-testid="ton-coin-chart-empty">
           <div>
-            <p className="text-sm text-muted">{settled ? "Chart unavailable for this coin right now." : "Loading chart…"}</p>
+            <p className="text-sm text-muted">{settled ? "Chart unavailable for this coin right now." : state.key === key && state.busy ? "Chart busy — retrying…" : "Loading chart…"}</p>
             {settled ? <button type="button" onClick={() => setAttempt((n) => n + 1)} className="mt-2 h-9 rounded-control border border-[#e0b86a]/60 px-3 text-xs font-bold text-[#e0b86a]">Try again</button> : null}
           </div>
         </div>
       )}
+      {state.key === key && state.staleAsOf ? (
+        <p className="px-1 pb-1 text-[11px] text-muted" data-testid="ton-coin-chart-stale">Last good chart · {new Date(state.staleAsOf).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Live chart is busy right now.</p>
+      ) : null}
       {candles.length > 0 && candles.length < 8 ? (
         <p className="px-1 pb-1 text-[11px] text-muted" data-testid="ton-coin-chart-sparse">Thin pool — only {candles.length} real candle{candles.length === 1 ? "" : "s"} in this window. Gaps mean no trades, not a flat price.</p>
       ) : null}

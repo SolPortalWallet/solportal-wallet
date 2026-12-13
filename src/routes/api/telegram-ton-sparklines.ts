@@ -20,7 +20,7 @@ export async function handleTelegramTonSparklines(request: Request, now = Date.n
   if (params.has("coin")) {
     const out = await loadPinnedCoinCandles(params.get("coin"), params.get("tf") ?? "15m", undefined, ip).catch(() => ({ candles: [], retryMs: 5_000 }));
     if (!out) return Response.json({ error: "unknown coin or timeframe" }, { status: 400, headers: { "cache-control": "no-store" } });
-    return Response.json(out, { headers: { "cache-control": out.candles.length && out.retryMs === 0 ? "public, max-age=60, s-maxage=300, stale-while-revalidate=900" : "no-store" } });
+    return Response.json(out, { headers: { "cache-control": out.candles.length && out.retryMs === 0 && !("stale" in out && out.stale) ? "public, max-age=60, s-maxage=300, stale-while-revalidate=900" : "no-store" } });
   }
   const pools = validTonPools((params.get("pools") ?? "").split(","));
   if (!pools.length) return Response.json({ error: "no valid pools" }, { status: 400 });
