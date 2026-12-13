@@ -117,6 +117,13 @@ describe("telegram market banner", () => {
     assert.match(ui, />YOUR GRAM</);
     assert.doesNotMatch(ui, /tonMarketGramCoin/);
     assert.match(ui, /data-testid="ton-market-gram-chip"/);
+    // Header finished with the chip shown or hidden: soft glow, never the
+    // cut-off portal arches that left stray vertical lines on iPhone, and
+    // the chip still renders only for a proven amount (no fake 0).
+    const header = ui.slice(ui.indexOf('data-testid="ton-market-header"'), ui.indexOf('network === "sol" ?'));
+    assert.match(header, /radial-gradient\(180px_90px_at_88%_50%,rgba\(224,184,106,0\.16\),transparent_70%\)/);
+    assert.doesNotMatch(header, /rounded-t-full|-top-6/);
+    assert.match(header, /yourGram !== null \? \(/);
     // Carousel: manual snap swipe, dots, reduced motion, no auto-advance/storage/tracking.
     const carousel = ui.slice(ui.indexOf("function TonMarketCarousel"), ui.indexOf("function TonMarketDivider"));
     assert.match(carousel, /snap-x snap-mandatory/);
