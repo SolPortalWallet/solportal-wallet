@@ -69,12 +69,32 @@ async function seqnoOf(deps: Deps, address: string, state: TonAccountState): Pro
   return typeof r.seqno === "number" && Number.isSafeInteger(r.seqno) && r.seqno >= 0 ? r.seqno : null;
 }
 
-export function parseLandedTxs(json: unknown): TonLandedTx[] {
+export async function parseLandedTxs(json: unknown): Promise<TonLandedTx[]> {
   const j = json as { ok?: unknown; result?: unknown } | null;
   if (j?.ok !== true || !Array.isArray(j.result)) return [];
+  const ton = await import("@ton/core");
+  // Opcode + query id from an incoming body, bounded and fail-closed: one
+  // cell, at most 8 KB of base64 (a DeDust payout body is 97 bits), opcode
+  // only with 32 bits present, query id only with 64 more. Anything else is
+  // nulls, so a hostile or buggy upstream body can never mint a payout.
+  const bodyHead = (body: unknown): { opcode: number | null; queryId: string | null } => {
+    if (typeof body !== "string" || body.length === 0 || body.length > 8_192 || !B64.test(body)) return { opcode: null, queryId: null };
+    try {
+      const cells = ton.Cell.fromBoc(Buffer.from(body, "base64"));
+      if (cells.length !== 1) return { opcode: null, queryId: null };
+      const s = cells[0]!.beginParse();
+      if (s.remainingBits < 32) return { opcode: null, queryId: null };
+      const opcode = s.loadUint(32);
+      return { opcode, queryId: s.remainingBits >= 64 ? s.loadUintBig(64).toString() : null };
+    } catch { return { opcode: null, queryId: null }; }
+  };
   const out: TonLandedTx[] = [];
   for (const raw of j.result.slice(0, TON_CONFIRM_LIMIT)) {
-    const t = raw as { transaction_id?: { lt?: unknown; hash?: unknown }; in_msg?: { body_hash?: unknown }; out_msgs?: unknown };
+    const t = raw as {
+      transaction_id?: { lt?: unknown; hash?: unknown };
+      in_msg?: { body_hash?: unknown; source?: unknown; value?: unknown; msg_data?: { body?: unknown } };
+      out_msgs?: unknown;
+    };
     const lt = typeof t?.transaction_id?.lt === "string" && /^\d{1,30}$/.test(t.transaction_id.lt) ? t.transaction_id.lt : null;
     const hash = typeof t?.transaction_id?.hash === "string" ? base64ToHex(t.transaction_id.hash) : null;
     if (!lt || !hash) continue;
@@ -87,7 +107,12 @@ export function parseLandedTxs(json: unknown): TonLandedTx[] {
     // in_msg.body_hash is the cell hash of the incoming body (verified against live
     // Toncenter answers 2026-12-11): it binds a landed tx to the exact signed message.
     const inBodyHash = typeof t?.in_msg?.body_hash === "string" ? base64ToHex(t.in_msg.body_hash) : null;
-    out.push({ lt, hash, inBodyHash, outs });
+    // Incoming source/value/body head (shape verified live 2026-12-12: in_msg
+    // .source/.value/.msg_data.body, the body a base64 BoC). An external
+    // message has an empty source, which reads as null here.
+    const source = typeof t?.in_msg?.source === "string" && /^[A-Za-z0-9_\-+/:]{1,80}$/.test(t.in_msg.source) ? t.in_msg.source : null;
+    const inMsg = { source, valueNano: nano(t?.in_msg?.value), ...bodyHead(t?.in_msg?.msg_data?.body) };
+    out.push({ lt, hash, inBodyHash, outs, inMsg });
   }
   return out;
 }
@@ -279,7 +304,7 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   if (b.action === "confirm" && address) {
     const own = await account(deps, address);
     const raw = await toncenter(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
-    const txs = parseLandedTxs(raw?.json);
+    const txs = await parseLandedTxs(raw?.json);
     const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
     // Complete only on a good read with nothing malformed dropped, reaching the baseline.
     const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;

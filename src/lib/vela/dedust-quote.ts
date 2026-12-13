@@ -1,40 +1,50 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy for DeDust TON <-> USDT QUOTES ONLY. Swapping is not enabled:
- * nothing here signs, builds a swap message, broadcasts, or talks to a signer,
- * and there is no execution path for a quote produced from this module.
+ * Pure policy for DeDust TON <-> official USDT quotes. Nothing here signs or
+ * broadcasts: the keystore signer (mainnet-multichain.ts) builds the one swap
+ * message from pins, and ton-trade-client.ts re-quotes before asking it to.
  *
- * Identity is pinned, never symbol- or API-chosen:
- * - Factory EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67, re-verified
- *   2026-12-11 on DeDust's official docs (docs.dedust.io/reference/factory and
- *   hub.dedust.io/contracts/v2/reference/core/factory/).
- * - USDT is the existing pinned Tether master from ton-jetton.ts.
- * - Pool/vault addresses are derived on-chain through that factory in
- *   dedust-quote.server.ts, never hardcoded from an explorer or REST API.
+ * Identity is pinned in mainnet-core.ts, never symbol- or API-chosen. The
+ * server still re-derives pool/vaults through the pinned factory and refuses
+ * any answer that is not the pin. USDT is the pinned Tether master.
  *
  * Single-hop, given-in only (DeDust implements only given_in). Integer
  * elementary units everywhere: nanotons for TON, 6-decimal micro-units for
- * USDT. Display caps reuse the beta signer caps (75 TON / 50 USDT) so a quote
- * can never advertise a size the beta would refuse; whether a future signing
- * PR counts attached gas inside the 75 TON is that PR's decision, not made here.
+ * USDT. Quote caps are the trading caps (25 TON / 25 USDT), so a quote can
+ * never advertise a size the signer would refuse.
  */
-import { TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
+import {
+  DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_SLIPPAGE_MAX_BPS, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON,
+  DEDUST_TRADE_CAP_USDT, DEDUST_TRADE_CAP_USDT_UNITS, dedustMinimumOut, type DedustDirection,
+} from "./mainnet-core.ts";
 import { USDT_MASTER } from "./ton-jetton.ts";
 
-export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
+export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, type DedustDirection } from "./mainnet-core.ts";
 export { USDT_MASTER };
 /** DeDust PoolType TL-B: volatile$0, stable$1. Only the volatile pool is quoted. */
 export const DEDUST_POOL_TYPE_VOLATILE = 0;
 
-export const QUOTE_SLIPPAGE_DEFAULT_BPS = 50; // 0.5%
-export const QUOTE_SLIPPAGE_MAX_BPS = 100; // 1%
+export const QUOTE_SLIPPAGE_DEFAULT_BPS = DEDUST_SLIPPAGE_DEFAULT_BPS;
+export const QUOTE_SLIPPAGE_MAX_BPS = DEDUST_SLIPPAGE_MAX_BPS;
 /** Refuse a quote whose input is more than 1% of the input reserve. */
 export const QUOTE_MAX_INPUT_RESERVE_BPS = 100n;
+/**
+ * Lying-quote bounds (adversarial review 2026-12-12). The pinned pool's real
+ * fee is 0.10% and an input capped at 1% of its reserve cannot move a
+ * constant-product pool more than about 99 bps, so a fee over 1% of the input
+ * or an estimate more than 200 bps from the after-fee spot rate on the SAME
+ * answer's reserves is not this pool talking — it is a buggy or lying RPC
+ * understating the output the user would review and sign a minimum from.
+ * 200 bps leaves headroom for the pool moving between the reserves read and
+ * the estimate read. Residual, plainly: reserves and estimate lied about
+ * CONSISTENTLY (a fake ratio) still pass — Toncenter is trusted transport,
+ * the user reviews the estimate, and the pool enforces the signed minimum.
+ */
+export const QUOTE_MAX_FEE_BPS = 100n;
+export const QUOTE_MAX_IMPACT_BPS = 200n;
 export const QUOTE_FRESH_MS = 30_000;
-export const QUOTES_ONLY_MESSAGE = "Quotes only — swapping not enabled.";
 
 export type DedustAsset = "native" | "usdt";
-export type DedustDirection = "TON_TO_USDT" | "USDT_TO_TON";
 
 export const directionAssets = (d: DedustDirection): { assetIn: DedustAsset; assetOut: DedustAsset } =>
   d === "TON_TO_USDT" ? { assetIn: "native", assetOut: "usdt" } : { assetIn: "usdt", assetOut: "native" };
@@ -54,22 +64,18 @@ export function parseDedustQuoteRequest(input: unknown): { ok: true; request: De
   if (typeof b.amountUnits !== "string" || !/^\d{1,20}$/.test(b.amountUnits)) return { ok: false, error: "Enter an amount." };
   const amountIn = BigInt(b.amountUnits);
   if (amountIn <= 0n) return { ok: false, error: "Enter an amount above zero." };
-  if (b.direction === "TON_TO_USDT" && amountIn > TON_SEND_CAP_NANO)
-    return { ok: false, error: `Beta cap: quotes up to ${TON_SEND_CAP_TON} TON.` };
-  if (b.direction === "USDT_TO_TON" && amountIn > USDT_SEND_CAP_UNITS)
-    return { ok: false, error: `Beta cap: quotes up to ${USDT_SEND_CAP} USDT.` };
+  if (b.direction === "TON_TO_USDT" && amountIn > DEDUST_TRADE_CAP_NANO)
+    return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.` };
+  if (b.direction === "USDT_TO_TON" && amountIn > DEDUST_TRADE_CAP_USDT_UNITS)
+    return { ok: false, error: `Beta cap: up to ${DEDUST_TRADE_CAP_USDT} USDT per trade.` };
   const slippageBps = b.slippageBps === undefined ? QUOTE_SLIPPAGE_DEFAULT_BPS : b.slippageBps;
   if (typeof slippageBps !== "number" || !Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > QUOTE_SLIPPAGE_MAX_BPS)
     return { ok: false, error: "Slippage must be between 0% and 1%." };
   return { ok: true, request: { direction: b.direction, amountIn, slippageBps } };
 }
 
-/** Minimum-output limit a future signing PR would put in SwapStepParams: floor(out * (10000-bps)/10000). */
-export function slippageLimit(amountOut: bigint, slippageBps: number): bigint | null {
-  if (amountOut <= 0n || !Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > QUOTE_SLIPPAGE_MAX_BPS) return null;
-  const limit = (amountOut * BigInt(10_000 - slippageBps)) / 10_000n;
-  return limit > 0n ? limit : null;
-}
+/** Minimum-output limit the signer recomputes (mainnet-core.ts). */
+export const slippageLimit = dedustMinimumOut;
 
 /** Pool assets must be exactly native + pinned USDT, in either order. Returns native's index. */
 export function checkPoolAssets(assets: readonly (DedustAsset | null)[]): { nativeIndex: 0 | 1 } | null {
@@ -84,16 +90,13 @@ export function isQuoteFresh(quotedAtMs: number, nowMs: number): boolean {
 }
 
 export type DedustQuote = {
-  quotesOnly: true;
-  swappingEnabled: false;
-  message: typeof QUOTES_ONLY_MESSAGE;
   kind: "given_in";
   hops: 1;
   direction: DedustDirection;
   /** Elementary units, decimal strings. */
   amountIn: string;
   amountOut: string;
-  /** Slippage floor for display; not a promise and not signable in this PR. */
+  /** Slippage floor: the exact limit the signer recomputes and puts on-chain. */
   minimumOut: string;
   /** Pool trade fee, in the input asset's units (estimate_swap_out). */
   tradeFee: string;
@@ -102,17 +105,49 @@ export type DedustQuote = {
   reserveOut: string;
   /** Input as basis points of the input reserve (integer, floored). */
   inputReserveBps: string;
+  /** Estimated price impact in bps (integer, floored), pool fee excluded: how far
+   *  the estimate sits below the spot rate on the after-fee input. Reserves and
+   *  estimate are separate reads, so a pool that moved between them can read 0. */
+  priceImpactBps: string;
   caps: { ton: number; usdt: number };
   quotedAtMs: number;
   expiresAtMs: number;
 };
 
 /**
+ * Reserve/fee/impact consistency of one quote, shared by the server's
+ * evaluate and the client's re-check so the two can never drift: reserves
+ * above zero, output inside the output reserve, input at most 1% of its
+ * reserve (exact integer check, not the floored display value), fee at most
+ * 1% of the input plus one unit of pool rounding on tiny amounts, and the
+ * estimate within 200 bps of the after-fee spot rate either way (far below
+ * understates what the user signs for; far above is equally not this pool).
+ * Returns the display bps, or null when the numbers do not hang together.
+ */
+export function dedustQuoteSanity(args: {
+  amountIn: bigint; amountOut: bigint; tradeFee: bigint; reserveIn: bigint; reserveOut: bigint;
+}): { inputReserveBps: string; priceImpactBps: string } | null {
+  const { amountIn, amountOut, tradeFee, reserveIn, reserveOut } = args;
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return null;
+  if (amountOut <= 0n || amountOut >= reserveOut) return null;
+  if (tradeFee < 0n || tradeFee >= amountIn) return null;
+  if (tradeFee * 10_000n > amountIn * QUOTE_MAX_FEE_BPS + 10_000n) return null;
+  if (amountIn * 10_000n > reserveIn * QUOTE_MAX_INPUT_RESERVE_BPS) return null;
+  const spotOut = ((amountIn - tradeFee) * reserveOut) / reserveIn;
+  if (spotOut <= 0n) return null;
+  const off = spotOut > amountOut ? spotOut - amountOut : amountOut - spotOut;
+  if (off * 10_000n > spotOut * QUOTE_MAX_IMPACT_BPS) return null;
+  return {
+    inputReserveBps: ((amountIn * 10_000n) / reserveIn).toString(),
+    priceImpactBps: (spotOut > amountOut ? ((spotOut - amountOut) * 10_000n) / spotOut : 0n).toString(),
+  };
+}
+
+/**
  * Every guard on an estimate_swap_out answer before it may be shown. Any
  * failure is unavailable (null), never a repaired or approximate quote:
- * wrong output asset, empty reserves, output at/above the output reserve,
- * fee at/above the input, input over 1% of its reserve, stale/future quote,
- * or a zero slippage limit.
+ * wrong output asset, reserve/fee/impact numbers that do not hang together
+ * (dedustQuoteSanity), stale/future quote, or a zero slippage limit.
  */
 export function evaluateDedustQuote(args: {
   request: DedustQuoteRequest;
@@ -126,18 +161,12 @@ export function evaluateDedustQuote(args: {
 }): DedustQuote | null {
   const { request, reserveIn, reserveOut, amountOut, tradeFee } = args;
   if (args.assetOut !== directionAssets(request.direction).assetOut) return null;
-  if (reserveIn <= 0n || reserveOut <= 0n) return null;
-  if (amountOut <= 0n || amountOut >= reserveOut) return null;
-  if (tradeFee < 0n || tradeFee >= request.amountIn) return null;
-  // Exact integer check, not the floored display value: in/reserveIn <= 1%.
-  if (request.amountIn * 10_000n > reserveIn * QUOTE_MAX_INPUT_RESERVE_BPS) return null;
+  const sanity = dedustQuoteSanity({ amountIn: request.amountIn, amountOut, tradeFee, reserveIn, reserveOut });
+  if (!sanity) return null;
   if (!isQuoteFresh(args.quotedAtMs, args.nowMs)) return null;
   const minimumOut = slippageLimit(amountOut, request.slippageBps);
   if (minimumOut === null) return null;
   return {
-    quotesOnly: true,
-    swappingEnabled: false,
-    message: QUOTES_ONLY_MESSAGE,
     kind: "given_in",
     hops: 1,
     direction: request.direction,
@@ -148,8 +177,9 @@ export function evaluateDedustQuote(args: {
     slippageBps: request.slippageBps,
     reserveIn: reserveIn.toString(),
     reserveOut: reserveOut.toString(),
-    inputReserveBps: ((request.amountIn * 10_000n) / reserveIn).toString(),
-    caps: { ton: TON_SEND_CAP_TON, usdt: USDT_SEND_CAP },
+    inputReserveBps: sanity.inputReserveBps,
+    priceImpactBps: sanity.priceImpactBps,
+    caps: { ton: DEDUST_TRADE_CAP_TON, usdt: DEDUST_TRADE_CAP_USDT },
     quotedAtMs: args.quotedAtMs,
     expiresAtMs: args.quotedAtMs + QUOTE_FRESH_MS,
   };

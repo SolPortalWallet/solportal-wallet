@@ -127,8 +127,9 @@ describe("telegram market", () => {
   it("TON front page: gold primary actions; Solana tools and Recovery only in More", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const banners = readFileSync(new URL("../../components/vela/explore-banners.tsx", import.meta.url), "utf8");
-    // Three primary actions plus compact USDT Send use the local gold button.
-    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 4);
+    // Three primary actions, compact USDT Send and the verified-Telegram Trade entry use the local gold button.
+    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 5);
+    assert.match(home, /verifiedLaunch \? \([\s\S]*?data-testid="ton-trade-entry"/);
     assert.match(home, /#e0b86a/);
     assert.match(home, /text-black/);
     assert.match(home, /focus-visible:outline-2/);

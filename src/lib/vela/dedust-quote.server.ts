@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * POST /api/dedust-quote: DeDust TON <-> USDT QUOTES ONLY — swapping is not
- * enabled. Read-only Toncenter get-methods; no signing, no swap message, no
- * broadcast, no wallet address accepted or needed, no tracking, no new env
+ * POST /api/dedust-quote: DeDust TON <-> official USDT quotes for the Telegram
+ * trade panel. Read-only Toncenter get-methods; no signing, no swap message, no
+ * broadcast here (the device signer builds it from pins), no wallet address
+ * accepted or needed, no tracking, no new env
  * (the existing optional TONCENTER_API_KEY is read exactly as ton-send.server
  * reads it). Instaswap USDT -> SOL is deliberately absent: its TON jetton
  * deposit spec (master, destination semantics, memo/forward) is unconfirmed.
@@ -16,22 +17,29 @@
  * - Pool get_assets -> [native, pinned USDT], is_stable -> 0x0,
  *   get_reserves -> [num, num] (hex), estimate_swap_out(asset_in, amount_in)
  *   -> [asset_out, amount_out, trade_fee] in both directions.
- * - get_start_at is documented but the deployed pool exits 11 for it, so it is
- *   NOT required here; a signing PR must resolve readiness/start-time first.
+ * - get_start_at is documented but the deployed pool exits 11 for it and the
+ *   official @dedust/sdk never calls it (checked 2026-12-12). Readiness is the
+ *   SDK's own rule instead, checked fresh per quote: pool active with reserves
+ *   above zero, BOTH vaults active, jetton vault is_ready true (-0x1).
+ * - Derived pool/vaults must also equal the pins in mainnet-core.ts: a lying
+ *   or buggy RPC naming a different pool through the factory gets no quote.
  *
  * Derived identity (pool, both vaults, asset order, volatile) is cached in
  * memory for 5 minutes because derivation is deterministic and anonymous
  * Toncenter is ~1 rps; account states, reserves and the estimate are read
  * fresh for every quote. Requests are sequential, never retried, and a 429
  * stops the whole quote immediately. Toncenter remains trusted transport for
- * get-methods (same residual as the USDT read); a quote is display data.
+ * get-methods (same residual as the USDT read); a quote can be
+ * understated by a lying RPC, but the signer pins destination/recipient and
+ * the reviewed minimum is enforced on-chain by the pool.
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
-  DEDUST_FACTORY, DEDUST_POOL_TYPE_VOLATILE, USDT_MASTER, checkPoolAssets, directionAssets,
+  DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_POOL_TYPE_VOLATILE, DEDUST_USDT_VAULT,
+  USDT_MASTER, checkPoolAssets, directionAssets,
   evaluateDedustQuote, parseDedustQuoteRequest,
   type DedustAsset, type DedustQuote, type DedustQuoteRequest,
 } from "@/lib/vela/dedust-quote";
@@ -74,6 +82,11 @@ async function runGet(deps: Deps, address: string, method: string, stack: unknow
 /** Toncenter v3 numbers arrive hex ("0x…"); decimal also accepted. Negative/huge/junk = null. */
 export function stackNum(e: StackEntry | undefined): bigint | null {
   return e?.type === "num" && typeof e.value === "string" && /^(0x[0-9a-fA-F]{1,64}|\d{1,40})$/.test(e.value) ? BigInt(e.value) : null;
+}
+
+/** TVM true is -1; Toncenter v3 spells it "-0x1". Anything else (0, junk) is not ready. */
+export function stackTrue(e: StackEntry | undefined): boolean {
+  return e?.type === "num" && (e.value === "-0x1" || e.value === "-1");
 }
 
 async function accountActive(deps: Deps, address: string): Promise<boolean> {
@@ -136,6 +149,7 @@ async function identity(deps: Deps, ton: Ton, nowMs: number): Promise<DedustIden
   const usdtVaultStack = await runGet(deps, DEDUST_FACTORY, "get_vault_address", [usdt]);
   const usdtVault = usdtVaultStack?.length === 1 ? cellAddress(ton, usdtVaultStack[0]) : null;
   if (!usdtVault) return null;
+  if (pool !== DEDUST_POOL || nativeVault !== DEDUST_NATIVE_VAULT || usdtVault !== DEDUST_USDT_VAULT) return null;
   const assets = await runGet(deps, pool, "get_assets", []);
   const checked = assets ? checkPoolAssets(assets.map((e) => parseAssetCell(ton, e))) : null;
   if (!checked) return null;
@@ -148,17 +162,24 @@ async function identity(deps: Deps, ton: Ton, nowMs: number): Promise<DedustIden
 
 export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; factory: string };
 
-/** One fresh quote, or null when unavailable. Throws nothing; 429 surfaces as "rate-limited". */
-export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest): Promise<DedustQuoteResult | null | "rate-limited"> {
+/**
+ * One fresh quote, or null when unavailable. Throws nothing; 429 surfaces as
+ * "rate-limited". startedMs is the caller's one clock: the identity-cache TTL
+ * is judged at the same instant the budget cost was, so a cache expiring
+ * between the two can never make 11 upstream calls charged as 6.
+ */
+export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
   try {
     const ton = await import("@ton/core");
-    const nowMs = deps.now ?? Date.now();
-    const id = await identity(deps, ton, nowMs);
+    const id = await identity(deps, ton, startedMs);
     if (!id) return null;
     const { assetIn } = directionAssets(request.direction);
     const vault = assetIn === "native" ? id.nativeVault : id.usdtVault;
     if (!(await accountActive(deps, id.pool))) return null;
-    if (!(await accountActive(deps, vault))) return null;
+    if (!(await accountActive(deps, id.nativeVault))) return null;
+    if (!(await accountActive(deps, id.usdtVault))) return null;
+    const ready = await runGet(deps, id.usdtVault, "is_ready", []);
+    if (!ready || ready.length !== 1 || !stackTrue(ready[0])) return null;
     const reserves = await runGet(deps, id.pool, "get_reserves", []);
     if (!reserves || reserves.length !== 2) return null;
     const reserve0 = stackNum(reserves[0]);
@@ -191,6 +212,13 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest): 
   }
 }
 
+/** Worst-case upstream calls for this request: 6 fresh (pool, both vaults,
+ *  is_ready, reserves, estimate), plus 5 identity calls on a cold cache. */
+export function dedustQuoteCost(deps: Deps, nowMs: number): number {
+  const hit = (deps.cache ?? identityCache).get(DEDUST_FACTORY);
+  return hit && nowMs >= hit.atMs && nowMs - hit.atMs < IDENTITY_TTL_MS ? 6 : 11;
+}
+
 export async function handleDedustQuote(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
@@ -201,19 +229,20 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
   const parsed = parseDedustQuoteRequest(body);
   if (!parsed.ok) return json({ error: parsed.error }, 400);
   const now = deps.now ?? Date.now();
-  // Each quote is 4-9 upstream get-methods and no UI calls this yet (audit
-  // C-M1: the live API was the best Toncenter amplifier), so single digits
-  // per minute globally, charged at worst-case cost to the optional tier,
-  // which can never take the send/read headroom. Raise when a UI ships.
+  // The trade panel quotes only on a tap (review, then one re-quote before
+  // signing) — no polling. Budget math at the defaults: a warm quote costs 6
+  // and the optional tier is 60/min, so about 10 warm quotes a minute globally
+  // (5 full trades) while send/read headroom stays untouched; a cold identity
+  // costs 11. Route limits sit just above that so the shared budget binds.
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
-    { key: "dedustquote:global", limit: 8, windowMs: 60_000 },
-    { key: `dedustquote:${ip}`, limit: 4, windowMs: 60_000 },
-    ...toncenterBudgetOps("optional", 9, process.env, ip),
+    { key: "dedustquote:global", limit: 12, windowMs: 60_000 },
+    { key: `dedustquote:${ip}`, limit: 6, windowMs: 60_000 },
+    ...toncenterBudgetOps("optional", dedustQuoteCost(deps, now), process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
-  const quote = await readDedustQuote(deps, parsed.request);
+  const quote = await readDedustQuote(deps, parsed.request, now);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
-  if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Quotes only — swapping not enabled." }, 502);
+  if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Nothing was sent." }, 502);
   return json(quote);
 }

@@ -364,3 +364,70 @@ export function quizPickCorrect(q: QuizQuestion, pick: string): boolean {
 export function quizWrongMessage(position: number): string {
   return `That's not word #${position}. Check your paper.`;
 }
+
+/**
+ * Pinned DeDust TON <-> official USDT identity and signer policy (Telegram-only
+ * trading). It lives here, with the other beta caps, because a separate module
+ * imported only by the lazy TON panel and the keystore was assigned to the lazy
+ * mainnet chunk, making keystore -> mainnet -> keystore (keystore-chunk test).
+ *
+ * Provenance (re-verified 2026-12-12, read-only, no funds): the factory is
+ * DeDust's official docs address; pool and both vaults were re-derived through
+ * that factory on-chain (volatile pool, assets exactly native + the pinned
+ * Tether master in ton-usdt-wallet.ts, pool and vaults active, jetton vault
+ * is_ready, 0.10% pool fee). The quote server re-derives through the factory
+ * every cache cycle AND refuses any answer that is not these pins, and the
+ * signer signs only to these pins — no caller, server or RPC answer can name
+ * a pool, vault, recipient, gas amount or payload.
+ */
+export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
+export const DEDUST_POOL = "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r";
+export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
+export const DEDUST_USDT_VAULT = "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO";
+
+export type DedustDirection = "TON_TO_USDT" | "USDT_TO_TON";
+
+/**
+ * Beta trade caps, deliberately below the 75 TON / 50 USDT send caps: a trade
+ * is a contract call, not a plain send, and trade + attached gas stays well
+ * inside the signer send caps (25.25 TON native, 0.3 TON jetton attach).
+ * Quotes use the same caps, so a quote can never advertise an untradeable size.
+ */
+export const DEDUST_TRADE_CAP_TON = 25;
+export const DEDUST_TRADE_CAP_NANO = 25_000_000_000n;
+export const DEDUST_TRADE_CAP_USDT = 25;
+export const DEDUST_TRADE_CAP_USDT_UNITS = 25_000_000n;
+
+export const DEDUST_SLIPPAGE_DEFAULT_BPS = 50; // 0.5%
+export const DEDUST_SLIPPAGE_MAX_BPS = 100; // 1%
+
+/**
+ * Attached gas from DeDust's official swap guide, fixed in the signer:
+ * native trade sends amount + 0.25 TON to the native vault; jetton trade
+ * attaches 0.3 TON to the user's own USDT wallet with 0.25 TON forwarded.
+ * What comes back unused is NOT promised anywhere: the exact refund net is
+ * unproven until a fork/tiny mainnet test measures it.
+ */
+export const DEDUST_NATIVE_GAS_NANO = 250_000_000n;
+export const DEDUST_JETTON_ATTACH_NANO = 300_000_000n;
+export const DEDUST_JETTON_FORWARD_NANO = 250_000_000n;
+
+/** The cap check the signer runs on the exact units it is about to sign. Throws, never clamps. */
+export function assertDedustTradeCap(direction: DedustDirection, amountIn: bigint): void {
+  if (amountIn <= 0n) throw new Error("Enter an amount above zero.");
+  if (direction === "TON_TO_USDT" && amountIn > DEDUST_TRADE_CAP_NANO)
+    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_TON} TON per trade.`);
+  if (direction === "USDT_TO_TON" && amountIn > DEDUST_TRADE_CAP_USDT_UNITS)
+    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_USDT} USDT per trade.`);
+}
+
+/**
+ * The on-chain minimum-output limit: floor(estimated * (10000-bps)/10000).
+ * The signer recomputes this from the estimate and slippage it was given —
+ * a caller-supplied minimum is never accepted. Null on any bad input.
+ */
+export function dedustMinimumOut(estimatedOut: bigint, slippageBps: number): bigint | null {
+  if (estimatedOut <= 0n || !Number.isInteger(slippageBps) || slippageBps < 0 || slippageBps > DEDUST_SLIPPAGE_MAX_BPS) return null;
+  const limit = (estimatedOut * BigInt(10_000 - slippageBps)) / 10_000n;
+  return limit > 0n ? limit : null;
+}
