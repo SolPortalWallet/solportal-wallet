@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Solana Survival Radar (/survival-radar): market-wide launch survival analytics from
+ * Solana Survival Radar (/survival-radar): sampled launch survival analytics from
  * CoinGecko's on-chain Megafilter. Long Tail Analytics, Data & Media, built Dec 11 2026.
  * Separate from Token Check: this page never grades one token and has no buy or swap action.
  * Original CSS/SVG only, dark engraved gold, reduced motion respected.
@@ -102,7 +102,7 @@ function WalletCta() {
         href="/"
         className="xray-cta flex h-12 shrink-0 items-center justify-center rounded-2xl border-2 border-accent px-6 text-sm font-extrabold text-on-accent"
       >
-        Connect or create wallet
+        Open SolPortal (optional)
       </a>
     </section>
   );
@@ -304,7 +304,7 @@ function downloadCard(result: SurvivalRadarResponse) {
   ctx.fillText("SOLPORTAL · SURVIVAL RADAR", 80, 110);
   ctx.fillStyle = "#f6ead2";
   ctx.font = "700 58px system-ui, sans-serif";
-  ctx.fillText("What survives on Solana?", 80, 185);
+  ctx.fillText("New pools: still active?", 80, 185);
   result.cohorts.forEach((c, i) => {
     const y = 285 + i * 82;
     ctx.fillStyle = GOLD;
@@ -425,18 +425,18 @@ export function SurvivalRadarView() {
           <ArtBanner src="/more-art/survival-radar.svg" tall />
           <Logo className="mx-auto -mt-12 size-20 shadow-[0_0_36px_rgb(224_184_106/0.35)]" />
           <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/[0.07] px-3 py-1 text-xs font-medium text-accent">
-            <Radar className="size-3.5" aria-hidden /> Solana launch survival, measured
+            <Radar className="size-3.5" aria-hidden /> Solana launch survival · a labeled sample
           </span>
           <h1 className="mt-5 text-[38px] leading-[1.04] font-extrabold tracking-[-0.03em] text-balance sm:text-5xl">
-            What actually <span className="xray-gold-text">survives</span> on Solana?
+            How many new pools are <span className="xray-gold-text">still active?</span>
           </h1>
           <p className="mx-auto mt-3 max-w-md text-base text-pretty text-muted">
-            Pools launched today, 7 days ago and 30 days ago, counted with no liquidity floor hiding
+            Pools launched today, 7 days ago and 30 days ago — different launch days side by
+            side, not the same pools followed over time. Counted with no liquidity floor hiding
             the dead ones. A sample of what CoinGecko still returns, never a census.
           </p>
           <CoinGeckoAttribution className="mt-3 text-center text-xs" />
         </section>
-        <WalletCta />
 
         {!result && !error ? (
           <div
@@ -454,7 +454,7 @@ export function SurvivalRadarView() {
             <p className="mt-1 text-muted">{error}</p>
             <p className="mt-2 text-muted">
               Nothing is faked while the data is away. The methodology below still says exactly what
-              will be measured.
+              will be counted.
             </p>
             <button
               type="button"
@@ -621,11 +621,21 @@ export function SurvivalRadarView() {
               <li>
                 CoinGecko Megafilter age cohorts at about 24 hours, 7 days and 30 days, six 4-hour
                 slices each, at most 2 pages per slice, no liquidity or volume floor in the
-                denominator, deduped by pool address, missing data unknown. Full methodology loads
-                with the report and lives in the README.
+                denominator, deduped by pool address, missing data unknown. The full methodology
+                loads with the report.
               </li>
             ) : null}
           </ul>
+          <p className="mt-4 text-sm">
+            <a
+              href="https://github.com/SolPortalWallet/solportal-wallet#methodology-and-limits"
+              target="_blank"
+              rel="noreferrer"
+              className="font-medium text-accent underline"
+            >
+              Full methodology and limits in the README
+            </a>
+          </p>
           <p className="mt-4 text-xs text-muted">
             {result?.disclaimer ??
               "Analytics, not financial advice. Survival states are SolPortal's own labels, not CoinGecko fields or a reason to buy anything."}

@@ -323,7 +323,7 @@ export function TokenCheckVisuals({
               </div>
             </div>
             <input
-              aria-label="Holding value to test selling"
+              aria-label="Holding value for the exit estimate"
               type="range"
               min="50"
               max="5000"

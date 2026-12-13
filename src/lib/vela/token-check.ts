@@ -383,7 +383,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   }
 
   if (d.isHoneypot === "yes") {
-    add("honeypot", "danger", "Flagged as a possible honeypot", "Honeypot tokens let you buy but block you from selling. You could be stuck with it.");
+    add("honeypot", "danger", "CoinGecko flagged a possible honeypot", "That is CoinGecko's reported field, not a SolPortal sell test. Honeypot tokens let you buy but block you from selling, so you could be stuck with it.");
   }
 
   const honeypotGap = officialUsdcHoneypotGap(d);
