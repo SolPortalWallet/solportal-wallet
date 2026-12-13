@@ -18,6 +18,8 @@ import { jettonSheetCopy, tradableJettonIdForCoin } from "../telegram/market.ts"
 import { parseJettonMaster } from "./jetton-check.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 import { readFileSync } from "node:fs";
+import { TONCENTER_COST, toncenterBudgetOps } from "../upstream-budget.server.ts";
+import { cachedPinnedHolding, clearPinnedHoldings, fetchPinnedJettonWallet, loadPinnedHolding } from "./ton-jetton-client.ts";
 
 const NOT = tradableJetton("not")!;
 const DOGS = tradableJetton("dogs")!;
@@ -295,6 +297,72 @@ describe("client, balance action, market", () => {
     assert.match(home, /data-testid="ton-usdt-send-entry"/);
     assert.match(home, /data-testid="ton-trade-entry"/);
     assert.match(home, /setSendingUsdt\(true\)/);
+  });
+  it("budget: uncached cold Home + prepare + execute + one charged retry fits the per-IP minute", () => {
+    // Review 2026-12-13 blocking case, summed from the real charge table
+    // every route imports (asserted below), not copied literals. Automatic
+    // cold Home only: NOT/DOGS are behind a Show tap, so no jettonWallet
+    // read for them here. Confirm polls are after the broadcast; a denied
+    // poll reads pending and polls again, it cannot unsend or mislabel it.
+    const c = TONCENTER_COST;
+    const home = c.chainBalance + c.history + c.jettonWallet /* USDT */ +
+      (c.jettonsBase + PINNED_JETTONS.length) + c.balanceGraphDay;
+    const prepare = c.state + c.jettonWallet + dedustQuoteCost({ cache: new Map() }, 1_700_000_000_000, "not");
+    const execute = c.state + c.jettonWallet + c.dedustQuoteWarm + c.fee + c.broadcast;
+    const perIp = toncenterBudgetOps("send", 1, {}, "203.0.113.7")
+      .find((o) => o.key === "upstream:toncenter:ip:203.0.113.7" && o.windowMs === 60_000)!;
+    assert.equal(home, 25);
+    assert.equal(prepare, 16);
+    assert.equal(execute, 13);
+    assert.ok(home + prepare + execute + c.retry < perIp.limit,
+      `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
+    // The old auto-read of both rows is exactly what broke it.
+    assert.ok(home + 2 * c.jettonWallet + prepare + execute + c.retry > perIp.limit);
+    for (const [file, names] of [
+      ["./chain-balance.server.ts", ["chainBalance"]],
+      ["./ton-history.server.ts", ["history"]],
+      ["./ton-jettons.server.ts", ["jettonsBase"]],
+      ["../telegram/ton-balance-history.server.ts", ["balanceGraphDay", "balanceGraph"]],
+      ["./ton-send.server.ts", ["state", "fee", "broadcast", "confirm", "jettonWallet", "retry"]],
+      ["./dedust-quote.server.ts", ["dedustQuoteWarm", "dedustQuoteCold", "retry"]],
+    ] as const) {
+      const src = readFileSync(new URL(file, import.meta.url), "utf8");
+      for (const n of names) assert.match(src, new RegExp(`TONCENTER_COST\\.${n}\\b`), `${file} charges ${n}`);
+    }
+    const homeSrc = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(homeSrc, /fetchPinnedJettonWallet/, "no auto NOT/DOGS read on mount");
+    assert.match(homeSrc, /loadPinnedHolding/);
+    assert.match(homeSrc, /ton-\$\{e\.id\}-show/);
+  });
+  it("holdings session cache: one read per wallet+asset, failures and USDT never cached, signing read stays fresh", async () => {
+    const owner = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
+    clearPinnedHoldings(owner); clearPinnedHoldings(DUMMY);
+    let calls = 0; let fail = false;
+    const api = async (body: Record<string, unknown>) => {
+      calls++;
+      if (fail) throw new Error("429");
+      return { jettonWallet: DUMMY, units: "5", deployed: true, id: body.id };
+    };
+    assert.equal((await loadPinnedHolding("not", owner, api))?.units, "5");
+    assert.equal((await loadPinnedHolding("not", owner, api))?.units, "5");
+    assert.equal(calls, 1, "session hit costs no budget");
+    await loadPinnedHolding("not", DUMMY, api);
+    assert.equal(calls, 2, "another wallet is another read");
+    assert.equal(await loadPinnedHolding("usdt", owner, api), null);
+    assert.equal(calls, 2, "sendable USDT never comes from the display cache");
+    fail = true;
+    assert.equal(await loadPinnedHolding("dogs", owner, api), null);
+    assert.equal(cachedPinnedHolding("dogs", owner), undefined, "failure is never cached as a balance");
+    fail = false;
+    assert.ok(await loadPinnedHolding("dogs", owner, api));
+    // The signing-path read ignores the cache entirely.
+    const before = calls;
+    await fetchPinnedJettonWallet("not", owner, api);
+    assert.equal(calls, before + 1);
+    clearPinnedHoldings(owner);
+    assert.equal(cachedPinnedHolding("not", owner), undefined);
+    assert.ok(cachedPinnedHolding("not", DUMMY), "refresh clears only its own wallet");
+    clearPinnedHoldings(DUMMY);
   });
   it("Jetton Check: NOT gets registry identity but no USDT exemptions", () => {
     const json = { jetton_masters: [{ address: tonAddressIdentity(NOT.master), total_supply: "102452655868343930134", mintable: true, admin_address: null, jetton_content: {} }], metadata: {} };

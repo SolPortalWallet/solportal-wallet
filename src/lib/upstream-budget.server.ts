@@ -104,13 +104,41 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * by every Toncenter route, so switching routes or tiers buys nothing. The
  * defaults are fractions of the shared budget, not new upstream facts: a third
  * of the minute (60 of 180, audit 2026-12-12: two IPs could spend the old
- * half-share minute — a real send is about 50 units in its busiest minute
- * and a cold Home open about 9, so one person still fits) and a twentieth
+ * half-share minute; review 2026-12-13: an uncached cold Home is 25 units
+ * with NOT/DOGS balances on demand only, and cold Home + trade prepare +
+ * execute + one charged retry is 55, tested against TONCENTER_COST — one
+ * person still fits, with little to spare) and a twentieth
  * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs. Tune with
  * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
  * the normalised IP the route limits already use — no address, no tracking.
  */
 export type ToncenterTier = "send" | "read" | "optional";
+/**
+ * The one cost table every Toncenter route charges from (about one unit per
+ * upstream call, worst case per request; a charged retry is `retry` more).
+ * Kept here, not as literals in each route, so the cold-Home-plus-trade
+ * budget test (ton-liquid-jettons.test.ts) sums the real charges: raising
+ * any route's cost without room under the per-IP minute fails that test
+ * instead of silently starving a broadcast.
+ */
+export const TONCENTER_COST = {
+  chainBalance: 1,
+  history: 3, // one call + up to two bounded retries
+  jettonsBase: 1, // + one transfer read per pinned jetton
+  balanceGraphDay: 14,
+  balanceGraph: 12,
+  state: 2, // account + seqno
+  stateWithDestination: 3,
+  fee: 1,
+  broadcast: 1,
+  confirm: 3, // account + transactions + seqno
+  jettonWallet: 3, // derive wallet + account + wallet data
+  dedustQuoteWarm: 6,
+  dedustQuoteCold: 11, // warm + 5 identity calls
+  retry: 1,
+  jettonCheck: 2,
+  nfts: 1,
+} as const;
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;
 const TONCENTER_SHARE: Record<ToncenterTier, number> = { send: 1, read: 2 / 3, optional: 1 / 3 };

@@ -243,6 +243,16 @@ describe("executeDedustTrade", () => {
     await assert.rejects(prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps), /Not enough USDT/);
   });
 
+  it("budget-denied broadcast is a clean not-sent refusal, never unknown or polled", async () => {
+    const h = harness({ api: { broadcast: () => ({ outcome: "not_sent" }) } });
+    await assert.rejects(
+      executeDedustTrade(await prepareDedustTrade(input, h.deps), h.deps),
+      /Nothing was sent — wait a minute/,
+    );
+    assert.equal(h.count("broadcast"), 1);
+    assert.equal(h.count("confirm"), 0, "provably unsent is not polled as ambiguous");
+  });
+
   it("Telegram only: web, spoofed, latched and outage launches refuse before any call", async () => {
     for (const launchState of ["invalid", "absent", "unavailable"] as const) {
       const h = harness({ launchState });

@@ -12,7 +12,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { validateBtcAddress, validateEvmAddress } from "@/lib/vela/chain-address";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
@@ -115,7 +115,7 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   const rate = await getRateStore().consume(now, [
     { key: `chainbal:global`, limit: 600, windowMs: 60_000 },
     { key: `chainbal:${ip}`, limit: 30, windowMs: 60_000 },
-    ...(chain === "ton" ? toncenterBudgetOps("read", 1, process.env, ip) : []),
+    ...(chain === "ton" ? toncenterBudgetOps("read", TONCENTER_COST.chainBalance, process.env, ip) : []),
   ]);
   if (!rate.ok) return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
   const units = await fetchNativeUnits(chain, address, deps);

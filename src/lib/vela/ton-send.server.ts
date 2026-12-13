@@ -10,7 +10,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
@@ -18,7 +18,7 @@ import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { pinnedJetton, type PinnedJetton } from "@/lib/vela/ton-jetton-registry";
 import { derivePinnedJettonWallet } from "@/lib/vela/ton-usdt-wallet";
 import { tradableJetton } from "@/lib/vela/mainnet-core";
-import { TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
+import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
@@ -242,7 +242,7 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
       destination = addr(b.destination);
       if (!destination) return json({ error: "Bad destination." }, 400);
     }
-    toncenterCost = destination ? 3 : 2; // account + seqno (+ destination)
+    toncenterCost = destination ? TONCENTER_COST.stateWithDestination : TONCENTER_COST.state;
   } else if (b.action === "fee" && address && (feeBody = b64(b.body, 4096))) {
     // Init cells are null/absent for a deployed wallet; anything else must
     // be a bounded base64 cell, never silently dropped into a wrong estimate.
@@ -252,21 +252,21 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     initCode = b64(b.initCode, 4096) ?? undefined;
     initData = b64(b.initData, 4096) ?? undefined;
     if (!(await isUnsignedTonBody(feeBody))) return json({ error: "Fee estimates take an unsigned message only." }, 400);
-    toncenterCost = 1;
+    toncenterCost = TONCENTER_COST.fee;
   } else if (b.action === "broadcast" && (boc = b64(b.boc, 8192))) {
-    toncenterCost = 1;
+    toncenterCost = TONCENTER_COST.broadcast;
   } else if (b.action === "confirm" && address) {
     if (b.baselineLt !== undefined) {
       if (typeof b.baselineLt !== "string" || !/^\d{1,30}$/.test(b.baselineLt)) return json({ error: "Bad request." }, 400);
       baselineLt = b.baselineLt;
     }
-    toncenterCost = 3; // account + transactions + seqno
+    toncenterCost = TONCENTER_COST.confirm;
   } else if (b.action === "usdt" && address) {
-    toncenterCost = 3; // derive wallet + account + wallet data
+    toncenterCost = TONCENTER_COST.jettonWallet;
   } else if (b.action === "jetton" && address && tradableJetton(b.id) && pinnedJetton(String(b.id))) {
     // Id only, validated against the table BEFORE budget (M1): an address,
     // symbol or unknown id never reaches Toncenter.
-    toncenterCost = 3;
+    toncenterCost = TONCENTER_COST.jettonWallet;
   } else {
     return json({ error: "Bad request." }, 400);
   }
@@ -284,7 +284,18 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     { key: `tonsend:${ip}`, limit: 60, windowMs: 60_000 },
     ...toncenterBudgetOps("send", toncenterCost, process.env, ip),
   ]);
-  if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
+  if (!rate.ok) {
+    // A denied consume (route limit, shared/per-IP budget, or the rate store
+    // failing closed) is the ONE broadcast answer that is provably not sent:
+    // no Toncenter call has been made on this path, and none is made after
+    // it. Say so in structure, not prose, so the client stops cleanly
+    // instead of reporting a never-sent message as ambiguous (review
+    // 2026-12-13). Reads keep the plain 429; anything past this branch —
+    // upstream 429/5xx/timeout included — is never labelled not sent.
+    return b.action === "broadcast"
+      ? json({ error: "Too many TON requests. Wait a minute.", code: TON_BROADCAST_NOT_SENT, outcome: "not_sent" }, 429)
+      : json({ error: "Too many TON requests. Wait a minute." }, 429);
+  }
 
   // State and USDT are sequential read-only calls (Trade review fires one
   // right after the other), so unpaced they routinely lost to anonymous
@@ -301,7 +312,7 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
         ...deps,
         fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { // inside the route's 30 s function limit
           retries: 2,
-          onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("send", 1, process.env, ip))).ok,
+          onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("send", TONCENTER_COST.retry, process.env, ip))).ok,
         }),
       }
     : deps;

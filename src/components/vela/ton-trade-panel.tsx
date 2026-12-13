@@ -129,8 +129,8 @@ export function TonTradePanel({ from, onDone, initialJettonId }: { from: string;
         ))}
       </div>
       <div className="mt-2 flex gap-2" role="group" aria-label="Direction">
-        <button type="button" className={toggle(direction === "TON_TO_JETTON")} onClick={() => { setDirection("TON_TO_JETTON"); setError(null); }}>TON → {entry.symbol}</button>
-        <button type="button" className={toggle(direction === "JETTON_TO_TON")} onClick={() => { setDirection("JETTON_TO_TON"); setError(null); }}>{entry.symbol} → TON</button>
+        <button type="button" className={toggle(direction === "TON_TO_JETTON")} onClick={() => { setDirection("TON_TO_JETTON"); setAmount(""); setError(null); }}>TON → {entry.symbol}</button>
+        <button type="button" className={toggle(direction === "JETTON_TO_TON")} onClick={() => { setDirection("JETTON_TO_TON"); setAmount(""); setError(null); }}>{entry.symbol} → TON</button>
       </div>
       {direction === "TON_TO_JETTON" ? <RiskNote entry={entry} /> : null}
       <label className="mt-3 block text-xs text-muted" htmlFor="trade-amount">Amount ({direction === "TON_TO_JETTON" ? "TON" : entry.symbol})</label>

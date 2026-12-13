@@ -40,7 +40,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { clientIp } from "@/lib/vela/xchain.server";
 import {
@@ -225,7 +225,7 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
  *  is_ready, reserves, estimate), plus 5 identity calls on a cold cache. */
 export function dedustQuoteCost(deps: Deps, nowMs: number, jettonId: string): number {
   const hit = (deps.cache ?? identityCache).get(`${DEDUST_FACTORY}|${jettonId}`);
-  return hit && nowMs >= hit.atMs && nowMs - hit.atMs < IDENTITY_TTL_MS ? 6 : 11;
+  return hit && nowMs >= hit.atMs && nowMs - hit.atMs < IDENTITY_TTL_MS ? TONCENTER_COST.dedustQuoteWarm : TONCENTER_COST.dedustQuoteCold;
 }
 
 export async function handleDedustQuote(request: Request, deps: Deps = {}): Promise<Response> {
@@ -257,7 +257,7 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
     ...deps,
     fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { // inside the route's 30 s function limit
       retries: 3,
-      onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("optional", 1, process.env, ip))).ok,
+      onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("optional", TONCENTER_COST.retry, process.env, ip))).ok,
     }),
   };
   const quote = await readDedustQuote(live, parsed.request, now);

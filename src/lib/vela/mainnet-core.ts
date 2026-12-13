@@ -390,7 +390,7 @@ export function quizWrongMessage(position: number): string {
  * get_jetton_data (one shared library-reference cell) and the initial-data
  * layout status:uint4=0, balance:Coins=0, owner, master matched each
  * master's get_wallet_address for four owners each (pool, vault, two
- * synthetic/undeployed — vectors in ton-jetton.test.ts). Honest gaps, said
+ * synthetic/undeployed — vectors in ton-liquid-jettons.test.ts). Honest gaps, said
  * in the UI and docs: both pools are THIN (about 8,802 / 10,228 TON on the
  * TON side at review), the library wallet code's behaviour was not audited,
  * get_jetton_data reads mintable=true with NO admin address (not described

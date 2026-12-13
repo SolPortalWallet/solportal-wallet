@@ -37,7 +37,7 @@ import {
 } from "@/lib/vela/ton-send";
 import { fetchPinnedJettonWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import {
-  beginTonSend, checkedTonFeeNano, endTonSend, tonSendApi,
+  TON_NOT_SENT_MESSAGE, beginTonSend, broadcastTonBoc, checkedTonFeeNano, endTonSend, tonSendApi,
   type SignedTonMessage, type TonSendApi, type TonTransferPhase, type TonWalletState,
 } from "@/lib/vela/ton-send-client";
 
@@ -281,7 +281,10 @@ export async function executeDedustTrade(
     if ((await checkedTonFeeNano(api, input.from, signed, sleep)) > TON_FEE_RESERVE_NANO)
       throw new Error("The estimated network fee is unusually high, so nothing was sent.");
     input.onPhase?.("sending");
-    const { outcome } = (await api({ action: "broadcast", boc: signed.boc }).catch(() => ({ outcome: "unknown" }))) as { outcome: string };
+    const outcome = await broadcastTonBoc(api, signed.boc);
+    // Provably not sent (server budget denied it before Toncenter): a clean
+    // refusal, never the ambiguous unknown a lost/upstream answer gets.
+    if (outcome === "not_sent") throw new Error(TON_NOT_SENT_MESSAGE);
     if (outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     input.onPhase?.(outcome === "accepted" ? "confirming" : "confirming_unknown");
     // Pool settlement is asynchronous and the deadline runs past outer expiry:

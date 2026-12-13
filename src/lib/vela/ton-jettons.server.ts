@@ -14,7 +14,7 @@
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
-import { toncenterBudgetOps } from "@/lib/upstream-budget.server";
+import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
@@ -113,7 +113,7 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
   const rate = await getRateStore().consume(now, [
     { key: "tonjettons:global", limit: 300, windowMs: 60_000 },
     { key: `tonjettons:${ip}`, limit: 20, windowMs: 60_000 },
-    ...toncenterBudgetOps("read", 1 + PINNED_JETTONS.length, process.env, ip),
+    ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + PINNED_JETTONS.length, process.env, ip),
   ]);
   if (!rate.ok)
     return json({ other: null, history: null, at: now } satisfies TonJettonsServerReply);
