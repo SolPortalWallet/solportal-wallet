@@ -97,6 +97,8 @@ import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.t
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
 import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { TelegramFaceIdCard } from "@/components/vela/telegram-faceid";
+import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { PasswordMeter } from "@/components/vela/password-meter";
@@ -138,7 +140,7 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
   /** The add flow was asked for from TON Home: saving or cancelling returns there. */
   const [addReturnHome, setAddReturnHome] = useState(false);
   const telegram = useTelegramMode();
-  const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, appUnlocked: false, waiting: [] });
+  const [sec, setSec] = useState<SecurityState>({ keyring: false, faceId: false, tgFaceId: false, unlockedByPassword: false, appUnlocked: false, waiting: [] });
 
   useEffect(() => {
     setAckedState(hasAcked());
@@ -1608,6 +1610,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
   const setToast = useVela((state) => state.setToast);
   const support = useFaceIdSupport(sec.keyring);
   const { busy: faceBusy, error: faceError, finishing, start: startFaceId } = useFaceIdSetup(sec);
+  const { bio, refresh: refreshBio } = useTelegramBiometric();
   const [changing, setChanging] = useState(false);
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -1651,7 +1654,13 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
   return (
     <div ref={sectionRef} className="mt-8 scroll-mt-4" data-testid="security-section">
       <SectionLabel>Security</SectionLabel>
+      {bio ? (
+        <div className="mt-3">
+          <TelegramFaceIdCard sec={sec} bio={bio} refresh={refreshBio} />
+        </div>
+      ) : null}
       <div className="mt-3 divide-y divide-white/10 overflow-hidden rounded-2xl bg-[#18181B]">
+        {bio ? null : (
         <div className="px-3 py-3">
           <div className="flex items-center justify-between gap-3">
             <span className="min-w-0">
@@ -1690,6 +1699,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
             </p>
           ) : null}
         </div>
+        )}
         <div className="px-3 py-3">
           {!changing ? (
             <button type="button" onClick={() => setChanging(true)} className="flex w-full items-center justify-between text-left text-sm font-medium">
@@ -1733,7 +1743,7 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
                   {pwBusy ? "Saving…" : "Save"}
                 </PrimaryButton>
               </div>
-              <p className="mt-2 text-[11px] text-pretty text-muted">Face ID stays on. Old per-wallet backup copies keep their old passwords.</p>
+              <p className="mt-2 text-[11px] text-pretty text-muted">Safari Face ID stays on; Telegram Face ID turns off and can be turned back on after. Old per-wallet backup copies keep their old passwords.</p>
             </div>
           )}
         </div>

@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
-import { Check, ChevronsRight, KeyRound, Lock, RefreshCw, ScanFace, ShieldCheck } from "lucide-react";
+import { Check, ChevronsRight, Fingerprint, KeyRound, Lock, RefreshCw, ScanFace, ShieldCheck } from "lucide-react";
 import { WrongPasswordError } from "@/lib/vela/mainnet-core";
 import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
@@ -12,6 +12,8 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { passwordUpgradeDue, requestChangePassword, snoozePasswordUpgrade } from "@/lib/vela/password-upgrade";
 import { MIN_NEW_PASSWORD } from "../../../extension/src/shared/password-strength.ts";
 import { ForgotPassword } from "@/components/vela/mainnet-recover";
+import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
+import { biometricLabel } from "@/lib/telegram/biometric";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -168,6 +170,7 @@ export function NetworkPill({ network, onChange }: { network: WalletNetwork; onC
 type UnlockInfo = {
   keyring: boolean;
   faceId: boolean;
+  tgFaceId: boolean;
   appUnlocked: boolean;
   activeWaiting: boolean;
   name: string;
@@ -216,6 +219,7 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
         setInfo({
           keyring: sec.keyring,
           faceId: sec.faceId,
+          tgFaceId: sec.tgFaceId,
           appUnlocked: sec.appUnlocked,
           activeWaiting: sec.waiting.includes(active.address),
           name: active.name,
@@ -232,7 +236,11 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
     };
   }, []);
 
-  const faceOn = Boolean(info?.keyring && info.faceId);
+  const { bio } = useTelegramBiometric();
+  // Telegram biometrics win inside Telegram (passkeys don't exist there); the button shows only
+  // when a copy is set up AND this verified launch really has Face ID / fingerprint.
+  const tgFaceOn = Boolean(info?.keyring && info.tgFaceId && bio?.accessGranted && bio.tokenSaved);
+  const faceOn = Boolean(info?.keyring && info.faceId) && !tgFaceOn;
   useEffect(() => {
     if (faceOn) void faceIdSupport().then(setFace);
   }, [faceOn]);
@@ -273,14 +281,15 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
     if (busy) return;
     const m = mainnetRef.current;
     if (!m) return; // the Face ID button only shows once the module is loaded
-    // navigator.credentials.get() runs synchronously inside this call, still within the tap.
-    const call = m.unlockWithFaceIdNow();
+    // Telegram: the native biometric prompt. Safari: navigator.credentials.get() runs
+    // synchronously inside this call, still within the tap.
+    const call = tgFaceOn ? m.unlockWithTelegramFaceIdNow() : m.unlockWithFaceIdNow();
     setBusy("face");
     setError(null);
     void call.then(
       () => setBusy(null),
       (err: unknown) => {
-        setError(faceIdErrText(err));
+        setError(tgFaceOn && err instanceof Error ? err.message : faceIdErrText(err));
         setBusy(null);
       },
     );
@@ -300,7 +309,8 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
           ? `One password unlocks all your mainnet wallets. It locks again after 15 minutes without use.`
           : `Unlock ${shortAddr(info.address)} to ${purpose}. It locks again after 15 minutes without use.`;
   const label = stage === "set" ? `Password for ${info.name}` : stage === "old" ? `Old password for ${info.name}` : "SolPortal password";
-  const faceReady = stage === "unlock" && faceOn;
+  const faceReady = stage === "unlock" && (faceOn || tgFaceOn);
+  const tgLabel = bio ? biometricLabel(bio.type) : "Face ID";
 
   if (recovering && stage !== "old") {
     return (
@@ -330,12 +340,13 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
             <button
               type="button"
               onClick={faceUnlock}
-              disabled={busy !== null || face?.ok === false}
-              className="flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] px-4 text-base font-semibold text-[#15130f] disabled:opacity-45"
+              disabled={busy !== null || (!tgFaceOn && face?.ok === false)}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-control bg-[#e0b86a] px-4 text-base font-bold text-[#15130f] disabled:opacity-45"
             >
-              <ScanFace className="size-5" aria-hidden /> {busy === "face" ? "Waiting for Face ID…" : "Unlock with Face ID"}
+              {tgFaceOn && bio?.type === "finger" ? <Fingerprint className="size-5" aria-hidden /> : <ScanFace className="size-5" aria-hidden />}{" "}
+              {busy === "face" ? `Waiting for ${tgFaceOn ? tgLabel : "Face ID"}…` : `Unlock with ${tgFaceOn ? tgLabel : "Face ID"}`}
             </button>
-            {face?.ok === false ? <p className="mt-1.5 text-xs text-muted">{face.reason}</p> : null}
+            {!tgFaceOn && face?.ok === false ? <p className="mt-1.5 text-xs text-muted">{face.reason}</p> : null}
             <p className="mt-3 text-center text-[11px] tracking-wide text-muted uppercase">or use your password</p>
           </div>
         ) : null}

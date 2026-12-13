@@ -132,7 +132,10 @@
     if (eventData === undefined) {
       eventData = '';
     }
-    console.log('[Telegram.WebView] > postEvent', eventType, eventData);
+    // SolPortal: biometry payloads carry the device secret; never log them.
+    if (String(eventType).indexOf('biometry') === -1) {
+      console.log('[Telegram.WebView] > postEvent', eventType, eventData);
+    }
 
     if (window.TelegramWebviewProxy !== undefined) {
       TelegramWebviewProxy.postEvent(eventType, JSON.stringify(eventData));
@@ -159,7 +162,10 @@
   };
 
   function receiveEvent(eventType, eventData) {
-    console.log('[Telegram.WebView] < receiveEvent', eventType, eventData);
+    // SolPortal: biometry payloads carry the device secret; never log them.
+    if (String(eventType).indexOf('biometry') === -1) {
+      console.log('[Telegram.WebView] < receiveEvent', eventType, eventData);
+    }
     callEventCallbacks(eventType, function(callback) {
       callback(eventType, eventData);
     });
@@ -1907,7 +1913,7 @@
       }
       token = token || '';
       if (token.length > 1024) {
-        console.error('[Telegram.WebApp] Token is too long', token);
+        console.error('[Telegram.WebApp] Token is too long'); // SolPortal: token redacted
         throw Error('WebAppBiometricManagerTokenInvalid');
       }
       checkInit();

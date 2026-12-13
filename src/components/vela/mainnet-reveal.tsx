@@ -411,7 +411,7 @@ export function ChangePasswordCard({ keyring }: { keyring: boolean }) {
           {busy ? "Saving…" : "Save"}
         </PrimaryButton>
       </div>
-      <p className="mt-2 text-[11px] text-pretty text-muted">Unlocks every wallet on this device. Face ID stays on. Old per-wallet backup copies keep their old passwords.</p>
+      <p className="mt-2 text-[11px] text-pretty text-muted">Unlocks every wallet on this device. Safari Face ID stays on; Telegram Face ID turns off and can be turned back on after. Old per-wallet backup copies keep their old passwords.</p>
     </form>
   );
 }
