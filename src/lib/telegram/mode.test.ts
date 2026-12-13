@@ -51,7 +51,6 @@ const ALL_ROUTES: MoreRoute[] = [
   "sites",
   "pro",
   "security",
-  "blueprint",
   "collectibles",
   "watch",
   "support",
@@ -128,7 +127,7 @@ describe("telegram mode visibility", () => {
     for (const r of allowed) assert.equal(moreRouteAllowed(r, true), true, r);
     // Not a denylist: pages outside the allowlist stay shut even when nothing names them as hidden.
     for (const r of ALL_ROUTES.filter((route) => !allowed.includes(route))) assert.equal(moreRouteAllowed(r, true), false, r);
-    for (const r of ["devnet", "activity", "buy", "sites", "pro", "blueprint", "collectibles", "watch", "revenue", "rewards", "claim-links", "invite"] as const) {
+    for (const r of ["devnet", "activity", "buy", "sites", "pro", "collectibles", "watch", "revenue", "rewards", "claim-links", "invite"] as const) {
       assert.equal(moreRouteAllowed(r, true), false, r);
     }
   });

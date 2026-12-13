@@ -79,7 +79,6 @@ export type MoreRoute =
   | "sites"
   | "pro"
   | "security"
-  | "blueprint"
   | "collectibles"
   | "watch"
   | "support"

@@ -19,7 +19,7 @@ describe("Solana web More lists each destination once, by job", () => {
     for (const title of [
       "Wallet X-ray", "Token Check", "Survival Radar", "Wallet Wrapped 2026", "Incinerator for Phantom & Solflare",
       "Activity", "Collectibles", "Claim links", "Invite friends", "Watch a wallet", "Connected sites",
-      "Stake", "Buy crypto", "Support chat", "SolPortal guide", "Flight manual", "About SolPortal",
+      "Stake", "Buy crypto", "Support chat", "SolPortal guide", "About SolPortal",
       "Recovery & security", "Manage wallets", "Card style", "Practice mode (test SOL)", "Revenue", "Erase demo wallet",
     ]) assert.equal(count(root, `title="${title}"`), 1, title);
     // Profile card, socials and legal links stay.
@@ -31,7 +31,7 @@ describe("Solana web More lists each destination once, by job", () => {
   });
 
   it("keeps the same handler or route, once, for each moved destination", () => {
-    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "blueprint", "security", "revenue"])
+    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "security", "revenue"])
       assert.equal(count(root, `setMore("${route}")`), 1, route);
     for (const path of ["/xray", "/token-check", "/survival-radar", "/wrapped", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
