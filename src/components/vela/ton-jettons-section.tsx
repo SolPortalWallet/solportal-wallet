@@ -23,12 +23,10 @@ export function useTonJettons(address: string | null, refreshKey: string, ready:
     if (!address || !ready) return;
     const ctrl = new AbortController();
     const k = `${address}|${refreshKey}`;
-    // Collapsed and non-essential, so it goes last. A fixed 3.5 s delay was
-    // not last: a graph retrying under anonymous Toncenter's ~1 rps window
-    // was still running when these four paced calls started stealing it
-    // (phone, 2026-12-13). Home opens this gate only once the graph has
-    // settled for this refresh, and latches it, so a later pill fetch never
-    // aborts or repeats this read. One second clears the window first.
+    // Collapsed and non-essential, so it goes last. Home opens this gate only
+    // once balance/history/USDT have settled for this refresh (or a bounded
+    // wait passes); one second clears anonymous Toncenter's ~1 rps window
+    // first. No interval: once per address/refresh.
     const timer = window.setTimeout(() => {
       void fetchTonJettons(address, ctrl.signal).then(
         (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),

@@ -23,8 +23,6 @@ import { TonConnectApps } from "@/components/vela/ton-connect-apps";
 import { fetchUsdtWallet, type UsdtWallet } from "@/lib/vela/ton-jetton-client";
 import { TonHomeBanners } from "@/components/vela/explore-banners";
 import { TonJettonsSection, useTonJettons } from "@/components/vela/ton-jettons-section";
-import { TonBalanceChart, useTonBalanceGraph } from "@/components/vela/ton-balance-graph";
-import { formatUsd } from "@/lib/telegram/ton-balance-graph";
 import { TonHomeMarket } from "@/components/vela/telegram-market";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-switcher";
@@ -52,7 +50,7 @@ function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButt
  * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
- * opens Card style, the one sheet Telegram allows), and like the Solana card the wallet-value graph (TON + official USDT only, not profit) is drawn inside it: dollar value, change line, TON amount, line over the artwork, range pills. No honest dollar value (loading, unavailable) leaves TON as the big number; no Solana balance. Locked, loading and private-key wallets get no card at all, so no
+ * opens Card style, the one sheet Telegram allows). No wallet-value graph for now (Joe, 2026-12-13): the card is the compact no-chart layout, GRAM is the big number, and Home makes no balance-history request at all — that route's worst-case 14 Toncenter units were over half of a cold Home. The server route stays dormant. No Solana balance. Locked, loading and private-key wallets get no card at all, so no
  * balance or address is drawn before the wallet is unlocked and has a TON address.
  */
 export function TonHome() {
@@ -94,31 +92,24 @@ export function TonHome() {
   const txs = history?.key === key ? history.txs : undefined;
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
   // Toncenter pacing is per server request, so fixed client delays still let
-  // this screen's own routes collide keyless (~1 rps): graph at 1.2 s inside
-  // balance/history/USDT retries, jettons at 3.5 s inside the graph's
-  // (phone, 2026-12-13: 0 GRAM loaded, graph unavailable). Sequence them
-  // instead, budget-neutral: first reads, then graph, then jettons. The
-  // graph gate is bounded — a stalled first read cannot hold it forever —
-  // and the jettons gate latches per refresh, so a later graph pill fetch
-  // never aborts or repeats the jettons read. Shared egress and the
-  // per-IP budget can still refuse; that stays honest unavailable + Retry.
-  const [graphGateTimedOut, setGraphGateTimedOut] = useState<string | null>(null);
+  // this screen's own routes collide keyless (~1 rps). Sequence them instead:
+  // balance/history/USDT first, then jettons. The gate is bounded — a stalled
+  // first read cannot hold jettons forever. Nothing here polls: these effects
+  // run once per address/refresh (checked 2026-12-13 after repeated production
+  // requests in the logs; a single mount has no interval or retry loop, so
+  // repeats mean remounts, reloads or other clients). Shared budgets can
+  // still refuse; that stays honest unavailable, never hidden.
+  const [jettonsGateTimedOut, setJettonsGateTimedOut] = useState<string | null>(null);
   useEffect(() => {
     if (!ton) return;
     const k = key;
-    const timer = window.setTimeout(() => setGraphGateTimedOut(k), 8_000);
+    const timer = window.setTimeout(() => setJettonsGateTimedOut(k), 8_000);
     return () => window.clearTimeout(timer);
   }, [ton, key]);
   const firstReadsSettled = bal !== undefined && txs !== undefined && usdtWallet !== undefined;
   const loading = Boolean(ton) && (bal === undefined || txs === undefined);
 
   const tonAmount = bal === undefined ? "…" : bal === null ? "— GRAM" : `${bal} GRAM`;
-  // Wallet-value graph for the card; no address (locked, private key) means no fetch.
-  const graph = useTonBalanceGraph(ton, String(refresh), firstReadsSettled || graphGateTimedOut === key);
-  const [graphSettledKey, setGraphSettledKey] = useState<string | null>(null);
-  useEffect(() => {
-    if (ton && graph.status !== "loading") setGraphSettledKey(key);
-  }, [ton, graph.status, key]);
   // Tradable jettons are ordinary Market rows below (Joe, 2026-12-13: no
   // plain Home boxes, no Show buttons, no prices-only rows). Holdings add
   // no automatic Toncenter read: USDT is the contract read above, the rest
@@ -126,7 +117,7 @@ export function TonHome() {
   // fetch (display only; signing re-reads the pinned contract).
   // Auto-reading contracts on mount is
   // what broke the per-IP budget (review 2026-12-13), and it stays out.
-  const jettons = useTonJettons(ton, String(refresh), graphSettledKey === key);
+  const jettons = useTonJettons(ton, String(refresh), firstReadsSettled || jettonsGateTimedOut === key);
   // Proven non-zero only: a zero or unknown balance draws no holding line
   // and is never claimed as zero. An unknown USDT read still keeps the Send
   // path in its Market sheet, where the panel re-reads the contract fresh.
@@ -134,7 +125,6 @@ export function TonHome() {
     ...(jettons?.pinned ?? {}),
     ...(usdtWallet && BigInt(usdtWallet.units) > 0n ? { usdt: usdtWallet.units } : {}),
   };
-  const amount = graph.valueUsd !== null ? formatUsd(graph.valueUsd) : tonAmount;
   const refreshButton = (
     <button
       type="button"
@@ -212,26 +202,15 @@ export function TonHome() {
               </span>
             }
             amount={
-              <span className={balanceCardAmountClass(amount)} data-testid={graph.valueUsd !== null ? "ton-balance-value" : "ton-balance"}>
-                {amount}
+              <span className={balanceCardAmountClass(tonAmount)} data-testid="ton-balance">
+                {tonAmount}
               </span>
             }
-            change={graph.change}
-            chart={(theme) => <TonBalanceChart graph={graph} theme={theme} />}
+            change={null}
             footer={
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs tabular-nums opacity-80">
-                {graph.valueUsd !== null ? (
-                  <>
-                    <span data-testid="ton-balance">{tonAmount}</span>
-                    {refreshButton}
-                    <span>Wallet v4R2</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Wallet v4R2</span>
-                    {refreshButton}
-                  </>
-                )}
+                <span>Wallet v4R2</span>
+                {refreshButton}
               </div>
             }
           />

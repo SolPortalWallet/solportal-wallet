@@ -104,10 +104,10 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * by every Toncenter route, so switching routes or tiers buys nothing. The
  * defaults are fractions of the shared budget, not new upstream facts: a third
  * of the minute (60 of 180, audit 2026-12-12: two IPs could spend the old
- * half-share minute; review 2026-12-13: an uncached cold Home is 27 units
+ * half-share minute; review 2026-12-13: an uncached cold Home is 13 units since the wallet graph (14) was removed from Home,
  * with pinned display balances riding the jettons read and history capped at three coins, and cold Home + trade prepare +
- * execute + one charged retry is 57 of 60, tested against TONCENTER_COST — one
- * person still fits, with little to spare) and a twentieth
+ * execute + one charged retry is 43 of 60, tested against TONCENTER_COST — one
+ * person fits with room) and a twentieth
  * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs. Tune with
  * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
  * the normalised IP the route limits already use — no address, no tracking.
@@ -138,8 +138,8 @@ export const TONCENTER_COST = {
   retry: 1,
   jettonCheck: 2,
   nfts: 1,
-  tonXrayCore: 2, // account + jetton wallets, 0 retries (cold Home 27 + 2 + prepare 16 + execute 13 + retry 1 = 59/60)
-  tonXrayActivity: 1, // tap-only; core + activity in that minute = 60/60 exactly, more reads busy
+  tonXrayCore: 2, // account + jetton wallets, 0 retries
+  tonXrayActivity: 1, // tap-only
 } as const;
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;

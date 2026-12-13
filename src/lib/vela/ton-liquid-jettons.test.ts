@@ -461,30 +461,30 @@ describe("client, balance action, market", () => {
     // read for them here. Confirm polls are after the broadcast; a denied
     // poll reads pending and polls again, it cannot unsend or mislabel it.
     const c = TONCENTER_COST;
+    // No wallet graph on Home for now (2026-12-13): its 14 worst-case units
+    // are not spent on mount/refresh; the dormant route still charges them.
     const home = c.chainBalance + c.history + c.jettonWallet /* USDT */ +
-      (c.jettonsBase + JETTON_HISTORY_IDS.length) + c.balanceGraphDay;
+      (c.jettonsBase + JETTON_HISTORY_IDS.length);
     const prepare = c.state + c.jettonWallet + dedustQuoteCost({ cache: new Map() }, 1_700_000_000_000, "not");
     const execute = c.state + c.jettonWallet + c.dedustQuoteWarm + c.fee + c.broadcast;
     const perIp = toncenterBudgetOps("send", 1, {}, "203.0.113.7")
       .find((o) => o.key === "upstream:toncenter:ip:203.0.113.7" && o.windowMs === 60_000)!;
-    assert.equal(home, 27); // #218: chainBalance charges 3 (call + two retries), not 1
+    assert.equal(home, 13); // balance 3 + history 3 + USDT 3 + jettons 4; graph 14 removed
     assert.equal(prepare, 16);
     assert.equal(execute, 13);
-    assert.equal(home + prepare + execute + c.retry, 57);
+    assert.equal(home + prepare + execute + c.retry, 43);
+    assert.ok(4 * home <= perIp.limit, "four uncached cold Homes fit one per-IP minute");
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
     // Eight pins, same cold Home: history stays three coins and holdings
-    // ride the wallets answer. The whole registry as history would break it.
+    // ride the wallets answer. 
     assert.equal(PINNED_JETTONS.length, 8);
     assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
-    assert.ok(home + (PINNED_JETTONS.length - JETTON_HISTORY_IDS.length) + prepare + execute + c.retry > perIp.limit);
-    // TON X-ray: core fits that minute, tap-only activity fills it exactly,
-    // and collectibles on top is over (that read says busy, never fakes data).
-    assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 59);
-    assert.equal(home + c.tonXrayCore + c.tonXrayActivity + prepare + execute + c.retry, perIp.limit);
-    assert.ok(home + c.tonXrayCore + c.tonXrayActivity + c.nfts + prepare + execute + c.retry > perIp.limit);
-    // The old auto-read of both rows is exactly what broke it.
-    assert.ok(home + 2 * c.jettonWallet + prepare + execute + c.retry > perIp.limit);
+    // TON X-ray and collectibles now fit that same minute too.
+    assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 45);
+    assert.ok(home + c.tonXrayCore + c.tonXrayActivity + c.nfts + prepare + execute + c.retry <= perIp.limit);
+    // Restoring the graph would put cold Home back to 27 and the trade minute to 57.
+    assert.equal(home + c.balanceGraphDay, 27);
     for (const [file, names] of [
       ["./chain-balance.server.ts", ["chainBalance"]],
       ["./ton-history.server.ts", ["history"]],
