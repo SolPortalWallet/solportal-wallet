@@ -71,7 +71,7 @@ import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/ve
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
-import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { incineratorBackRoute, moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
 
@@ -704,14 +704,15 @@ function SubPage({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** Mainnet Incinerator as its own page, opened from the Mainnet Wallet. Back returns to the wallet. */
+/** Mainnet Incinerator as its own page. Back goes to Tools for Solana in Telegram, the Mainnet Wallet on web (mode.ts). */
 function IncineratorPage() {
   const setMore = useVela((state) => state.setMore);
+  const telegram = useTelegramMode();
   // Telegram mode: no "Using Phantom or Solflare?" (it connects an outside wallet).
   const show = useVisibility();
   return (
     <div>
-      <PageBar title="Incinerator" onBack={() => setMore("mainnet")} />
+      <PageBar title="Incinerator" onBack={() => setMore(incineratorBackRoute(telegram))} />
       <div className="px-5 pb-8">
         <IncineratorCard />
         {show.externalIncinerator ? (
