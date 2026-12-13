@@ -89,7 +89,7 @@ import { TON_NO_PHRASE_NOTE, telegramPrivateKeyWallet, useTelegramMode, useVisib
 import { OutLink } from "@/components/vela/out-link";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { mainnetWalletNotes, solanaReceiveChains } from "@/components/vela/mainnet-wallet-text";
-import type { XchainDestination } from "@/lib/vela/xchain-targets";
+import { xchainInitialDirection, type XchainDestination, type XchainDirection } from "@/lib/vela/xchain-targets";
 import { useMarket } from "@/lib/vela/use-market";
 import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -1174,25 +1174,29 @@ function WalletScreen({
   // A coin on another chain tapped in the Swap token picker lands here: open Swap to other chains on that coin.
   const xchainTarget = useVela((state) => state.xchainTarget);
   const xchainReturn = useVela((state) => state.xchainReturn);
+  const xchainDirection = useVela((state) => state.xchainDirection);
   const clearXchainTarget = useVela((state) => state.clearXchainTarget);
   const [gramTarget, setGramTarget] = useState<XchainDestination | undefined>(undefined);
   // Who opened the panel. The TON Home banner and Assets switch the screen under it to this
   // wallet, so without this, Cancel stranded the user here with no banners. A submitted swap
   // is saved locally before sending (Recent swaps), so closing at any stage can go back safely.
   const [gramReturn, setGramReturn] = useState<XchainReturn | null>(null);
+  const [gramDirection, setGramDirection] = useState<XchainDirection | null>(null);
   useEffect(() => {
     if (!xchainTarget) return;
     setSending(false);
     setShowQr(false);
     setGramTarget(xchainTarget);
     setGramReturn(xchainReturn);
+    setGramDirection(xchainDirection);
     setGram(true);
     clearXchainTarget();
-  }, [xchainTarget, xchainReturn, clearXchainTarget]);
+  }, [xchainTarget, xchainReturn, xchainDirection, clearXchainTarget]);
   const closeGram = useCallback(() => {
     setGram(false);
     const back = xchainReturnNavigation(gramReturn);
     setGramReturn(null);
+    setGramDirection(null);
     if (back) useVela.setState(back);
   }, [gramReturn]);
   // Send / Receive tapped on Home: open it as a sheet over this page; closing it goes back to Home.
@@ -1378,6 +1382,7 @@ function WalletScreen({
               setShowQr(false);
               setGramTarget(undefined);
               setGramReturn(null);
+              setGramDirection(null);
               setGram(true);
             }}
             aria-expanded={gram}
@@ -1439,13 +1444,15 @@ function WalletScreen({
         ) : null}
 
         {gram ? (
-          <Overlay label={telegram ? "SOL → GRAM" : "Swap to other chains"} surface="plain" onClose={closeGram}>
+          <Overlay label={telegram ? (xchainInitialDirection({ tonOnly: true, targetId: gramTarget?.id, requested: gramDirection }) === "ton_to_sol" ? "GRAM → SOL" : "SOL → GRAM") : "Swap to other chains"} surface="plain" onClose={closeGram}>
             <SolToGramPanel
+              key={`${gramTarget?.id ?? "default"}:${gramDirection ?? "forward"}`}
               address={address}
               balance={balance}
               rentMin={rentMin}
               tonOnly={telegram}
               initialTarget={gramTarget}
+              initialDirection={gramDirection}
               onClose={closeGram}
               onDone={() => {
                 void refresh();

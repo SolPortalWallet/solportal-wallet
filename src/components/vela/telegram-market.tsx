@@ -51,13 +51,14 @@ import { destinationForTarget } from "@/lib/vela/xchain-targets";
 // TON address, which lives in the keystore chunk that must stay out of the
 // startup graph (scripts/key-bundle.test.mjs). Prices and charts need no keys.
 const PinnedCoinTrade = lazyWithReload(() => import("@/components/vela/ton-coin-trade"));
+const TonGramActions = lazyWithReload(() => import("@/components/vela/ton-gram-actions"));
 
 /**
  * Telegram Market, separate from the web's multichain board (which is unchanged).
  * The Market tab is TON only; the Solana list is reached from Tools for Solana. Rules live in
  * lib/telegram/market.ts: TON is GRAM plus the tradable pins only, no links out.
- * Prices are public, so locked and private-key wallets can read them; native TON
- * taps go to TON Home, which already shows unlock or the no-phrase note.
+ * Prices are public, so locked and private-key wallets can read them; native
+ * GRAM opens its own coin screen, where those wallets stay prices-only.
  */
 
 type Feed = { coins: MarketCoin[]; stale?: boolean; unavailable?: boolean; sources?: string[]; updatedAt?: number; sparks?: Record<string, SparkPoint[]> };
@@ -317,7 +318,6 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
-  const setTabNav = useVela((s) => s.setTab);
   const openSwap = useVela((s) => s.openSwap);
   const openXchain = useVela((s) => s.openXchain);
   const net = useWalletNetwork();
@@ -360,8 +360,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
   function open(coin: MarketCoin) {
     const action = telegramMarketAction(coin);
-    if (action === "ton-home") setTabNav("home");
-    else if (action === "read-only") setReadOnly(coin);
+    if (action === "ton-gram" || action === "read-only") setReadOnly(coin);
     else if (action === "solana-swap" && coin.address) {
       writePreference("mainnet");
       openSwap({
@@ -518,7 +517,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
         </button>
       ) : null}
 
-      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} /> : null}
+      {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
+        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetProvenTonBalances} />
+        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} />) : null}
     </div>
   );
 }
@@ -642,6 +643,73 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
 }
 
 /**
+ * Native GRAM, a coin screen like the jettons (Joe, 2026-12-13: it went
+ * straight to a Receive QR from before trading existed). The headline
+ * price is the feed's real native price or an honest unavailable; the
+ * chart is GRAM itself in the pinned DeDust GRAM/USDT pool, decided by
+ * the server from the local "gram" id only. Balance is Home-proven only,
+ * unknown never 0, and opening the screen reads no Toncenter and quotes
+ * nothing. Actions are lazy and gated in ton-gram-actions.tsx.
+ */
+function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDone }: {
+  coin: MarketCoin;
+  onClose: () => void;
+  gramBalance?: string | null;
+  usdtUnits?: string | null;
+  returnTo: "market" | "ton-home";
+  onTradeDone?: () => void;
+}) {
+  const change = coin.change24hPct;
+  const provenGram = typeof gramBalance === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(gramBalance) ? gramBalance : null;
+  return (
+    <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="GRAM" onClick={onClose}>
+      <div
+        className="max-h-[96dvh] w-full overflow-y-auto rounded-t-[24px] border-t border-[#e0b86a]/50 bg-bg px-4 pt-3"
+        onClick={(event) => event.stopPropagation()}
+        data-testid="ton-gram-screen"
+      >
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
+        <div className="flex items-center gap-3">
+          <button type="button" aria-label="Close" onClick={onClose} className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-surface text-muted">
+            <X className="size-5" aria-hidden />
+          </button>
+          <CoinMark symbol="GRAM" src={telegramCoinLogo(coin)} />
+          <div className="min-w-0 flex-1">
+            <h2 className="truncate text-xl font-semibold">Gram <span className="text-sm font-bold text-[#e0b86a]">GRAM</span></h2>
+            <p className="truncate text-[11px] font-bold tracking-widest text-muted uppercase">Native coin · TON network</p>
+          </div>
+        </div>
+        <p className="mt-4 text-[40px] leading-none font-semibold tabular-nums" data-testid="ton-gram-price">
+          {coin.priceUsd === null ? "Price unavailable" : telegramPriceText(coin.priceUsd)}
+        </p>
+        <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
+          {change === null ? "— 24h" : `${change >= 0 ? "↗ +" : "↘ "}${change.toFixed(2)}% 24h`}
+        </p>
+        <div className="mt-3">
+          <TonCoinChart coinId="gram" />
+        </div>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="ton-gram-balance">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Balance</p>
+            <p className="mt-1 truncate text-base font-semibold tabular-nums">{provenGram !== null ? `${provenGram} GRAM` : "Unknown here"}</p>
+          </div>
+          <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid="ton-gram-network">
+            <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">Network</p>
+            <p className="mt-1 truncate text-base font-semibold">TON</p>
+          </div>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-muted">
+          GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart is GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance Home already proved shows here; anything else stays unknown, never guessed.
+        </p>
+        <Suspense fallback={<p className="mt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm text-muted">Checking your wallet…</p>}>
+          <TonGramActions gramBalance={provenGram} usdtUnits={usdtUnits} returnTo={returnTo} onDone={onTradeDone} onClose={onClose} />
+        </Suspense>
+      </div>
+    </div>
+  );
+}
+
+/**
  * Market under the TON Home banners, like the web Home: header, search, a few coin rows.
  * TON only, from the Market tab's own cached trending feed, fetched only once the section
  * is near the screen. Prices are public, so locked and private-key wallets read them too.
@@ -650,19 +718,19 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
  * Charts are the exact pool's real GeckoTerminal OHLCV, lazy per visible row;
  * no candles means no line. GRAM leads, then all eight tradable jettons
  * (a proven non-zero holding is one gold line on its row; zero or unknown
- * shows nothing) — nine rows, no prices-only dead ends. Native
- * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
+ * shows nothing) — no prices-only dead ends. Native GRAM opens the same
+ * GRAM coin screen as the Market tab; locked and private-key wallets
+ * read its price and chart only.
  */
 export function TonHomeMarket({
-  onNative,
   unlocked = false,
   solAddress = null,
   holdings,
   onSendUsdt,
   gramBalance,
+  usdtUnits,
   onTradeDone,
 }: {
-  onNative?: () => void;
   /** Only an unlocked wallet may show its own SOL row; locked/loading/no wallet pass false. */
   unlocked?: boolean;
   solAddress?: string | null;
@@ -672,6 +740,8 @@ export function TonHomeMarket({
   onSendUsdt?: () => void;
   /** Home's already-proven GRAM balance, for the coin screen; never re-read here. */
   gramBalance?: string | null;
+  /** Home's proven USDT units, including a real zero; unknown stays null. */
+  usdtUnits?: string | null;
   /** Refresh Home after a settled coin-screen trade. */
   onTradeDone?: () => void;
 }) {
@@ -706,9 +776,7 @@ export function TonHomeMarket({
 
   function open(coin: MarketCoin) {
     const action = telegramMarketAction(coin);
-    if (action === "read-only") setReadOnly(coin);
-    else if (action === "ton-home")
-      (onNative ?? (() => window.scrollTo({ top: 0, behavior: "smooth" })))();
+    if (action === "ton-gram" || action === "read-only") setReadOnly(coin);
   }
 
   return (
@@ -855,7 +923,9 @@ export function TonHomeMarket({
           Try again
         </button>
       ) : null}
-      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} /> : null}
+      {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
+        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={gramBalance} usdtUnits={usdtUnits ?? holdings?.usdt ?? null} returnTo="ton-home" onTradeDone={onTradeDone} />
+        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} gramBalance={gramBalance} onTradeDone={onTradeDone} />) : null}
     </section>
   );
 }

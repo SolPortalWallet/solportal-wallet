@@ -10,7 +10,7 @@ import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
-import type { XchainDestination } from "@/lib/vela/xchain-targets";
+import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
 import {
   holdingKeyFor,
@@ -228,6 +228,8 @@ type Ephemeral = {
   xchainTarget: XchainDestination | null;
   /** Screen that opened that panel, so Cancel/close does not strand the user on the Solana wallet. */
   xchainReturn: XchainReturn | null;
+  /** Direction that panel should open in, when the entry named one (GRAM Sell to SOL). Null = forward, as every older entry. The panel re-checks it against its coin and mode. */
+  xchainDirection: XchainDirection | null;
   /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
   mainnetAction: "send" | "receive" | null;
 };
@@ -266,7 +268,7 @@ type Actions = {
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
   /** Open the mainnet wallet's Swap to other chains (Instaswap) panel with this coin selected. */
-  openXchain: (target: XchainDestination, back?: XchainReturn | null) => void;
+  openXchain: (target: XchainDestination, back?: XchainReturn | null, direction?: XchainDirection | null) => void;
   clearXchainTarget: () => void;
   openMainnetAction: (action: "send" | "receive") => void;
   clearMainnetAction: () => void;
@@ -436,6 +438,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       swapPrefill: null,
       xchainTarget: null,
       xchainReturn: null,
+      xchainDirection: null,
       mainnetAction: null,
 
       setHydrated: (hydrated) => set({ hydrated }),
@@ -921,8 +924,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         });
       },
       clearSwapPrefill: () => set({ swapPrefill: null }),
-      openXchain: (target, back = null) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target, xchainReturn: back }),
-      clearXchainTarget: () => set({ xchainTarget: null, xchainReturn: null }),
+      openXchain: (target, back = null, direction = null) => set({ tab: "more", more: "mainnet", sheet: null, xchainTarget: target, xchainReturn: back, xchainDirection: direction }),
+      clearXchainTarget: () => set({ xchainTarget: null, xchainReturn: null, xchainDirection: null }),
       openMainnetAction: (action) => set({ tab: "more", more: "mainnet", sheet: null, mainnetAction: action }),
       clearMainnetAction: () => set({ mainnetAction: null }),
 

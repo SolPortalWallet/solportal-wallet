@@ -48,6 +48,7 @@ export {
   telegramXchainIdAllowed,
   xchainPanelDestination,
   xchainPanelIdAllowed,
+  xchainInitialDirection,
   type AddressKind,
   type XchainChain,
   type XchainChainId,

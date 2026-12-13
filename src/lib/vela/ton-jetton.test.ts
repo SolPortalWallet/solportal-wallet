@@ -220,12 +220,12 @@ describe("executeUsdtTransfer", () => {
 });
 
 describe("Telegram-only gating", () => {
-  it("USDT Send lives only on TON Home (full-screen TonSendScreen), which only Telegram mode renders", async () => {
+  it("TON Send lives only on TON Home and the lazy GRAM actions (full-screen TonSendScreen), both Telegram only", async () => {
     const { readFileSync, readdirSync } = await import("node:fs");
     const home = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
     assert.match(home, /telegram/i);
     const dir = new URL("../../components/vela/", import.meta.url);
     const users = readdirSync(dir).filter((f) => f.endsWith(".tsx") && readFileSync(new URL(f, dir), "utf8").includes("<TonSendScreen"));
-    assert.deepEqual(users.sort(), ["ton-home.tsx"]);
+    assert.deepEqual(users.sort(), ["ton-gram-actions.tsx", "ton-home.tsx"]);
   });
 });

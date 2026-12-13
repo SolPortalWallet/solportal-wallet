@@ -26,6 +26,7 @@ import {
   targetLabel,
   targetsOnChain,
   telegramXchainForwardDestination,
+  xchainInitialDirection,
   validateXchainRecipient,
   type XchainChainId,
   type XchainDirection,
@@ -116,6 +117,7 @@ export function SolToGramPanel({
   balance,
   rentMin,
   initialTarget,
+  initialDirection,
   tonOnly = false,
   onClose,
   onDone,
@@ -125,6 +127,8 @@ export function SolToGramPanel({
   rentMin: number;
   /** Coin to receive; set when opened from the Swap token picker or the Market. Defaults to GRAM on TON. */
   initialTarget?: XchainDestination;
+  /** Direction to open in (GRAM coin screen Sell to SOL). Re-checked below: reverse only ever opens for Telegram native GRAM. */
+  initialDirection?: XchainDirection | null;
   /** Telegram: two-way SOL ↔ GRAM, plus SOL → USDT on TON. No other chain, whatever was handed over. */
   tonOnly?: boolean;
   onClose: () => void;
@@ -135,8 +139,10 @@ export function SolToGramPanel({
   // TON-only mode: Telegram canonicalises to ton.ton | ton.usdt. Memoised because the quote and
   // minimum effects key on it — a fresh object every render would re-quote in a loop.
   const target = useMemo(() => (tonOnly ? telegramXchainForwardDestination(picked) : picked), [picked, tonOnly]);
-  /** Telegram only; the web panel only ever runs forward. */
-  const [direction, setDirection] = useState<XchainDirection>("sol_to_other");
+  /** Telegram only; the web panel only ever runs forward. The opening direction reads the RAW pick, not the canonicalised target, so another chain's intent cannot become native GRAM reverse by canonicalisation. */
+  const [direction, setDirection] = useState<XchainDirection>(() =>
+    xchainInitialDirection({ tonOnly, targetId: picked.id, requested: initialDirection }),
+  );
   const reverse = tonOnly && direction === "ton_to_sol";
   /** The reverse panel has an order or a send under way: flip and the dropdown stay hidden. */
   const [reverseLocked, setReverseLocked] = useState(false);

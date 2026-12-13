@@ -54,7 +54,7 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
     assert.equal(h.match(/setSendOpen\(/g)?.length, 3, "two entries + one close");
   });
 
-  it("the Market tab's coin sheet is not given a Send entry (only Home's Market section has one)", () => {
+  it("the Market tab's USDT coin sheet is not given a Send entry (GRAM actions own their gated Send)", () => {
     const m = market();
     assert.equal(m.match(/onSendUsdt=\{onSendUsdt\}/g)?.length, 1, "only TonHomeMarket forwards onSendUsdt");
     assert.match(m, /<JettonSheet coin=\{readOnly\} onClose=\{\(\) => setReadOnly\(null\)\} holdings=\{proven\?\.holdings\} gramBalance/);
@@ -107,7 +107,7 @@ describe("cancel/back returns to where Send opened", () => {
 });
 
 describe("locked and private-key wallets get no Send entry", () => {
-  it("both entries live only in Home's ready branch; the locked / private-key Market gets no onSendUsdt", () => {
+  it("Home entries live only in its ready branch; the locked / private-key Market gets no onSendUsdt", () => {
     const h = home();
     const readyStart = h.indexOf(") : (\n        <>\n          <BalanceCard");
     const readyEnd = h.indexOf('{state === "locked" || state === "no-phrase" ? (');

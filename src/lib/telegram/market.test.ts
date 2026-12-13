@@ -65,9 +65,9 @@ describe("telegram market", () => {
     assert.deepEqual(rows.slice(1).map((c) => c.address), TRADABLE_JETTONS.map((e) => e.master));
     assert.ok(!rows.some((c) => c.address === "EQusdt"), "copycat USDT is not a row at all");
     assert.ok(rows.every((c) => c.network === "ton" && c.xchainTarget === null));
-    // Every token row trades by identity; GRAM goes Home, never a dead end.
+    // Every token row trades by identity; GRAM gets its own coin screen, never a dead end.
     assert.ok(rows.slice(1).every((c) => tradableJettonIdForCoin(c) !== null));
-    assert.equal(telegramMarketAction(rows[0]!), "ton-home");
+    assert.equal(telegramMarketAction(rows[0]!), "ton-gram");
   });
 
   it("Solana list is Solana only and only opens in Telegram, under Assets", () => {
@@ -77,7 +77,7 @@ describe("telegram market", () => {
     assert.equal(telegramVisibility(true).homeBanners, false);
   });
 
-  it("unpinned copy is plain; native TON goes Home; Solana opens the in-app swap", () => {
+  it("unpinned copy is plain; native GRAM opens its coin screen; Solana opens the in-app swap", () => {
     assert.equal(telegramMarketAction(usdtTon), "read-only");
     assert.match(JETTON_READ_ONLY_COPY, /isn't in SolPortal's tradable list/);
     assert.equal(jettonSheetCopy(coin({ address: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", symbol: "USDT" })), USDT_SHEET_COPY);
@@ -85,16 +85,16 @@ describe("telegram market", () => {
     assert.match(USDT_SHEET_COPY, /SOL → USDT/);
     assert.equal(jettonSheetCopy(usdtTon), JETTON_READ_ONLY_COPY); // copycat symbol, wrong contract
     assert.doesNotMatch(JETTON_READ_ONLY_COPY, /doesn't hold or swap TON tokens/);
-    assert.equal(telegramMarketAction(ton), "ton-home");
+    assert.equal(telegramMarketAction(ton), "ton-gram");
     assert.equal(telegramMarketAction(coin({ network: "sol", address: "Mint1" })), "solana-swap");
     assert.equal(telegramMarketAction(coin({ network: "eth", address: "0x1" })), "none");
   });
 
-  it("locked and private-key wallets still read public prices; native tap lands on TON Home's own states", () => {
+  it("locked and private-key wallets still read public prices; native tap opens the prices-only GRAM screen", () => {
     for (const kind of ["ok", "locked", "no-phrase"] as const) {
       assert.ok(tonWalletState(kind));
       assert.equal(telegramMarketCoins(mixed, "ton").length, 12);
-      assert.equal(telegramMarketAction(ton), "ton-home");
+      assert.equal(telegramMarketAction(ton), "ton-gram");
     }
   });
 

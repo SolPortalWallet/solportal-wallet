@@ -23,6 +23,7 @@ import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/li
 import { tonTransferInFlight, type TonTransferPhase } from "@/lib/vela/ton-send-client";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { tradeCapError, tradeQuickAmounts } from "@/lib/telegram/market";
+import { gramUsdtCopy } from "@/lib/telegram/gram-screen";
 import { AmountKeypad } from "@/components/vela/amount-keypad";
 import { keypadAmount } from "@/lib/telegram/keypad";
 
@@ -48,7 +49,7 @@ function RiskNote({ entry }: { entry: TradableJetton }) {
   );
 }
 
-export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false, initialDirection }: {
+export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, holdingUnits, embedded = false, initialDirection, gramPerspective = false }: {
   from: string;
   onDone: () => void;
   initialJettonId?: TradableJettonId;
@@ -60,9 +61,15 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   embedded?: boolean;
   /** Sticky Buy/Sell on the coin screen opens this exact direction; Home defaults to buy. */
   initialDirection?: DedustDirection;
+  /** Native GRAM screen words for the pinned USDT route. Copy only; ignored for every other coin or venue. */
+  gramPerspective?: boolean;
 }) {
   const entry = tradableJetton(initialJettonId) ?? TRADABLE_JETTONS[0]!;
   const venue = entry.venue === "stonfi" ? "STON.fi" : "DeDust";
+  // Words only, and only where they are true: the GRAM screen's pinned
+  // USDT DeDust route. Direction, quote, caps, guards and signer below
+  // are the same code the USDT coin screen runs.
+  const gramWords = gramPerspective && entry.id === "usdt" && entry.venue === "dedust";
   const PHASE_TEXT = phaseText(venue);
   const [direction, setDirection] = useState<DedustDirection>(initialDirection ?? "TON_TO_JETTON");
   const [amount, setAmount] = useState("");
@@ -116,7 +123,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
     const e = tradableJetton(review.jettonId) ?? entry;
     return (
       <div className="pb-2" data-testid="ton-trade-review">
-        <h2 className="text-lg font-semibold">Review {review.direction === "TON_TO_JETTON" ? "buy" : "sell"} · {e.symbol}</h2>
+        <h2 className="text-lg font-semibold">{gramWords ? gramUsdtCopy(review.direction).review : `Review ${review.direction === "TON_TO_JETTON" ? "buy" : "sell"} · ${e.symbol}`}</h2>
         <dl className="mt-3 space-y-2 text-sm">
           <div><dt className="text-xs text-muted">You pay</dt><dd className="font-semibold">{fmtIn(e, review.direction, q.amountIn)}</dd></div>
           <div><dt className="text-xs text-muted">Estimated receive</dt><dd className="font-semibold">{fmtOut(e, review.direction, q.amountOut)}</dd></div>
@@ -127,6 +134,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           </>) : (
             <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
           )}
+          {gramWords ? <div><dt className="text-xs text-muted">SolPortal fee</dt><dd>$0 — DeDust pays SolPortal nothing on this trade.</dd></div> : null}
           <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? (e.venue === "stonfi" ? "0.31 GRAM" : "0.25 GRAM") : "0.3 GRAM"} for {venue} gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
           <div><dt className="text-xs text-muted">Where</dt><dd>Pinned {venue} GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
           <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="font-mono text-[10px] break-all">{e.master}</dd></div>
@@ -134,7 +142,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         </dl>
         {review.direction === "TON_TO_JETTON" ? <RiskNote entry={e} /> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-        <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void trade()}>{busy ?? (review.direction === "TON_TO_JETTON" ? "Confirm buy" : "Confirm sell")}</PrimaryButton>
+        <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void trade()}>{busy ?? (gramWords ? gramUsdtCopy(review.direction).confirm : review.direction === "TON_TO_JETTON" ? "Confirm buy" : "Confirm sell")}</PrimaryButton>
         <GhostButton className="mt-2" disabled={Boolean(busy)} onClick={() => setReview(null)}>Back</GhostButton>
       </div>
     );
@@ -149,14 +157,17 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   return (
     <div className="pb-2" data-testid="ton-trade-form">
       {embedded ? null : <h2 className="text-lg font-semibold">Trade GRAM ↔ {entry.symbol}</h2>}
-      <div className="mt-2 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={`Buy or sell ${entry.symbol}`}>
-        {([["TON_TO_JETTON", `Buy ${entry.symbol}`], ["JETTON_TO_TON", `Sell ${entry.symbol}`]] as const).map(([d, label]) => (
+      <div className="mt-2 grid grid-cols-2 gap-1 rounded-control border border-[#e0b86a]/40 bg-surface p-1" role="tablist" aria-label={gramWords ? "Buy or sell GRAM with USDT" : `Buy or sell ${entry.symbol}`}>
+        {(gramWords
+          ? ([["JETTON_TO_TON", gramUsdtCopy("JETTON_TO_TON").tab], ["TON_TO_JETTON", gramUsdtCopy("TON_TO_JETTON").tab]] as const)
+          : ([["TON_TO_JETTON", `Buy ${entry.symbol}`], ["JETTON_TO_TON", `Sell ${entry.symbol}`]] as const)
+        ).map(([d, label]) => (
           <button
             key={d}
             type="button"
             role="tab"
             aria-selected={direction === d}
-            data-testid={d === "TON_TO_JETTON" ? "ton-trade-buy" : "ton-trade-sell"}
+            data-testid={(gramWords ? d === "JETTON_TO_TON" : d === "TON_TO_JETTON") ? "ton-trade-buy" : "ton-trade-sell"}
             onClick={() => switchTo(d)}
             className={`h-11 rounded-[10px] text-sm font-black ${direction === d ? "bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black" : "text-muted"}`}
           >
@@ -212,7 +223,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         />
       </div>
       <p className="mt-2 text-xs text-muted">
-        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.
+        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.{gramWords ? " SolPortal fee $0." : ""}
       </p>
       {buying ? <RiskNote entry={entry} /> : null}
       <div className="mt-2 flex items-center gap-2">

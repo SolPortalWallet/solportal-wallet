@@ -1,7 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** The coin screen's real chart, original SolPortal dark/engraved-gold style.
- * Candles are the pinned DeDust pool's own GeckoTerminal OHLCV, asked for by
- * local coin id only; 15m on the coin tap, other timeframes only on their
+ * Candles are the pinned pool's own GeckoTerminal OHLCV, asked for by
+ * local coin id only (native GRAM is the pinned USDT pool's quote-token
+ * series, decided server-side); 15m on the coin tap, other timeframes only on their
  * tap, cached on the phone and the server. No interpolation: a thin pool
  * draws the few candles it really traded and says so. No candles is an
  * honest unavailable, never a line from another pool or a % change. */
@@ -17,7 +18,7 @@ const cache = new Map<string, { at: number; candles: CoinCandle[] }>();
 const PLOT_W = 268;
 const PLOT_H = 196;
 
-export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
+export function TonCoinChart({ coinId }: { coinId: TradableJettonId | "gram" }) {
   const [tf, setTf] = useState<CoinTimeframe>("15m");
   const [mode, setMode] = useState<"candles" | "line">("candles");
   const [state, setState] = useState<{ key: string; candles: CoinCandle[]; settled: boolean; busy?: boolean; staleAsOf?: number }>({ key: "", candles: [], settled: false });
@@ -106,7 +107,7 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
         <p className="px-1 pb-1 text-[11px] text-muted" data-testid="ton-coin-chart-stale">Last good chart · {new Date(state.staleAsOf).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Live chart is busy right now.</p>
       ) : null}
       {candles.length > 0 && candles.length < 8 ? (
-        <p className="px-1 pb-1 text-[11px] text-muted" data-testid="ton-coin-chart-sparse">Thin pool — only {candles.length} real candle{candles.length === 1 ? "" : "s"} in this window. Gaps mean no trades, not a flat price.</p>
+        <p className="px-1 pb-1 text-[11px] text-muted" data-testid="ton-coin-chart-sparse">{coinId === "gram" ? "Only" : "Thin pool — only"} {candles.length} real candle{candles.length === 1 ? "" : "s"} in this window. Gaps mean no trades, not a flat price.</p>
       ) : null}
       <div className="mt-1 flex items-center gap-1" >
         <div className="flex flex-1 gap-1 rounded-control border border-line bg-surface p-1" role="group" aria-label="Chart timeframe">
