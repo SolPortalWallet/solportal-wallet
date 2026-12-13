@@ -16,9 +16,9 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.deepEqual([...at].sort((a, b) => a - b), at);
     for (const title of ["TON X-ray", "Jetton Check", "TON Collectibles", "TON contacts", "Tools for Solana"])
       assert.equal(root.match(new RegExp(`title="${title}"`, "g"))?.length, 1, title);
-    // The old quick-action duplicate is gone; the web grid only renders off Telegram.
-    assert.doesNotMatch(root, /label: "Tools for Solana"/);
-    assert.match(root, /\{telegram \? \([\s\S]*?aria-label="TON tools"[\s\S]*?\) : \([\s\S]*?grid-cols-4/);
+    // The old quick-action duplicates are gone on both surfaces: TON cards in Telegram, rows on web.
+    assert.doesNotMatch(root, /label: "Tools for Solana"|allActions|grid-cols-4/);
+    assert.match(root, /\{telegram \? \([\s\S]*?aria-label="TON tools"[\s\S]*?\) : null\}/);
   });
 
   it("keeps Solana stake, X-ray, Token Check and Radar inside Tools for Solana, not the TON root", () => {

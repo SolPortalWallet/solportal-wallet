@@ -32,7 +32,6 @@ import {
   Info,
   KeyRound,
   Layers,
-  LifeBuoy,
   Link2,
   MessageCircle,
   Palette,
@@ -221,18 +220,6 @@ function MoreRoot() {
   }, [holdings, market.tokens, nativeStakes, watching]);
   const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
-  const allActions: Array<{ label: string; art: string; icon: IconType; tone: Tone; run: () => void; on: boolean }> = [
-    { label: "Buy", art: "buy", icon: CreditCard, tone: "emerald", run: () => setMore("buy"), on: show.buy },
-    { label: "Stake", art: "stake", icon: Layers, tone: "sky", run: () => setMore("stake"), on: show.solanaStake },
-    { label: "X-ray", art: "xray", icon: ScanLine, tone: "lime", run: () => window.location.assign("/xray"), on: show.xray },
-    { label: "Activity", art: "activity", icon: History, tone: "gold", run: () => setMore("activity"), on: show.solanaExtras },
-    { label: "Watch", art: "watch", icon: Eye, tone: "cyan", run: () => setMore("watch"), on: show.solanaExtras },
-    { label: "Sites", art: "sites", icon: Link2, tone: "blue", run: () => setMore("sites"), on: show.dappConnections },
-    { label: "Support", art: "support", icon: LifeBuoy, tone: "orange", run: () => setMore("support"), on: true },
-    // The guide teaches Solana (swaps, dApps, cleanup): web only.
-    { label: "Learn", art: "learn", icon: GraduationCap, tone: "lime", run: () => setLearn(true), on: !telegram },
-  ];
-  const actions = allActions.filter((a) => a.on);
   // Dynamic, on tap only: key-handling code stays out of the startup graph and
   // More itself makes no network read. Locked/private-key wallets open the
   // read-only page without an address, exactly as the old rows did.
@@ -289,63 +276,21 @@ function MoreRoot() {
               {show.tonContacts ? <TonToolCard art="ton-contacts-card.svg" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
             </div>
           </section>
-        ) : (
-        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3 rounded-card border border-line/70 bg-surface/90 px-2 py-4">
-          {actions.map((action) => (
-            <button
-              key={action.label}
-              type="button"
-              onClick={action.run}
-              className="flex flex-col items-center gap-1.5 rounded-control py-1 transition-transform active:scale-95"
-            >
-              <IconTile icon={action.icon} tone={action.tone} size="lg" art={action.art} />
-              <span className="text-xs font-medium text-fg/90">{action.label}</span>
-            </button>
-          ))}
-        </div>
-        )}
+        ) : null}
 
-        <SettingsGroup title={telegram ? "Also in your wallet" : "Wallet"}>
-          {show.assetsEntry ? (
-            <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
-          ) : null}
+        {/* Telegram keeps its exact TON-first root: one Solana entry, then the shared Help and
+            Settings groups below. Web lists every Solana destination once, by job — the old
+            quick-action grid repeated eight of these rows, so it is gone. */}
+        {telegram && show.assetsEntry ? (
+        <SettingsGroup title="Also in your wallet">
+          <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
+        </SettingsGroup>
+        ) : null}
+
+        {!telegram && (show.xray || show.tokenCheck || show.survivalRadar || show.solanaExtras || show.externalIncinerator) ? (
+        <SettingsGroup title="Tools" emphasis>
           {show.xray && !telegram ? (
           <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
-          ) : null}
-          {show.solanaExtras ? (
-          <>
-          <SettingsRow
-            art="activity" icon={History}
-            tone="gold"
-            title="Activity"
-            subtitle={onMainnet ? "Your Mainnet transactions, on Solscan" : "Swaps, dApps, fiat, stake, and burns"}
-            value={onMainnet ? undefined : activity.length || undefined}
-            onClick={() => setMore("activity")}
-          />
-          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
-          </>
-          ) : null}
-          {show.dappConnections ? (
-          <SettingsRow
-            art="sites" icon={Link2}
-            tone="blue"
-            title="Connected sites"
-            subtitle={onMainnet ? "Mainnet connections end when you close a site" : "Permissions granted in Explore"}
-            value={onMainnet ? "None" : connected.length || "None"}
-            onClick={() => setMore("sites")}
-          />
-          ) : null}
-          {show.solanaExtras ? (
-          <SettingsRow
-            art="claimlinks" icon={Send}
-            tone="emerald"
-            title="Claim links"
-            subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
-            onClick={() => setMore("claim-links")}
-          />
-          ) : null}
-          {show.invite && referralLinksEnabled() ? (
-            <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
           ) : null}
           {show.tokenCheck && !telegram ? (
           <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
@@ -359,13 +304,52 @@ function MoreRoot() {
           {show.externalIncinerator ? (
           <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
           ) : null}
+        </SettingsGroup>
+        ) : null}
+
+        {!telegram && (show.solanaExtras || show.dappConnections || (show.invite && referralLinksEnabled())) ? (
+        <SettingsGroup title="Wallet" emphasis>
           {show.solanaExtras ? (
+          <>
+          <SettingsRow
+            art="activity" icon={History}
+            tone="gold"
+            title="Activity"
+            subtitle={onMainnet ? "Your Mainnet transactions, on Solscan" : "Swaps, dApps, fiat, stake, and burns"}
+            value={onMainnet ? undefined : activity.length || undefined}
+            onClick={() => setMore("activity")}
+          />
           <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
+          <SettingsRow
+            art="claimlinks" icon={Send}
+            tone="emerald"
+            title="Claim links"
+            subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
+            onClick={() => setMore("claim-links")}
+          />
+          </>
+          ) : null}
+          {show.invite && referralLinksEnabled() ? (
+            <SettingsRow icon={UserPlus} tone="sky" title="Invite friends" subtitle="Your wallet's invite link" onClick={() => setMore("invite")} />
+          ) : null}
+          {show.solanaExtras ? (
+          <SettingsRow art="watch" icon={Eye} tone="cyan" title="Watch a wallet" subtitle={watchAddress ? `Watching ${shortAddr(watchAddress)}` : "Live holdings for any public address"} onClick={() => setMore("watch")} />
+          ) : null}
+          {show.dappConnections ? (
+          <SettingsRow
+            art="sites" icon={Link2}
+            tone="blue"
+            title="Connected sites"
+            subtitle={onMainnet ? "Mainnet connections end when you close a site" : "Permissions granted in Explore"}
+            value={onMainnet ? "None" : connected.length || "None"}
+            onClick={() => setMore("sites")}
+          />
           ) : null}
         </SettingsGroup>
+        ) : null}
 
         {!telegram && (show.solanaStake || show.buy) ? (
-        <SettingsGroup title="Earn & Buy">
+        <SettingsGroup title="Earn & Buy" emphasis>
           {show.solanaStake ? (
           <SettingsRow
             art="stake" icon={Layers}
@@ -382,7 +366,7 @@ function MoreRoot() {
         </SettingsGroup>
         ) : null}
 
-        <SettingsGroup title="Help">
+        <SettingsGroup title="Help" emphasis={!telegram}>
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
           {/* The Solana guide and the Flight manual are web only (blueprint isn't on Telegram's allowlist either). */}
           {telegram ? null : (
@@ -392,22 +376,9 @@ function MoreRoot() {
             </>
           )}
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
-          {mainnetVault && show.practiceMode ? (
-            <SettingsRow
-              art="practice" icon={FlaskConical}
-              tone="lime"
-              title="Practice mode (test SOL)"
-              subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
-              value={practice ? "On" : "Off"}
-              onClick={() => {
-                setNetwork(practice ? "mainnet" : "sandbox");
-                setToast(practice ? "Back on Mainnet" : "Practice mode on · test SOL only");
-              }}
-            />
-          ) : null}
         </SettingsGroup>
 
-        <SettingsGroup title="Settings & security">
+        <SettingsGroup title="Settings & security" emphasis={!telegram}>
           <SettingsRow
             art="security" icon={KeyRound}
             tone="amber"
@@ -426,10 +397,23 @@ function MoreRoot() {
             onClick={() => (telegram ? setMore("mainnet") : setSheet({ kind: "wallets" }))}
           />
           <SettingsRow art="cardstyle" icon={Palette} tone="gold" title="Card style" subtitle="Artwork behind your Home balance" value={cardSkinName} onClick={() => setSheet({ kind: "card-skin" })} />
+          {mainnetVault && show.practiceMode ? (
+            <SettingsRow
+              art="practice" icon={FlaskConical}
+              tone="lime"
+              title="Practice mode (test SOL)"
+              subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
+              value={practice ? "On" : "Off"}
+              onClick={() => {
+                setNetwork(practice ? "mainnet" : "sandbox");
+                setToast(practice ? "Back on Mainnet" : "Practice mode on · test SOL only");
+              }}
+            />
+          ) : null}
         </SettingsGroup>
 
         {onMainnet || telegram ? null : (
-          <SettingsGroup title="Owner">
+          <SettingsGroup title="Owner" emphasis>
             <SettingsRow art="revenue" icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
           </SettingsGroup>
         )}
