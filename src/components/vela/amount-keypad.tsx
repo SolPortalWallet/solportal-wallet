@@ -26,7 +26,7 @@ export function AmountKeypad({ value, onChange, decimals, maxWholeDigits = 12, l
         const key = keypadKeyFor(e.key);
         if (key) { e.preventDefault(); press(key); }
       }}
-      className="grid grid-cols-3 gap-1 rounded-card border border-[#e0b86a]/25 bg-[linear-gradient(180deg,rgba(224,184,106,0.07),transparent)] p-2 outline-none focus-visible:border-[#e0b86a]/70"
+      className="grid grid-cols-3 gap-1.5 rounded-card border border-[#e0b86a]/35 bg-[radial-gradient(120%_140%_at_50%_0%,rgba(224,184,106,0.14),transparent_55%),linear-gradient(180deg,#171208,#0a0805)] p-2 shadow-[inset_0_1px_0_rgba(240,205,132,0.25),inset_0_0_24px_rgba(0,0,0,0.55)] outline-none focus-visible:border-[#e0b86a]/70"
     >
       {KEYS.map((key) => (
         <button
@@ -35,9 +35,9 @@ export function AmountKeypad({ value, onChange, decimals, maxWholeDigits = 12, l
           aria-label={key === "back" ? "Delete last digit" : key === "." ? "Decimal point" : key}
           data-testid={`keypad-${key === "." ? "dot" : key}`}
           onClick={() => press(key)}
-          className="grid h-14 place-items-center rounded-control text-2xl font-semibold tabular-nums text-fg active:bg-[#e0b86a]/15 active:text-[#e0b86a]"
+          className="grid h-12 place-items-center rounded-control border border-[#e0b86a]/25 bg-[linear-gradient(180deg,rgba(240,205,132,0.13),rgba(224,184,106,0.04)_45%,rgba(0,0,0,0.35))] text-[26px] font-black tabular-nums shadow-[inset_0_1px_0_rgba(240,205,132,0.35),inset_0_-8px_14px_rgba(0,0,0,0.45),0_2px_6px_rgba(0,0,0,0.35)] active:border-[#e0b86a]/70 active:bg-[#e0b86a]/20"
         >
-          {key === "back" ? <Delete className="size-6" aria-hidden /> : key}
+          {key === "back" ? <Delete className="size-6 text-[#e0b86a] drop-shadow-[0_1px_2px_rgba(0,0,0,0.8)]" aria-hidden /> : <span className="bg-[linear-gradient(180deg,#fff3cf_0%,#f0cd84_38%,#e0b86a_62%,#9a7434_100%)] bg-clip-text text-transparent drop-shadow-[0_1px_1px_rgba(0,0,0,0.9)]">{key}</span>}
         </button>
       ))}
     </div>

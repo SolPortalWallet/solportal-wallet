@@ -10,7 +10,7 @@ import {
   chartGeometry, chartTimeLabels, cleanCoinCandles, COIN_TIMEFRAMES,
   type CoinCandle, type CoinTimeframe,
 } from "@/lib/telegram/coin-chart";
-import { telegramPriceText } from "@/lib/telegram/market";
+import { chartAxisPriceTexts, telegramPriceText } from "@/lib/telegram/market";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 
 const cache = new Map<string, { at: number; candles: CoinCandle[] }>();
@@ -45,17 +45,18 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
   const settled = state.key === key && state.settled;
   const g = chartGeometry(candles, PLOT_W, PLOT_H, 8);
   const last = candles.at(-1);
+  const axisTexts = g ? chartAxisPriceTexts(g.axis) : [];
   const pill = (active: boolean) =>
-    `h-9 min-w-11 flex-1 rounded-control text-xs font-bold ${active ? "bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black" : "text-muted"}`;
+    `h-9 min-w-11 rounded-control text-xs font-bold ${active ? "bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black" : "text-muted"}`;
 
   return (
     <div className="rounded-card border border-[#e0b86a]/35 bg-[linear-gradient(180deg,rgba(224,184,106,0.08),transparent_45%)] px-2 pt-2 pb-2" data-testid="ton-coin-chart">
       {g && last ? (
         <svg viewBox={`0 0 360 ${PLOT_H + 34}`} className="h-auto w-full" role="img" aria-label={`${tf} ${mode} chart, ${candles.length} real candles, last ${telegramPriceText(last.c)}`}>
-          {g.axis.map((price) => (
+          {g.axis.map((price, i) => (
             <g key={price}>
               <line x1={0} x2={PLOT_W} y1={g.y(price)} y2={g.y(price)} stroke="currentColor" strokeOpacity={0.1} />
-              <text x={PLOT_W + 6} y={g.y(price) + 3} fontSize={8.5} fill="currentColor" opacity={0.55}>{telegramPriceText(price)}</text>
+              <text x={PLOT_W + 6} y={g.y(price) + 3} fontSize={8.5} fill="currentColor" opacity={0.55}>{axisTexts[i]}</text>
             </g>
           ))}
           <line x1={0} x2={PLOT_W} y1={g.y(last.c)} y2={g.y(last.c)} stroke="#e0b86a" strokeDasharray="3 3" strokeWidth={1} />
@@ -76,8 +77,8 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
             <rect x={PLOT_W + 3} y={Math.max(0, g.y(last.c) - 8)} width={89} height={16} rx={8} fill="#e0b86a" />
             <text x={PLOT_W + 8} y={Math.max(0, g.y(last.c) - 8) + 11.5} fontSize={8.5} fontWeight={700} fill="#000">{telegramPriceText(last.c)}</text>
           </g>
-          {chartTimeLabels(candles, tf).map(({ index, label }) => (
-            <text key={index} x={Math.min(Math.max(g.x(index), 22), PLOT_W - 22)} y={PLOT_H + 26} fontSize={9} textAnchor="middle" fill="currentColor" opacity={0.55}>{label}</text>
+          {chartTimeLabels(candles, tf).map(({ index, label }, i, labels) => (
+            <text key={index} x={i === 0 ? 0 : i === labels.length - 1 ? PLOT_W : g.x(index)} y={PLOT_H + 26} fontSize={8.5} textAnchor={i === 0 ? "start" : i === labels.length - 1 ? "end" : "middle"} fill="currentColor" opacity={0.55}>{label}</text>
           ))}
         </svg>
       ) : (
@@ -94,12 +95,12 @@ export function TonCoinChart({ coinId }: { coinId: TradableJettonId }) {
       <div className="mt-1 flex items-center gap-1" >
         <div className="flex flex-1 gap-1 rounded-control border border-line bg-surface p-1" role="group" aria-label="Chart timeframe">
           {COIN_TIMEFRAMES.map((t) => (
-            <button key={t} type="button" aria-pressed={tf === t} data-testid={`ton-chart-tf-${t}`} onClick={() => setTf(t)} className={pill(tf === t)}>{t}</button>
+            <button key={t} type="button" aria-pressed={tf === t} data-testid={`ton-chart-tf-${t}`} onClick={() => setTf(t)} className={`${pill(tf === t)} flex-1`}>{t}</button>
           ))}
         </div>
         <div className="flex gap-1 rounded-control border border-line bg-surface p-1" role="group" aria-label="Chart type">
           {(["candles", "line"] as const).map((m) => (
-            <button key={m} type="button" aria-pressed={mode === m} data-testid={`ton-chart-${m}`} onClick={() => setMode(m)} className={`${pill(mode === m)} px-2 capitalize`}>{m === "candles" ? "Candles" : "Line"}</button>
+            <button key={m} type="button" aria-pressed={mode === m} data-testid={`ton-chart-${m}`} onClick={() => setMode(m)} className={`${pill(mode === m)} flex-none px-3 capitalize`}>{m === "candles" ? "Candles" : "Line"}</button>
           ))}
         </div>
       </div>

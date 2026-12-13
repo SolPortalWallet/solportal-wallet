@@ -5,7 +5,7 @@ import { BarChart3, Search, X } from "lucide-react";
 import { formatAmt, formatCompactUsd } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
 import { useVela } from "@/lib/vela/store";
-import { writePreference } from "@/lib/vela/network";
+import { useWalletNetwork, writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   jettonSheetCopy,
@@ -26,6 +26,9 @@ import {
   telegramMarketUrl,
   tonHomeMarketRows,
   unpinnedJettonCheckAddress,
+  forgetProvenTonBalances,
+  provenTonBalances,
+  rememberProvenTonBalances,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
 import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
@@ -152,6 +155,11 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const setTabNav = useVela((s) => s.setTab);
   const openSwap = useVela((s) => s.openSwap);
+  const net = useWalletNetwork();
+  // Home's already-proven balances for this same unlocked wallet, or
+  // none. No read here: Market first, locked, or another wallet stays
+  // honestly unknown and the quote tap re-reads either way.
+  const proven = network === "ton" ? provenTonBalances(net.mainnetAddress, net.unlocked) : null;
   const { feed, loading } = useTelegramMarketFeed(network, tab, attempt);
 
   const rows = useMemo(
@@ -289,7 +297,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
         </button>
       ) : null}
 
-      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
+      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} /> : null}
     </div>
   );
 }
@@ -365,12 +373,12 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
             {tradeId ? (
               <>
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  {stat("Balance", held ?? "—", "ton-coin-balance")}
-                  {stat("GRAM", gramBalance ? `${gramBalance} GRAM` : "—", "ton-coin-gram")}
+                  {stat("Balance", held ?? "Checked at quote", "ton-coin-balance")}
+                  {stat("GRAM", gramBalance ? `${gramBalance} GRAM` : "Checked at quote", "ton-coin-gram")}
                   {stat("Pool liquidity", coin.liquidityUsd != null ? formatCompactUsd(coin.liquidityUsd) : "—", "ton-coin-liquidity")}
                   {stat("Volume 24h", coin.volume24hUsd != null ? formatCompactUsd(coin.volume24hUsd) : "—", "ton-coin-volume")}
                 </div>
-                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned DeDust pool SolPortal trades. A dash means not read or unavailable — never a guess. Balances are rechecked at quote.</p>
+                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned DeDust pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.</p>
                 {entry?.thin ? (
                   <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
                     Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token. Beta caps apply.
@@ -446,6 +454,9 @@ export function TonHomeMarket({
   const solVisible = showSolHomeRow({ query, unlocked, solAddress });
   const sol = useSolHomeRow(near && unlocked ? solAddress : null);
   const rows = useMemo(() => tonHomeMarketRows(feed?.coins ?? [], query), [feed, query]);
+  useEffect(() => {
+    rememberProvenTonBalances({ wallet: solAddress, unlocked, gramBalance, holdings });
+  }, [solAddress, unlocked, gramBalance, holdings]);
 
   useEffect(() => {
     const el = section.current;

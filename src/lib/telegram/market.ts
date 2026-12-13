@@ -28,11 +28,11 @@
  */
 import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow } from "@/lib/vela/market-coins";
 import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "@/lib/vela/ton-parse";
-import { formatTiny, formatUsd } from "@/lib/vela/format";
+import { formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
-import { DEDUST_NATIVE_GAS_NANO, DEDUST_TRADE_CAP_NANO, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { DEDUST_NATIVE_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
-import { TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
+import { parseTonAmount, TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -302,6 +302,72 @@ export function tradeQuickAmounts(args: {
   return shares(spendable < DEDUST_TRADE_CAP_NANO ? spendable : DEDUST_TRADE_CAP_NANO, 9);
 }
 
+/**
+ * UI cap check on the exact keypad string, through the same BigInt parsers
+ * the quote uses. Over-cap is a plain refusal and Get quote disables —
+ * never a clamp, never float. Zero/junk returns null here because the
+ * panel already disables/refuses those; prepare and the signer still run
+ * their own cap check on the units they would sign.
+ */
+export function tradeCapError(entry: TradableJetton, direction: DedustDirection, amount: string): string | null {
+  const units = direction === "TON_TO_JETTON" ? parseTonAmount(amount) : parsePinnedAmount(amount, entry.decimals);
+  if (units === null) return null;
+  if (direction === "TON_TO_JETTON" && units > DEDUST_TRADE_CAP_NANO)
+    return `Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM per trade.`;
+  if (direction === "JETTON_TO_TON" && units > entry.jettonCapUnits)
+    return `Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.`;
+  return null;
+}
+
+/**
+ * Balances Home already proved, kept in memory for the Market tab.
+ * Joe's phone showed why: FISH opened from Market said "Balance checked
+ * at quote" with dash cards, DUREV opened from Home proved 0 GRAM — the
+ * Market tab simply never received Home's read. This adds NO read: Home
+ * remembers its own proven GRAM/holdings keyed to the active wallet, and
+ * Market may reuse them only for that same wallet while unlocked. A lock
+ * clears it, another wallet never sees it, nothing is persisted, and the
+ * quote tap still re-reads both balances before anything can sign.
+ * Holdings stay proven-non-zero only, so a missing coin is unknown,
+ * never a claimed zero.
+ */
+export type ProvenTonBalances = { gramBalance: string | null; holdings: PinnedMarketHoldings };
+let provenTon: { wallet: string } & ProvenTonBalances | null = null;
+
+export function rememberProvenTonBalances(args: {
+  wallet?: string | null;
+  unlocked: boolean;
+  gramBalance?: string | null;
+  holdings?: PinnedMarketHoldings;
+}): void {
+  if (!args.unlocked) { provenTon = null; return; }
+  if (!args.wallet) return;
+  const gram = typeof args.gramBalance === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(args.gramBalance) ? args.gramBalance : null;
+  if (gram === null && args.holdings === undefined) return;
+  const old = provenTon?.wallet === args.wallet ? provenTon : null;
+  const holdings: PinnedMarketHoldings = {};
+  if (args.holdings !== undefined) {
+    for (const entry of TRADABLE_JETTONS) {
+      const units = args.holdings[entry.id];
+      if (typeof units === "string" && /^\d{1,40}$/.test(units) && BigInt(units) > 0n) holdings[entry.id] = units;
+    }
+  }
+  provenTon = {
+    wallet: args.wallet,
+    gramBalance: gram ?? old?.gramBalance ?? null,
+    holdings: args.holdings !== undefined ? holdings : old?.holdings ?? {},
+  };
+}
+
+/** A settled Market trade makes Home's read stale; drop it until Home proves fresh balances. */
+export function forgetProvenTonBalances(): void { provenTon = null; }
+
+export function provenTonBalances(wallet: string | null | undefined, unlocked: boolean): ProvenTonBalances | null {
+  if (!unlocked) { provenTon = null; return null; }
+  if (!wallet || provenTon?.wallet !== wallet) return null;
+  return { gramBalance: provenTon.gramBalance, holdings: { ...provenTon.holdings } };
+}
+
 /** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
 export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[] } | null): string {
   if (!feed || feed.unavailable) return "Market prices are unavailable right now. Try again in a moment.";
@@ -384,17 +450,58 @@ export function telegramCoinLogo(coin: Pick<MarketCoin, "network" | "native" | "
 }
 
 /**
- * Telegram Market price. A positive price is never shown as zero: the old 8-decimal
- * cap rendered FISH as $0.00000000 on the phone. Tiny prices use the app's own
- * formatTiny (significant digits, "< 0.000000001" at the floor). Telegram only;
+ * Telegram Market price. A positive price is never shown as zero, and a
+ * tiny one never becomes a wall of zeros: FISH at $0.0000000022 on Joe's
+ * phone reads $0.0₈22 (the subscript counts the zeros after the point).
+ * Three significant digits, trailing zeros trimmed; the chart axis asks
+ * for more below so neighbouring ticks stay distinct. Display only — the
+ * quote still comes from the pinned pool's exact units. Telegram only;
  * the web Market keeps its own formatter untouched.
  */
+const SUBSCRIPT = ["₀", "₁", "₂", "₃", "₄", "₅", "₆", "₇", "₈", "₉"];
+
+function priceWithSignificant(value: number, significant: number, keepTrailing: boolean): string {
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  let exponent = Math.floor(Math.log10(abs));
+  let mantissa = abs / 10 ** exponent;
+  // Round first, then carry 9.99… -> 10.0 into the next exponent.
+  mantissa = Number(mantissa.toFixed(significant - 1));
+  if (mantissa >= 10) { mantissa /= 10; exponent += 1; }
+  if (abs < 0.0001 && exponent < -3) {
+    let digits = mantissa.toFixed(significant - 1).replace(".", "");
+    if (!keepTrailing) digits = digits.replace(/0+$/, "") || "0";
+    const zeros = String(-exponent - 1).split("").map((d) => SUBSCRIPT[Number(d)]).join("");
+    return `${sign}$0.0${zeros}${digits}`;
+  }
+  const decimals = Math.max(0, significant - 1 - exponent);
+  let text = (mantissa * 10 ** exponent).toFixed(decimals);
+  if (!keepTrailing && text.includes(".")) text = text.replace(/0+$/, "").replace(/\.$/, "");
+  const [whole, frac] = text.split(".");
+  return `${sign}$${Number(whole).toLocaleString("en-US")}${frac ? `.${frac}` : ""}`;
+}
+
 export function telegramPriceText(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return "—";
   if (value === 0) return "$0.00";
   if (Math.abs(value) >= 0.01) return formatUsd(value);
-  const tiny = formatTiny(value);
-  return tiny.startsWith("< ") ? `< $${tiny.slice(2)}` : `$${tiny}`;
+  return priceWithSignificant(value, 3, false);
+}
+
+/**
+ * Chart axis labels that cannot repeat: precision rises (4 to 9
+ * significant digits) until every tick reads differently, so a thin
+ * FISH range or a flat USDT range never draws the same label twice.
+ * Identical input ticks (a degenerate axis) stay identical — precision
+ * cannot invent a difference that is not there.
+ */
+export function chartAxisPriceTexts(values: readonly number[]): string[] {
+  const distinct = new Set(values).size;
+  for (let significant = 4; significant <= 9; significant++) {
+    const texts = values.map((v) => (Number.isFinite(v) && v !== 0 ? priceWithSignificant(v, significant, true) : telegramPriceText(v)));
+    if (new Set(texts).size >= distinct || significant === 9) return texts;
+  }
+  return values.map((v) => telegramPriceText(v));
 }
 
 /** The /api/price single-mint answer, read only when it names the SOL mint (or names none, the route default). */
