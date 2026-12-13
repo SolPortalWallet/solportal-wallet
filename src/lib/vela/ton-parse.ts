@@ -165,6 +165,37 @@ export function tonAddressIdentity(value: string): string | null {
   } catch { return null; }
 }
 
+/**
+ * Strict account identity for a send-safety decision: "<workchain>:<hex hash>", or null when the
+ * value is not a well-formed TON address. Unlike tonAddressIdentity it checks the friendly
+ * checksum and keeps the workchain, so the same 32-byte hash on workchain -1 and 0 differ.
+ * Bounceable/non-bounceable tags, the testnet flag, base64 vs base64url and the raw form all
+ * collapse to the same identity: they are the same account.
+ */
+export function tonAccountId(value: string): string | null {
+  const v = typeof value === "string" ? value.trim() : "";
+  const raw = /^(-?\d{1,3}):([0-9a-fA-F]{64})$/.exec(v);
+  if (raw) {
+    const wc = Number(raw[1]);
+    return wc >= -128 && wc <= 127 ? `${wc}:${raw[2]!.toLowerCase()}` : null;
+  }
+  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v)) return null;
+  try {
+    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
+    if (bin.length !== 36) return null;
+    const bytes = new Uint8Array(36);
+    for (let i = 0; i < 36; i++) bytes[i] = bin.charCodeAt(i);
+    const tag = bytes[0]! & 0x7f; // 0x80 is the testnet flag: same account either way
+    if (tag !== 0x11 && tag !== 0x51) return null;
+    const crc = crc16Xmodem(bytes.subarray(0, 34));
+    if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35]) return null;
+    const wc = bytes[1]! > 127 ? bytes[1]! - 256 : bytes[1]!;
+    let hex = "";
+    for (let i = 2; i < 34; i++) hex += bytes[i]!.toString(16).padStart(2, "0");
+    return `${wc}:${hex}`;
+  } catch { return null; }
+}
+
 function crc16Xmodem(bytes: Uint8Array): number {
   let crc = 0;
   for (const b of bytes) {
