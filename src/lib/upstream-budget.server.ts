@@ -90,8 +90,13 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * retries included) from ONE minute and ONE day counter. The same counter is
  * consumed with a lower limit by lower tiers, which reserves headroom:
  * "optional" (DeDust quotes, tap-only, no polling) may use the first third, "read"
- * (balance/history/jettons) the first two thirds, and only "send"
- * (state/fee/broadcast/confirm/USDT) may use the whole budget. Defaults stay
+ * (history/jettons/checks) the first two thirds, "balance" (native GRAM only,
+ * 2026-12-13: "— GRAM" while every other read had spent the same tier) up to
+ * five sixths, and only "send"
+ * (state/fee/broadcast/confirm/USDT) may use the whole budget. So at the
+ * defaults reads stop at 120/min and 40k/day, balance keeps 30/min and
+ * 10k/day of its own, and send keeps the last 30/min and 10k/day — same
+ * 180/min and 60k/day ceilings keyed or keyless, nothing raised. Defaults stay
  * above a single anonymous IP's 60/min because serverless egress and an
  * optional API key are not one IP, and a hard 60 would deny real beta users
  * while Toncenter itself would have answered; tune with
@@ -108,11 +113,15 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * with pinned display balances riding the jettons read and history capped at three coins, and cold Home + trade prepare +
  * execute + one charged retry is 43 of 60, tested against TONCENTER_COST — one
  * person fits with room) and a twentieth
- * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs. Tune with
+ * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs.
+ * The per-IP counter is tiered the same way (2026-12-13), gentler so normal
+ * flows still fit: optional 48, read 54, balance 57, send 60 of the minute
+ * (four cold Homes are 52; a read-maxed IP still has exactly one 3-unit
+ * balance read, and send the last 3), and 2,400/2,700/2,850/3,000 of the day. Tune with
  * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
  * the normalised IP the route limits already use — no address, no tracking.
  */
-export type ToncenterTier = "send" | "read" | "optional";
+export type ToncenterTier = "send" | "balance" | "read" | "optional";
 /**
  * The one cost table every Toncenter route charges from (about one unit per
  * upstream call, worst case per request; a charged retry is `retry` more).
@@ -143,7 +152,8 @@ export const TONCENTER_COST = {
 } as const;
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;
-const TONCENTER_SHARE: Record<ToncenterTier, number> = { send: 1, read: 2 / 3, optional: 1 / 3 };
+const TONCENTER_SHARE: Record<ToncenterTier, number> = { send: 1, balance: 5 / 6, read: 2 / 3, optional: 1 / 3 };
+const TONCENTER_IP_SHARE: Record<ToncenterTier, number> = { send: 1, balance: 19 / 20, read: 9 / 10, optional: 4 / 5 };
 
 export function toncenterBudgetOps(
   tier: ToncenterTier,
@@ -161,9 +171,10 @@ export function toncenterBudgetOps(
   if (ip) {
     const ipPerMin = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_MIN, Math.max(1, Math.floor(perMin / 3)));
     const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 20)));
+    const ipShare = TONCENTER_IP_SHARE[tier];
     ops.push(
-      { key: `upstream:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerMin), windowMs: 60_000, n: cost },
-      { key: `upstream:day:toncenter:ip:${ip}`, limit: Math.max(cost, ipPerDay), windowMs: UPSTREAM_DAY_MS, n: cost },
+      { key: `upstream:toncenter:ip:${ip}`, limit: Math.max(cost, Math.floor(ipPerMin * ipShare)), windowMs: 60_000, n: cost },
+      { key: `upstream:day:toncenter:ip:${ip}`, limit: Math.max(cost, Math.floor(ipPerDay * ipShare)), windowMs: UPSTREAM_DAY_MS, n: cost },
     );
   }
   return ops;
