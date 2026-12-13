@@ -56,7 +56,7 @@ function harness(opts: {
     inFlight: () => opts.inFlight === true,
     errText: (e) => (e instanceof Error ? e.message : "error"),
     lock: createSendLocks(() => null),
-    readSeqno: async () => opts.seqno ?? null,
+    readState: async () => (opts.seqno == null ? null : { seqno: opts.seqno, syncUtime: null }),
     gate: { held: false },
   };
   const dispatch = (a: SendAction) => { state = sendReducer(state, a); };
