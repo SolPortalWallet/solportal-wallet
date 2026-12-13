@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * State machine and controller for the full-screen TON Send screen (UI only, not wired).
+ * State machine and controller for the full-screen TON Send screen (wired from TON Home via lib/vela/ton-send-entry.ts).
  * The React screen (components/vela/ton-send-screen.tsx) is a thin view over this: every
  * rule about what resets, what may be closed and what may be sent lives here so it is
  * tested without a DOM.
