@@ -45,12 +45,12 @@ export type TonBalanceGraphState = {
  * State lives in a hook, as the Solana card's `usePortfolioHistory` does, so
  * the balance card itself can show the dollar amount and change line.
  */
-export function useTonBalanceGraph(address: string | null, refreshKey: string): TonBalanceGraphState {
+export function useTonBalanceGraph(address: string | null, refreshKey: string, ready: boolean): TonBalanceGraphState {
   const [range, setRange] = useState<BalanceRange>("1d");
   const [cache, setCache] = useState<Record<string, BalanceHistoryReply | undefined>>({});
   const [failed, setFailed] = useState<Record<string, boolean | undefined>>({});
   const [attempt, setAttempt] = useState(0);
-  const first = useRef(true);
+  const gated = useRef<string | null>(null);
   // A retry is a new key, like a refresh: a failed or unavailable answer
   // recorded under the old attempt never blocks it.
   const key = `${refreshKey}#${attempt}`;
@@ -65,11 +65,16 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
   const fetchKey = address && fetchRange ? `${address}|${key}|${fetchRange}` : null;
 
   useEffect(() => {
-    if (!address || !fetchRange || !fetchKey) return;
+    if (!address || !fetchRange || !fetchKey || !ready) return;
     const ctrl = new AbortController();
-    // Home already fires balance/history/jetton reads at once; let those land first.
-    const delay = first.current ? 1_200 : 0;
-    first.current = false;
+    // Pacing is per server request, so a fixed 1.2 s delay still landed the
+    // graph inside Home's balance/history/USDT retries (phone, 2026-12-13:
+    // 0 GRAM loaded, graph unavailable). Home now opens this gate only once
+    // those reads settle (or a bounded wait passes); one more second clears
+    // anonymous Toncenter's ~1 rps window before the first graph call of a
+    // refresh or retry. Pill fetches after that need no extra wait.
+    const delay = gated.current === key ? 0 : 1_100;
+    gated.current = key;
     const timer = window.setTimeout(() => {
       // Hard timeout inside: a stalled connection answers unavailable with
       // a retry, never endless loading (phone, 2026-12-11).
@@ -83,7 +88,7 @@ export function useTonBalanceGraph(address: string | null, refreshKey: string): 
     // Keyed by the fetch itself, so tapping another pill while the day loads
     // does not abort the day fetch that decides whether that pill needs one.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fetchKey]);
+  }, [fetchKey, ready]);
 
   const status: TonBalanceGraphState["status"] = plan.failed ? "unavailable" : (reply?.status ?? "loading");
   const points = status === "ok" || status === "empty" ? (reply?.points ?? []) : [];

@@ -87,6 +87,38 @@ export function TonHome() {
     void fetchUsdtWallet(ton).then((wallet) => !ctrl.signal.aborted && setUsdt({ key: k, wallet }));
     return () => ctrl.abort();
   }, [ton, refresh]);
+  function refreshHome() {
+    setRefresh((n) => n + 1);
+  }
+  const bal = balance?.key === key ? balance.value : undefined;
+  const txs = history?.key === key ? history.txs : undefined;
+  const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
+  // Toncenter pacing is per server request, so fixed client delays still let
+  // this screen's own routes collide keyless (~1 rps): graph at 1.2 s inside
+  // balance/history/USDT retries, jettons at 3.5 s inside the graph's
+  // (phone, 2026-12-13: 0 GRAM loaded, graph unavailable). Sequence them
+  // instead, budget-neutral: first reads, then graph, then jettons. The
+  // graph gate is bounded — a stalled first read cannot hold it forever —
+  // and the jettons gate latches per refresh, so a later graph pill fetch
+  // never aborts or repeats the jettons read. Shared egress and the
+  // per-IP budget can still refuse; that stays honest unavailable + Retry.
+  const [graphGateTimedOut, setGraphGateTimedOut] = useState<string | null>(null);
+  useEffect(() => {
+    if (!ton) return;
+    const k = key;
+    const timer = window.setTimeout(() => setGraphGateTimedOut(k), 8_000);
+    return () => window.clearTimeout(timer);
+  }, [ton, key]);
+  const firstReadsSettled = bal !== undefined && txs !== undefined && usdtWallet !== undefined;
+  const loading = Boolean(ton) && (bal === undefined || txs === undefined);
+
+  const tonAmount = bal === undefined ? "…" : bal === null ? "— GRAM" : `${bal} GRAM`;
+  // Wallet-value graph for the card; no address (locked, private key) means no fetch.
+  const graph = useTonBalanceGraph(ton, String(refresh), firstReadsSettled || graphGateTimedOut === key);
+  const [graphSettledKey, setGraphSettledKey] = useState<string | null>(null);
+  useEffect(() => {
+    if (ton && graph.status !== "loading") setGraphSettledKey(key);
+  }, [ton, graph.status, key]);
   // Tradable jettons are ordinary Market rows below (Joe, 2026-12-13: no
   // plain Home boxes, no Show buttons, no prices-only rows). Holdings add
   // no automatic Toncenter read: USDT is the contract read above, the rest
@@ -94,13 +126,7 @@ export function TonHome() {
   // fetch (display only; signing re-reads the pinned contract).
   // Auto-reading contracts on mount is
   // what broke the per-IP budget (review 2026-12-13), and it stays out.
-  const jettons = useTonJettons(ton, String(refresh));
-  function refreshHome() {
-    setRefresh((n) => n + 1);
-  }
-  const bal = balance?.key === key ? balance.value : undefined;
-  const txs = history?.key === key ? history.txs : undefined;
-  const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
+  const jettons = useTonJettons(ton, String(refresh), graphSettledKey === key);
   // Proven non-zero only: a zero or unknown balance draws no holding line
   // and is never claimed as zero. An unknown USDT read still keeps the Send
   // path in its Market sheet, where the panel re-reads the contract fresh.
@@ -108,11 +134,6 @@ export function TonHome() {
     ...(jettons?.pinned ?? {}),
     ...(usdtWallet && BigInt(usdtWallet.units) > 0n ? { usdt: usdtWallet.units } : {}),
   };
-  const loading = Boolean(ton) && (bal === undefined || txs === undefined);
-
-  const tonAmount = bal === undefined ? "…" : bal === null ? "— GRAM" : `${bal} GRAM`;
-  // Wallet-value graph for the card; no address (locked, private key) means no fetch.
-  const graph = useTonBalanceGraph(ton, String(refresh));
   const amount = graph.valueUsd !== null ? formatUsd(graph.valueUsd) : tonAmount;
   const refreshButton = (
     <button
