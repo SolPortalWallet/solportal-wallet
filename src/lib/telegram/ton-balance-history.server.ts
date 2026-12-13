@@ -324,7 +324,7 @@ export function isProvenNewWallet(firstTon: FirstActivity, firstUsdt: FirstActiv
  * rules new out (older, or unknown), so an established wallet pays one extra
  * call on its day request and only a possibly-new one pays two. A probe that
  * fails or runs out of request budget answers unknown, never an error: the
- * day series is already proven and must not be lost to the age check.
+ * caller falls through to the full range and balance reads.
  */
 async function provenNewWallet(live: Deps, address: string, now: number): Promise<{ newWallet: boolean; noHistory: boolean }> {
   const txJson = await toncenter(live, `transactions?account=${encodeURIComponent(address)}&limit=1&offset=0&sort=asc`);
@@ -410,7 +410,9 @@ export async function handleTonBalanceHistory(request: Request, deps: Deps = {})
   const points = buildPoints({ start, now, tonCurrent, usdtCurrent, txs, moves, tonPrices, usdtPrices });
   if (!points) return reply("unavailable");
   const fresh = [tonPrices, usdtPrices].filter((p): p is BalancePoint[] => Boolean(p)).map((p) => p[p.length - 1]!.t);
-  // The day already probed first above; a slow or rate-limited probe only
-  // left the wallet unproven (real per-range fetches), never blanked it.
+  // The day already probed first above; a failed probe left the wallet
+  // unproven (real per-range fetches). It can spend up to two of the
+  // request retries first, so a busy wallet under 429s may still end
+  // unavailable+Retry rather than a proven series.
   return reply("ok", points, fresh.length ? Math.min(...fresh) : null, age?.newWallet ?? false);
 }

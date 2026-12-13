@@ -124,8 +124,9 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   // retry at all (phone, 2026-12-12: "— TON" over a loading graph while
   // USDT had already landed). Read-only, so the shared paced bounded retry
   // is safe; the graph route passes its own paced fetch into
-  // fetchNativeUnits directly and never comes through here.
-  const live = chain === "ton" ? { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 12_000, { retries: 2 }) } : deps;
+  // fetchNativeUnits directly and never comes through here. 8 s stays
+  // inside this route's 10 s function default (vite.config.ts).
+  const live = chain === "ton" ? { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 8_000, { retries: 2 }) } : deps;
   const units = await fetchNativeUnits(chain, address, live);
   const balance = units === null ? null : formatUnits(units, DECIMALS[chain]);
   // Failures are not cached: a cached "—" made refresh a no-op for ten
