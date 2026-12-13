@@ -75,6 +75,8 @@ const KEY_HELPERS = new Set([
   "extension/src/shared/tx-risk.ts",
   // Audit H1: dependency-free compute-budget reader + priority caps used by the dApp beta check.
   "src/lib/vela/priority-fee.ts",
+  // Audit B-M2: import-free pinned USDT master/code + local jetton-wallet derivation.
+  "src/lib/vela/ton-usdt-wallet.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];

@@ -11,7 +11,7 @@
  * A "read-only" entry may be shown from its pinned master but has no send cap and
  * therefore no sending path; generic/arbitrary jetton sending does not exist.
  */
-import { USDT_DECIMALS, USDT_MASTER, USDT_SEND_CAP_UNITS } from "./ton-jetton.ts";
+import { USDT_DECIMALS, USDT_MASTER, USDT_SEND_CAP_UNITS, USDT_WALLET_CODE_HASH } from "./ton-jetton.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 
 export type PinnedJetton = {
@@ -47,11 +47,13 @@ export const PINNED_JETTONS: readonly PinnedJetton[] = [
       "Tether supported-protocols page lists this master on TON (pinned in ton-jetton.ts)",
       "TON docs: USDT has 6 decimals",
     ],
-    // Honest gaps: USDT predates the registry checklist, so these were not recorded
-    // in that form. Fill them in at the next registry review; do not backfill guesses.
+    // tonAssetsCommit is still an honest gap: USDT predates the registry checklist
+    // and that check was not recorded in that form. The wallet code hash and date
+    // are the 2026-12-12 local-derivation proof in ton-usdt-wallet.ts (deployed wallet's
+    // on-chain code cell, six get_wallet_address vectors), not backfilled guesses.
     tonAssetsCommit: null,
-    onChainCheckDate: null,
-    codeHash: null,
+    onChainCheckDate: "2026-12-12",
+    codeHash: USDT_WALLET_CODE_HASH,
   },
 ];
 

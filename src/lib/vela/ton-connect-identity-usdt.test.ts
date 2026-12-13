@@ -10,6 +10,7 @@ import {
   TON_CONNECT_UNPROVEN_DOMAIN, buildConnectEvent, tonConnectIdentity, usdtTonSheetLines,
 } from "./ton-connect.ts";
 import { decodeTonConnectMessages, signTonConnectWithKey, tonConnectAccountWithKey } from "./mainnet-multichain.ts";
+import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 
 const real = { url: "https://app.example.com", name: "Example", iconUrl: "https://app.example.com/icon.png" };
 
@@ -48,7 +49,6 @@ describe("TON Connect proven domain (H1)", () => {
 });
 
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
-const JETTON_WALLET = "EQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVaSr";
 const RECIPIENT = "UQAEumNikj21IkDvgbqy-BOEmtzF-_FSdifbjqso1feSUMMa";
 const TON = 1_000_000_000n;
 const codeOf = async (p: Promise<unknown>) => {
@@ -65,12 +65,13 @@ async function fixtures() {
     .storeAddress(ton.Address.parse(account.friendly))
     .storeBit(0).storeCoins(forward).storeBit(0)
     .endCell().toBoc().toString("base64");
-  return { account, usdtPayload, ctx: { ownAddress: account.friendly, usdtJettonWallet: JETTON_WALLET } };
+  const jettonWallet = deriveUsdtJettonWallet(ton, ton.Address.parse(account.friendly)).toString();
+  return { account, usdtPayload, jettonWallet, ctx: { ownAddress: account.friendly, usdtJettonWallet: jettonWallet } };
 }
 
 describe("TON Connect USDT forward TON (hidden payment)", () => {
   it("the audit attack is refused in the decoder and the signer: 1 USDT carrying 75 TON", async () => {
-    const { usdtPayload, ctx } = await fixtures();
+    const { usdtPayload, ctx, jettonWallet: JETTON_WALLET } = await fixtures();
     const attack = [{ address: JETTON_WALLET, amountNano: 75n * TON, payload: usdtPayload(74n * TON, 1_000_000n) }];
     assert.equal(await codeOf(decodeTonConnectMessages(attack, ctx)), 400);
     assert.equal(await codeOf(signTonConnectWithKey(KEY, {
@@ -88,7 +89,7 @@ describe("TON Connect USDT forward TON (hidden payment)", () => {
   });
 
   it("ordinary and at-cap USDT transfers decode with the exact forward and response", async () => {
-    const { account, usdtPayload, ctx } = await fixtures();
+    const { account, usdtPayload, ctx, jettonWallet: JETTON_WALLET } = await fixtures();
     const [m] = await decodeTonConnectMessages(
       [{ address: JETTON_WALLET, amountNano: 100_000_000n, payload: usdtPayload(20_000_000n) }], ctx);
     assert.deepEqual([m!.usdt?.forwardNano, m!.usdt?.response, m!.usdt?.recipient], [20_000_000n, account.friendly, RECIPIENT]);

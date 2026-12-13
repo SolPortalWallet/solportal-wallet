@@ -11,8 +11,9 @@ export { USDT_SEND_CAP, USDT_SEND_CAP_UNITS, USDT_GAS_NANO, assertUsdtSendCap } 
 import { USDT_GAS_NANO } from "./mainnet-core.ts";
 import { TON_FEE_RESERVE_NANO } from "./ton-send.ts";
 
-export const USDT_MASTER = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs";
+export { USDT_MASTER, USDT_WALLET_CODE_HASH, USDT_WALLET_CODE_HEX, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 export const USDT_DECIMALS = 6;
+
 /** Forward amount: 1 nanoton so the recipient gets the TEP-74 transfer notification (and memo). */
 export const USDT_FORWARD_NANO = 1n;
 

@@ -11,6 +11,7 @@ import {
   decodeTonConnectMessages, signTonConnectWithKey, signTonProofWithKey, signTonTransferWithKey,
   tonConnectAccountWithKey, tonProofDigest, tonProofMessageBytes, tonV4R2AccountId,
 } from "./mainnet-multichain.ts";
+import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 
 /** A public test key (32 fixed bytes). Never holds funds. */
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
@@ -35,7 +36,9 @@ async function fixtures() {
     else b.storeBit(0);
     return b.endCell().toBoc().toString("base64");
   };
-  return { ton, account, usdtPayload };
+  // The real locally derived USDT wallet for this account (vectors in ton-jetton.test.ts).
+  const jettonWallet = deriveUsdtJettonWallet(ton, ton.Address.parse(account.friendly)).toString();
+  return { ton, account, usdtPayload, jettonWallet };
 }
 const codeOf = async (p: Promise<unknown>) => {
   try { await p; } catch (e) { return typeof (e as { code?: unknown })?.code === "number" ? (e as { code: number }).code : -1; }
@@ -85,12 +88,12 @@ describe("TON Connect account and ton_proof", () => {
 
 describe("TON Connect payload policy (sheet and signer, one function)", () => {
   it("plain, comment and USDT decode to exactly what the sheet shows", async () => {
-    const { ton, account, usdtPayload } = await fixtures();
+    const { ton, account, usdtPayload, jettonWallet } = await fixtures();
     const decoded = await decodeTonConnectMessages([
       { address: OTHER, amountNano: TON, payload: null },
       { address: OTHER_EQ, amountNano: 2n * TON, payload: ton.comment("hello").toBoc().toString("base64") },
-      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ comment: "rent" }) },
-    ], { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ });
+      { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ comment: "rent" }) },
+    ], { ownAddress: account.friendly, usdtJettonWallet: jettonWallet });
     assert.deepEqual(decoded.map((m) => [m.kind, m.bounce]), [["plain", false], ["comment", true], ["usdt", true]]);
     assert.equal(decoded[1]!.comment, "hello");
     assert.equal(decoded[2]!.usdt?.units, 10_000_000n);
@@ -99,15 +102,15 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
   });
 
   it("batch caps are on the sums: splitting buys nothing", async () => {
-    const { account, usdtPayload } = await fixtures();
-    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
+    const { account, usdtPayload, jettonWallet } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: jettonWallet };
     assert.equal(await codeOf(decodeTonConnectMessages([
       { address: OTHER, amountNano: 40n * TON, payload: null },
       { address: OTHER, amountNano: 40n * TON, payload: null },
     ], ctx)), 400, "80 TON split in two");
     assert.equal(await codeOf(decodeTonConnectMessages([
-      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
-      { address: OTHER_EQ, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
+      { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
+      { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
     ], ctx)), 400, "52 USDT split in two");
     assert.equal((await decodeTonConnectMessages([{ address: OTHER, amountNano: 75n * TON, payload: null }], ctx)).length, 1, "exactly at the cap");
     assert.equal(await codeOf(decodeTonConnectMessages(Array(5).fill({ address: OTHER, amountNano: TON, payload: null }), ctx)), 400, "5 messages");
@@ -115,8 +118,8 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
   });
 
   it("refuses raw and testnet addresses and opaque payloads; plain/comment self-sends pass", async () => {
-    const { ton, account } = await fixtures();
-    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
+    const { ton, account, jettonWallet } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: jettonWallet };
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: `0:${"d".repeat(64)}`, amountNano: TON, payload: null }], ctx)), 1, "raw form");
     const testnet = ton.Address.parse(OTHER).toString({ testOnly: true });
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: testnet, amountNano: TON, payload: null }], ctx)), 400);
@@ -136,16 +139,19 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
   });
 
   it("USDT only from this wallet's jetton wallet, leftover gas back here, no custom payload", async () => {
-    const { ton, account, usdtPayload } = await fixtures();
-    const ctx = { ownAddress: account.friendly, usdtJettonWallet: OTHER_EQ };
-    const msg = (payload: string, address = OTHER_EQ, amountNano = 100_000_000n) => [{ address, amountNano, payload }];
+    const { ton, account, usdtPayload, jettonWallet } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: jettonWallet };
+    const msg = (payload: string, address = jettonWallet, amountNano = 100_000_000n) => [{ address, amountNano, payload }];
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), ton.Address.parse(RECIPIENT).toString({ bounceable: true })), ctx)), 400, "another jetton wallet");
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload()), { ...ctx, usdtJettonWallet: null })), 400, "jetton wallet unread");
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ response: RECIPIENT })), ctx)), 400, "response not own");
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ custom: true })), ctx)), 400, "custom payload");
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ forward: 200_000_000n })), ctx)), 1, "forward above attached");
     assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload({ recipient: account.friendly })), ctx)), 1, "USDT to self");
-    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), OTHER), ctx)), 400, "non-bounceable jetton wallet");
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), ton.Address.parse(jettonWallet).toString({ bounceable: false })), ctx)), 400, "non-bounceable jetton wallet");
+    // A lying server read naming another contract refuses the transaction outright,
+    // even when the app's message points at that same wrong contract.
+    assert.equal(await codeOf(decodeTonConnectMessages(msg(usdtPayload(), OTHER_EQ), { ...ctx, usdtJettonWallet: OTHER_EQ })), 400, "server-named wallet disagrees with local derivation");
   });
 });
 

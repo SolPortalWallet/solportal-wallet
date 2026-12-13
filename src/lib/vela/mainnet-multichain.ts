@@ -29,6 +29,7 @@ import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
+import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
 export const BTC_PATH = "m/84'/0'/0'/0/0";
@@ -280,7 +281,8 @@ export async function signTonTransferFromPhrase(phrase: string, args: TonTransfe
 /* ---------------- USDT jetton sending (TEP-74, jettons PR A) ---------------- */
 
 export type TonJettonArgs = {
-  /** Sender's own jetton wallet (friendly form), derived and owner/master-verified by the server proxy. */
+  /** Sender's own jetton wallet (friendly form) as read by the server proxy. Not trusted:
+   *  the signer re-derives it locally from the pinned Tether code/master and refuses any other. */
   jettonWallet: string;
   /** Recipient OWNER wallet, friendly mainnet workchain-0. Their jetton wallet is derived on-chain. */
   destination: string;
@@ -328,6 +330,10 @@ export async function signTonJettonWithKey(privateKey: Uint8Array, args: TonJett
   const from = tonFriendlyAddress(tonV4R2AccountId(pub));
   const own = ton.Address.parse(from);
   if (dest.equals(own)) throw new Error("That's this wallet's own TON address.");
+  // Audit B-M2: identity is proven here, on the device, from the pinned Tether
+  // wallet code and master (ton-usdt-wallet.ts). Whatever the server or Toncenter
+  // named, only this wallet's own locally derived USDT wallet can be signed to.
+  if (!jettonWallet.equals(deriveUsdtJettonWallet(ton, own))) throw new Error("Jetton wallet mismatch. Nothing was sent.");
   if (jettonWallet.equals(own) || jettonWallet.equals(dest)) throw new Error("Jetton wallet mismatch. Nothing was sent.");
   // transfer#0f8a7ea5 query_id amount destination response_destination
   // custom_payload:(Maybe ^Cell)=none forward_ton_amount=1 forward_payload:(Either Cell ^Cell)
@@ -694,7 +700,14 @@ async function decodeMessages(
   if (!Array.isArray(messages) || messages.length < 1) throw tonConnectPolicyError(1, "That transaction has no messages.");
   if (messages.length > 4) throw tonConnectPolicyError(400, "SolPortal beta signs at most 4 messages at once.");
   const own = parseFriendlyWc0(ton, ctx.ownAddress).address;
-  const jettonWallet = ctx.usdtJettonWallet ? parseFriendlyWc0(ton, ctx.usdtJettonWallet).address : null;
+  // Audit B-M2: a supplied USDT wallet is only a claim that the balance was read.
+  // The address enforced below is derived locally from the pinned Tether code and
+  // master; a supplied address that disagrees refuses the whole transaction, and
+  // null (balance unread) still refuses USDT exactly as before.
+  const claimed = ctx.usdtJettonWallet ? parseFriendlyWc0(ton, ctx.usdtJettonWallet).address : null;
+  const jettonWallet = claimed ? deriveUsdtJettonWallet(ton, own) : null;
+  if (claimed && jettonWallet && !claimed.equals(jettonWallet))
+    throw tonConnectPolicyError(400, "The USDT wallet read didn't match this wallet's own USDT wallet, so SolPortal won't sign it.");
   let totalNano = 0n;
   let totalUsdt = 0n;
   const out = messages.map((m) => {
@@ -725,10 +738,9 @@ async function decodeMessages(
     if (op === 0x5fcc3d14) refuseNftTransfer(slice);
     if (op !== 0x0f8a7ea5)
       throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads. Plain TON, comments and USDT transfers only.");
-    // TEP-74 transfer, and only to THIS wallet's verified USDT jetton wallet (derived by
-    // /api/ton-send through the pinned Tether master; the same server-trust residual as the
-    // in-app USDT send — a lying server could name another contract, which is why the
-    // amounts, recipient, response address and caps below are all still checked here).
+    // TEP-74 transfer, and only to THIS wallet's locally derived USDT jetton wallet
+    // (above). The amounts, recipient, response address and caps below are all still
+    // checked here too.
     if (!jettonWallet || !f.address.equals(jettonWallet))
       throw tonConnectPolicyError(400, "SolPortal beta only signs USDT transfers from your own USDT wallet, no other jettons.");
     if (!f.isBounceable) throw tonConnectPolicyError(400, "A USDT transfer must use the bounceable (EQ…) jetton wallet address.");
