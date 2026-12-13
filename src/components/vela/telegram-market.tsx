@@ -9,7 +9,9 @@ import { writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   jettonSheetCopy,
+  pinnedHoldingText,
   tradableJettonIdForCoin,
+  type PinnedMarketHoldings,
   SOL_HOME_LOGO,
   loadSolHomeQuote,
   telegramCoinLogo,
@@ -214,7 +216,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
         ) : null}
       </label>
 
-      {loading && !rows.length ? (
+      {loading && !feed?.coins.length ? (
         <ul className="mt-3 px-5" aria-label="Loading markets">
           {[0, 1, 2, 3].map((key) => (
             <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-surface" />
@@ -256,17 +258,27 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
       )}
 
       <p className="px-5 pt-3 text-xs text-muted">{telegramMarketStatus(feed)} Not financial advice.</p>
+      {feed?.unavailable && rows.length ? (
+        <button type="button" className="mx-5 mt-2 h-10 rounded-control bg-accent px-4 text-sm font-semibold text-on-accent" onClick={() => setAttempt((n) => n + 1)}>
+          Try again
+        </button>
+      ) : null}
 
       {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
     </div>
   );
 }
 
-function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void }) {
+function JettonSheet({ coin, onClose, holdings, onSendUsdt }: { coin: MarketCoin; onClose: () => void; holdings?: PinnedMarketHoldings; onSendUsdt?: () => void }) {
   const setTabNav = useVela((s) => s.setTab);
   // Pinned master identity only; the intent carries the local id and nothing
   // from the feed. Home re-validates and gates on the verified launch.
   const tradeId = tradableJettonIdForCoin(coin);
+  const holding = pinnedHoldingText(coin, holdings);
+  // USDT sending lives on its Market row now: only the pinned master, and
+  // only when Home handed over the panel (a proven holder, or a balance
+  // read that came back unknown — the panel re-reads the contract fresh).
+  const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   return (
     <div
       className="fixed inset-0 z-50 flex items-end bg-black/60"
@@ -285,6 +297,7 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
           <span className="text-sm font-normal text-muted">{telegramPriceText(coin.priceUsd)}</span>
         </h2>
         <p className="mt-1 truncate text-xs text-muted">{coin.address}</p>
+        {holding ? <p className="mt-2 text-sm font-semibold text-[#e0b86a]" data-testid="market-holding">{holding}</p> : null}
         <p className="mt-3 text-[15px] leading-relaxed text-muted">{jettonSheetCopy(coin)}</p>
         {tradeId ? (
           <button
@@ -294,6 +307,16 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
             className="mt-4 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black"
           >
             Trade on Home
+          </button>
+        ) : null}
+        {sendUsdt ? (
+          <button
+            type="button"
+            data-testid="ton-usdt-send-entry"
+            onClick={() => { onClose(); sendUsdt(); }}
+            className="mt-2 h-12 w-full rounded-xl border-2 border-[#e0b86a] font-black text-[#e0b86a]"
+          >
+            Send USDT
           </button>
         ) : null}
         {coin.address?.length === 48 ? (
@@ -316,18 +339,26 @@ function JettonSheet({ coin, onClose }: { coin: MarketCoin; onClose: () => void 
  * Below the TON rows, an unlocked wallet also gets one secondary "Your other assets" SOL
  * row (own balance, tap to Tools for Solana); locked, loading and search states never draw it.
  * Charts are the exact pool's real GeckoTerminal OHLCV, lazy per visible row;
- * no candles means no line. Jettons stay read-only, native
+ * no candles means no line. GRAM leads, then USDT/NOT/DOGS as ordinary rows
+ * (a proven non-zero holding is one gold line on its row; zero or unknown
+ * shows nothing), then the feed. Other jettons stay read-only, native
  * TON taps to Receive on a ready wallet, otherwise back to the top of Home (unlock / note).
  */
 export function TonHomeMarket({
   onNative,
   unlocked = false,
   solAddress = null,
+  holdings,
+  onSendUsdt,
 }: {
   onNative?: () => void;
   /** Only an unlocked wallet may show its own SOL row; locked/loading/no wallet pass false. */
   unlocked?: boolean;
   solAddress?: string | null;
+  /** Proven non-zero pinned balances only; locked/no-phrase wallets pass none. */
+  holdings?: PinnedMarketHoldings;
+  /** Opens Home's USDT send panel; passed only for a holder or an unknown balance read. */
+  onSendUsdt?: () => void;
 }) {
   const [query, setQuery] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -399,7 +430,7 @@ export function TonHomeMarket({
         ) : null}
       </label>
 
-      {loading && !rows.length ? (
+      {loading && !feed?.coins.length ? (
         <ul className="mt-3" aria-label="Loading markets">
           {[0, 1, 2].map((key) => (
             <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-surface" />
@@ -442,7 +473,11 @@ export function TonHomeMarket({
                       </span>
                     ) : null}
                   </span>
-                  <span className="block truncate text-xs text-muted">{coin.name}</span>
+                  {pinnedHoldingText(coin, holdings) ? (
+                    <span className="block truncate text-xs font-semibold text-[#e0b86a]" data-testid={`ton-${tradableJettonIdForCoin(coin)}-holding`}>{pinnedHoldingText(coin, holdings)}</span>
+                  ) : (
+                    <span className="block truncate text-xs text-muted">{coin.name}</span>
+                  )}
                 </span>
                 <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />
                 <span className="shrink-0 text-right">
@@ -496,7 +531,12 @@ export function TonHomeMarket({
       )}
 
       <p className="pt-3 text-xs text-muted">{telegramMarketStatus(feed)} Not financial advice.</p>
-      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} /> : null}
+      {feed?.unavailable && rows.length && !query ? (
+        <button type="button" className="mt-2 h-10 rounded-control bg-accent px-4 text-sm font-semibold text-on-accent" onClick={() => setAttempt((n) => n + 1)}>
+          Try again
+        </button>
+      ) : null}
+      {readOnly ? <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={holdings} onSendUsdt={onSendUsdt} /> : null}
     </section>
   );
 }

@@ -14,12 +14,15 @@
  * Trust rules: the indexer only discovers and labels. Unverified rows are never
  * sendable, never priced into a USD total, and their metadata decimals are ignored
  * outright (raw elementary units are shown) because a copycat controls its own
- * name, symbol and decimals. Pinned masters are excluded from discovery — they are
- * read through their own contract instead. Anything malformed is dropped; a
- * malformed top-level answer is null (unavailable), never an empty/zero wallet.
+ * name, symbol and decimals. Pinned masters are excluded from discovery. USDT is
+ * read through its own contract; the same wallets answer may also carry a
+ * non-zero NOT/DOGS balance for display only (parsePinnedJettonHoldings below),
+ * so Home needs no extra Toncenter read — signing always re-reads the contract.
+ * Anything malformed is dropped; a malformed top-level answer is null
+ * (unavailable), never an empty/zero wallet.
  */
 import { base64ToHex, tonAddressIdentity } from "./ton-parse.ts";
-import { pinnedMasterIdentities, type PinnedJetton } from "./ton-jetton-registry.ts";
+import { PINNED_JETTONS, pinnedMasterIdentities, type PinnedJetton } from "./ton-jetton-registry.ts";
 
 export const MAX_OTHER_JETTONS = 25;
 export const MAX_JETTON_HISTORY = 20;
@@ -131,6 +134,43 @@ export function parseOtherJettons(
 }
 
 /**
+ * Non-zero NOT/DOGS balances from the SAME /jetton/wallets answer discovery
+ * already reads (exclude_zero_balance=true), keyed by pinned table id. This
+ * replaces the old per-row Show taps without adding an automatic Toncenter
+ * read: auto-reading both contracts on every Home mount is what broke the
+ * per-IP budget (review 2026-12-13). Display only and indexer-derived — the
+ * trade panel re-reads the pinned contract fresh before anything signs, so a
+ * stale or lying indexer row can draw a wrong "You hold" line but can never
+ * size or authorize a trade. USDT is deliberately absent: it is sendable and
+ * keeps its own contract read, never the indexer. Only a proven non-zero row
+ * for this owner and the exact pinned master is returned; an absent id means
+ * "not shown", never a claimed zero (the answer is capped at 100 wallets, so
+ * absence can also be truncation), and conflicting duplicate rows for one
+ * master drop that id rather than picking a winner. Null is unavailable.
+ */
+export type PinnedJettonHoldings = Partial<Record<"not" | "dogs", string>>;
+export function parsePinnedJettonHoldings(json: unknown, owner: string): PinnedJettonHoldings | null {
+  const j = json as { jetton_wallets?: unknown } | null;
+  const ownerId = tonAddressIdentity(owner);
+  if (!j || !Array.isArray(j.jetton_wallets) || !ownerId) return null;
+  const byMaster = new Map(
+    PINNED_JETTONS.filter((e) => e.id === "not" || e.id === "dogs").map((e) => [tonAddressIdentity(e.master), e.id as "not" | "dogs"]),
+  );
+  const out: PinnedJettonHoldings = {};
+  const conflicted = new Set<string>();
+  for (const raw of j.jetton_wallets.slice(0, 200)) {
+    const w = raw as { balance?: unknown; owner?: unknown; jetton?: unknown } | null;
+    const id = w ? byMaster.get(rawOf(w.jetton) ?? "") : undefined;
+    if (!w || !id || rawOf(w.owner) !== ownerId) continue;
+    if (typeof w.balance !== "string" || !DIGITS.test(w.balance) || BigInt(w.balance) === 0n) continue;
+    if (out[id] !== undefined && out[id] !== w.balance) conflicted.add(id);
+    else out[id] = w.balance;
+  }
+  for (const id of conflicted) delete out[id as "not" | "dogs"];
+  return out;
+}
+
+/**
  * /jetton/transfers answer for ONE pinned jetton -> indexer-derived history, or
  * null when unusable. Rows must name the pinned master and this owner on one side;
  * aborted transactions moved nothing and are dropped. Comments/payloads are never
@@ -193,10 +233,21 @@ export function parsePinnedJettonTransfers(
 }
 
 /** The browser's check of our own /api/ton-jettons answer: keep only well-formed rows. */
-export type TonJettonsReply = { other: OtherJetton[] | null; history: JettonTransfer[] | null };
+export type TonJettonsReply = { other: OtherJetton[] | null; history: JettonTransfer[] | null; pinned: PinnedJettonHoldings | null };
 const ADDRESS = /^([A-Za-z0-9_-]{48}|0:[0-9a-f]{64})$/;
 export function parseClientTonJettons(json: unknown): TonJettonsReply {
-  const j = json as { other?: unknown; history?: unknown } | null;
+  const j = json as { other?: unknown; history?: unknown; pinned?: unknown } | null;
+  // Only the two indexer-display ids, non-zero digit units; anything else
+  // (a USDT key, a zero, junk) is dropped, a missing part is unavailable.
+  const pinned: PinnedJettonHoldings | null =
+    j?.pinned && typeof j.pinned === "object" && !Array.isArray(j.pinned)
+      ? Object.fromEntries(
+          (["not", "dogs"] as const).flatMap((id) => {
+            const units = (j.pinned as Record<string, unknown>)[id];
+            return typeof units === "string" && DIGITS.test(units) && BigInt(units) > 0n ? [[id, units]] : [];
+          }),
+        )
+      : null;
   const other = Array.isArray(j?.other)
     ? j.other
         .filter(
@@ -234,5 +285,5 @@ export function parseClientTonJettons(json: unknown): TonJettonsReply {
         )
         .slice(0, MAX_JETTON_HISTORY)
     : null;
-  return { other, history };
+  return { other, history, pinned };
 }

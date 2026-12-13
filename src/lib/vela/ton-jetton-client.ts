@@ -37,36 +37,6 @@ export async function fetchPinnedJettonWallet(id: string, address: string, api: 
   } catch { return null; }
 }
 
-/**
- * On-demand NOT/DOGS Home balances (review 2026-12-13). Auto-reading both
- * on every Home mount spent 6 send-tier units of the 60/min per-IP Toncenter
- * budget, so a cold Home + trade prepare + execute hit the ceiling exactly
- * and one charged retry could deny the broadcast. Now a row reads only when
- * the person taps Show, one asset at a time, and a proven answer is kept in
- * this tab's memory for the session (never storage, never a server address
- * cache — /api/ton-send stays uncached), so leaving and returning to Home
- * costs nothing. Display only: signing paths always take the fresh
- * fetchPinnedJettonWallet above, USDT (auto-read, sendable) is refused
- * here, a failure is never cached, and Home refresh clears the wallet's
- * entries rather than presenting a stale balance as fresh.
- */
-const holdingSession = new Map<string, UsdtWallet>();
-export function cachedPinnedHolding(id: string, address: string): UsdtWallet | undefined {
-  return holdingSession.get(`${address}|${id}`);
-}
-export async function loadPinnedHolding(id: string, address: string, api: TonSendApi = tonSendApi): Promise<UsdtWallet | null> {
-  if (id === "usdt") return null;
-  const hit = cachedPinnedHolding(id, address);
-  if (hit) return hit;
-  const wallet = await fetchPinnedJettonWallet(id, address, api);
-  if (wallet) holdingSession.set(`${address}|${id}`, wallet);
-  return wallet;
-}
-export function clearPinnedHoldings(address: string | null): void {
-  if (!address) return;
-  for (const key of holdingSession.keys()) if (key.startsWith(`${address}|`)) holdingSession.delete(key);
-}
-
 export type PreparedUsdt = {
   from: string; to: string; amountUnits: bigint; comment: string | null;
   state: TonWalletState; wallet: UsdtWallet;

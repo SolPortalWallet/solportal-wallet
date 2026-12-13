@@ -15,7 +15,12 @@ import {
   telegramMarketUrl,
   TON_HOME_MARKET_LIMIT,
   tonHomeMarketRows,
+  pinnedHoldingText,
+  telegramCoinLogo,
+  TON_USDT_LOGO,
+  tradableJettonIdForCoin,
 } from "./market.ts";
+import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { moreRouteAllowed, telegramVisibility, tonWalletState, visibleTab } from "./mode.ts";
 import { ALL_NETWORK, ALL_NETWORK_PARTS, PINNED_NETWORKS } from "@/lib/vela/market-networks";
 import type { MarketCoin } from "@/lib/vela/market-coins";
@@ -53,7 +58,11 @@ describe("telegram market", () => {
 
   it("TON tab keeps only TON by network + contract, native first, cross-chain targets stripped", () => {
     const rows = telegramMarketCoins(mixed, "ton");
-    assert.deepEqual(rows.map((c) => c.symbol), ["TON", "USDT"]);
+    // GRAM, the three pinned jettons, then the feed — the copycat USDT
+    // (EQusdt) stays its own row and never becomes the pinned one.
+    assert.deepEqual(rows.map((c) => c.symbol), ["TON", "USDT", "NOT", "DOGS", "USDT"]);
+    assert.equal(rows[1]!.address, TRADABLE_JETTONS[0]!.master);
+    assert.equal(rows[4]!.address, "EQusdt");
     assert.ok(rows.every((c) => c.network === "ton" && c.xchainTarget === null));
   });
 
@@ -68,7 +77,7 @@ describe("telegram market", () => {
     assert.equal(telegramMarketAction(usdtTon), "read-only");
     assert.match(JETTON_READ_ONLY_COPY, /Prices only for this token/);
     assert.equal(jettonSheetCopy(coin({ address: "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs", symbol: "USDT" })), USDT_SHEET_COPY);
-    assert.match(USDT_SHEET_COPY, /balance and sending are on Home/);
+    assert.match(USDT_SHEET_COPY, /send USDT from this row on Home when you hold it/);
     assert.match(USDT_SHEET_COPY, /SOL → USDT/);
     assert.equal(jettonSheetCopy(usdtTon), JETTON_READ_ONLY_COPY); // copycat symbol, wrong contract
     assert.doesNotMatch(JETTON_READ_ONLY_COPY, /doesn't hold or swap TON tokens/);
@@ -80,14 +89,14 @@ describe("telegram market", () => {
   it("locked and private-key wallets still read public prices; native tap lands on TON Home's own states", () => {
     for (const kind of ["ok", "locked", "no-phrase"] as const) {
       assert.ok(tonWalletState(kind));
-      assert.equal(telegramMarketCoins(mixed, "ton").length, 2);
+      assert.equal(telegramMarketCoins(mixed, "ton").length, 5);
       assert.equal(telegramMarketAction(ton), "ton-home");
     }
   });
 
   it("search is local and contract-exact; sort keeps native TON pinned", () => {
     const rows = telegramMarketCoins(mixed, "ton");
-    assert.deepEqual(searchTelegramMarket(rows, "tether").map((c) => c.symbol), ["USDT"]);
+    assert.deepEqual(searchTelegramMarket(rows, "tether").map((c) => c.address), [TRADABLE_JETTONS[0]!.master, "EQusdt"]);
     assert.deepEqual(searchTelegramMarket(rows, "EQusdt").map((c) => c.symbol), ["USDT"]);
     assert.equal(sortTelegramMarket(rows, "ton", "volume", "24h")[0]!.symbol, "TON");
   });
@@ -127,13 +136,18 @@ describe("telegram market", () => {
   it("TON front page: gold primary actions; Solana tools and Recovery only in More", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const banners = readFileSync(new URL("../../components/vela/explore-banners.tsx", import.meta.url), "utf8");
-    // Three primary actions, compact USDT Send, the mapped NOT/DOGS Trade and the verified-Telegram Trade entry use the local gold button.
-    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 6);
+    // Three primary actions and the one verified-Telegram Trade entry use
+    // the local gold button; the plain jetton boxes are gone.
+    assert.equal(home.match(/<TonPrimaryButton[ >]/g)?.length, 4);
+    assert.doesNotMatch(home, /-show|TRADABLE_JETTONS\.map|loadPinnedHolding/);
     assert.match(home, /verifiedLaunch \? \([\s\S]*?data-testid="ton-trade-entry"/);
     assert.match(home, /#e0b86a/);
     assert.match(home, /text-black/);
     assert.match(home, /focus-visible:outline-2/);
-    assert.match(home, /<TonPrimaryButton compact.*data-testid="ton-usdt-send-entry"/);
+    // USDT Send lives in its Market sheet, handed over by Home only.
+    const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
+    assert.match(market, /data-testid="ton-usdt-send-entry"/);
+    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt/);
     // Neither card is advertised on TON Home.
     assert.doesNotMatch(home, /Tools for Solana|ton-assets-entry/);
     assert.doesNotMatch(banners, /Your keys stay on your phone|ton-safety-banner|TON_SAFETY_BANNER/);
@@ -145,5 +159,47 @@ describe("telegram market", () => {
     const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
     assert.match(more, /title="Tools for Solana"[^>]*onClick=\{\(\) => setMore\("assets"\)\}/);
     assert.match(more, /title="Recovery & security"[\s\S]*?onClick=\{\(\) => setMore\("security"\)\}/);
+  });
+  it("pinned jettons are ordinary Market rows: real feed data or blank, never invented, copycats inherit nothing", () => {
+    const [usdt, not, dogs] = TRADABLE_JETTONS;
+    const feedNot = coin({ id: "ton:not", address: not!.master, symbol: "FAKE", name: "Renamed", decimals: 2, image: "https://img.example/not.png", priceUsd: 0.002, change24hPct: -3, poolAddress: dogs!.pool, verified: true, txns24h: 1 });
+    const copycat = coin({ id: "ton:copy", address: "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j", symbol: "NOT", name: "Notcoin", image: "https://img.example/copy.png", priceUsd: 9, volume24hUsd: 999_999, txns24h: 999_999 });
+    const rows = telegramMarketCoins([copycat, feedNot, ton], "ton");
+    assert.deepEqual(rows.slice(0, 4).map((c) => c.symbol), ["TON", "USDT", "NOT", "DOGS"]);
+    const notRow = rows[2]!;
+    // Identity from the table, market data from that exact master's feed row.
+    assert.equal(notRow.name, "Notcoin"); assert.equal(notRow.decimals, 9); assert.equal(notRow.verified, false);
+    assert.equal(notRow.priceUsd, 0.002); assert.equal(notRow.change24hPct, -3);
+    assert.equal(notRow.poolAddress, dogs!.pool); assert.equal(telegramCoinLogo(notRow), "https://img.example/not.png");
+    // No feed row: blank price/graph/picture, local Tether logo by identity only.
+    const dogsRow = rows[3]!;
+    assert.deepEqual([dogsRow.priceUsd, dogsRow.change24hPct, dogsRow.poolAddress, telegramCoinLogo(dogsRow)], [null, null, null, null]);
+    assert.equal(telegramCoinLogo(rows[1]!), TON_USDT_LOGO);
+    assert.equal(telegramCoinLogo(coin({ symbol: "USDT", address: copycat.address, image: null })), null);
+    // The copycat keeps its own row and earns no Trade, holding or logo.
+    assert.equal(rows[4]!.address, copycat.address);
+    assert.equal(tradableJettonIdForCoin(rows[4]!), null);
+    assert.equal(pinnedHoldingText(rows[4]!, { not: "1000000000" }), null);
+    // A broken feed price is blank, pool and all; an empty feed still lists
+    // the three tradable coins with no numbers; Solana gains nothing.
+    const broken = telegramMarketCoins([coin({ address: usdt!.master, priceUsd: 0, poolAddress: usdt!.pool })], "ton")[0]!;
+    assert.deepEqual([broken.priceUsd, broken.poolAddress], [null, null]);
+    assert.deepEqual(telegramMarketCoins([], "ton").map((c) => [c.symbol, c.priceUsd]), [["USDT", null], ["NOT", null], ["DOGS", null]]);
+    assert.deepEqual(telegramMarketCoins([], "sol"), []);
+    // No sort buries them, and Home's preview always carries them.
+    for (const sort of ["popularity", "volume", "change"] as const)
+      assert.deepEqual(sortTelegramMarket(rows, "ton", sort, "24h").slice(0, 4).map((c) => c.symbol), ["TON", "USDT", "NOT", "DOGS"], sort);
+    assert.deepEqual(tonHomeMarketRows([copycat, ton], "").slice(0, 4).map((c) => c.symbol), ["TON", "USDT", "NOT", "DOGS"]);
+    // A native-spoof row naming a pinned master is not tradable.
+    assert.equal(tradableJettonIdForCoin({ network: "ton", address: not!.master, native: true }), null);
+  });
+
+  it("holdings: proven non-zero only, table decimals; zero and unknown draw nothing", () => {
+    const rows = telegramMarketCoins([], "ton");
+    assert.equal(pinnedHoldingText(rows[0]!, { usdt: "12500000" }), "You hold 12.5 USDT");
+    assert.equal(pinnedHoldingText(rows[1]!, { not: "3000000000000" }), "You hold 3000 NOT");
+    assert.equal(pinnedHoldingText(rows[2]!, { dogs: "1" }), "You hold 0.000000001 DOGS");
+    for (const h of [undefined, {}, { not: "0" }, { not: "junk" }, { not: "-5" }] as const)
+      assert.equal(pinnedHoldingText(rows[1]!, h), null, JSON.stringify(h));
   });
 });
