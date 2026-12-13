@@ -4,10 +4,11 @@ The registry is `src/lib/vela/ton-jetton-registry.ts`. Identity is the pinned
 master contract, never a symbol. It is vendored in code and never fetched at
 runtime; an indexer, market feed or token list can suggest a candidate but can
 never add one. Currently: **USDT** (pinned before this checklist existed,
-with Tether/TON-docs provenance in `ton-jetton.ts`), plus **NOT and DOGS**
-(2026-12-13, below) as read-only registry entries that are tradable only
-through the id-keyed table in `mainnet-core.ts`. ton-assets commits were not
-recorded for any of them and are not backfilled.
+with Tether/TON-docs provenance in `ton-jetton.ts`), plus **NOT, DOGS,
+FISH, UTYA, DUREV, Mittens and Yoda** (2026-12-13, below) as read-only
+registry entries that are tradable only through the id-keyed table in
+`mainnet-core.ts`. The last five name their ton-assets commit; USDT/NOT/DOGS
+do not, and that is not backfilled.
 
 Everything not in the registry is "Other tokens — unverified": view-only, raw
 units, full master address, no price, no USD total, no Send/Swap. There is no
@@ -106,3 +107,109 @@ UTC, independently re-verified 04:40 UTC before building):
   exemptions stay USDT-only, the balance graph stays TON+USDT. PX (dormant,
   1% fee), DUST (second layout, admin present, venue's own token) and LABR
   stay view-only.
+
+## FISH, UTYA, DUREV, Mittens, Yoda — tradable, not sendable (2026-12-13)
+
+Research 2026-12-13 UTC, read-only, paced Toncenter, no funds and no
+project contacted. Strict current-code answer was **zero** drop-in coins:
+every serious candidate failed the NOT/DOGS status4 layout on all four
+wallet vectors. These five landed only with the explicit fail-closed
+`standard-code-ref` variant (`balance:Coins=0, owner, master,
+^wallet_code`), layout chosen by the pinned table alone, unknown layouts
+throwing. Nothing here is safe or audited; a pin is an identity.
+
+Method per coin: `master.get_jetton_data`, pinned-factory
+`get_pool_address(0,native,jetton)` and both `get_vault_address` calls,
+`pool.get_assets` (exactly native + master), `is_stable=0`, jetton vault
+`is_ready`, exact `get_reserves`, `estimate_swap_out(native, 1 GRAM)`
+(0.25% fee every time), active master/pool/vaults, and
+`master.get_wallet_address` for pool, jetton vault and two synthetic
+owners — all 20 vectors plus their differing status4 addresses are pinned
+in `ton-liquid-jettons.test.ts`. Identity checked against
+tonkeeper/ton-assets commit `d630895c30a2d2adcfcc389bc6945b72ccac9c15`.
+DeDust REST was discovery only (materially stale). TonAPI and
+GeckoTerminal 429s were hard stops, not retried.
+
+| coin | master | pool | jetton vault | exact review reserves | 24h pool vol. (DexScreener) | sell cap |
+|---|---|---|---|---|---:|---|
+| FISH | `EQATcUc69sGSCCMSadsVUKdGwM1BMKS-HKCWGPk60xZGgwsK` | `EQBhi3261F0w9I3wqLv3AMuGGB6U-G7666rPMnDALHfUb767` | `EQA7_udkPzrx4FwrrEwlZ9jk5OrQBMJZO1MOGxHJxJGsIaLZ` | 62667.018505924 GRAM / 22066621434142.282553306 (2026-12-13T06:59:54.196Z) | $3664.46 | 8,000,000,000 = `8000000000000000000` units |
+| UTYA | `EQBaCgUwOoc6gHCNln_oJzb0mVs79YG7wYoavh-o1ItaneLA` | `EQAfBh_H7aVslVbzQNrx6js37dQZz10uAp8uikQwFbd3aUvM` | `EQCnCOnsb2G_I_2Wsmsi1XnGDVH7Y12XjpIdCnT7WSlqNj3u` | 25415.755419572 GRAM / 1114606.099068575 (2026-12-13T07:00:21.405Z) | $6420.14 | 1,000 = `1000000000000` units |
+| DUREV | `EQB02DJ0cdUD4iQDRbBv4aYG3htePHBRK1tGeRtCnatescK0` | `EQCCsJOGdUdSGq0ambJFgSptdHfDPkaQlKlLIKTqtazhhcps` | `EQB_0ZmfV8bFhm_J_2tcNvdTuOCGT2i_t4FrTArZhXyxizoW` | 39250.755716281 GRAM / 11312956.611401419 (2026-12-13T07:00:48.613Z) | $947.2 | 7,000 = `7000000000000` units |
+| Mittens | `EQBwy-wJ-wCqh0mfJHoWjmulJ0oIRKEJJt75ULyrJNPcnn5z` | `EQACB70wbAjxLIersc1YwNMsoB4Conx2Yb50bC4LXuWqrHt3` | `EQBUeOcBJgpm4sbtvaVt6-030UlgloHRuM27Qnbrn6dVpzgg` | 8037.186763876 GRAM / 70179419.095680239 (2026-12-13T07:02:37.435Z) | $599.5 | 200,000 = `200000000000000` units |
+| Yoda | `EQC7vuKEYLdC72YhUWt3AUVA-Oi66Q1DxTHXH7r6pXaV50j7` | `EQBjBklMBO8hh8cFSeyVNB0GEimYOO9IZ6WDLXjuL45Dsbxu` | `EQCTRA6xPsdt447xfLgJEs12SQ7KOlb9oZ4R1pH0R-4qx6SN` | 16818.250462313 GRAM / 31824760.130747078 (2026-12-13T07:03:04.914Z) | $239.76 | 45,000 = `45000000000000` units |
+
+- Caps: buy 25 GRAM; sell caps above are fixed units, each at most the
+  buy cap at review spot (FISH about 22.72 GRAM, UTYA 22.80, DUREV
+  24.29, Mittens 22.90, Yoda 23.78), signer-enforced, plus the quote's
+  1%-of-reserve, 1% fee and 200 bps impact guards. All five are
+  `thin: true` and the panel warns. **Mittens' 8,037 GRAM reserve is
+  slightly below NOT's 8,802 GRAM review reserve**, said plainly; its
+  24h pool volume was above DOGS' in the same snapshot. FISH's cap is
+  8e18 units (below 2^64, inside the 20-digit quote bound) while its
+  pool jetton reserve exceeds 2^64 — BigInt everywhere, boundary tests
+  included, estimates at or over 2^64 refused as before.
+- Wallet code: FISH/UTYA/Mittens share the beb068 cell (hash
+  `beb0683ebeb8927fe9fc8ec0a18bc7dd17899689825a121eab46c5a3a860d0ce`,
+  819-byte BoC); DUREV/Yoda share the different a760 cell
+  (`a760d629d5343e76d045017d9dc216fc8a307a8377815feb2b0a5c490e733486`,
+  836 bytes). One shared constant each in code. Identical initial data
+  does not prove identical transfer behaviour; neither cell was audited
+  for transfer tax, blacklist, pause or upgrade.
+- **All five read `mintable=true` with the zero address as admin**
+  (`EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c`, not `addr_none`).
+  Never describe that as "no admin", unmintable or safe; Jetton Check
+  words it exactly that way and still scores it.
+- Identity, with gaps: UTYA's official site prints the exact master;
+  FISH/UTYA/DUREV/Yoda are TonAPI-whitelisted; FISH's project Telegram
+  feed names the exact master (site text did not); DUREV's site warns
+  against an old DUREV token but extracted text did not expose the full
+  master, and it is a parody brand; **Mittens has no TonAPI whitelist
+  proof** (429 hard stop) and no strong official contract page;
+  **Yoda has no independently verified official contract page and the
+  Baby Yoda name/art is a trademark/IP and store-review caution** — a
+  product risk recorded here, never marketing copy. Duck/cat branding
+  is not Telegram endorsement. The pin gate above is therefore NOT
+  fully met for every coin; Joe approved building with that stated, and
+  caps must not rise on this evidence.
+- Payloads byte-identical to `@dedust/sdk` 0.8.7 per coin (harness first
+  reproduced the #215 USDT fixture). Trading is not sending: no plain
+  send, no TON Connect path, Jetton Check exemptions stay USDT-only,
+  balance graph stays TON+USDT. Holdings ride the same jetton-wallets
+  read and automatic transfer history stays USDT/NOT/DOGS only, so eight
+  pins add no automatic Toncenter read.
+
+### Rejected / held in the same pass (not tradable, do not force)
+
+- **DYOR** — best product identity (own page names the master) but
+  6,717 GRAM, below the NOT/DOGS bar, and 15 decimals need their own
+  parser/UI tests. Borderline, not accepted.
+- **SQD** — 13,508 GRAM but no DexScreener pair returned and sparse
+  activity. Held.
+- **MEM / ANON / OPEN** — deep but dormant (70,803 / 60,056 / 70,875
+  GRAM on $4.67 / $8.32 / $0.40 of 24h volume). Stale-price risk.
+- **MTONGA** — active/deep, but none of five tested layouts matched and
+  a 3,523-byte nonstandard wallet code. Do not guess a layout.
+- **VIRUS / GOMINING** — live-looking admins (GOMINING also 18 decimals,
+  no pair). **CATI / HMSTR / MAJOR / REDO / tsTON / stTON / STON / EVAA /
+  BLUM / STORM** — pinned DeDust native pools from dust to about 1,898
+  GRAM (BLUM 0/0), several with live-looking admins or liquid-staking
+  assets; activity elsewhere is a different route.
+- **PAWS** — discovered TON pool is dust (9,995,017 nanoGRAM / 1 unit),
+  many copycats. **SCALE/DUST** — same master/rebrand, live-looking
+  admin, venue token, prior view-only decision. **LABR** is Labrador
+  (dust pool, live-looking admin); **LAB is separate and has no verified
+  TON master or pinned pool** — never equate them, never code LAB from
+  current evidence.
+
+### Residuals
+
+Wallet-code behaviour unaudited; mintable=true with zero-address admin
+needs contract-semantics review; no fork or mainnet swap test, so
+first-buy wallet deployment, gas sufficiency and refund net per asset
+are unproven; holder concentration and LP ownership/locks not fully
+proven; reserves/prices/volume are dated snapshots and caps drift in
+value; Toncenter is trusted transport (a consistently lying reserves +
+estimate pair still passes the quote sanity bounds, as before); the
+market feed may miss a pinned coin, which shows blank price/graph,
+never an invented one. A tiny mainnet test needs Joe's separate go and
+funds.

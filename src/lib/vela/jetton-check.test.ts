@@ -84,7 +84,13 @@ describe("Jetton Check",()=>{
   assert.ok(ok.reasons.some(r=>r.includes("Indexer data only")&&r.includes("contract code unchecked")));
   const admin=jettonVerdict({...base,admin:addr(8)});
   assert.equal(admin.verdict,"risky","admin + non-mintable is not nothing");
-  assert.ok(admin.reasons.some(r=>r.startsWith("Know this: an admin address is still present")));});
+  assert.ok(admin.reasons.some(r=>r.startsWith("Know this: an admin address is still present")));
+  // mintable=true + zero-address admin (the 2026-12-13 pins): still risky,
+  // never "no admin" and never a live admin who can mint.
+  const zero=jettonVerdict({...base,mintable:true,admin:"EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"});
+  assert.equal(zero.verdict,"risky");
+  assert.ok(zero.reasons.some(r=>r.includes("zero address as admin (not addr_none)")));
+  assert.ok(!zero.reasons.some(r=>r.includes("An admin can mint")));});
  it("official USDT phone case still Looks OK through the real pool parser, fake identity does not",()=>{
   const row=poolRow({name:"USDT / TON",reserve_in_usd:"11995255",volume_usd:{h24:"1269561"},pool_created_at:"2024-04-19T00:00:00Z"},undefined,USDT_MASTER);
   const parsed=parseJettonPools({data:[row]},USDT_MASTER)!;

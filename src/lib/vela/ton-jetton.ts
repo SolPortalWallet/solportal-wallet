@@ -1,11 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy for the one jetton SolPortal supports in Telegram: Tether USD (USDT).
+ * Pure policy for the one jetton SolPortal sends plainly in Telegram: Tether USD (USDT).
  * Master pinned by address, never by symbol: Tether's supported-protocols page lists
  * EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs on TON, and TON docs state 6 decimals
  * (1 USDT = 1,000,000 units). Copycat USDT symbols are never read or sent. The 50 USDT
  * cap the signer enforces lives in mainnet-core.ts with the other beta caps.
- * No swaps here: balance and sending only, other jettons stay prices-only in Market.
+ * No swaps here: balance and sending only. The id-keyed tradable table in mainnet-core.ts is the trading surface; trading a coin never enables plain sending it.
  */
 export { USDT_SEND_CAP, USDT_SEND_CAP_UNITS, USDT_GAS_NANO, assertUsdtSendCap } from "./mainnet-core.ts";
 import { USDT_GAS_NANO } from "./mainnet-core.ts";

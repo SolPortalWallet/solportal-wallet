@@ -119,7 +119,7 @@ describe("DeDust trade signer", () => {
   });
 
   it("refuses bad direction, slippage over 1%, zero/huge estimate, dead or far deadline, bad query", async () => {
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "USDT_TO_SOL" as never }), /Only GRAM with USDT/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "USDT_TO_SOL" as never }), /Only GRAM with/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, slippageBps: 101 }), /slippage/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, slippageBps: 50.5 }), /slippage/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, estimatedOut: 0n }), /Bad quote/);

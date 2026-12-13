@@ -3,28 +3,31 @@
  * Telegram Market policy. Telegram gets its own TON-first Market, never the web's
  * multichain board: the Market tab is TON only, and Solana prices live secondarily
  * under Tools for Solana. TON reads its own expanded feed (/api/telegram-ton-market: the same
- * GeckoTerminal TON pools without the web's Instaswap-swappable filter, because
- * jettons here are read-only); Solana still reads the shared /api/market-coins feed.
+ * GeckoTerminal TON pools without the web's Instaswap-swappable filter, as a
+ * price source only); Solana still reads the shared /api/market-coins feed.
  * The web/dApp Market is unchanged. Either way the list is filtered again here by
  * network + contract, so a feed that ever came back mixed still cannot put another
  * chain on the screen.
  *
- * The three pinned tradable jettons (USDT/NOT/DOGS, by contract identity
- * only) always sit in the TON list right after native GRAM, as ordinary
- * Market rows (Joe, 2026-12-13: the plain Home boxes with Show buttons are
- * gone). Their price, picture and graph are the feed row's own when the feed
- * carries that exact master, and blank when it does not — never invented,
- * never another token's. A pinned row's tap opens its coin screen (real
- * feed chart plus Buy/Sell right there, Joe 2026-12-13) carrying ONLY the
- * local table id into the existing trade panel — never a feed address,
- * pool, decimals or price — and everything else is prices plus Jetton
- * Check, with no Buy/Sell at all. No
- * external DEX link. Native TON goes to TON Home,
- * where Send and Receive already handle locked and private-key wallets. A Solana coin
- * opens the existing in-app Solana swap, with its Token Check, caps, fees and guards.
+ * The TON list is native GRAM plus the pinned tradable jettons ONLY
+ * (Joe, 2026-12-13: rework the list so everything on it can actually be
+ * bought and sold). Prices-only dead ends, unpinned coins and copycats
+ * are dropped here whatever the feed carried; the feed only supplies
+ * price, picture and graph for an exact pinned master (or native GRAM),
+ * blank when it misses — never invented, never another token's. A
+ * pinned row's tap opens its coin screen (real feed chart plus Buy/Sell
+ * right there) carrying ONLY the local table id into the existing trade
+ * panel — never a feed address, pool, decimals or price. Jetton Check
+ * stays reachable for any contract: Tools, and a pasted unpinned address
+ * in search offers "Check this contract", never a coin row or a trade.
+ * Owned unverified holdings still show in Home's jettons section,
+ * view-only. No external DEX link. Native GRAM goes to TON Home /
+ * Receive, where Send and Receive already handle locked and private-key
+ * wallets. A Solana coin opens the existing in-app Solana swap, with its
+ * Token Check, caps, fees and guards; the Solana list is unchanged.
  */
 import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow } from "@/lib/vela/market-coins";
-import { tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatTiny, formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
 import { DEDUST_NATIVE_GAS_NANO, DEDUST_TRADE_CAP_NANO, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
@@ -84,38 +87,80 @@ function pinnedTonMarketRow(entry: TradableJetton, feed: MarketCoin | undefined)
 }
 
 /**
- * Only this network's coins, matched on network + contract (never symbol): a token row
- * needs its contract address, and the one address-less row allowed is that network's
- * native coin. Cross-chain swap targets are stripped, so nothing here can open a
- * cross-chain Market sheet even by accident. On TON the three pinned tradable
- * jettons are always present (pinnedTonMarketRow), whether or not this tab's
- * feed page happened to carry them; Solana is untouched.
+ * Native GRAM as a Market row: identity fixed here (no address, GRAM,
+ * 9 decimals), market data only from the feed's native row when its
+ * price is real and positive, blank otherwise — so GRAM is always on
+ * the list even when the feed misses it, and a feed row can never rename
+ * it or dress a jetton up as native.
+ */
+function nativeTonMarketRow(feed: MarketCoin | undefined): MarketCoin {
+  const priced = feed && feed.priceUsd !== null && Number.isFinite(feed.priceUsd) && feed.priceUsd > 0 ? feed : undefined;
+  const finite = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    id: "ton:native", network: "ton", address: null, symbol: "GRAM", name: "Gram",
+    image: null, decimals: 9, verified: false,
+    priceUsd: priced ? priced.priceUsd : null,
+    change1hPct: priced ? finite(priced.change1hPct) : null,
+    change24hPct: priced ? finite(priced.change24hPct) : null,
+    volume1hUsd: priced ? finite(priced.volume1hUsd) : null,
+    volume24hUsd: priced ? finite(priced.volume24hUsd) : null,
+    marketCapUsd: priced ? finite(priced.marketCapUsd) : null,
+    txns1h: priced ? finite(priced.txns1h) : null,
+    txns24h: priced ? finite(priced.txns24h) : null,
+    xchainTarget: null, native: true, rank: feed?.rank ?? 0,
+    poolAddress: priced?.poolAddress && tonAddressIdentity(priced.poolAddress) ? priced.poolAddress : null,
+  };
+}
+
+/**
+ * Only this network's coins, matched on network + contract (never symbol).
+ * Solana is untouched: a token row needs its contract, the one
+ * address-less row allowed is native, cross-chain targets stripped.
+ * TON is native GRAM plus the pinned tradable table ONLY, in table
+ * order: the feed is consulted solely for the native row and for each
+ * exact pinned master (first row per master), and every unpinned,
+ * copycat or prices-only row is dropped — so no feed, tab or sort can
+ * put a dead end on the Market tab or Home preview.
  */
 export function telegramMarketCoins(coins: readonly MarketCoin[], network: TelegramMarketNetwork): MarketCoin[] {
+  if (network === "ton") {
+    const feedPinned = new Map<TradableJettonId, MarketCoin>();
+    let native: MarketCoin | undefined;
+    for (const coin of coins) {
+      if (coin.network !== "ton") continue;
+      if (coin.native) { if (!coin.address) native ??= coin; continue; }
+      const id = tradableJettonIdForCoin(coin);
+      if (id && !feedPinned.has(id)) feedPinned.set(id, coin);
+    }
+    return [nativeTonMarketRow(native), ...TRADABLE_JETTONS.map((entry) => pinnedTonMarketRow(entry, feedPinned.get(entry.id)))];
+  }
   const seen = new Set<string>();
   const out: MarketCoin[] = [];
   for (const coin of coins) {
     if (coin.network !== network) continue;
     if (!coin.native && !coin.address) continue;
-    // TON contracts arrive as EQ..., UQ... and raw forms of one account: canonical
-    // identity here too, so even the shared fallback list cannot draw a coin twice.
-    const contract = coin.address ? (network === "ton" ? (tonAddressIdentity(coin.address) ?? coin.address.toLowerCase()) : coin.address.toLowerCase()) : "";
-    const key = coin.native ? `${network}:native` : `${network}:${contract}`;
+    const key = coin.native ? `${network}:native` : `${network}:${(coin.address ?? "").toLowerCase()}`;
     if (seen.has(key)) continue;
     seen.add(key);
     out.push({ ...coin, xchainTarget: null });
   }
-  if (network !== "ton") return out;
-  const feedPinned = new Map<TradableJettonId, MarketCoin>();
-  const rest = out.filter((coin) => {
-    const id = tradableJettonIdForCoin(coin);
-    if (!id) return true;
-    feedPinned.set(id, coin);
-    return false;
-  });
-  const pinned = TRADABLE_JETTONS.map((entry) => pinnedTonMarketRow(entry, feedPinned.get(entry.id)));
-  // Native coin first on the TON tab: TON itself leads its own Market.
-  return [...pinned, ...rest].sort((a, b) => Number(b.native) - Number(a.native));
+  return out;
+}
+
+/**
+ * A pasted contract search that is NOT a pinned master: the friendly
+ * address Jetton Check may open, or null. Checksum-valid workchain-0
+ * only (raw forms included), never the zero address, never a pinned
+ * coin (its own row already matched) — and this is a read-only check
+ * affordance, never a coin row, price or trade.
+ */
+export function unpinnedJettonCheckAddress(query: string): string | null {
+  const q = query.trim();
+  if (!isValidTonAddress(q)) return null;
+  const identity = tonAddressIdentity(q);
+  if (!identity || identity === `0:${"0".repeat(64)}`) return null;
+  if (tradableJettonIdForCoin({ network: "ton", address: q })) return null;
+  return friendlyTonAddress(q);
 }
 
 /** Local search over the loaded list only (symbol, name or contract). No extra upstream calls. */
@@ -133,20 +178,23 @@ export function searchTelegramMarket(coins: readonly MarketCoin[], query: string
   );
 }
 
-/** Existing Market sort, except native TON leads and the tradable jettons follow it in table order, so a sort or a quiet feed page can never bury the coins SolPortal actually trades. Everything else sorts as before. */
+/**
+ * Solana keeps the existing Market sort. TON has no tabs or sorts any
+ * more — nine tradable rows in one honest order (GRAM, then the pinned
+ * table) — so this ignores the sort keys on TON and drops anything
+ * unpinned a caller handed it, defence in depth behind
+ * telegramMarketCoins. A searched subset stays a subset.
+ */
 export function sortTelegramMarket(
   coins: readonly MarketCoin[],
   network: TelegramMarketNetwork,
   sort: MarketSortKey,
   window: MarketWindow,
 ): MarketCoin[] {
-  const sorted = sortMarketCoins([...coins], sort, window);
-  if (network !== "ton") return sorted;
-  const pinned = TRADABLE_JETTONS.flatMap((entry) => sorted.filter((coin) => tradableJettonIdForCoin(coin) === entry.id));
+  if (network !== "ton") return sortMarketCoins([...coins], sort, window);
   return [
-    ...sorted.filter((coin) => coin.native),
-    ...pinned,
-    ...sorted.filter((coin) => !coin.native && tradableJettonIdForCoin(coin) === null),
+    ...coins.filter((coin) => coin.network === "ton" && coin.native).slice(0, 1),
+    ...TRADABLE_JETTONS.flatMap((entry) => coins.filter((coin) => tradableJettonIdForCoin(coin) === entry.id).slice(0, 1)),
   ];
 }
 
@@ -160,13 +208,13 @@ export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native"
 }
 
 export const JETTON_READ_ONLY_COPY =
-  "Prices only for this token. You can't buy or swap it in SolPortal yet. GRAM, USDT, NOT and DOGS are at the top of the Market list.";
+  "This token isn't in SolPortal's tradable list, so there's no buy or sell for it here. Run Jetton Check before trusting it anywhere.";
 export const USDT_SHEET_COPY =
   "USDT works in SolPortal: trade GRAM ↔ USDT from this row, send USDT from this row on Home when you hold it, and SOL → USDT is under SOL → GRAM. USDT → SOL isn't available yet.";
 /**
  * The tradable table id for a Market row, by pinned master identity only —
  * never symbol, name or the feed's pool (its most-liquid pool may be another
- * DEX or a fake). A copycat NOT/DOGS/USDT is null and stays prices-only.
+ * DEX or a fake). A copycat of any pin is null and never reaches the list.
  */
 export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean }): TradableJettonId | null {
   if (coin.network !== "ton" || coin.native || coin.address === null) return null;
@@ -174,7 +222,7 @@ export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "addr
   return id ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
 }
 
-/** Sheet copy by pinned contract identity, never symbol: a copycat stays prices-only. */
+/** Sheet copy by pinned contract identity, never symbol (defensive: unpinned rows no longer list). */
 export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): string {
   if (coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER))
     return USDT_SHEET_COPY;
@@ -258,15 +306,16 @@ export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: bool
   return feed.stale ? `Showing the last prices we could load. They may be out of date. ${credit}` : credit;
 }
 
-/** Rows on TON Home before a search: GRAM, the three tradable jettons and the feed's next few, short enough to scroll past. */
+/** Rows on TON Home: GRAM plus all eight tradable jettons, exactly nine — the whole tradable list, nothing else. */
 export const TON_HOME_MARKET_LIMIT = 9;
-/** A search may expand past that, still bounded so one letter cannot render the whole feed. */
-export const TON_HOME_MARKET_SEARCH_LIMIT = 20;
+/** A search filters those same nine; the bound stays so the preview can never grow past the table. */
+export const TON_HOME_MARKET_SEARCH_LIMIT = 9;
 
 /**
  * TON Home market rows, from the same cached TON feed as the Market tab. Same rules:
- * TON only by network + contract, native TON pinned first, cross-chain targets stripped,
- * local search only. No query shows the first few; a query filters the whole loaded list.
+ * GRAM plus the pinned tradable table only, local search only. No query shows
+ * all nine; a query filters them (a pasted unpinned contract gets Jetton
+ * Check in the UI, never a row).
  */
 export function tonHomeMarketRows(coins: readonly MarketCoin[], query: string): MarketCoin[] {
   const rows = sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(coins, "ton"), query), "ton", "popularity", "24h");
@@ -320,8 +369,8 @@ export const TON_USDT_LOGO = "/tokens/usdt.webp";
  * Picture for one Telegram Market row. The native TON logo is earned by native
  * identity on the TON network only, and the local Tether logo only by the
  * pinned USDT master, so a jetton calling itself TON, GRAM or USDT keeps its
- * own feed picture (or initials) and can never inherit a real logo. NOT and
- * DOGS use their own feed row's picture; no feed row means initials, never a
+ * own feed picture (or initials) and can never inherit a real logo. Pinned
+ * jettons use their own feed row's picture; no feed row means initials, never a
  * symbol lookup.
  */
 export function telegramCoinLogo(coin: Pick<MarketCoin, "network" | "native" | "image"> & { address?: string | null }): string | null {

@@ -36,6 +36,9 @@ describe("telegram coin screen quick amounts", () => {
     assert.equal(sell(USDT, "100000000").at(-1)?.value, "25");
     assert.equal(sell(NOT, "500000000000000").at(-1)?.value, "80000");
     assert.equal(sell(DOGS, "5000000000000000").at(-1)?.value, "900000");
+    const FISH = TRADABLE_JETTONS.find((e) => e.id === "fish")!;
+    assert.equal(sell(FISH, "99999999999999999999").at(-1)?.value, "8000000000", "FISH Max is the exact cap, BigInt");
+    for (const e of TRADABLE_JETTONS.slice(3)) assert.ok(sell(e, (e.jettonCapUnits * 3n).toString()).length >= 1, e.id);
     assert.deepEqual(sell(DOGS, "400000000000").map((q) => q.value), ["100", "200", "300", "400"]);
     // Unknown is not zero and not a guess: no shortcuts, the amount is typed
     // and the explicit quote tap re-reads the pinned contract.
@@ -98,7 +101,7 @@ describe("telegram coin screen wiring", () => {
     assert.equal(spark.match(/telegram-ton-sparklines/g)?.length, 1);
   });
 
-  it("Home's gold button is USDT only; NOT/DOGS trade in Market", () => {
+  it("Home's gold button is USDT only; the rest trade in Market", () => {
     const home = src("../../components/vela/ton-home.tsx");
     assert.match(home, /Trade GRAM ↔ USDT\n/);
     assert.doesNotMatch(home, /Trade GRAM ↔ USDT ·/);

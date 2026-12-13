@@ -1,11 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** NOT/DOGS liquid jettons: pinned identity, on-chain derivation vectors
+/** Pinned liquid jettons (NOT/DOGS + the 2026-12-13 five): pinned identity, on-chain derivation vectors
  * (2026-12-13, read-only), @dedust/sdk 0.8.7 byte fixtures, and adversarial
  * quote/signer/client/market cases. Fake Toncenter only; no network, no funds. */
 import { after, before, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import * as ton from "@ton/core";
-import { TRADABLE_JETTONS, DEDUST_NATIVE_VAULT, tradableJetton } from "./mainnet-core.ts";
+import { TRADABLE_JETTONS, DEDUST_NATIVE_VAULT, tradableJetton, type TradableJettonId } from "./mainnet-core.ts";
+import { JETTON_HISTORY_IDS } from "./ton-jettons.ts";
 import { USDT_MASTER, USDT_WALLET_CODE_HASH, USDT_WALLET_CODE_HEX, derivePinnedJettonWallet } from "./ton-usdt-wallet.ts";
 import { PINNED_JETTONS, parsePinnedAmount } from "./ton-jetton-registry.ts";
 import { evaluateDedustQuote, parseDedustQuoteRequest } from "./dedust-quote.ts";
@@ -23,11 +24,20 @@ import { TONCENTER_COST, toncenterBudgetOps } from "../upstream-budget.server.ts
 const NOT = tradableJetton("not")!;
 const DOGS = tradableJetton("dogs")!;
 const USDT = tradableJetton("usdt")!;
+const NEW = TRADABLE_JETTONS.slice(3);
 const DUMMY = "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j";
 
 describe("tradable table and derivation", () => {
-  it("three ids only; USDT byte-identical to #214/#215; registry cannot drift", () => {
-    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.id), ["usdt", "not", "dogs"]);
+  it("eight ids only; USDT byte-identical to #214/#215; registry cannot drift", () => {
+    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda"]);
+    // Existing three keep status4; the five are standard-code-ref, thin,
+    // with the exact researched caps and two shared code cells.
+    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.walletLayout), ["status4", "status4", "status4", ...Array(5).fill("standard-code-ref")]);
+    assert.ok(NEW.every((e) => e.thin && e.decimals === 9));
+    assert.deepEqual(NEW.map((e) => e.jettonCapUnits), [8000000000000000000n, 1000000000000n, 7000000000000n, 200000000000000n, 45000000000000n]);
+    assert.equal(NEW[0]!.walletCodeHex, NEW[1]!.walletCodeHex); assert.equal(NEW[0]!.walletCodeHex, NEW[3]!.walletCodeHex);
+    assert.equal(NEW[2]!.walletCodeHex, NEW[4]!.walletCodeHex); assert.notEqual(NEW[0]!.walletCodeHash, NEW[2]!.walletCodeHash);
+    assert.ok(NEW[0]!.walletCodeHash.startsWith("beb068") && NEW[2]!.walletCodeHash.startsWith("a760d6"));
     assert.equal(USDT.master, USDT_MASTER);
     assert.equal(USDT.walletCodeHex, USDT_WALLET_CODE_HEX);
     assert.equal(USDT.walletCodeHash, USDT_WALLET_CODE_HASH);
@@ -37,7 +47,7 @@ describe("tradable table and derivation", () => {
       assert.equal(r.master, e.master); assert.equal(r.decimals, e.decimals);
       assert.equal(ton.Cell.fromHex(e.walletCodeHex).hash().toString("hex"), e.walletCodeHash);
     }
-    for (const bad of ["px", "dust", "labr", "NOT", NOT.master, "Notcoin", "", 1, null, { id: "not" }])
+    for (const bad of ["px", "dust", "scale", "labr", "lab", "dyor", "sqd", "mem", "anon", "open", "mtonga", "virus", "gomining", "cati", "hmstr", "major", "redo", "tston", "stton", "ston", "evaa", "blum", "storm", "paws", "NOT", "FISH", NOT.master, NEW[0]!.master, NEW[0]!.pool, "Notcoin", "", 1, null, { id: "not" }])
       assert.equal(tradableJetton(bad), null, JSON.stringify(bad));
   });
   it("2026-12-13 get_wallet_address vectors derive exactly (pool, vault, undeployed)", () => {
@@ -56,6 +66,48 @@ describe("tradable table and derivation", () => {
     assert.equal(NOT.walletCodeHash, DOGS.walletCodeHash); // one shared library cell
     assert.throws(() => derivePinnedJettonWallet(ton, NOT, new ton.Address(-1, Buffer.alloc(32))), /workchain 0/);
   });
+
+  it("2026-12-13 five: all 20 standard-code-ref vectors exact; status4 is a different wallet; unknown layout throws", () => {
+    const vectors: [TradableJettonId, string, string, string][] = [
+      ["fish", "EQBhi3261F0w9I3wqLv3AMuGGB6U-G7666rPMnDALHfUb767", "EQASCbE1qLUpj1fUwZhhOQtt2GBY6D8u5PWubB4QvsDCHtaw", "EQCuSLSDkMtRuiuZyaXRZIFAAwG1FoyBJSnMSYJARq1ftVSG"],
+      ["fish", "EQA7_udkPzrx4FwrrEwlZ9jk5OrQBMJZO1MOGxHJxJGsIaLZ", "EQCKyqCWgOE8Vxbn77-4OQYWDOPaiDBY1Fpqx-VYydwjv5NO", "EQBh8kkWPRQnkfrCzpCIloHTrPtemBN12iLHuOLwSGlreSVt"],
+      ["fish", "EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQAllvATUEaCM03zDGgtriybGZkEEw1_KyycCjWDR8I1zGxw", "EQDCERJqXlaUUEDWVhDf8lCee5zOzfT25fuW94Wibha-lSCI"],
+      ["fish", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQDuva6mfCigLtK5SvThlMp2RMUkwd9z0DuPfMsN6XzmpDo6", "EQBV_5Kt_6RaM3ikg2wr76Vt4UhrsY2ESFt0aKc6YzpFK4Ti"],
+      ["utya", "EQAfBh_H7aVslVbzQNrx6js37dQZz10uAp8uikQwFbd3aUvM", "EQCDVYiZeis72x-bik0li37k2aRgZjZeFEVcVs1Ro8biKePL", "EQD7MZ6vurUlbUn9JsYvjaIS7ziCorJk7h8Yd1LFf1etFosS"],
+      ["utya", "EQCnCOnsb2G_I_2Wsmsi1XnGDVH7Y12XjpIdCnT7WSlqNj3u", "EQDCuLx1cXYjABCQfQsKpv22fiVlz8tNW1XVgFMxYX7cs4Zi", "EQD9QgR0vQt1zymJ7C1F_LJ-zJATEKHqkk2wHWWBOw5um9uW"],
+      ["utya", "EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQBxblY1SrIUcJM0UUy-EELhie4ovMXjeOtxit-i068bmOJS", "EQCdaL_BTPXnEcaqtpuBvgMBNyRcEwx61BVrtfg-dR0U8oYv"],
+      ["utya", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQDeH3PEcpLSgOAN-PJ9jFAQUvuVlEvpr-6QMaxKY5p3c3jn", "EQBCm4quUcd2H9kow11DrwdT6YzsuXJp-dLS5T6xxH48BgMi"],
+      ["durev", "EQCCsJOGdUdSGq0ambJFgSptdHfDPkaQlKlLIKTqtazhhcps", "EQAyLwNoCHe2niNzjmohhFc6qiN5lFodt1kyUltYcS13jJlA", "EQDUkX9cAbpsIcKIlsXGCSJcfsaxe7XD8OD8_nuVgFAD1stU"],
+      ["durev", "EQB_0ZmfV8bFhm_J_2tcNvdTuOCGT2i_t4FrTArZhXyxizoW", "EQDlNFwoIXw5_kEnYa6KXYFJqI0c_7ul7v1EWKdf1T3JyyzM", "EQDSVDgXs1NNFFsPdC6eWfG97fYfvW39c8VmEuD2mPi_LHot"],
+      ["durev", "EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQCbEsa7gLaAFjjG8JFBreBxDa5IxaVPKyf3fVyliGEAFkVT", "EQDj5F9Wq6xfZ6khZh6VQd8hVPPqrc3FE-mdTuEhYpuXqoTR"],
+      ["durev", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQAzida97cKBrtZIpRUWkldEnxtD7sr4syWUNLWw_EZet2U0", "EQBmduCAnNodrQ5ZCJb8QcWAiz1GQEDQpssK-NYevpPG4dkH"],
+      ["mittens", "EQACB70wbAjxLIersc1YwNMsoB4Conx2Yb50bC4LXuWqrHt3", "EQAtBPkc5UhMDKeUy-O1zumUb660aR2miK2i8PgS-dRUJFuy", "EQA9X8V3_G9iuR5zCll2himbq1FFpoOO4mCxPBl9PkNQFLLs"],
+      ["mittens", "EQBUeOcBJgpm4sbtvaVt6-030UlgloHRuM27Qnbrn6dVpzgg", "EQA43umanf8yDoVavO-QRLqAIBcsobiI9uVSeFFsJ-Ic_knf", "EQAevMkcsSg5r1AaM0Lrtr8D_rDeVHlFFhdJ9NcEPfYiKPzs"],
+      ["mittens", "EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQC-K7Pjl8gtUR8Od0NGcPvHesnRW6yBbGjvwQhVdKiMK9fo", "EQCIaNmveVopexdB17CyduBxHAKIKEDnaDQ24Y6otLre0jKd"],
+      ["mittens", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQB7G3dH5XdzXLZVcbc_OMg3ZbeAEynsRBvpU1dFSCpwNuIQ", "EQDJxNDcMbgQcfp6hvelwrpy7JVxUAAj7v2ct5iSpjW8DVRa"],
+      ["yoda", "EQBjBklMBO8hh8cFSeyVNB0GEimYOO9IZ6WDLXjuL45Dsbxu", "EQD16dQXEbY2ecTqI40vk_vZFfO4WYX3rTbowKRmYh2fd6zH", "EQDkgOkl7so6NYboQjpS1RSg4_29Z2saxtKcg_Mjoib1bRWP"],
+      ["yoda", "EQCTRA6xPsdt447xfLgJEs12SQ7KOlb9oZ4R1pH0R-4qx6SN", "EQAdb6_aQJCksjs8Wyie8_mPRHl4FeZbchZmn6X8qMx6IIHy", "EQA3heHdJ0suMvoqCTUO8Ha3dcDakqRXlKe8BRzd__Y_iev5"],
+      ["yoda", "EQAHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHB8Jh", "EQAZcsl3VOb-wZNMPyl8Vws3zr2slpDRzoaJDzyLaIaizGEs", "EQB3-7PaPFMBWfJMdTE48Csvd0lL49zWHROZ07fRRfsQ1eJ7"],
+      ["yoda", "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "EQCWScocPzODGA-4rcLgng3SR8dJyMYp6qyvmrij2Eh8p_5f", "EQAfjxL4W2FjP_6bXhtbJBdDO0W3DwQ2xPMlhymuN1qs-447"],
+    ];
+    assert.equal(vectors.length, 20);
+    for (const [id, owner, wallet, status4] of vectors) {
+      const e = tradableJetton(id)!;
+      assert.equal(derivePinnedJettonWallet(ton, e, ton.Address.parse(owner)).toString(), wallet, `${id} ${owner}`);
+      // Layout confusion, pinned to the researched addresses: the old
+      // layout derives a different contract on every vector, so silently
+      // reusing it would have signed to the wrong wallet.
+      assert.equal(derivePinnedJettonWallet(ton, { ...e, walletLayout: "status4" }, ton.Address.parse(owner)).toString(), status4, `${id} status4`);
+      assert.notEqual(status4, wallet);
+    }
+    // And the reverse: NOT through the new layout is not NOT's wallet.
+    assert.notEqual(
+      derivePinnedJettonWallet(ton, { ...NOT, walletLayout: "standard-code-ref" }, ton.Address.parse(NOT.pool)).toString(),
+      derivePinnedJettonWallet(ton, NOT, ton.Address.parse(NOT.pool)).toString(),
+    );
+    assert.throws(() => derivePinnedJettonWallet(ton, { ...NEW[0]!, walletLayout: "guessed" as never }, ton.Address.parse(NEW[0]!.pool)), /Unknown pinned/);
+    assert.throws(() => derivePinnedJettonWallet(ton, { ...NEW[0]!, walletLayout: undefined as never }, ton.Address.parse(NEW[0]!.pool)), /Unknown pinned/);
+  });
   it("generic parser: 9/6/0 decimals, excess precision and junk refused", () => {
     assert.equal(parsePinnedAmount("80000", 9), NOT.jettonCapUnits);
     assert.equal(parsePinnedAmount("0.000000001", 9), 1n);
@@ -68,6 +120,32 @@ describe("tradable table and derivation", () => {
     // 2026-12-13 reserves: cap * TON reserve / jetton reserve <= 25 GRAM.
     assert.ok(NOT.jettonCapUnits * 8_802_275_652_450n <= 25_000_000_000n * 28_971_861_054_457_548n);
     assert.ok(DOGS.jettonCapUnits * 10_228_248_693_915n <= 25_000_000_000n * 383_818_861_427_325_281n);
+    assert.ok(tradableJetton("fish")!.jettonCapUnits * 62667018505924n <= 25_000_000_000n * 22066621434142282553306n, "fish");
+    assert.ok(tradableJetton("utya")!.jettonCapUnits * 25415755419572n <= 25_000_000_000n * 1114606099068575n, "utya");
+    assert.ok(tradableJetton("durev")!.jettonCapUnits * 39250755716281n <= 25_000_000_000n * 11312956611401419n, "durev");
+    assert.ok(tradableJetton("mittens")!.jettonCapUnits * 8037186763876n <= 25_000_000_000n * 70179419095680239n, "mittens");
+    assert.ok(tradableJetton("yoda")!.jettonCapUnits * 16818250462313n <= 25_000_000_000n * 31824760130747078n, "yoda");
+  });
+  it("FISH BigInt/u64 boundaries: cap fits, reserve exceeds 2^64, estimates at 2^64 refused", () => {
+    const FISH = tradableJetton("fish")!;
+    assert.equal(FISH.jettonCapUnits, 8_000_000_000_000_000_000n);
+    assert.ok(FISH.jettonCapUnits < 2n ** 64n);
+    assert.ok(22066621434142282553306n > 2n ** 64n); // review jetton reserve
+    assert.equal(parsePinnedAmount("8000000000", 9), FISH.jettonCapUnits);
+    assert.equal(parsePinnedAmount("8000000000.000000001", 9), FISH.jettonCapUnits + 1n); // parser exact; caps refuse it
+    const ok = (b: unknown) => parseDedustQuoteRequest(b).ok;
+    assert.ok(ok({ jettonId: "fish", direction: "JETTON_TO_TON", amountUnits: FISH.jettonCapUnits.toString() })); // 19 digits, inside the 20-digit bound
+    assert.ok(!ok({ jettonId: "fish", direction: "JETTON_TO_TON", amountUnits: (FISH.jettonCapUnits + 1n).toString() }));
+    assert.ok(!ok({ jettonId: "fish", direction: "JETTON_TO_TON", amountUnits: "1".repeat(21) }));
+    assert.ok(!ok({ jettonId: "fish", direction: "TON_TO_JETTON", amountUnits: "25000000001" }));
+    const base = {
+      request: { jettonId: "fish" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 },
+      reserveIn: 62667018505924n, reserveOut: 22066621434142282553306n, assetOut: "jetton" as const,
+      amountOut: 351239057551721226n, tradeFee: 2_500_000n, quotedAtMs: 1_000, nowMs: 1_000,
+    };
+    assert.ok(evaluateDedustQuote(base), "real FISH reserves quote in BigInt, no Number anywhere");
+    assert.equal(evaluateDedustQuote({ ...base, amountOut: 2n ** 64n }), null);
+    assert.equal(evaluateDedustQuote({ ...base, amountOut: 2n ** 64n + 1n }), null);
   });
 });
 
@@ -88,6 +166,17 @@ describe("quote request policy", () => {
       { direction: "TON_TO_JETTON", amountUnits: "1" },
       { jettonId: "not", direction: "TON_TO_JETTON", amountUnits: "1", slippageBps: 101 },
     ]) assert.ok(!ok(bad), JSON.stringify(bad));
+    for (const e of NEW) {
+      assert.ok(ok({ jettonId: e.id, direction: "JETTON_TO_TON", amountUnits: e.jettonCapUnits.toString() }), e.id);
+      assert.ok(!ok({ jettonId: e.id, direction: "JETTON_TO_TON", amountUnits: (e.jettonCapUnits + 1n).toString() }), e.id);
+      assert.ok(ok({ jettonId: e.id, direction: "TON_TO_JETTON", amountUnits: "25000000000" }), e.id);
+      assert.ok(!ok({ jettonId: e.id, direction: "TON_TO_JETTON", amountUnits: "25000000001" }), e.id);
+      assert.ok(!ok({ jettonId: e.master, direction: "TON_TO_JETTON", amountUnits: "1" }), e.id);
+      assert.ok(!ok({ jettonId: e.symbol, direction: "TON_TO_JETTON", amountUnits: "1" }), e.id);
+    }
+    // Layout/address-shaped extra fields are ignored, never honoured.
+    const inj = parseDedustQuoteRequest({ jettonId: "fish", direction: "TON_TO_JETTON", amountUnits: "1", walletLayout: "status4", master: DOGS.master, pool: DOGS.pool, vault: DOGS.jettonVault, recipient: DUMMY, minimumOut: "1", gas: "1" });
+    assert.ok(inj.ok && inj.request.jettonId === "fish" && !("walletLayout" in inj.request) && !("pool" in inj.request) && !("minimumOut" in inj.request));
     // Address-shaped extra fields are ignored, never honoured.
     const r = parseDedustQuoteRequest({ jettonId: "not", direction: "TON_TO_JETTON", amountUnits: "1", pool: DOGS.pool, master: DOGS.master });
     assert.ok(r.ok && r.request.jettonId === "not" && !("pool" in r.request));
@@ -103,11 +192,16 @@ describe("quote request policy", () => {
   });
 });
 
-/** Fake Toncenter for all three pools, real 2026-12-13 reserves/estimates. */
+/** Fake Toncenter for all eight pools, real 2026-12-13 reserves/estimates. */
 const REAL = {
   usdt: { reserves: [257_073_453_824_574n, 199_801_526_818n], out: 776_435n, fee: 1_000_000n },
   not: { reserves: [8_802_275_652_450n, 28_971_861_054_457_548n], out: 3_282_805_259_061n, fee: 2_500_000n },
   dogs: { reserves: [10_228_248_693_915n, 383_818_861_427_325_281n], out: 37_427_910_817_270n, fee: 2_500_000n },
+  fish: { reserves: [62667018505924n, 22066621434142282553306n], out: 351239057551721226n, fee: 2500000n },
+  utya: { reserves: [25415755419572n, 1114606099068575n], out: 43743572884n, fee: 2500000n },
+  durev: { reserves: [39250755716281n, 11312956611401419n], out: 287494781639n, fee: 2500000n },
+  mittens: { reserves: [8037186763876n, 70179419095680239n], out: 8708928316378n, fee: 2500000n },
+  yoda: { reserves: [16818250462313n, 31824760130747078n], out: 1887432678414n, fee: 2500000n },
 } as const;
 const cell = (c: { toBoc(): Buffer }) => ({ type: "cell", value: c.toBoc().toString("base64") });
 const addrCell = (a: string) => cell(ton.beginCell().storeAddress(ton.Address.parse(a)).endCell());
@@ -132,14 +226,17 @@ function fakeQuote(over: { pool?: string; assets?: unknown[]; estimateOut?: bigi
       case "get_reserves": return json({ exit_code: 0, stack: REAL[entry.id].reserves.map(num) });
       case "estimate_swap_out": return json({ exit_code: 0, stack: b.stack[0]?.value === nativeSlice
         ? [cell(assetCell(ton, "jetton", entry)), num(over.estimateOut ?? REAL[entry.id].out), num(REAL[entry.id].fee)]
-        // NOT sell, constant-product on the real reserves (3,000 NOT, 0.25% fee)
-        : [cell(assetCell(ton, "native", entry)), num(909_092_080n), num(7_500_000_000n)] });
+        // Sell: constant-product on the real reserves, 0.25% fee, exact
+        // BigInt (the NOT case still lands on 909,092,080 / 7,500,000,000).
+        : (() => { const amt = BigInt(b.stack[1]?.value ?? "0"); const fee = (amt * 25n) / 10_000n;
+            const [rt, rj] = REAL[entry.id].reserves;
+            return [cell(assetCell(ton, "native", entry)), num(((amt - fee) * rt) / (rj + amt - fee)), num(fee)]; })() });
       default: return json({ exit_code: 11, stack: [] });
     }
   }) as unknown as typeof fetch;
   return { calls, deps: { fetch: fetchFn, now: 1_700_000_000_000, env: {}, cache: new Map(), sleep: async () => {} } satisfies Deps };
 }
-const buy = (id: "usdt" | "not" | "dogs") => ({ jettonId: id, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 });
+const buy = (id: TradableJettonId) => ({ jettonId: id, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 });
 
 describe("quote server, per entry", () => {
   it("NOT and DOGS quote from real reserves, pinned pool/vault/caps", async () => {
@@ -161,6 +258,23 @@ describe("quote server, per entry", () => {
     assert.equal(q.vault, NOT.jettonVault);
     assert.equal(q.reserveIn, REAL.not.reserves[1].toString());
     assert.equal(q.amountOut, "909092080");
+  });
+  it("the five quote from real reserves both ways; FISH reserve over 2^64 stays exact", async () => {
+    for (const e of NEW) {
+      const q = await readDedustQuote(fakeQuote().deps, buy(e.id));
+      assert.ok(q && q !== "rate-limited", e.id);
+      assert.equal(q.pool, e.pool); assert.equal(q.vault, DEDUST_NATIVE_VAULT);
+      assert.equal(q.amountOut, REAL[e.id].out.toString());
+      assert.equal(q.reserveOut, REAL[e.id].reserves[1].toString());
+      assert.ok(checkedTradeQuote(q, buy(e.id), 1_700_000_000_000));
+      assert.throws(() => checkedTradeQuote({ ...q, pool: NOT.pool }, buy(e.id), 1_700_000_000_000), /didn't check out/);
+      const sellIn = e.jettonCapUnits / 10n;
+      const sq = await readDedustQuote(fakeQuote().deps, { jettonId: e.id, direction: "JETTON_TO_TON", amountIn: sellIn, slippageBps: 50 });
+      assert.ok(sq && sq !== "rate-limited", `${e.id} sell`);
+      assert.equal(sq.vault, e.jettonVault); assert.equal(sq.reserveIn, REAL[e.id].reserves[1].toString());
+    }
+    // A lying factory naming NOT's pool for FISH is no quote at all.
+    assert.equal(await readDedustQuote(fakeQuote({ pool: NOT.pool }).deps, buy("fish")), null);
   });
   it("lying factory pool, another pinned jetton in the pool, lying estimate: no quote", async () => {
     assert.equal(await readDedustQuote(fakeQuote({ pool: DOGS.pool }).deps, buy("not")), null);
@@ -198,6 +312,28 @@ describe("signer: SDK fixtures and caps", () => {
       assert.equal(j.body.hash().toString("hex"), bodyHash, e.id);
     }
   });
+
+  it("the five: bodies byte-identical to the SDK", () => {
+    // Same @dedust/sdk 0.8.7 harness (dummy sender, query 12345, deadline
+    // 2000000000), rerun 2026-12-13 after first reproducing the #215 USDT
+    // native/forward/body hashes byte-for-byte. Buy limit is the reviewed
+    // 1 GRAM estimate at 0.5% slippage; sell is a tenth of the cap.
+    const cases: [TradableJettonId, bigint, string, bigint, bigint, string, string][] = [
+      ["fish", 349482862263962619n, "d7bebd1f5dca6f9d9eb42755cc5262506cd5f50d67e4059005b24e9e3930a693", 800000000000000000n, 2000000000n, "bf18664eee379c0ec4a7cbedf74a398dbb5a472f9cc61f2656771ffb2c42bcbb", "bcd79440b93bef13d5b2dbea0d8d7ee5f2f5d7c7ee0ebf15b2953cd3cac6485e"],
+      ["utya", 43524855019n, "e22e345ab27bed6accd60515c0ca6293ab162a210f872d44b8a26765102a602a", 100000000000n, 2000000000n, "a0ce18c4814ea5de3a275ca3b8c73c128e612b68f8d8fe10ec881de6f1cc2e52", "c93d834b406f6f02d87da1b3cd7a6928634595e0f7efc978a39dfd4de0fc9603"],
+      ["durev", 286057307730n, "498e73ca301e3daefac4fe0b4ff5ae4e4432faa9bfff0896d39b36465e26f17c", 700000000000n, 2000000000n, "78fb8986896b79246fa08594605c10d5a2783563e2284bd12f4ee35683ce6f19", "49a4daa484cce1f5beb1757753d2d5c254ad43a2c7df6954c3609c2e929a3e26"],
+      ["mittens", 8665383674796n, "7be1fdf0d8861de714a2dfee0120c96e16e83c9ec25ccec738cade62c1606c26", 20000000000000n, 2000000000n, "d41a696c29f059a8413ae44f2ed38a9ac28095078113f1d57fdc590bd0cfc189", "6476e0bad2ddc8777f44e54807a9ba831e942b58e692dde6e778df5ef3fddec7"],
+      ["yoda", 1877995515021n, "ccd326fccb28b1cb0f5c45709113d0b25f5e55bfd6015325e521257d24a87481", 4500000000000n, 2000000000n, "6050893e58f677eb89c909924f5cccdb70dec92c542ae384a88fcc5875c80b51", "65151da024335c6f120328478328de050a4f7c25df8f0259be7301144c67a44a"],
+    ];
+    for (const [id, limit, nativeHash, sellIn, sellLimit, fwdHash, bodyHash] of cases) {
+      const e = tradableJetton(id)!;
+      const n = dedustSwapBody(ton, ton.Address.parse(DUMMY), e, { direction: "TON_TO_JETTON", amountIn: 1_000_000_000n, minimumOut: limit, queryId: 12345n, deadline: 2_000_000_000 });
+      assert.equal(n.body.hash().toString("hex"), nativeHash, id);
+      const j = dedustSwapBody(ton, ton.Address.parse(DUMMY), e, { direction: "JETTON_TO_TON", amountIn: sellIn, minimumOut: sellLimit, queryId: 12345n, deadline: 2_000_000_000 });
+      assert.equal(j.forward!.hash().toString("hex"), fwdHash, id);
+      assert.equal(j.body.hash().toString("hex"), bodyHash, id);
+    }
+  });
   const key = new Uint8Array(32).fill(1);
   const NOW = 2_000_000_000 - 240;
   const realNow = Date.now;
@@ -221,6 +357,21 @@ describe("signer: SDK fixtures and caps", () => {
     assert.equal(s.destination, derivePinnedJettonWallet(ton, NOT, ton.Address.parse(own)).toString());
     assert.equal(s.valueNano, "300000000");
     assert.equal(s.minimumOut, "895500000");
+  });
+  it("the five: signer caps exact +1, own standard-code-ref wallet, u64 estimate refused", async () => {
+    const own = (await tonConnectAccountWithKey(key)).friendly;
+    for (const e of NEW) {
+      const sell = { ...base, jettonId: e.id, direction: "JETTON_TO_TON" as const, estimatedOut: 20_000_000_000n };
+      const signed = await signDedustTradeWithKey(key, { ...sell, amountIn: e.jettonCapUnits });
+      assert.equal(signed.destination, derivePinnedJettonWallet(ton, e, ton.Address.parse(own)).toString(), e.id);
+      assert.equal(signed.valueNano, "300000000");
+      await assert.rejects(signDedustTradeWithKey(key, { ...sell, amountIn: e.jettonCapUnits + 1n }), /Beta cap/, e.id);
+      await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: e.id, amountIn: 25_000_000_001n }), /25 GRAM/, e.id);
+    }
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: "fish", estimatedOut: 2n ** 64n }), /Bad quote/);
+    assert.ok((await signDedustTradeWithKey(key, { ...base, jettonId: "fish", estimatedOut: 2n ** 64n - 1n })).boc);
+    for (const bad of ["dyor", "lab", "labr", "scale", NEW[0]!.master, "FISH"])
+      await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: bad as never }), /Only GRAM with/, bad);
   });
 });
 
@@ -275,14 +426,19 @@ describe("client, balance action, market", () => {
     assert.equal((await handleTonSend(req({ action: "jetton", id: "not", address: owner }), deps)).status, 502);
     setRateStore(null);
   });
-  it("Market: pinned identity trades, copycats and feed pools stay prices-only", () => {
+  it("Market: pinned identity trades, copycats and feed pools never trade", () => {
     assert.equal(tradableJettonIdForCoin({ network: "ton", address: NOT.master }), "not");
     assert.equal(tradableJettonIdForCoin({ network: "ton", address: ton.Address.parse(DOGS.master).toString({ bounceable: false }) }), "dogs");
     assert.equal(tradableJettonIdForCoin({ network: "ton", address: NOT.pool }), null); // a pool is not a master
     assert.equal(tradableJettonIdForCoin({ network: "ton", address: DUMMY }), null); // copycat, whatever its symbol
     assert.equal(tradableJettonIdForCoin({ network: "sol", address: NOT.master }), null);
     assert.match(jettonSheetCopy({ network: "ton", address: NOT.master }), /thin, volatile/);
-    assert.match(jettonSheetCopy({ network: "ton", address: DUMMY }), /Prices only/);
+    assert.match(jettonSheetCopy({ network: "ton", address: DUMMY }), /isn't in SolPortal's tradable list/);
+    for (const e of NEW) {
+      assert.equal(tradableJettonIdForCoin({ network: "ton", address: e.master }), e.id);
+      assert.equal(tradableJettonIdForCoin({ network: "ton", address: e.pool }), null);
+      assert.match(jettonSheetCopy({ network: "ton", address: e.master }), /thin, volatile/);
+    }
   });
   it("Home: no plain jetton boxes or Show buttons; Market rows carry holdings, Trade and USDT Send", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
@@ -300,13 +456,13 @@ describe("client, balance action, market", () => {
   it("budget: uncached cold Home + prepare + execute + one charged retry fits the per-IP minute", () => {
     // Review 2026-12-13 blocking case, summed from the real charge table
     // every route imports (asserted below), not copied literals. Automatic
-    // cold Home only: NOT/DOGS display balances ride the jettons wallets
+    // cold Home only: pinned display balances ride the jettons wallets
     // answer already charged below, so no jettonWallet
     // read for them here. Confirm polls are after the broadcast; a denied
     // poll reads pending and polls again, it cannot unsend or mislabel it.
     const c = TONCENTER_COST;
     const home = c.chainBalance + c.history + c.jettonWallet /* USDT */ +
-      (c.jettonsBase + PINNED_JETTONS.length) + c.balanceGraphDay;
+      (c.jettonsBase + JETTON_HISTORY_IDS.length) + c.balanceGraphDay;
     const prepare = c.state + c.jettonWallet + dedustQuoteCost({ cache: new Map() }, 1_700_000_000_000, "not");
     const execute = c.state + c.jettonWallet + c.dedustQuoteWarm + c.fee + c.broadcast;
     const perIp = toncenterBudgetOps("send", 1, {}, "203.0.113.7")
@@ -317,6 +473,11 @@ describe("client, balance action, market", () => {
     assert.equal(home + prepare + execute + c.retry, 57);
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
+    // Eight pins, same cold Home: history stays three coins and holdings
+    // ride the wallets answer. The whole registry as history would break it.
+    assert.equal(PINNED_JETTONS.length, 8);
+    assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
+    assert.ok(home + (PINNED_JETTONS.length - JETTON_HISTORY_IDS.length) + prepare + execute + c.retry > perIp.limit);
     // The old auto-read of both rows is exactly what broke it.
     assert.ok(home + 2 * c.jettonWallet + prepare + execute + c.retry > perIp.limit);
     for (const [file, names] of [
@@ -331,7 +492,7 @@ describe("client, balance action, market", () => {
       for (const n of names) assert.match(src, new RegExp(`TONCENTER_COST\\.${n}\\b`), `${file} charges ${n}`);
     }
     const homeSrc = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
-    assert.doesNotMatch(homeSrc, /fetchPinnedJettonWallet|loadPinnedHolding/, "no auto NOT/DOGS contract read on mount");
+    assert.doesNotMatch(homeSrc, /fetchPinnedJettonWallet|loadPinnedHolding/, "no auto pinned contract read on mount");
     assert.match(homeSrc, /useTonJettons/, "holdings share the one jettons read");
   });
   it("Jetton Check: NOT gets registry identity but no USDT exemptions", () => {

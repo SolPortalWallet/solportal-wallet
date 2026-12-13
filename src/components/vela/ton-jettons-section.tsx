@@ -15,7 +15,7 @@ import { tonContactFor } from "@/lib/vela/ton-contacts";
  */
 /**
  * The one delayed /api/ton-jettons read, owned by Home so the collapsed
- * sections and the Market rows' NOT/DOGS holdings share it — no second call.
+ * sections and the Market rows' pinned holdings share it — no second call.
  */
 export function useTonJettons(address: string | null, refreshKey: string): TonJettonsReply | undefined {
   const [data, setData] = useState<{ key: string; reply: TonJettonsReply } | null>(null);

@@ -4,7 +4,8 @@
  * symbol, name, indexer row or market listing, and this list is never fetched at
  * runtime: adding an asset is a reviewed code change (docs/ton-jetton-registry.md).
  *
- * USDT, plus NOT and DOGS (2026-12-13, docs/ton-jetton-registry.md). USDT was
+ * USDT, plus NOT/DOGS and FISH/UTYA/DUREV/Mittens/Yoda (2026-12-13,
+ * docs/ton-jetton-registry.md). USDT was
  * already pinned in ton-jetton.ts with Tether/TON-docs provenance before this
  * registry existed. NOT/DOGS identity is triangulated (TonAPI whitelist +
  * on-chain content on the projects' own domains + factory-derived DeDust
@@ -17,7 +18,7 @@
  */
 import { USDT_DECIMALS, USDT_MASTER, USDT_SEND_CAP_UNITS, USDT_WALLET_CODE_HASH } from "./ton-jetton.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
-import { TRADABLE_JETTONS } from "./mainnet-core.ts";
+import { TRADABLE_JETTONS, type TradableJettonId } from "./mainnet-core.ts";
 
 export type PinnedJetton = {
   /** Stable local id; server code accepts this, never an arbitrary master. */
@@ -37,6 +38,52 @@ export type PinnedJetton = {
   /** ISO date of the last on-chain identity check, if recorded. */
   onChainCheckDate: string | null;
   codeHash: string | null;
+};
+
+/**
+ * Per-coin provenance for the tradable non-USDT entries, honest gaps
+ * included — one uniform line would overclaim (Mittens has no TonAPI
+ * whitelist proof; Yoda carries an IP caution). The 2026-12-13 five were
+ * checked against tonkeeper/ton-assets at the named commit; NOT/DOGS
+ * were not, and that stays null rather than backfilled.
+ */
+const TON_ASSETS_20261213 = "d630895c30a2d2adcfcc389bc6945b72ccac9c15";
+const TRADABLE_PROVENANCE: Record<Exclude<TradableJettonId, "usdt">, { sources: readonly string[]; tonAssetsCommit: string | null }> = {
+  not: { tonAssetsCommit: null, sources: [
+    "TonAPI whitelist; on-chain content points at the project's own domain (2026-12-13)",
+    "DeDust pool/vault factory-derived on-chain twice; wallet code + 4 derivation vectors (2026-12-13, docs/ton-jetton-registry.md)",
+    "Gap, plainly: no project page naming the contract found; thin pool; wallet code not audited",
+  ] },
+  dogs: { tonAssetsCommit: null, sources: [
+    "TonAPI whitelist; on-chain content points at the project's own domain (2026-12-13)",
+    "DeDust pool/vault factory-derived on-chain twice; wallet code + 4 derivation vectors (2026-12-13, docs/ton-jetton-registry.md)",
+    "Gap, plainly: no project page naming the contract found; thin pool; wallet code not audited",
+  ] },
+  fish: { tonAssetsCommit: TON_ASSETS_20261213, sources: [
+    "TonAPI whitelist; ton-assets at the named commit; project Telegram feed names this exact master (2026-12-13)",
+    "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
+    "Gaps, plainly: official site text did not expose the contract; mintable=true, zero-address admin (not addr_none); thin pool; wallet code not audited",
+  ] },
+  utya: { tonAssetsCommit: TON_ASSETS_20261213, sources: [
+    "Official site tonutya.com prints this exact master; TonAPI whitelist; ton-assets at the named commit (2026-12-13)",
+    "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
+    "Gaps, plainly: mintable=true, zero-address admin (not addr_none); thin pool; wallet code not audited; duck branding is not Telegram endorsement",
+  ] },
+  durev: { tonAssetsCommit: TON_ASSETS_20261213, sources: [
+    "TonAPI whitelist; ton-assets at the named commit; on-chain content on durev.xyz (2026-12-13)",
+    "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
+    "Gaps, plainly: site text extracted did not expose the full master (an old DUREV token exists); mintable=true, zero-address admin; thin pool; a760 wallet code not audited; parody brand",
+  ] },
+  mittens: { tonAssetsCommit: TON_ASSETS_20261213, sources: [
+    "ton-assets at the named commit; on-chain content links t.me/mittensonton (2026-12-13)",
+    "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
+    "Gaps, plainly: TonAPI whitelist unproven (429 hard stop); no strong official contract page; 8,037 GRAM reserve slightly below NOT; mintable=true, zero-address admin; thin pool; wallet code not audited",
+  ] },
+  yoda: { tonAssetsCommit: TON_ASSETS_20261213, sources: [
+    "TonAPI whitelist; ton-assets at the named commit (2026-12-13)",
+    "Factory-derived DeDust pool/vaults, standard-code-ref layout + 4 wallet vectors (docs/ton-jetton-registry.md)",
+    "Gaps, plainly: no official page naming the master independently verified; Baby Yoda name/art is a trademark/IP caution; mintable=true, zero-address admin; thin pool; a760 wallet code not audited",
+  ] },
 };
 
 export const PINNED_JETTONS: readonly PinnedJetton[] = [
@@ -70,12 +117,8 @@ export const PINNED_JETTONS: readonly PinnedJetton[] = [
     name: e.name,
     status: "read-only" as const,
     sendCapUnits: null,
-    sources: [
-      "TonAPI whitelist; on-chain content points at the project's own domain (2026-12-13)",
-      "DeDust pool/vault factory-derived on-chain twice; wallet code + 4 derivation vectors (2026-12-13, docs/ton-jetton-registry.md)",
-      "Gap, plainly: no project page naming the contract found; thin pool; wallet code not audited",
-    ],
-    tonAssetsCommit: null,
+    sources: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].sources,
+    tonAssetsCommit: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].tonAssetsCommit,
     onChainCheckDate: "2026-12-13",
     codeHash: e.walletCodeHash,
   })),

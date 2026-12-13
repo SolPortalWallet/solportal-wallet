@@ -1,13 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** DeDust TON <-> pinned jetton trading in Telegram, first-party only.
  * One fixed coin per panel, by local table id and nothing else: Home's gold
- * button is USDT only, NOT/DOGS trade from their Market coin screens
+ * button is USDT only, the rest trade from their Market coin screens
  * (Joe, 2026-12-13), and this is the one panel both mount — no second
  * signing path. Buy/Sell tabs, quick amounts only from balances already
  * proved (lib/telegram/market.ts), beta caps 25 GRAM buy / the entry's
  * fixed unit sell cap, quote on an explicit tap (no polling, no automatic
  * reads), one fresh re-quote before signing, ambiguous broadcasts never
- * resent. NOT/DOGS pools are thin and the panel says so before any buy;
+ * resent. Non-USDT pools are thin and the panel says so before any buy;
  * nothing here is called safe or audited. TON Connect DEX swaps for apps
  * stay refused. */
 import { useState } from "react";
@@ -36,7 +36,7 @@ const fmtIn = (e: TradableJetton, d: DedustDirection, units: string) => (d === "
 const fmtOut = (e: TradableJetton, d: DedustDirection, units: string) => (d === "TON_TO_JETTON" ? fmtJetton(e, units) : `${formatTon(units)} GRAM`);
 const impact = (bps: string) => (bps === "0" ? "under 0.01%" : `${(Number(bps) / 100).toFixed(2)}%`);
 
-/** Thin-pool warning, one line, before a NOT/DOGS buy and again at review. The coin screen's Jetton Check button sits right under the panel. */
+/** Thin-pool warning, one line, before a thin-pool buy and again at review. The coin screen's Jetton Check button sits right under the panel. */
 function RiskNote({ entry }: { entry: TradableJetton }) {
   if (!entry.thin) return null;
   return (

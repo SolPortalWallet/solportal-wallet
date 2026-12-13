@@ -30,41 +30,67 @@ export const USDT_WALLET_CODE_HASH =
 type TonCore = typeof import("@ton/core");
 
 /**
+ * The only jetton-wallet initial-data layouts SolPortal has proven, each
+ * named per entry in the pinned table (mainnet-core.ts) and nowhere else:
+ * no request, feed, RPC answer or caller input may choose one. "status4"
+ * is USDT/NOT/DOGS (`status:uint4=0, balance:Coins=0, owner, master`);
+ * "standard-code-ref" is the 2026-12-13 next-jettons variant
+ * (`balance:Coins=0, owner, master, ^wallet_code`). Anything else throws.
+ */
+export type JettonWalletLayout = "status4" | "standard-code-ref";
+
+/**
  * The one USDT jetton wallet for an owner, computed locally from the pinned code
  * and master — no network, no indexer, no server answer. @ton/core is passed in so
  * this pure module never pulls it into a bundle that did not already load it.
  * Throws on a non-workchain-0 owner or if the pinned code stops hashing to its pin.
  */
 export function deriveUsdtJettonWallet(ton: TonCore, owner: InstanceType<TonCore["Address"]>) {
-  return derivePinnedJettonWallet(ton, { symbol: "USDT", master: USDT_MASTER, walletCodeHex: USDT_WALLET_CODE_HEX, walletCodeHash: USDT_WALLET_CODE_HASH }, owner);
+  return derivePinnedJettonWallet(ton, { symbol: "USDT", master: USDT_MASTER, walletCodeHex: USDT_WALLET_CODE_HEX, walletCodeHash: USDT_WALLET_CODE_HASH, walletLayout: "status4" }, owner);
 }
 
 /**
- * The same proven layout for one pinned tradable entry (mainnet-core.ts table
+ * Local derivation for one pinned tradable entry (mainnet-core.ts table
  * only — callers resolve an id through that table and pass the entry; no
- * request, feed or RPC answer may supply these pins). NOT and DOGS share one
- * library-reference wallet code cell and exactly this layout, verified
- * 2026-12-13 against each master's own get_jetton_data code cell and
- * get_wallet_address for four owners each (vectors in ton-jetton.test.ts).
- * A jetton with a different layout (DUST, for one) must NOT be added through
- * this function; it needs its own proven variant. The server read still
- * fails closed on any get_wallet_address disagreement, so a master that
- * changes wallet code stops reads instead of using a stale derivation.
+ * request, feed or RPC answer may supply these pins or the layout).
+ * USDT/NOT/DOGS keep the status4 layout byte-identically (verified
+ * 2026-12-12/13). FISH/UTYA/DUREV/Mittens/Yoda failed status4 on every
+ * vector and matched standard-code-ref on all four owners each
+ * (2026-12-13, vectors in ton-liquid-jettons.test.ts); the code cell in the
+ * data reference is the same pinned, hash-checked cell, never a second
+ * caller-supplied one. An unknown layout throws rather than guessing —
+ * a jetton with a third layout needs its own proven variant first. The
+ * server read still fails closed on any get_wallet_address disagreement,
+ * so a master that changes wallet code stops reads instead of using a
+ * stale derivation.
  */
 export function derivePinnedJettonWallet(
   ton: TonCore,
-  pins: { symbol: string; master: string; walletCodeHex: string; walletCodeHash: string },
+  pins: { symbol: string; master: string; walletCodeHex: string; walletCodeHash: string; walletLayout: JettonWalletLayout },
   owner: InstanceType<TonCore["Address"]>,
 ) {
   if (owner.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
   const code = ton.Cell.fromHex(pins.walletCodeHex);
   if (code.hash().toString("hex") !== pins.walletCodeHash)
     throw new Error(`Pinned ${pins.symbol} wallet code mismatch. Nothing was sent.`);
-  const data = ton.beginCell()
-    .storeUint(0, 4) // status
-    .storeCoins(0) // initial balance
-    .storeAddress(owner)
-    .storeAddress(ton.Address.parse(pins.master))
-    .endCell();
+  const master = ton.Address.parse(pins.master);
+  let data;
+  if (pins.walletLayout === "status4") {
+    data = ton.beginCell()
+      .storeUint(0, 4) // status
+      .storeCoins(0) // initial balance
+      .storeAddress(owner)
+      .storeAddress(master)
+      .endCell();
+  } else if (pins.walletLayout === "standard-code-ref") {
+    data = ton.beginCell()
+      .storeCoins(0) // initial balance
+      .storeAddress(owner)
+      .storeAddress(master)
+      .storeRef(code) // ^wallet_code: the pinned cell above, hash-checked
+      .endCell();
+  } else {
+    throw new Error(`Unknown pinned ${pins.symbol} wallet layout. Nothing was sent.`);
+  }
   return ton.contractAddress(0, { code, data });
 }

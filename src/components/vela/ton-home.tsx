@@ -87,11 +87,12 @@ export function TonHome() {
     void fetchUsdtWallet(ton).then((wallet) => !ctrl.signal.aborted && setUsdt({ key: k, wallet }));
     return () => ctrl.abort();
   }, [ton, refresh]);
-  // USDT/NOT/DOGS are ordinary Market rows below (Joe, 2026-12-13: no plain
-  // Home boxes, no Show buttons). Holdings add no automatic Toncenter read:
-  // USDT is the contract read above, NOT/DOGS come from the jetton-wallets
-  // answer the collapsed sections already fetch (display only; signing
-  // re-reads the pinned contract). Auto-reading both contracts on mount is
+  // Tradable jettons are ordinary Market rows below (Joe, 2026-12-13: no
+  // plain Home boxes, no Show buttons, no prices-only rows). Holdings add
+  // no automatic Toncenter read: USDT is the contract read above, the rest
+  // come from the jetton-wallets answer the collapsed sections already
+  // fetch (display only; signing re-reads the pinned contract).
+  // Auto-reading contracts on mount is
   // what broke the per-IP budget (review 2026-12-13), and it stays out.
   const jettons = useTonJettons(ton, String(refresh));
   function refreshHome() {
