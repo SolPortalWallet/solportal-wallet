@@ -121,6 +121,11 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
     throw new SwapBuildError(upstreamErrorText(quote?.error, "No route for this swap right now."), quoteRes.status >= 400 && quoteRes.status < 500 ? 422 : 502);
   }
 
+  const quotedFee = quote.platformFee as { amount?: unknown; feeBps?: unknown } | null | undefined;
+  if (feeBps > 0 && (!quotedFee || typeof quotedFee.amount !== "string" || quotedFee.feeBps !== feeBps)) {
+    throw new SwapBuildError("Jupiter didn't quote SolPortal's fee rate. Nothing was built.", 502);
+  }
+
   if (staking) {
     const error = stakeQuoteError({
       inputMint: String(quote.inputMint),

@@ -54,6 +54,20 @@ export function platformFeeRaw(fee: FeeSide | null, feeBps: number, inAmount: st
   return /^\d+$/.test(outAmount) ? (BigInt(outAmount) * BigInt(feeBps)) / BigInt(10_000 - feeBps) : 0n;
 }
 
+/**
+ * Jupiter's ExactIn /quote platformFee.amount is always in OUTPUT-token raw units: the quote
+ * request carries only platformFeeBps, not the fee account (that is sent later to
+ * /swap-instructions, where its mint may be either side), and outAmount is documented as after
+ * platform fees. A recorded live SOL->USDC quote proves the units: outAmount 70,725,541 and
+ * platformFee.amount 606,320, exactly 85 bps of their gross. This is therefore NOT the amount
+ * an input-side fee account receives; platformFeeRaw above remains the collected-fee check used
+ * against the final simulation, and the route instruction independently pins the bps.
+ */
+export function quotedPlatformFeeRaw(feeBps: number, outAmount: string): bigint {
+  if (!Number.isInteger(feeBps) || feeBps <= 0 || feeBps >= 10_000 || !/^\d+$/.test(outAmount)) return 0n;
+  return (BigInt(outAmount) * BigInt(feeBps)) / BigInt(10_000 - feeBps);
+}
+
 /** Minimum received for a quoted output after one slippage haircut (rounded down, like Jupiter). */
 export function minOutAfterSlippage(outAmount: bigint, slippageBps: number): bigint {
   const s = BigInt(Math.max(0, Math.min(10_000, Math.trunc(slippageBps))));
@@ -76,9 +90,12 @@ export function quoteMathError(b: Pick<SwapBuildResponse, "quote" | "fee" | "fee
   const shownMin = BigInt(q.otherAmountThreshold);
   const off = shownMin > expectedMin ? shownMin - expectedMin : expectedMin - shownMin;
   if (off > QUOTE_ROUNDING_UNITS) return "The quote's minimum received doesn't match its price and slippage.";
-  if (b.fee && b.feeBps > 0 && q.platformFeeAmount !== null && q.platformFeeAmount !== undefined) {
+  if (b.fee && b.feeBps > 0) {
+    if (!Number.isInteger(b.feeBps) || b.feeBps >= 10_000) return "The quote's SolPortal fee doesn't match the fee rate.";
+    if (q.platformFeeAmount === null || q.platformFeeAmount === undefined) return "The quote is missing its SolPortal fee.";
     if (!/^\d+$/.test(q.platformFeeAmount)) return "The quote's fee isn't readable.";
-    const expectedFee = platformFeeRaw(b.fee, b.feeBps, q.inAmount, q.outAmount);
+    // Output-token units even when the fee account collects the input treasury mint (see above).
+    const expectedFee = quotedPlatformFeeRaw(b.feeBps, q.outAmount);
     const got = BigInt(q.platformFeeAmount);
     const diff = got > expectedFee ? got - expectedFee : expectedFee - got;
     if (diff > QUOTE_ROUNDING_UNITS) return "The quote's SolPortal fee doesn't match the fee rate.";
@@ -215,6 +232,7 @@ export type SwapBuildResponse = {
     slippageBps: number;
     route: string;
     swapUsdValue: number | null;
+    /** Jupiter /quote platformFee.amount: OUTPUT-token raw units, whatever mint collects it. */
     platformFeeAmount: string | null;
   };
   feeBps: number;
