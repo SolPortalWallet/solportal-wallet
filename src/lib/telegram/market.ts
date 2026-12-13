@@ -376,6 +376,37 @@ export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: bool
   return feed.stale ? `Showing the last prices we could load. They may be out of date. ${credit}` : credit;
 }
 
+/**
+ * The one coin in the Market tab's banner, or null (Joe, 2026-12-13:
+ * something separating the search bar from the list). Data-driven, never
+ * a sponsor or a hardcoded partner: the pinned tradable jetton with the
+ * largest absolute 24h move in the feed Market already loaded — no new
+ * read, and the rows are rebuilt through telegramMarketCoins here, so
+ * only an exact pinned master priced from its exact pinned pool can ever
+ * qualify, whatever a caller handed in. A real positive price AND a
+ * finite 24h are both required; ties keep pinned-table order, so the
+ * same feed always picks the same coin. Searching, a stale feed and an
+ * unavailable feed get no banner at all: results are never pushed down,
+ * and old prices are never dressed up as today's mover. GRAM is not a
+ * candidate — it already leads the list, and its tap goes Home, not to a
+ * coin screen.
+ */
+export function tonMarketBannerCoin(
+  coins: readonly MarketCoin[],
+  feed: { stale?: boolean; unavailable?: boolean } | null,
+  query: string,
+): MarketCoin | null {
+  if (!feed || feed.stale || feed.unavailable || query.trim()) return null;
+  let best: MarketCoin | null = null;
+  for (const coin of telegramMarketCoins(coins, "ton")) {
+    if (!tradableJettonIdForCoin(coin)) continue;
+    if (coin.priceUsd === null || !Number.isFinite(coin.priceUsd) || coin.priceUsd <= 0) continue;
+    if (coin.change24hPct === null || !Number.isFinite(coin.change24hPct)) continue;
+    if (!best || Math.abs(coin.change24hPct) > Math.abs(best.change24hPct!)) best = coin;
+  }
+  return best;
+}
+
 /** Rows on TON Home: GRAM plus all eight tradable jettons, exactly nine — the whole tradable list, nothing else. */
 export const TON_HOME_MARKET_LIMIT = 9;
 /** A search filters those same nine; the bound stays so the preview can never grow past the table. */

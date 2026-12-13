@@ -1,0 +1,86 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+import { telegramMarketAction, tonMarketBannerCoin, tradableJettonIdForCoin } from "./market.ts";
+import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import type { MarketCoin } from "@/lib/vela/market-coins";
+
+function coin(over: Partial<MarketCoin>): MarketCoin {
+  return {
+    id: "ton:x", network: "ton", address: "EQx", symbol: "X", name: "X token", image: null, decimals: 9,
+    verified: false, priceUsd: 1, change1hPct: null, change24hPct: 2, volume1hUsd: null, volume24hUsd: 10,
+    marketCapUsd: null, txns1h: null, txns24h: 5, xchainTarget: null, native: false, rank: 1, ...over,
+  };
+}
+/** One real feed row for a pin, priced from its exact pinned pool. */
+const pin = (i: number, change24hPct: number | null, over: Partial<MarketCoin> = {}) => {
+  const e = TRADABLE_JETTONS[i]!;
+  return coin({ id: `ton:${e.id}`, address: e.master, symbol: e.symbol, name: e.name, poolAddress: e.pool, change24hPct, ...over });
+};
+const fresh = { stale: false, unavailable: false };
+
+describe("telegram market banner", () => {
+  it("picks the largest absolute 24h move among priced pins, positive or negative", () => {
+    assert.equal(tonMarketBannerCoin([pin(1, 3), pin(2, 12.5), pin(3, -4)], fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
+    assert.equal(tonMarketBannerCoin([pin(1, 3), pin(2, -18), pin(3, 4)], fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
+    // All flat is still real data: the first priced pin, never an invented coin.
+    assert.equal(tonMarketBannerCoin([pin(2, 0), pin(1, 0)], fresh, "")?.symbol, TRADABLE_JETTONS[1]!.symbol);
+    // Identity and numbers are the row's own: table name, pinned-pool price.
+    const best = tonMarketBannerCoin([pin(1, 9, { name: "Renamed", priceUsd: 0.002 })], fresh, "")!;
+    assert.equal(best.name, TRADABLE_JETTONS[1]!.name);
+    assert.equal(best.priceUsd, 0.002);
+    assert.equal(tradableJettonIdForCoin(best), TRADABLE_JETTONS[1]!.id);
+    assert.equal(telegramMarketAction(best), "read-only", "the row's own coin-screen tap");
+  });
+
+  it("ties keep pinned-table order whatever order the feed arrived in", () => {
+    const feed = [pin(4, -7), pin(2, 7), pin(3, 7)];
+    assert.equal(tonMarketBannerCoin(feed, fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
+    assert.equal(tonMarketBannerCoin([...feed].reverse(), fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
+  });
+
+  it("copycats, unpinned, wrong-pool, GRAM and broken numbers can never be the banner", () => {
+    const copycat = coin({ address: "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j", symbol: "NOT", change24hPct: 999 });
+    const native = coin({ address: null, symbol: "GRAM", native: true, change24hPct: 500 });
+    const wrongPool = pin(3, 400, { poolAddress: TRADABLE_JETTONS[2]!.pool });
+    const sol = coin({ network: "sol", address: "Mint1", symbol: "SOLX", change24hPct: 300 });
+    assert.equal(tonMarketBannerCoin([copycat, native, wrongPool, sol, pin(1, 2)], fresh, "")?.symbol, TRADABLE_JETTONS[1]!.symbol);
+    for (const bad of [
+      pin(1, null), pin(1, Number.NaN), pin(1, Number.POSITIVE_INFINITY),
+      pin(1, 5, { priceUsd: null }), pin(1, 5, { priceUsd: 0 }), pin(1, 5, { priceUsd: -1 }),
+    ]) assert.equal(tonMarketBannerCoin([bad], fresh, ""), null);
+    assert.equal(tonMarketBannerCoin([], fresh, ""), null);
+  });
+
+  it("searching, stale, unavailable and no feed get no banner", () => {
+    const feed = [pin(1, 9)];
+    assert.equal(tonMarketBannerCoin(feed, fresh, "fish"), null);
+    assert.equal(tonMarketBannerCoin(feed, fresh, "  fish  "), null);
+    assert.ok(tonMarketBannerCoin(feed, fresh, "   "), "blank search is not a search");
+    assert.equal(tonMarketBannerCoin(feed, { stale: true }, ""), null);
+    assert.equal(tonMarketBannerCoin(feed, { unavailable: true }, ""), null);
+    assert.equal(tonMarketBannerCoin(feed, null, ""), null);
+  });
+
+  it("UI: TON tab only, existing art and feed, row tap, no sponsor, no LIVE, no new read", () => {
+    const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
+    const banner = ui.slice(ui.indexOf("function TonMarketBanner"), ui.indexOf("export function TelegramMarketView"));
+    assert.match(banner, /\/banners\/market\.webp/);
+    assert.match(banner, /TOP MOVER · 24H/);
+    assert.match(banner, /TON MARKET/);
+    assert.match(banner, /telegramPriceText\(coin\.priceUsd\)/);
+    assert.match(banner, /telegramCoinLogo\(coin\)/);
+    assert.match(banner, /truncate/);
+    assert.doesNotMatch(banner, /Sponsored|LIVE|fetch\(|localStorage|sessionStorage|setInterval|setTimeout/);
+    // Wired once, TON only, from the loaded feed, and the tap is open() itself.
+    assert.match(ui, /network === "ton" \? tonMarketBannerCoin\(feed\?\.coins \?\? \[\], feed, query\) : null/);
+    assert.match(ui, /<TonMarketBanner coin=\{banner\} onOpen=\{\(\) => open\(banner\)\} \/>/);
+    assert.equal(ui.match(/<TonMarketBanner /g)?.length, 1, "not on Home, not on Solana");
+    assert.match(ui, /network === "ton" && !query\.trim\(\) && rows\.length && !\(loading && !feed\?\.coins\.length\) \? <TonMarketDivider \/>/);
+    // The picker itself reads nothing: no fetch, storage or timer in its body.
+    const lib = readFileSync(new URL("./market.ts", import.meta.url), "utf8");
+    const picker = lib.slice(lib.indexOf("export function tonMarketBannerCoin"), lib.indexOf("TON_HOME_MARKET_LIMIT"));
+    assert.doesNotMatch(picker, /fetch\(|localStorage|sessionStorage|setInterval|setTimeout|Date\.now/);
+  });
+});

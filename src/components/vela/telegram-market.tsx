@@ -25,6 +25,7 @@ import {
   telegramMarketStatus,
   telegramMarketUrl,
   tonHomeMarketRows,
+  tonMarketBannerCoin,
   unpinnedJettonCheckAddress,
   forgetProvenTonBalances,
   provenTonBalances,
@@ -132,6 +133,71 @@ function CheckContractButton({ query }: { query: string }) {
   );
 }
 
+/**
+ * The banner between Market search and the list (Joe, 2026-12-13): the
+ * existing engraved market art, one data-driven Top mover from the feed
+ * already loaded (lib/telegram/market.ts picks it; no sponsor, no new
+ * read), its real icon, price and 24h in the rows' own formatting. A tap
+ * is the row's own tap — the same coin screen, no automatic quote. If
+ * the art cannot load, the dark card and words stay.
+ */
+function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => void }) {
+  const [artFailed, setArtFailed] = useState(false);
+  const change = coin.change24hPct ?? 0;
+  return (
+    <button
+      type="button"
+      data-testid="ton-market-banner"
+      onClick={onOpen}
+      className="relative mx-5 mt-3 block h-[140px] w-[calc(100%-2.5rem)] overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] text-left shadow-[0_8px_28px_-12px_rgba(224,184,106,0.45)] active:brightness-95"
+    >
+      {!artFailed ? (
+        <img
+          src="/banners/market.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          loading="eager"
+          decoding="async"
+          onError={() => setArtFailed(true)}
+          ref={(node) => { if (node?.complete && node.currentSrc && node.naturalWidth === 0) setArtFailed(true); }}
+          className="pointer-events-none absolute inset-0 size-full object-cover object-right"
+        />
+      ) : null}
+      <span aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,4,2,0.94)_0%,rgba(5,4,2,0.76)_54%,rgba(5,4,2,0.05)_100%)]" />
+      <span className="relative flex h-full max-w-[74%] flex-col justify-center px-4">
+        <span className="text-[10px] font-black tracking-[0.24em] text-[#e0b86a]">TOP MOVER · 24H</span>
+        <span className="mt-1.5 flex min-w-0 items-center gap-2.5">
+          <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
+          <span className="min-w-0">
+            <span className="block truncate text-2xl leading-tight font-black text-white">{coin.symbol}</span>
+            <span className="block truncate text-xs text-white/70">{coin.name}</span>
+          </span>
+        </span>
+        <span className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5">
+          <span className="text-lg font-black text-white tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
+          <span className={`text-sm font-black tabular-nums ${change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
+            {`${change >= 0 ? "+" : ""}${change.toFixed(1)}% 24h`}
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+/** Thin gold portal divider under the banner. No live claim: the status line says what the feed is. */
+function TonMarketDivider() {
+  return (
+    <div aria-hidden data-testid="ton-market-divider" className="mx-5 mt-4 flex items-center gap-3">
+      <span className="h-px flex-1 bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.65))]" />
+      <span className="h-3 w-5 shrink-0 rounded-t-full border border-b-0 border-[#e0b86a]/70" />
+      <span className="shrink-0 text-[10px] font-black tracking-[0.3em] text-[#e0b86a]">TON MARKET</span>
+      <span className="h-3 w-5 shrink-0 rounded-t-full border border-b-0 border-[#e0b86a]/70" />
+      <span className="h-px flex-1 bg-[linear-gradient(90deg,rgba(224,184,106,0.65),transparent)]" />
+    </div>
+  );
+}
+
 export function TelegramMarketView() {
   return <TelegramMarket network="ton" />;
 }
@@ -166,6 +232,9 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
     () => sortTelegramMarket(searchTelegramMarket(telegramMarketCoins(feed?.coins ?? [], network), query), network, sort, "24h"),
     [feed, network, query, sort],
   );
+  // TON tab only, from this same loaded feed; searching, stale and
+  // unavailable states get no banner (lib/telegram/market.ts).
+  const banner = network === "ton" ? tonMarketBannerCoin(feed?.coins ?? [], feed, query) : null;
 
   function open(coin: MarketCoin) {
     const action = telegramMarketAction(coin);
@@ -247,6 +316,9 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           </button>
         ) : null}
       </label>
+
+      {banner ? <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> : null}
+      {network === "ton" && !query.trim() && rows.length && !(loading && !feed?.coins.length) ? <TonMarketDivider /> : null}
 
       {loading && !feed?.coins.length ? (
         <ul className="mt-3 px-5" aria-label="Loading markets">
