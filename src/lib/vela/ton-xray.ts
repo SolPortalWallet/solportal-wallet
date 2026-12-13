@@ -57,6 +57,35 @@ export type TonXrayReply = {
 
 const DIGITS = /^\d{1,40}$/;
 
+function decimalParts(value: string): { whole: string; fraction: string } | null {
+  const m = /^(\d{1,40})(?:\.(\d{1,18}))?$/.exec(value);
+  return m ? { whole: m[1]!.replace(/^0+(?=\d)/, ""), fraction: (m[2] ?? "").replace(/0+$/, "") } : null;
+}
+const commas = (whole: string) => whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+/** Exact decimal string with commas. String-only: no float can lose a unit. */
+export function formatXrayExact(value: string): string {
+  const p = decimalParts(value);
+  return p ? commas(p.whole) + (p.fraction ? `.${p.fraction}` : "") : "—";
+}
+
+/**
+ * Phone-readable amount, truncated toward zero (never rounded up) and marked
+ * ≈ whenever a non-zero remainder was shortened. Large amounts keep two
+ * decimals, ordinary amounts four, and sub-one amounts four significant
+ * decimals, so a proven non-zero balance can never read as zero.
+ */
+export function formatXrayAmount(value: string): string {
+  const p = decimalParts(value);
+  if (!p) return "—";
+  if (p.whole === "0" && !p.fraction) return "0";
+  const first = p.fraction.search(/[1-9]/);
+  const keep = p.whole.length >= 4 ? 2 : p.whole !== "0" ? 4 : first + 4;
+  const shown = p.fraction.slice(0, keep).replace(/0+$/, "");
+  const shortened = /[1-9]/.test(p.fraction.slice(keep));
+  return `${shortened ? "≈" : ""}${commas(p.whole)}${shown ? `.${shown}` : ""}`;
+}
+
 /**
  * Toncenter v2 getAddressInformation -> account, or null when unusable.
  * Shape is the one ton-send.server.ts already reads live ({ok, result:{state,

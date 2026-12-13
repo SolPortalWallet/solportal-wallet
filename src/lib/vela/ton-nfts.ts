@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure read-only TON NFT parser (Toncenter v3 /nft/items). Metadata is untrusted: sanitized, links stripped, identity is the contract address. */
 import { tonAddressIdentity } from "./ton-parse.ts";
-import { sanitizeJettonText } from "./ton-jettons.ts";
+import { indexedToncenter, sanitizeJettonText } from "./ton-jettons.ts";
 
 export type TonNft = {
   address: string; index: string | null; name: string | null; description: string | null;
@@ -29,7 +29,7 @@ export function safeNftImage(v: unknown): string | null {
 }
 const infoFor = (j: Record<string, unknown>, id: string | null, type: string) => {
   if (!id) return {};
-  const meta = rec(rec(j.metadata)?.[id]);
+  const meta = rec(indexedToncenter(rec(j.metadata) ?? {}, id));
   const infos = Array.isArray(meta?.token_info) ? meta.token_info : [];
   return infos.map(rec).find((x) => x?.type === type) ?? {};
 };

@@ -13,7 +13,11 @@ describe("Jetton Check",()=>{
   const x=parseJettonMaster({jetton_masters:[{address:id,total_supply:"1000",mintable:true,admin_address:addr(8),jetton_content:{name:"Tether USD",symbol:"USDT",decimals:"6"}}],metadata:{[id]:{token_info:[{type:"jetton_masters",is_scam:false}]}}},M)!;
   assert.equal(x.copycatWarning,true);assert.equal(x.decimals,6);assert.equal(x.mintable,true);
   const u=parseJettonMaster({jetton_masters:[{address:USDT_MASTER,total_supply:"1000",mintable:true,admin_address:addr(8),jetton_content:{symbol:"FAKE",decimals:"9"}}]},USDT_MASTER)!;
-  assert.equal(u.officialPinned,true);assert.equal(u.symbol,"USDT");assert.equal(u.decimals,6);});
+  assert.equal(u.officialPinned,true);assert.equal(u.symbol,"USDT");assert.equal(u.decimals,6);
+  // Live Toncenter v3 keys metadata with uppercase hex; domain-form copycats still warn.
+  const ab=new Address(0,Buffer.from("ab".repeat(32),"hex")).toString(),abId=tonAddressIdentity(ab)!;
+  const c=parseJettonMaster({jetton_masters:[{address:abId.toUpperCase(),total_supply:"1000",mintable:false,admin_address:null,jetton_content:{name:"Tether.click",symbol:"USDT.io",decimals:"6"}}],metadata:{[abId.toUpperCase()]:{token_info:[{type:"jetton_masters",is_scam:true}]}}},ab)!;
+  assert.equal(c.indexerScam,true);assert.equal(c.copycatWarning,true);});
  it("holders require descending sorted rows",()=>{
   const rows=[600,100].map((b,i)=>({jetton:id,owner:addr(i+1),balance:String(b)}));
   assert.equal(parseJettonHolders({jetton_wallets:rows},M,"1000")?.top10Pct,70);
