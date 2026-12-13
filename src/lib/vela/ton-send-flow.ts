@@ -9,6 +9,12 @@
  * execute clients, injected as deps (the screen passes the real ones; tests pass mocks).
  * It reads the EXISTING one-send-at-a-time flag (tonTransferInFlight) through deps too; no
  * new global is added anywhere. Amounts are bigint base units; no floats.
+ *
+ * An unknown outcome is also written to the wallet-scoped lock (ton-send-lock.ts), so it
+ * outlives this screen: prepare and execute read it before anything else and refuse for that
+ * wallet, and only runRefresh clears it, on a seqno read past the signed seqno. A synchronous
+ * gate (deps.gate) is taken before the first await, so a double tap or concurrent confirm
+ * runs prepare/execute at most once and a refused tap dispatches nothing.
  */
 import type { PreparedTonTransfer, TonTransferPhase, TonTransferResult, TonWalletState } from "./ton-send-client.ts";
 import type { PreparedUsdt, UsdtResult } from "./ton-jetton-client.ts";
@@ -17,6 +23,7 @@ import { amountState, recipientState, sendKeypadPress, type SendAsset, type Send
 import { checkTonComment } from "./ton-send.ts";
 import { formatTon } from "./ton-parse.ts";
 import { formatUsdt } from "./ton-jetton.ts";
+import type { SendLocks } from "./ton-send-lock.ts";
 
 export type SendStep = "to" | "amount" | "review";
 export type SendReview = { asset: "GRAM"; p: PreparedTonTransfer } | { asset: "USDT"; p: PreparedUsdt };
@@ -38,8 +45,14 @@ export type SendState = {
   unknown: boolean;
 };
 
-export function initialSendState(from: string, asset: SendAsset = "GRAM"): SendState {
-  return { from, asset, step: "to", to: "", comment: "", amount: "", review: null, result: null, error: null, busy: null, unknown: false };
+/** `locked`: this wallet holds a persisted unknown-send lock, so the screen opens on it. */
+export function initialSendState(from: string, asset: SendAsset = "GRAM", locked = false): SendState {
+  const s: SendState = { from, asset, step: "to", to: "", comment: "", amount: "", review: null, result: null, error: null, busy: null, unknown: false };
+  return locked ? lockedState(s) : s;
+}
+
+function lockedState(s: SendState): SendState {
+  return { ...s, unknown: true, result: UNKNOWN_RESULT_MESSAGE, review: null, busy: null };
 }
 
 export const PHASE_TEXT: Readonly<Record<SendAsset, Record<TonTransferPhase, string>>> = {
@@ -60,9 +73,12 @@ export const PHASE_TEXT: Readonly<Record<SendAsset, Record<TonTransferPhase, str
 export const IN_FLIGHT_MESSAGE = "Another TON send is still in progress on this device. Wait for it to finish before sending again.";
 export const WALLET_CHANGED_MESSAGE = "The wallet changed since review. Nothing was sent — check the details again.";
 export const UNKNOWN_RESULT_MESSAGE = "Couldn't confirm this send. It may have gone through. Check your TON activity before sending again.";
+export const REFRESH_PENDING_MESSAGE = "TON doesn't show this send as settled yet. Sending stays paused for this wallet — try Refresh again in a minute.";
+export const REFRESH_FAILED_MESSAGE = "Couldn't read this wallet from TON. Sending stays paused for this wallet — try Refresh again in a minute.";
+export const LOCK_UNREADABLE_MESSAGE = "This device's record of the unconfirmed send can't be read, so sending stays paused for this wallet.";
 
 export type SendAction =
-  | { type: "wallet"; from: string }
+  | { type: "wallet"; from: string; locked?: boolean }
   | { type: "asset"; asset: SendAsset }
   | { type: "to"; value: string }
   | { type: "comment"; value: string }
@@ -74,11 +90,21 @@ export type SendAction =
   | { type: "prepared"; from: string; review: SendReview }
   | { type: "failed"; from: string; error: string }
   | { type: "result"; from: string; text: string; unknown: boolean }
-  | { type: "refresh" };
+  | { type: "locked"; from: string }
+  | { type: "refresh"; from: string };
 
 /** Back/close is allowed only when nothing is in progress and no send is in an unknown state. */
 export function canLeave(s: SendState): boolean {
   return s.busy === null && !s.unknown;
+}
+
+/**
+ * Closing the whole screen from the unknown result. The lock is persisted per wallet, so
+ * closing loses nothing and reopening shows it again; without this a lock no read can clear
+ * yet would trap the user on this screen.
+ */
+export function canClose(s: SendState): boolean {
+  return s.busy === null;
 }
 
 /** Anything that changes what would be sent drops the review it was built on. */
@@ -91,7 +117,10 @@ export function sendReducer(s: SendState, a: SendAction): SendState {
   if ("from" in a && a.type !== "wallet" && a.from !== s.from) return s;
   switch (a.type) {
     case "wallet":
-      return a.from === s.from ? s : initialSendState(a.from, s.asset);
+      if (a.from !== s.from) return initialSendState(a.from, s.asset, a.locked === true);
+      return a.locked === true && !s.unknown && !s.busy ? lockedState(s) : s;
+    case "locked":
+      return s.unknown && !s.busy ? s : lockedState(s);
     case "asset":
       if (s.busy || s.unknown || a.asset === s.asset) return s;
       return edit(s, { asset: a.asset, amount: "" }); // decimals differ; never carry an amount across assets
@@ -124,8 +153,9 @@ export function sendReducer(s: SendState, a: SendAction): SendState {
     case "result":
       return { ...s, busy: null, result: a.text, unknown: a.unknown, amount: a.unknown ? s.amount : "" };
     case "refresh":
-      if (!s.unknown || s.busy) return s;
-      return { ...s, unknown: false, review: null, amount: "", result: null, error: null, step: "amount" };
+      // Dispatched only by runRefresh after the lock is cleared on an authoritative read.
+      if (!s.unknown) return s;
+      return { ...s, unknown: false, busy: null, review: null, amount: "", result: null, error: null, step: "amount" };
   }
 }
 
@@ -137,6 +167,12 @@ export type SendDeps = {
   /** The existing one-TON-send-at-a-time flag (ton-send-client tonTransferInFlight). */
   inFlight: () => boolean;
   errText: (e: unknown) => Promise<string> | string;
+  /** Wallet-scoped persisted unknown-send lock (ton-send-lock.ts). */
+  lock: SendLocks;
+  /** This wallet's current seqno from the existing /api/ton-send state read; null when it can't be read. */
+  readSeqno: (from: string) => Promise<number | null>;
+  /** Taken synchronously before any await; one prepare / send / refresh at a time per screen. */
+  gate: { held: boolean };
 };
 
 /** Why Review / Send can't be pressed right now, or null. Checked again inside the controller. */
@@ -157,11 +193,13 @@ export function toReady(s: SendState, gasShort: boolean): boolean {
  * are invalid. `from` is the screen's CURRENT wallet.
  */
 export async function runPrepare(s: SendState, from: string, balances: SendBalances, deps: SendDeps, dispatch: (a: SendAction) => void): Promise<void> {
-  if (s.from !== from || s.busy || s.unknown) return;
+  if (deps.gate.held || s.from !== from || s.busy || s.unknown) return;
+  if (deps.lock.read(from).locked) { dispatch({ type: "locked", from }); return; }
   if (deps.inFlight()) { dispatch({ type: "failed", from, error: IN_FLIGHT_MESSAGE }); return; }
   const recipient = recipientState(s.to, from);
   const amt = amountState(s.asset, s.amount, balances);
   if (!recipient.ok || amt.kind !== "ok" || !checkTonComment(s.comment).ok) return;
+  deps.gate.held = true;
   dispatch({ type: "busy", from, text: "Checking the wallet…" });
   try {
     const review: SendReview = s.asset === "GRAM"
@@ -171,6 +209,8 @@ export async function runPrepare(s: SendState, from: string, balances: SendBalan
     dispatch({ type: "prepared", from, review });
   } catch (e) {
     dispatch({ type: "failed", from, error: e instanceof Error ? e.message : "Couldn't check the wallet." });
+  } finally {
+    deps.gate.held = false;
   }
 }
 
@@ -182,9 +222,12 @@ export async function runPrepare(s: SendState, from: string, balances: SendBalan
  */
 export async function runSend(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
   const review = s.review;
-  if (!review || s.busy || s.unknown || s.step !== "review") return;
+  // A tap refused by the gate dispatches nothing: the attempt holding it owns busy/result.
+  if (deps.gate.held || !review || s.busy || s.unknown || s.step !== "review") return;
   if (s.from !== from || review.p.from !== from) { dispatch({ type: "failed", from: s.from, error: WALLET_CHANGED_MESSAGE }); return; }
+  if (deps.lock.read(from).locked) { dispatch({ type: "locked", from }); return; }
   if (deps.inFlight()) { dispatch({ type: "failed", from, error: IN_FLIGHT_MESSAGE }); return; }
+  deps.gate.held = true;
   const phases = PHASE_TEXT[review.asset];
   const onPhase = (phase: TonTransferPhase) => dispatch({ type: "busy", from, text: phases[phase] });
   dispatch({ type: "busy", from, text: phases.signing });
@@ -206,9 +249,41 @@ export async function runSend(s: SendState, from: string, deps: SendDeps, dispat
     if (status === "confirmed") { dispatch({ type: "result", from, text: `Sent ${shown}. Transaction ${hash.slice(0, 12)}…`, unknown: false }); onDone(); }
     else if (status === "failed") { dispatch({ type: "result", from, text: "The wallet processed the message but the transfer didn't go out. Check activity before trying again.", unknown: false }); onDone(); }
     else if (status === "expired") { dispatch({ type: "result", from, text: "The signed message expired without landing. Check activity, then you can try again.", unknown: false }); onDone(); }
-    // No onDone here: activity is refreshed only by the user's own tap, which also unlocks the screen.
-    else dispatch({ type: "result", from, text: UNKNOWN_RESULT_MESSAGE, unknown: true });
+    // No onDone here. The lock is written before the screen shows the outcome; the reviewed
+    // seqno is the signed seqno (both execute clients refuse unless they match).
+    else {
+      deps.lock.set({ from, asset: review.asset, seqno: review.p.state.seqno });
+      dispatch({ type: "result", from, text: UNKNOWN_RESULT_MESSAGE, unknown: true });
+    }
   } catch (e) {
     dispatch({ type: "failed", from, error: await deps.errText(e) });
+  } finally {
+    deps.gate.held = false;
+  }
+}
+
+/**
+ * "Refresh TON activity" on an unknown outcome. Clears the wallet's lock only when an
+ * authoritative read resolves it: the wallet's seqno is now past the seqno the unknown message
+ * was signed with, so that message can never be accepted later (it landed or was superseded).
+ * A failed, stale (lower) or unchanged seqno read keeps it locked, as does a lock this device
+ * can't read. Nothing is re-signed or resent, and there is no time-based unlock.
+ */
+export async function runRefresh(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
+  if (deps.gate.held || s.from !== from || !s.unknown || s.busy) return;
+  deps.gate.held = true;
+  try {
+    const held = deps.lock.read(from);
+    if (!held.locked) { dispatch({ type: "refresh", from }); onDone(); return; } // already resolved
+    if (!held.lock) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
+    dispatch({ type: "busy", from, text: "Checking TON activity…" });
+    const seqno = await deps.readSeqno(from).catch(() => null);
+    if (seqno === null || !Number.isSafeInteger(seqno)) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
+    if (seqno <= held.lock.seqno) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+    if (!deps.lock.clear(from)) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
+    dispatch({ type: "refresh", from });
+    onDone();
+  } finally {
+    deps.gate.held = false;
   }
 }
