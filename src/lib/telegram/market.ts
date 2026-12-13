@@ -407,6 +407,21 @@ export function tonMarketBannerCoin(
   return best;
 }
 
+/**
+ * GRAM for the Market header chip, or null: the native row rebuilt through
+ * telegramMarketCoins from the feed already loaded, fresh only, with a
+ * real positive finite price. Stale, unavailable, missing or broken
+ * prices hide the chip — never an invented or out-of-date number.
+ */
+export function tonMarketGramCoin(
+  coins: readonly MarketCoin[],
+  feed: { stale?: boolean; unavailable?: boolean } | null,
+): MarketCoin | null {
+  if (!feed || feed.stale || feed.unavailable) return null;
+  const gram = telegramMarketCoins(coins, "ton").find((c) => c.native);
+  return gram && gram.priceUsd !== null && Number.isFinite(gram.priceUsd) && gram.priceUsd > 0 ? gram : null;
+}
+
 /** Rows on TON Home: GRAM plus all eight tradable jettons, exactly nine — the whole tradable list, nothing else. */
 export const TON_HOME_MARKET_LIMIT = 9;
 /** A search filters those same nine; the bound stays so the preview can never grow past the table. */

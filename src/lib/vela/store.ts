@@ -91,12 +91,13 @@ export type MoreRoute =
   | "solana-market"
   | "ton-contacts";
 /** Where closing the cross-chain panel goes back to, when it was not opened from the Solana wallet itself. */
-export type XchainReturn = "ton-home" | "assets";
+export type XchainReturn = "ton-home" | "assets" | "market";
 
-/** Navigation for a cross-chain close: TON Home (banners), Assets, or stay on the Solana wallet (null). */
+/** Navigation for a cross-chain close: TON Home (banners), Assets, the TON Market tab, or stay on the Solana wallet (null). */
 export function xchainReturnNavigation(back: XchainReturn | null): { tab: Tab; more: MoreRoute } | null {
   if (back === "ton-home") return { tab: "home", more: "root" };
   if (back === "assets") return { tab: "more", more: "assets" };
+  if (back === "market") return { tab: "market", more: "root" };
   return null;
 }
 
