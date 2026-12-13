@@ -36,7 +36,7 @@ import { getRateStore, redisCredentials } from "@/lib/rate-store";
 import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { tradableJetton } from "@/lib/vela/mainnet-core";
-import { COIN_TIMEFRAME_QUERY, isCoinTimeframe, parseCoinCandles, type CoinCandle } from "@/lib/telegram/coin-chart";
+import { cleanCoinCandles, COIN_TIMEFRAME_QUERY, isCoinTimeframe, parseCoinCandles, type CoinCandle } from "@/lib/telegram/coin-chart";
 
 export const TON_SPARK_BATCH_SIZE = 12;
 export const TON_SPARK_TTL_MS = 60 * 60_000;
@@ -57,11 +57,17 @@ export type TonSparkStore = {
   get: (pools: string[]) => Promise<Record<string, SparkPoint[]>>;
   set: (pool: string, points: SparkPoint[]) => Promise<void>;
 };
+export type TonCandleStore = {
+  get: (key: string) => Promise<unknown>;
+  set: (key: string, value: { at: number; candles: CoinCandle[] }) => Promise<void>;
+};
 export type TonSparkDeps = {
   get: (url: string) => Promise<{ status: number; body: unknown; retryAfter?: string | null }>;
   now?: () => number;
   store?: TonSparkStore | null;
+  candleStore?: TonCandleStore | null;
 };
+export type TonCandleResult = { candles: CoinCandle[]; retryMs: number; stale?: boolean; asOf?: number };
 /** retryMs > 0 means some wanted pools failed transiently (or are in 429 cooldown) and are worth asking again then. */
 export type TonSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: number };
 
@@ -73,7 +79,7 @@ export function clearTonSparkCache(): void {
   cache.clear();
   inflight.clear();
   cooldownUntil = 0;
-  candleCache.clear(); candleInflight.clear();
+  candleCache.clear(); candleInflight.clear(); candleMiss.clear();
   getRateStore().reset("gecko:ton-spark");
   getRateStore().reset("upstream:geckoterminal"); getRateStore().reset("upstream:hour:geckoterminal"); getRateStore().reset("upstream:day:geckoterminal");
 }
@@ -126,6 +132,24 @@ const sharedStore: TonSparkStore = {
   },
   set: async (pool, points) => { const r = sharedRedis(); if (r) await timed(r.set(`tgspark:v1:${pool}`, points, { ex: TTL_MS / 1000 })).catch(() => {}); },
 };
+/** Last-good pinned candles in the same Redis. Keys are local coin id +
+ * timeframe only (8x4 max), values public candles + fetch time. Retained
+ * 7 days so a cold instance can serve an honest stale chart; freshness
+ * still uses each timeframe's own TTL below. Fail-open everywhere. */
+const CANDLE_RETENTION_MS = 7 * 24 * 60 * 60_000;
+const sharedCandleStore: TonCandleStore = {
+  get: async (key) => { const r = sharedRedis(); return r ? timed(r.get(`tgcandle:v1:${key}`)).catch(() => null) : null; },
+  set: async (key, value) => { const r = sharedRedis(); if (r) await timed(r.set(`tgcandle:v1:${key}`, value, { ex: CANDLE_RETENTION_MS / 1000 })).catch(() => {}); },
+};
+/** Redis is not trusted blind: bounded, re-validated, sane fetch time. */
+function cleanStoredCandles(v: unknown, limit: number, now: number): { at: number; candles: CoinCandle[] } | null {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return null;
+  const { at, candles } = v as { at?: unknown; candles?: unknown };
+  if (typeof at !== "number" || !Number.isFinite(at) || at > now + 5 * 60_000 || now - at > CANDLE_RETENTION_MS) return null;
+  if (!Array.isArray(candles) || !candles.length || candles.length > 500) return null;
+  const clean = cleanCoinCandles(candles).slice(-limit);
+  return clean.length ? { at, candles: clean } : null;
+}
 /**
  * Reserve one upstream call from the shared rate store, or say how long until
  * it frees up. Shared across instances when Redis/KV is configured; the route
@@ -164,6 +188,7 @@ export async function cachedTonSparklines(pools: readonly string[], deps: Pick<T
 
 const defaultDeps: TonSparkDeps = {
   store: sharedStore,
+  candleStore: sharedCandleStore,
   get: async (url) => {
     const res = await fetch(url, { signal: AbortSignal.timeout(4_000), headers: { accept: "application/json" } });
     return { status: res.status, body: res.ok ? await res.json().catch(() => null) : null, retryAfter: res.headers.get("retry-after") };
@@ -248,30 +273,40 @@ export async function loadTonSparklines(pools: readonly string[], deps: TonSpark
  * other timeframes only on their explicit tap. Sparse stays sparse.
  */
 const candleCache = new Map<string, { at: number; candles: CoinCandle[] }>();
-const candleInflight = new Map<string, Promise<{ candles: CoinCandle[]; retryMs: number }>>();
+const candleMiss = new Map<string, number>();
+const CANDLE_MISS_TTL_MS = 2 * 60_000;
+const candleInflight = new Map<string, Promise<TonCandleResult>>();
 
-export function clearTonCandleCache(): void { candleCache.clear(); candleInflight.clear(); }
+export function clearTonCandleCache(): void { candleCache.clear(); candleInflight.clear(); candleMiss.clear(); }
 
 export async function loadPinnedCoinCandles(
   coinId: unknown,
   timeframe: unknown,
   deps: TonSparkDeps = defaultDeps,
   ip?: string,
-): Promise<{ candles: CoinCandle[]; retryMs: number } | null> {
+): Promise<TonCandleResult | null> {
   const entry = tradableJetton(coinId);
-  if (!entry || !isCoinTimeframe(timeframe)) return null; // junk never reaches a URL
+  if (!entry || !isCoinTimeframe(timeframe)) return null; // junk never reaches a URL or a Redis key
   const now = deps.now ?? Date.now;
   const q = COIN_TIMEFRAME_QUERY[timeframe];
   const key = `${entry.id}:${timeframe}`;
   const hit = candleCache.get(key);
-  if (hit && now() - hit.at < (hit.candles.length ? q.ttlMs : MISS_TTL_MS)) return { candles: hit.candles, retryMs: 0 };
+  if (hit?.candles.length && now() - hit.at < q.ttlMs) return { candles: hit.candles, retryMs: 0 };
   const pending = candleInflight.get(key);
   if (pending) return pending;
-  const job = (async (): Promise<{ candles: CoinCandle[]; retryMs: number }> => {
-    const stale = hit?.candles ?? [];
-    if (now() < cooldownUntil) return { candles: stale, retryMs: stale.length ? 0 : Math.max(1_000, cooldownUntil - now()) };
+  const job = (async (): Promise<TonCandleResult> => {
+    // Shared last-good first: a fresh copy from another instance is a hit,
+    // an old one is only the fallback if upstream/budget fails below.
+    const shared = deps.candleStore ? cleanStoredCandles(await deps.candleStore.get(key).catch(() => null), q.limit, now()) : null;
+    if (shared && now() - shared.at < q.ttlMs) { candleCache.set(key, shared); return { candles: shared.candles, retryMs: 0 }; }
+    const last = [hit, shared].filter((x): x is { at: number; candles: CoinCandle[] } => !!x?.candles.length).sort((a, b) => b.at - a.at)[0] ?? null;
+    const fallback = (retryMs: number): TonCandleResult =>
+      last ? { candles: last.candles, retryMs: 0, stale: true, asOf: last.at } : { candles: [], retryMs };
+    const missAt = candleMiss.get(key);
+    if (missAt !== undefined && now() - missAt < CANDLE_MISS_TTL_MS) return fallback(0);
+    if (now() < cooldownUntil) return fallback(Math.max(1_000, cooldownUntil - now()));
     const budgetWait = await reserveUpstream(now(), ip);
-    if (budgetWait > 0) return { candles: stale, retryMs: stale.length ? 0 : budgetWait };
+    if (budgetWait > 0) return fallback(budgetWait);
     try {
       const res = await deps.get(
         `${GECKO_TON}/pools/${encodeURIComponent(entry.pool)}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=base`,
@@ -279,14 +314,18 @@ export async function loadPinnedCoinCandles(
       if (res.status === 429) {
         const secs = Number(res.retryAfter);
         cooldownUntil = now() + (Number.isFinite(secs) && secs > 0 ? Math.min(secs * 1000, 5 * 60_000) : DEFAULT_COOLDOWN_MS);
-        return { candles: stale, retryMs: stale.length ? 0 : Math.max(1_000, cooldownUntil - now()) };
+        return fallback(Math.max(1_000, cooldownUntil - now()));
       }
-      if (res.status < 200 || res.status >= 300) return { candles: stale, retryMs: stale.length ? 0 : 5_000 };
+      if (res.status < 200 || res.status >= 300) return fallback(5_000);
       const candles = parseCoinCandles(res.body, q.limit);
-      candleCache.set(key, { at: now(), candles });
+      if (!candles.length) { candleMiss.set(key, now()); return fallback(0); }
+      candleMiss.delete(key);
+      const fresh = { at: now(), candles };
+      candleCache.set(key, fresh);
+      if (deps.candleStore) await deps.candleStore.set(key, fresh).catch(() => {});
       return { candles, retryMs: 0 };
     } catch {
-      return { candles: stale, retryMs: stale.length ? 0 : 5_000 };
+      return fallback(5_000);
     }
   })().finally(() => candleInflight.delete(key));
   candleInflight.set(key, job);

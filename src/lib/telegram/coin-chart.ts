@@ -114,3 +114,16 @@ export function chartTimeLabels(candles: readonly CoinCandle[], tf: CoinTimefram
     return { index, label };
   });
 }
+
+/** Bounded auto-retry: honour the server's retryMs (never sooner), at most
+ * two retries, junk becomes a plain 5s wait. A 429 cooldown can be 5m. */
+export function chartRetryDelay(retryMs: unknown, retriesDone: number): number | null {
+  if (!Number.isInteger(retriesDone) || retriesDone < 0 || retriesDone >= 2) return null;
+  if (retryMs === 0) return null;
+  const ms = typeof retryMs === "number" && Number.isFinite(retryMs) && retryMs > 0 ? retryMs : 5_000;
+  return Math.min(Math.max(ms, 1_000), 5 * 60_000);
+}
+/** The gold current-price pill wins: an axis label under it is not drawn. */
+export function axisLabelHidden(axisY: number, lastY: number): boolean {
+  return Number.isFinite(axisY) && Number.isFinite(lastY) && Math.abs(axisY - lastY) < 10;
+}
