@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { BarChart3, Search, X } from "lucide-react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Search, X } from "lucide-react";
 import { formatAmt, formatCompactUsd } from "@/lib/vela/format";
 import { defaultSort, type MarketCoin, type MarketSortKey, type MarketTab } from "@/lib/vela/market-coins";
 import { useVela } from "@/lib/vela/store";
@@ -26,13 +26,14 @@ import {
   telegramMarketUrl,
   tonHomeMarketRows,
   tonMarketBannerCoin,
+  tonMarketGramCoin,
   unpinnedJettonCheckAddress,
   forgetProvenTonBalances,
   provenTonBalances,
   rememberProvenTonBalances,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
-import { IconTile, PageBar, useRetryingImage } from "@/components/vela/more-ui";
+import { PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
 import { TonSparkline, prewarmTonSparks, seedTonSparks } from "@/components/vela/ton-sparkline";
 import { TonCoinChart } from "@/components/vela/ton-coin-chart";
@@ -42,6 +43,7 @@ import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
+import { destinationForTarget } from "@/lib/vela/xchain-targets";
 
 // Loaded on demand, like TON Home: Buy/Sell reads the wallet's phrase-derived
 // TON address, which lives in the keystore chunk that must stay out of the
@@ -149,7 +151,7 @@ function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => voi
       type="button"
       data-testid="ton-market-banner"
       onClick={onOpen}
-      className="relative mx-5 mt-3 block h-[140px] w-[calc(100%-2.5rem)] overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] text-left shadow-[0_8px_28px_-12px_rgba(224,184,106,0.45)] active:brightness-95"
+      className="relative block h-[140px] w-full overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] text-left shadow-[0_8px_28px_-12px_rgba(224,184,106,0.45)] active:brightness-95"
     >
       {!artFailed ? (
         <img
@@ -171,17 +173,109 @@ function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => voi
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
           <span className="min-w-0">
             <span className="block truncate text-2xl leading-tight font-black text-white">{coin.symbol}</span>
-            <span className="block truncate text-xs text-white/70">{coin.name}</span>
+            <span className="block truncate text-xs font-bold text-[#f3e3bd]">{coin.name}</span>
           </span>
         </span>
         <span className="mt-1.5 flex flex-wrap items-baseline gap-x-2.5">
-          <span className="text-lg font-black text-white tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
-          <span className={`text-sm font-black tabular-nums ${change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
+          <span className="text-xl font-black text-white tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
+          <span className={`text-base font-black tabular-nums ${change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
             {`${change >= 0 ? "+" : ""}${change.toFixed(1)}% 24h`}
           </span>
         </span>
       </span>
     </button>
+  );
+}
+
+/**
+ * One tool slide in the Market carousel (Joe, 2026-12-13: more scrollable
+ * banners, wording that stands out): existing engraved in-repo art, a
+ * dark gradient so thick bold words never wash out, and one real in-app
+ * destination. Art failure keeps the dark card and words.
+ */
+function TonMarketToolSlide({ testid, art, kicker, title, body, onOpen }: {
+  testid: string; art: string; kicker: string; title: string; body: string; onOpen: () => void;
+}) {
+  const [artFailed, setArtFailed] = useState(false);
+  return (
+    <button
+      type="button"
+      data-testid={testid}
+      onClick={onOpen}
+      className="relative block h-[140px] w-full overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] text-left shadow-[0_8px_28px_-12px_rgba(224,184,106,0.45)] active:brightness-95"
+    >
+      {!artFailed ? (
+        <img
+          src={art}
+          alt=""
+          aria-hidden
+          draggable={false}
+          loading="lazy"
+          decoding="async"
+          onError={() => setArtFailed(true)}
+          ref={(node) => { if (node?.complete && node.currentSrc && node.naturalWidth === 0) setArtFailed(true); }}
+          className="pointer-events-none absolute inset-0 size-full object-cover object-right"
+        />
+      ) : null}
+      <span aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,4,2,0.96)_0%,rgba(5,4,2,0.82)_58%,rgba(5,4,2,0.12)_100%)]" />
+      <span className="relative flex h-full max-w-[78%] flex-col justify-center px-4">
+        <span className="text-[10px] font-black tracking-[0.24em] text-[#e0b86a]">{kicker}</span>
+        <span className="mt-1.5 text-2xl leading-tight font-black text-balance text-white">{title}</span>
+        <span className="mt-1 text-sm font-bold text-[#f3e3bd]">{body}</span>
+      </span>
+    </button>
+  );
+}
+
+/**
+ * Swipeable Market banners under search: Top mover first when the fresh
+ * feed earns one, then Jetton Check, TON X-ray and (unlocked only)
+ * SOL into GRAM. Manual swipe only — nothing auto-advances, so touch is
+ * never fought and reduced motion is respected by construction; dots
+ * jump without animation under reduced motion. No storage, no tracking,
+ * no read of its own: every slide is the loaded feed or a real tap.
+ */
+function TonMarketCarousel({ slides }: { slides: Array<{ id: string; node: ReactNode }> }) {
+  const track = useRef<HTMLDivElement>(null);
+  const [index, setIndex] = useState(0);
+  const active = Math.min(index, slides.length - 1);
+  return (
+    <div data-testid="ton-market-carousel" className="mt-3">
+      <div
+        ref={track}
+        role="region"
+        aria-label="Market highlights"
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          const step = (el.firstElementChild?.clientWidth ?? 0) + 12;
+          if (step > 0) setIndex(Math.max(0, Math.min(slides.length - 1, Math.round(el.scrollLeft / step))));
+        }}
+        className="flex snap-x snap-mandatory [scrollbar-width:none] gap-3 overflow-x-auto px-5 [&::-webkit-scrollbar]:hidden"
+      >
+        {slides.map((slide) => (
+          <div key={slide.id} className="w-full shrink-0 snap-center">{slide.node}</div>
+        ))}
+      </div>
+      {slides.length > 1 ? (
+        <div className="mt-2 flex justify-center gap-1.5">
+          {slides.map((slide, i) => (
+            <button
+              key={slide.id}
+              type="button"
+              aria-label={`Banner ${i + 1} of ${slides.length}`}
+              aria-current={i === active}
+              onClick={() => {
+                const el = track.current;
+                if (!el) return;
+                const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+                el.scrollTo({ left: i * ((el.firstElementChild?.clientWidth ?? 0) + 12), behavior: reduced ? "auto" : "smooth" });
+              }}
+              className={`h-2 rounded-full transition-all ${i === active ? "w-6 bg-[#e0b86a]" : "w-2 bg-[#e0b86a]/35"}`}
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
   );
 }
 
@@ -221,6 +315,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const setTabNav = useVela((s) => s.setTab);
   const openSwap = useVela((s) => s.openSwap);
+  const openXchain = useVela((s) => s.openXchain);
   const net = useWalletNetwork();
   // Home's already-proven balances for this same unlocked wallet, or
   // none. No read here: Market first, locked, or another wallet stays
@@ -235,6 +330,13 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   // TON tab only, from this same loaded feed; searching, stale and
   // unavailable states get no banner (lib/telegram/market.ts).
   const banner = network === "ton" ? tonMarketBannerCoin(feed?.coins ?? [], feed, query) : null;
+  const gram = network === "ton" ? tonMarketGramCoin(feed?.coins ?? [], feed) : null;
+  // TON X-ray exactly as More opens it: dynamic on tap only, so key-handling
+  // code stays out of the startup graph; locked wallets get the read-only page.
+  const openTonXray = () => void (async () => {
+    const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
+    window.location.assign(m?.kind === "ok" ? `/ton-xray?address=${encodeURIComponent(m.addresses.ton)}` : "/ton-xray");
+  })();
 
   function open(coin: MarketCoin) {
     const action = telegramMarketAction(coin);
@@ -253,11 +355,20 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
   return (
     <div className="pb-10" data-testid={`telegram-market-${network}`}>
       {!embedded ? (
-        <div className="flex items-center gap-3 px-5 pt-5">
-          <IconTile art="activity" icon={BarChart3} tone="gold" size="lg" />
-          <div>
-            <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-            <p className="text-sm text-muted">GRAM plus every coin SolPortal trades. Tap a token for its chart and Buy/Sell.</p>
+        <div data-testid="ton-market-header" className="relative mx-5 mt-4 overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 py-3 shadow-[0_8px_28px_-14px_rgba(224,184,106,0.5)]">
+          <span aria-hidden className="pointer-events-none absolute -top-6 right-3 h-20 w-14 rounded-t-full border-2 border-b-0 border-[#e0b86a]/25" />
+          <span aria-hidden className="pointer-events-none absolute -top-6 right-6 h-20 w-8 rounded-t-full border border-b-0 border-[#e0b86a]/15" />
+          <div className="relative flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-[28px] leading-none font-black tracking-[0.08em] text-white">MARKET</h1>
+              <p className="mt-1 truncate text-[13px] font-black tracking-wide text-[#e0b86a]">TON COINS · CHARTS · BUY/SELL</p>
+            </div>
+            {gram ? (
+              <div data-testid="ton-market-gram-chip" className="shrink-0 rounded-2xl border border-[#e0b86a]/60 bg-black/50 px-3 py-1.5 text-right">
+                <span className="block text-[10px] font-black tracking-[0.2em] text-[#e0b86a]">GRAM</span>
+                <span className="block text-lg leading-tight font-black text-white tabular-nums">{telegramPriceText(gram.priceUsd)}</span>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -298,8 +409,8 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
         </>
       ) : null}
 
-      <label className="mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent">
-        <Search className="size-4 shrink-0 text-muted" aria-hidden />
+      <label className={network === "ton" ? "mx-5 mt-3 flex h-12 items-center gap-2.5 rounded-full border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 shadow-[0_6px_22px_-12px_rgba(224,184,106,0.55)] focus-within:border-[#e0b86a]" : "mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent"}>
+        <Search className={network === "ton" ? "size-5 shrink-0 text-[#e0b86a]" : "size-4 shrink-0 text-muted"} aria-hidden />
         <input
           type="search"
           value={query}
@@ -308,7 +419,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           aria-label="Search tokens"
           autoComplete="off"
           spellCheck={false}
-          className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
+          className={network === "ton" ? "min-w-0 flex-1 bg-transparent text-base font-bold text-white outline-none placeholder:font-bold placeholder:text-[#f3e3bd]/70 [&::-webkit-search-cancel-button]:hidden" : "min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"}
         />
         {query ? (
           <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
@@ -317,7 +428,14 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
         ) : null}
       </label>
 
-      {banner ? <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> : null}
+      {network === "ton" && !query.trim() && !(loading && !feed?.coins.length) ? (
+        <TonMarketCarousel slides={[
+          ...(banner ? [{ id: "top-mover", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> }] : []),
+          { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
+          { id: "ton-xray", node: <TonMarketToolSlide testid="ton-market-slide-ton-xray" art="/more-art/ton-xray-card.svg" kicker="TON X-RAY" title="X-ray any TON wallet" body="Coins, spam and activity, read-only" onOpen={openTonXray} /> },
+          ...(net.unlocked ? [{ id: "sol-to-gram", node: <TonMarketToolSlide testid="ton-market-slide-sol-to-gram" art="/more-art/sol-to-ton.webp" kicker="SOL → GRAM" title="Bring SOL into GRAM" body="In the app. No bridge site." onOpen={() => openXchain(destinationForTarget("ton.ton"), "market")} /> }] : []),
+        ]} />
+      ) : null}
       {network === "ton" && !query.trim() && rows.length && !(loading && !feed?.coins.length) ? <TonMarketDivider /> : null}
 
       {loading && !feed?.coins.length ? (

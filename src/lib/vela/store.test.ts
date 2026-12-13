@@ -286,6 +286,10 @@ describe("cross-chain panel return", () => {
     useVela.getState().openXchain(ton, "assets");
     assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "more", more: "assets" });
 
+    // Market carousel SOL → GRAM closes back to the TON Market tab itself.
+    useVela.getState().openXchain(ton, "market");
+    assert.deepEqual(xchainReturnNavigation(useVela.getState().xchainReturn), { tab: "market", more: "root" });
+
     // Web and the Solana wallet's own row pass no origin: closing stays exactly where it was.
     useVela.getState().openXchain(ton);
     assert.equal(useVela.getState().xchainReturn, null);
