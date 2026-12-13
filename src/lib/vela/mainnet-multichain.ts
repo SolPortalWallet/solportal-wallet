@@ -243,6 +243,8 @@ export async function signTonTransferWithKey(privateKey: Uint8Array, args: TonTr
   if (dest.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
   const pub = ed25519.getPublicKey(privateKey);
   const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  // Identity, not string: workchain + account hash, so EQ/UQ (any alphabet) of this wallet refuse.
+  if (dest.equals(ton.Address.parse(from))) throw new Error("That's this wallet's own TON address.");
   const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
   const data = ton.beginCell().storeUint(0, 32).storeUint(TON_V4_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
   const init = args.deploy ? { code, data } : undefined;

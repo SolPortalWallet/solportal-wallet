@@ -14,7 +14,7 @@
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
   TON_BROADCAST_NOT_SENT, TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonComment,
-  checkTonRecipient, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx, tonValidUntil,
+  checkTonRecipient, isOwnTonAddress, tonBalanceCheck, tonBounceFlag, tonConfirmation, tonMatchingTx, tonValidUntil,
   type TonAccountState, type TonBroadcastResult, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 
@@ -121,7 +121,7 @@ export type PreparedTonTransfer = {
 function checkedInput(input: TonTransferInput): { to: string; bounceable: boolean; comment: string | null } {
   const check = checkTonRecipient(input.destination);
   if (!check.ok) throw new Error(check.error);
-  if (check.address === input.from) throw new Error("That's this wallet's own TON address.");
+  if (isOwnTonAddress(input.from, check.address)) throw new Error("That's this wallet's own TON address.");
   if (input.amountNano <= 0n) throw new Error("Enter an amount in GRAM, up to 9 decimals.");
   if (input.amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} GRAM per send.`);
   const c = checkTonComment(input.comment ?? null);

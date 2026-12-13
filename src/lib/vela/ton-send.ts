@@ -11,7 +11,7 @@
  */
 export { TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, assertTonSendCap, checkTonComment } from "./mainnet-core.ts";
 import { validateTonAddress } from "./xchain.ts";
-import { tonAddressIdentity } from "./ton-parse.ts";
+import { tonAccountId, tonAddressIdentity } from "./ton-parse.ts";
 
 export { tonAddressIdentity };
 
@@ -35,6 +35,20 @@ export function checkTonRecipient(value: unknown): { ok: true; address: string; 
   if (check.bounceable === null || check.address.length !== 48)
     return { ok: false, error: "Use the recipient's full TON address (EQ… or UQ…), not the raw form." };
   return { ok: true, address: check.address, bounceable: check.bounceable };
+}
+
+/**
+ * Whether `destination` is this wallet itself, by account identity (workchain + 32-byte hash),
+ * never by string: EQ…, UQ…, raw 0:<hex>, base64 or base64url and testnet-flagged forms of the
+ * same account all match. Fails closed: an unparsable or bad-checksum value on either side
+ * throws, so a caller never signs or broadcasts on an address it couldn't read.
+ */
+export function isOwnTonAddress(own: string, destination: string): boolean {
+  const ownId = tonAccountId(own);
+  if (!ownId) throw new Error("Couldn't read this wallet's TON address. Nothing was sent.");
+  const destId = tonAccountId(destination);
+  if (!destId) throw new Error("That isn't a valid TON address.");
+  return ownId === destId;
 }
 
 /**

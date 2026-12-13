@@ -8,7 +8,7 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_FEE_RESERVE_NANO, checkTonComment, checkTonRecipient,
+  TON_FEE_RESERVE_NANO, checkTonComment, checkTonRecipient, isOwnTonAddress,
   tonConfirmation, tonMatchingTx, tonValidUntil, type TonLandedTx,
 } from "@/lib/vela/ton-send";
 import { USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, usdtBalanceCheck, usdtConfirmation } from "@/lib/vela/ton-jetton";
@@ -52,7 +52,7 @@ export type UsdtDeps = {
 function checked(from: string, destination: string, amountUnits: bigint, comment?: string | null) {
   const check = checkTonRecipient(destination);
   if (!check.ok) throw new Error(check.error);
-  if (check.address === from) throw new Error("That's this wallet's own TON address.");
+  if (isOwnTonAddress(from, check.address)) throw new Error("That's this wallet's own TON address.");
   if (amountUnits <= 0n) throw new Error("Enter an amount in USDT, up to 6 decimals.");
   if (amountUnits > USDT_SEND_CAP_UNITS) throw new Error(`Beta cap: up to ${USDT_SEND_CAP} USDT per send.`);
   const c = checkTonComment(comment ?? null);
