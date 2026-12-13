@@ -28,6 +28,20 @@ export const QUOTE_SLIPPAGE_DEFAULT_BPS = DEDUST_SLIPPAGE_DEFAULT_BPS;
 export const QUOTE_SLIPPAGE_MAX_BPS = DEDUST_SLIPPAGE_MAX_BPS;
 /** Refuse a quote whose input is more than 1% of the input reserve. */
 export const QUOTE_MAX_INPUT_RESERVE_BPS = 100n;
+/**
+ * Lying-quote bounds (adversarial review 2026-12-12). The pinned pool's real
+ * fee is 0.10% and an input capped at 1% of its reserve cannot move a
+ * constant-product pool more than about 99 bps, so a fee over 1% of the input
+ * or an estimate more than 200 bps from the after-fee spot rate on the SAME
+ * answer's reserves is not this pool talking — it is a buggy or lying RPC
+ * understating the output the user would review and sign a minimum from.
+ * 200 bps leaves headroom for the pool moving between the reserves read and
+ * the estimate read. Residual, plainly: reserves and estimate lied about
+ * CONSISTENTLY (a fake ratio) still pass — Toncenter is trusted transport,
+ * the user reviews the estimate, and the pool enforces the signed minimum.
+ */
+export const QUOTE_MAX_FEE_BPS = 100n;
+export const QUOTE_MAX_IMPACT_BPS = 200n;
 export const QUOTE_FRESH_MS = 30_000;
 
 export type DedustAsset = "native" | "usdt";
@@ -101,11 +115,39 @@ export type DedustQuote = {
 };
 
 /**
+ * Reserve/fee/impact consistency of one quote, shared by the server's
+ * evaluate and the client's re-check so the two can never drift: reserves
+ * above zero, output inside the output reserve, input at most 1% of its
+ * reserve (exact integer check, not the floored display value), fee at most
+ * 1% of the input plus one unit of pool rounding on tiny amounts, and the
+ * estimate within 200 bps of the after-fee spot rate either way (far below
+ * understates what the user signs for; far above is equally not this pool).
+ * Returns the display bps, or null when the numbers do not hang together.
+ */
+export function dedustQuoteSanity(args: {
+  amountIn: bigint; amountOut: bigint; tradeFee: bigint; reserveIn: bigint; reserveOut: bigint;
+}): { inputReserveBps: string; priceImpactBps: string } | null {
+  const { amountIn, amountOut, tradeFee, reserveIn, reserveOut } = args;
+  if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return null;
+  if (amountOut <= 0n || amountOut >= reserveOut) return null;
+  if (tradeFee < 0n || tradeFee >= amountIn) return null;
+  if (tradeFee * 10_000n > amountIn * QUOTE_MAX_FEE_BPS + 10_000n) return null;
+  if (amountIn * 10_000n > reserveIn * QUOTE_MAX_INPUT_RESERVE_BPS) return null;
+  const spotOut = ((amountIn - tradeFee) * reserveOut) / reserveIn;
+  if (spotOut <= 0n) return null;
+  const off = spotOut > amountOut ? spotOut - amountOut : amountOut - spotOut;
+  if (off * 10_000n > spotOut * QUOTE_MAX_IMPACT_BPS) return null;
+  return {
+    inputReserveBps: ((amountIn * 10_000n) / reserveIn).toString(),
+    priceImpactBps: (spotOut > amountOut ? ((spotOut - amountOut) * 10_000n) / spotOut : 0n).toString(),
+  };
+}
+
+/**
  * Every guard on an estimate_swap_out answer before it may be shown. Any
  * failure is unavailable (null), never a repaired or approximate quote:
- * wrong output asset, empty reserves, output at/above the output reserve,
- * fee at/above the input, input over 1% of its reserve, stale/future quote,
- * or a zero slippage limit.
+ * wrong output asset, reserve/fee/impact numbers that do not hang together
+ * (dedustQuoteSanity), stale/future quote, or a zero slippage limit.
  */
 export function evaluateDedustQuote(args: {
   request: DedustQuoteRequest;
@@ -119,17 +161,11 @@ export function evaluateDedustQuote(args: {
 }): DedustQuote | null {
   const { request, reserveIn, reserveOut, amountOut, tradeFee } = args;
   if (args.assetOut !== directionAssets(request.direction).assetOut) return null;
-  if (reserveIn <= 0n || reserveOut <= 0n) return null;
-  if (amountOut <= 0n || amountOut >= reserveOut) return null;
-  if (tradeFee < 0n || tradeFee >= request.amountIn) return null;
-  // Exact integer check, not the floored display value: in/reserveIn <= 1%.
-  if (request.amountIn * 10_000n > reserveIn * QUOTE_MAX_INPUT_RESERVE_BPS) return null;
+  const sanity = dedustQuoteSanity({ amountIn: request.amountIn, amountOut, tradeFee, reserveIn, reserveOut });
+  if (!sanity) return null;
   if (!isQuoteFresh(args.quotedAtMs, args.nowMs)) return null;
   const minimumOut = slippageLimit(amountOut, request.slippageBps);
   if (minimumOut === null) return null;
-  const afterFee = request.amountIn - tradeFee;
-  const spotOut = (afterFee * reserveOut) / reserveIn;
-  const priceImpactBps = spotOut > amountOut ? ((spotOut - amountOut) * 10_000n) / spotOut : 0n;
   return {
     kind: "given_in",
     hops: 1,
@@ -141,8 +177,8 @@ export function evaluateDedustQuote(args: {
     slippageBps: request.slippageBps,
     reserveIn: reserveIn.toString(),
     reserveOut: reserveOut.toString(),
-    inputReserveBps: ((request.amountIn * 10_000n) / reserveIn).toString(),
-    priceImpactBps: priceImpactBps.toString(),
+    inputReserveBps: sanity.inputReserveBps,
+    priceImpactBps: sanity.priceImpactBps,
     caps: { ton: DEDUST_TRADE_CAP_TON, usdt: DEDUST_TRADE_CAP_USDT },
     quotedAtMs: args.quotedAtMs,
     expiresAtMs: args.quotedAtMs + QUOTE_FRESH_MS,

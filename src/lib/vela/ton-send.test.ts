@@ -85,17 +85,31 @@ describe("TON send policy", () => {
     // A landed matching transaction confirms even when the seqno read failed.
     assert.equal(tonConfirmation({ signedSeqno: 1, currentSeqno: null, matched: true, validUntil: 100, nowSeconds: 200 }), "confirmed");
   });
-  it("ambiguous broadcasts are unknown, only explicit refusal is rejected", () => {
+  it("ambiguous broadcasts are unknown, only explicit refusal is rejected", async () => {
     assert.equal(broadcastOutcome(null), "unknown");
     assert.equal(broadcastOutcome({ status: 429, json: { ok: false } }), "unknown");
     assert.equal(broadcastOutcome({ status: 500, json: null }), "unknown");
     assert.equal(broadcastOutcome({ status: 400, json: { ok: false } }), "rejected");
     assert.equal(broadcastOutcome({ status: 200, json: { ok: true } }), "accepted");
     assert.equal(parseTonState("nonexist"), "uninitialized");
-    assert.deepEqual(parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, out_msgs: [{ destination: DEST, value: "7" }] }] }),
-      [{ lt: "5", hash: "0".repeat(64), inBodyHash: null, outs: [{ destination: DEST, valueNano: "7" }] }]);
+    assert.deepEqual(await parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, out_msgs: [{ destination: DEST, value: "7" }] }] }),
+      [{ lt: "5", hash: "0".repeat(64), inBodyHash: null, outs: [{ destination: DEST, valueNano: "7" }], inMsg: { source: null, valueNano: null, opcode: null, queryId: null } }]);
     const bodyHash = Buffer.alloc(32, 3);
-    assert.equal(parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, in_msg: { body_hash: bodyHash.toString("base64") }, out_msgs: [] }] })[0]!.inBodyHash, bodyHash.toString("hex"));
+    assert.equal((await parseLandedTxs({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, in_msg: { body_hash: bodyHash.toString("base64") }, out_msgs: [] }] }))[0]!.inBodyHash, bodyHash.toString("hex"));
+  });
+  it("incoming source/value/opcode/query id parsed boundedly; junk bodies read as nulls", async () => {
+    const ton = await import("@ton/core");
+    // DeDust payout#474f86cf query_id payload:none — 97 bits, the live shape.
+    const payout = ton.beginCell().storeUint(0x474f86cf, 32).storeUint(460_066_310_982_657n, 64).storeBit(0).endCell().toBoc().toString("base64");
+    const row = (in_msg: unknown) => ({ ok: true, result: [{ transaction_id: { lt: "5", hash: Buffer.alloc(32).toString("base64") }, in_msg, out_msgs: [] }] });
+    const vault = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
+    assert.deepEqual((await parseLandedTxs(row({ source: vault, value: "19404118216", msg_data: { body: payout } })))[0]!.inMsg,
+      { source: vault, valueNano: "19404118216", opcode: 0x474f86cf, queryId: "460066310982657" });
+    for (const body of ["", "not base64!", Buffer.alloc(9_000).toString("base64"), ton.beginCell().storeUint(1, 8).endCell().toBoc().toString("base64")])
+      assert.deepEqual((await parseLandedTxs(row({ source: vault, value: "1", msg_data: { body } })))[0]!.inMsg,
+        { source: vault, valueNano: "1", opcode: null, queryId: null });
+    // External message: empty source is null, never a contract.
+    assert.equal((await parseLandedTxs(row({ source: "", value: "0", msg_data: { body: payout } })))[0]!.inMsg?.source, null);
   });
   it("window completeness needs the baseline; RPC time is sanity-checked", () => {
     const tx = (lt: string) => ({ lt, hash: "a".repeat(64), inBodyHash: null, outs: [] });

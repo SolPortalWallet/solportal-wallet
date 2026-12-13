@@ -2,7 +2,7 @@
 /** DeDust trade client with fake quote/send APIs and signer: no network, no keys, no funds. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { checkedTradeQuote, executeDedustTrade, prepareDedustTrade, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
+import { checkedTradeQuote, dedustTonPayout, executeDedustTrade, prepareDedustTrade, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
 import { readFileSync, readdirSync } from "node:fs";
 import { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT } from "./mainnet-core.ts";
 import type { TonWalletState } from "./ton-send-client.ts";
@@ -23,7 +23,14 @@ function quote(over: Record<string, unknown> = {}) {
   };
 }
 const usdtQuote = (over: Record<string, unknown> = {}) => quote({
-  direction: "USDT_TO_TON", amountIn: "10000000", amountOut: "12852931825", minimumOut: "12788667165", tradeFee: "10000", ...over,
+  direction: "USDT_TO_TON", amountIn: "10000000", amountOut: "12852931825", minimumOut: "12788667165", tradeFee: "10000",
+  reserveIn: "199801526818", reserveOut: "257073453824574", ...over,
+});
+/** A landed native-vault payout row as the confirm server parses it. */
+const payoutTx = (over: Record<string, unknown> = {}, inOver: Record<string, unknown> = {}) => ({
+  lt: "12", hash: "b".repeat(64), inBodyHash: null, outs: [],
+  inMsg: { source: DEDUST_NATIVE_VAULT, valueNano: "13100000000", opcode: 0x474f86cf, queryId: "42", ...inOver },
+  ...over,
 });
 
 function harness(over: {
@@ -82,13 +89,27 @@ describe("trade quote check", () => {
     assert.throws(() => checkedTradeQuote(quote(), input, 1_030_001), /didn't check out/); // stale
     assert.throws(() => checkedTradeQuote(quote(), input, 994_999), /didn't check out/); // future beyond skew
   });
+  it("a lying quote refuses client-side too: understated output, fat fee, fake bps, swapped reserves", () => {
+    for (const bad of [
+      quote({ amountOut: "700000", minimumOut: "696500" }), // ~984 bps under spot on its own reserves
+      quote({ amountOut: "900000", minimumOut: "895500" }), // far above spot
+      quote({ tradeFee: "500000000", amountOut: "388000", minimumOut: "386060" }), // half the input as "fee"
+      quote({ tradeFee: "11000000" }), // fee over 1%
+      quote({ priceImpactBps: "5" }), // bps not the recomputed ones
+      quote({ inputReserveBps: "50" }),
+      quote({ reserveIn: "199801526818", reserveOut: "257073453824574" }), // reserves swapped
+      quote({ reserveIn: "50000000000" }), // input over 1% of reserve
+    ]) assert.throws(() => checkedTradeQuote(bad, input, 1_000_000), /didn't check out/);
+    // The real captured quotes pass both directions.
+    assert.ok(checkedTradeQuote(usdtQuote(), { direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, 1_000_000));
+  });
 });
 
 describe("trade confirmation", () => {
   const base = {
     outer: "confirmed" as const, direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, minimumOut: 772_552n,
-    beforeTonNano: 10_000_000_000n, beforeUsdtUnits: 20_000_000n, currentTonNano: 8_745_000_000n,
-    currentUsdtUnits: 20_000_000n, deadlineSeconds: 2_000, nowSeconds: 1_500,
+    beforeUsdtUnits: 20_000_000n, currentUsdtUnits: 20_000_000n, payout: false,
+    deadlineSeconds: 2_000, nowSeconds: 1_500,
   };
   it("outer landed alone is never success; refund-shaped no-change is unknown", () => {
     assert.equal(tradeConfirmation(base), "pending");
@@ -98,12 +119,37 @@ describe("trade confirmation", () => {
     assert.equal(tradeConfirmation({ ...base, outer: "pending", currentUsdtUnits: 21_000_000n }), "pending");
     assert.equal(tradeConfirmation({ ...base, outer: "expired" }), "expired");
   });
-  it("USDT -> TON needs the USDT drop AND the TON leg", () => {
+  it("USDT -> TON needs the USDT drop AND this trade's payout; TON balances prove nothing", () => {
     const u = { ...base, direction: "USDT_TO_TON" as const, amountIn: 10_000_000n, minimumOut: 12_788_667_165n, currentUsdtUnits: 10_000_000n };
-    assert.equal(tradeConfirmation({ ...u, currentTonNano: 9_695_000_000n }), "pending"); // dropped, not paid yet
-    assert.equal(tradeConfirmation({ ...u, currentTonNano: 22_438_667_164n }), "pending"); // 1 nano under
-    assert.equal(tradeConfirmation({ ...u, currentTonNano: 22_438_667_165n }), "confirmed");
-    assert.equal(tradeConfirmation({ ...u, currentUsdtUnits: 20_000_000n, currentTonNano: 23_000_000_000n }), "pending"); // TON alone proves nothing
+    assert.equal(tradeConfirmation(u), "pending"); // dropped, no payout yet
+    assert.equal(tradeConfirmation({ ...u, nowSeconds: 2_001 }), "unknown"); // rejected/refunded shape
+    assert.equal(tradeConfirmation({ ...u, payout: true }), "confirmed");
+    assert.equal(tradeConfirmation({ ...u, payout: true, currentUsdtUnits: 20_000_000n }), "pending"); // payout without the drop
+    // Blocking review case: a SMALL trade whose minimum is under the gas and
+    // fee-reserve slack. USDT dropped, refunds back, no payout: never settled.
+    const small = { ...u, amountIn: 100_000n, minimumOut: 127_000_000n, currentUsdtUnits: 19_900_000n };
+    assert.equal(tradeConfirmation(small), "pending");
+    assert.equal(tradeConfirmation({ ...small, nowSeconds: 2_001 }), "unknown");
+  });
+  it("the payout is pinned vault + opcode + this query id + value at least the minimum, after the outer", () => {
+    const min = 12_788_667_165n;
+    assert.ok(dedustTonPayout([payoutTx()], "11", 42n, min));
+    // Real shape: value = output + leftover gas, above the minimum.
+    assert.ok(dedustTonPayout([payoutTx({}, { valueNano: min.toString() })], "11", 42n, min));
+    for (const bad of [
+      payoutTx({}, { valueNano: (min - 1n).toString() }), // 1 nano under
+      payoutTx({}, { valueNano: "247000000" }), // gas refund sized, even with the opcode
+      payoutTx({}, { source: DEDUST_USDT_VAULT }), // wrong vault
+      payoutTx({}, { source: JW }), // anyone else
+      payoutTx({}, { opcode: 0xd53276db }), // jetton excesses
+      payoutTx({}, { opcode: null }),
+      payoutTx({}, { queryId: "43" }), // another trade
+      payoutTx({}, { queryId: null }),
+      payoutTx({}, { source: null }),
+      payoutTx({ lt: "11" }), // not after the outer message
+      payoutTx({ lt: "10" }),
+      { lt: "12", hash: "b".repeat(64), inBodyHash: null, outs: [] }, // old answer, no inMsg
+    ]) assert.equal(dedustTonPayout([bad], "11", 42n, min), null, JSON.stringify(bad));
   });
 });
 
@@ -127,7 +173,7 @@ describe("executeDedustTrade", () => {
       quotes: () => usdtQuote(),
       api: {
         usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
-        confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "22450000000", txs: [{ lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "300000000" }] }] }),
+        confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "22450000000", txs: [payoutTx(), { lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "300000000" }] }] }),
       },
     });
     const prepared = await prepareDedustTrade({ from: FROM, direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
@@ -135,8 +181,28 @@ describe("executeDedustTrade", () => {
     assert.equal(h.count("broadcast"), 1);
   });
 
+  it("USDT -> TON rejected with gas back is unknown, never confirmed, however the balance looks", async () => {
+    // USDT debited, excess/gas refunds landed, TON balance even above where a
+    // fill would leave it (concurrent credit) — but no native-vault payout
+    // for this query id. The old balance leg called this settled.
+    const h = harness({
+      quotes: () => usdtQuote(),
+      api: {
+        usdt: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "10000000", deployed: true }),
+        confirm: () => ({ seqno: 4, windowComplete: true, balanceNano: "30000000000", txs: [
+          { lt: "13", hash: "d".repeat(64), inBodyHash: null, outs: [], inMsg: { source: JW, valueNano: "247000000", opcode: 0xd53276db, queryId: "42" } },
+          payoutTx({ lt: "12" }, { queryId: "999" }), // someone else's payout shape, wrong query
+          { lt: "11", hash: "a".repeat(64), inBodyHash: "c".repeat(64), outs: [{ destination: JW, valueNano: "300000000" }] },
+        ] }),
+      },
+    });
+    const prepared = await prepareDedustTrade({ from: FROM, direction: "USDT_TO_TON", amountIn: 10_000_000n, slippageBps: 50 }, h.deps);
+    assert.equal((await executeDedustTrade(prepared, h.deps)).status, "unknown");
+    assert.equal(h.count("broadcast"), 1);
+  });
+
   it("a dropped minimum, moved wallet, signer mismatch or high fee refuses before broadcast", async () => {
-    const moved = harness({ quotes: (n) => (n === 1 ? quote() : quote({ amountOut: "700000", minimumOut: "696500" })) });
+    const moved = harness({ quotes: (n) => (n === 1 ? quote() : quote({ amountOut: "770000", minimumOut: "766150", priceImpactBps: "82" })) });
     await assert.rejects(executeDedustTrade(await prepareDedustTrade(input, moved.deps), moved.deps), /price moved/);
     assert.equal(moved.signed.length, 0);
     assert.equal(moved.count("broadcast"), 0);

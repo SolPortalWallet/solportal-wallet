@@ -162,12 +162,16 @@ async function identity(deps: Deps, ton: Ton, nowMs: number): Promise<DedustIden
 
 export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; factory: string };
 
-/** One fresh quote, or null when unavailable. Throws nothing; 429 surfaces as "rate-limited". */
-export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest): Promise<DedustQuoteResult | null | "rate-limited"> {
+/**
+ * One fresh quote, or null when unavailable. Throws nothing; 429 surfaces as
+ * "rate-limited". startedMs is the caller's one clock: the identity-cache TTL
+ * is judged at the same instant the budget cost was, so a cache expiring
+ * between the two can never make 11 upstream calls charged as 6.
+ */
+export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
   try {
     const ton = await import("@ton/core");
-    const nowMs = deps.now ?? Date.now();
-    const id = await identity(deps, ton, nowMs);
+    const id = await identity(deps, ton, startedMs);
     if (!id) return null;
     const { assetIn } = directionAssets(request.direction);
     const vault = assetIn === "native" ? id.nativeVault : id.usdtVault;
@@ -237,7 +241,7 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
     ...toncenterBudgetOps("optional", dedustQuoteCost(deps, now), process.env, ip),
   ]);
   if (!rate.ok) return json({ error: "Too many quote requests. Wait a minute." }, 429);
-  const quote = await readDedustQuote(deps, parsed.request);
+  const quote = await readDedustQuote(deps, parsed.request, now);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
   if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Nothing was sent." }, 502);
   return json(quote);

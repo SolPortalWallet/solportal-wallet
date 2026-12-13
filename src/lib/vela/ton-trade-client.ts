@@ -11,7 +11,9 @@
  * signed broadcast, an ambiguous broadcast is never retried or rebuilt, throws
  * are pre-broadcast (nothing sent), and a landed outer message alone is NEVER
  * success — send mode 3 ignores action errors and the pool can reject/refund,
- * so "confirmed" also needs the balance proof below. A rejected trade can look
+ * so "confirmed" also needs the settlement proof below (USDT -> TON: the
+ * native vault's payout for this trade's query id, never a TON balance move).
+ * A rejected trade can look
  * exactly like no change, so that outcome is unknown ("check activity"), never
  * failed-and-retry.
  *
@@ -22,7 +24,8 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { telegramLaunch, telegramSigningAllowed, type TelegramLaunchResult } from "@/lib/telegram/mini-app";
-import { QUOTE_FRESH_MS, type DedustQuote } from "@/lib/vela/dedust-quote";
+import { QUOTE_FRESH_MS, dedustQuoteSanity, type DedustQuote } from "@/lib/vela/dedust-quote";
+import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 import {
   DEDUST_FACTORY, DEDUST_JETTON_ATTACH_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT, DEDUST_POOL,
   DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, DEDUST_TRADE_CAP_USDT, DEDUST_TRADE_CAP_USDT_UNITS,
@@ -53,8 +56,11 @@ const digits = (v: unknown): v is string => typeof v === "string" && /^\d{1,40}$
 /**
  * A quote answer is untrusted until it matches the request and the pins
  * exactly: same direction/input/slippage, pinned factory/pool/vault, minimum
- * recomputed locally, caps, and — when nowMs is given — fresh (30 s, with 5 s
- * of device/server clock skew). Anything else refuses before signing.
+ * recomputed locally, caps, fee/impact/reserve consistency recomputed locally
+ * (dedustQuoteSanity — a server or RPC understating the output against its
+ * own reserves refuses here too, not only on the server), and — when nowMs is
+ * given — fresh (30 s, with 5 s of device/server clock skew). Anything else
+ * refuses before signing.
  */
 export function checkedTradeQuote(raw: unknown, request: { direction: DedustDirection; amountIn: bigint; slippageBps: number }, nowMs: number | null): TradeQuote {
   const q = raw as TradeQuote | null;
@@ -64,13 +70,18 @@ export function checkedTradeQuote(raw: unknown, request: { direction: DedustDire
     q.amountIn !== request.amountIn.toString() || q.slippageBps !== request.slippageBps ||
     q.factory !== DEDUST_FACTORY || q.pool !== DEDUST_POOL || q.vault !== vault ||
     !digits(q.amountOut) || !digits(q.minimumOut) || !digits(q.tradeFee) ||
-    !digits(q.reserveIn) || !digits(q.reserveOut) || !digits(q.priceImpactBps) ||
+    !digits(q.reserveIn) || !digits(q.reserveOut) || !digits(q.priceImpactBps) || !digits(q.inputReserveBps) ||
     q.caps?.ton !== DEDUST_TRADE_CAP_TON || q.caps?.usdt !== DEDUST_TRADE_CAP_USDT ||
     !Number.isFinite(q.quotedAtMs) || q.expiresAtMs !== q.quotedAtMs + QUOTE_FRESH_MS ||
     (nowMs !== null && (nowMs - q.quotedAtMs > QUOTE_FRESH_MS || q.quotedAtMs - nowMs > 5_000)) ||
-    BigInt(q.amountOut) <= 0n || BigInt(q.tradeFee) >= request.amountIn ||
     dedustMinimumOut(BigInt(q.amountOut), request.slippageBps)?.toString() !== q.minimumOut
   ) throw new Error("That quote didn't check out. Nothing was sent — try again.");
+  const sanity = dedustQuoteSanity({
+    amountIn: request.amountIn, amountOut: BigInt(q.amountOut), tradeFee: BigInt(q.tradeFee),
+    reserveIn: BigInt(q.reserveIn), reserveOut: BigInt(q.reserveOut),
+  });
+  if (!sanity || sanity.priceImpactBps !== q.priceImpactBps || sanity.inputReserveBps !== q.inputReserveBps)
+    throw new Error("That quote didn't check out. Nothing was sent — try again.");
   return q;
 }
 
@@ -97,34 +108,66 @@ export function tradeBalanceCheck(direction: DedustDirection, amountIn: bigint, 
     throw new Error("You need at least 0.35 TON for DeDust gas and the network fee.");
 }
 
+/** DeDust TL-B payout#474f86cf query_id:uint64 payload:(Maybe ^Cell) (official docs). */
+export const DEDUST_PAYOUT_OPCODE = 0x474f86cf;
+
 /**
- * Balance proof, outer message landed first. TON -> USDT: USDT up by at least
- * the on-chain minimum. USDT -> TON: USDT down by at least the input AND TON at
- * least before - attached gas - fee reserve + minimum (the checked fee was
- * under the reserve). Residual, stated plainly: a concurrent incoming transfer
- * of the output asset can satisfy a balance leg while the pool rejected, so
- * this proves the wallet ended where a filled trade leaves it, not which
- * contract paid. No proof by the deadline is unknown, never a retry invite.
+ * The native vault's payout for THIS trade, or null. Semantics verified
+ * 2026-12-12 against live mainnet DeDust traffic (read-only Toncenter, no
+ * funds), not assumed: in 42 pinned-pool payouts the pool's instruction to
+ * the pinned native vault carried the swap's query id and output amount, and
+ * the vault's single outgoing payout#474f86cf carried the SAME query id with
+ * value = output + leftover gas (always above the output, never below); the
+ * query id traced unchanged transfer_notification -> USDT vault -> pool ->
+ * native vault -> recipient (46/46 and 42/42), and TEP-74 makes the
+ * notification's query id the transfer's — the one this client signed. The
+ * rejected shape was in the same traffic (5 USDT-in pool transactions with no
+ * swap event): the pool's only outgoing message paid the input back through
+ * the USDT vault, the native vault never touched. So confirmation requires a transaction
+ * after the outer message landed whose incoming message is that payout —
+ * pinned native vault, payout opcode, this trade's random query id, value at
+ * least the signed minimum (the pool itself enforces the minimum on the
+ * output; the value check guards a mismatched or lying answer). Gas refunds,
+ * excesses, bounces and concurrent transfers carry none of that together.
+ */
+export function dedustTonPayout(txs: TonLandedTx[], afterLt: string, queryId: bigint, minimumOut: bigint): TonLandedTx | null {
+  const vault = tonAddressIdentity(DEDUST_NATIVE_VAULT);
+  if (!vault || !/^\d{1,30}$/.test(afterLt)) return null;
+  return txs.find((t) =>
+    /^\d{1,30}$/.test(t.lt) && BigInt(t.lt) > BigInt(afterLt) &&
+    t.inMsg?.source !== null && t.inMsg?.source !== undefined && tonAddressIdentity(t.inMsg.source) === vault &&
+    t.inMsg.opcode === DEDUST_PAYOUT_OPCODE && t.inMsg.queryId === queryId.toString() &&
+    digits(t.inMsg.valueNano) && BigInt(t.inMsg.valueNano) >= minimumOut,
+  ) ?? null;
+}
+
+/**
+ * Settlement proof, outer message landed first. TON -> USDT: USDT up by at
+ * least the on-chain minimum (residual, plainly: a concurrent incoming USDT
+ * transfer can satisfy that leg while the pool rejected — it proves the
+ * wallet ended where a filled trade leaves it, not which contract paid).
+ * USDT -> TON: the USDT drop AND the native vault's payout for this trade's
+ * query id (dedustTonPayout). A TON balance leg is deliberately NOT proof
+ * here (adversarial review 2026-12-12, blocking): the fee reserve slack plus
+ * gas/excess refunds credit enough TON that a small or rejected trade read as
+ * settled. No proof by the deadline is unknown, never a retry invite.
  */
 export function tradeConfirmation(args: {
   outer: "confirmed" | "failed" | "pending" | "expired" | "unknown";
   direction: DedustDirection;
   amountIn: bigint;
   minimumOut: bigint;
-  beforeTonNano: bigint;
   beforeUsdtUnits: bigint;
-  currentTonNano: bigint | null;
   currentUsdtUnits: bigint | null;
+  /** USDT -> TON only: dedustTonPayout found this trade's payout. */
+  payout: boolean;
   deadlineSeconds: number;
   nowSeconds: number;
 }): "confirmed" | "failed" | "pending" | "expired" | "unknown" {
   if (args.outer === "confirmed" && args.currentUsdtUnits !== null) {
     if (args.direction === "TON_TO_USDT" && args.currentUsdtUnits - args.beforeUsdtUnits >= args.minimumOut) return "confirmed";
-    if (
-      args.direction === "USDT_TO_TON" && args.currentTonNano !== null &&
-      args.beforeUsdtUnits - args.currentUsdtUnits >= args.amountIn &&
-      args.currentTonNano >= args.beforeTonNano - DEDUST_JETTON_ATTACH_NANO - TON_FEE_RESERVE_NANO + args.minimumOut
-    ) return "confirmed";
+    if (args.direction === "USDT_TO_TON" && args.payout && args.beforeUsdtUnits - args.currentUsdtUnits >= args.amountIn)
+      return "confirmed";
   }
   if (args.outer === "expired" || args.outer === "failed") return args.outer;
   if (args.nowSeconds > args.deadlineSeconds) return "unknown";
@@ -211,7 +254,14 @@ export async function executeDedustTrade(
       throw new Error("The price moved since review. Nothing was sent — review the new quote.");
     const validUntil = tonValidUntil(state.syncUtime, nowSeconds());
     const deadline = validUntil + 120; // pool may settle after the outer lands; signer re-bounds
-    const queryId = deps.queryId?.() ?? (BigInt(Date.now()) << 20n) ^ BigInt(Math.floor(Math.random() * 2 ** 20));
+    // Full random 64-bit query id: USDT -> TON confirmation binds the native
+    // vault's payout to it, so it must not be guessable or collidable with
+    // another app's scheme. Zero is re-rolled (other senders use 0 freely).
+    const queryId = deps.queryId?.() ?? (() => {
+      let id = 0n;
+      while (id === 0n) id = crypto.getRandomValues(new BigUint64Array(1))[0]!;
+      return id;
+    })();
     const sign = deps.sign ?? (async (args) => (await loadMainnet()).signDedustTrade(args));
     const signed = await sign({
       direction: input.direction, amountIn: input.amountIn, estimatedOut: BigInt(input.quote.amountOut),
@@ -239,9 +289,11 @@ export async function executeDedustTrade(
       const current = matched ? await fetchUsdtWallet(input.from, api) : null;
       const status = tradeConfirmation({
         outer, direction: input.direction, amountIn: input.amountIn, minimumOut: BigInt(input.quote.minimumOut),
-        beforeTonNano: BigInt(state.balanceNano), beforeUsdtUnits: BigInt(usdt.units),
-        currentTonNano: digits(c.balanceNano) ? BigInt(c.balanceNano) : null,
+        beforeUsdtUnits: BigInt(usdt.units),
         currentUsdtUnits: current ? BigInt(current.units) : null,
+        // After the outer message's own lt: the payout cannot precede it.
+        payout: matched !== null && input.direction === "USDT_TO_TON" &&
+          dedustTonPayout(c.txs, matched.lt, queryId, BigInt(input.quote.minimumOut)) !== null,
         deadlineSeconds: pollUntil, nowSeconds: nowSeconds(),
       });
       if (status === "confirmed") return { status, hash: matched!.hash };

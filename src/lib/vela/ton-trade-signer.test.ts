@@ -97,6 +97,18 @@ describe("DeDust trade signer", () => {
     assert.equal(fwd.loadAddress().toString(), DEDUST_POOL);
   });
 
+  it("deploy: first trade carries the wallet StateInit, same pinned inner message", async () => {
+    const s = await signDedustTradeWithKey(key, { ...base, seqno: 0, deploy: true });
+    assert.ok(s.initCode && s.initData);
+    const ext = ton.loadMessage(ton.Cell.fromBase64(s.boc).beginParse());
+    assert.ok(ext.init?.code && ext.init?.data);
+    assert.equal(ext.init.code.toBoc().toString("base64"), s.initCode);
+    const inner = innerOf(s.boc);
+    if (inner.info.type !== "internal") return assert.fail("internal");
+    assert.equal(inner.info.dest.toString(), DEDUST_NATIVE_VAULT);
+    assert.equal(inner.info.value.coins, 1_250_000_000n);
+  });
+
   it("caps exact in the signer, +1 refused both directions; gas stays inside send caps", async () => {
     assert.ok((await signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_000n })).boc);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 TON/);

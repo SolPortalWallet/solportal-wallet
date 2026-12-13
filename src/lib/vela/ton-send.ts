@@ -109,7 +109,18 @@ export function tonWindowComplete(txs: TonLandedTx[], baselineLt: string | null,
   return txs.some((t) => /^\d+$/.test(t.lt) && BigInt(t.lt) <= baseline);
 }
 
-export type TonLandedTx = { lt: string; hash: string; inBodyHash: string | null; outs: { destination: string; valueNano: string }[] };
+export type TonLandedTx = {
+  lt: string; hash: string; inBodyHash: string | null;
+  outs: { destination: string; valueNano: string }[];
+  /**
+   * The incoming internal message, when the server could parse one boundedly
+   * (ton-send.server.ts): source, value, and the body's first 32 bits (opcode)
+   * plus next 64 (query id) when present. External messages and anything
+   * malformed or oversized read as nulls — never guessed. This is what lets a
+   * trade prove WHICH contract paid it instead of trusting a balance move.
+   */
+  inMsg?: { source: string | null; valueNano: string | null; opcode: number | null; queryId: string | null };
+};
 export function tonMatchingTx(txs: TonLandedTx[], baselineLt: string, destination: string, amountNano: bigint, bodyHash: string): TonLandedTx | null {
   const want = tonAddressIdentity(destination);
   if (!want || !/^[0-9a-f]{64}$/.test(bodyHash)) return null;

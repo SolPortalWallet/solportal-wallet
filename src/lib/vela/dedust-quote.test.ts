@@ -51,9 +51,10 @@ describe("DeDust quote policy", () => {
   });
   it("evaluate: wrong asset, empty reserve, oversized input, stale, bad fee all unavailable", () => {
     const request = { direction: "TON_TO_USDT" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
-    const base = { request, reserveIn: 1_000_000_000_000n, reserveOut: 1_000_000_000n, assetOut: "usdt" as const, amountOut: 776_435n, tradeFee: 1_000_000n, quotedAtMs: 1_000, nowMs: 1_000 };
+    // Real pinned-pool shape (captured reserves, 0.10% fee): passes.
+    const base = { request, reserveIn: 257_073_453_824_574n, reserveOut: 199_801_526_818n, assetOut: "usdt" as const, amountOut: 776_435n, tradeFee: 1_000_000n, quotedAtMs: 1_000, nowMs: 1_000 };
     const q = evaluateDedustQuote(base);
-    assert.equal(q?.priceImpactBps, "2227"); // synthetic reserves: after-fee spot 999000 vs 776435
+    assert.equal(q?.priceImpactBps, "0");
     assert.equal(q?.kind, "given_in");
     assert.equal(q?.hops, 1);
     assert.equal(q?.minimumOut, "772552"); // floor(776435 * 9950/10000)
@@ -62,12 +63,25 @@ describe("DeDust quote policy", () => {
     assert.equal(evaluateDedustQuote({ ...base, reserveIn: 0n }), null);
     assert.equal(evaluateDedustQuote({ ...base, amountOut: base.reserveOut }), null);
     assert.equal(evaluateDedustQuote({ ...base, tradeFee: request.amountIn }), null);
-    // 1 TON into a 99 TON reserve is over 1%, even though floored bps could hide edges.
-    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 99_000_000_000n }), null);
-    assert.ok(evaluateDedustQuote({ ...base, reserveIn: 100_000_000_000n }));
+    // Lying quote (review 2026-12-12): the old synthetic 2227 bps impact —
+    // after-fee spot 999000 vs estimate 776435 — is refused, never shown.
+    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 1_000_000_000_000n, reserveOut: 1_000_000_000n }), null);
+    // Fee over 1% of the input is not this pool (real fee 0.10%), either.
+    assert.equal(evaluateDedustQuote({ ...base, tradeFee: 11_000_000n }), null);
+    assert.equal(evaluateDedustQuote({ ...base, tradeFee: 500_000_000n, amountOut: 388_000n }), null); // half the input as "fee"
+    // Estimate far ABOVE spot is equally inconsistent.
+    assert.equal(evaluateDedustQuote({ ...base, amountOut: 900_000n }), null);
+    // Clean synthetic pool: 1 TON into 100 TON is exactly 1% of reserve and a
+    // real constant-product fill (989118, 98 bps impact) passes; 99 TON is
+    // over 1%, even though floored bps could hide edges.
+    const clean = { ...base, reserveIn: 100_000_000_000n, reserveOut: 100_000_000n, amountOut: 989_118n };
+    assert.equal(evaluateDedustQuote(clean)?.priceImpactBps, "98");
+    assert.equal(evaluateDedustQuote({ ...clean, reserveIn: 99_000_000_000n }), null);
+    // Impact boundary on spot 999000: exactly 200 bps passes, one unit under refuses.
+    assert.ok(evaluateDedustQuote({ ...clean, amountOut: 979_020n }));
+    assert.equal(evaluateDedustQuote({ ...clean, amountOut: 979_019n }), null);
     // Impact excludes the pool fee: after-fee spot is 999000, estimate 990000 -> 90bps.
-    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 1_000_000_000n, reserveOut: 1_000_000_000n, amountOut: 990_000n, tradeFee: 1_000_000n, request: { ...request, amountIn: 1_000_000_000n } })?.priceImpactBps, undefined); // over 1% of reserve: refused
-    assert.equal(evaluateDedustQuote({ ...base, reserveIn: 100_000_000_000n, reserveOut: 100_000_000n, amountOut: 990_000n })?.priceImpactBps, "90");
+    assert.equal(evaluateDedustQuote({ ...clean, amountOut: 990_000n })?.priceImpactBps, "90");
     assert.equal(evaluateDedustQuote({ ...base, nowMs: 31_001 }), null);
     assert.equal(isQuoteFresh(2_000, 1_000), false); // future quote
   });
