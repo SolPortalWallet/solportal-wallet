@@ -52,7 +52,7 @@ import {
   openBlob,
   sealBlob,
   sealedMultichainAddresses,
-  sealedSignDedustTrade, sealedSignStonfiTrade,
+  sealedSignDedustTrade, sealedSignGramStaking, sealedSignStonfiTrade,
   sealedSignTonConnect,
   sealedSignTonConnectText,
   sealedSignTonJetton,
@@ -75,7 +75,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
 export { TelegramFaceIdError } from "@/lib/vela/mainnet-keyring";
@@ -878,6 +878,20 @@ export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedu
     throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignStonfiTrade(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
+
+/**
+ * Sign one GRAM staking message. Telegram ONLY: the server-verified launch is
+ * re-checked here at the session signer, then the unlocked phrase-wallet gates.
+ */
+export async function signGramStaking(args: GramStakingArgs): Promise<SignedGramStaking> {
+  const launch = await telegramLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state))
+    throw new Error("GRAM staking is inside Telegram only. Nothing was sent.");
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignGramStaking(mk, sealed, args);
   stillActive(address);
   return signed;
 }

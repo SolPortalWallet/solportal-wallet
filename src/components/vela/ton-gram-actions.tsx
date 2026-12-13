@@ -19,6 +19,7 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight } from "lucide-react";
 import PinnedCoinTrade from "@/components/vela/ton-coin-trade";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendScreen } from "@/components/vela/ton-send-screen";
+import { TonGramStaking } from "@/components/vela/ton-gram-staking";
 import { Overlay } from "@/components/vela/ui";
 import { gramActionsGate, gramSolDirection, gramUsdtDirection, type GramTradeSide } from "@/lib/telegram/gram-screen";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
@@ -66,6 +67,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
   const [usdtDirection, setUsdtDirection] = useState<DedustDirection | null>(null);
   const [sending, setSending] = useState(false);
   const [receiving, setReceiving] = useState(false);
+  const [staking, setStaking] = useState(false);
   const routes = useRef<HTMLDivElement>(null);
   const openXchain = useVela((s) => s.openXchain);
   const setTabNav = useVela((s) => s.setTab);
@@ -145,6 +147,15 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
         </button>
       </div>
 
+      <div className="mt-2">
+        <RouteButton
+          testid="ton-gram-stake"
+          title="Stake GRAM · tsTON"
+          body="Tonstakers liquid staking · 1–25 GRAM · best-rate unstake · SolPortal fee $0 · no promised yield"
+          onClick={() => setStaking(true)}
+        />
+      </div>
+
       {side ? (
         <div ref={routes} className="mt-3 space-y-2" data-testid={`ton-gram-${side}-routes`}>
           <p className="text-[11px] font-black tracking-[0.2em] text-[#e0b86a] uppercase">
@@ -218,6 +229,11 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
           onDone={() => onDone?.()}
           onClose={() => setSending(false)}
         />
+      ) : null}
+      {staking ? (
+        <Overlay label="Stake GRAM" surface="plain" onClose={() => setStaking(false)}>
+          <TonGramStaking from={ton} onDone={onDone} />
+        </Overlay>
       ) : null}
       {receiving ? (
         <Overlay label="Receive GRAM" surface="plain" onClose={() => setReceiving(false)}>

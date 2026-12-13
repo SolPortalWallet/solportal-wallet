@@ -706,3 +706,55 @@ export function dedustMinimumOut(estimatedOut: bigint, slippageBps: number): big
   const limit = (estimatedOut * BigInt(10_000 - slippageBps)) / 10_000n;
   return limit > 0n ? limit : null;
 }
+
+/* ---------------- GRAM liquid staking (Tonstakers tsTON, Telegram v1) ---------------- */
+
+/**
+ * Pins the keystore signer enforces, from mainnet vectors captured 2026-12-13
+ * (pool/master raw addresses and deployed code hashes; see gram-staking.ts).
+ * Third-party Tonstakers protocol, not SolPortal custody. SolPortal revenue is
+ * $0: the pool contract has no partner-code field, and no fee transfer is ever
+ * bolted on. Caps live here with the other signer caps so the keystore never
+ * imports a lazy panel module.
+ */
+export const TONSTAKERS_POOL = "EQCkWxfyhAkim3g2DjKQQg8T5P4g-Q1-K_jErGcDJZ4i-vqR";
+export const TONSTAKERS_POOL_RAW = "0:a45b17f28409229b78360e3290420f13e4fe20f90d7e2bf8c4ac6703259e22fa";
+export const TONSTAKERS_POOL_CODE_HASH = "192535677eed65c20ac387efe4dd7415ad9ebb9349103e87c60e592538c9dcf3";
+// Also pinned in ton-usdt-wallet.ts (import-free keystore helper; a core
+// import of it cycled the keystore chunk). Tests cross-check the spellings.
+export const TSTON_MASTER = "EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav";
+export const TSTON_MASTER_RAW = "0:bdf3fa8098d129b54b4f73b5bac5d1e1fd91eb054169c3916dfc8ccd536d1000";
+export const TSTON_MASTER_CODE_HASH = "93b438a335eebb4f152bedc0cf5b0650612b8219b53f23560c47c09f37bccaba";
+export const GRAM_STAKE_MIN_NANO = 1_000_000_000n; // 1 GRAM product minimum
+export const GRAM_STAKE_CAP_NANO = 25_000_000_000n; // 25 GRAM per stake, as per trade
+export const GRAM_STAKE_RESERVE_NANO = 1_000_000_000n; // contract carves exactly 1 GRAM; most returns
+export const GRAM_UNSTAKE_ATTACH_NANO = 1_050_000_000n; // 1.05 GRAM, vector-proven
+export const GRAM_UNSTAKE_CAP_NANO = 25_000_000_000n; // 25 GRAM of live current-rate value
+export const GRAM_UNSTAKE_MIN_UNITS = 10_000_000n; // 0.01 tsTON: zero/dust refused client-side
+/**
+ * Signer backstop, stated plainly: the 25 GRAM value cap is judged on the
+ * pool rate the server read just returned, and the keystore cannot read the
+ * chain itself — a lying server faking a low rate could get more than 25
+ * GRAM of real value signed, but never more than 25 tsTON units (about 29.7
+ * GRAM at the 2026-12-13 rate of 1.189; the GRAM bound drifts as the rate
+ * moves). No static units bound is tighter without breaking the legitimate
+ * 25 GRAM cap if the rate ever falls, so this residual rate trust remains,
+ * bounded to the user's own tsTON, the locally derived tsTON wallet, the
+ * fixed 1.05 GRAM attach, and a best-rate burn that pays the user back.
+ */
+export const GRAM_UNSTAKE_MAX_UNITS = 25_000_000_000n;
+
+export function assertGramStakeCap(amountNano: bigint): void {
+  if (amountNano < GRAM_STAKE_MIN_NANO) throw new Error("Stake at least 1 GRAM. Nothing was sent.");
+  if (amountNano > GRAM_STAKE_CAP_NANO) throw new Error("Beta cap: up to 25 GRAM per stake. Nothing was sent.");
+}
+
+/** Unstake cap on exact units at the live current rate the caller just re-read. Throws, never clamps. */
+export function assertGramUnstakeCap(units: bigint, totalBalanceNano: bigint, supplyUnits: bigint): bigint {
+  if (units < GRAM_UNSTAKE_MIN_UNITS) throw new Error("Unstake at least 0.01 tsTON. Nothing was sent.");
+  if (units > GRAM_UNSTAKE_MAX_UNITS) throw new Error("Beta cap: up to 25 GRAM of value per unstake. Nothing was sent.");
+  if (totalBalanceNano <= 0n || supplyUnits <= 0n) throw new Error("Couldn't read the staking rate. Nothing was sent.");
+  const value = (units * totalBalanceNano) / supplyUnits; // floor, as the pool aggregates
+  if (value <= 0n || value > GRAM_UNSTAKE_CAP_NANO) throw new Error("Beta cap: up to 25 GRAM of value per unstake. Nothing was sent.");
+  return value;
+}
