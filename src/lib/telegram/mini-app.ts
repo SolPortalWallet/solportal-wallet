@@ -116,6 +116,13 @@ export async function verifyTelegramLaunch(
   }
 }
 
+/** This load's signed initData for a server route that re-verifies it itself
+ * (never trusted client-side): SDK copy when loaded, else the launch hash. */
+export function telegramLaunchInitData(): string | null {
+  if (typeof window === "undefined") return null;
+  return telegramWebApp()?.initData || telegramInitDataFromHash(window.location.hash);
+}
+
 let launchPromise: Promise<TelegramLaunchResult> | null = null;
 
 /** This page load's verification, asked once and shared by bootstrap and the Connect gate. */

@@ -172,6 +172,7 @@ export const TONCENTER_COST = {
   nfts: 1,
   tonXrayCore: 2, // account + jetton wallets, 0 retries
   tonXrayActivity: 1, // tap-only
+  gramStaking: 6, // pool+master accounts, pool data, wallet derive+account+data; zero retries
 } as const;
 export const TONCENTER_PER_MIN_DEFAULT = 180;
 export const TONCENTER_PER_DAY_DEFAULT = 60_000;

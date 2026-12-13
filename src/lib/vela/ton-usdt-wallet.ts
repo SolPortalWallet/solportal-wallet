@@ -94,3 +94,57 @@ export function derivePinnedJettonWallet(
   }
   return ton.contractAddress(0, { code, data });
 }
+
+/**
+ * The pinned tsTON master and LOCAL tsTON jetton-wallet derivation, in this
+ * same import-free module (a separate module cycled the keystore chunk:
+ * only the signer reaches it client-side, so the bundler folded it into
+ * the mainnet chunk the keystore then imported back). The unstake destination is never server-named: the
+ * 0x595f07bc burn opcode is the STANDARD TEP-74 burn, so a lying server
+ * naming the user's USDT or other jetton wallet could have burned that
+ * jetton instead. The signer derives the wallet from its own address and
+ * fails closed on any disagreement with the server read.
+ *
+ * Provenance, 2026-12-13, checked against public mainnet data (read-only,
+ * paced, no key): the wallet code is the exotic library-reference cell the
+ * master's get_jetton_data names (cell hash 089621dd…, library code hash
+ * 12bebb0d…, vectors file); initial data is `Coins 0 + owner + master +
+ * 52 zero bits + ^wallet_code` (the 52 DAO/locked-balance bits a real
+ * first-time StateInit carries). That derivation reproduces SIX deployed
+ * mainnet tsTON wallets exactly (owner→wallet pairs pinned in
+ * gram-staking.test.ts, TonAPI holders), the pinned master's own Toncenter
+ * get_wallet_address independently named the same wallet for the first
+ * pair, and that wallet's get_wallet_data returns this owner, this master
+ * and a code cell hashing to the pin below. If the master ever changes the
+ * wallet code, the server read still calls get_wallet_address and fails
+ * closed on disagreement instead of using a stale derivation.
+ */
+export const TSTON_MASTER = "EQC98_qAmNEptUtPc7W6xdHh_ZHrBUFpw5Ft_IzNU20QAJav";
+export const TSTON_WALLET_CODE_HEX =
+  "b5ee9c720101010100230008420212bebb0dc8e202b7e26f721e2547e16bb9ebaec934f657d19f22e76d62bec878";
+export const TSTON_WALLET_CODE_HASH =
+  "089621dd77e0a9a4ae44279e592f13d6ab5c55decd60cc9ec36b7c2ae40d1595";
+
+
+
+/**
+ * The one tsTON jetton wallet for an owner, computed locally from the pinned
+ * code and master — no network, no indexer, no server answer. @ton/core is
+ * passed in so this pure module never pulls it into a bundle that did not
+ * already load it. Throws on a non-workchain-0 owner or if the pinned code
+ * stops hashing to its pin.
+ */
+export function deriveTsTonJettonWallet(ton: TonCore, owner: InstanceType<TonCore["Address"]>) {
+  if (owner.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
+  const code = ton.Cell.fromHex(TSTON_WALLET_CODE_HEX);
+  if (code.hash().toString("hex") !== TSTON_WALLET_CODE_HASH)
+    throw new Error("Pinned tsTON wallet code mismatch. Nothing was sent.");
+  const data = ton.beginCell()
+    .storeCoins(0) // initial balance
+    .storeAddress(owner)
+    .storeAddress(ton.Address.parse(TSTON_MASTER))
+    .storeUint(0, 52) // DAO/locked-balance fields, zero in every proven StateInit
+    .storeRef(code) // ^wallet_code: the pinned cell above, hash-checked
+    .endCell();
+  return ton.contractAddress(0, { code, data });
+}

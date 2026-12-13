@@ -18,6 +18,8 @@ import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { pinnedJetton, type PinnedJetton } from "@/lib/vela/ton-jetton-registry";
 import { derivePinnedJettonWallet } from "@/lib/vela/ton-usdt-wallet";
 import { tradableJetton } from "@/lib/vela/mainnet-core";
+import { readGramStaking } from "@/lib/vela/gram-staking.server";
+import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/telegram/verify-init-data.server";
 import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
@@ -263,6 +265,15 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     toncenterCost = TONCENTER_COST.confirm;
   } else if (b.action === "usdt" && address) {
     toncenterCost = TONCENTER_COST.jettonWallet;
+  } else if (b.action === "staking" && address) {
+    // Telegram-only 6-unit read (review 2026-12-13): signed initData is
+    // re-verified here, BEFORE budget, so unauthenticated calls can never
+    // spend send-tier headroom. Same 1-hour replay window as the launch gate.
+    const token = (deps.env ?? process.env).TELEGRAM_BOT_TOKEN?.trim();
+    if (!token || typeof b.telegramInitData !== "string" ||
+        !verifyTelegramLaunchData(b.telegramInitData, token, Math.floor((deps.now ?? Date.now()) / 1000), TELEGRAM_CONNECT_MAX_AGE_SEC))
+      return json({ error: "GRAM staking is inside Telegram only. Reopen SolPortal in Telegram. Nothing was sent." }, 401);
+    toncenterCost = TONCENTER_COST.gramStaking;
   } else if (b.action === "jetton" && address && tradableJetton(b.id) && pinnedJetton(String(b.id))) {
     // Id only, validated against the table BEFORE budget (M1): an address,
     // symbol or unknown id never reaches Toncenter.
@@ -358,6 +369,14 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     const wallet = await readUsdtWallet(readDeps, address);
     if (!wallet) return json({ error: "Couldn't read the USDT balance. Try again." }, 502);
     return json(wallet);
+  }
+  if (b.action === "staking" && address) {
+    // Deliberately NOT readDeps: staking reads take zero retries and a
+    // Toncenter 429 hard-stops the whole read (gram-staking.server.ts).
+    const read = await readGramStaking(deps, address);
+    if (read === "rate-limited") return json({ error: "TON is busy right now. Wait a minute. Nothing was sent." }, 429);
+    if (!read) return json({ error: "Couldn't read Tonstakers right now. Nothing was sent." }, 502);
+    return json(read);
   }
   if (b.action === "jetton" && address) {
     const entry = pinnedJetton(String(b.id));

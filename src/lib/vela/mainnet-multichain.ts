@@ -29,11 +29,12 @@ import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
-import { derivePinnedJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
   DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
   STONFI_BUY_GAS_NANO, STONFI_FEE_ADDRESS, STONFI_JETTON_ATTACH_NANO, STONFI_JETTON_FORWARD_NANO, STONFI_REF_FEE_BPS,
   assertDedustTradeCap, dedustJetton, dedustMinimumOut, stonfiJetton, type DedustDirection, type DedustJetton, type StonfiJetton, type TradableJettonId,
+  GRAM_STAKE_RESERVE_NANO, GRAM_UNSTAKE_ATTACH_NANO, TONSTAKERS_POOL, assertGramStakeCap, assertGramUnstakeCap,
 } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
@@ -590,6 +591,75 @@ export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: Dedus
   return signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, minimumOut);
 }
 
+/* ---------------- GRAM liquid staking (Tonstakers tsTON, Telegram v1) ---------------- */
+
+/**
+ * Hand-built cells from the 2026-12-13 mainnet vectors; no Tonstakers SDK.
+ * Stake body is exactly uint32 0x47d54391 + uint64 query_id — the pool has no
+ * partner-code field, so nothing trails it and SolPortal earns $0. Best-rate
+ * unstake is a TEP-74 burn whose custom payload is hard-coded (1,0) here:
+ * instant (0,1), standard (0,0) and the always-re-mint (1,1) cannot be built
+ * by any caller. Destination/value are fixed in the signer (pool + stake+1
+ * GRAM reserve; signer-derived own tsTON wallet + 1.05 GRAM), bounceable, mode 3 so
+ * the contract receives the exact value. Caps run on the exact units signed.
+ */
+export type GramStakingArgs =
+  | { side: "stake"; amountNano: bigint; queryId: bigint; seqno: number; validUntil: number; deploy: boolean }
+  | { side: "unstake"; units: bigint; jettonWallet: string; totalBalanceNano: bigint; supplyUnits: bigint; queryId: bigint; seqno: number; validUntil: number; deploy: boolean };
+export type SignedGramStaking = SignedTonTransfer & { destination: string; valueNano: string };
+
+export function tonstakersStakeBody(ton: typeof import("@ton/core"), queryId: bigint) {
+  return ton.beginCell().storeUint(0x47d54391, 32).storeUint(queryId, 64).endCell();
+}
+export function tonstakersBestRatePayload(ton: typeof import("@ton/core")) {
+  return ton.beginCell().storeUint(1, 1).storeUint(0, 1).endCell(); // waitTillRoundEnd=1, fillOrKill=0
+}
+export function tonstakersUnstakeBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, units: bigint, queryId: bigint) {
+  return ton.beginCell().storeUint(0x595f07bc, 32).storeUint(queryId, 64).storeCoins(units)
+    .storeAddress(own).storeBit(1).storeRef(tonstakersBestRatePayload(ton)).endCell();
+}
+
+export async function signGramStakingWithKey(privateKey: Uint8Array, args: GramStakingArgs): Promise<SignedGramStaking> {
+  if (args.side === "stake") assertGramStakeCap(args.amountNano);
+  else if (args.side === "unstake") assertGramUnstakeCap(args.units, args.totalBalanceNano, args.supplyUnits);
+  else throw new Error("Only GRAM staking is available. Nothing was sent.");
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  assertTonExpiry(args.validUntil);
+  if (args.queryId <= 0n || args.queryId >= 2n ** 64n) throw new Error("Bad query id.");
+  const ton = await loadTonCore();
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const own = ton.Address.parse(from);
+  let destination, value, body;
+  if (args.side === "stake") {
+    destination = ton.Address.parse(TONSTAKERS_POOL); // pinned here, never caller-named
+    value = args.amountNano + GRAM_STAKE_RESERVE_NANO;
+    body = tonstakersStakeBody(ton, args.queryId);
+  } else {
+    // The destination is DERIVED HERE from the signer's own address and the
+    // pinned tsTON code/master (ton-usdt-wallet.ts, six mainnet vectors),
+    // never taken from the caller: 0x595f07bc is the standard TEP-74 burn,
+    // so a server-named destination could have been the user's USDT or
+    // other jetton wallet. The caller's server-read wallet is only an
+    // expectation to fail closed against — any disagreement refuses.
+    destination = deriveTsTonJettonWallet(ton, own);
+    if (args.jettonWallet.trim().length !== 48) throw new Error("tsTON wallet mismatch. Nothing was sent.");
+    let expected;
+    try {
+      const f = ton.Address.parseFriendly(args.jettonWallet.trim());
+      if (f.isTestOnly) throw new Error("testnet");
+      expected = f.address;
+    } catch { throw new Error("tsTON wallet mismatch. Nothing was sent."); }
+    if (!expected.equals(destination))
+      throw new Error("tsTON wallet mismatch. Nothing was sent.");
+    value = GRAM_UNSTAKE_ATTACH_NANO;
+    body = tonstakersUnstakeBody(ton, own, args.units, args.queryId);
+  }
+  const signed = signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, 0n);
+  const { minimumOut: _unused, ...rest } = signed;
+  return rest;
+}
+
 /* ---------------- TON Connect (wallet side, Telegram beta) ---------------- */
 
 /**
@@ -1070,5 +1140,7 @@ export const signTonConnectFromPhrase = (phrase: string, args: TonConnectSignArg
   withTonKey(phrase, (key) => signTonConnectWithKey(key, args));
 export const signDedustTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signDedustTradeWithKey(key, args));
+export const signGramStakingFromPhrase = (phrase: string, args: GramStakingArgs) =>
+  withTonKey(phrase, (key) => signGramStakingWithKey(key, args));
 export const signStonfiTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signStonfiTradeWithKey(key, args));
