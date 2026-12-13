@@ -112,12 +112,34 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * half-share minute; review 2026-12-13: an uncached cold Home is 13 units since the wallet graph (14) was removed from Home,
  * with pinned display balances riding the jettons read and history capped at three coins, and cold Home + trade prepare +
  * execute + one charged retry is 43 of 60, tested against TONCENTER_COST — one
- * person fits with room) and a twentieth
- * of the day (3,000 of 60,000), so sustained burn needs at least twenty IPs.
+ * person fits with room) and a sixth of the day (10,000 of 60,000).
+ * The day was a twentieth (3,000; lowered 2026-12-12 from #187's 6,000 so
+ * sustained burn needed twenty IPs) until production proved it locks a real
+ * wallet out (2026-12-13: budget-ip-day on balance/history/jettons after a
+ * night of testing). Units are worst case — balance and history charge 3
+ * for usually one call, failures charge and are uncached, success caches
+ * are 30 s per instance — so 3,000 was only about 110 old cold Homes (27
+ * with the graph) or 230 now (13), before quotes, checks or a shared
+ * CGNAT/household IP. Toncenter's own published limit is per second only
+ * (1 rps keyless, 10 rps free key, docs.ton.org/api/rate-limit; no daily
+ * quota), so the day counters are our spend ceiling, not a plan fact: the
+ * per-minute bound (60/IP, 180 shared) still does the real abuse work, the
+ * shared tiers still reserve balance and send, and one IP can still take
+ * at most a sixth of the shared day (sustained burn needs six IPs at the
+ * minute cap for hours; distributed abuse remains bounded by the shared
+ * ceilings, not solved). Keyed and keyless stay the same: the shared
+ * ceilings were already set for either, and env presence is not proof a
+ * key is valid. The daily window is first-hit 24 h (rate-store.ts), so
+ * raising the limit also unblocks a counter already spent under the old
+ * one — at most 3,000 could be charged, leaving at least 6,000 read units.
  * The per-IP counter is tiered the same way (2026-12-13), gentler so normal
  * flows still fit: optional 48, read 54, balance 57, send 60 of the minute
  * (four cold Homes are 52; a read-maxed IP still has exactly one 3-unit
- * balance read, and send the last 3), and 2,400/2,700/2,850/3,000 of the day. Tune with
+ * balance read, and send the last 3), and 8,000/9,000/9,500/10,000 of the
+ * day (about 690 uncached cold Homes before reads stop, balance and send
+ * later still). Unparseable IPs share one "unknown" bucket at the same
+ * bound; Vercel's x-vercel-forwarded-for is read first, so that bucket
+ * should stay near-empty in production. Tune with
  * UPSTREAM_TONCENTER_PER_IP_PER_MIN / _PER_IP_PER_DAY. The key carries only
  * the normalised IP the route limits already use — no address, no tracking.
  */
@@ -170,7 +192,7 @@ export function toncenterBudgetOps(
   ];
   if (ip) {
     const ipPerMin = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_MIN, Math.max(1, Math.floor(perMin / 3)));
-    const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 20)));
+    const ipPerDay = envLimit(env.UPSTREAM_TONCENTER_PER_IP_PER_DAY, Math.max(1, Math.floor(perDay / 6)));
     const ipShare = TONCENTER_IP_SHARE[tier];
     ops.push(
       { key: `upstream:toncenter:ip:${ip}`, limit: Math.max(cost, Math.floor(ipPerMin * ipShare)), windowMs: 60_000, n: cost },

@@ -99,7 +99,7 @@ describe("Redis deny cache is scoped to the exact op (M1)", () => {
 });
 
 describe("one IP cannot spend the Toncenter budget (M1)", () => {
-  it("the per-IP counter is shared across tiers: a third of the minute, a twentieth of the day", async () => {
+  it("the per-IP counter is shared across tiers: a third of the minute, a sixth of the day", async () => {
     const store = new MemoryRateStore();
     // Switching tiers buys nothing: 30 read + 30 send is this IP's 60.
     assert.equal((await store.consume(1, toncenterBudgetOps("read", 30, {}, "203.0.113.7"))).ok, true);
@@ -112,11 +112,11 @@ describe("one IP cannot spend the Toncenter budget (M1)", () => {
 
     const day = new MemoryRateStore();
     const env = { UPSTREAM_TONCENTER_PER_MIN: "10000", UPSTREAM_TONCENTER_PER_DAY: "1000" };
-    assert.equal((await day.consume(1, toncenterBudgetOps("send", 50, env, "203.0.113.7"))).ok, true);
+    assert.equal((await day.consume(1, toncenterBudgetOps("send", 166, env, "203.0.113.7"))).ok, true);
     const dayDenied = await day.consume(2, toncenterBudgetOps("send", 1, env, "203.0.113.7"));
     assert.equal(dayDenied.ok, false);
     assert.equal(dayDenied.failedKey, "upstream:day:toncenter:ip:203.0.113.7");
-    assert.equal((await day.consume(3, toncenterBudgetOps("send", 50, env, "203.0.113.8"))).ok, true);
+    assert.equal((await day.consume(3, toncenterBudgetOps("send", 166, env, "203.0.113.8"))).ok, true);
   });
 
   it("no IP in the key means no per-IP ops, and shared defaults are unchanged", () => {
@@ -125,7 +125,7 @@ describe("one IP cannot spend the Toncenter budget (M1)", () => {
       ["upstream:toncenter", 180],
       ["upstream:day:toncenter", 60_000],
     ]);
-    assert.deepEqual(toncenterBudgetOps("send", 3, {}, "203.0.113.7").map((o) => o.limit), [180, 60_000, 60, 3_000]);
+    assert.deepEqual(toncenterBudgetOps("send", 3, {}, "203.0.113.7").map((o) => o.limit), [180, 60_000, 60, 10_000]);
   });
 });
 
@@ -187,7 +187,7 @@ describe("send route validates before charging (M1)", () => {
     const byKey = new Map(ops.map((o) => [o.key, o]));
     assert.equal(byKey.get("upstream:toncenter")?.n, 1);
     assert.equal(byKey.get("upstream:toncenter:ip:203.0.113.7")?.limit, 60);
-    assert.equal(byKey.get("upstream:day:toncenter:ip:203.0.113.7")?.limit, 3_000);
+    assert.equal(byKey.get("upstream:day:toncenter:ip:203.0.113.7")?.limit, 10_000);
   });
 
   it("one IP hammering confirm stops at a third of the minute, across routes; others still send", async () => {

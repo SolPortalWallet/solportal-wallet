@@ -18,10 +18,10 @@ afterEach(() => { console.warn = realWarn; setRateStore(null); });
 describe("balance reserve inside existing Toncenter ceilings", () => {
   it("defaults: reads 120/40k, balance 150/50k, send still 180/60k; per-IP 54/57/60", () => {
     const lim = (t: "optional" | "read" | "balance" | "send") => toncenterBudgetOps(t, 3, {}, IP).map((o) => o.limit);
-    assert.deepEqual(lim("optional"), [60, 20_000, 48, 2_400]);
-    assert.deepEqual(lim("read"), [120, 40_000, 54, 2_700]);
-    assert.deepEqual(lim("balance"), [150, 50_000, 57, 2_850]);
-    assert.deepEqual(lim("send"), [180, 60_000, 60, 3_000]);
+    assert.deepEqual(lim("optional"), [60, 20_000, 48, 8_000]);
+    assert.deepEqual(lim("read"), [120, 40_000, 54, 9_000]);
+    assert.deepEqual(lim("balance"), [150, 50_000, 57, 9_500]);
+    assert.deepEqual(lim("send"), [180, 60_000, 60, 10_000]);
   });
   it("history/jettons maxing the shared minute and day cannot starve balance or send", async () => {
     const store = new MemoryRateStore();
@@ -105,5 +105,42 @@ describe("status-only diagnostics", () => {
     const ok = (async () => new Response(JSON.stringify({ ok: true, result: "0" }))) as typeof fetch;
     assert.equal((await (await handleChainBalance(req, { fetch: ok, env: {}, now, sleep: async () => {} })).json()).balance, "0", "proven 0, not faked");
     assert.deepEqual(warnings, []);
+  });
+});
+
+describe("per-IP daily lockout fix (2026-12-13 budget-ip-day)", () => {
+  const c = TONCENTER_COST;
+  const home = async (store: MemoryRateStore, t: number, ip = IP) => {
+    for (const [tier, n] of [["balance", c.chainBalance], ["read", c.history], ["send", c.jettonWallet], ["read", c.jettonsBase + 3]] as const)
+      assert.equal((await store.consume(t, toncenterBudgetOps(tier, n, {}, ip))).ok, true, `${tier} at ${t}`);
+  };
+  it("heavy day fits: 500 uncached cold Homes plus quotes/checks, one IP", async () => {
+    const store = new MemoryRateStore();
+    // 13 units a Home, one a minute so the minute bound is not the subject.
+    for (let i = 0; i < 500; i++) await home(store, 1_000 + i * 61_000);
+    // 6,500 spent; optional stops at 8,000, so quotes still fit after.
+    assert.equal((await store.consume(500 * 61_000, toncenterBudgetOps("optional", c.dedustQuoteCold, {}, IP))).ok, true);
+    assert.equal((await store.consume(501 * 61_000, toncenterBudgetOps("read", c.jettonCheck + c.tonXrayCore + c.nfts, {}, IP))).ok, true);
+  });
+  it("a counter already spent to the old 3,000 cap is unblocked on deploy", async () => {
+    const store = new MemoryRateStore();
+    const old = { UPSTREAM_TONCENTER_PER_MIN: "1000000", UPSTREAM_TONCENTER_PER_IP_PER_MIN: "1000000", UPSTREAM_TONCENTER_PER_IP_PER_DAY: "3000" };
+    assert.equal((await store.consume(1_000, toncenterBudgetOps("send", 3_000, old, IP))).ok, true);
+    assert.equal((await store.consume(2_000, toncenterBudgetOps("balance", 3, old, IP))).ok, false, "old lockout");
+    await home(store, 122_000); // new defaults, next minute: balance/history/jettons all answer
+  });
+  it("one IP still cannot take the shared day; boundary and unknown bucket", async () => {
+    const store = new MemoryRateStore();
+    const env = { UPSTREAM_TONCENTER_PER_MIN: "1000000", UPSTREAM_TONCENTER_PER_IP_PER_MIN: "1000000" };
+    assert.equal((await store.consume(1, toncenterBudgetOps("send", 10_000, env, IP))).ok, true, "exact boundary");
+    const denied = await store.consume(2, toncenterBudgetOps("send", 1, env, IP));
+    assert.equal(denied.ok, false); assert.equal(denied.failedKey, `upstream:day:toncenter:ip:${IP}`);
+    assert.equal((await store.consume(3, toncenterBudgetOps("send", 10_000, env, "203.0.113.8"))).ok, true, "five sixths left for others");
+    assert.deepEqual(toncenterBudgetOps("send", 3, {}, "unknown").map((o) => o.limit), [180, 60_000, 60, 10_000]);
+    // Reads from many IPs still cannot eat the shared balance/send reserve.
+    const shared = new MemoryRateStore();
+    for (let i = 0; i < 5; i++) await shared.consume(i + 1, toncenterBudgetOps("read", 9_000, env, `203.0.113.${10 + i}`));
+    assert.equal((await shared.consume(9, toncenterBudgetOps("balance", 3, env, "203.0.113.99"))).ok, true);
+    assert.equal((await shared.consume(10, toncenterBudgetOps("send", 3, env, "203.0.113.99"))).ok, true);
   });
 });
