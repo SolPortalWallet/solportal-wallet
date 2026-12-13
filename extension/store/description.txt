@@ -9,7 +9,7 @@ What you can do
 
 New: Wallet X-ray and Incinerator
 • Wallet X-ray: one tap from the popup opens a free, read-only safety check of your wallet on the SolPortal web app. It spots spam tokens, risky token approvals and SOL locked in empty token accounts.
-• Incinerator: close empty token accounts and get their rent back (about 0.002 SOL each). It opens on the SolPortal web app and connects to this extension, and you approve every transaction in SolPortal. Mainnet only. SolPortal keeps a small fee from the SOL reclaimed, shown before you approve.
+• Incinerator: close empty token accounts and get each account's actual rent back (a new standard account holds about 0.00075 SOL; older or larger accounts can hold more). It opens on the SolPortal web app and connects to this extension, and you approve every transaction in SolPortal. Mainnet only. SolPortal keeps a small fee from the SOL reclaimed, shown before you approve.
 
 Built for safety
 • Non-custodial: SolPortal never sees or stores your recovery phrase or keys on a server

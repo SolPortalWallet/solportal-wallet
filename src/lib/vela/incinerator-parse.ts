@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
-import { TOKEN_ACCOUNT_RENT_SOL, WSOL_MINT, type IncineratorInput } from "@/lib/vela/incinerator";
+import { WSOL_MINT, type IncineratorInput } from "@/lib/vela/incinerator";
 
 export type ParsedTokenAccount = IncineratorInput & {
   pubkey: string;
@@ -54,7 +54,8 @@ export function parseTokenAccountsByOwner(rpc: unknown): ParsedTokenAccount[] {
       mint,
       amount,
       decimals,
-      rentSol: lamports !== null && lamports > 0 ? lamports / 1e9 : TOKEN_ACCOUNT_RENT_SOL,
+      // Existing account: actual lamports only. Missing/malformed rent is unknown, not a new-account estimate.
+      rentSol: lamports !== null && lamports > 0 ? lamports / 1e9 : 0,
     });
   }
   return rows;

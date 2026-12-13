@@ -948,7 +948,7 @@ export function errText(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error);
   if (/load failed/i.test(raw)) return "Connection dropped. Check your signal and try again.";
   if (/insufficient funds for rent|InsufficientFundsForRent/i.test(raw))
-    return "Solana rejected it: an account would end up below the rent minimum (about 0.00089 SOL).";
+    return "Solana rejected it: an account would end up below Solana's current rent minimum.";
   if (/insufficient (funds|lamports)|0x1\b|Attempt to debit an account but found no record/i.test(raw))
     return "Not enough SOL for this amount plus the network fee.";
   if (/blockhash not found|block height exceeded|expired/i.test(raw))

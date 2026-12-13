@@ -129,6 +129,7 @@ export function parseSnapshot(raw: unknown): CheckupSnapshot | null {
     spam: num(r.spam),
     empty: num(r.empty),
     emptyRentSol: num(r.emptyRentSol),
+    ...(typeof r.spamRentSol === "number" && Number.isFinite(r.spamRentSol) && r.spamRentSol >= 0 ? { spamRentSol: r.spamRentSol } : {}),
     at: num(r.at),
   };
 }

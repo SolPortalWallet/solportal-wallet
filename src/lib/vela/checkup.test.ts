@@ -68,6 +68,7 @@ describe("checkup report text", () => {
       spam: 2,
       empty: 3,
       emptyRentSol: 0.00611784,
+      spamRentSol: 0.002793755,
       at: 2,
     });
     const m = checkupMessage(ADDR, prev, next);
@@ -78,6 +79,7 @@ describe("checkup report text", () => {
     assert.match(m.text, /Needs a look:/);
     assert.match(m.text, /1 token delegate: another address can move these tokens/);
     assert.match(m.text, /2 likely spam tokens \(2 new\)/);
+    assert.match(m.text, /accounts hold 0\.0028 SOL of refundable rent/);
     assert.match(m.text, /3 empty token accounts \(3 new\), locking about 0\.0061 SOL in rent/);
     for (const re of BANNED) assert.doesNotMatch(m.text, re);
   });

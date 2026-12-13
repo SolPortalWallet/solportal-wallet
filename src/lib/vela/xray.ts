@@ -4,7 +4,6 @@
  * The server loader (xray.server.ts) feeds raw RPC payloads into these helpers.
  */
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
-import { TOKEN_ACCOUNT_RENT_SOL } from "@/lib/vela/incinerator";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
 
@@ -34,7 +33,15 @@ export type XrayDelegate = {
   program: "token" | "token-2022";
 };
 
-export type XraySpam = { account: string; mint: string; symbol: string | null; name: string | null; reason: string };
+export type XraySpam = {
+  account: string;
+  mint: string;
+  symbol: string | null;
+  name: string | null;
+  reason: string;
+  /** Actual lamports in the account, in SOL. Optional for reports cached before this field. */
+  rentSol?: number;
+};
 export type XrayEmpty = { account: string; mint: string; symbol: string | null; rentSol: number };
 
 export type XrayGrade = "A+" | "A" | "B" | "C" | "D" | "F";
@@ -316,12 +323,12 @@ export function classifyAccounts(
         account: account.pubkey,
         mint: account.mint,
         symbol: info?.symbol ?? null,
-        rentSol: account.lamports > 0 ? account.lamports / 1e9 : TOKEN_ACCOUNT_RENT_SOL,
+        rentSol: account.lamports > 0 ? account.lamports / 1e9 : 0,
       });
       continue;
     }
     const reason = spamReason(info);
-    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason });
+    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason, ...(account.lamports > 0 ? { rentSol: account.lamports / 1e9 } : {}) });
   }
   return { delegates, spam, empty };
 }

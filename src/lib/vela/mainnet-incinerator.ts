@@ -4,7 +4,7 @@
  * how accounts are packed into transactions, and the 2% fee (default) on reclaimed SOL.
  *
  * - Token and Token-2022 accounts both count. Closing an account returns all its lamports (the
- *   rent, ~0.00204 SOL for a plain account) to the wallet.
+ *   actual rent; older or larger accounts can hold more than a new standard one) to the wallet.
  * - Never listed: tokens worth $1 or more, frozen accounts (can't be burned or closed), and
  *   wrapped SOL with a balance (closing it would unwrap, not burn; Swap handles that).
  * - Preselected: empty accounts only (nothing is burned, just rent reclaimed). Anything with a

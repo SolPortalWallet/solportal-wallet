@@ -25,6 +25,7 @@ import { pickFeeMint, type SwapBuildRequestBody, type SwapBuildResponse } from "
 import { heliusRpcUrl } from "@/lib/rpc-proxy.server";
 import { SWAP_PRIORITY_LEVEL, SWAP_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 import { routeText } from "@/lib/vela/swap-quote";
+import { stakeQuoteError, stakeRequestError } from "@/lib/vela/mainnet-stake";
 import { requireUpstream } from "@/lib/upstream-budget.server";
 
 /** Local dev without HELIUS_API_KEY falls back to the public RPC (reads only; nothing is sent from here). */
@@ -97,8 +98,13 @@ async function loadLookupTables(addresses: string[]): Promise<AddressLookupTable
 
 export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapBuildResponse> {
   const user = new PublicKey(req.userPublicKey);
-  // Fee switch: off until the LLC and audit (see mainnet-fees.ts).
-  const fee = mainnetFeesEnabled() ? pickFeeMint(req.inputMint, req.outputMint) : null;
+  const staking = req.flow === "stake";
+  if (staking) {
+    const error = stakeRequestError(req);
+    if (error) throw new SwapBuildError(error, 422);
+  }
+  // Stake never pays a SolPortal fee. Normal swaps follow the mainnet fee switch.
+  const fee = !staking && mainnetFeesEnabled() ? pickFeeMint(req.inputMint, req.outputMint) : null;
   const feeBps = fee ? PLATFORM_FEE_BPS : 0;
   const feeOwner = new PublicKey(feeWalletAddress());
   const feeAccount = fee ? getAssociatedTokenAddressSync(new PublicKey(fee.mint), feeOwner, true, TOKEN_PROGRAM_ID) : null;
@@ -113,6 +119,17 @@ export async function buildMainnetSwap(req: SwapBuildRequestBody): Promise<SwapB
   const quote = (await quoteRes.json().catch(() => null)) as Record<string, unknown> | null;
   if (!quoteRes.ok || !quote || typeof quote.outAmount !== "string") {
     throw new SwapBuildError(upstreamErrorText(quote?.error, "No route for this swap right now."), quoteRes.status >= 400 && quoteRes.status < 500 ? 422 : 502);
+  }
+
+  if (staking) {
+    const error = stakeQuoteError({
+      inputMint: String(quote.inputMint),
+      outputMint: String(quote.outputMint),
+      inAmount: String(quote.inAmount),
+      outAmount: String(quote.outAmount),
+      slippageBps: Number(quote.slippageBps ?? req.slippageBps),
+    });
+    if (error) throw new SwapBuildError(error, 422);
   }
 
   // 2. does the fee wallet's token account exist? (else create it idempotently in this tx)

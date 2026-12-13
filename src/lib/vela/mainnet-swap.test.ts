@@ -147,6 +147,9 @@ test("form pre-check and request validation", () => {
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", slippageBps: 5000, userPublicKey: user }, isSolanaAddress).ok, false);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: String(SWAP_CAP_LAMPORTS + 1), userPublicKey: user }, isSolanaAddress).ok, false);
   assert.equal(parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", userPublicKey: "nope" }, isSolanaAddress).ok, false);
+  assert.equal(parseSwapBuildBody({ flow: "free", inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", userPublicKey: user }, isSolanaAddress).ok, false);
+  const legacy = parseSwapBuildBody({ inputMint: WSOL_MINT, outputMint: BONK, amount: "1000", userPublicKey: user }, isSolanaAddress);
+  assert.equal(legacy.ok && legacy.value.flow, "swap");
 });
 
 /* ---------------- affordability ---------------- */
@@ -159,10 +162,10 @@ import {
   TOKEN_ACCOUNT_RENT,
 } from "@/lib/vela/mainnet-swap";
 
-const RENT_MIN = 890_880;
+const RENT_MIN = 329_600; // SIMD-0437 step 3
 const FEE = 105_000;
 
-test("affordability: Joe's real case (0.005739 SOL, 0.0051 SOL → USDC, nothing set up yet) is refused with no amount to try", () => {
+test("affordability: Joe's real case (0.005739 SOL, 0.0051 SOL → USDC, nothing set up yet) is refused at that amount after the rent cut", () => {
   const input = {
     balanceLamports: 5_739_000,
     amountLamports: 5_100_000,
@@ -176,13 +179,13 @@ test("affordability: Joe's real case (0.005739 SOL, 0.0051 SOL → USDC, nothing
   assert.equal(b.ok, false);
   assert.equal(b.setupLamports, 2 * TOKEN_ACCOUNT_RENT);
   assert.equal(b.needLamports, 5_100_000 + 3 * TOKEN_ACCOUNT_RENT + FEE);
-  assert.equal(b.maxAmountLamports, 0);
+  assert.equal(b.maxAmountLamports, 3_370_575);
   const msg = swapSolBudgetMessage(b, input, true)!;
   assert.match(
     msg,
-    /^Not enough SOL: this swap needs about 0\.011323 SOL \(includes one-time account setup 0\.004079 SOL\)\./,
+    /^Not enough SOL: this swap needs about 0\.007469 SOL \(includes one-time account setup 0\.001509 SOL\)\./,
   );
-  assert.match(msg, /add about 0\.005584 SOL/);
+  assert.match(msg, /Try up to 0\.00337 SOL/);
   assert.equal(swapSolShortfall(b, input), b.needLamports - input.balanceLamports);
 });
 
@@ -200,7 +203,7 @@ test("affordability: enough SOL with setup suggests the max amount, and the max 
   assert.equal(b.ok, false);
   const expectedMax = 20_000_000 - 2 * TOKEN_ACCOUNT_RENT - FEE - TOKEN_ACCOUNT_RENT;
   assert.equal(b.maxAmountLamports, expectedMax);
-  assert.match(swapSolBudgetMessage(b, base, true)!, /Try up to 0\.013777 SOL\.$/);
+  assert.match(swapSolBudgetMessage(b, base, true)!, /Try up to 0\.017631 SOL\.$/);
   const atMax = swapSolBudget({ ...base, amountLamports: b.maxAmountLamports });
   assert.equal(atMax.ok, true);
   assert.equal(swapSolBudgetMessage(atMax, base, true), null);
@@ -226,7 +229,7 @@ test("affordability: accounts already open only reserve the fee and the rent min
 
 test("affordability: token input still needs SOL for the output account and fee", () => {
   const s = {
-    balanceLamports: 1_500_000,
+    balanceLamports: 700_000,
     amountLamports: 0,
     feeAccountSetupLamports: 0,
     outputAtaRentLamports: TOKEN_ACCOUNT_RENT,
@@ -236,7 +239,7 @@ test("affordability: token input still needs SOL for the output account and fee"
   };
   const b = swapSolBudget(s);
   assert.equal(b.ok, false);
-  assert.match(swapSolBudgetMessage(b, s, false)!, /includes one-time account setup 0\.00204 SOL/);
+  assert.match(swapSolBudgetMessage(b, s, false)!, /includes one-time account setup 0\.000755 SOL/);
   assert.equal(swapSolBudget({ ...s, balanceLamports: 5_000_000 }).ok, true);
 });
 

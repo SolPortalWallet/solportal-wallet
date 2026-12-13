@@ -93,7 +93,7 @@ The web app loads Vercel Web Analytics (`/_vercel/insights/script.js`, same-orig
 
 ## Incinerator
 
-The Incinerator closes token accounts you no longer need and returns their rent (about 0.002 SOL each) to your wallet.
+The Incinerator closes token accounts you no longer need and returns each account's actual rent to your wallet. A new standard token account holds about 0.00075 SOL since Solana's December 9, 2026 rent cut; older or larger accounts can hold more.
 
 - **What it closes:** empty token accounts are preselected. Tokens with a balance (dust under $1, unpriced tokens, NFTs) are only burned if you tick each one; their value is shown, because burning destroys them. Tokens worth $1 or more, frozen accounts, and wrapped SOL with a balance are never listed (`src/lib/vela/mainnet-incinerator.ts:1-23`).
 - **You sign every transaction.** Batches are at most 10 items per transaction, and each transaction carries its own burns, closes and fee (`src/lib/vela/mainnet-incinerator.ts:23`).

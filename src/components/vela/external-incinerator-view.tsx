@@ -282,8 +282,9 @@ export function ExternalIncineratorView() {
 
         <section className="mt-8 space-y-2 text-sm font-medium text-fg/85">
           <p>
-            <span className="font-bold text-fg">How it works.</span> Each empty token account holds
-            about 0.002 SOL of rent. Closing it returns that SOL to you.{" "}
+            <span className="font-bold text-fg">How it works.</span> A new standard token account
+            holds about 0.00075 SOL of rent; older or larger accounts can hold more. The scan shows
+            each account&apos;s actual SOL, and closing it returns that SOL to you.{" "}
             {mainnetFeesEnabled() && incineratorFeeBps() > 0
               ? `SolPortal keeps ${incineratorFeeBps() / 100}% of the SOL reclaimed, taken in the same transaction.`
               : "No SolPortal fee right now."}

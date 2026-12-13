@@ -140,6 +140,9 @@ describe("parse + classify", () => {
     assert.deepEqual(empty.map((e) => e.account), ["acc3"]);
     assert.ok(Math.abs(empty[0]!.rentSol - 0.00203928) < 1e-12);
     assert.deepEqual(spam.map((s) => s.account).sort(), ["acc4", "acc5"]);
+    assert.ok(spam.every((s) => Math.abs((s.rentSol ?? 0) - 0.00203928) < 1e-12));
+    const unknown = classifyAccounts(accounts.map((a) => a.pubkey === "acc4" ? { ...a, lamports: 0 } : a), mints);
+    assert.equal(unknown.spam.find((s) => s.account === "acc4")!.rentSol, undefined);
   });
 });
 

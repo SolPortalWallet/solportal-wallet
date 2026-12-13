@@ -29,6 +29,7 @@ import {
   createTransferCheckedInstruction,
   getAssociatedTokenAddressSync,
 } from "@/lib/vela/spl-lite";
+import { SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -283,7 +284,7 @@ export async function recentTxs(owner: PublicKey): Promise<DevnetTx[]> {
 
 const JUNK_STORE = "solportal-devnet-junk-v1";
 const JUNK_NAMES = ["RUGGED", "DUSTY", "GHOST", "BONKLESS", "FROGZ", "AIRDROPX"];
-const RENT_EXEMPT_MIN_LAMPORTS = 890_880;
+const RENT_EXEMPT_MIN_LAMPORTS = SYSTEM_ACCOUNT_RENT_LAMPORTS;
 
 export type JunkAccount = {
   account: string;
@@ -366,7 +367,7 @@ export async function makeJunk(payer: Keypair): Promise<string> {
   return signature;
 }
 
-/** Every token account that isn't an NFT: dust and empty accounts, each holding ~0.002 SOL of rent. */
+/** Every token account that isn't an NFT: dust and empty accounts, each holding its actual refundable rent. */
 export async function scanJunk(owner: PublicKey): Promise<JunkAccount[]> {
   const [classic, t22] = await Promise.all([
     conn().getParsedTokenAccountsByOwner(owner, { programId: TOKEN_PROGRAM_ID }),
@@ -414,7 +415,7 @@ export async function incinerate(payer: Keypair, items: JunkAccount[], feeBps: n
   let feeSkipped = false;
   if (feeLamports > 0) {
     const feeBalance = await conn().getBalance(new PublicKey(feeWallet));
-    // A brand-new system account needs ~0.00089 SOL to exist; skip a smaller first fee on devnet.
+    // A brand-new system account needs the current rent minimum to exist; skip a smaller first fee on devnet.
     if (feeBalance === 0 && feeLamports < RENT_EXEMPT_MIN_LAMPORTS) {
       feeLamports = 0;
       feeSkipped = true;

@@ -216,7 +216,8 @@ export async function loadIncineratorForAddress(address: string): Promise<Incine
       decimals: token.decimals,
       priceUsd: token.priceUsd,
       image: token.image,
-      rentSol: TOKEN_ACCOUNT_RENT_SOL,
+      // DAS saw the token but the account scan did not: its actual rent is unknown.
+      rentSol: 0,
     });
   }
 
