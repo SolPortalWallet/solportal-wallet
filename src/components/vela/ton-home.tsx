@@ -241,11 +241,11 @@ export function TonHome() {
           <TonHomeBanners state={state} onReceive={() => setReceiving(true)} />
 
           <TonHomeMarket
-            onNative={() => setReceiving(true)}
             unlocked={net.unlocked}
             solAddress={net.mainnetAddress}
             holdings={holdings}
             gramBalance={bal ?? null}
+            usdtUnits={usdtWallet?.units ?? null}
             onTradeDone={refreshHome}
             onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
           />

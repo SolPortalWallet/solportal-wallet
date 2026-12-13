@@ -200,6 +200,23 @@ export function telegramXchainForwardDestination(picked: XchainDestination): Xch
   return isTelegramXchainForwardId(picked.id) ? destinationForTarget(picked.id) : TON_ONLY_DESTINATION;
 }
 
+/**
+ * The direction a cross-chain panel may OPEN in. Every existing entry
+ * passes nothing and opens forward, exactly as before. Reverse is honoured
+ * only for the Telegram native coin itself (ton.ton): a stale or hostile
+ * intent naming USDT, another chain or the web panel still opens forward,
+ * so no entry can land on a reverse route that does not exist.
+ */
+export function xchainInitialDirection(args: {
+  tonOnly: boolean;
+  targetId: unknown;
+  requested?: XchainDirection | null;
+}): XchainDirection {
+  return args.tonOnly && args.targetId === TON_TO_SOL_FROM_ID && args.requested === "ton_to_sol"
+    ? "ton_to_sol"
+    : "sol_to_other";
+}
+
 /** True when the string names one of the destination networks. */
 export function isXchainChainId(v: string): v is XchainChainId {
   return (XCHAIN_CHAIN_IDS as readonly string[]).includes(v);

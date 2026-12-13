@@ -21,9 +21,10 @@
  * stays reachable for any contract: Tools, and a pasted unpinned address
  * in search offers "Check this contract", never a coin row or a trade.
  * Owned unverified holdings still show in Home's jettons section,
- * view-only. No external DEX link. Native GRAM goes to TON Home /
- * Receive, where Send and Receive already handle locked and private-key
- * wallets. A Solana coin opens the existing in-app Solana swap, with its
+ * view-only. No external DEX link. Native GRAM opens its own coin screen
+ * (Joe, 2026-12-13: not straight to a Receive QR), reusing the pinned
+ * USDT and Instaswap routes; locked and private-key wallets read prices
+ * only. A Solana coin opens the existing in-app Solana swap, with its
  * Token Check, caps, fees and guards; the Solana list is unchanged.
  */
 import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow } from "@/lib/vela/market-coins";
@@ -202,11 +203,15 @@ export function sortTelegramMarket(
   ];
 }
 
-export type TelegramMarketAction = "ton-home" | "read-only" | "solana-swap" | "none";
+export type TelegramMarketAction = "ton-gram" | "read-only" | "solana-swap" | "none";
 
-/** What a tap may do. TON tokens are read-only in Market; nothing links out. */
+/**
+ * What a tap may do. Only the address-less native row this file built may
+ * open the GRAM screen: a feed jetton merely flagged native gets nothing,
+ * so no contract can borrow GRAM's routes. Nothing links out.
+ */
 export function telegramMarketAction(coin: Pick<MarketCoin, "network" | "native" | "address">): TelegramMarketAction {
-  if (coin.network === "ton") return coin.native ? "ton-home" : "read-only";
+  if (coin.network === "ton") return coin.native ? (coin.address === null ? "ton-gram" : "none") : "read-only";
   if (coin.network === "sol" && coin.address) return "solana-swap";
   return "none";
 }
@@ -393,8 +398,8 @@ export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: bool
  * always picks the same coin. Searching, a stale feed and an unavailable
  * feed get no banner at all: results are never pushed down, and old
  * prices are never dressed up as today's gainer. GRAM is not a candidate
- * — it already leads the list, and its tap goes Home, not to a coin
- * screen.
+ * — it already leads the list with its own coin screen, and the feed
+ * carries no honest native 24h for it.
  */
 export function tonMarketBannerCoin(
   coins: readonly MarketCoin[],

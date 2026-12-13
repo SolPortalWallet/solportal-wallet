@@ -133,7 +133,7 @@ const sharedStore: TonSparkStore = {
   set: async (pool, points) => { const r = sharedRedis(); if (r) await timed(r.set(`tgspark:v1:${pool}`, points, { ex: TTL_MS / 1000 })).catch(() => {}); },
 };
 /** Last-good pinned candles in the same Redis. Keys are local coin id +
- * timeframe only (8x4 max), values public candles + fetch time. Retained
+ * timeframe only (the pins plus native GRAM), values public candles + fetch time. Retained
  * 7 days so a cold instance can serve an honest stale chart; freshness
  * still uses each timeframe's own TTL below. Fail-open everywhere. */
 const CANDLE_RETENTION_MS = 7 * 24 * 60 * 60_000;
@@ -264,13 +264,20 @@ export async function loadTonSparklines(pools: readonly string[], deps: TonSpark
 }
 
 /**
- * Coin-screen candles: ONE pinned pool by local table id only (a client pool
+ * Coin-screen candles: ONE pinned pool by local id only (a client pool
  * address is never accepted here), one proven timeframe, through the same
  * shared upstream budget, per-IP miss budget and 429 hard-stop cooldown as
- * the row sparklines above. At most 8 coins x 4 timeframes can ever be
- * cached, each for its timeframe's TTL, so a script cannot turn this into a
- * general GeckoTerminal proxy. Default 15m loads on the explicit coin tap;
- * other timeframes only on their explicit tap. Sparse stays sparse.
+ * the row sparklines above. Jettons read their pinned pool's base-token
+ * USD OHLCV. Native GRAM is the one extra local id, "gram": the market
+ * parser proves the pinned USDT pool is USDT base / zero-address native
+ * quote (ton-market.ts), and GeckoTerminal documents token=quote as the
+ * quote token's OHLCV, so GRAM reads that same fixed pool's quote-token
+ * USD candles under its own cache key — never USDT's roughly-$1 base
+ * series, never a client pool, never a line built from a % change. Only
+ * the pins plus GRAM, four timeframes each, can ever be cached, so a
+ * script cannot turn this into a general GeckoTerminal proxy. Default
+ * 15m loads on the explicit coin tap; other timeframes only on their
+ * explicit tap. Sparse stays sparse.
  */
 const candleCache = new Map<string, { at: number; candles: CoinCandle[] }>();
 const candleMiss = new Map<string, number>();
@@ -285,11 +292,12 @@ export async function loadPinnedCoinCandles(
   deps: TonSparkDeps = defaultDeps,
   ip?: string,
 ): Promise<TonCandleResult | null> {
-  const entry = tradableJetton(coinId);
+  const gram = coinId === "gram";
+  const entry = gram ? tradableJetton("usdt") : tradableJetton(coinId);
   if (!entry || !isCoinTimeframe(timeframe)) return null; // junk never reaches a URL or a Redis key
   const now = deps.now ?? Date.now;
   const q = COIN_TIMEFRAME_QUERY[timeframe];
-  const key = `${entry.id}:${timeframe}`;
+  const key = `${gram ? "gram" : entry.id}:${timeframe}`; // GRAM never shares USDT's base-token cache
   const hit = candleCache.get(key);
   if (hit?.candles.length && now() - hit.at < q.ttlMs) return { candles: hit.candles, retryMs: 0 };
   const pending = candleInflight.get(key);
@@ -309,7 +317,7 @@ export async function loadPinnedCoinCandles(
     if (budgetWait > 0) return fallback(budgetWait);
     try {
       const res = await deps.get(
-        `${GECKO_TON}/pools/${encodeURIComponent(entry.pool)}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=base`,
+        `${GECKO_TON}/pools/${encodeURIComponent(entry.pool)}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=${gram ? "quote" : "base"}`,
       );
       if (res.status === 429) {
         const secs = Number(res.retryAfter);

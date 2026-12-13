@@ -293,6 +293,16 @@ describe("cross-chain panel return", () => {
     // Web and the Solana wallet's own row pass no origin: closing stays exactly where it was.
     useVela.getState().openXchain(ton);
     assert.equal(useVela.getState().xchainReturn, null);
+    assert.equal(useVela.getState().xchainDirection, null, "older entries still open forward");
     assert.equal(xchainReturnNavigation(null), null);
+
+    // GRAM coin screen Sell to SOL is the one entry naming a direction;
+    // consuming the intent clears it so it can never steer a later open.
+    useVela.getState().openXchain(ton, "market", "ton_to_sol");
+    assert.equal(useVela.getState().xchainDirection, "ton_to_sol");
+    useVela.getState().clearXchainTarget();
+    assert.equal(useVela.getState().xchainDirection, null);
+    useVela.getState().openXchain(ton, "market");
+    assert.equal(useVela.getState().xchainDirection, null);
   });
 });

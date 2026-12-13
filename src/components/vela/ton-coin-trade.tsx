@@ -16,13 +16,15 @@ import type { DedustDirection, TradableJettonId } from "@/lib/vela/mainnet-core"
  * caps and quote checks are the existing ones, untouched. Derivation and
  * launch verification read no Toncenter.
  */
-export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose, direction }: {
+export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, onDone, onClose, direction, gramPerspective }: {
   tradeId: TradableJettonId;
   gramBalance?: string | null;
   holdingUnits?: string;
   onDone?: () => void;
   onClose: () => void;
   direction?: DedustDirection;
+  /** Native GRAM screen words; the panel itself refuses them for anything but pinned USDT DeDust. */
+  gramPerspective?: boolean;
 }) {
   const net = useWalletNetwork();
   const multi = useMultichainAddresses(net.mainnetAddress ?? "");
@@ -64,6 +66,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
       holdingUnits={holdingUnits}
       embedded
       initialDirection={direction}
+      gramPerspective={gramPerspective}
     />
   );
 }
