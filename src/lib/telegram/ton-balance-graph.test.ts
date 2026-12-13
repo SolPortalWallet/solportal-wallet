@@ -100,42 +100,34 @@ describe("ton balance graph helpers", () => {
     assert.equal(balanceGraphPlan(down, {}, "A", "1", "1d").reply!.status, "unavailable");
   });
 
-  it("graph is drawn inside the balance card, and refresh always retries", () => {
+  it("Home has no wallet graph or balance-history request for now; dormant code and other graphs stay", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const graph = readFileSync(new URL("../../components/vela/ton-balance-graph.tsx", import.meta.url), "utf8");
-    // The card's own chart slot (skin theme and all), not a separate box below it.
-    assert.match(home, /chart=\{\(theme\) => <TonBalanceChart graph=\{graph\} theme=\{theme\} \/>\}/);
-    assert.doesNotMatch(home, /<TonBalanceGraph/);
+    // Joe, 2026-12-13: remove the Home graph for clean pictures. No hook, chart,
+    // pills, change line ("History unavailable right now" was the graph's) or
+    // /api/ton-balance-history spend on mount/refresh. Compact no-chart card.
+    assert.doesNotMatch(home, /useTonBalanceGraph|TonBalanceChart|ton-balance-history|ton-balance-graph|chart=\{|History unavailable/);
+    assert.match(home, /change=\{null\}/);
     assert.match(home, /label="TON · real GRAM · sends are final"/);
-    // Refresh is part of the fetch key: a failure or too_many answer is recorded
-    // under its own refresh only, so tapping refresh fetches again.
-    assert.match(graph, /balanceGraphPlan\(cache, failed, address, key, range\)/);
-    assert.match(graph, /const fetchKey = address && fetchRange \? `\$\{address\}\|\$\{key\}\|\$\{fetchRange\}` : null/);
-    // Wording, aria and scrub labels read the shown series, not the pill tapped.
-    assert.match(graph, /describeBalanceChange\(points, shownRange\)/);
-    assert.match(graph, /label\(shown\.t, shownRange\)/);
-    assert.match(home, /useTonBalanceGraph\(ton, String\(refresh\), firstReadsSettled \|\| graphGateTimedOut === key\)/);
-    // Sequenced, not fixed delays (phone, 2026-12-13: 0 GRAM loaded, graph
-    // unavailable): pacing is per server request, so the graph waits for
-    // balance/history/USDT to settle (bounded), and jettons wait for the
-    // graph, latched per refresh so a pill fetch never aborts them.
+    assert.match(home, /data-testid="ton-balance"/);
+    // Real failures stay honest and visible elsewhere.
+    assert.match(home, /load TON activity/);
+    assert.match(home, /— GRAM/);
+    // No polling loop in Home or jettons: once per address/refresh, sequenced.
+    assert.doesNotMatch(home, /setInterval/);
     assert.match(home, /const firstReadsSettled = bal !== undefined && txs !== undefined && usdtWallet !== undefined/);
-    assert.match(home, /setTimeout\(\(\) => setGraphGateTimedOut\(k\), 8_000\)/);
-    assert.match(home, /if \(ton && graph\.status !== "loading"\) setGraphSettledKey\(key\)/);
-    assert.match(home, /useTonJettons\(ton, String\(refresh\), graphSettledKey === key\)/);
-    assert.match(graph, /if \(!address \|\| !fetchRange \|\| !fetchKey \|\| !ready\) return/);
-    assert.match(graph, /\}, \[fetchKey, ready\]\)/);
-    assert.doesNotMatch(graph, /1_200/);
+    assert.match(home, /setTimeout\(\(\) => setJettonsGateTimedOut\(k\), 8_000\)/);
+    assert.match(home, /useTonJettons\(ton, String\(refresh\), firstReadsSettled \|\| jettonsGateTimedOut === key\)/);
     const jettons = readFileSync(new URL("../../components/vela/ton-jettons-section.tsx", import.meta.url), "utf8");
     assert.match(jettons, /if \(!address \|\| !ready\) return/);
-    assert.doesNotMatch(jettons, /3_500/);
-    // A retry is a new attempt key, and the unavailable card offers it.
-    assert.match(graph, /const key = `\$\{refreshKey\}#\$\{attempt\}`/);
-    assert.match(graph, /onClick=\{retry\}/);
+    assert.doesNotMatch(jettons, /setInterval|3_500/);
+    assert.match(jettons, /load other tokens/);
+    // Dormant graph code/route kept reversible; web Solana and Market graphs untouched.
     assert.match(graph, /fetchBalanceHistory\(address, fetchRange/);
-    // Ranges stay 1D/1W/1M/YTD; nothing is stored.
-    assert.match(graph, /ytd: "YTD"/);
-    assert.doesNotMatch(graph, /localStorage|sessionStorage/);
+    const web = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
+    assert.match(web, /PortfolioChart/);
+    const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
+    assert.match(market, /TonCoinChart|ton-coin-chart|Sparkline|sparkline/);
   });
 
   it("history fetch times out to null, never endless loading", async () => {
