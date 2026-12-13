@@ -10,7 +10,7 @@ import {
   NOT_CONFIRMED_MESSAGE, REFRESH_PENDING_MESSAGE, UNKNOWN_RESULT_MESSAGE, canClose, canLeave, initialSendState, lockOpen, runCheckActivity, runPrepare, runRecover,
   runRefresh, runSend, sendReducer, type SendAction, type SendDeps, type SendState,
 } from "./ton-send-flow.ts";
-import { TON_LOCK_EXPIRY_RECHECK_MS, TON_SEND_LOCK_PREFIX, createSendLocks, parseSendLock, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type SendLockStateRead, type SendLocks } from "./ton-send-lock.ts";
+import { TON_LOCK_EXPIRY_RECHECK_MS, TON_SEND_LOCK_PREFIX, createSendLocks, parseSendLock, sameSendLock, sendLockExpiryCandidate, sendLockResolved, sendLockSeqnoAdvanced, type SendLockStateRead, type SendLocks } from "./ton-send-lock.ts";
 import { recipientState, type SendBalances } from "./ton-send-rules.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 import { TON_NOT_SENT_MESSAGE, TON_REJECTED_MESSAGE, type PreparedTonTransfer, type TonBeforeBroadcast, type TonTransferResult, type TonWalletState } from "./ton-send-client.ts";
@@ -347,7 +347,7 @@ describe("unknown-send lock: Refresh", () => {
     const store = new MemStore();
     const first = await unknownSend(store);
     let clears = 0;
-    const locks: SendLocks = { ...first.locks, clear: (f) => { clears++; return first.locks.clear(f); } };
+    const locks: SendLocks = { ...first.locks, clearIfSame: (f, l) => { clears++; return first.locks.clearIfSame(f, l); } };
     const sc = screen({ store, locks, seqno: async () => SIGNED_SEQNO + 1 });
     await Promise.all([sc.refresh(), sc.refresh()]); // double tap on Refresh
     assert.equal(clears, 1);
@@ -947,5 +947,231 @@ describe("chain proof only: client `expired` and split state reads (follow-up to
     await sc.recover();
     assert.equal(store.removes, 1);
     assert.equal(sc.s.unknown, false);
+  });
+});
+
+describe("cross-tab: Refresh removes only the exact lock it proved (compare-and-delete against storage)", () => {
+  // Every case uses the REAL lock book of the tab that sent (createSendLocks with its session
+  // mirror populated by the send), wired into the controller as the screen does, and a shared
+  // MemStore standing in for localStorage. "Another tab" writes to that storage directly, so
+  // this tab's mirror never sees it.
+  const PAST = VALID_UNTIL + 31;
+  const KEY = TON_SEND_LOCK_PREFIX + ID_A;
+  class CountingStore extends MemStore {
+    removes = 0;
+    override removeItem(k: string) { this.removes++; super.removeItem(k); }
+  }
+  const NEWER = (asset: "GRAM" | "USDT" = "GRAM", seqno = SIGNED_SEQNO, validUntil = VALID_UNTIL + 600) =>
+    JSON.stringify({ v: 2, from: WALLET_A, asset, seqno, validUntil });
+  /** The sending tab, locked on its own unknown send; its Refresh reads come from `reads` (a function may act as "the other tab" mid-read). */
+  async function sendingTab(asset: "GRAM" | "USDT", reads: (() => SendLockStateRead | null)[], wait?: (ms: number) => Promise<void>) {
+    const store = new CountingStore();
+    const first = await unknownSend(store, undefined, asset);
+    assert.deepEqual(first.locks.read(WALLET_A), { locked: true, lock: { v: 2, from: WALLET_A, asset, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL } }, "mirror holds the proven lock");
+    let i = 0;
+    const sc = screen({ store, locks: first.locks, wait, state: async () => reads[i++]() });
+    return { store, sc, locks: first.locks };
+  }
+  const expiryRead = (t = PAST) => () => ({ seqno: SIGNED_SEQNO, syncUtime: t });
+
+  for (const asset of ["GRAM", "USDT"] as const) {
+    it(`${asset}: another tab replaces the lock during the 3 s wait → not cleared, this tab stays locked on the newer lock`, async () => {
+      const { store, sc, locks } = await sendingTab(asset, [expiryRead(), expiryRead(PAST + 3)], async () => { store.map.set(KEY, NEWER(asset)); });
+      await sc.refresh();
+      assert.equal(store.removes, 0);
+      assert.equal(store.map.get(KEY), NEWER(asset));
+      assert.equal(sc.s.unknown, true);
+      assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+      assert.equal(sc.calls.done, 0);
+      assert.deepEqual(locks.read(WALLET_A), { locked: true, lock: JSON.parse(NEWER(asset)) }, "mirror now follows storage");
+    });
+
+    it(`${asset}: another tab replaces the lock during a slow second read → not cleared`, async () => {
+      const { store, sc, locks } = await sendingTab(asset, [expiryRead(), () => { store.map.set(KEY, NEWER(asset, SIGNED_SEQNO, VALID_UNTIL + 1)); return { seqno: SIGNED_SEQNO, syncUtime: PAST + 3 }; }]);
+      await sc.refresh();
+      assert.equal(sc.calls.readState, 2);
+      assert.equal(store.removes, 0);
+      assert.equal(store.map.get(KEY), NEWER(asset, SIGNED_SEQNO, VALID_UNTIL + 1), "validUntil differs by 1 s: still not ours");
+      assert.equal(sc.s.unknown, true);
+      assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+      assert.equal(locks.read(WALLET_A).locked, true);
+    });
+
+    it(`${asset}: another tab locks a new send at the advanced seqno during the seqno-advance read → not cleared`, async () => {
+      const { store, sc, locks } = await sendingTab(asset, [() => { store.map.set(KEY, NEWER(asset, SIGNED_SEQNO + 1)); return { seqno: SIGNED_SEQNO + 1, syncUtime: null }; }]);
+      await sc.refresh();
+      assert.equal(sc.calls.readState, 1);
+      assert.deepEqual(sc.calls.waits, []);
+      assert.equal(store.removes, 0);
+      assert.equal(store.map.get(KEY), NEWER(asset, SIGNED_SEQNO + 1));
+      assert.equal(sc.s.unknown, true);
+      assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+      assert.equal(locks.read(WALLET_A).locked, true);
+    });
+
+    it(`${asset}: normal clear still works with the mirrored book — expiry (two reads) and seqno advance`, async () => {
+      const a = await sendingTab(asset, [expiryRead(), expiryRead(PAST + 3)]);
+      await a.sc.refresh();
+      assert.equal(a.sc.s.unknown, false);
+      assert.equal(a.store.removes, 1);
+      assert.equal(a.store.map.size, 0);
+      assert.deepEqual(a.locks.read(WALLET_A), { locked: false });
+      assert.equal(a.sc.calls.done, 1);
+      const b = await sendingTab(asset, [() => ({ seqno: SIGNED_SEQNO + 1, syncUtime: null })]);
+      await b.sc.refresh();
+      assert.equal(b.sc.s.unknown, false);
+      assert.equal(b.store.removes, 1);
+      assert.deepEqual(b.locks.read(WALLET_A), { locked: false });
+      assert.deepEqual(createSendLocks(() => b.store).read(WALLET_A), { locked: false }, "after reload too");
+    });
+  }
+
+  for (const [path, reads] of [
+    ["expiry (during the second read)", (mid: () => void) => [expiryRead(), () => { mid(); return { seqno: SIGNED_SEQNO, syncUtime: PAST + 3 }; }]],
+    ["seqno advance (during the read)", (mid: () => void) => [() => { mid(); return { seqno: SIGNED_SEQNO + 1, syncUtime: null }; }]],
+  ] as [string, (mid: () => void) => (() => SendLockStateRead)[]][]) {
+    it(`${path}: the lock turns corrupt mid-check → not cleared, recovery offered`, async () => {
+      const ref = {} as { store: CountingStore };
+      const t = await sendingTab("GRAM", reads(() => { ref.store.map.set(KEY, "{garbage"); }));
+      const store = (ref.store = t.store);
+      await t.sc.refresh();
+      assert.equal(store.removes, 0);
+      assert.equal(store.map.get(KEY), "{garbage");
+      assert.equal(t.sc.s.unknown, true);
+      assert.equal(t.sc.s.corrupt, true, "existing corrupt-lock recovery");
+      assert.equal(t.sc.s.busy, null);
+      assert.equal(t.sc.s.error, LOCK_UNREADABLE_MESSAGE);
+      assert.deepEqual(t.locks.read(WALLET_A), { locked: true, lock: null }, "mirror dropped: reads as corrupt");
+    });
+
+    it(`${path}: the storage read throws right before the clear → not cleared, still locked`, async () => {
+      const ref = {} as { store: CountingStore };
+      const t = await sendingTab("GRAM", reads(() => { ref.store.fail.get = true; }));
+      const store = (ref.store = t.store);
+      await t.sc.refresh();
+      assert.equal(store.removes, 0);
+      assert.equal(t.sc.s.unknown, true);
+      assert.equal(t.sc.s.error, LOCK_UNREADABLE_MESSAGE);
+      assert.equal(t.sc.calls.done, 0);
+      assert.equal(t.locks.read(WALLET_A).locked, true, "mirror kept");
+      store.fail.get = false;
+      assert.ok(store.map.has(KEY), "record untouched");
+    });
+
+    it(`${path}: another tab removes the key mid-check → this Refresh removes nothing and does not report an unlock`, async () => {
+      // Missing ≠ proven by us: the key was in storage, so someone else removed it (another
+      // tab's own resolved outcome or recovery). Nothing to remove; this run reports "not
+      // confirmed yet", the mirror follows storage, and the next Refresh finds it already
+      // resolved through the existing `!locked` path.
+      const ref = {} as { store: CountingStore };
+      const t = await sendingTab("GRAM", reads(() => { ref.store.map.delete(KEY); }));
+      const store = (ref.store = t.store);
+      await t.sc.refresh();
+      assert.equal(store.removes, 0);
+      assert.equal(t.sc.s.unknown, true);
+      assert.equal(t.sc.s.error, REFRESH_PENDING_MESSAGE);
+      assert.equal(t.sc.calls.done, 0);
+      assert.deepEqual(t.locks.read(WALLET_A), { locked: false }, "mirror follows storage");
+    });
+  }
+
+  it("storage that throws on every read stays fail-closed (as on main): Refresh does not clear, mirror kept", async () => {
+    const s = new MemStore();
+    s.fail = { get: true, set: true, remove: true };
+    const locks = createSendLocks(() => s);
+    assert.equal(locks.set({ from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL }), false);
+    const sc = screen({ store: s, locks, state: async () => ({ seqno: SIGNED_SEQNO + 1, syncUtime: null }) });
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(sc.s.error, LOCK_UNREADABLE_MESSAGE);
+    assert.deepEqual(locks.read(WALLET_A), { locked: true, lock: { v: 2, from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL } });
+  });
+
+  it("mirror-only (no localStorage at all): Refresh clears its own proven lock, nothing else", async () => {
+    for (const mk of [() => null]) {
+      const s = mk();
+      const locks = createSendLocks(() => s);
+      assert.equal(locks.set({ from: WALLET_A, asset: "USDT", seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL }), false, "storage refused");
+      const sc = screen({ store: new MemStore(), locks, state: async () => ({ seqno: SIGNED_SEQNO + 1, syncUtime: null }) });
+      assert.equal(sc.s.unknown, true);
+      await sc.refresh();
+      assert.equal(sc.s.unknown, false, "own proven lock cleared");
+      assert.deepEqual(locks.read(WALLET_A), { locked: false });
+      // This tab re-locks (its own newer send) while a Refresh proving the older lock is waiting: not cleared.
+      locks.set({ from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL });
+      const sc2 = screen({
+        store: new MemStore(), locks, state: async () => ({ seqno: SIGNED_SEQNO, syncUtime: PAST }),
+        wait: async () => {},
+      });
+      const proven = { v: 2 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL };
+      locks.set({ from: WALLET_A, asset: "GRAM", seqno: SIGNED_SEQNO + 1, validUntil: VALID_UNTIL + 60 });
+      assert.equal(locks.clearIfSame(WALLET_A, proven), "changed");
+      assert.equal(locks.read(WALLET_A).locked, true);
+      assert.equal(sc2.s.unknown, true);
+    }
+  });
+
+  it("Safari-private shape (reads work, writes throw): the v1 fallback lock lives only in the mirror and Refresh clears it on a seqno advance", async () => {
+    const store = new CountingStore();
+    store.fail.set = true;
+    const sc = screen({ store, noHook: true, tonResult: { status: "unknown" }, seqno: async () => SIGNED_SEQNO + 1 });
+    await sc.review();
+    await sc.send();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(store.map.size, 0);
+    await sc.refresh();
+    assert.equal(sc.s.unknown, false);
+    assert.deepEqual(sc.locks.read(WALLET_A), { locked: false });
+  });
+
+  it("Safari-private shape: a lock another tab put in readable storage wins over this tab's mirror-only lock", async () => {
+    const store = new CountingStore();
+    store.fail.set = true;
+    const sc = screen({ store, noHook: true, tonResult: { status: "unknown" }, seqno: async () => { store.map.set(KEY, NEWER("USDT", SIGNED_SEQNO + 1)); return SIGNED_SEQNO + 1; } });
+    await sc.review();
+    await sc.send();
+    await sc.refresh();
+    assert.equal(sc.s.unknown, true);
+    assert.equal(sc.s.error, REFRESH_PENDING_MESSAGE);
+    assert.equal(store.removes, 0);
+    assert.deepEqual(sc.locks.read(WALLET_A), { locked: true, lock: JSON.parse(NEWER("USDT", SIGNED_SEQNO + 1)) });
+  });
+
+  it("a book whose storage worked earlier and now throws never falls back to the mirror", () => {
+    const store = new MemStore();
+    const locks = createSendLocks(() => store);
+    const lock = { v: 2 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL };
+    assert.equal(locks.set(lock), true);
+    store.fail.get = true;
+    assert.equal(locks.clearIfSame(WALLET_A, lock), "unreadable");
+    store.fail.get = false;
+    assert.ok(store.map.has(KEY));
+    assert.equal(locks.read(WALLET_A).locked, true);
+  });
+
+  it("clearIfSame: exact match on every field; another wallet's lock is never touched", () => {
+    const base = { v: 2 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO, validUntil: VALID_UNTIL };
+    const variants = [
+      { ...base, seqno: SIGNED_SEQNO + 1 }, { ...base, validUntil: VALID_UNTIL + 1 }, { ...base, asset: "USDT" as const },
+      { ...base, from: WALLET_A_EQ }, { v: 1 as const, from: WALLET_A, asset: "GRAM" as const, seqno: SIGNED_SEQNO },
+    ];
+    for (const other of variants) {
+      assert.equal(sameSendLock(base, other), false, JSON.stringify(other));
+      const store = new CountingStore();
+      store.map.set(KEY, JSON.stringify(other));
+      const locks = createSendLocks(() => store);
+      assert.equal(locks.clearIfSame(WALLET_A, base), "changed", JSON.stringify(other));
+      assert.equal(store.removes, 0);
+      assert.deepEqual(locks.read(WALLET_A), { locked: true, lock: other });
+    }
+    assert.equal(sameSendLock(base, { ...base }), true);
+    const store = new CountingStore();
+    const keyB = TON_SEND_LOCK_PREFIX + tonAddressIdentity(WALLET_B)!;
+    store.map.set(keyB, JSON.stringify({ ...base, from: WALLET_B }));
+    store.map.set(KEY, JSON.stringify(base));
+    assert.equal(createSendLocks(() => store).clearIfSame(WALLET_A, base), "cleared");
+    assert.ok(store.map.has(keyB), "wallet B untouched");
+    assert.equal(createSendLocks(() => store).clearIfSame(WALLET_A, { ...base, from: WALLET_B }), "unreadable", "a proven lock for another wallet is refused");
+    assert.ok(store.map.has(keyB));
   });
 });

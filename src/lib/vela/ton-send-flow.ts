@@ -366,7 +366,9 @@ const sameLock = (a: UnknownSendLock, b: UnknownSendLock) => JSON.stringify(a) =
  *    time; two agreeing reads seconds apart narrow that.
  * A failed, stale (lower), unchanged-and-unexpired read, a missing syncUtime, a second read
  * that fails, disagrees (seqno differs, syncUtime goes back) or doesn't prove, a lock that
- * changed during the wait, or a lock this device can't read keeps it locked. Nothing is
+ * changed during the wait, or a lock this device can't read keeps it locked. The final clear
+ * is a compare-and-delete against storage (clearIfSame), so a lock another tab replaced,
+ * corrupted or removed during any of the awaits is never removed by this Refresh. Nothing is
  * re-signed or resent, and the device clock is never used.
  */
 export async function runRefresh(s: SendState, from: string, deps: SendDeps, dispatch: (a: SendAction) => void, onDone: () => void): Promise<void> {
@@ -393,7 +395,13 @@ export async function runRefresh(s: SendState, from: string, deps: SendDeps, dis
       if (!validRead(second)) { dispatch({ type: "failed", from, error: REFRESH_FAILED_MESSAGE }); return; }
       if (!sendLockResolved(lock, first, second)) { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
     }
-    if (!deps.lock.clear(from)) { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
+    // Compare-and-delete against storage itself (not this tab's mirror): another tab may have
+    // replaced, corrupted or removed the lock while the reads above were awaited. Only the exact
+    // lock this Refresh proved is removed (ton-send-lock.ts clearIfSame).
+    const cleared = deps.lock.clearIfSame(from, lock);
+    if (cleared === "corrupt") { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); dispatch({ type: "locked", from, corrupt: true }); return; }
+    if (cleared === "changed" || cleared === "missing") { dispatch({ type: "failed", from, error: REFRESH_PENDING_MESSAGE }); return; }
+    if (cleared !== "cleared") { dispatch({ type: "failed", from, error: LOCK_UNREADABLE_MESSAGE }); return; }
     dispatch({ type: "refresh", from });
     onDone();
   } finally {
