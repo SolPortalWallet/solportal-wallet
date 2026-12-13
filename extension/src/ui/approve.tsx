@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { StrictMode, useEffect, useState } from "react";
+import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
@@ -127,6 +127,9 @@ function App() {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
+  /** Synchronous in-flight flag: state alone can be stale across a double submit. The background guard serializes too. */
+  const unlockingRef = useRef(false);
   const [ackSim, setAckSim] = useState(false);
   const [ackPrograms, setAckPrograms] = useState(false);
 
@@ -159,13 +162,20 @@ function App() {
 
   async function unlock(e: React.FormEvent) {
     e.preventDefault();
+    if (unlockingRef.current) return;
+    unlockingRef.current = true;
+    setUnlocking(true);
     setError("");
     try {
       await api({ type: "ui:unlock", password: pw });
       setPw("");
       await load();
     } catch (err) {
+      setPw("");
       setError((err as Error).message);
+    } finally {
+      unlockingRef.current = false;
+      setUnlocking(false);
     }
   }
 
@@ -297,7 +307,7 @@ function App() {
         <form className="card" onSubmit={unlock}>
           <p className="engraved">Unlock to continue</p>
           <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
-          <button style={{ marginTop: 8, width: "100%" }} disabled={!pw}>Unlock</button>
+          <button style={{ marginTop: 8, width: "100%" }} disabled={!pw || unlocking}>{unlocking ? "Unlocking…" : "Unlock"}</button>
         </form>
       ) : null}
       {error && <p className="err">{error}</p>}

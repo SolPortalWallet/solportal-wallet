@@ -187,7 +187,7 @@ export function TonHome() {
           </p>
           {/* The one unlock, on the spot: no detour through the Solana wallet page. The page
               variant names no Solana address. */}
-          <MainnetUnlock variant="page" purpose="show your TON wallet" />
+          <MainnetUnlock variant="page" purpose="show your TON wallet" offerTelegramFaceIdSetup />
         </>
       ) : (
         <>

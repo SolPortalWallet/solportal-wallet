@@ -2,7 +2,7 @@
 /** Audit M21/M22: extension unlock pause policy and the full approval-address list. */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, UNLOCK_LOCKOUT_MS, UNLOCK_MAX_TRIES } from "../src/shared/password-guard.ts";
+import { createPasswordAttemptQueue, parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, UNLOCK_LOCKOUT_MS, UNLOCK_MAX_TRIES } from "../src/shared/password-guard.ts";
 import { approvalAddresses } from "../src/shared/approval-addresses.ts";
 import type { TxSummary } from "../src/shared/summary.ts";
 
@@ -57,4 +57,27 @@ test("approval addresses: recipients, mints, warnings, programs in full, deduped
   assert.ok(list.some((a) => a.label === "Warning: goes to" && a.address === program));
   assert.ok(list.some((a) => a.label === "Fee payer"));
   assert.ok(list.some((a) => a.label === "Token without a price" && a.address === mint));
+});
+
+test("unlock guard: concurrent attempts queue, only five checks run, pause is monotonic", async () => {
+  const queue = createPasswordAttemptQueue();
+  let stored = parseUnlockGuard(undefined);
+  const now = 3_000_000;
+  let checks = 0;
+  // The background's shape: read guard, slow decrypt, re-read and transition.
+  const attempt = () =>
+    queue(async () => {
+      if (unlockLockRemaining(stored, now) > 0) throw new Error("paused");
+      checks++;
+      await new Promise((r) => setTimeout(r, 5));
+      stored = unlockGuardAfterFail(stored, now);
+      throw new Error("wrong");
+    });
+  const results = await Promise.allSettled(Array.from({ length: 12 }, attempt));
+  assert.equal(checks, 5);
+  assert.equal(results.filter((r) => r.status === "rejected" && /paused/.test(String(r.reason))).length, 7);
+  assert.equal(stored.lockedUntil, now + UNLOCK_LOCKOUT_MS);
+  assert.deepEqual(unlockGuardAfterFail(stored, now + 1000), stored, "a late failure never erases a running pause");
+  // A failed attempt does not wedge the queue.
+  assert.equal(await queue(async () => "ok"), "ok");
 });
