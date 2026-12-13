@@ -16,6 +16,7 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
+import { noteToncenterFailure, observeToncenterFetch, toncenterBudgetFailure } from "@/lib/toncenter-diagnostics.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { PINNED_JETTONS } from "@/lib/vela/ton-jetton-registry";
@@ -126,13 +127,17 @@ export async function handleTonJettons(request: Request, deps: Deps = {}): Promi
     { key: `tonjettons:${ip}`, limit: 20, windowMs: 60_000 },
     ...toncenterBudgetOps("read", TONCENTER_COST.jettonsBase + JETTON_HISTORY_IDS.length, process.env, ip),
   ]);
-  if (!rate.ok)
+  if (!rate.ok) {
+    noteToncenterFailure("ton-jettons", toncenterBudgetFailure(rate.failedKey), now);
     return json({ other: null, history: null, pinned: null, at: now } satisfies TonJettonsServerReply);
+  }
   // Three history entries = four sequential reads, however many coins are
   // pinned; space them past anonymous
   // Toncenter's 1 rps window (#216 pacing, no retries so the budget charge
   // above stays exact — a 429 still reads unavailable, never a loop).
-  const reply = await fetchTonJettons(address, { ...deps, fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { retries: 0 }) });
+  const seen = observeToncenterFetch(deps.fetch ?? fetch);
+  const reply = await fetchTonJettons(address, { ...deps, fetch: pacedToncenterFetch({ ...deps, fetch: seen.fetch }, Date.now() + 24_000, { retries: 0 }) });
+  if (reply.other === null || reply.history === null) noteToncenterFailure("ton-jettons", seen.failure(), now);
   // Cache failures briefly too, so a flaky upstream isn't hammered by retries.
   const failed = reply.other === null || reply.history === null;
   cache.set(address, { at: failed ? now - CACHE_MS + 10_000 : now, reply });
