@@ -135,7 +135,7 @@ function fakeToncenter(over: { stacks?: Record<string, unknown[] | null>; state?
       default: return json({ exit_code: 11, stack: [] });
     }
   }) as unknown as typeof fetch;
-  return { calls, deps: { fetch: fetchFn, now: 1_700_000_000_000, env: {}, cache: new Map() } satisfies Deps };
+  return { calls, deps: { fetch: fetchFn, now: 1_700_000_000_000, env: {}, cache: new Map(), sleep: async () => {} } satisfies Deps };
 }
 
 describe("readDedustQuote", () => {
@@ -207,5 +207,25 @@ describe("handleDedustQuote", () => {
     assert.equal((await handleDedustQuote(post({ direction: "TON_TO_USDT", amountUnits: "25000000001" }), deps)).status, 400);
     assert.equal((await handleDedustQuote(post({ action: "swap", direction: "USDT_TO_SOL", amountUnits: "1" }), deps)).status, 400);
     assert.equal(calls.length, before);
+  });
+  it("a 429 on the first quote call retries paced and still quotes (phone 2026-12-12)", async () => {
+    getRateStore().reset("dedustquote:");
+    getRateStore().reset("upstream:");
+    const { deps } = fakeToncenter();
+    const inner = deps.fetch!;
+    let first = true;
+    const busyOnce = (async (...args: Parameters<typeof fetch>) => {
+      if (first) { first = false; return new Response(JSON.stringify({ ok: false }), { status: 429 }); }
+      return inner(...args);
+    }) as typeof fetch;
+    const res = await handleDedustQuote(post({ direction: "TON_TO_USDT", amountUnits: "1000000000" }), { ...deps, fetch: busyOnce });
+    assert.equal(res.status, 200);
+    // Still busy after the bounded retries: rate-limited, never a made-up quote.
+    getRateStore().reset("dedustquote:");
+    getRateStore().reset("upstream:");
+    let calls = 0;
+    const always = (async () => { calls++; return new Response("{}", { status: 429 }); }) as unknown as typeof fetch;
+    assert.equal((await handleDedustQuote(post({ direction: "TON_TO_USDT", amountUnits: "1000000000" }), { ...deps, fetch: always, cache: new Map() })).status, 429);
+    assert.equal(calls, 3); // per-call attempt cap, not a loop
   });
 });

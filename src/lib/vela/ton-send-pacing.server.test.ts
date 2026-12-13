@@ -1,0 +1,108 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/** Trade review USDT balance (phone, 2026-12-12): Home showed proven 0 USDT,
+ * Review said "Couldn't read the USDT balance". Reproduced read-only that
+ * night: state 200, 200, then get_wallet_address 429 (anonymous ~1 rps).
+ * These replay that shape against a fake Toncenter. No network, no funds. */
+import { afterEach, describe, it } from "node:test";
+import assert from "node:assert/strict";
+import * as tonCore from "@ton/core";
+import { Address, beginCell } from "@ton/core";
+import { FakeRateStore, setRateStore } from "../rate-store.ts";
+import { USDT_MASTER, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { handleTonSend } from "./ton-send.server.ts";
+
+const OWNER = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY"; // public abandon-phrase vector
+const JW = deriveUsdtJettonWallet(tonCore, Address.parse(OWNER)).toString();
+const addrCell = (a: string) => ({ type: "cell", value: beginCell().storeAddress(Address.parse(a)).endCell().toBoc().toString("base64") });
+const req = (body: unknown) => new Request("https://app.solportalwallet.com/api/ton-send", {
+  method: "POST",
+  headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.7" },
+  body: JSON.stringify(body),
+});
+afterEach(() => setRateStore(null));
+
+/** Active owner, configurable USDT wallet; `busy` answers 429 that many times first. */
+function fake(over: { busy?: number; state?: string; named?: string; data?: unknown[]; status?: number } = {}) {
+  let busy = over.busy ?? 0;
+  const calls: string[] = [];
+  const fetchFn = (async (url: string, init?: { body?: string }) => {
+    const u = String(url);
+    const method = u.includes("runGetMethod") ? (JSON.parse(init?.body ?? "{}") as { method: string }).method : u.split("/").pop()!.split("?")[0]!;
+    calls.push(method);
+    if (over.status) return new Response("{}", { status: over.status });
+    if (busy > 0 && method === "get_wallet_address") { busy--; return new Response(JSON.stringify({ ok: false }), { status: 429 }); }
+    const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200, headers: { "content-type": "application/json" } });
+    if (method === "getWalletInformation") return json({ ok: true, result: { wallet: true, wallet_id: 698983191, wallet_type: "v4 r2", seqno: 3 } });
+    if (method === "getAddressInformation") {
+      const jetton = u.includes(encodeURIComponent(JW));
+      return json({ ok: true, result: { state: jetton ? (over.state ?? "uninitialized") : "active", balance: jetton ? "0" : "2000000000", last_transaction_id: { lt: "10" }, sync_utime: 1_700_000_000 } });
+    }
+    if (method === "get_wallet_address") return json({ exit_code: 0, stack: [addrCell(over.named ?? JW)] });
+    if (method === "get_wallet_data") return json({ exit_code: 0, stack: over.data ?? [{ type: "num", value: "0x0" }, addrCell(OWNER), addrCell(USDT_MASTER)] });
+    if (method === "sendBoc") return json({ ok: true, result: {} });
+    return json({ ok: false });
+  }) as unknown as typeof fetch;
+  const sleeps: number[] = [];
+  return { calls, sleeps, deps: { fetch: fetchFn, env: {}, sleep: async (ms: number) => { sleeps.push(ms); } } };
+}
+
+describe("ton-send read pacing (Trade USDT balance)", () => {
+  it("exact phone shape: state ok, USDT derivation 429s once, review still reads proven 0", async () => {
+    const store = new FakeRateStore(); setRateStore(store);
+    const f = fake({ busy: 1 });
+    assert.equal((await handleTonSend(req({ action: "state", address: OWNER }), f.deps)).status, 200);
+    const res = await handleTonSend(req({ action: "usdt", address: OWNER }), f.deps);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { jettonWallet: JW, units: "0", deployed: false });
+    // The one retry was charged one extra send-tier unit as it happened.
+    const charges = store.calls.filter((c) => c.method === "consume").map((c) => c.ops?.find((o) => o.key === "upstream:toncenter")?.n);
+    assert.deepEqual(charges, [2, 3, 1]);
+    assert.ok(f.sleeps.some((ms) => ms >= 1_200)); // backoff clears the 1 s window
+  });
+
+  it("deployed zero and nonzero still read exactly; quiet request costs the old 3", async () => {
+    const store = new FakeRateStore(); setRateStore(store);
+    const zero = await handleTonSend(req({ action: "usdt", address: OWNER }), fake({ state: "active" }).deps);
+    assert.deepEqual(await zero.json(), { jettonWallet: JW, units: "0", deployed: true });
+    const data = [{ type: "num", value: "0xbebc20" }, addrCell(OWNER), addrCell(USDT_MASTER)];
+    const some = await handleTonSend(req({ action: "usdt", address: OWNER }), fake({ state: "active", data }).deps);
+    assert.deepEqual(await some.json(), { jettonWallet: JW, units: "12500000", deployed: true });
+    assert.deepEqual(store.calls.filter((c) => c.method === "consume").map((c) => c.ops?.find((o) => o.key === "upstream:toncenter")?.n), [3, 3]);
+  });
+
+  it("a Toncenter that stays busy, frozen, malformed or lying still fails closed, bounded", async () => {
+    setRateStore(new FakeRateStore());
+    const busy = fake({ busy: 99 });
+    assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), busy.deps)).status, 502);
+    assert.equal(busy.calls.length, 3); // 1 + 2 retries, never a loop, never a fake 0
+    assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), fake({ state: "frozen" }).deps)).status, 502);
+    assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), fake({ state: "active", data: [{ type: "num", value: "-0x1" }, addrCell(OWNER), addrCell(USDT_MASTER)] }).deps)).status, 502);
+    // A lying RPC naming another contract is still refused, retry or not.
+    const other = new Address(0, Buffer.alloc(32, 9)).toString();
+    assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), fake({ busy: 1, named: other }).deps)).status, 502);
+    // Retry-After over 3 s is respected by not retrying at all.
+    let calls = 0;
+    const slow = (async () => { calls++; return new Response("{}", { status: 429, headers: { "retry-after": "30" } }); }) as unknown as typeof fetch;
+    assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), { fetch: slow, env: {}, sleep: async () => {} })).status, 502);
+    assert.equal(calls, 1);
+  });
+
+  it("a denied retry charge stops the retry: the shared ceiling is never exceeded", async () => {
+    setRateStore(new FakeRateStore());
+    process.env.UPSTREAM_TONCENTER_PER_MIN = "3"; // the USDT read itself spends it all
+    try {
+      const f = fake({ busy: 1 });
+      assert.equal((await handleTonSend(req({ action: "usdt", address: OWNER }), f.deps)).status, 502);
+      assert.equal(f.calls.length, 1); // no uncharged retry
+    } finally { delete process.env.UPSTREAM_TONCENTER_PER_MIN; }
+  });
+
+  it("broadcast is never paced or retried: a 429 stays one ambiguous call", async () => {
+    setRateStore(new FakeRateStore());
+    const f = fake({ status: 429 });
+    const res = await handleTonSend(req({ action: "broadcast", boc: "AAAA" }), f.deps);
+    assert.deepEqual(await res.json(), { outcome: "unknown" });
+    assert.equal(f.calls.length, 1);
+    assert.deepEqual(f.sleeps, []);
+  });
+});
