@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { telegramMarketAction, tonMarketBannerCoin, tonMarketGramCoin, tradableJettonIdForCoin } from "./market.ts";
+import { forgetProvenTonBalances, provenTonBalances, rememberProvenTonBalances, telegramMarketAction, tonMarketBannerCoin, tonMarketYourGramText, tradableJettonIdForCoin } from "./market.ts";
 import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import type { MarketCoin } from "@/lib/vela/market-coins";
 
@@ -84,17 +84,27 @@ describe("telegram market banner", () => {
     assert.doesNotMatch(picker, /fetch\(|localStorage|sessionStorage|setInterval|setTimeout|Date\.now/);
   });
 
-  it("GRAM chip: fresh proven native price only, never stale or invented", () => {
-    const native = coin({ address: null, symbol: "GRAM", native: true, priceUsd: 0.7783 });
-    assert.equal(tonMarketGramCoin([native, pin(1, 2)], fresh)?.priceUsd, 0.7783);
-    assert.equal(tonMarketGramCoin([native], { stale: true }), null);
-    assert.equal(tonMarketGramCoin([native], { unavailable: true }), null);
-    assert.equal(tonMarketGramCoin([native], null), null);
-    assert.equal(tonMarketGramCoin([pin(1, 2)], fresh), null, "no native row, no chip");
-    for (const bad of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
-      assert.equal(tonMarketGramCoin([{ ...native, priceUsd: bad }], fresh), null);
-    // A jetton dressed as native (it has an address) can never be the chip.
-    assert.equal(tonMarketGramCoin([{ ...native, address: TRADABLE_JETTONS[1]!.master }], fresh), null);
+  it("YOUR GRAM chip: proven actual amount only, never the price or a fake zero", () => {
+    forgetProvenTonBalances();
+    // Market-first: Home proved nothing, so no chip at all.
+    assert.equal(tonMarketYourGramText(provenTonBalances("A", true)?.gramBalance), null);
+    rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "12.3400" });
+    assert.equal(tonMarketYourGramText(provenTonBalances("A", true)?.gramBalance), "12.34");
+    // Another wallet never sees it; a lock clears it for good.
+    assert.equal(tonMarketYourGramText(provenTonBalances("B", true)?.gramBalance), null);
+    assert.equal(tonMarketYourGramText(provenTonBalances("A", false)?.gramBalance), null);
+    assert.equal(tonMarketYourGramText(provenTonBalances("A", true)?.gramBalance), null);
+    // A proven zero is real and shows 0; unknown and junk hide the chip.
+    rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "0" });
+    assert.equal(tonMarketYourGramText(provenTonBalances("A", true)?.gramBalance), "0");
+    forgetProvenTonBalances();
+    for (const bad of [null, undefined, "", "junk", "-1", "1e3", "$0.7783", "1.1234567890", "1234567890123", " 1", "1."])
+      assert.equal(tonMarketYourGramText(bad), null, String(bad));
+    // Exact digits, string only: commas in, padding zeros out, no float rounding.
+    assert.equal(tonMarketYourGramText("0.000000001"), "0.000000001");
+    assert.equal(tonMarketYourGramText("1800538.191782789"), "1,800,538.191782789");
+    assert.equal(tonMarketYourGramText("0007.500"), "7.5");
+    assert.equal(tonMarketYourGramText("0.000"), "0");
   });
 
   it("UI: no generic clock, bold compact header, swipeable real slides, search hides them", () => {
@@ -103,7 +113,9 @@ describe("telegram market banner", () => {
     assert.match(ui, /data-testid="ton-market-header"/);
     assert.match(ui, /font-black tracking-\[0\.08em\][^>]*>MARKET</);
     assert.match(ui, /TON COINS · CHARTS · BUY\/SELL/);
-    assert.match(ui, /tonMarketGramCoin\(feed\?\.coins \?\? \[\], feed\)/);
+    assert.match(ui, /tonMarketYourGramText\(proven\?\.gramBalance\)/);
+    assert.match(ui, />YOUR GRAM</);
+    assert.doesNotMatch(ui, /tonMarketGramCoin/);
     assert.match(ui, /data-testid="ton-market-gram-chip"/);
     // Carousel: manual snap swipe, dots, reduced motion, no auto-advance/storage/tracking.
     const carousel = ui.slice(ui.indexOf("function TonMarketCarousel"), ui.indexOf("function TonMarketDivider"));

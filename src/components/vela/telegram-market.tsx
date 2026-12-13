@@ -26,7 +26,7 @@ import {
   telegramMarketUrl,
   tonHomeMarketRows,
   tonMarketBannerCoin,
-  tonMarketGramCoin,
+  tonMarketYourGramText,
   unpinnedJettonCheckAddress,
   forgetProvenTonBalances,
   provenTonBalances,
@@ -332,7 +332,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   // TON tab only, from this same loaded feed; searching, stale and
   // unavailable states get no banner (lib/telegram/market.ts).
   const banner = network === "ton" ? tonMarketBannerCoin(feed?.coins ?? [], feed, query) : null;
-  const gram = network === "ton" ? tonMarketGramCoin(feed?.coins ?? [], feed) : null;
+  // Header chip: your actual GRAM, proven only — never the price (that is
+  // on the GRAM row), never a fake zero. Unknown hides the chip.
+  const yourGram = tonMarketYourGramText(proven?.gramBalance);
   // TON X-ray exactly as More opens it: dynamic on tap only, so key-handling
   // code stays out of the startup graph; locked wallets get the read-only page.
   const openTonXray = () => void (async () => {
@@ -379,10 +381,10 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
               <h1 className="text-[28px] leading-none font-black tracking-[0.08em] text-white">MARKET</h1>
               <p className="mt-1 truncate text-[13px] font-black tracking-wide text-[#e0b86a]">TON COINS · CHARTS · BUY/SELL</p>
             </div>
-            {gram ? (
-              <div data-testid="ton-market-gram-chip" className="shrink-0 rounded-2xl border border-[#e0b86a]/60 bg-black/50 px-3 py-1.5 text-right">
-                <span className="block text-[10px] font-black tracking-[0.2em] text-[#e0b86a]">GRAM</span>
-                <span className="block text-lg leading-tight font-black text-white tabular-nums">{telegramPriceText(gram.priceUsd)}</span>
+            {yourGram !== null ? (
+              <div data-testid="ton-market-gram-chip" className="min-w-0 max-w-[56%] shrink-0 rounded-2xl border border-[#e0b86a]/60 bg-black/50 px-3 py-1.5 text-right">
+                <span className="block text-[10px] font-black tracking-[0.14em] text-[#e0b86a]">YOUR GRAM</span>
+                <span className={`block leading-tight font-black whitespace-nowrap text-white tabular-nums ${yourGram.length <= 9 ? "text-lg" : yourGram.length <= 13 ? "text-base" : yourGram.length <= 17 ? "text-sm" : yourGram.length <= 21 ? "text-xs" : "text-[10px]"}`}>{yourGram}</span>
               </div>
             ) : null}
           </div>

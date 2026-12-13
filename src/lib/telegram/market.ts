@@ -408,18 +408,22 @@ export function tonMarketBannerCoin(
 }
 
 /**
- * GRAM for the Market header chip, or null: the native row rebuilt through
- * telegramMarketCoins from the feed already loaded, fresh only, with a
- * real positive finite price. Stale, unavailable, missing or broken
- * prices hide the chip — never an invented or out-of-date number.
+ * The Market header chip's amount, or null (Joe, 2026-12-13: the GRAM
+ * price there looked like a balance — the price already sits on the GRAM
+ * row). Only Home's proven same-wallet GRAM balance may be handed in
+ * (provenTonBalances above), so Market-first, locked and another wallet
+ * arrive as null and the chip hides: no fake zero, no price fallback, and
+ * no new read. A proven zero is real and shows 0. String work only, never
+ * a float: the exact digits keep their value, with commas added and
+ * padding zeros dropped, so 0.000000001 never rounds away.
  */
-export function tonMarketGramCoin(
-  coins: readonly MarketCoin[],
-  feed: { stale?: boolean; unavailable?: boolean } | null,
-): MarketCoin | null {
-  if (!feed || feed.stale || feed.unavailable) return null;
-  const gram = telegramMarketCoins(coins, "ton").find((c) => c.native);
-  return gram && gram.priceUsd !== null && Number.isFinite(gram.priceUsd) && gram.priceUsd > 0 ? gram : null;
+export function tonMarketYourGramText(balance: string | null | undefined): string | null {
+  if (typeof balance !== "string" || !/^\d{1,12}(\.\d{1,9})?$/.test(balance)) return null;
+  const [whole = "0", fraction = ""] = balance.split(".");
+  const digits = whole.replace(/^0+(?=\d)/, "");
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  const rest = fraction.replace(/0+$/, "");
+  return rest ? `${grouped}.${rest}` : grouped;
 }
 
 /** Rows on TON Home: GRAM plus all eight tradable jettons, exactly nine — the whole tradable list, nothing else. */
