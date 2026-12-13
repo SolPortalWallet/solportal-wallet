@@ -13,14 +13,14 @@ import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 const DUMMY = "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j";
 
 describe("DeDust payloads, byte-identical to @dedust/sdk 0.8.7", () => {
-  it("native vault swap: 1 TON, limit 772552", () => {
+  it("native vault swap: 1 GRAM, limit 772552", () => {
     const { body } = dedustSwapBody(ton, ton.Address.parse(DUMMY), USDT, {
       direction: "TON_TO_JETTON", amountIn: 1_000_000_000n, minimumOut: 772_552n, queryId: 12345n, deadline: 2_000_000_000,
     });
     assert.equal(body.hash().toString("hex"), "454da6ae47e9e357067e877cdc6add3f774841dec5ee5161f007fee6bc6eb943");
     assert.equal(body.toBoc().toString("base64"), "te6cckEBAgEAYQABa+oGGF0AAAAAAAAwOUO5rKAIAHy/+VG7+ebYbZP+jeYqxVVqNzIpCLWthNl7zJOrFKsQMLychAEAS3c1lACAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAhwg8qoQ==");
   });
-  it("jetton forward and full TEP-74: 10 USDT, limit 12.5 TON, 0.25 TON forwarded", () => {
+  it("jetton forward and full TEP-74: 10 USDT, limit 12.5 GRAM, 0.25 GRAM forwarded", () => {
     const { body, forward } = dedustSwapBody(ton, ton.Address.parse(DUMMY), USDT, {
       direction: "JETTON_TO_TON", amountIn: 10_000_000n, minimumOut: 12_500_000_000n, queryId: 12345n, deadline: 2_000_000_000,
     });
@@ -49,7 +49,7 @@ describe("DeDust trade signer", () => {
     return ton.loadMessageRelaxed(body.loadRef().beginParse());
   };
 
-  it("native: pinned vault, amount + 0.25 TON, bounce, own recipient, signer-recomputed minimum", async () => {
+  it("native: pinned vault, amount + 0.25 GRAM, bounce, own recipient, signer-recomputed minimum", async () => {
     const s = await signDedustTradeWithKey(key, base);
     assert.equal(s.destination, DEDUST_NATIVE_VAULT);
     assert.equal(s.valueNano, "1250000000");
@@ -76,7 +76,7 @@ describe("DeDust trade signer", () => {
     assert.ok(ton.Cell.fromBase64(s.estimateBody).beginParse().loadBuffer(64).every((x) => x === 0));
   });
 
-  it("jetton: own locally derived USDT wallet, 0.3 TON attach, pinned USDT vault in the TEP-74 body", async () => {
+  it("jetton: own locally derived USDT wallet, 0.3 GRAM attach, pinned USDT vault in the TEP-74 body", async () => {
     const own = (await tonConnectAccountWithKey(key)).friendly;
     const s = await signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 10_000_000n, estimatedOut: 12_852_931_825n });
     assert.equal(s.destination, deriveUsdtJettonWallet(ton, ton.Address.parse(own)).toString());
@@ -112,14 +112,14 @@ describe("DeDust trade signer", () => {
 
   it("caps exact in the signer, +1 refused both directions; gas stays inside send caps", async () => {
     assert.ok((await signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_000n })).boc);
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 TON/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 GRAM/);
     assert.ok((await signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 25_000_000n, estimatedOut: 30_000_000_000n })).boc);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 25_000_001n, estimatedOut: 30_000_000_000n }), /25 USDT/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 0n }), /above zero/);
   });
 
   it("refuses bad direction, slippage over 1%, zero/huge estimate, dead or far deadline, bad query", async () => {
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "USDT_TO_SOL" as never }), /Only TON with USDT/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "USDT_TO_SOL" as never }), /Only GRAM with USDT/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, slippageBps: 101 }), /slippage/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, slippageBps: 50.5 }), /slippage/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, estimatedOut: 0n }), /Bad quote/);

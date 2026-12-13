@@ -107,7 +107,7 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
     assert.equal(await codeOf(decodeTonConnectMessages([
       { address: OTHER, amountNano: 40n * TON, payload: null },
       { address: OTHER, amountNano: 40n * TON, payload: null },
-    ], ctx)), 400, "80 TON split in two");
+    ], ctx)), 400, "80 GRAM split in two");
     assert.equal(await codeOf(decodeTonConnectMessages([
       { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
       { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },

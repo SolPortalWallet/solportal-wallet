@@ -42,7 +42,7 @@ describe("TON Connect execution", () => {
     await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: fakeApi({ outcome: "rejected" }).api, sign, nowSeconds: () => 1000 }), /refused/);
     await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: fakeApi({ state: "frozen" }).api, sign, nowSeconds: () => 1000 }), /frozen/);
     const short = fakeApi({ balance: "1000000000" });
-    await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: short.api, sign, nowSeconds: () => 1000 }), /Not enough TON/);
+    await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: short.api, sign, nowSeconds: () => 1000 }), /Not enough GRAM/);
     assert.deepEqual(short.calls, ["state"], "nothing signed or broadcast");
     const wild = fakeApi({ fee: "500000000" });
     await assert.rejects(executeTonConnectTx({ tonAddress: OWN, request, decoded }, { api: wild.api, sign, nowSeconds: () => 1000 }), /fee is unusually high/);

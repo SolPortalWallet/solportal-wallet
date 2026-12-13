@@ -301,7 +301,7 @@ export type TonJettonArgs = {
 
 /**
  * Sign one TEP-74 jetton transfer. The signer fixes what callers must not raise: the
- * 50 USDT cap, 0.1 TON attached gas, bounce=true (the jetton wallet is a custom-logic
+ * 50 USDT cap, 0.1 GRAM attached gas, bounce=true (the jetton wallet is a custom-logic
  * contract), 1 nanoton forward so the recipient gets the notification/memo, excesses
  * back to this wallet, no custom payload. Native sending above is untouched.
  */
@@ -460,7 +460,7 @@ export function dedustSwapBody(ton: typeof import("@ton/core"), own: InstanceTyp
 export async function signDedustTradeWithKey(privateKey: Uint8Array, args: DedustTradeArgs): Promise<SignedDedustTrade> {
   const entry = tradableJetton(args.jettonId);
   if (!entry || (args.direction !== "TON_TO_JETTON" && args.direction !== "JETTON_TO_TON"))
-    throw new Error("Only TON with USDT, NOT or DOGS trades are available. Nothing was sent.");
+    throw new Error("Only GRAM with USDT, NOT or DOGS trades are available. Nothing was sent.");
   assertDedustTradeCap(entry, args.direction, args.amountIn);
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
@@ -666,16 +666,16 @@ export type DecodedTonConnectMessage = {
 };
 
 /**
- * Connect USDT TON caps, per message, on top of the 75 TON / 50 USDT batch caps. A plain
- * TEP-74 transfer attaches about 0.1 TON (the official example; this wallet's own USDT
- * send fixes 0.1) and forwards a notification amount around 0.02 TON or less to the
- * recipient. Without these, "1 USDT" could carry 75 TON with nearly all of it forwarded
- * to the recipient as a payment dressed as gas. 1 TON attached / 0.2 TON forwarded is
+ * Connect USDT TON caps, per message, on top of the 75 GRAM / 50 USDT batch caps. A plain
+ * TEP-74 transfer attaches about 0.1 GRAM (the official example; this wallet's own USDT
+ * send fixes 0.1) and forwards a notification amount around 0.02 GRAM or less to the
+ * recipient. Without these, "1 USDT" could carry 75 GRAM with nearly all of it forwarded
+ * to the recipient as a payment dressed as gas. 1 GRAM attached / 0.2 GRAM forwarded is
  * generous headroom for a comment-only transfer (DEX and custom payloads are refused
  * outright); an app that needs more is not asking for a plain USDT transfer.
  */
-export const TON_CONNECT_USDT_ATTACHED_CAP_NANO = 1_000_000_000n; // 1 TON per USDT message
-export const TON_CONNECT_USDT_FORWARD_CAP_NANO = 200_000_000n; // 0.2 TON forwarded to the recipient
+export const TON_CONNECT_USDT_ATTACHED_CAP_NANO = 1_000_000_000n; // 1 GRAM per USDT message
+export const TON_CONNECT_USDT_FORWARD_CAP_NANO = 200_000_000n; // 0.2 GRAM forwarded to the recipient
 
 function parseFriendlyWc0(ton: TonCore, value: string) {
   if (typeof value !== "string" || value.trim().length !== 48)
@@ -698,7 +698,7 @@ type TonSlice = ReturnType<InstanceType<TonCore["Cell"]>["beginParse"]>;
  * legacy v1 0x25938561 (docs.ston.fi router reference), checked 2026-12-11.
  */
 const DEX_SWAP_OPS = new Set([0xea06185d, 0xe3a0d482, 0x6664de2a, 0x25938561]);
-const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign DEX swaps for apps. Plain TON, comments and USDT transfers only.");
+const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign DEX swaps for apps. Plain GRAM, comments and USDT transfers only.");
 
 /**
  * A BoC must be exactly the bytes its own header declares. @ton/core silently ignores
@@ -815,7 +815,7 @@ function refuseNftTransfer(slice: TonSlice): never {
   } catch {
     throw tonConnectPolicyError(1, "That NFT transfer couldn't be read.");
   }
-  throw tonConnectPolicyError(400, "SolPortal beta doesn't sign NFT transfers. Plain TON, comments and USDT transfers only.");
+  throw tonConnectPolicyError(400, "SolPortal beta doesn't sign NFT transfers. Plain GRAM, comments and USDT transfers only.");
 }
 
 async function decodeMessages(
@@ -863,7 +863,7 @@ async function decodeMessages(
     if (DEX_SWAP_OPS.has(op)) throw dexRefusal();
     if (op === 0x5fcc3d14) refuseNftTransfer(slice);
     if (op !== 0x0f8a7ea5)
-      throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads. Plain TON, comments and USDT transfers only.");
+      throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads. Plain GRAM, comments and USDT transfers only.");
     // TEP-74 transfer, and only to THIS wallet's locally derived USDT jetton wallet
     // (above). The amounts, recipient, response address and caps below are all still
     // checked here too.
@@ -895,11 +895,11 @@ async function decodeMessages(
     if (recipient.workChain !== 0) throw tonConnectPolicyError(400, "SolPortal beta signs regular TON addresses (workchain 0) only.");
     if (recipient.equals(own)) throw tonConnectPolicyError(1, "That USDT transfer sends to this wallet itself.");
     if (!response.equals(own)) throw tonConnectPolicyError(400, "That USDT transfer sends the leftover gas somewhere else, so SolPortal won't sign it.");
-    if (forwardNano > m.amountNano) throw tonConnectPolicyError(1, "That USDT transfer forwards more TON than it carries.");
+    if (forwardNano > m.amountNano) throw tonConnectPolicyError(1, "That USDT transfer forwards more GRAM than it carries.");
     if (m.amountNano > TON_CONNECT_USDT_ATTACHED_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 1 TON attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
+      throw tonConnectPolicyError(400, "Beta cap: up to 1 GRAM attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
     if (forwardNano > TON_CONNECT_USDT_FORWARD_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 0.2 TON forwarded to the USDT recipient. Forwarded TON is a payment to them, not refundable gas.");
+      throw tonConnectPolicyError(400, "Beta cap: up to 0.2 GRAM forwarded to the USDT recipient. Forwarded GRAM is a payment to them, not refundable gas.");
     return {
       ...base, kind: "usdt" as const, comment,
       usdt: { units, recipient: recipient.toString({ bounceable: false, testOnly: false }), forwardNano, response: ctx.ownAddress },
@@ -908,7 +908,7 @@ async function decodeMessages(
   });
   // Batch caps on the SUMS, so splitting a send across messages buys nothing. Fees are on
   // top of the TON total, exactly as in a plain send.
-  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(400, `Beta cap: up to ${TON_SEND_CAP_TON} TON in total per transaction.`);
+  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(400, `Beta cap: up to ${TON_SEND_CAP_TON} GRAM in total per transaction.`);
   if (totalUsdt > USDT_SEND_CAP_UNITS) throw tonConnectPolicyError(400, `Beta cap: up to ${USDT_SEND_CAP} USDT in total per transaction.`);
   return out;
 }

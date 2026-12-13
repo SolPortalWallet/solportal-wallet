@@ -57,7 +57,7 @@ export function TonConnectApps({ solAddress, tonAddress }: { solAddress: string;
           </li>
         ))}
       </ul>
-      <p className="mt-2 text-xs text-pretty text-muted">Apps can ask for transactions; each one still needs your approval. Beta caps: 75 TON and 50 USDT per transaction.</p>
+      <p className="mt-2 text-xs text-pretty text-muted">Apps can ask for transactions; each one still needs your approval. Beta caps: 75 GRAM and 50 USDT per transaction.</p>
     </div>
   );
 }

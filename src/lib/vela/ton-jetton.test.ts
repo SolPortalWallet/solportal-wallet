@@ -23,7 +23,7 @@ describe("USDT policy", () => {
     assert.equal(formatUsdt("12500000"), "12.5");
     assert.equal(formatUsdt("0"), "0");
   });
-  it("needs USDT and 0.15 TON gas+fee", () => {
+  it("needs USDT and 0.15 GRAM gas+fee", () => {
     assert.equal(usdtBalanceCheck(10n, 9n, 10n ** 12n).ok, false);
     assert.equal(usdtBalanceCheck(10n, 10n, 149_999_999n).ok, false);
     assert.equal(usdtBalanceCheck(10n, 10n, 150_000_000n).ok, true);
@@ -79,7 +79,7 @@ describe("USDT signer", () => {
     await assert.rejects(signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS + 1n }), /50 USDT/);
     assert.ok((await signTonJettonWithKey(key, { ...base, amountUnits: USDT_SEND_CAP_UNITS })).boc);
   });
-  it("TEP-74 body decodes back: op, query, units, dest, own response, no custom, 1 nanoton forward, comment ref; bounce true, 0.1 TON", async () => {
+  it("TEP-74 body decodes back: op, query, units, dest, own response, no custom, 1 nanoton forward, comment ref; bounce true, 0.1 GRAM", async () => {
     const s = await signTonJettonWithKey(key, base);
     const ext = loadMessage(Cell.fromBase64(s.boc).beginParse());
     assert.equal(ext.info.type, "external-in");
@@ -214,7 +214,7 @@ describe("executeUsdtTransfer", () => {
     const low = harness({ usdt: () => ({ jettonWallet: JW, units: "1", deployed: true }) });
     await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, low.deps), /Not enough USDT/);
     const gas = harness({ state: () => ({ ...STATE, balanceNano: "100000000" }) });
-    await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, gas.deps), /0\.15 TON/);
+    await assert.rejects(executeUsdtTransfer({ from: FROM, destination: DEST, amountUnits: 12_500_000n }, gas.deps), /0\.15 GRAM/);
     assert.equal(low.count("broadcast") + gas.count("broadcast"), 0);
   });
 });

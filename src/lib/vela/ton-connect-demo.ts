@@ -57,10 +57,10 @@ export function tonDemoConnectorOptions() {
   };
 }
 
-/** The tiny test amount: 0.01 TON, as a nanotons string (the protocol's amount shape). */
+/** The tiny test amount: 0.01 GRAM, as a nanotons string (the protocol's amount shape). */
 export const TON_DEMO_TINY_NANO = "10000000";
 /**
- * The over-cap test: 76 TON to the connected wallet itself. The wallet's beta cap is 75 TON
+ * The over-cap test: 76 GRAM to the connected wallet itself. The wallet's beta cap is 75 GRAM
  * in total (enforced in its signer), so this must be refused before any approval sheet. A
  * test pins it above the real cap constant, so a future cap change breaks the test instead
  * of silently turning this into an approvable send.

@@ -33,7 +33,7 @@ import { tonContactFor, type TonContact } from "@/lib/vela/ton-contacts";
 
 /** The address is derived by SolPortal (m/44'/607'/0', wallet v4R2), which not every TON wallet uses. */
 export const TON_OWN_ADDRESS_NOTE =
-  "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive TON here using the address above.";
+  "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive GRAM here using the address above.";
 
 /** Telegram TON Home's gold actions: brand gold, black label and icon. */
 function TonPrimaryButton({ className, compact = false, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { compact?: boolean }) {
@@ -48,7 +48,7 @@ function TonPrimaryButton({ className, compact = false, ...props }: ButtonHTMLAt
 
 /**
  * Home inside Telegram (Telegram mode): TON-first. The wallet's TON address from its recovery
- * phrase, its TON balance, Send (75 TON beta cap), Receive (QR + copy) and recent TON history. Solana and
+ * phrase, its TON balance, Send (75 GRAM beta cap), Receive (QR + copy) and recent TON history. Solana and
  * Recovery & security live in More, not on this front page; no Solana dapp or portfolio UI appears here, and the highlights are TON-first only (lib/telegram/banners.ts).
  * The balance sits on the same engraved card as the web Home, in the card style the user already
  * picked there (one pick in the store, shared by every balance card; the card's palette button
@@ -137,7 +137,7 @@ export function TonHome() {
   const usdtWallet = usdt?.key === key ? usdt.wallet : undefined;
   const loading = Boolean(ton) && (bal === undefined || txs === undefined);
 
-  const tonAmount = bal === undefined ? "…" : bal === null ? "— TON" : `${bal} TON`;
+  const tonAmount = bal === undefined ? "…" : bal === null ? "— GRAM" : `${bal} GRAM`;
   // Wallet-value graph for the card; no address (locked, private key) means no fetch.
   const graph = useTonBalanceGraph(ton, String(refresh));
   const amount = graph.valueUsd !== null ? formatUsd(graph.valueUsd) : tonAmount;
@@ -207,7 +207,7 @@ export function TonHome() {
       ) : (
         <>
           <BalanceCard
-            label="TON · real TON · sends are final"
+            label="TON · real GRAM · sends are final"
             address={ton}
             onCopy={copy}
             copyLabel="Copy TON address"
@@ -250,7 +250,7 @@ export function TonHome() {
               <ArrowDownLeft className="mr-1 size-4" aria-hidden /> Receive
             </TonPrimaryButton>
             <TonPrimaryButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-2 text-sm whitespace-nowrap">
-              <Repeat className="mr-1 size-4" aria-hidden /> SOL → TON
+              <Repeat className="mr-1 size-4" aria-hidden /> SOL → GRAM
             </TonPrimaryButton>
           </div>
 
@@ -295,7 +295,7 @@ export function TonHome() {
           {verifiedLaunch ? (
             <div className="mt-2">
               <TonPrimaryButton onClick={() => setTrading("usdt")} data-testid="ton-trade-entry">
-                <Repeat className="mr-1 size-4" aria-hidden /> Trade TON ↔ USDT · NOT · DOGS
+                <Repeat className="mr-1 size-4" aria-hidden /> Trade GRAM ↔ USDT · NOT · DOGS
               </TonPrimaryButton>
             </div>
           ) : null}
@@ -338,7 +338,7 @@ export function TonHome() {
           </ul>
 
           {sending ? (
-            <Overlay label="Send TON" surface="plain" onClose={() => setSending(false)}>
+            <Overlay label="Send GRAM" surface="plain" onClose={() => setSending(false)}>
               <TonSendPanel from={ton!} onDone={refreshHome} />
             </Overlay>
           ) : null}
@@ -348,12 +348,12 @@ export function TonHome() {
             </Overlay>
           ) : null}
           {trading && verifiedLaunch ? (
-            <Overlay label="Trade TON jettons" surface="plain" onClose={() => setTrading(null)}>
+            <Overlay label="Trade GRAM and jettons" surface="plain" onClose={() => setTrading(null)}>
               <TonTradePanel key={trading} from={ton!} initialJettonId={trading} onDone={refreshHome} />
             </Overlay>
           ) : null}
           {receiving ? (
-            <Overlay label="Receive TON" surface="plain" onClose={() => setReceiving(false)}>
+            <Overlay label="Receive GRAM" surface="plain" onClose={() => setReceiving(false)}>
               <ReceivePanel solAddress={solAddress} onCopySol={copy} chains={["ton"]} initial="ton" />
             </Overlay>
           ) : null}
@@ -385,7 +385,7 @@ export function TonHome() {
 
 function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
   const contact = tonContactFor(contacts, tx.counterparty);
-  const label = tx.direction === "in" ? "Received TON" : tx.direction === "out" ? "Sent TON" : "Other TON activity";
+  const label = tx.direction === "in" ? "Received GRAM" : tx.direction === "out" ? "Sent GRAM" : "Other TON activity";
   const sign = tx.direction === "in" ? "+" : tx.direction === "out" ? "−" : "";
   const Icon = tx.direction === "in" ? ArrowDownLeft : ArrowUpRight;
   const when = new Date(tx.utime * 1000).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -404,14 +404,14 @@ function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
           <span className="min-w-0">
             <span className="block text-sm font-extrabold">{label}{contact ? ` · ${contact.name}` : ""}</span>
             <span className="block text-xs text-muted">
-              {when}{tx.feeNano !== "0" ? ` · fee ${formatTon(tx.feeNano)} TON` : ""}
+              {when}{tx.feeNano !== "0" ? ` · fee ${formatTon(tx.feeNano)} GRAM` : ""}
               {tx.direction === "out" && !tx.counterparty ? " · multiple or unknown recipients" : ""}
             </span>
             {tx.counterparty ? <span className="block font-mono text-[10px] break-all text-muted">{tx.counterparty}</span> : null}
           </span>
         </span>
         <span className={`shrink-0 text-sm font-semibold tabular-nums ${tx.direction === "in" ? "text-[#5fd4c4]" : ""}`}>
-          {tx.direction === "other" ? "" : `${sign}${formatTon(tx.amountNano)} TON`}
+          {tx.direction === "other" ? "" : `${sign}${formatTon(tx.amountNano)} GRAM`}
         </span>
       </a>
     </li>

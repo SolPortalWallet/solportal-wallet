@@ -158,7 +158,7 @@ function TelegramMarket({ network, embedded = false }: { network: TelegramMarket
           <IconTile art="activity" icon={BarChart3} tone="gold" size="lg" />
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-            <p className="text-sm text-muted">TON first. Prices here; trading is on Home.</p>
+            <p className="text-sm text-muted">TON network first. Prices here; trading is on Home.</p>
           </div>
         </div>
       ) : null}

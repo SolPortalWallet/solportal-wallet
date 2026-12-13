@@ -97,7 +97,7 @@ describe("telegram mode visibility", () => {
     assert.ok(!v.tabs.includes("swap") && !v.tabs.includes("explore"));
   });
 
-  it("inside Telegram the in-app Solana features are on: wallet, SOL → TON, swap, stake, cleanup, X-ray, Token Check, Survival Radar", () => {
+  it("inside Telegram the in-app Solana features are on: wallet, SOL → GRAM, swap, stake, cleanup, X-ray, Token Check, Survival Radar", () => {
     const v = telegramVisibility(true);
     for (const k of ["solanaWallet", "solToTon", "solanaSwap", "solanaStake", "solanaCleanup", "xray", "tokenCheck", "survivalRadar"] as const) {
       assert.equal(v[k], true, k);

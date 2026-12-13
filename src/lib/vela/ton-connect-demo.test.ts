@@ -196,7 +196,7 @@ describe("fixed transactions", () => {
       assert.equal(tx.messages[0]!.amount, kind === "over-cap" ? TON_DEMO_OVER_CAP_NANO : TON_DEMO_TINY_NANO);
       assert.equal(typeof tx.messages[0]!.amount, "string", "nanotons as a string");
     }
-    assert.equal(TON_DEMO_TINY_NANO, "10000000", "0.01 TON");
+    assert.equal(TON_DEMO_TINY_NANO, "10000000", "0.01 GRAM");
     assert.ok(BigInt(TON_DEMO_OVER_CAP_NANO) > TON_SEND_CAP_NANO, "the over-cap test must stay over the real cap");
     const comment = await buildTonDemoTransaction("comment", account.address, NOW);
     const slice = ton.Cell.fromBase64(comment.messages[0]!.payload!).beginParse();

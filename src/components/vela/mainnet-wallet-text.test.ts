@@ -18,7 +18,7 @@ describe("Solana wallet Receive and notes, by mode", () => {
       n.backup,
       "This wallet was imported from a private key, so it has no recovery phrase. Keep that private key backed up somewhere safe. If this device's SolPortal data is cleared, this wallet is removed from this device.",
     );
-    assert.equal(n.beta, "Beta: up to 1 SOL per send and 2 SOL per swap. Swap, SOL → TON and Incinerator use this wallet.");
+    assert.equal(n.beta, "Beta: up to 1 SOL per send and 2 SOL per swap. Swap, SOL → GRAM and Incinerator use this wallet.");
     for (const hidden of ["in-app browser", "site approval", "Practice", "sandbox", "demo", "dApp", "Safari", "TON Home"]) {
       assert.ok(!`${n.backup} ${n.beta}`.includes(hidden), hidden);
     }
@@ -27,7 +27,7 @@ describe("Solana wallet Receive and notes, by mode", () => {
   it("Telegram, phrase wallet: the phrase is the backup, TON receive points at TON Home, still no hidden-feature copy", () => {
     const n = notes(true, true);
     assert.equal(n.backup, "Your recovery phrase is your backup. If this device's SolPortal data is cleared, this wallet is removed from this device.");
-    assert.equal(n.beta, "Beta: up to 1 SOL per send and 2 SOL per swap. Swap, SOL → TON and Incinerator use this wallet. Your TON address is on TON Home.");
+    assert.equal(n.beta, "Beta: up to 1 SOL per send and 2 SOL per swap. Swap, SOL → GRAM and Incinerator use this wallet. Your TON address is on TON Home.");
     for (const hidden of ["in-app browser", "site approval", "Practice", "sandbox", "demo", "dApp", "Safari", "Ethereum", "BNB", "Bitcoin"]) {
       assert.ok(!`${n.backup} ${n.beta}`.includes(hidden), hidden);
     }

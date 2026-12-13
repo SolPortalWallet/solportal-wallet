@@ -78,8 +78,9 @@ export type XchainTarget = {
 const USDT_ICON = "/tokens/usdt.webp";
 
 export const XCHAIN_TARGETS: Record<XchainTargetId, XchainTarget> = {
-  "ton.gram": { id: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram", icon: null, aliases: ["gram"], native: true },
-  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "TON", name: "Toncoin", icon: "/tokens/ton.svg", aliases: ["ton", "toncoin"], native: true },
+  "ton.gram": { id: "ton.gram", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/ton.svg", aliases: ["gram", "ton", "toncoin"], native: true },
+  // Same native coin as ton.gram (Toncoin renamed Gram/GRAM 2026-06-15; blockchain stays TON). Internal Instaswap id unchanged, display GRAM, and display lists below hide this duplicate.
+  "ton.ton": { id: "ton.ton", chain: "ton", symbol: "GRAM", name: "Gram", icon: "/tokens/ton.svg", aliases: ["gram", "ton", "toncoin"], native: true },
   "ton.usdt": { id: "ton.usdt", chain: "ton", symbol: "USDT", name: "Tether USD on TON", icon: USDT_ICON, aliases: ["usdt", "tether", "usdt on ton", "usdt ton"], native: false },
   "eth.eth": { id: "eth.eth", chain: "eth", symbol: "ETH", name: "Ether", icon: "/tokens/eth.webp", aliases: ["eth", "ether", "ethereum"], native: true },
   "eth.usdc": { id: "eth.usdc", chain: "eth", symbol: "USDC", name: "USD Coin on Ethereum", icon: null, aliases: ["usdc", "usd coin", "ethereum", "usdc on ethereum", "usdc eth"], native: false },
@@ -241,6 +242,7 @@ export function resolveXchainTo(raw: string, allowedIds: Set<string> | null): st
 /** Symbol for a stored target id ("eth.pepe" -> "PEPE"; old local swaps carry none: GRAM). */
 export function targetSymbol(id: unknown): string {
   if (typeof id !== "string") return "GRAM";
+  if (id === "ton.ton") return "GRAM"; // internal id, renamed coin
   const sym = id.split(".")[1];
   return sym ? sym.toUpperCase() : "GRAM";
 }
@@ -258,7 +260,7 @@ export function targetLabel(id: unknown): string {
 
 /** Targets of one network, in whitelist order. */
 export function targetsOnChain(chain: XchainChainId): XchainTarget[] {
-  return XCHAIN_TARGET_IDS.filter((id) => XCHAIN_TARGETS[id].chain === chain).map((id) => XCHAIN_TARGETS[id]);
+  return XCHAIN_TARGET_IDS.filter((id) => id !== "ton.ton" && XCHAIN_TARGETS[id].chain === chain).map((id) => XCHAIN_TARGETS[id]); // one native GRAM row, never GRAM+TON
 }
 
 function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTarget[] {
@@ -266,6 +268,7 @@ function matchCoins(query: string, pick: (t: XchainTarget) => boolean): XchainTa
   if (q.length < 2) return [];
   const scored: Array<{ t: XchainTarget; score: number }> = [];
   for (const id of XCHAIN_TARGET_IDS) {
+    if (id === "ton.ton") continue; // duplicate native id; ton.gram is the displayed GRAM row
     const t = XCHAIN_TARGETS[id];
     if (!pick(t)) continue;
     const words = [t.symbol.toLowerCase(), t.name.toLowerCase(), ...t.aliases];

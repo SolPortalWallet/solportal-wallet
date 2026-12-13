@@ -47,7 +47,7 @@ export function cardSkinAfterArtError(skin: CardSkin, failedSrc: string | null):
 
 /**
  * Pure rule: how big a balance may be set on the card. The card's number is 38px, which fits a
- * short USD total, but a coin balance can carry 9 decimals ("0.001482482 TON", or more whole
+ * short USD total, but a coin balance can carry 9 decimals ("0.001482482 GRAM", or more whole
  * coins in front). Long balances step down instead of being cut off, so every digit the chain
  * reported stays on the card; nothing is rounded here.
  */

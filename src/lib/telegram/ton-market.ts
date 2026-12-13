@@ -188,7 +188,7 @@ export function telegramTonMarketCoins(native: MarketCoin | null, jettons: reado
   });
   const head =
     native && native.network === "ton" && native.native && native.xchainTarget === "ton.ton"
-      ? [{ ...native, xchainTarget: null, poolAddress: nativePoolAddress }]
+      ? [{ ...native, symbol: "GRAM", name: "Gram", xchainTarget: null, poolAddress: nativePoolAddress }] // native identity only; jettons keep feed symbol
       : [];
   return [...head, ...rows].slice(0, TON_MARKET_LIMIT);
 }

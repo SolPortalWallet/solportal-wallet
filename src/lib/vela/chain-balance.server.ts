@@ -22,7 +22,7 @@ import { parseToncenterBalance } from "@/lib/vela/ton-parse";
 export const BALANCE_CHAINS = ["eth", "bsc", "btc", "ton"] as const;
 export type BalanceChain = (typeof BALANCE_CHAINS)[number];
 
-const SYMBOL: Record<BalanceChain, string> = { eth: "ETH", bsc: "BNB", btc: "BTC", ton: "TON" };
+const SYMBOL: Record<BalanceChain, string> = { eth: "ETH", bsc: "BNB", btc: "BTC", ton: "GRAM" }; // coin renamed Gram/GRAM 2026-06-15; chain id stays "ton"
 const DECIMALS: Record<BalanceChain, number> = { eth: 18, bsc: 18, btc: 8, ton: 9 };
 const TIMEOUT_MS = 6_000;
 const CACHE_MS = 30_000;
@@ -121,7 +121,7 @@ export async function handleChainBalance(request: Request, deps: Deps = {}): Pro
   if (!rate.ok) return json({ chain, symbol: SYMBOL[chain], balance: null, at: now } satisfies BalanceReply, 200);
   // TON Home fires balance + history + USDT + jettons at once against
   // Toncenter's ~1 rps anonymous tier, and this was the one read with no
-  // retry at all (phone, 2026-12-12: "— TON" over a loading graph while
+  // retry at all (phone, 2026-12-12: "— GRAM" over a loading graph while
   // USDT had already landed). Read-only, so the shared paced bounded retry
   // is safe; the graph route passes its own paced fetch into
   // fetchNativeUnits directly and never comes through here. 8 s stays

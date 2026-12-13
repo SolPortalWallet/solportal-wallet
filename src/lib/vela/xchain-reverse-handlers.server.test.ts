@@ -100,7 +100,7 @@ describe("reverse xchain handlers", () => {
     assert.equal(calls.length, 0, "nothing reached Instaswap");
   });
 
-  it("quote: over the 75 TON cap and excess precision never leave the server", async () => {
+  it("quote: over the 75 GRAM cap and excess precision never leave the server", async () => {
     const { calls, f } = happy();
     for (const amount of ["75.000000001", "100", "1.0000000001", "0"]) {
       setRateStore(new MemoryRateStore());
@@ -114,7 +114,7 @@ describe("reverse xchain handlers", () => {
     const res = await handleQuote(post("/api/xchain/quote", { ...ROUTE, amount: "1" }), { fetch: small.f, env, now: NOW });
     assert.equal(res.status, 422);
     assert.deepEqual(await res.json(), {
-      error: "That amount is too small for this route. Minimum for this route is about 13.5000 TON.",
+      error: "That amount is too small for this route. Minimum for this route is about 13.5000 GRAM.",
       reason: "minimum", minAmountTon: 13.5, minAmountUsd: 10.2,
     });
     const busy = upstream({ "/quote-lite": (_b, n) => (n === 1 ? { status: 503, json: { error: "Route is temporarily busy.", reason: "route_busy_upstream" } } : { json: QUOTE }) });
@@ -123,7 +123,7 @@ describe("reverse xchain handlers", () => {
     assert.equal(busy.calls.length, 2);
   });
 
-  it("caches never cross directions: 1 SOL forward and 1 TON reverse are two quotes", async () => {
+  it("caches never cross directions: 1 SOL forward and 1 GRAM reverse are two quotes", async () => {
     const { calls, f } = upstream({
       "/quote-lite": (b) => ({ json: b?.from === "ton.ton" ? { ...QUOTE, estimatedOut: 0.013 } : { ...QUOTE, estimatedOut: 75.2, minMaxInfo: { minimum: 0.17 } } }),
     });
@@ -169,7 +169,7 @@ describe("reverse xchain handlers", () => {
       const body = await res.json();
       assert.equal(body.reason, reason);
       if (reason === "minimum") assert.equal(body.minAmountTon, 13.5);
-      if (reason === "fee_too_high") assert.match(body.error, /of your TON/);
+      if (reason === "fee_too_high") assert.match(body.error, /of your GRAM/);
       assert.ok(!calls.some((c) => c.url.endsWith("/swap-lite")), reason);
     }
   });

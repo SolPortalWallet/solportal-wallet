@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * The one reverse route, ton.ton -> sol.sol: pure rules, Telegram allowed set, ledger coin
- * separation and the browser API. Order/status fixtures mirror the real unfunded 50 TON order
+ * separation and the browser API. Order/status fixtures mirror the real unfunded 50 GRAM order
  * verified before this was built (fresh UQ deposit, every memo null, no recipient or route
  * echo in swap-lite, recipient and assets only in the owner-token status read).
  */
@@ -107,10 +107,10 @@ describe("reverse quote", () => {
 
   it("minimum / no-route failures carry TON copy and fields; busy is never relabelled", () => {
     assert.deepEqual(classifyTonQuoteFailure("1", 200, { estimatedOut: 0, minMaxInfo: { minimum: 13.50001, minimumUsd: 10.2 } }), {
-      error: "That amount is too small for this route. Minimum for this route is about 13.5001 TON.",
+      error: "That amount is too small for this route. Minimum for this route is about 13.5001 GRAM.",
       reason: "minimum", minAmountTon: 13.50001, minAmountUsd: 10.2,
     });
-    assert.match(classifyTonQuoteFailure("1", 200, { minMaxInfo: { minimum: 90 } })!.error, /over SolPortal's 75 TON beta limit/);
+    assert.match(classifyTonQuoteFailure("1", 200, { minMaxInfo: { minimum: 90 } })!.error, /over SolPortal's 75 GRAM beta limit/);
     assert.equal(classifyTonQuoteFailure("1", 404, { error: "No route found", reason: "no_route" })!.reason, "no_route");
     assert.equal(classifyTonQuoteFailure("1", 503, { reason: "route_busy_upstream" }), null);
     assert.equal(classifyTonQuoteFailure("1", 0, null), null);

@@ -17,7 +17,7 @@
  *   priceAt says how fresh it is. YTD over 90 days merges the cached 1-day
  *   series so daily candles do not leave today blank.
  *
- * Bounded at 1,000 TON transactions and 1,000 USDT transfers per range:
+ * Bounded at 1,000 GRAM transactions and 1,000 USDT transfers per range:
  * more is an explicit too_many, never a silently truncated line. A busy
  * wallet under those caps can still sample past the client's 1,000-point
  * limit (a before/after pair per event plus price samples), so points are

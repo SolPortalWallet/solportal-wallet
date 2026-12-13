@@ -70,7 +70,7 @@ async function fixtures() {
 }
 
 describe("TON Connect USDT forward TON (hidden payment)", () => {
-  it("the audit attack is refused in the decoder and the signer: 1 USDT carrying 75 TON", async () => {
+  it("the audit attack is refused in the decoder and the signer: 1 USDT carrying 75 GRAM", async () => {
     const { usdtPayload, ctx, jettonWallet: JETTON_WALLET } = await fixtures();
     const attack = [{ address: JETTON_WALLET, amountNano: 75n * TON, payload: usdtPayload(74n * TON, 1_000_000n) }];
     assert.equal(await codeOf(decodeTonConnectMessages(attack, ctx)), 400);
@@ -79,11 +79,11 @@ describe("TON Connect USDT forward TON (hidden payment)", () => {
       validUntil: Math.floor(Date.now() / 1000) + 120, deploy: false,
     })), 400, "the signer itself, whatever the sheet checked");
     // Each cap on its own: too much attached with a tiny forward, and a forward
-    // over 0.2 TON inside an allowed attachment.
+    // over 0.2 GRAM inside an allowed attachment.
     assert.equal(await codeOf(decodeTonConnectMessages(
-      [{ address: JETTON_WALLET, amountNano: TON + 1n, payload: usdtPayload(1n) }], ctx)), 400, "attached over 1 TON");
+      [{ address: JETTON_WALLET, amountNano: TON + 1n, payload: usdtPayload(1n) }], ctx)), 400, "attached over 1 GRAM");
     assert.equal(await codeOf(decodeTonConnectMessages(
-      [{ address: JETTON_WALLET, amountNano: TON, payload: usdtPayload(200_000_001n) }], ctx)), 400, "forward over 0.2 TON");
+      [{ address: JETTON_WALLET, amountNano: TON, payload: usdtPayload(200_000_001n) }], ctx)), 400, "forward over 0.2 GRAM");
     assert.equal(await codeOf(decodeTonConnectMessages(
       [{ address: JETTON_WALLET, amountNano: 100_000_000n, payload: usdtPayload(200_000_000n) }], ctx)), 1, "forward above attached");
   });
@@ -104,12 +104,12 @@ describe("TON Connect USDT forward TON (hidden payment)", () => {
   it("sheet copy names the forwarded payment and never promises the leftover", () => {
     const lines = usdtTonSheetLines({ attachedNano: 100_000_000n, forwardNano: 20_000_000n, response: RECIPIENT });
     assert.deepEqual(lines, [
-      "0.1 TON attached to your USDT wallet — not all of it is gas.",
-      "0.02 TON of it is forwarded to the USDT recipient and does not come back.",
-      `0.08 TON remains before jetton and network fees; what is left after those fees returns to ${RECIPIENT} (your wallet).`,
+      "0.1 GRAM attached to your USDT wallet — not all of it is gas.",
+      "0.02 GRAM of it is forwarded to the USDT recipient and does not come back.",
+      `0.08 GRAM remains before jetton and network fees; what is left after those fees returns to ${RECIPIENT} (your wallet).`,
     ]);
     assert.ok(!lines.join(" ").includes("leftover back to you"));
     assert.equal(usdtTonSheetLines({ attachedNano: 100_000_000n, forwardNano: 0n, response: RECIPIENT })[1],
-      "0 TON is forwarded to the USDT recipient.");
+      "0 GRAM is forwarded to the USDT recipient.");
   });
 });

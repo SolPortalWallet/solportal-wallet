@@ -1,6 +1,6 @@
 > **Superseded.** #215 shipped Telegram-only TON/USDT trading and the liquid-jettons PR adds NOT/DOGS (id-keyed table in `mainnet-core.ts`, evidence in `docs/ton-jetton-registry.md`). This file is the historical quotes-only record; its caps and status below are stale.
 
-# DeDust TON ↔ USDT — quotes only
+# DeDust GRAM ↔ USDT — quotes only
 
 Status: **quotes only — swapping not enabled.** No signer change, no swap
 message built, no broadcast, no wallet address accepted, no UI entry yet
@@ -13,7 +13,7 @@ parallel jetton/TON Connect work; the API response itself carries
 `POST /api/dedust-quote` with `{ direction: "TON_TO_USDT" | "USDT_TO_TON",
 amountUnits: "<integer elementary units>", slippageBps?: 0..100 }`
 (default 50 = 0.5%, max 100 = 1%). Single-hop, given-in only. Display caps
-reuse the beta caps: ≤75 TON in, ≤50 USDT in.
+reuse the beta caps: ≤75 GRAM in, ≤50 USDT in.
 
 Identity is pinned and derived, never API- or symbol-chosen:
 
@@ -38,7 +38,7 @@ live read-only capture on 2026-12-11 (fixtures in the test file), not guessed.
 1. `get_start_at` is documented but the deployed pool exits 11 for it, so
    readiness/start-time semantics are unresolved for signing.
 2. Gas constants for native/jetton vault swaps are not verified; whether
-   attached gas counts inside the 75 TON cap is undecided (recommendation in
+   attached gas counts inside the 75 GRAM cap is undecided (recommendation in
    research: trade + attached gas ≤75).
 3. No swap payload byte fixtures, no emulation parser/checks, no refund /
    delayed / unknown-outcome confirmation model, no testnet or tiny mainnet
@@ -53,9 +53,9 @@ live read-only capture on 2026-12-11 (fixtures in the test file), not guessed.
 
 ## Phone checklist (when a UI entry lands)
 
-- [ ] Quote 1 TON and 10 USDT in Telegram; amounts, fee, minimum, caps and
+- [ ] Quote 1 GRAM and 10 USDT in Telegram; amounts, fee, minimum, caps and
       "Quotes only — swapping not enabled" all visible, no Swap button.
-- [ ] Over-cap (76 TON / 51 USDT) and >1% slippage refused in plain words.
+- [ ] Over-cap (76 GRAM / 51 USDT) and >1% slippage refused in plain words.
 - [ ] Airplane-mode / slow network: unavailable message, never a stale quote
       presented as fresh; quote visibly expires after 30 s.
 - [ ] No wallet prompt, password, or confirmation sheet appears for a quote.

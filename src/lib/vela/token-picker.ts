@@ -2,7 +2,7 @@
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
-import { TON_ONLY_XCHAIN_ID, matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
+import { TON_ONLY_XCHAIN_ID, XCHAIN_TARGETS, matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
 
 export type PickerToken = {
   mint: string;
@@ -148,8 +148,9 @@ export function pickerRowToToken(row: PickerRow, taken: (key: string) => Token |
 export function tonPickerRows(side: "in" | "out", query: string, tonOnly = false): XchainTarget[] {
   if (side !== "out") return [];
   const rows = matchTonCoins(query);
-  // TON-only (Telegram): native TON itself, never GRAM or USDT on TON.
-  return tonOnly ? rows.filter((row) => row.id === TON_ONLY_XCHAIN_ID) : rows;
+  // TON-only (Telegram): the native coin (GRAM, internal ton.ton), never USDT on TON.
+  // Display lists carry ton.gram as the one native row, so map it to Telegram's id.
+  return tonOnly ? (rows.some((row) => row.native) ? [XCHAIN_TARGETS[TON_ONLY_XCHAIN_ID]] : []) : rows;
 }
 
 /**

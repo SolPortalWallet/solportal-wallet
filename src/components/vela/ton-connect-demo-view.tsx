@@ -21,10 +21,10 @@ const CHALLENGE_KEY = "solportal.ton-demo.proof-payload";
 const errText = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : "Something went wrong.").slice(0, 300);
 
 const TESTS: { kind: TonDemoTxKind; title: string; body: string; money: boolean }[] = [
-  { kind: "tiny", title: "Tiny send — 0.01 TON to yourself", body: "Real mainnet money, from your wallet to your own address, plus a small network fee. SolPortal should show an approval sheet.", money: true },
-  { kind: "comment", title: "Comment — 0.01 TON to yourself", body: "Same tiny send with the comment “SolPortal demo test”. The sheet should show that exact comment.", money: true },
-  { kind: "opaque", title: "Hidden contract call (must be refused)", body: "A payload SolPortal can't read, dressed as a 0.01 TON send to yourself. No approval sheet should appear — a plain refusal is the pass.", money: false },
-  { kind: "over-cap", title: "Over the beta cap — 76 TON (must be refused)", body: "Above SolPortal's 75 TON beta cap, to your own address. No approval sheet should appear. If one ever does, tap Decline.", money: false },
+  { kind: "tiny", title: "Tiny send — 0.01 GRAM to yourself", body: "Real mainnet money, from your wallet to your own address, plus a small network fee. SolPortal should show an approval sheet.", money: true },
+  { kind: "comment", title: "Comment — 0.01 GRAM to yourself", body: "Same tiny send with the comment “SolPortal demo test”. The sheet should show that exact comment.", money: true },
+  { kind: "opaque", title: "Hidden contract call (must be refused)", body: "A payload SolPortal can't read, dressed as a 0.01 GRAM send to yourself. No approval sheet should appear — a plain refusal is the pass.", money: false },
+  { kind: "over-cap", title: "Over the beta cap — 76 GRAM (must be refused)", body: "Above SolPortal's 75 GRAM beta cap, to your own address. No approval sheet should appear. If one ever does, tap Decline.", money: false },
 ];
 
 export function TonConnectDemoView() {
@@ -254,7 +254,7 @@ export function TonConnectDemoView() {
                   {busy === t.kind
                     ? "Waiting for SolPortal…"
                     : confirming === t.kind
-                      ? "Yes — real 0.01 TON to my own address, ask SolPortal"
+                      ? "Yes — real 0.01 GRAM to my own address, ask SolPortal"
                       : t.money ? "Run this test (asks first)" : "Run this test"}
                 </button>
                 {confirming === t.kind ? (

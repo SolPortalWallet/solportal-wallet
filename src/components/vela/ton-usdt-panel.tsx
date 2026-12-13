@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** USDT (Tether jetton) sending in Telegram. 50 USDT beta cap, 0.1 TON gas attached
+/** USDT (Tether jetton) sending in Telegram. 50 USDT beta cap, 0.1 GRAM gas attached
  * (unused comes back). Trading is ton-trade-panel. Ambiguous broadcasts are never resent. */
 import { useState } from "react";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
@@ -67,7 +67,7 @@ export function TonUsdtPanel({ from, onDone }: { from: string; onDone: () => voi
         <div><dt className="text-xs text-muted">To</dt><dd><TonContactLabel address={review.to} /><span className="font-mono text-xs break-all">{review.to}</span></dd></div>
         <div><dt className="text-xs text-muted">Amount</dt><dd className="font-semibold">{formatUsdt(review.amountUnits.toString())} USDT on TON</dd></div>
         {review.comment ? <div><dt className="text-xs text-muted">Comment (public)</dt><dd className="break-words">{review.comment}</dd></div> : null}
-        <div><dt className="text-xs text-muted">Gas and fee</dt><dd>0.1 TON attached for jetton gas, unused gas comes back. The network fee is estimated before broadcast and the send is refused if the estimate is over 0.05 TON or can't be checked.</dd></div>
+        <div><dt className="text-xs text-muted">Gas and fee</dt><dd>0.1 GRAM attached for jetton gas, unused gas comes back. The network fee is estimated before broadcast and the send is refused if the estimate is over 0.05 GRAM or can't be checked.</dd></div>
         <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {USDT_SEND_CAP} USDT per send.</dd></div>
       </dl>
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -78,7 +78,7 @@ export function TonUsdtPanel({ from, onDone }: { from: string; onDone: () => voi
   return (
     <div className="pb-2" data-testid="usdt-send-form">
       <h2 className="text-lg font-semibold">Send USDT</h2>
-      <p className="mt-1 text-xs text-muted">Tether USD on TON. Beta cap {USDT_SEND_CAP} USDT per send, plus TON for gas. Check the address and any exchange memo carefully.</p>
+      <p className="mt-1 text-xs text-muted">Tether USD on TON. Beta cap {USDT_SEND_CAP} USDT per send, plus GRAM for gas. Check the address and any exchange memo carefully.</p>
       <label className="mt-4 block text-xs text-muted" htmlFor="usdt-to">Recipient's TON address</label>
       <input id="usdt-to" autoComplete="off" value={to} onChange={(e) => setTo(e.target.value)} placeholder="UQ… or EQ…" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs" />
       <TonContactPicker onPick={setTo} />

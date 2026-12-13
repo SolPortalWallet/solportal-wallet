@@ -3,7 +3,7 @@
  * Executing one native TON transfer from the browser: fresh state, one signed broadcast,
  * poll for the landed transaction. Extracted from the TON send panel so the reverse
  * cross-chain deposit (ton.ton -> sol.sol) sends through exactly the same path as a plain
- * send — same 75 TON signer cap, fee reserve, bounce table and confirmation rule.
+ * send — same 75 GRAM signer cap, fee reserve, bounce table and confirmation rule.
  *
  * The rule that must not bend: an ambiguous broadcast is never retried or rebuilt. The signed
  * message expires in 120 seconds and the poll resolves it as confirmed, failed, expired or
@@ -122,8 +122,8 @@ function checkedInput(input: TonTransferInput): { to: string; bounceable: boolea
   const check = checkTonRecipient(input.destination);
   if (!check.ok) throw new Error(check.error);
   if (check.address === input.from) throw new Error("That's this wallet's own TON address.");
-  if (input.amountNano <= 0n) throw new Error("Enter an amount in TON, up to 9 decimals.");
-  if (input.amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} TON per send.`);
+  if (input.amountNano <= 0n) throw new Error("Enter an amount in GRAM, up to 9 decimals.");
+  if (input.amountNano > TON_SEND_CAP_NANO) throw new Error(`Beta cap: up to ${TON_SEND_CAP_TON} GRAM per send.`);
   const c = checkTonComment(input.comment ?? null);
   if (!c.ok) throw new Error(c.error);
   return { to: check.address, bounceable: check.bounceable, comment: c.comment };

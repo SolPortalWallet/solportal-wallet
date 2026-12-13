@@ -19,7 +19,7 @@ import { sleepMs } from "@/lib/retry-429.server";
 
 /**
  * One paced, bounded-retry fetch for a request's read-only Toncenter calls
- * (phone, 2026-12-11: an empty 0 TON / 0 USDT wallet showed "Graph
+ * (phone, 2026-12-11: an empty 0 GRAM / 0 USDT wallet showed "Graph
  * unavailable"). Live checks that day proved every shape the parsers expect
  * — v3 transactions/jetton transfers for an uninitialized account are
  * `{transactions: [], address_book: {}}` / `{jetton_transfers: [], …}`,

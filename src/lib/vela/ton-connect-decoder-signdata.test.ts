@@ -32,7 +32,7 @@ const failure = async (p: Promise<unknown>) => {
 
 /* Byte fixtures, built once with @ton/core and pinned: comment "hello"; TEP-74
  * query 7, 10 USDT to RECIPIENT, response OWN, 1 nanoton forward, comment "rent";
- * TEP-62 query 9, new owner RECIPIENT, response OWN, 0.05 TON forward, empty inline. */
+ * TEP-62 query 9, new owner RECIPIENT, response OWN, 0.05 GRAM forward, empty inline. */
 const COMMENT_BOC = "te6cckEBAQEACwAAEgAAAABoZWxsb5oNank=";
 const TEP74_BOC = "te6cckEBAgEAYQABqA+KfqUAAAAAAAAABzmJaAgACXTGxSR7akSB3wN1ZfAnCTW5i/fipOxPtx1WUavvJKEADNZlrqczmYl6/3XAZztUJJ8GgixhGoomlXvw3wB1335CAwEAEAAAAAByZW50nssZtA==";
 const TEP62_BOC = "te6cckEBAQEAVgAAp1/MPRQAAAAAAAAACYAAl0xsUke2pEgd8DdWXwJwk1uYv34qTsT7cdVlGr7yShAAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9+SAX14QCIlvdKE=";

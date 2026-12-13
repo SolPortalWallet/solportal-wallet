@@ -23,7 +23,7 @@ const cell = (value: string) => ({ type: "cell", value });
 const num = (value: string) => ({ type: "num", value });
 
 describe("DeDust quote policy", () => {
-  it("caps exact at 25 TON / 25 USDT; floats, symbols, other pairs refused", () => {
+  it("caps exact at 25 GRAM / 25 USDT; floats, symbols, other pairs refused", () => {
     assert.equal(parseDedustQuoteRequest({ jettonId: "usdt", direction: "TON_TO_JETTON", amountUnits: "25000000000" }).ok, true);
     assert.equal(parseDedustQuoteRequest({ jettonId: "usdt", direction: "TON_TO_JETTON", amountUnits: "25000000001" }).ok, false);
     assert.equal(parseDedustQuoteRequest({ jettonId: "usdt", direction: "JETTON_TO_TON", amountUnits: "25000000" }).ok, true);
@@ -72,8 +72,8 @@ describe("DeDust quote policy", () => {
     assert.equal(evaluateDedustQuote({ ...base, tradeFee: 500_000_000n, amountOut: 388_000n }), null); // half the input as "fee"
     // Estimate far ABOVE spot is equally inconsistent.
     assert.equal(evaluateDedustQuote({ ...base, amountOut: 900_000n }), null);
-    // Clean synthetic pool: 1 TON into 100 TON is exactly 1% of reserve and a
-    // real constant-product fill (989118, 98 bps impact) passes; 99 TON is
+    // Clean synthetic pool: 1 GRAM into 100 GRAM is exactly 1% of reserve and a
+    // real constant-product fill (989118, 98 bps impact) passes; 99 GRAM is
     // over 1%, even though floored bps could hide edges.
     const clean = { ...base, reserveIn: 100_000_000_000n, reserveOut: 100_000_000n, amountOut: 989_118n };
     assert.equal(evaluateDedustQuote(clean)?.priceImpactBps, "98");

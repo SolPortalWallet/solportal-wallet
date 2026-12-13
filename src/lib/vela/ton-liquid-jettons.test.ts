@@ -65,8 +65,8 @@ describe("tradable table and derivation", () => {
     for (const [v, d] of [["1.0000000001", 9], ["1.5", 0], ["-1", 9], ["1e3", 9], ["0", 9], ["1234567890123", 9], ["", 9]] as const)
       assert.equal(parsePinnedAmount(v, d), null, v);
   });
-  it("sell caps were at most the 25 TON buy cap at review reserves", () => {
-    // 2026-12-13 reserves: cap * TON reserve / jetton reserve <= 25 TON.
+  it("sell caps were at most the 25 GRAM buy cap at review reserves", () => {
+    // 2026-12-13 reserves: cap * TON reserve / jetton reserve <= 25 GRAM.
     assert.ok(NOT.jettonCapUnits * 8_802_275_652_450n <= 25_000_000_000n * 28_971_861_054_457_548n);
     assert.ok(DOGS.jettonCapUnits * 10_228_248_693_915n <= 25_000_000_000n * 383_818_861_427_325_281n);
   });
@@ -207,14 +207,14 @@ describe("signer: SDK fixtures and caps", () => {
   const base = { jettonId: "not" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, estimatedOut: 3_282_805_259_061n, slippageBps: 50, queryId: 42n, seqno: 3, validUntil: NOW + 120, deadline: NOW + 240, deploy: false };
   it("caps exact +1 refused both coins/directions; unknown id and address refused", async () => {
     assert.ok((await signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_000n })).boc);
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 TON/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 GRAM/);
     for (const e of [NOT, DOGS]) {
       const sell = { ...base, jettonId: e.id, direction: "JETTON_TO_TON" as const, estimatedOut: 20_000_000_000n };
       assert.ok((await signDedustTradeWithKey(key, { ...sell, amountIn: e.jettonCapUnits })).boc, e.id);
       await assert.rejects(signDedustTradeWithKey(key, { ...sell, amountIn: e.jettonCapUnits + 1n }), new RegExp(e.symbol));
     }
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: "px" as never }), /Only TON with/);
-    await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: NOT.master as never }), /Only TON with/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: "px" as never }), /Only GRAM with/);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, jettonId: NOT.master as never }), /Only GRAM with/);
   });
   it("sell signs to the OWN locally derived wallet, fixed attach, own recipient", async () => {
     const own = (await tonConnectAccountWithKey(key)).friendly;
@@ -244,7 +244,7 @@ describe("client, balance action, market", () => {
       quoteApi: async () => { calls++; return {}; },
       launch: async () => ({ state: "verified" as const, user: null, startParam: null }),
     };
-    await assert.rejects(prepareDedustTrade({ from: DUMMY, jettonId: NOT.master as never, direction: "TON_TO_JETTON", amountIn: 1n, slippageBps: 50 }, deps), /Only TON with/);
+    await assert.rejects(prepareDedustTrade({ from: DUMMY, jettonId: NOT.master as never, direction: "TON_TO_JETTON", amountIn: 1n, slippageBps: 50 }, deps), /Only GRAM with/);
     assert.equal(calls, 0);
     await assert.rejects(
       prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "TON_TO_JETTON", amountIn: 1n, slippageBps: 50 },

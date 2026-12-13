@@ -27,7 +27,7 @@ export function TonJettonsSection({
     const k = `${address}|${refreshKey}`;
     // Collapsed and non-essential, so it goes last: at mount its two unpaced
     // Toncenter calls stole the anonymous ~1 rps window from the balance and
-    // the graph (phone, 2026-12-12: "— TON", chart still loading).
+    // the graph (phone, 2026-12-12: "— GRAM", chart still loading).
     const timer = window.setTimeout(() => {
       void fetchTonJettons(address, ctrl.signal).then(
         (reply) => !ctrl.signal.aborted && setData({ key: k, reply }),

@@ -802,7 +802,7 @@ function RecentSwaps({ list, tonOnly = false, onOpen }: { list: LocalSwap[]; ton
   if (!list.length) return null;
   return (
     <div className="mt-4">
-      <p className="text-xs font-medium text-muted">{tonOnly ? "Recent SOL and TON swaps on this device" : "Recent swaps to other chains on this device"}</p>
+      <p className="text-xs font-medium text-muted">{tonOnly ? "Recent SOL and GRAM swaps on this device" : "Recent swaps to other chains on this device"}</p>
       <ul className="mt-2 divide-y divide-white/10 overflow-hidden rounded-control bg-[#18181B]">
         {list.slice(0, 5).map((s) => {
           const rev = isTonToSolLocalSwap(s);

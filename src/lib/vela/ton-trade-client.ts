@@ -101,14 +101,14 @@ export async function fetchTradeQuote(
 /** Both balances must cover the trade, its fixed gas and the outer fee reserve. */
 export function tradeBalanceCheck(entry: TradableJetton, direction: DedustDirection, amountIn: bigint, tonNano: bigint, jetton: UsdtWallet): void {
   if (direction === "TON_TO_JETTON") {
-    if (tonNano < amountIn) throw new Error("Not enough TON for this amount.");
+    if (tonNano < amountIn) throw new Error("Not enough GRAM for this amount.");
     if (tonNano < amountIn + DEDUST_NATIVE_GAS_NANO + TON_FEE_RESERVE_NANO)
-      throw new Error("Leave at least 0.3 TON above the amount for DeDust gas and the network fee.");
+      throw new Error("Leave at least 0.3 GRAM above the amount for DeDust gas and the network fee.");
     return;
   }
   if (!jetton.deployed || BigInt(jetton.units) < amountIn) throw new Error(`Not enough ${entry.symbol} for this amount.`);
   if (tonNano < DEDUST_JETTON_ATTACH_NANO + TON_FEE_RESERVE_NANO)
-    throw new Error("You need at least 0.35 TON for DeDust gas and the network fee.");
+    throw new Error("You need at least 0.35 GRAM for DeDust gas and the network fee.");
 }
 
 /** DeDust TL-B payout#474f86cf query_id:uint64 payload:(Maybe ^Cell) (official docs). */
@@ -198,13 +198,13 @@ export type TradeDeps = {
 async function assertVerifiedTelegram(deps: TradeDeps): Promise<void> {
   const launch = await (deps.launch ?? telegramLaunch)().catch(() => null);
   if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("TON jetton trading is inside Telegram only. Open SolPortal in Telegram. Nothing was sent.");
+    throw new Error("GRAM jetton trading is inside Telegram only. Open SolPortal in Telegram. Nothing was sent.");
 }
 
 function checkedInput(input: TradeInput): TradableJetton {
   const entry = tradableJetton(input.jettonId);
   if (!entry || (input.direction !== "TON_TO_JETTON" && input.direction !== "JETTON_TO_TON"))
-    throw new Error("Only TON with USDT, NOT or DOGS trades are available. Nothing was sent.");
+    throw new Error("Only GRAM with USDT, NOT or DOGS trades are available. Nothing was sent.");
   assertDedustTradeCap(entry, input.direction, input.amountIn);
   if (dedustMinimumOut(10_000n, input.slippageBps) === null) throw new Error("Slippage must be between 0% and 1%.");
   return entry;
