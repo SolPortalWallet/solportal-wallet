@@ -21,11 +21,17 @@ const pin = (i: number, change24hPct: number | null, over: Partial<MarketCoin> =
 const fresh = { stale: false, unavailable: false };
 
 describe("telegram market banner", () => {
-  it("picks the largest absolute 24h move among priced pins, positive or negative", () => {
+  it("picks the largest 24h gain among priced pins, never a loser under the bull", () => {
     assert.equal(tonMarketBannerCoin([pin(1, 3), pin(2, 12.5), pin(3, -4)], fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
-    assert.equal(tonMarketBannerCoin([pin(1, 3), pin(2, -18), pin(3, 4)], fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
-    // All flat is still real data: the first priced pin, never an invented coin.
-    assert.equal(tonMarketBannerCoin([pin(2, 0), pin(1, 0)], fresh, "")?.symbol, TRADABLE_JETTONS[1]!.symbol);
+    // Joe's phone 2026-12-13: a bigger loser never headlines the bull.
+    assert.equal(tonMarketBannerCoin([pin(1, 3), pin(2, -18), pin(3, 4)], fresh, "")?.symbol, TRADABLE_JETTONS[3]!.symbol);
+    assert.equal(tonMarketBannerCoin([pin(2, -2.4), pin(3, 1.9)], fresh, "")?.symbol, TRADABLE_JETTONS[3]!.symbol);
+    // No gainer, no slide: all red, flat, and a gain that prints +0.0%
+    // all leave the carousel to start at Jetton Check.
+    assert.equal(tonMarketBannerCoin([pin(1, -0.1), pin(2, -18), pin(3, -4)], fresh, ""), null);
+    assert.equal(tonMarketBannerCoin([pin(2, 0), pin(1, 0)], fresh, ""), null);
+    assert.equal(tonMarketBannerCoin([pin(1, 0.04), pin(2, -1)], fresh, ""), null);
+    assert.equal(tonMarketBannerCoin([pin(1, 0.05)], fresh, "")?.symbol, TRADABLE_JETTONS[1]!.symbol, "prints +0.1%, a real shown gain");
     // Identity and numbers are the row's own: table name, pinned-pool price.
     const best = tonMarketBannerCoin([pin(1, 9, { name: "Renamed", priceUsd: 0.002 })], fresh, "")!;
     assert.equal(best.name, TRADABLE_JETTONS[1]!.name);
@@ -35,7 +41,7 @@ describe("telegram market banner", () => {
   });
 
   it("ties keep pinned-table order whatever order the feed arrived in", () => {
-    const feed = [pin(4, -7), pin(2, 7), pin(3, 7)];
+    const feed = [pin(4, -9), pin(2, 7), pin(3, 7)];
     assert.equal(tonMarketBannerCoin(feed, fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
     assert.equal(tonMarketBannerCoin([...feed].reverse(), fresh, "")?.symbol, TRADABLE_JETTONS[2]!.symbol);
   });
@@ -67,7 +73,8 @@ describe("telegram market banner", () => {
     const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     const banner = ui.slice(ui.indexOf("function TonMarketBanner"), ui.indexOf("export function TelegramMarketView"));
     assert.match(banner, /\/banners\/market\.webp/);
-    assert.match(banner, /TOP MOVER · 24H/);
+    assert.match(banner, /TOP GAINER · 24H/);
+    assert.doesNotMatch(banner, /TOP MOVER/);
     assert.match(banner, /TON MARKET/);
     assert.match(banner, /telegramPriceText\(coin\.priceUsd\)/);
     assert.match(banner, /telegramCoinLogo\(coin\)/);
@@ -77,6 +84,9 @@ describe("telegram market banner", () => {
     assert.match(ui, /network === "ton" \? tonMarketBannerCoin\(feed\?\.coins \?\? \[\], feed, query\) : null/);
     assert.match(ui, /<TonMarketBanner coin=\{banner\} onOpen=\{\(\) => open\(banner\)\} \/>/);
     assert.equal(ui.match(/<TonMarketBanner /g)?.length, 1, "not on Home, not on Solana");
+    // No gainer means no slide, not a blank one: the conditional spread
+    // is first and Jetton Check is the next slide, so it leads.
+    assert.match(ui, /\.\.\.\(banner \? \[\{ id: "top-gainer"[\s\S]*?\] : \[\]\),\s*\{ id: "jetton-check"/);
     assert.match(ui, /network === "ton" && !query\.trim\(\) && rows\.length && !\(loading && !feed\?\.coins\.length\) \? <TonMarketDivider \/>/);
     // The picker itself reads nothing: no fetch, storage or timer in its body.
     const lib = readFileSync(new URL("./market.ts", import.meta.url), "utf8");
