@@ -216,7 +216,12 @@ test("Radar polish keeps real logo/art, bold frames and read-only wallet route",
   assert.match(view, /\/icons\/icon-512\.png/);
   assert.match(view, /\/more-art\/survival-radar\.svg/);
   assert.match(view, /border-2 border-accent/);
-  assert.match(view, /href="\/"[^>]*>[\s\S]*?Connect or create wallet/);
+  assert.match(view, /href="\/"[^>]*>[\s\S]*?Open SolPortal \(optional\)/);
   assert.match(view, /Radar is read-only — no wallet required/);
   assert.match(view, /never a census/);
+  assert.equal(view.match(/<WalletCta \/>/g)?.length, 1);
+  assert.ok(view.indexOf("<WalletCta />") > view.indexOf("sr-method"));
+  assert.match(view, /not the same pools followed over time/);
+  assert.match(view, /solportal-wallet#methodology-and-limits/);
+  assert.doesNotMatch(view, /launch survival, measured|Connect or create wallet/);
 });
