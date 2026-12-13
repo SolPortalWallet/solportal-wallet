@@ -4,9 +4,10 @@
  * verdict from CoinGecko on-chain data. No wallet needed. Long Tail hackathon feature, built from Dec 1 2026.
  */
 import { useState, type FormEvent } from "react";
-import { Activity, AlertTriangle, ArrowLeft, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";
+import { Activity, AlertTriangle, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { CoinGeckoAttribution, TokenCheckReport, useTokenCheck } from "@/components/vela/token-check-ui";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 const LOGO_SRC = "/icons/icon-512.png";
 
@@ -218,13 +219,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
             <span className="hidden text-[15px] text-muted min-[380px]:block">Token Check</span>
           </a>
-          <a
-            href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-semibold transition hover:border-accent/50 hover:text-accent"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Wallet
-          </a>
+          <ToolWalletBack />
         </div>
       </header>
 

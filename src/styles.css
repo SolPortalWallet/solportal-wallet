@@ -386,6 +386,71 @@
   box-shadow: 0 1px 0 rgb(255 255 255 / 0.35) inset, 0 10px 30px -10px rgb(224 184 106 / 0.55);
 }
 
+/* Standalone tool headers: struck-gold back control (tool-wallet-back.tsx).
+   Dark engraved center, bright double bevel, coin-set arrow. No image asset. */
+.tool-wallet-back {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  border: 1px solid #eec97e;
+  background:
+    radial-gradient(120% 170% at 18% -30%, rgb(246 222 162 / 0.28), transparent 55%),
+    repeating-radial-gradient(circle at 21px 50%, rgb(224 184 106 / 0.07) 0 1px, transparent 1px 5px),
+    linear-gradient(180deg, #2b2113 0%, #171208 48%, #0c0905 100%);
+  box-shadow:
+    inset 0 0 0 1px #0c0905,
+    inset 0 0 0 2px rgb(224 184 106 / 0.68),
+    inset 0 1px 0 rgb(246 222 162 / 0.45),
+    inset 0 -9px 15px rgb(0 0 0 / 0.6),
+    0 7px 20px -9px rgb(224 184 106 / 0.7);
+}
+
+.tool-wallet-back::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(112deg, transparent 18%, rgb(246 222 162 / 0.2) 42%, rgb(255 255 255 / 0.08) 52%, transparent 72%);
+  pointer-events: none;
+}
+
+.tool-wallet-back:focus-visible {
+  outline: 2px solid #f6dea2;
+  outline-offset: 3px;
+}
+
+.tool-wallet-back__coin {
+  display: grid;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 1px solid #f0cd84;
+  border-radius: 999px;
+  color: #f6dea2;
+  background:
+    radial-gradient(circle at 34% 26%, rgb(246 222 162 / 0.38), transparent 46%),
+    radial-gradient(circle, #241a0d 0%, #120d06 72%, #080604 100%);
+  box-shadow:
+    inset 0 0 0 1px #0c0905,
+    inset 0 0 0 2px rgb(224 184 106 / 0.72),
+    inset 0 1px 0 rgb(246 222 162 / 0.5),
+    inset 0 -5px 9px rgb(0 0 0 / 0.65),
+    0 2px 7px rgb(0 0 0 / 0.55);
+}
+
+.tool-wallet-back__label {
+  background: linear-gradient(100deg, #f8e3ac 0%, #e8c578 48%, #c99a48 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: 0.01em;
+  line-height: 1;
+  white-space: nowrap;
+}
+
 .xray-hero-glow {
   background:
     radial-gradient(60% 55% at 50% 0%, rgb(224 184 106 / 0.16), transparent 70%),
