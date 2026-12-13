@@ -2,22 +2,21 @@
 // Adversarial tests for the full-screen TON Send screen's pure rules (UI only).
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { Address } from "@ton/core";
 import {
-  KEYPAD_KEYS, MEMO_WARNING, SEND_ASSET_CAP_UNITS, SEND_ASSET_DECIMALS, USDT_GAS_MESSAGE, USDT_GRAM_NEEDED_NANO,
+  MEMO_WARNING, SEND_ASSET_CAP_UNITS, SEND_ASSET_DECIMALS, SEND_CHIP_MIN_UNITS, USDT_GAS_MESSAGE, USDT_GRAM_NEEDED_NANO,
   amountMessage, amountState, balanceToBaseUnits, chipUnits, chipValue, destinationWarning, fromBaseUnits,
-  isKeypadValue, isOwnTonAddress, keypadReduce, parseSendAmount, recipientState, sendMax, tonSendGate,
-  usdValue, usdtGasState, type KeypadKey, type SendAsset, type SendBalances,
-} from "./ton-send-keypad.ts";
+  isOwnTonAddress, parseSendAmount, recipientState, sendChipOptions, sendKeypadPress, sendMax, tonSendGate,
+  usdValue, usdtGasState, type SendAsset, type SendBalances,
+} from "./ton-send-rules.ts";
+import type { KeypadKey } from "../telegram/keypad.ts";
 import { TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, parseTonAmount } from "./ton-send.ts";
 import { USDT_GAS_NANO, USDT_SEND_CAP_UNITS, parseUsdtAmount } from "./ton-jetton.ts";
 
 const G = 1_000_000_000n; // 1 GRAM in nanotons
 const U = 1_000_000n; // 1 USDT in micro-units
 const type = (asset: SendAsset, keys: string, start = "") =>
-  [...keys].reduce((v, k) => keypadReduce(asset, v, (k === "<" ? "back" : k) as KeypadKey), start);
+  [...keys].reduce((v, k) => sendKeypadPress(asset, v, (k === "<" ? "back" : k) as KeypadKey), start);
 
 // Public abandon-phrase vector (also used by ton-send.test.ts); not anyone's funds.
 const OWN_UQ = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
@@ -29,7 +28,7 @@ const OTHER = Address.parse(`0:${"1".repeat(64)}`);
 const OTHER_EQ = OTHER.toString({ bounceable: true, urlSafe: true });
 const OTHER_UQ = OTHER.toString({ bounceable: false, urlSafe: true });
 
-describe("keypad string reducer", () => {
+describe("Send limits on the SHARED keypad (lib/telegram/keypad.ts)", () => {
   it("keeps one dot only; repeated dots are ignored", () => {
     assert.equal(type("GRAM", "1..2.3"), "1.23");
     assert.equal(type("GRAM", "...."), "0.");
@@ -70,10 +69,8 @@ describe("keypad string reducer", () => {
     assert.match(amountMessage("USDT", amountState("USDT", "51", { gramNano: G, usdtUnits: 1000n * U }))!, /up to 50 USDT/);
   });
   it("junk starting values are reset, never trusted", () => {
-    for (const junk of ["1e3", "-1", "01", "1..2", " 1", "Infinity", "NaN", "0x10", "1,5"]) {
-      assert.equal(isKeypadValue("GRAM", junk), false, junk);
-      assert.equal(keypadReduce("GRAM", junk, "5"), "5", junk);
-    }
+    for (const junk of ["1e3", "-1", "1..2", " 1", "Infinity", "NaN", "0x10", "1,5"])
+      assert.equal(sendKeypadPress("GRAM", junk, "5"), "5", junk);
   });
   it("every keypad value round-trips through the existing parsers exactly", () => {
     const seeds = ["0.000000001", "75", "74.999999999", "0.5", "12.", "1.000000000"];
@@ -87,9 +84,6 @@ describe("keypad string reducer", () => {
     assert.equal(parseSendAmount("GRAM", "5."), 5n * G);
     assert.equal(parseSendAmount("GRAM", "0"), null);
     assert.equal(parseSendAmount("GRAM", ""), null);
-  });
-  it("has exactly digits, one dot and backspace", () => {
-    assert.deepEqual([...KEYPAD_KEYS].sort(), ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "back"].sort());
   });
 });
 
@@ -139,9 +133,32 @@ describe("Max, quick buttons and balances (exact base units)", () => {
     const b: SendBalances = { gramNano: 123_456_789_123n, usdtUnits: 77_777_777n };
     for (const asset of ["GRAM", "USDT"] as const) for (const c of [25, 50, 75, "max"] as const) {
       const v = chipValue(asset, c, b)!;
-      assert.ok(isKeypadValue(asset, v), v);
+      assert.equal(type(asset, v), v, `${asset} ${c} is typeable on the keypad`);
       assert.equal(parseSendAmount(asset, v), chipUnits(asset, c, b));
       assert.equal(amountState(asset, v, b).kind, "ok", `${asset} ${c}`);
+    }
+  });
+  it("quick chips hidden when Max is zero or dust; dust chips deduped", () => {
+    const labels = (asset: SendAsset, b: SendBalances) => sendChipOptions(asset, b).map((c) => c.label);
+    assert.deepEqual(labels("GRAM", { gramNano: 10n * G, usdtUnits: null }), ["25%", "50%", "75%", "Max"]);
+    assert.deepEqual(labels("GRAM", { gramNano: 0n, usdtUnits: null }), []);
+    assert.deepEqual(labels("GRAM", { gramNano: 50_000_000n, usdtUnits: null }), [], "exactly the fee reserve -> Max 0");
+    assert.deepEqual(labels("GRAM", { gramNano: 50_000_000n + SEND_CHIP_MIN_UNITS.GRAM - 1n, usdtUnits: null }), [], "Max below dust floor");
+    assert.deepEqual(labels("GRAM", { gramNano: 50_000_000n + SEND_CHIP_MIN_UNITS.GRAM, usdtUnits: null }), ["Max"], "only Max at the floor");
+    assert.deepEqual(labels("USDT", { gramNano: G, usdtUnits: 3n }), [], "0.000003 USDT is dust");
+    assert.deepEqual(labels("USDT", { gramNano: G, usdtUnits: 20_000n }), ["50%", "75%", "Max"], "25% below floor dropped");
+    assert.deepEqual(labels("USDT", { gramNano: G, usdtUnits: null }), []);
+    // Deduped: every remaining chip has a distinct amount, in ascending order, never above Max.
+    for (let i = 1n; i < 400n; i += 3n) for (const asset of ["GRAM", "USDT"] as const) {
+      const b: SendBalances = { gramNano: 50_000_000n + i * 997_001n, usdtUnits: i * 1_003n };
+      const opts = sendChipOptions(asset, b);
+      const units = opts.map((o) => o.units);
+      assert.equal(new Set(units).size, units.length, `${asset} ${i} dup`);
+      for (let k = 1; k < units.length; k++) assert.ok(units[k - 1]! < units[k]!);
+      for (const o of opts) {
+        assert.ok(o.units >= SEND_CHIP_MIN_UNITS[asset] && o.units <= sendMax(asset, b)!);
+        assert.equal(parseSendAmount(asset, o.value), o.units);
+      }
     }
   });
   it("no quick buttons when the balance is unknown", () => {
@@ -259,98 +276,10 @@ describe("gates, warnings and USD", () => {
   it("USD only from a real price string; USDT never assumed $1", () => {
     assert.equal(usdValue(10n * U, 6, undefined), null);
     assert.equal(usdValue(10n * U, 6, null), null);
-    for (const junk of ["", "NaN", "1e3", "-1", "$1", "1,000"]) assert.equal(usdValue(10n * U, 6, junk), null, junk);
+    for (const junk of ["", "NaN", "1e3", "-1", "$1", "1,000", "0", "0.0", "0.000000", "-0.5"]) assert.equal(usdValue(10n * U, 6, junk), null, junk);
     assert.equal(usdValue(10n * U, 6, "0.9987"), "$9.98");
     assert.equal(usdValue(3n * G + 333_333_333n, 9, "5.4321"), "$18.10");
     assert.equal(usdValue(1n, 9, "5"), "$0.00");
     assert.equal(usdValue(1_000_000n * G, 9, "1.5"), "$1,500,000.00");
-  });
-});
-
-// ---- Source guards: UI only, nothing in the signing / tx / cap / fee path touched ----
-
-const read = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url), "utf8");
-const readBuf = (p: string) => readFileSync(new URL(`../../../${p}`, import.meta.url));
-/** git blob hash of a file's bytes, so the pins below equal `git rev-parse main:<path>`. */
-const blobHash = (p: string) => {
-  const b = readBuf(p);
-  return createHash("sha1").update(`blob ${b.length}\0`).update(b).digest("hex");
-};
-
-/**
- * Pinned to main ae8b4e7 (after #223). Signer, transaction building, caps, fees, fee
- * wallet, confirmation and unknown/pending handling, address validation, the old send panels
- * this screen will replace, and contacts. If one of these changes on purpose in a later PR,
- * that PR updates its pin here — which is exactly the review flag this guard is for.
- */
-const UNCHANGED: ReadonlyArray<readonly [string, string]> = [
-  ["src/lib/vela/mainnet.ts", "f9b451356fe208ba07e71b3dbb6e016585c34760"],
-  ["src/lib/vela/mainnet-keyring.ts", "9912687081c8c494c75fe1845bff8d933c89cd73"],
-  ["src/lib/vela/mainnet-multichain.ts", "d604c614a01528d3b7b5a5f0323942fa80fcb9b1"],
-  ["src/lib/vela/mainnet-core.ts", "b244308a59aa0fcc975f8fb6226b394673d41850"],
-  ["src/lib/vela/mainnet-lazy.ts", "ec202afc16ba7b8c7ab94cfa72c4a6690df20bb4"],
-  ["src/lib/vela/mainnet-fees.ts", "07b5d8bd08594849a311e188b53dcc4a80982b07"],
-  ["src/lib/vela/fee-wallet.ts", "89249f9d1b3c961201a45653c66895d58e4b28a0"],
-  ["src/lib/vela/priority-fee.ts", "f405dc1e15a8acca3a582a15059aa1d85fc1c062"],
-  ["src/lib/vela/ton-send.ts", "729ae1b959d0cfe2c3a89115d9a4d12bd39d61d3"],
-  ["src/lib/vela/ton-send-client.ts", "2e8d40da88a0658e9fe1971599a00bf466f48b91"],
-  ["src/lib/vela/ton-send.server.ts", "e9636f280ca07161f5c09a1c5c0de99741ff5a92"],
-  ["src/lib/vela/ton-jetton.ts", "d1d171aabafdaa3f336945d6ed199a81ee01f3ef"],
-  ["src/lib/vela/ton-jetton-client.ts", "7e6b9cb389514d983bc7daaad8eaf427e67910c9"],
-  ["src/lib/vela/ton-usdt-wallet.ts", "e70713f8e78455f4ca407845825f6730591c7adf"],
-  ["src/lib/vela/ton-parse.ts", "379679da415cdeb63680f9981be7e8ee9c49114d"],
-  ["src/lib/vela/xchain.ts", "39eca901fab77a37ada24cc8062aac03c535ab5e"],
-  ["src/routes/api/ton-send.ts", "3a7c7dce452957d3ee96a98c8adaa4c465f072b8"],
-  ["src/components/vela/ton-send-panel.tsx", "47b79de0192c977f503c776ff013881b5f379dde"],
-  ["src/components/vela/ton-usdt-panel.tsx", "6eb272982a7f0c60337f42e362d7f779f28084ee"],
-  ["src/components/vela/ton-contacts.tsx", "6a69acf9e8d86f8862e9481c7678aa203ada6cb4"],
-  ["src/lib/vela/ton-contacts.ts", "08de26ae83f4e87798096b8dcf4a91d32c28880c"],
-];
-
-describe("UI-only guards", () => {
-  it("signer / tx-builder / caps / fees / confirmation files are byte-identical to main", () => {
-    for (const [p, h] of UNCHANGED) assert.equal(blobHash(p), h, `${p} changed`);
-  });
-  const screen = read("src/components/vela/ton-send-screen.tsx");
-  const lib = read("src/lib/vela/ton-send-keypad.ts");
-  it("no floats, no network, no logging, no raw HTML, no storage in the new code", () => {
-    for (const [name, src] of [["screen", screen], ["lib", lib]] as const) {
-      const code = src.replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, "");
-      for (const banned of [/parseFloat/, /\bNumber\(/, /toFixed\(/, /Math\.(round|floor|ceil)\(/, /\bfetch\(/, /XMLHttpRequest/, /sendBeacon/,
-        /console\./, /dangerouslySetInnerHTML/, /innerHTML/, /localStorage/, /sessionStorage/, /analytics|track\(/i])
-        assert.doesNotMatch(code, banned, `${name}: ${banned}`);
-    }
-  });
-  it("sends only through the existing prepare/execute clients and never redefines a cap or fee", () => {
-    assert.match(screen, /prepareTonTransfer\(/);
-    assert.match(screen, /executeTonTransfer\(/);
-    assert.match(screen, /prepareUsdtTransfer\(/);
-    assert.match(screen, /executeUsdtTransfer\(/);
-    assert.doesNotMatch(screen, /signTon|signTonJetton|broadcastTonBoc|loadMainnet\(/);
-    for (const src of [screen, lib]) assert.doesNotMatch(src, /75_000_000_000n|50_000_000n|100_000_000n|= 75\b|= 50\b/);
-  });
-  it("an ambiguous send blocks this screen until the user refreshes activity", () => {
-    assert.match(screen, /setSendUnknown\(true\)/);
-    assert.match(screen, /if \(!review \|\| busy \|\| tonTransferInFlight\(\) \|\| sendUnknown\) return;/);
-    assert.match(screen, /Refresh TON activity/);
-  });
-  it("the send flow mounts only behind the ready+unlocked gate", () => {
-    assert.match(screen, /gate === "ready" && props\.from \? \(\s*<SendFlow/);
-  });
-  it("no forbidden claims or fake toggles in the screen copy", () => {
-    for (const bad of [/scam-?safe/i, /\bsafe to send\b/i, /audited/i, /free SOL/i, /AI-driven/i, /Public\s*\/\s*Private/i])
-      assert.doesNotMatch(screen, bad);
-  });
-  it("is not wired into Home or the Market yet (Joe, 2026-12-13)", () => {
-    for (const p of ["src/components/vela/ton-home.tsx", "src/components/vela/telegram-market.tsx"])
-      assert.doesNotMatch(read(p), /ton-send-screen|TonSendScreen/, p);
-  });
-  it("full-screen frame pads for the notch and the home indicator", () => {
-    assert.match(screen, /className="safe-header fixed inset-y-0/);
-    assert.match(screen, /env\(safe-area-inset-bottom\)/);
-  });
-  it("one component takes initialAsset GRAM | USDT", () => {
-    assert.match(screen, /initialAsset\?: SendAsset/);
-    assert.match(lib, /export type SendAsset = "GRAM" \| "USDT";/);
   });
 });

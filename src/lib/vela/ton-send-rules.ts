@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure rules for the full-screen Telegram TON Send screen (UI only). Exact decimal-string /
+ * Pure Send-specific rules for the full-screen Telegram TON Send screen (UI only). Exact decimal-string /
  * bigint math in base units everywhere (nanotons for GRAM, micro-units for USDT): no floats,
  * no Number() on an amount. Typed amounts are parsed with the EXISTING parsers
  * (parseTonAmount, parseUsdtAmount). Caps, the fee reserve and the jetton gas are the existing
@@ -11,6 +11,7 @@ import {
   TON_FEE_RESERVE_NANO, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, checkTonRecipient, parseTonAmount, tonAddressIdentity,
 } from "./ton-send.ts";
 import { USDT_DECIMALS, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS, parseUsdtAmount } from "./ton-jetton.ts";
+import { keypadAmount, keypadPress, type KeypadKey } from "../telegram/keypad.ts";
 
 export type SendAsset = "GRAM" | "USDT";
 
@@ -24,40 +25,15 @@ export const SEND_ASSET_CAP_LABEL: Readonly<Record<SendAsset, number>> = { GRAM:
 /** GRAM a USDT send needs available: attached jetton gas + outer fee reserve (same sum usdtBalanceCheck uses). */
 export const USDT_GRAM_NEEDED_NANO = USDT_GAS_NANO + TON_FEE_RESERVE_NANO;
 
-export type KeypadKey = "0" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "." | "back";
-export const KEYPAD_KEYS: readonly KeypadKey[] = ["1", "2", "3", "4", "5", "6", "7", "8", "9", ".", "0", "back"];
-
-const KEYPAD_SHAPE = /^(0|[1-9]\d*)(\.\d*)?$/;
-
-/** True for a string the keypad can hold: "", "0", "12", "0.", "1.05". Never "01", "1..2", "1e3", "-1". */
-export function isKeypadValue(asset: SendAsset, value: string): boolean {
-  if (value === "") return true;
-  if (!KEYPAD_SHAPE.test(value)) return false;
-  const [whole = "", frac] = value.split(".");
-  return whole.length <= SEND_ASSET_MAX_WHOLE[asset] && (frac === undefined || frac.length <= SEND_ASSET_DECIMALS[asset]);
-}
-
 /**
- * The keypad string reducer. One dot only; at most 9 decimals for GRAM and 6 for USDT; whole
- * part no longer than the existing parser accepts. A tap that breaks a rule is IGNORED (the
- * value comes back unchanged) — nothing is ever rounded, and an over-cap amount is KEPT (the
- * screen disables Continue and says why; it never silently clamps). "0" then a digit replaces
- * the zero, so there are no leading zeros. Backspace on one character gives "".
+ * The amount keypad itself is the SHARED one from the buy screen (lib/telegram/keypad.ts +
+ * components/vela/amount-keypad.tsx): one dot, extra taps ignored (never rounded), no
+ * leading zeros. Send only supplies its per-asset limits: decimals (9 GRAM / 6 USDT) and
+ * whole digits (the existing parsers' limits). Over-cap amounts are KEPT and disabled with
+ * a message by amountState, never clamped.
  */
-export function keypadReduce(asset: SendAsset, value: string, key: KeypadKey): string {
-  const cur = isKeypadValue(asset, value) ? value : "";
-  if (key === "back") return cur.slice(0, -1);
-  if (key === ".") {
-    if (cur.includes(".")) return cur;
-    return cur === "" ? "0." : `${cur}.`;
-  }
-  if (!/^\d$/.test(key)) return cur;
-  if (cur.includes(".")) {
-    const frac = cur.slice(cur.indexOf(".") + 1);
-    return frac.length >= SEND_ASSET_DECIMALS[asset] ? cur : cur + key;
-  }
-  if (cur === "0") return key;
-  return cur.length >= SEND_ASSET_MAX_WHOLE[asset] ? cur : cur + key;
+export function sendKeypadPress(asset: SendAsset, value: string, key: KeypadKey): string {
+  return keypadPress(value, key, SEND_ASSET_DECIMALS[asset], SEND_ASSET_MAX_WHOLE[asset]);
 }
 
 /**
@@ -66,7 +42,7 @@ export function keypadReduce(asset: SendAsset, value: string, key: KeypadKey): s
  */
 export function parseSendAmount(asset: SendAsset, value: string): bigint | null {
   if (typeof value !== "string") return null;
-  const v = value.endsWith(".") ? value.slice(0, -1) : value;
+  const v = keypadAmount(value);
   return asset === "GRAM" ? parseTonAmount(v) : parseUsdtAmount(v);
 }
 
@@ -130,6 +106,35 @@ export function chipUnits(asset: SendAsset, chip: SendChip, b: SendBalances): bi
 export function chipValue(asset: SendAsset, chip: SendChip, b: SendBalances): string | null {
   const units = chipUnits(asset, chip, b);
   return units === null || units <= 0n ? null : fromBaseUnits(units, SEND_ASSET_DECIMALS[asset]);
+}
+
+/**
+ * Smallest amount a quick button may offer, in base units: 0.001 GRAM / 0.01 USDT. Below
+ * this a percentage of Max is dust, so the button is not shown (the keypad still works).
+ */
+export const SEND_CHIP_MIN_UNITS: Readonly<Record<SendAsset, bigint>> = { GRAM: 1_000_000n, USDT: 10_000n };
+
+export type SendChipOption = { chip: SendChip; label: string; value: string; units: bigint };
+
+/**
+ * The quick buttons to show, in 25/50/75/Max order. None when the balance is unknown or
+ * Max is zero / below the dust floor. A percentage button below the floor is dropped, and
+ * buttons that land on the same amount are shown once (the larger label wins, so a dust
+ * balance where 75% == Max shows only Max).
+ */
+export function sendChipOptions(asset: SendAsset, b: SendBalances): SendChipOption[] {
+  const max = sendMax(asset, b);
+  const floor = SEND_CHIP_MIN_UNITS[asset];
+  if (max === null || max < floor) return [];
+  const seen = new Set<bigint>();
+  const out: SendChipOption[] = [];
+  for (const chip of [...SEND_CHIPS].reverse()) {
+    const units = chipUnits(asset, chip, b);
+    if (units === null || units < floor || seen.has(units)) continue;
+    seen.add(units);
+    out.unshift({ chip, label: chip === "max" ? "Max" : `${chip}%`, value: fromBaseUnits(units, SEND_ASSET_DECIMALS[asset]), units });
+  }
+  return out;
 }
 
 /** USDT sends need ≥ 0.15 GRAM available. Null GRAM balance is "unknown" (review re-reads fresh state). */
@@ -231,13 +236,14 @@ export const MEMO_WARNING =
 
 /**
  * USD for an amount, ONLY from a real price already in app state, as an exact decimal string
- * ("5.4321"). No price (null/undefined/junk) gives null and the screen hides USD — USDT is
+ * ("$5.43"). No price (null/undefined/junk/zero/negative) gives null and the screen hides USD — USDT is
  * never assumed to be $1. Rounded down to the cent with bigint math.
  */
 export function usdValue(units: bigint, decimals: number, priceUsd: string | null | undefined): string | null {
   if (typeof priceUsd !== "string" || !/^\d{1,12}(\.\d{1,18})?$/.test(priceUsd)) return null;
   const [w = "", f = ""] = priceUsd.split(".");
   const priceScaled = BigInt(w + f); // price * 10^f.length
+  if (priceScaled <= 0n) return null; // a zero price is not a price: hide USD
   const cents = (units * priceScaled * 100n) / (10n ** BigInt(decimals) * 10n ** BigInt(f.length));
   const s = cents.toString().padStart(3, "0");
   const whole = s.slice(0, -2).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
