@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { telegramMarketAction, tonMarketBannerCoin, tradableJettonIdForCoin } from "./market.ts";
+import { telegramMarketAction, tonMarketBannerCoin, tonMarketGramCoin, tradableJettonIdForCoin } from "./market.ts";
 import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import type { MarketCoin } from "@/lib/vela/market-coins";
 
@@ -82,5 +82,42 @@ describe("telegram market banner", () => {
     const lib = readFileSync(new URL("./market.ts", import.meta.url), "utf8");
     const picker = lib.slice(lib.indexOf("export function tonMarketBannerCoin"), lib.indexOf("TON_HOME_MARKET_LIMIT"));
     assert.doesNotMatch(picker, /fetch\(|localStorage|sessionStorage|setInterval|setTimeout|Date\.now/);
+  });
+
+  it("GRAM chip: fresh proven native price only, never stale or invented", () => {
+    const native = coin({ address: null, symbol: "GRAM", native: true, priceUsd: 0.7783 });
+    assert.equal(tonMarketGramCoin([native, pin(1, 2)], fresh)?.priceUsd, 0.7783);
+    assert.equal(tonMarketGramCoin([native], { stale: true }), null);
+    assert.equal(tonMarketGramCoin([native], { unavailable: true }), null);
+    assert.equal(tonMarketGramCoin([native], null), null);
+    assert.equal(tonMarketGramCoin([pin(1, 2)], fresh), null, "no native row, no chip");
+    for (const bad of [null, 0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+      assert.equal(tonMarketGramCoin([{ ...native, priceUsd: bad }], fresh), null);
+    // A jetton dressed as native (it has an address) can never be the chip.
+    assert.equal(tonMarketGramCoin([{ ...native, address: TRADABLE_JETTONS[1]!.master }], fresh), null);
+  });
+
+  it("UI: no generic clock, bold compact header, swipeable real slides, search hides them", () => {
+    const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
+    assert.doesNotMatch(ui, /IconTile art="activity"|BarChart3|GRAM plus every coin/);
+    assert.match(ui, /data-testid="ton-market-header"/);
+    assert.match(ui, /font-black tracking-\[0\.08em\][^>]*>MARKET</);
+    assert.match(ui, /TON COINS · CHARTS · BUY\/SELL/);
+    assert.match(ui, /tonMarketGramCoin\(feed\?\.coins \?\? \[\], feed\)/);
+    assert.match(ui, /data-testid="ton-market-gram-chip"/);
+    // Carousel: manual snap swipe, dots, reduced motion, no auto-advance/storage/tracking.
+    const carousel = ui.slice(ui.indexOf("function TonMarketCarousel"), ui.indexOf("function TonMarketDivider"));
+    assert.match(carousel, /snap-x snap-mandatory/);
+    assert.match(carousel, /prefers-reduced-motion: reduce/);
+    assert.doesNotMatch(carousel, /setInterval|setTimeout|localStorage|sessionStorage|fetch\(/);
+    // Real slides and destinations only; SOL slide unlocked-only, back to Market.
+    assert.match(ui, /jetton-check-card\.svg" kicker="JETTON CHECK" title="Check before you buy".*assign\("\/jetton-check"\)/);
+    assert.match(ui, /ton-xray-card\.svg" kicker="TON X-RAY"/);
+    assert.match(ui, /net\.unlocked \? \[\{ id: "sol-to-gram"/);
+    assert.match(ui, /openXchain\(destinationForTarget\("ton\.ton"\), "market"\)/);
+    assert.doesNotMatch(ui.slice(ui.indexOf("ton-market-carousel") - 200, ui.indexOf("TonMarketDivider />")), /Sponsored|audited|risk-free/);
+    // Searching hides the whole carousel; TON tab only.
+    assert.match(ui, /network === "ton" && !query\.trim\(\) && !\(loading && !feed\?\.coins\.length\) \? \(\s*<TonMarketCarousel/);
+    assert.equal(ui.match(/<TonMarketCarousel /g)?.length, 1);
   });
 });
