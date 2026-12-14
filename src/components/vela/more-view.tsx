@@ -223,7 +223,7 @@ function MoreRoot() {
   // read-only page without an address, exactly as the old rows did.
   const openTonPage = (path: "/ton-nfts" | "/ton-xray") => void (async () => {
     const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
-    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}` : path);
+    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}${path === "/ton-nfts" ? "&own=1" : ""}` : path);
   })();
 
   // This root reads the vault itself, so it can mount before its own read lands: in Telegram stay
