@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { Check, ClipboardPaste, Copy } from "lucide-react";
 import { readClipboardAddress } from "@/lib/vela/clipboard-address";
 import { copyTextNow } from "@/lib/vela/copy-text";
+import { engravedGoldButton } from "@/components/vela/ui";
 
-const gold =
-  "inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] px-3 text-xs font-black text-black shadow-[inset_0_1px_0_rgb(255_255_255/0.35)] active:scale-[0.98] disabled:opacity-50";
+const gold = `inline-flex min-h-9 shrink-0 items-center justify-center gap-1.5 rounded-full px-3 text-xs ${engravedGoldButton}`;
 
 /**
  * Explicit-tap Paste for a public address/contract field. Fills only;

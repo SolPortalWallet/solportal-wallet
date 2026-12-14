@@ -5,6 +5,7 @@ import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatTon, friendlyTonAddress, isValidTonAddress, parseClientTonTxs, type TonTx } from "@/lib/vela/ton-parse";
 import { PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
+import { engravedGoldButton } from "@/components/vela/ui";
 import { formatXrayAmount, formatXrayExact, parseClientTonXray, type TonXrayReply } from "@/lib/vela/ton-xray";
 
 const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
@@ -57,7 +58,7 @@ export function TonXrayView() {
     <form className={`${card} mt-6`} onSubmit={(e) => { e.preventDefault(); void run(address); }}>
       <div className="flex items-center justify-between gap-3"><label className="font-extrabold" htmlFor="ton-xray-address">TON address</label><PasteAddressButton onPaste={(v) => { setAddress(v); setError(""); }} onError={setError} /></div>
       <input id="ton-xray-address" value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="UQ… or EQ…" className="mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]" />
-      <button disabled={busy} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60"><ScanLine /> {busy ? "Reading TON…" : "X-ray this address"}</button>
+      <button disabled={busy} className={`mt-3 flex w-full items-center justify-center gap-2 rounded-xl py-3 ${engravedGoldButton}`}><ScanLine /> {busy ? "Reading TON…" : "X-ray this address"}</button>
       {error ? <p role="alert" className="mt-3 font-semibold text-red-300">{error}</p> : null}
     </form>
 

@@ -12,7 +12,7 @@ import { requestPhraseWallet, requestTonHomeAddWallet } from "@/lib/vela/mainnet
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import type { PinnedMarketHoldings } from "@/lib/telegram/market";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
-import { GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
+import { engravedGoldButton, GhostButton, Overlay, SectionLabel } from "@/components/vela/ui";
 import { Engraved, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
@@ -36,7 +36,7 @@ function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButt
     <button
       type="button"
       {...props}
-      className={`flex h-12 w-full items-center justify-center rounded-control px-4 text-base border border-[#f1d08e]/70 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] font-semibold text-black shadow-[0_1px_0_rgb(255_255_255/0.35)_inset,0_8px_20px_-10px_rgb(224_184_106/0.65)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-40 ${className ?? ""}`}
+      className={`flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton} ${className ?? ""}`}
     />
   );
 }
