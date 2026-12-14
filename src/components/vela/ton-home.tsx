@@ -116,12 +116,13 @@ export function TonHome() {
   // Auto-reading contracts on mount is
   // what broke the per-IP budget (review 2026-12-13), and it stays out.
   const jettons = useTonJettons(ton, String(refresh), firstReadsSettled || jettonsGateTimedOut === key);
-  // Proven non-zero only: a zero or unknown balance draws no holding line
-  // and is never claimed as zero. An unknown USDT read still keeps the Send
+  // Proven balances, true zero included (a complete wallets answer proves
+  // a pin's zero; USDT's contract read proves its own). Unknown stays
+  // missing, never zero. An unknown USDT read still keeps the Send
   // path in its Market sheet, where the panel re-reads the contract fresh.
   const holdings: PinnedMarketHoldings = {
     ...(jettons?.pinned ?? {}),
-    ...(usdtWallet && BigInt(usdtWallet.units) > 0n ? { usdt: usdtWallet.units } : {}),
+    ...(usdtWallet ? { usdt: usdtWallet.units } : {}),
   };
   const refreshButton = (
     <button
@@ -244,7 +245,8 @@ export function TonHome() {
             gramBalance={bal ?? null}
             usdtUnits={usdtWallet?.units ?? null}
             onTradeDone={refreshHome}
-            onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
+            balanceSeq={refresh}
+            onSendUsdt={usdtWallet === null || (usdtWallet && BigInt(usdtWallet.units) > 0n) ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
           />
 
 

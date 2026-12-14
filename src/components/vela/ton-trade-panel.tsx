@@ -57,7 +57,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   initialJettonId?: TradableJettonId;
   /** Home's proven GRAM balance (decimal string); unknown on the Market tab. Display and shortcuts only — the quote tap re-reads. */
   gramBalance?: string | null;
-  /** Proven non-zero pinned holding in units, if Home read one. */
+  /** Proven pinned holding in units, true zero included, if Home read one. */
   holdingUnits?: string;
   /** Inside a coin screen, which already shows the coin's name, price and chart. */
   embedded?: boolean;
@@ -154,7 +154,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   }
   const buying = direction === "TON_TO_JETTON";
   const quick = tradeQuickAmounts({ entry, direction, gramBalance, holdingUnits });
-  const held = holdingUnits && /^\d{1,40}$/.test(holdingUnits) && BigInt(holdingUnits) > 0n ? fmtJetton(entry, holdingUnits) : null;
+  const held = holdingUnits && /^\d{1,40}$/.test(holdingUnits) ? fmtJetton(entry, holdingUnits) : null;
   const capError = tradeCapError(entry, direction, keypadAmount(amount));
   const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); setReview(null); };
   return (

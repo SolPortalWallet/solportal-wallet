@@ -82,7 +82,7 @@ describe("telegram market banner", () => {
     assert.doesNotMatch(banner, /Sponsored|LIVE|fetch\(|localStorage|sessionStorage|setInterval|setTimeout/);
     // Wired once, TON only, from the loaded feed, and the tap is open() itself.
     assert.match(ui, /network === "ton" \? tonMarketBannerCoin\(feed\?\.coins \?\? \[\], feed, query\) : null/);
-    assert.match(ui, /<TonMarketBanner coin=\{banner\} onOpen=\{\(\) => open\(banner\)\} \/>/);
+    assert.match(ui, /<TonMarketBanner coin=\{banner\} onOpen=\{\(\) => open\(banner\)\} balance=\{tonMarketBalanceText\(banner, proven\)\} \/>/);
     assert.equal(ui.match(/<TonMarketBanner /g)?.length, 1, "not on Home, not on Solana");
     // No gainer means no slide, not a blank one: the conditional spread
     // is first and Jetton Check is the next slide, so it leads.
