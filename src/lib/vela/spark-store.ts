@@ -24,8 +24,8 @@ type Entry = { at: number; points: SparkPoint[] };
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
 
 export type SparkStoreDeps = {
-  /** Fetch one batch; resolves mint -> series for the mints that have one, rejects on failure. */
-  fetchBatch: (mints: string[]) => Promise<Record<string, SparkPoint[]>>;
+  /** Fetch one batch; mint -> series, optionally with retryMs when blanks were transient upstream. */
+  fetchBatch: (mints: string[]) => Promise<{ sparks: Record<string, SparkPoint[]>; retryMs?: number }>;
   storage?: StorageLike | null;
   now?: () => number;
   schedule?: (fn: () => void, ms: number) => unknown;
@@ -107,21 +107,33 @@ export function createSparkStore(deps: SparkStoreDeps) {
     }
   }
 
-  function runBatch(mints: string[], attempt: number) {
+  function runBatch(mints: string[], attempt: number, transientTries = 0) {
     jobs.push(() => {
       deps
         .fetchBatch(mints)
         .then(
-          (found) => {
+          (answer) => {
+            const found = answer.sparks;
+            const retryMs = Number.isFinite(answer.retryMs) ? Math.min(5 * 60_000, Math.max(0, answer.retryMs ?? 0)) : 0;
             const t = now();
+            const blank: string[] = [];
             for (const mint of mints) {
-              inflight.delete(mint);
               const points = found[mint];
               if (points && points.length >= 2) {
+                inflight.delete(mint);
                 entries.set(mint, { at: t, points });
                 misses.delete(mint);
                 emit(mint, { status: "ready", points });
-              } else {
+              } else blank.push(mint);
+            }
+            // Transient blanks (429 cooldown, budget, timeout) are asked
+            // again on their own — the 2026-12-14 phone blanks were real
+            // candles nobody re-asked for. Only a settled answer is a miss.
+            if (retryMs > 0 && blank.length && transientTries < 5) {
+              schedule(() => runBatch(blank, 0, transientTries + 1), retryMs);
+            } else {
+              for (const mint of blank) {
+                inflight.delete(mint);
                 misses.set(mint, t);
                 const stale = entries.get(mint)?.points;
                 emit(mint, stale?.length ? { status: "ready", points: stale } : { status: "missing", points: [] });
@@ -206,8 +218,8 @@ export function sparkStore(): SparkStore {
     fetchBatch: async (mints) => {
       const res = await fetch(`/api/sparklines?mints=${encodeURIComponent(mints.join(","))}`);
       if (!res.ok) throw new Error(`sparklines ${res.status}`);
-      const body = (await res.json()) as { sparks?: Record<string, SparkPoint[]> };
-      return body.sparks ?? {};
+      const body = (await res.json()) as { sparks?: Record<string, SparkPoint[]>; retryMs?: number };
+      return { sparks: body.sparks ?? {}, retryMs: body.retryMs ?? 0 };
     },
   });
   return shared;

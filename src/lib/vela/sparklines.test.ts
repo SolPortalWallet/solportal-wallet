@@ -188,7 +188,7 @@ function harness(fetchBatch: (mints: string[]) => Promise<Record<string, Array<{
   let clock = 1_000_000;
   const timers: Array<{ at: number; fn: () => void }> = [];
   const store = createSparkStore({
-    fetchBatch,
+    fetchBatch: async (mints) => ({ sparks: await fetchBatch(mints) }),
     storage: storage ? { getItem: (k) => storage.get(k) ?? null, setItem: (k, v) => void storage.set(k, v) } : null,
     now: () => clock,
     schedule: (fn, ms) => void timers.push({ at: clock + ms, fn }),
