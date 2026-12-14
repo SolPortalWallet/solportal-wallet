@@ -12,11 +12,15 @@ import { clientIp } from "@/lib/vela/xchain.server";
 import {
   buildGiftCheck,
   parseCollectionContentName,
+  parseFullContent,
   parseGetNftData,
+  parseGiftListing,
   parseIndexerItem,
   parseNftAddressByIndex,
   parseRoyaltyParams,
   type GiftCheck,
+  type GiftListing,
+  type ParsedContent,
   type Royalty,
   type StackEntry,
 } from "@/lib/vela/ton-gift-check";
@@ -82,6 +86,8 @@ export async function fetchGiftCheck(item: string, deps: GiftDeps = {}): Promise
   let pointsBack: boolean | null = null;
   let royalty: Royalty | null = null;
   let collectionName: string | null = null;
+  let fullContent: ParsedContent | null = null;
+  let listing: GiftListing | null = null;
   let readFailed = !indexerRead.ok || !chainRead.ok || (indexerRead.ok && !indexerParsed);
   if (initialized?.collection) {
     const index = `0x${BigInt(initialized.index).toString(16)}`;
@@ -128,6 +134,42 @@ export async function fetchGiftCheck(item: string, deps: GiftDeps = {}): Promise
       royalty = royaltyStack ? parseRoyaltyParams(royaltyStack) : null;
       const collectionStack = collectionRead.ok ? methodStack(collectionRead.json) : null;
       collectionName = collectionStack ? parseCollectionContentName(collectionStack) : null;
+      // Complete unreadable/incomplete on-chain content through the proven
+      // collection only. An off-chain link stays unfetched, so composing a
+      // longer link would prove nothing and is not worth a Toncenter call.
+      const individual = initialized.content;
+      if (initialized.contentCell && (individual.kind === "unreadable" || (individual.kind === "on-chain" && (!individual.name || !individual.image)))) {
+        const fullRead = await read(
+          deps,
+          "https://toncenter.com/api/v3/runGetMethod",
+          {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              address: initialized.collection,
+              method: "get_nft_content",
+              stack: [{ type: "num", value: index }, { type: "cell", value: initialized.contentCell }],
+            }),
+          },
+          headers,
+        );
+        if (!fullRead.ok) readFailed = true;
+        const fullStack = fullRead.ok ? methodStack(fullRead.json) : null;
+        fullContent = fullStack ? parseFullContent(fullStack) : null;
+      }
+      // One exact sale contract, only when the indexer names one for this
+      // item. Auctions are never fetched or priced here.
+      const saleContract = indexerParsed?.row?.saleContract ?? null;
+      if (saleContract && !indexerParsed?.row?.scam) {
+        const saleRead = await read(
+          deps,
+          `https://toncenter.com/api/v3/nft/sales?address=${encodeURIComponent(saleContract)}&limit=1&offset=0`,
+          { method: "GET" },
+          headers,
+        );
+        if (!saleRead.ok) readFailed = true;
+        listing = saleRead.ok ? parseGiftListing(saleRead.json, item, saleContract) : null;
+      }
     }
   }
   return buildGiftCheck({
@@ -139,6 +181,8 @@ export async function fetchGiftCheck(item: string, deps: GiftDeps = {}): Promise
     royalty,
     collectionName,
     readFailed,
+    fullContent,
+    listing,
   });
 }
 
