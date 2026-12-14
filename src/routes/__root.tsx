@@ -12,6 +12,7 @@ import { installCrashReporter } from "@/lib/vela/crash-report";
 import { installChunkReloadGuard } from "@/lib/vela/chunk-reload";
 import { installUpdateCheck } from "@/lib/vela/update-check";
 import { DEFAULT_CARD_SKIN_SRC } from "@/lib/vela/card-skins";
+import { DomainMigrationBanner } from "@/components/vela/domain-migration-banner";
 import appCss from "../styles.css?url";
 
 const APP_NAME = "SolPortal";
@@ -97,6 +98,7 @@ function RootDocument() {
       </head>
       <body>
         <PreviewHostBridge />
+        <DomainMigrationBanner />
         <CrashReporter />
         <ServiceWorker />
         <AuthProvider>
