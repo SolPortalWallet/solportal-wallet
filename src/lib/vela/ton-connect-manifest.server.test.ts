@@ -75,6 +75,17 @@ describe("TON Connect manifest proxy (SSRF rules)", () => {
     assert.equal(await codeOf(fetchTonConnectManifest("https://app.example.com/m.json", { fetch: bad.fn, resolve })), 3);
     const missing = fetchSeq({ "https://app.example.com/m.json": () => new Response("no", { status: 404 }) });
     assert.equal(await codeOf(fetchTonConnectManifest("https://app.example.com/m.json", { fetch: missing.fn, resolve })), 2);
+    // Canonical wire strings travel with the code, so the host can answer the
+    // bridge instead of only refusing on the phone (launch 1443 fake manifest).
+    const wireOf = async (p: Promise<unknown>) => { try { await p; } catch (e) { return e instanceof TonConnectError ? e.wireMessage : null; } return null; };
+    assert.equal(await wireOf(fetchTonConnectManifest("https://app.example.com/m.json", { fetch: missing.fn, resolve })), "App manifest not found");
+    const fakeUrl = fetchSeq({ "https://app.example.com/m.json": () => Response.json({ ...MANIFEST, url: "http://fake.example.com" }) });
+    assert.equal(await wireOf(fetchTonConnectManifest("https://app.example.com/m.json", { fetch: fakeUrl.fn, resolve })), "App manifest contains invalid app url");
+    const res = await handleTonConnectManifest(new Request("https://app.solportalwallet.com/api/ton-connect-manifest", {
+      method: "POST", headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "x-forwarded-for": "5.6.7.8" },
+      body: JSON.stringify({ url: "https://app.example.com/m.json" }),
+    }), { fetch: fakeUrl.fn, resolve });
+    assert.deepEqual(await res.json(), { error: "That app's manifest isn't valid.", code: 3, wire: "App manifest contains invalid app url" });
   });
 
   it("the route wants a first-party browser and rate-limits per IP", async () => {

@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  TON_CONNECT_FEATURES, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
+  TON_CONNECT_FEATURES, TON_CONNECT_FIRST_EVENT_ID, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
   packTonConnectStartParam, parseSendTransaction, parseTonConnectParams, parseTonConnectRpc,
   pruneTonConnectSessions, rpcError, rpcIdIsFresh, rpcResult, signedValidUntil, tonConnectLaunchFromSignedStartParam,
   tonConnectPlatform, tonProofDomain, unpackTonConnectStartParam, validateTonConnectManifest,
@@ -65,9 +65,10 @@ describe("TON Connect launch links", () => {
   it("keeps unknown items for a per-item 400, and maps platforms conservatively", () => {
     const launch = parseTonConnectParams(new URLSearchParams({ v: "2", id: ID, r: request([{ name: "ton_addr" }, { name: "something_new" }]) }));
     assert.deepEqual(launch?.kind === "connect" ? launch.request.unknownItems : null, ["something_new"]);
-    assert.equal(tonConnectPlatform("ios"), "iphone");
-    assert.equal(tonConnectPlatform("tdesktop"), "browser");
-    assert.equal(tonConnectPlatform(null), "browser");
+    // A web wallet in Telegram's WebView on every OS, never a native app:
+    // launch 1443 graded "iphone" Invalid where "browser" was expected.
+    for (const tg of ["ios", "android", "macos", "tdesktop", "web", "weba", "", null, undefined, "IPHONE"])
+      assert.equal(tonConnectPlatform(tg), "browser", String(tg));
   });
 });
 
@@ -77,6 +78,21 @@ describe("TON Connect manifest and proof domain", () => {
     assert.equal(validateTonConnectManifest(good).name, "Example");
     for (const bad of [null, {}, { ...good, url: "http://app.example.com" }, { ...good, name: " " }, { ...good, name: "x".repeat(65) }, { ...good, iconUrl: "data:image/png;base64,x" }, { ...good, privacyPolicyUrl: "http://x.example.com" }])
       assert.equal(code(() => validateTonConnectManifest(bad)), 3, JSON.stringify(bad));
+  });
+  it("wire wording is canonical and carries no request detail", () => {
+    const wire = (fn: () => unknown) => { try { fn(); } catch (e) { return e instanceof TonConnectError ? [e.code, e.wireMessage] : null; } return null; };
+    // Launch 1443 grades this exact string for a fake app URL.
+    for (const url of ["http://app.example.com", "https://localhost", "not a url", 7, undefined, "https://user:secret@app.example.com"])
+      assert.deepEqual(wire(() => validateTonConnectManifest({ ...good, url })), [3, "App manifest contains invalid app url"], JSON.stringify(url));
+    assert.deepEqual(wire(() => validateTonConnectManifest({ ...good, name: " " })), [3, "App manifest content error"]);
+    assert.deepEqual(wire(() => validateTonConnectManifest(null)), [3, "App manifest content error"]);
+    assert.ok(!JSON.stringify(wire(() => validateTonConnectManifest({ ...good, url: "https://user:secret@app.example.com" }))).includes("secret"), "no URL or credential on the wire");
+    // Exact connect_error shape, positive id: id 0 was read as "id is missing".
+    assert.equal(TON_CONNECT_FIRST_EVENT_ID, 1);
+    assert.deepEqual(connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 3, "App manifest contains invalid app url"),
+      { event: "connect_error", id: 1, payload: { code: 3, message: "App manifest contains invalid app url" } });
+    assert.deepEqual(connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 2, "App manifest not found"),
+      { event: "connect_error", id: 1, payload: { code: 2, message: "App manifest not found" } });
   });
   it("a proof domain is a plain https hostname only", () => {
     assert.equal(tonProofDomain("https://App.Example.com/path"), "app.example.com");
