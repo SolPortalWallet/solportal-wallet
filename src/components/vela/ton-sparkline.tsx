@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SparklineChart } from "@/components/vela/sparkline";
 import type { SparkPoint } from "@/lib/vela/sparklines";
-import { chartRetryDelay, cleanCoinCandles, marketSpark24h } from "@/lib/telegram/coin-chart";
+import { createGramMarketSparkLoader, type GramMarketSpark } from "@/lib/telegram/coin-chart";
 
 /**
  * Real pool chart for a Telegram TON row, fetched only when the row nears the
@@ -143,43 +143,25 @@ export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { 
  * screen's exact cached route — local "gram" id, 15m, the pinned DeDust
  * GRAM/USDT pool's quote-token candles decided server-side (#255), same
  * shared upstream budget, per-IP limit and 429 hard stop. One shared
- * in-flight request and a five-minute phone cache across Home and the
- * Market tab, at most two bounded retries honouring the server's delay,
+ * in-flight request, a five-minute phone cache and a one-minute negative
+ * cache for blanks across Home and the Market tab (coin-chart.ts loader),
+ * at most two bounded retries honouring the server's delay,
  * so it can never become a rate storm. A server-flagged stale chart,
  * an old/sparse series or any failure is no line and an honest dash
  * (marketSpark24h); USDT's roughly-$1 base series is never asked for.
  */
-export type GramMarketSpark = { points: SparkPoint[]; change24hPct: number | null };
-const GRAM_SPARK_NONE: GramMarketSpark = { points: [], change24hPct: null };
-let gramSparkCache: { at: number; value: GramMarketSpark } | null = null;
-let gramSparkInflight: Promise<GramMarketSpark> | null = null;
-
-function loadGramMarketSpark(): Promise<GramMarketSpark> {
-  if (gramSparkCache && Date.now() - gramSparkCache.at < 5 * 60_000) return Promise.resolve(gramSparkCache.value);
-  if (gramSparkInflight) return gramSparkInflight;
-  const attempt = async (retries: number): Promise<GramMarketSpark> => {
-    const body = await fetch("/api/telegram-ton-sparklines?coin=gram&tf=15m")
-      .then((r) => r.json().catch(() => null))
-      .catch(() => null) as { candles?: unknown; retryMs?: number; stale?: unknown } | null;
-    if (body?.stale === true) return GRAM_SPARK_NONE; // a row cannot label an old chart
-    const value = marketSpark24h(cleanCoinCandles(body?.candles), Date.now());
-    if (value.points.length >= 2) { gramSparkCache = { at: Date.now(), value }; return value; }
-    const delay = chartRetryDelay(body ? body.retryMs : 5_000, retries);
-    if (delay === null) return GRAM_SPARK_NONE;
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    return attempt(retries + 1);
-  };
-  gramSparkInflight = attempt(0).catch(() => GRAM_SPARK_NONE).finally(() => { gramSparkInflight = null; });
-  return gramSparkInflight;
-}
+export type { GramMarketSpark };
+const gramSparkLoader = createGramMarketSparkLoader(() =>
+  fetch("/api/telegram-ton-sparklines?coin=gram&tf=15m")
+    .then((r) => r.json().catch(() => null))
+    .catch(() => null));
 
 export function useGramMarketSpark(enabled: boolean): GramMarketSpark {
-  const [value, setValue] = useState<GramMarketSpark>(() =>
-    gramSparkCache && Date.now() - gramSparkCache.at < 5 * 60_000 ? gramSparkCache.value : GRAM_SPARK_NONE);
+  const [value, setValue] = useState<GramMarketSpark>(() => gramSparkLoader.cached());
   useEffect(() => {
     if (!enabled) return;
     let live = true;
-    void loadGramMarketSpark().then((next) => { if (live) setValue(next); });
+    void gramSparkLoader.load().then((next) => { if (live) setValue(next); });
     return () => { live = false; };
   }, [enabled]);
   return value;
