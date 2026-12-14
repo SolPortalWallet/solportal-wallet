@@ -11,8 +11,11 @@ import {
   mapLimited,
   parseGeckoOhlcv,
   parseGeckoTopPools,
-  pickDexScreenerSeries,
-  seriesFromPriceChanges,
+  normalizeSpark24h,
+  spark429CooldownMs,
+  sparkDomainX,
+  sparkMinSpanFraction,
+  sparkSegments,
   sparkTrendUp,
   uniqueMints,
 } from "./sparklines.ts";
@@ -37,8 +40,13 @@ describe("sparkline helpers", () => {
     assert.equal(backoffDelay(1, "junk"), 1600);
   });
 
-  it("retries only rate limits and server errors", () => {
-    assert.equal(isRetryableStatus(429), true);
+  it("retries server errors but NEVER a 429, and cools down instead", () => {
+    assert.equal(isRetryableStatus(429), false);
+    assert.equal(spark429CooldownMs(), 60_000);
+    assert.equal(spark429CooldownMs("30"), 30_000);
+    assert.equal(spark429CooldownMs("1"), 5_000);
+    assert.equal(spark429CooldownMs("99999"), 300_000);
+    assert.equal(spark429CooldownMs("junk"), 60_000);
     assert.equal(isRetryableStatus(503), true);
     assert.equal(isRetryableStatus(404), false);
     assert.equal(isRetryableStatus(400), false);
@@ -59,16 +67,34 @@ describe("sparkline helpers", () => {
     assert.equal(peak, 2);
   });
 
-  it("parses GeckoTerminal top pools from tokens/multi", () => {
+  it("parses the top pool AND the mint's own side; unproven side is skipped, never guessed", () => {
+    const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const pool = (id: string, base: string, quote: string) => ({
+      id: `solana_${id}`, type: "pool", attributes: { address: id },
+      relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } } },
+    });
+    const token = (mint: string, poolId?: string) => ({
+      attributes: { address: mint },
+      relationships: { top_pools: { data: poolId ? [{ id: `solana_${poolId}` }] : [] } },
+    });
     const payload = {
       data: [
-        { attributes: { address: SOL }, relationships: { top_pools: { data: [{ id: "solana_PoolA" }, { id: "solana_PoolB" }] } } },
-        { attributes: { address: BONK }, relationships: { top_pools: { data: [] } } },
+        token(SOL, "PoolA"), // SOL is base
+        token(USDC, "PoolA"), // same pool, USDC is quote — token=base here would draw SOL
+        token(BONK, "PoolB"), // pool not in included: side unproven
+        token("NeitherMint", "PoolC"),
+        token("BothMint", "PoolD"),
+        token("NoPoolMint"),
         { attributes: {}, relationships: {} },
       ],
+      included: [pool("PoolA", SOL, USDC), pool("PoolC", SOL, USDC), pool("PoolD", "BothMint", "BothMint")],
     };
-    assert.deepEqual(parseGeckoTopPools(payload), { [SOL]: "PoolA" });
+    assert.deepEqual(parseGeckoTopPools(payload), {
+      [SOL]: { pool: "PoolA", side: "base" },
+      [USDC]: { pool: "PoolA", side: "quote" },
+    });
     assert.deepEqual(parseGeckoTopPools(null), {});
+    assert.deepEqual(parseGeckoTopPools({ data: [token(SOL, "PoolA")] }), {}); // no included at all
   });
 
   it("parses GeckoTerminal OHLCV closes oldest first", () => {
@@ -85,35 +111,63 @@ describe("sparkline helpers", () => {
     assert.deepEqual(parseGeckoOhlcv({ errors: [{ status: "429" }] }), []);
   });
 
-  it("builds a coarse series from price changes", () => {
-    const now = 1_000_000_000;
-    const series = seriesFromPriceChanges(110, { h24: 10, h6: 0, h1: null, m5: "-50" }, now);
-    assert.equal(series.length, 4);
-    assert.equal(series[0]!.t, now - 24 * 3_600_000);
-    assert.ok(Math.abs(series[0]!.p - 100) < 1e-9);
-    assert.equal(series[1]!.p, 110);
-    assert.equal(series[2]!.p, 220);
-    assert.deepEqual(series[3], { t: now, p: 110 });
-    assert.deepEqual(seriesFromPriceChanges(null, { h24: 1 }, now), []);
-    assert.deepEqual(seriesFromPriceChanges(5, { h6: 1 }, now), []);
-    assert.deepEqual(seriesFromPriceChanges(5, { h24: -100 }, now), []);
+  it("normalizes real closes to hourly buckets: 24h cutoff, empty hours stay empty, no interpolation", () => {
+    const H = 3_600_000;
+    const now = 1000 * H; // hour-aligned
+    const points = [];
+    for (let h = 24; h >= 1; h -= 1) {
+      if (h === 10 || h === 9) continue; // a real hole
+      points.push({ t: now - h * H, p: 100 + h });
+      points.push({ t: now - h * H + 30 * 60_000, p: 200 + h }); // later close in the same hour wins
+    }
+    points.push({ t: now - 25 * H, p: 1 }); // too old
+    points.push({ t: now + H, p: 1 }); // future
+    points.push({ t: now - 2 * H + 30 * 60_000, p: 999 }); // duplicate time: last wins
+    const out = normalizeSpark24h(points.reverse(), now);
+    // reverse() puts the duplicate first, so the original close is the last seen for that time
+    assert.equal(out.length, 22);
+    assert.ok(out.every((point) => point.p > 200 && point.p < 300));
+    assert.ok(!out.some((point) => point.t >= now - 10 * H && point.t < now - 8 * H)); // hole not filled
+    assert.deepEqual([...out].sort((a, b) => a.t - b.t), out);
   });
 
-  it("picks the most liquid DEX Screener pair where the mint is the base token", () => {
-    const now = 5_000_000_000;
-    const pairs = [
-      { baseToken: { address: BONK }, priceUsd: "2", priceChange: { h24: 100 }, liquidity: { usd: 10 } },
-      { baseToken: { address: BONK }, priceUsd: "4", priceChange: { h24: 100 }, liquidity: { usd: 1000 } },
-      { baseToken: { address: SOL }, quoteToken: { address: BONK }, priceUsd: "150", priceChange: { h24: 0 }, liquidity: { usd: 5 } },
-      { baseToken: { address: "Other" }, priceUsd: "1", priceChange: { h24: 1 } },
-    ];
-    const out = pickDexScreenerSeries(pairs, [BONK], now);
-    assert.deepEqual(Object.keys(out), [BONK]);
-    assert.deepEqual(out[BONK], [
-      { t: now - 24 * 3_600_000, p: 2 },
-      { t: now, p: 4 },
-    ]);
-    assert.deepEqual(pickDexScreenerSeries({ error: "x" }, [BONK], now), {});
+  it("blanks thin or stub series instead of stretching them (and a 5-point synthetic shape never passes)", () => {
+    const H = 3_600_000;
+    const now = 1000 * H;
+    const hourly = (hours: number[]) => hours.map((h) => ({ t: now - h * H, p: 10 }));
+    assert.deepEqual(normalizeSpark24h(hourly([24, 6, 1, 0.1, 0]), now), []); // old % -change shape
+    assert.deepEqual(normalizeSpark24h(hourly(Array.from({ length: 11 }, (_, i) => 23 - i * 2)), now), []); // 11 points
+    assert.deepEqual(normalizeSpark24h(hourly(Array.from({ length: 18 }, (_, i) => 17 - i)), now), []); // 17h span
+    assert.equal(normalizeSpark24h(hourly(Array.from({ length: 19 }, (_, i) => 18 - i)), now).length, 19); // exactly 18h
+    // A liquid coin's 96 fifteen-minute candles pass comfortably.
+    const sol = Array.from({ length: 96 }, (_, i) => ({ t: now - (95 - i) * 15 * 60_000, p: 150 + i / 10 }));
+    assert.ok(normalizeSpark24h(sol, now).length >= 23);
+    assert.deepEqual(normalizeSpark24h([], now), []);
+    // The same series re-checked 8h later (stale cache kept through misses) no longer clears the floor.
+    assert.deepEqual(normalizeSpark24h(normalizeSpark24h(sol, now), now + 8 * H), []);
+  });
+
+  it("fixed domain: x is the real place in the day, gaps over 2.5h break the line", () => {
+    const H = 3_600_000;
+    assert.equal(sparkDomainX(12 * H, 0, 24 * H, 72), 36);
+    assert.equal(sparkDomainX(-H, 0, 24 * H, 72), 0);
+    assert.equal(sparkDomainX(25 * H, 0, 24 * H, 72), 72);
+    const points = [0, 1, 2, 6, 7, 20].map((h) => ({ t: h * H, p: 1 })); // 4h hole; lone 20h point
+    assert.deepEqual(sparkSegments(points, 0, 24 * H).map((seg) => seg.map((point) => point.t / H)), [[0, 1, 2], [6, 7]]);
+    assert.deepEqual(sparkSegments(points, 3 * H, 24 * H).map((seg) => seg.length), [2]); // outside dropped
+    assert.deepEqual(sparkSegments([{ t: 0, p: 1 }, { t: 2.5 * H, p: 1 }], 0, 24 * H).length, 1); // exactly 2.5h joins
+  });
+
+  it("2% floor only for exact USDC/USDT mints, never by symbol", () => {
+    assert.equal(sparkMinSpanFraction("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"), 0.02);
+    assert.equal(sparkMinSpanFraction("Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"), 0.02);
+    assert.equal(sparkMinSpanFraction(SOL), 0.005);
+    assert.equal(sparkMinSpanFraction("USDC"), 0.005);
+    assert.equal(sparkMinSpanFraction(null), 0.005);
+  });
+
+  it("storage key is v2 so cached synthetic lines are purged", () => {
+    assert.equal(SPARK_STORAGE_KEY, "solportal:sparks:v2");
   });
 
   it("colours by the 24h change when known, else by the series", () => {
@@ -203,7 +257,7 @@ describe("spark store", () => {
     let attempts = 0;
     const { store, advance } = harness(async () => {
       attempts += 1;
-      throw new Error("429");
+      throw new Error("sparklines 500");
     });
     store.request(SOL);
     await advance(10);
@@ -220,7 +274,7 @@ describe("spark store", () => {
     let attempts = 0;
     const { store, advance } = harness(async () => {
       attempts += 1;
-      if (attempts === 1) throw new Error("429");
+      if (attempts === 1) throw new Error("sparklines 500");
       return { [SOL]: series(5) };
     });
     store.request(SOL);

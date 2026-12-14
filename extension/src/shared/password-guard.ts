@@ -29,8 +29,28 @@ export function unlockLockRemaining(state: UnlockGuardState, now: number): numbe
   return Math.min(state.lockedUntil - now, UNLOCK_LOCKOUT_MS);
 }
 
+/**
+ * One password check at a time, in arrival order. Without this, checks started together
+ * (double tap, popup + approval window, two unlock cards) all read the same guard state,
+ * so more than five passwords can be tried before the pause is written and a late failure
+ * can overwrite a fresh pause. A failed attempt never blocks the ones queued behind it.
+ */
+export function createPasswordAttemptQueue(): <T>(run: () => Promise<T>) => Promise<T> {
+  let tail: Promise<void> = Promise.resolve();
+  return <T>(run: () => Promise<T>): Promise<T> => {
+    const result = tail.then(run);
+    tail = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
+}
+
 /** The state after one wrong password: counted, or paused for a minute on the last try. */
 export function unlockGuardAfterFail(state: UnlockGuardState, now: number): UnlockGuardState {
+  // Monotonic: a pause that is still running is never shortened or erased by a late failure.
+  if (state.lockedUntil > now) return state;
   const fails = (state.lockedUntil > 0 ? 0 : state.fails) + 1;
   return fails >= UNLOCK_MAX_TRIES ? { fails: 0, lockedUntil: now + UNLOCK_LOCKOUT_MS } : { fails, lockedUntil: 0 };
 }

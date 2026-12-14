@@ -3,7 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { SurvivalRadarView } from "@/components/vela/survival-radar-view";
 
 const SITE = "https://app.solportalwallet.com";
-const TITLE = "Solana Survival Radar · What survives after launch? · SolPortal";
+const TITLE = "Solana Survival Radar · How many new pools are still active? · SolPortal";
 const DESCRIPTION =
   "Solana pools launched today, 7 days ago and 30 days ago, sampled from CoinGecko on-chain data with no liquidity floor hiding the dead ones. Alive, thin, or dead or dormant, with full methodology. Analytics, not financial advice.";
 const OG_IMAGE = `${SITE}/og.jpg`;

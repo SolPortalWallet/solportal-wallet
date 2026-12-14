@@ -31,6 +31,29 @@ export const TON_MARKET_MAX_CHANGE_24H_PCT = 10_000;
 export const TON_MARKET_MAX_USD = 1_000_000_000_000;
 /** Hard cap on rows one feed answer carries (native GRAM plus the eleven pins). */
 export const TON_MARKET_LIMIT = 12;
+/**
+ * How long a last-good pinned answer may stand in, said stale out loud.
+ * 24h covers a cold instance meeting a transient upstream failure or a
+ * spent daily budget window; older than that, an honest unavailable beats
+ * yesterday's prices. Native GRAM is never stored: its catalog price is
+ * read on every build, and dashes if the catalog misses.
+ */
+export const TON_MARKET_LAST_GOOD_MAX_AGE_MS = 24 * 60 * 60_000;
+/**
+ * Per-instance origin cooldown after a degraded pinned answer (nothing,
+ * or fewer than all eleven pins). Degraded answers are no-store so no CDN
+ * copy can outlive the failure, and this is the shield that replaces that
+ * cache: for 30s the instance re-serves the same last-good / partial /
+ * unavailable answer with no GeckoTerminal call at all, however many
+ * clients ask or retry. The client's auto-retries are derived from this
+ * constant (lib/telegram/market.ts), so they always land past it.
+ * Per-instance by design: another cold instance may spend its own one
+ * call, and the shared upstream budget still caps the total.
+ */
+export const TON_MARKET_FAILURE_COOLDOWN_MS = 30_000;
+
+/** One validated pinned answer and when upstream actually gave it. */
+export type TonMarketLastGood = { at: number; jettons: MarketCoin[] };
 
 /** GeckoTerminal represents native GRAM in TON pools with the zero address. */
 const TON_NATIVE_PLACEHOLDER_IDENTITY = `0:${"0".repeat(64)}`;
@@ -163,4 +186,86 @@ export function telegramTonMarketCoins(native: MarketCoin | null, jettons: reado
       ? [{ ...native, symbol: "GRAM", name: "Gram", xchainTarget: null, poolAddress: null, change24hPct: null, change1hPct: null }]
       : [];
   return [...head, ...rows].slice(0, TON_MARKET_LIMIT);
+}
+
+/**
+ * A stored last-good answer (shared Redis/KV, or this instance's memory),
+ * re-validated before use: storage is never trusted blind. The fetch time
+ * must be sane and inside the age bound, and every row must name an exact
+ * pinned master priced from that pin's exact pool, with a real positive
+ * price and every other number inside the same sanity bounds the live
+ * parser enforces (numbers only — a stored string is junk, not a price).
+ * Copycat, wrong-pool, native, duplicate and broken rows are dropped, and
+ * identity (master, symbol, name, decimals, pool, rank) is rebuilt from
+ * the local table, so a poisoned copy can neither rename a pin nor dress
+ * one up as verified or swappable. Only the validated row's market data
+ * and picture ride along. Nothing usable left is null, never an empty
+ * answer dressed as last-good.
+ */
+export function cleanTonMarketLastGood(value: unknown, now: number): TonMarketLastGood | null {
+  const root = asRecord(value);
+  const at = typeof root?.at === "number" && Number.isFinite(root.at) ? root.at : null;
+  if (!root || at === null || at > now + 5 * 60_000 || now - at > TON_MARKET_LAST_GOOD_MAX_AGE_MS) return null;
+  if (!Array.isArray(root.jettons) || root.jettons.length > TRADABLE_JETTONS.length) return null;
+  const stored = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const storedPct = (v: unknown) => { const n = stored(v); return n !== null && Math.abs(n) <= TON_MARKET_MAX_CHANGE_24H_PCT ? n : null; };
+  const storedAmount = (v: unknown) => { const n = stored(v); return n !== null && n >= 0 && n <= TON_MARKET_MAX_USD ? n : null; };
+  const byId = new Map<string, MarketCoin>();
+  for (const item of root.jettons) {
+    const rec = asRecord(item);
+    if (!rec || rec.network !== "ton" || rec.native !== false) continue;
+    const address = asString(rec.address);
+    const identity = address ? tonAddressIdentity(address) : null;
+    const entry = identity ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === identity) : undefined;
+    if (!entry || byId.has(entry.id)) continue; // unpinned/copycat or duplicate: first valid row wins
+    const pool = asString(rec.poolAddress);
+    if (!pool || tonAddressIdentity(pool) !== tonAddressIdentity(entry.pool)) continue;
+    const priceUsd = stored(rec.priceUsd);
+    if (priceUsd === null || priceUsd <= 0 || priceUsd > TON_MARKET_MAX_PRICE_USD) continue;
+    const change24hPct = storedPct(rec.change24hPct);
+    if (rec.change24hPct !== undefined && rec.change24hPct !== null && change24hPct === null) continue;
+    byId.set(entry.id, {
+      id: `ton:${tonAddressIdentity(entry.master)}`,
+      network: "ton",
+      address: entry.master,
+      symbol: entry.symbol,
+      name: entry.name,
+      image: httpImageUrl(rec.image),
+      decimals: entry.decimals,
+      verified: false,
+      priceUsd,
+      change1hPct: storedPct(rec.change1hPct),
+      change24hPct,
+      volume1hUsd: storedAmount(rec.volume1hUsd),
+      volume24hUsd: storedAmount(rec.volume24hUsd),
+      marketCapUsd: storedAmount(rec.marketCapUsd),
+      txns1h: storedAmount(rec.txns1h),
+      txns24h: storedAmount(rec.txns24h),
+      xchainTarget: null,
+      native: false,
+      rank: TRADABLE_JETTONS.indexOf(entry),
+      poolAddress: entry.pool,
+      liquidityUsd: storedAmount(rec.liquidityUsd),
+    });
+  }
+  const jettons = TRADABLE_JETTONS.flatMap((e) => byId.get(e.id) ?? []);
+  return jettons.length ? { at, jettons } : null;
+}
+
+/**
+ * Route cache policy: only a fresh full answer (all eleven pins) may be
+ * shared briefly. Anything degraded — unavailable, stale last-good, or a
+ * thin partial — is no-store: a CDN copy of a blank Market is what kept
+ * Joe's phone blank after upstream had already recovered (2026-12-13),
+ * and a shared stale/partial copy would block recovery the same way for
+ * its s-maxage plus stale-while-revalidate. The origin's per-instance
+ * failure cooldown, not a CDN copy, is what protects the GeckoTerminal
+ * budget while degraded, so the first ask past the cooldown really can
+ * recover.
+ */
+export function telegramTonMarketCacheControl(feed: { unavailable: boolean; stale?: boolean; coins?: readonly { native: boolean }[] }): string {
+  const jettons = (feed.coins ?? []).filter((c) => !c.native).length;
+  return feed.unavailable || feed.stale || jettons < TRADABLE_JETTONS.length
+    ? "no-store"
+    : "public, max-age=30, s-maxage=60, stale-while-revalidate=120";
 }

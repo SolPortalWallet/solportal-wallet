@@ -52,7 +52,7 @@ import {
   openBlob,
   sealBlob,
   sealedMultichainAddresses,
-  sealedSignDedustTrade, sealedSignStonfiTrade,
+  sealedSignDedustTrade, sealedSignGramStaking, sealedSignStonfiTrade,
   sealedSignTonConnect,
   sealedSignTonConnectText,
   sealedSignTonJetton,
@@ -75,7 +75,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
 export { TelegramFaceIdError } from "@/lib/vela/mainnet-keyring";
@@ -882,6 +882,20 @@ export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedu
   return signed;
 }
 
+/**
+ * Sign one GRAM staking message. Telegram ONLY: the server-verified launch is
+ * re-checked here at the session signer, then the unlocked phrase-wallet gates.
+ */
+export async function signGramStaking(args: GramStakingArgs): Promise<SignedGramStaking> {
+  const launch = await telegramLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state))
+    throw new Error("GRAM staking is inside Telegram only. Nothing was sent.");
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignGramStaking(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
+
 /** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {
   const { mk, sealed, address } = unlockedPhraseWallet();
@@ -1249,7 +1263,7 @@ export async function getTokenAccounts(address: string): Promise<MainnetTokenAcc
  * request carries all three. The batch goes through retryingFetch, so a 429 the proxy still
  * returns is retried with a short backoff like every other read.
  */
-export async function getHoldings(address: string): Promise<{ solLamports: number; tokens: MainnetTokenAccount[] }> {
+export async function getHoldings(address: string): Promise<{ solLamports: number; tokens: MainnetTokenAccount[]; tokensComplete: boolean }> {
   const res = await retryingFetch(`${window.location.origin}/api/rpc`, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -1268,15 +1282,53 @@ export async function getHoldings(address: string): Promise<{ solLamports: numbe
   const balValue = (bal?.result as { value?: unknown } | undefined)?.value;
   if (!bal || bal.error || typeof balValue !== "number") throw new Error("holdings: no balance");
   const tokens: MainnetTokenAccount[] = [];
+  const rawLists: unknown[] = [];
+  let parsedCountsMatch = true;
   for (const [id, programId] of [
     [2, TOKEN_PROGRAMS[0]],
     [3, TOKEN_PROGRAMS[1]],
   ] as const) {
     const tokenReply = reply(id);
     if (!tokenReply || tokenReply.error) throw new Error("holdings: no token accounts");
-    tokens.push(...parseTokenAccounts((tokenReply.result as { value?: unknown } | undefined)?.value, programId!, address));
+    const value = (tokenReply.result as { value?: unknown } | undefined)?.value;
+    const parsed = parseTokenAccounts(value, programId!, address);
+    rawLists.push(value);
+    if (!Array.isArray(value) || parsed.length !== value.length) parsedCountsMatch = false;
+    tokens.push(...parsed);
   }
-  return { solLamports: balValue, tokens };
+  return { solLamports: balValue, tokens, tokensComplete: parsedCountsMatch && tokenRepliesComplete(rawLists, address) };
+}
+
+/**
+ * Whether both raw token-program replies prove the whole token list, so a
+ * caller may trust a sum — or an absent mint's 0. parseTokenAccounts drops
+ * and defaults malformed rows for the screens that only list what is
+ * readable, so completeness is judged on the raw replies themselves: both
+ * arrays (the caller also checks parsed = raw counts), every pubkey a
+ * unique string across both programs, owner exactly this wallet, a mint, a
+ * digit amount and integer decimals. Anything less is simply incomplete —
+ * the readable rows still return, they just prove no zero.
+ */
+function tokenRepliesComplete(rawLists: readonly unknown[], address: string): boolean {
+  const pubkeys = new Set<string>();
+  for (const list of rawLists) {
+    if (!Array.isArray(list)) return false;
+    for (const item of list) {
+      const raw = item as {
+        pubkey?: unknown;
+        account?: { data?: { parsed?: { info?: ParsedTokenInfo } } };
+      } | null;
+      const info = raw?.account?.data?.parsed?.info;
+      if (typeof raw?.pubkey !== "string" || !raw.pubkey || pubkeys.has(raw.pubkey)) return false;
+      pubkeys.add(raw.pubkey);
+      if (!info || info.owner !== address || typeof info.mint !== "string" || !info.mint) return false;
+      const amount = info.tokenAmount?.amount;
+      const decimals = info.tokenAmount?.decimals;
+      if (typeof amount !== "string" || !/^\d+$/.test(amount)) return false;
+      if (typeof decimals !== "number" || !Number.isInteger(decimals) || decimals < 0) return false;
+    }
+  }
+  return true;
 }
 
 export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };

@@ -18,6 +18,7 @@ import {
   VOLUME_THIN_USD,
   ageText,
   biggestPool,
+  biggestSimplePool,
   crediblePoolSelection,
   estimatedExit,
   firstPoolAt,
@@ -128,11 +129,13 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   const buys24 = sum(pools.map((p) => p.buys24h));
   const sells24 = sum(pools.map((p) => p.sells24h));
   const pressure24 = buys24 !== null && sells24 !== null && buys24 + sells24 >= MIN_TXNS_FOR_PRESSURE && sells24 > buys24 * 1.25;
+  // The 24h headline is retained pools only; a latest-trades sample is a separate scope.
+  const tradingDetail = change !== null && change <= -50 ? "24h change in the biggest retained pool" : `24h across retained pools returned${flow?.source === "recent-trades" ? ` · sample: ${flow.sourceLabel}` : ""}`;
   let trading: TrapDimension;
-  if (!flow && vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", "No recent trades or 24h activity returned.");
+  if (vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", flow ? "A latest-trades sample exists, but no pool was retained, so it is not positive evidence." : "No recent trades or 24h activity returned.");
   else if ((vol !== null && vol < VOLUME_THIN_USD && pools.length > 0) || (!deepListed && (flow?.sellPressure || pressure24)) || (change !== null && change <= -50))
-    trading = dim("trading", "Trading", "caution", vol !== null && vol < VOLUME_THIN_USD ? `${usdShort(vol)} in 24h` : change !== null && change <= -50 ? `Down ${pctText(Math.abs(change))} in 24h` : "Sell pressure", flow?.sourceLabel ?? "24h pool activity");
-  else trading = dim("trading", "Trading", "good", vol === null ? "Recent trades" : `${usdShort(vol)} in 24h`, flow?.sourceLabel ?? "24h pool activity");
+    trading = dim("trading", "Trading", "caution", vol !== null && vol < VOLUME_THIN_USD ? `${usdShort(vol)} in 24h` : change !== null && change <= -50 ? `Down ${pctText(Math.abs(change))} in 24h` : "Sell pressure", tradingDetail);
+  else trading = dim("trading", "Trading", "good", `${usdShort(vol!)} in 24h`, tradingDetail);
 
   return [liquidity, holders, controls, age, trading];
 }
@@ -148,17 +151,23 @@ export type FlowInsight = {
   buyUsd: number | null;
   sellUsd: number | null;
   volume24hUsd: number | null;
+  /** Retained-pool 24h counts, kept separate from any latest-trades sample above. */
+  buys24h: number | null;
+  sells24h: number | null;
   sellPressure: boolean;
 };
 
 export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
   const pools = crediblePoolSelection(d.pools).credible;
   const vol = sum(pools.map((p) => p.volume24hUsd));
+  // Counts are totals only when every retained pool reported them.
+  const buys24h = pools.length && pools.every((p) => p.buys24h !== null) ? sum(pools.map((p) => p.buys24h)) : null;
+  const sells24h = pools.length && pools.every((p) => p.sells24h !== null) ? sum(pools.map((p) => p.sells24h)) : null;
   if (d.trades && d.trades.count > 0) {
     const dollars = d.trades.buyUsd + d.trades.sellUsd > 0;
     return {
       source: "recent-trades",
-      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top pool" : " across pools"}`,
+      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top retained pool" : " across all pools"} (recent sample, not 24h)`,
       buys: d.trades.buys,
       sells: d.trades.sells,
       buyWeight: dollars ? d.trades.buyUsd : d.trades.buys,
@@ -167,11 +176,13 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
       buyUsd: d.trades.buyUsd,
       sellUsd: d.trades.sellUsd,
       volume24hUsd: vol,
+      buys24h,
+      sells24h,
       sellPressure: d.trades.count >= 20 && d.trades.sellUsd > d.trades.buyUsd * 2 && d.trades.sellUsd > 1_000,
     };
   }
-  const buys = sum(pools.map((p) => p.buys24h));
-  const sells = sum(pools.map((p) => p.sells24h));
+  const buys = buys24h;
+  const sells = sells24h;
   if (buys === null || sells === null || buys + sells === 0) return null;
   return {
     source: "24h-pools",
@@ -184,6 +195,8 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
     buyUsd: null,
     sellUsd: null,
     volume24hUsd: vol,
+    buys24h,
+    sells24h,
     sellPressure: buys + sells >= MIN_TXNS_FOR_PRESSURE && sells > buys * 1.25,
   };
 }
@@ -221,7 +234,7 @@ const INFRA_LABEL = /pool|exchange|raydium|orca|meteora|pump|jupiter|binance|coi
  */
 export function whaleInsight(d: TokenCheckData): WhaleInsight {
   const largest = d.topHolders?.length ? [...d.topHolders].sort((a, b) => b.pct - a.pct)[0] : null;
-  const biggest = biggestPool(d.pools);
+  const biggest = biggestSimplePool(d.pools);
   let markedUsd: number | null = null;
   let estimate: WhaleInsight["estimate"] = null;
   let withheld: string | null = null;
@@ -231,13 +244,13 @@ export function whaleInsight(d: TokenCheckData): WhaleInsight {
   else if (!d.fdvUsd || !(largest.pct > 0 && largest.pct <= 100)) withheld = "FDV is missing or unusable, so no dollar estimate is shown.";
   else {
     markedUsd = (d.fdvUsd * largest.pct) / 100;
-    if (!biggest?.liquidityUsd) withheld = "No usable biggest pool, so no impact estimate is shown.";
-    else if (markedUsd > biggest.liquidityUsd) withheld = "That marked holding is larger than the biggest pool, so a precise crash number would be theatre.";
+    if (!biggest?.liquidityUsd) withheld = "No usable simple pool (concentrated total reserve is not in-range depth), so no impact estimate is shown.";
+    else if (markedUsd > biggest.liquidityUsd) withheld = "That marked holding is larger than the biggest simple pool, so a precise crash number would be theatre.";
     else estimate = estimatedExit(biggest.liquidityUsd, markedUsd);
   }
   return { largestPct: largest?.pct ?? null, largestLabel: largest?.label ?? null, top10Pct: d.top10Pct, markedUsd, estimate, estimateWithheld: withheld };
 }
 
 export function tokenCheckInsights(d: TokenCheckData, now = Date.now()) {
-  return { dimensions: trapMap(d, now), coverage: tokenCheckCoverage(d), flow: buyersVsSellers(d), pools: poolMap(d), whale: whaleInsight(d), biggest: biggestPool(d.pools) };
+  return { dimensions: trapMap(d, now), coverage: tokenCheckCoverage(d), flow: buyersVsSellers(d), pools: poolMap(d), whale: whaleInsight(d), biggest: biggestPool(d.pools), exitPool: biggestSimplePool(d.pools) };
 }

@@ -32,7 +32,7 @@ import {
   type VaultBlob,
 } from "../shared/vault.ts";
 import { newPasswordProblem } from "../shared/password-strength.ts";
-import { parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage, UNLOCK_LOCKOUT_MS } from "../shared/password-guard.ts";
+import { createPasswordAttemptQueue, parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage } from "../shared/password-guard.ts";
 import {
   isValidMnemonic,
   keypairFromBase58,
@@ -142,7 +142,15 @@ async function lock(): Promise<void> {
 }
 
 /** Audit M21: 5 wrong passwords in a row pause unlock tries for a minute (persisted counts only). */
+const queueUnlockAttempt = createPasswordAttemptQueue();
+
 async function unlock(password: string): Promise<{ address: string }> {
+  // Popup and approval windows share this worker: one check at a time, so attempts started
+  // together cannot all read the same guard snapshot and slip past five tries.
+  return queueUnlockAttempt(() => unlockInner(password));
+}
+
+async function unlockInner(password: string): Promise<{ address: string }> {
   const { vault } = await local();
   if (!vault) throw new Error("No wallet yet");
   const { unlockGuard } = (await chrome.storage.local.get("unlockGuard")) as { unlockGuard?: unknown };
@@ -154,13 +162,19 @@ async function unlock(password: string): Promise<{ address: string }> {
     secret = JSON.parse(await decryptVault(vault, password)) as StoredSecret;
   } catch (error) {
     if (error instanceof WrongPasswordError) {
-      const next = unlockGuardAfterFail(guard, Date.now());
+      // Re-read, never the snapshot from before the (slow) decrypt, and the transition is
+      // monotonic: a running pause is kept, not erased by this failure.
+      const { unlockGuard: current } = (await chrome.storage.local.get("unlockGuard")) as { unlockGuard?: unknown };
+      const now = Date.now();
+      const next = unlockGuardAfterFail(parseUnlockGuard(current), now);
       await chrome.storage.local.set({ unlockGuard: next });
-      if (next.lockedUntil > 0) throw new Error(unlockLockedMessage(UNLOCK_LOCKOUT_MS));
+      const remaining = unlockLockRemaining(next, now);
+      if (remaining > 0) throw new Error(unlockLockedMessage(remaining));
     }
     throw error;
   }
-  await chrome.storage.local.remove("unlockGuard");
+  const { unlockGuard: after } = (await chrome.storage.local.get("unlockGuard")) as { unlockGuard?: unknown };
+  if (unlockLockRemaining(parseUnlockGuard(after), Date.now()) === 0) await chrome.storage.local.remove("unlockGuard");
   const kp = keypairFromStored(secret);
   await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
   return { address: kp.publicKey.toBase58() };

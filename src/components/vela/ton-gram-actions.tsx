@@ -19,7 +19,8 @@ import { ArrowDownLeft, ArrowUpRight, ChevronRight } from "lucide-react";
 import PinnedCoinTrade from "@/components/vela/ton-coin-trade";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendScreen } from "@/components/vela/ton-send-screen";
-import { Overlay } from "@/components/vela/ui";
+import { TonGramStaking } from "@/components/vela/ton-gram-staking";
+import { engravedGoldButton, Overlay } from "@/components/vela/ui";
 import { gramActionsGate, gramSolDirection, gramUsdtDirection, type GramTradeSide } from "@/lib/telegram/gram-screen";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { tonWalletState } from "@/lib/telegram/mode";
@@ -66,6 +67,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
   const [usdtDirection, setUsdtDirection] = useState<DedustDirection | null>(null);
   const [sending, setSending] = useState(false);
   const [receiving, setReceiving] = useState(false);
+  const [staking, setStaking] = useState(false);
   const routes = useRef<HTMLDivElement>(null);
   const openXchain = useVela((s) => s.openXchain);
   const setTabNav = useVela((s) => s.setTab);
@@ -102,7 +104,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
         <button
           type="button"
           onClick={() => { onClose(); setTabNav("home"); }}
-          className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black"
+          className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}
         >
           Go to Home
         </button>
@@ -143,6 +145,15 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
         <button type="button" data-testid="ton-gram-send" onClick={() => setSending(true)} className="flex h-11 items-center justify-center gap-1.5 rounded-xl border border-[#e0b86a]/55 text-sm font-black text-[#e0b86a] active:bg-[#e0b86a]/10">
           <ArrowUpRight className="size-4" aria-hidden /> Send
         </button>
+      </div>
+
+      <div className="mt-2">
+        <RouteButton
+          testid="ton-gram-stake"
+          title="Stake GRAM · tsTON"
+          body="Tonstakers liquid staking · 1–25 GRAM · best-rate unstake · SolPortal fee $0 · no promised yield"
+          onClick={() => setStaking(true)}
+        />
       </div>
 
       {side ? (
@@ -218,6 +229,11 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
           onDone={() => onDone?.()}
           onClose={() => setSending(false)}
         />
+      ) : null}
+      {staking ? (
+        <Overlay label="Stake GRAM" surface="plain" onClose={() => setStaking(false)}>
+          <TonGramStaking from={ton} onDone={onDone} />
+        </Overlay>
       ) : null}
       {receiving ? (
         <Overlay label="Receive GRAM" surface="plain" onClose={() => setReceiving(false)}>

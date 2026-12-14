@@ -1,7 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
-import { Blueprint } from "@/components/vela/blueprint";
 import { BrowserView } from "@/components/vela/browser-view";
 import { ExploreView } from "@/components/vela/explore-view";
 import { HomeView } from "@/components/vela/home";
@@ -20,6 +19,7 @@ import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visible
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
+import { engravedGoldButton } from "@/components/vela/ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
 // TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
@@ -105,7 +105,7 @@ export function VelaApp() {
   return (
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
       <Atmosphere />
-      <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:mx-0 lg:w-112 lg:max-w-none lg:shrink-0 lg:border-r">
+      <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:w-112 lg:max-w-none lg:shrink-0 lg:border-x">
         <div className="min-h-0 flex-1 overflow-y-auto">
           {blank ? (
             <div className="px-5 pt-5 pb-6" />
@@ -138,12 +138,6 @@ export function VelaApp() {
           </div>
         ) : null}
       </section>
-      {/* The wide-screen Flight manual is web only: Telegram never shows it, even full width. */}
-      {telegram ? null : (
-        <aside className="relative z-10 hidden min-h-0 flex-1 overflow-y-auto lg:block">
-          <Blueprint />
-        </aside>
-      )}
     </div>
   );
 }
@@ -181,9 +175,9 @@ function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab
             key={item.id}
             onClick={() => onTab(item.id)}
             aria-label={item.label}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "text-fg" : "text-muted"}`}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? "text-fg" : "text-muted"}`}
           >
-            <span className={swap ? "grid size-10 place-items-center rounded-full bg-accent text-on-accent" : ""}>
+            <span className={swap ? `grid size-11 place-items-center rounded-full ${engravedGoldButton}` : ""}>
               <Icon className="size-5" />
             </span>
             {swap ? null : item.label}
@@ -199,7 +193,7 @@ function Atmosphere() {
     <div className="app-atmosphere" aria-hidden="true">
       <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
       <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
-      <div className="app-atmosphere__orb app-atmosphere__orb--teal" />
+      <div className="app-atmosphere__orb app-atmosphere__orb--bronze" />
       <div className="app-atmosphere__grain" />
     </div>
   );

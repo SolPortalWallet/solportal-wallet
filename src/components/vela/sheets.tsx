@@ -35,7 +35,7 @@ export function Sheets() {
   if (sheet.kind === "card-skin") return <CardSkinSheet />;
   if (sheet.kind === "backup") return <BackupSheet />;
   if (sheet.kind === "nft") return <NftSheet id={sheet.id} />;
-  if (sheet.kind === "asset") return <AssetSheet key={sheet.token.mint} token={sheet.token} amount={sheet.amount} viewOnly={sheet.viewOnly} />;
+  if (sheet.kind === "asset") return <AssetSheet key={sheet.token.mint} token={sheet.token} amount={sheet.amount} amountText={sheet.amountText} viewOnly={sheet.viewOnly} />;
   return null;
 }
 

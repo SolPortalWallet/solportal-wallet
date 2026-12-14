@@ -48,12 +48,11 @@ test("in-app shell pads the top, and full-screen overlays that cover it pad them
 });
 
 test("back / Wallet / close controls are at least 44px tap targets", () => {
-  for (const f of ["token-check-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "external-incinerator-view.tsx"]) {
-    const src = read(V + f);
-    const wallet = src.match(/<a\s+href="\/"\s+className="[^"]*"/);
-    assert.ok(wallet, `${f} has a Wallet link`);
-    assert.match(wallet[0], /\bh-11\b/, f);
+  for (const f of ["token-check-view.tsx", "survival-radar-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "external-incinerator-view.tsx"]) {
+    assert.match(read(V + f), /<ToolWalletBack[\s/>]/, `${f} has the shared Wallet control`);
   }
+  const wallet = read(V + "tool-wallet-back.tsx");
+  assert.match(wallet, /href="\/"[\s\S]{0,240}\bh-11 min-h-11\b/);
   assert.match(read(V + "more-ui.tsx"), /aria-label="Back"[\s\S]{0,120}size-11/);
   for (const m of read(V + "browser-view.tsx").match(/aria-label="Close browser" className="[^"]*"/g)) assert.match(m, /size-11/);
 });

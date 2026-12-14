@@ -34,6 +34,8 @@ import {
   biggestPool,
   buildVerdict,
   crediblePoolSelection,
+  tokenCheckPoolKind,
+  TOKEN_CHECK_KNOWN_MINTS,
   type AuthorityFlag,
   type TokenCheckData,
   type TokenCheckHolder,
@@ -163,10 +165,27 @@ export function parseInfo(body: unknown) {
 export function parsePools(body: unknown, mint: string) {
   const root = obj(body);
   const dexNames = new Map<string, string>();
+  const includedTokens = new Map<string, { mint: string | null; listed: boolean }>();
   for (const inc of arr(root.included)) {
     const i = obj(inc);
     if (i.type === "dex") dexNames.set(String(i.id), str(obj(i.attributes).name) ?? String(i.id));
+    if (i.type === "token") {
+      const a = obj(i.attributes);
+      const tokenMint = str(a.address);
+      const id = String(i.id);
+      const idMint = id.startsWith("solana_") ? id.slice("solana_".length) : null;
+      // Duplicate, address-less or address-mismatched rows are not identity evidence.
+      if (includedTokens.has(id) || !tokenMint || (idMint !== null && idMint !== tokenMint)) includedTokens.set(id, { mint: null, listed: false });
+      else includedTokens.set(id, { mint: tokenMint, listed: Boolean(str(a.coingecko_coin_id)) || TOKEN_CHECK_KNOWN_MINTS.has(tokenMint) });
+    }
   }
+  // Relationship ids look like `solana_<mint>`; included rows (when present) win.
+  const tokenOf = (id: string | null) => {
+    if (!id) return null;
+    const included = includedTokens.get(id);
+    const tokenMint = included ? included.mint : id.startsWith("solana_") ? id.slice("solana_".length) : null;
+    return { mint: tokenMint, listed: included?.listed ?? (tokenMint !== null && TOKEN_CHECK_KNOWN_MINTS.has(tokenMint)) };
+  };
   const pools: TokenCheckPool[] = [];
   // Price/FDV candidates stay attached to their own pool row until the reserve
   // filter has run (audit M-A1): an excluded, duplicate or null-reserve pool must
@@ -178,6 +197,10 @@ export function parsePools(body: unknown, mint: string) {
     const tx = obj(obj(a.transactions).h24);
     const dexId = str(obj(obj(obj(p.relationships).dex).data).id);
     const baseId = str(obj(obj(obj(p.relationships).base_token).data).id);
+    const quoteId = str(obj(obj(obj(p.relationships).quote_token).data).id);
+    const baseToken = tokenOf(baseId);
+    const quoteToken = tokenOf(quoteId);
+    const dexName = dexId ? (dexNames.get(dexId) ?? dexId) : null;
     const weAreBase = !baseId || baseId.endsWith(`_${mint}`);
     // A pool's buys/sells count trades of its base token; flip them when our token is the quote side.
     const buys = num(tx.buys);
@@ -185,13 +208,17 @@ export function parsePools(body: unknown, mint: string) {
     const pool: TokenCheckPool = {
       address: str(a.address) ?? "",
       name: str(a.name) ?? "Pool",
-      dex: dexId ? (dexNames.get(dexId) ?? dexId) : null,
+      dex: dexName,
       liquidityUsd: num(a.reserve_in_usd),
       createdAt: parseTime(a.pool_created_at),
       volume24hUsd: num(obj(a.volume_usd).h24),
       buys24h: weAreBase ? buys : sells,
       sells24h: weAreBase ? sells : buys,
       priceChange24hPct: weAreBase ? num(obj(a.price_change_percentage).h24) : null,
+      poolKind: tokenCheckPoolKind(dexId, dexName),
+      // Identity must actually include this mint; a mismatched or missing side is not listed evidence.
+      bothTokensCoinGeckoListed: Boolean(baseToken?.listed && quoteToken?.listed && baseToken.mint !== quoteToken.mint && (baseToken.mint === mint || quoteToken.mint === mint)),
+      counterpartyMint: baseToken?.mint === mint ? (quoteToken?.mint ?? null) : quoteToken?.mint === mint ? (baseToken?.mint ?? null) : null,
     };
     pools.push(pool);
     const positive = (v: number | null) => (v !== null && v > 0 ? v : null);
@@ -442,7 +469,7 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
     ((m: string) => heliusRpc("getAccountInfo", [m, { encoding: "jsonParsed", commitment: "confirmed" }], TOKEN_CHECK_UPSTREAM_TIMEOUT_MS));
   const [info, pools, holders, tokenTrades, mintAccount] = await Promise.all([
     settle(get(`${token}/info`, cfg.headers)),
-    settle(get(`${token}/pools?page=1&include=dex`, cfg.headers)),
+    settle(get(`${token}/pools?page=1&include=dex,base_token,quote_token`, cfg.headers)),
     // Analyst-plan endpoints: only asked for on the pro base so demo keys don't spend calls on 401s.
     paid ? settle(get(`${token}/top_holders?holders=10`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
     paid ? settle(get(`${token}/trades`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),

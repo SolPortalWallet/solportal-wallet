@@ -11,15 +11,18 @@
  *
  * Beta scope, on purpose: connect (+ ton_proof), disconnect, sendTransaction with at most
  * 4 messages under the existing signer caps (75 GRAM total, 50 USDT total) carrying no payload,
- * a text comment, or a USDT transfer to this wallet's own jetton wallet, and SignData for
+ * a text comment (native messages may also carry an address-bound stateInit, checked in
+ * the signer), or a USDT transfer to this wallet's own jetton wallet, and SignData for
  * bounded plain TEXT only (shown verbatim; binary and cell stay refused). No SignMessage, no
  * EmbeddedRequest, no contract calls, no other jettons or NFTs. SolPortal is open beta and
  * not independently audited; the caps are the point, not a detail.
  *
  * Error codes (spec): 0 unknown, 1 bad request, 2 manifest not found, 3 manifest content,
- * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule:
- * malformed or mismatched input is 1; a well-formed thing this beta does not do (testnet,
- * items, stateInit, extra_currency, binary/cell SignData, signMessage, an opaque payload) is 400.
+ * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule for
+ * sendTransaction: malformed or mismatched input, the wrong network, a money cap,
+ * insufficient balance and an expired request are 1 (Test Runner launch 1443 proved the
+ * old 400/0 answers wrong); an unsupported method or shape this beta does not do (items,
+ * extra_currency, an opaque payload) stays 400.
  */
 import { formatTon, tonAddressIdentity } from "./ton-parse.ts";
 
@@ -39,6 +42,18 @@ export const TON_CONNECT_FEATURES = [
   { name: "SignData", types: ["text"] },
 ] as const;
 export const TON_CONNECT_SIGN_DATA_MAX_TEXT_BYTES = 1024;
+/** Absent valid_until: the same short lifetime as a plain send. */
+export const TON_CONNECT_DEFAULT_VALID_UNTIL_SECONDS = 120;
+/**
+ * Longest TON Connect signature SolPortal will make. The current normative spec
+ * (ton-blockchain/ton-connect spec/rpc.md, checked 2026-12-14) sets no maximum — only
+ * "reject after this moment" — and official docs/Test Runner use +600s, so the old 120s
+ * cap silently rewrote valid requests (launch 1443: +180s and +600s BoCs graded wrong).
+ * 900s signs those exactly with clock-skew room, while a far-future request is capped
+ * to 15 minutes of device time, not a long-lived signed seqno. The keystore signer
+ * re-bounds to the same 900s (mainnet-multichain.ts; tests pin both).
+ */
+export const TON_CONNECT_MAX_VALID_UNTIL_SECONDS = 900;
 /**
  * The spec text calls ton_proof `timestamp` a string; the SDK and every wallet in the wild
  * send a number, and verifiers read a number. SolPortal sends a NUMBER. This constant is the
@@ -48,11 +63,34 @@ export const TON_PROOF_TIMESTAMP_IS_NUMBER = true;
 export const TON_PROOF_MAX_DOMAIN_BYTES = 128;
 export const TON_PROOF_MAX_PAYLOAD_BYTES = 128;
 
+/**
+ * Canonical wire wording for manifest connect_errors. The sheet keeps its plain
+ * sentence; the bridge gets these exact strings. Evidence: Test Runner launch 1443
+ * graded a fake app URL against "App manifest contains invalid app url" verbatim,
+ * and the spec names code 2 "App manifest not found" (spec/connect.md). No URL,
+ * host or other request detail ever rides in a wire message.
+ */
+export const TON_CONNECT_MANIFEST_NOT_FOUND = "App manifest not found";
+export const TON_CONNECT_MANIFEST_CONTENT = "App manifest content error";
+export const TON_CONNECT_INVALID_APP_URL = "App manifest contains invalid app url";
+export const TON_CONNECT_MANIFEST_WIRE_MESSAGES = [
+  TON_CONNECT_MANIFEST_NOT_FOUND, TON_CONNECT_MANIFEST_CONTENT, TON_CONNECT_INVALID_APP_URL,
+] as const;
+/**
+ * First wallet event id in a session. The spec only asks for an increasing counter,
+ * but launch 1443 read our id 0 connect_error as "id is missing" (a falsy check on
+ * their side), so counting starts at 1 and the stored next id follows it.
+ */
+export const TON_CONNECT_FIRST_EVENT_ID = 1;
+
 export class TonConnectError extends Error {
   readonly code: number;
-  constructor(code: number, message: string) {
+  /** Exact protocol wording for the bridge, when it differs from the sheet sentence. */
+  readonly wireMessage: string;
+  constructor(code: number, message: string, wireMessage: string = message) {
     super(message);
     this.code = code;
+    this.wireMessage = wireMessage;
   }
 }
 const bad = (message: string) => new TonConnectError(1, message);
@@ -188,13 +226,17 @@ export function tonConnectLaunchStep(
   return sessionsLoaded ? "handle" : "wait";
 }
 
-/** Telegram platform string -> TON Connect device platform, conservatively. */
-export function tonConnectPlatform(tgPlatform: string | null | undefined): string {
-  const p = (tgPlatform ?? "").toLowerCase();
-  if (p === "ios") return "iphone";
-  if (p === "android") return "android";
-  if (p === "macos") return "mac";
-  return "browser"; // tdesktop / web / unknown: the OS is not actually known
+/**
+ * TON Connect device platform. SolPortal is a web wallet in Telegram's WebView on
+ * every OS, never a native iPhone/Android/Mac app, so the truthful DeviceInfo
+ * platform is "browser" whatever Telegram reports. Evidence: launch 1443
+ * [Mobile Browser] Connect expected "browser" and graded "iphone" Invalid.
+ * Features stay exactly what the wallet does (no ExtraCurrency, no contract calls)
+ * even though that test's truncated features predicate also failed; we do not
+ * advertise support we refuse at signing time to satisfy a predicate we cannot see.
+ */
+export function tonConnectPlatform(_tgPlatform?: string | null | undefined): string {
+  return "browser";
 }
 
 /* ---------------- manifest ---------------- */
@@ -212,13 +254,16 @@ function httpsUrl(v: unknown, max = 1024): string | null {
 /** Validate a fetched manifest's content. Throws code 3 (manifest content error). */
 export function validateTonConnectManifest(json: unknown): TonConnectManifest {
   const m = json as Record<string, unknown> | null;
-  const fail = () => { throw new TonConnectError(3, "That app's manifest isn't valid."); };
+  const fail = () => { throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_MANIFEST_CONTENT); };
   if (!m || typeof m !== "object") fail();
   const url = httpsUrl(m!.url);
+  // A bad app URL is its own wire error (launch 1443 grades the exact string);
+  // every other content problem keeps the generic content error.
+  if (!url) throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_INVALID_APP_URL);
   const iconUrl = httpsUrl(m!.iconUrl);
   const name = typeof m!.name === "string" ? m!.name.trim() : "";
   // eslint-disable-next-line no-control-regex
-  if (!url || !iconUrl || !name || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) fail();
+  if (!iconUrl || !name || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) fail();
   const out: TonConnectManifest = { url: url!, name, iconUrl: iconUrl! };
   for (const k of ["termsOfUseUrl", "privacyPolicyUrl"] as const) {
     if (m![k] !== undefined) {
@@ -369,7 +414,7 @@ export function rpcIdIsFresh(lastRpcId: string | null, id: string): boolean {
 
 /* ---------------- sendTransaction (structure; the signer re-checks the money) ---------------- */
 
-export type TonConnectMessageInput = { address: string; amountNano: bigint; payload: string | null };
+export type TonConnectMessageInput = { address: string; amountNano: bigint; payload: string | null; stateInit: string | null };
 export type TonConnectTxRequest = { validUntil: number | null; messages: TonConnectMessageInput[] };
 
 /**
@@ -377,14 +422,20 @@ export type TonConnectTxRequest = { validUntil: number | null; messages: TonConn
  * addresses and payloads are enforced again in the keystore signer on the exact values
  * signed, so this layer refusing early is convenience, never the enforcement.
  */
-export function parseSendTransaction(params: string[], ownTonAddress: string): TonConnectTxRequest {
+export function parseSendTransaction(
+  params: string[],
+  ownTonAddress: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): TonConnectTxRequest {
   if (params.length !== 1) throw bad("That transaction request couldn't be read.");
   let j: unknown;
   try { j = JSON.parse(params[0]!); } catch { throw bad("That transaction request couldn't be read."); }
   const t = j as Record<string, unknown> | null;
   if (!t || typeof t !== "object") throw bad("That transaction request couldn't be read.");
   if (t.items !== undefined) throw unsupported("SolPortal beta doesn't do structured transaction items yet.");
-  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw unsupported("SolPortal connects to TON mainnet only.");
+  // Any network but the mainnet string "-239" — testnet, a number, anything else — is a
+  // bad request for this wallet, not an unsupported method.
+  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw bad("SolPortal connects to TON mainnet only.");
   if (t.from !== undefined) {
     if (typeof t.from !== "string" || !tonAddressIdentity(t.from) || tonAddressIdentity(t.from) !== tonAddressIdentity(ownTonAddress))
       throw bad("That transaction is for a different wallet.");
@@ -393,13 +444,15 @@ export function parseSendTransaction(params: string[], ownTonAddress: string): T
   if (t.valid_until !== undefined) {
     if (typeof t.valid_until !== "number" || !Number.isSafeInteger(t.valid_until) || t.valid_until <= 0) throw bad("That transaction expiry isn't valid.");
     validUntil = t.valid_until;
+    // Expiry before decoding, balance reads or an approval sheet: an expired request is
+    // code 1 even when the wallet also could not cover it.
+    signedValidUntil(validUntil, nowSeconds);
   }
   if (!Array.isArray(t.messages) || t.messages.length < 1) throw bad("That transaction has no messages.");
   if (t.messages.length > TON_CONNECT_MAX_MESSAGES)
     throw unsupported(`SolPortal beta signs at most ${TON_CONNECT_MAX_MESSAGES} messages at once.`);
   const messages = (t.messages as Record<string, unknown>[]).map((m) => {
     if (!m || typeof m !== "object") throw bad("That transaction couldn't be read.");
-    if (m.stateInit !== undefined) throw unsupported("SolPortal beta doesn't deploy contracts.");
     if (m.extra_currency !== undefined) throw unsupported("SolPortal beta doesn't do extra currencies.");
     if (typeof m.address !== "string" || m.address.length > 80) throw bad("That transaction has a bad address.");
     if (typeof m.amount !== "string" || !/^\d{1,20}$/.test(m.amount)) throw bad("That transaction has a bad amount.");
@@ -409,18 +462,31 @@ export function parseSendTransaction(params: string[], ownTonAddress: string): T
         throw bad("That transaction payload couldn't be read.");
       payload = m.payload;
     }
-    return { address: m.address, amountNano: BigInt(m.amount), payload };
+    let stateInit: string | null = null;
+    if (m.stateInit !== undefined && m.stateInit !== null) {
+      if (typeof m.stateInit !== "string" || m.stateInit.length === 0 || m.stateInit.length > 16384 || m.stateInit.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(m.stateInit))
+        throw bad("That transaction stateInit couldn't be read.");
+      stateInit = m.stateInit;
+    }
+    return { address: m.address, amountNano: BigInt(m.amount), payload, stateInit };
   });
   return { validUntil, messages };
 }
 
 /**
- * The expiry actually signed: the app's valid_until, capped at 120 seconds from now (the
- * same short lifetime as a plain send, so an ambiguous broadcast resolves by expiry).
- * A request already expired, or about to be, is refused before anything is signed.
+ * The expiry actually signed. A valid requested valid_until is used EXACTLY — Test
+ * Runner grades the BoC against it — up to TON_CONNECT_MAX_VALID_UNTIL_SECONDS from now;
+ * beyond that it is capped (not refused, so an app asking for an hour still works, and
+ * never unbounded). Absent keeps the 120-second plain-send default. A request already
+ * expired, or about to be, is refused before anything is signed; a value the v4
+ * uint32 field cannot hold is a bad request, never truncated.
  */
 export function signedValidUntil(requested: number | null, nowSeconds: number): number {
-  const until = Math.min(requested ?? nowSeconds + 120, nowSeconds + 120);
+  if (requested !== null && (!Number.isSafeInteger(requested) || requested <= 0 || requested > 0xffffffff))
+    throw bad("That transaction expiry isn't valid.");
+  const until = requested === null
+    ? nowSeconds + TON_CONNECT_DEFAULT_VALID_UNTIL_SECONDS
+    : Math.min(requested, nowSeconds + TON_CONNECT_MAX_VALID_UNTIL_SECONDS);
   if (until <= nowSeconds + 15) throw bad("That transaction request has expired. Ask the app for a new one.");
   return until;
 }

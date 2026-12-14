@@ -47,7 +47,7 @@ describe("TON Send entries open TonSendScreen on the right coin", () => {
     const h = home();
     assert.match(h, /import \{ TonSendScreen \} from "@\/components\/vela\/ton-send-screen";/);
     assert.match(h, /<TonPrimaryButton onClick=\{\(\) => setSendOpen\(TON_SEND_FROM_HOME\)\} data-testid="ton-send-entry">/);
-    assert.match(h, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
+    assert.match(h, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\) \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
     assert.match(h, /<TonSendScreen\s+\{\.\.\.tonSendScreenInput\(sendOpen, \{ from: ton, walletState: state, unlocked: net\.unlocked, gramBalance: bal, usdtWallet \}\)\}\s+onDone=\{refreshHome\}\s+onClose=\{\(\) => setSendOpen\(null\)\}/);
     assert.equal(h.match(/<TonSendScreen\b/g)?.length, 1);
     assert.doesNotMatch(h, /Overlay label="Send (GRAM|USDT)"/);

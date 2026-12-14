@@ -7,9 +7,11 @@ import {
   chunk,
   isRetryableStatus,
   mapLimited,
+  normalizeSpark24h,
   parseGeckoOhlcv,
   parseGeckoTopPools,
-  pickDexScreenerSeries,
+  spark429CooldownMs,
+  type GeckoPoolRef,
   type SparkPoint,
 } from "@/lib/vela/sparklines";
 import { spendUpstream } from "@/lib/upstream-budget.server";
@@ -20,11 +22,13 @@ import { spendUpstream } from "@/lib/upstream-budget.server";
  * GeckoTerminal's free API allows about 30 calls a minute per IP. The old path spent two calls per
  * asset row (pool lookup + candles) every two minutes, in parallel, and turned a 429 into an empty
  * series, so the rows past the first few went blank. Here pool lookups are batched, candle calls run
- * a few at a time with backoff, results are cached for five minutes, and DEX Screener fills gaps.
+ * a few at a time, and results are cached for five minutes. The old DEX Screener fallback built
+ * a five-point line from % changes (flat for hours, then a cliff), so it is gone: a mint without
+ * enough real closes for its own side of its pool stays blank. A 429 is never retried — it puts
+ * this instance's GeckoTerminal chart calls in cooldown instead.
  */
 
 const GECKO = "https://api.geckoterminal.com/api/v2/networks/solana";
-const DEX_TOKENS = "https://api.dexscreener.com/tokens/v1/solana";
 const POOL_TTL_MS = 60 * 60_000;
 const GECKO_CONCURRENCY = 3;
 const MAX_ATTEMPTS = 3;
@@ -33,23 +37,28 @@ const BUDGET_MS = 9_000;
 
 type Entry<T> = { at: number; value: T };
 const seriesCache = new Map<string, Entry<SparkPoint[]>>();
-const poolCache = new Map<string, Entry<string>>();
+const poolCache = new Map<string, Entry<GeckoPoolRef>>();
+let geckoCooldownUntil = 0;
 const inflight = new Map<string, Promise<SparkPoint[]>>();
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** GET JSON with retry + backoff on 429/5xx/network errors, never past `deadline`. Null when it gives up. */
+/** GET JSON with retry + backoff on 5xx/network errors, never past `deadline`. A 429 is a hard stop: cooldown, no retry. Null when it gives up. */
 async function getJsonRetry(url: string, deadline: number): Promise<unknown> {
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     const left = deadline - Date.now();
-    if (left <= 300) return null;
-    if (!(await spendUpstream(url))) return null; // shared Gecko ceiling; DexScreener gaps still run
+    if (left <= 300 || Date.now() < geckoCooldownUntil) return null;
+    if (!(await spendUpstream(url))) return null; // shared Gecko ceiling
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.min(6_000, left));
     let retryAfter: string | null = null;
     try {
       const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
       if (res.ok) return await res.json();
+      if (res.status === 429) {
+        geckoCooldownUntil = Date.now() + spark429CooldownMs(res.headers.get("retry-after"));
+        return null;
+      }
       if (!isRetryableStatus(res.status)) return null;
       retryAfter = res.headers.get("retry-after");
     } catch {
@@ -64,9 +73,9 @@ async function getJsonRetry(url: string, deadline: number): Promise<unknown> {
   return null;
 }
 
-async function topPools(mints: string[], deadline: number): Promise<Record<string, string>> {
+async function topPools(mints: string[], deadline: number): Promise<Record<string, GeckoPoolRef>> {
   const now = Date.now();
-  const out: Record<string, string> = {};
+  const out: Record<string, GeckoPoolRef> = {};
   const missing: string[] = [];
   for (const mint of mints) {
     const hit = poolCache.get(mint);
@@ -87,36 +96,26 @@ async function topPools(mints: string[], deadline: number): Promise<Record<strin
 async function geckoSeries(mints: string[], deadline: number): Promise<Record<string, SparkPoint[]>> {
   const pools = await topPools(mints, deadline);
   const withPool = mints.filter((mint) => pools[mint]);
-  const lists = await mapLimited(withPool, GECKO_CONCURRENCY, async (mint) =>
-    parseGeckoOhlcv(
-      await getJsonRetry(
-        `${GECKO}/pools/${pools[mint]}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${encodeURIComponent(mint)}`,
-        deadline,
-      ),
-    ),
-  );
+  const lists = await mapLimited(withPool, GECKO_CONCURRENCY, async (mint) => {
+    const ref = pools[mint]!;
+    // The mint's OWN side of the pool — `base` hardcoded here drew the other coin for quote mints.
+    const payload = await getJsonRetry(
+      `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+      deadline,
+    );
+    return normalizeSpark24h(parseGeckoOhlcv(payload), Date.now());
+  });
   const out: Record<string, SparkPoint[]> = {};
   withPool.forEach((mint, i) => {
     const points = lists[i];
-    if (points && points.length >= 2) out[mint] = points;
+    if (points?.length) out[mint] = points; // normalizeSpark24h already enforced the real-data floor
   });
-  return out;
-}
-
-async function dexSeries(mints: string[], deadline: number): Promise<Record<string, SparkPoint[]>> {
-  const out: Record<string, SparkPoint[]> = {};
-  for (const group of chunk(mints, 30)) {
-    const payload = await getJsonRetry(`${DEX_TOKENS}/${group.map(encodeURIComponent).join(",")}`, deadline);
-    Object.assign(out, pickDexScreenerSeries(payload, group, Date.now()));
-  }
   return out;
 }
 
 async function fetchFresh(mints: string[]): Promise<Record<string, SparkPoint[]>> {
   const deadline = Date.now() + BUDGET_MS;
-  const out = await geckoSeries(mints, deadline - 1_500).catch(() => ({}) as Record<string, SparkPoint[]>);
-  const gaps = mints.filter((mint) => !out[mint]);
-  if (gaps.length) Object.assign(out, await dexSeries(gaps, deadline).catch(() => ({})));
+  const out = await geckoSeries(mints, deadline).catch(() => ({}) as Record<string, SparkPoint[]>);
   const now = Date.now();
   for (const mint of mints) {
     const points = out[mint];

@@ -2,11 +2,10 @@
 /**
  * Shared, pure helpers for the 24h mini charts (Home asset rows, Explore Hot Markets and Explore Markets).
  *
- * Series come from /api/sparklines, which batches every mint on screen into a couple of upstream calls:
- *   1. GeckoTerminal `tokens/multi` (up to 30 mints per call) to find each token's top pool,
- *   2. GeckoTerminal pool OHLCV (15-minute candles, last 24h), a few at a time with retry and backoff,
- *   3. DEX Screener `tokens/v1` (up to 30 mints per call) as a fallback: a coarse 24h line built from the
- *      pair's live price and its 24h / 6h / 1h / 5m price changes, for tokens GeckoTerminal can't serve.
+ * Series come from /api/sparklines: GeckoTerminal `tokens/multi` finds each token's top pool AND
+ * which side of it the mint is, then pool OHLCV (15-minute candles) is asked for that exact side.
+ * Real closes only — there is no line built from % changes. Too little real data means no chart
+ * (the row draws a dashed blank), never a made-up or borrowed one.
  * All free and keyless. The helpers here hold no state, so they are unit tested directly.
  */
 
@@ -16,10 +15,17 @@ export type SparkPoint = { t: number; p: number };
 export const SPARK_TTL_MS = 5 * 60_000;
 /** How long a mint with no series is left alone before it is tried again. */
 export const SPARK_MISS_TTL_MS = 60_000;
-/** Mints per /api/sparklines request (and per GeckoTerminal / DEX Screener batch call, both allow 30). */
+/** Mints per /api/sparklines request (GeckoTerminal batch calls allow 30). */
 export const SPARK_BATCH_SIZE = 25;
 /** Candles in a 24h series of 15-minute bars. */
 export const SPARK_CANDLES = 96;
+export const SPARK_WINDOW_MS = 24 * 3_600_000;
+/** A real series needs at least this many hourly closes… */
+export const SPARK_MIN_HOURLY_POINTS = 12;
+/** …spanning at least this much of the day, or the row stays blank instead of stretching a stub. */
+export const SPARK_MIN_COVERAGE_MS = 18 * 3_600_000;
+/** Consecutive closes further apart than this are not joined by a line. */
+export const SPARK_GAP_MS = 2.5 * 3_600_000;
 
 type Rec = Record<string, unknown>;
 const rec = (value: unknown): Rec | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Rec) : null);
@@ -58,9 +64,16 @@ export function backoffDelay(attempt: number, retryAfter: string | null = null, 
   return Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt));
 }
 
-/** True for statuses worth retrying: rate limited or a server hiccup. */
+/** True for statuses worth retrying: a server hiccup. NEVER 429 — retrying a rate limit only digs it deeper. */
 export function isRetryableStatus(status: number): boolean {
-  return status === 429 || status === 408 || status >= 500;
+  return status === 408 || status >= 500;
+}
+
+/** How long to leave the provider alone after a 429: Retry-After (seconds) when sane, else a minute. */
+export function spark429CooldownMs(retryAfter: string | null = null): number {
+  const header = retryAfter === null ? null : num(retryAfter);
+  if (header !== null && header > 0) return Math.min(5 * 60_000, Math.max(5_000, Math.round(header * 1000)));
+  return 60_000;
 }
 
 /** Run `fn` over `items` with at most `limit` running at once. Results keep input order; a throw becomes undefined. */
@@ -81,18 +94,42 @@ export async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (
   return out;
 }
 
-/** GeckoTerminal `tokens/multi/...?include=top_pools`: mint -> address of its top pool. */
-export function parseGeckoTopPools(payload: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
+export type GeckoPoolRef = { pool: string; side: "base" | "quote" };
+
+/** GeckoTerminal ids look like "solana_<address>". */
+const idAddress = (id: string | null): string | null => (id ? (id.includes("_") ? id.slice(id.indexOf("_") + 1) || null : id) : null);
+
+/**
+ * GeckoTerminal `tokens/multi/...?include=top_pools`: mint -> its top pool and which side of that
+ * pool the mint is, read from the included pool's base_token / quote_token relationships (an
+ * included token's own address wins over the address inside its id). OHLCV is per side, so asking
+ * for `token=base` when the mint is the quote draws the OTHER coin. A mint whose side cannot be
+ * proven — pool not included, relationships missing, mint on neither or both sides — is left out:
+ * blank beats wrong.
+ */
+export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRef> {
+  const included = new Map<string, Rec>();
+  for (const item of arr(rec(payload)?.included)) {
+    const row = rec(item);
+    const id = str(row?.id);
+    if (row && id) included.set(id, row);
+  }
+  const sideMint = (pool: Rec, key: string): string | null => {
+    const id = str(rec(rec(rec(pool.relationships)?.[key])?.data)?.id);
+    return str(rec(included.get(id ?? "")?.attributes)?.address) ?? idAddress(id);
+  };
+  const out: Record<string, GeckoPoolRef> = {};
   for (const item of arr(rec(payload)?.data)) {
     const token = rec(item);
     const mint = str(rec(token?.attributes)?.address);
-    const first = rec(arr(rec(rec(rec(token?.relationships)?.top_pools))?.data)[0]);
-    const id = str(first?.id);
-    if (!mint || !id) continue;
-    // Pool ids look like "solana_<address>".
-    const address = id.includes("_") ? id.slice(id.indexOf("_") + 1) : id;
-    if (address) out[mint] = address;
+    const poolId = str(rec(arr(rec(rec(rec(token?.relationships)?.top_pools))?.data)[0])?.id);
+    const pool = poolId ? included.get(poolId) : undefined;
+    const address = str(rec(pool?.attributes)?.address) ?? idAddress(poolId);
+    if (!mint || !pool || !address) continue;
+    const isBase = sideMint(pool, "base_token") === mint;
+    const isQuote = sideMint(pool, "quote_token") === mint;
+    if (isBase === isQuote) continue; // neither side, or impossibly both: unproven
+    out[mint] = { pool: address, side: isBase ? "base" : "quote" };
   }
   return out;
 }
@@ -113,55 +150,62 @@ export function parseGeckoOhlcv(payload: unknown, limit = SPARK_CANDLES): SparkP
 }
 
 /**
- * A coarse 24h line from a live price and its percentage changes over 24h, 6h, 1h and 5m
- * (the shape DEX Screener reports). Each past price is price / (1 + change). Changes that are
- * missing or impossible (<= -100%) are skipped. Needs the live price and the 24h change.
+ * Real closes -> the 24h series a row may draw, or [] when there is not enough real data.
+ * Only the last 24h up to `now` (future rows dropped), de-duplicated by time, one point per hour
+ * bucket — the last real close in that hour, at its own time. Empty hours stay empty: nothing is
+ * interpolated or carried forward. Needs >= SPARK_MIN_HOURLY_POINTS hourly closes spanning
+ * >= SPARK_MIN_COVERAGE_MS, so a thin or stub series blanks instead of being stretched full width.
  */
-export function seriesFromPriceChanges(
-  priceUsd: number | null,
-  changes: { m5?: unknown; h1?: unknown; h6?: unknown; h24?: unknown } | null | undefined,
-  now: number,
-): SparkPoint[] {
-  if (priceUsd === null || !Number.isFinite(priceUsd) || priceUsd <= 0 || !changes) return [];
-  const h24 = num(changes.h24);
-  if (h24 === null || h24 <= -100) return [];
-  const steps: Array<[number, unknown]> = [
-    [24 * 3_600_000, h24],
-    [6 * 3_600_000, changes.h6],
-    [3_600_000, changes.h1],
-    [5 * 60_000, changes.m5],
-  ];
-  const points: SparkPoint[] = [];
-  for (const [ago, raw] of steps) {
-    const pct = num(raw);
-    if (pct === null || pct <= -100) continue;
-    points.push({ t: now - ago, p: priceUsd / (1 + pct / 100) });
+export function normalizeSpark24h(points: readonly SparkPoint[], now: number): SparkPoint[] {
+  const byTime = new Map<number, SparkPoint>();
+  for (const point of points) {
+    if (!Number.isFinite(point.t) || !Number.isFinite(point.p) || point.p <= 0) continue;
+    if (point.t < now - SPARK_WINDOW_MS || point.t > now) continue;
+    byTime.set(point.t, point);
   }
-  points.push({ t: now, p: priceUsd });
-  return points.length >= 2 ? points : [];
+  const byHour = new Map<number, SparkPoint>();
+  for (const point of [...byTime.values()].sort((a, b) => a.t - b.t)) byHour.set(Math.floor(point.t / 3_600_000), point);
+  const hourly = [...byHour.values()].sort((a, b) => a.t - b.t);
+  if (hourly.length < SPARK_MIN_HOURLY_POINTS) return [];
+  if (hourly[hourly.length - 1]!.t - hourly[0]!.t < SPARK_MIN_COVERAGE_MS) return [];
+  return hourly;
+}
+
+/** X for a time on a FIXED domain (clamped), so a series is never stretched to its own first/last point. */
+export function sparkDomainX(t: number, start: number, end: number, width: number): number {
+  if (!(end > start)) return 0;
+  return Math.min(width, Math.max(0, ((t - start) / (end - start)) * width));
 }
 
 /**
- * DEX Screener `tokens/v1/solana/<mints>` returns pairs. For each wanted mint, use its most liquid pair
- * where it is the base token (so priceUsd is that token's price) and build a coarse series from it.
+ * Points inside [start, end], oldest first, split where consecutive real closes are more than
+ * `gapMs` apart — the renderer joins points only within a segment, so a hole in trading stays a
+ * hole. A lone point is not a line and is dropped.
  */
-export function pickDexScreenerSeries(payload: unknown, mints: readonly string[], now: number): Record<string, SparkPoint[]> {
-  const wanted = new Set(mints);
-  const best = new Map<string, { liquidity: number; pair: Rec }>();
-  for (const item of arr(payload)) {
-    const pair = rec(item);
-    const mint = str(rec(pair?.baseToken)?.address);
-    if (!pair || !mint || !wanted.has(mint)) continue;
-    const liquidity = num(rec(pair.liquidity)?.usd) ?? 0;
-    const prev = best.get(mint);
-    if (!prev || liquidity > prev.liquidity) best.set(mint, { liquidity, pair });
+export function sparkSegments(points: readonly SparkPoint[], start: number, end: number, gapMs = SPARK_GAP_MS): SparkPoint[][] {
+  const inside = points
+    .filter((point) => Number.isFinite(point.t) && Number.isFinite(point.p) && point.p > 0 && point.t >= start && point.t <= end)
+    .sort((a, b) => a.t - b.t);
+  const segments: SparkPoint[][] = [];
+  for (const point of inside) {
+    const last = segments[segments.length - 1];
+    if (last && point.t - last[last.length - 1]!.t <= gapMs) last.push(point);
+    else segments.push([point]);
   }
-  const out: Record<string, SparkPoint[]> = {};
-  for (const [mint, { pair }] of best) {
-    const series = seriesFromPriceChanges(num(pair.priceUsd), rec(pair.priceChange), now);
-    if (series.length >= 2) out[mint] = series;
-  }
-  return out;
+  return segments.filter((segment) => segment.length >= 2);
+}
+
+// Exact official mints only (USDC_MINT / USDT_MINT in mainnet-swap.ts; kept here so this leaf
+// module does not pull the swap/wallet chain into every chart). Never matched by symbol — a
+// look-alike called "USDC" must not get a stablecoin's flat treatment.
+const SPARK_STABLE_MINTS = new Set([
+  "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+]);
+
+/** Smallest price range a chart draws, as a fraction of price: 2% for exact USDC/USDT, else 0.5%. */
+export function sparkMinSpanFraction(mint?: string | null): number {
+  return mint && SPARK_STABLE_MINTS.has(mint) ? 0.02 : 0.005;
 }
 
 /** "up" when the line should be green: the 24h change when known, otherwise the series' own direction. */

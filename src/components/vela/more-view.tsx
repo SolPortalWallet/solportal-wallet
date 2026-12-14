@@ -18,7 +18,6 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  BookOpen,
   BookUser,
   ChartNoAxesCombined,
   Check,
@@ -54,7 +53,6 @@ import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
 import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
-import { Blueprint } from "@/components/vela/blueprint";
 import { LearnGuide } from "@/components/vela/explore-learn";
 import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage, type Tone } from "@/components/vela/more-ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
@@ -63,6 +61,7 @@ import { Collectibles } from "@/components/vela/home";
 import { NftArt } from "@/components/vela/sheets";
 import { StakeView } from "@/components/vela/stake-view";
 import { SupportChat } from "@/components/vela/support-chat";
+import { ReportProblemRow } from "@/components/vela/report-problem";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -173,7 +172,6 @@ export function MoreView() {
   if (more === "buy") return <BuyPage />;
   if (more === "sites") return <SitesPage />;
   if (more === "security") return <SecurityPage />;
-  if (more === "blueprint") return <BlueprintPage />;
   if (more === "support") return <SupportPage />;
   if (more === "revenue") return <RevenuePage />;
   if (more === "rewards") return <RewardsPage />;
@@ -225,7 +223,7 @@ function MoreRoot() {
   // read-only page without an address, exactly as the old rows did.
   const openTonPage = (path: "/ton-nfts" | "/ton-xray") => void (async () => {
     const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
-    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}` : path);
+    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}${path === "/ton-nfts" ? "&own=1" : ""}` : path);
   })();
 
   // This root reads the vault itself, so it can mount before its own read lands: in Telegram stay
@@ -253,7 +251,7 @@ function MoreRoot() {
             watching={false}
             switchLabel="Open"
             onSwitch={() => setMore("mainnet")}
-            skinned={telegram}
+            skinned
           />
         ) : (
         <ProfileCard
@@ -262,7 +260,7 @@ function MoreRoot() {
           kindLabel={watching ? null : "Demo wallet · practice funds"}
           watching={watching}
           onSwitch={() => setSheet({ kind: "wallets" })}
-          skinned={telegram}
+          skinned
         />
         )}
 
@@ -272,7 +270,7 @@ function MoreRoot() {
             <div className="grid grid-cols-2 gap-3">
               {show.tonXray ? <TonToolCard art="ton-xray-card.svg" icon={ScanLine} title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
               {show.jettonCheck ? <TonToolCard art="jetton-check-card.svg" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
-              {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => openTonPage("/ton-nfts")} /> : null}
+              {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your NFTs, or check one gift" onClick={() => openTonPage("/ton-nfts")} /> : null}
               {show.tonContacts ? <TonToolCard art="ton-contacts-card.svg" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
             </div>
           </section>
@@ -287,24 +285,21 @@ function MoreRoot() {
         </SettingsGroup>
         ) : null}
 
+        {/* Web mirrors Telegram More (Joe, 2026-12-14): skinned profile, the home chain's
+            tools as engraved cards first, wallet rows below, the other chain secondary.
+            Solana emblems are the existing 128/192px art, so they sit as emblems on an
+            engraved card instead of being stretched into a blurry scene. */}
         {!telegram && (show.xray || show.tokenCheck || show.survivalRadar || show.solanaExtras || show.externalIncinerator) ? (
-        <SettingsGroup title="Tools" emphasis>
-          {show.xray && !telegram ? (
-          <SettingsRow art="xray" icon={ScanLine} tone="lime" title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} />
-          ) : null}
-          {show.tokenCheck && !telegram ? (
-          <SettingsRow art="tokencheck" icon={ShieldCheck} tone="emerald" title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} />
-          ) : null}
-          {show.survivalRadar && !telegram ? (
-          <SettingsRow art="survival-radar.svg" icon={Radar} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} />
-          ) : null}
-          {show.solanaExtras ? (
-          <SettingsRow art="wrapped" icon={Sparkles} tone="amber" title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} />
-          ) : null}
-          {show.externalIncinerator ? (
-          <SettingsRow art="incinerator" icon={Flame} tone="orange" title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} />
-          ) : null}
-        </SettingsGroup>
+          <section className="mt-6" aria-label="Solana tools">
+            <h2 className="mb-2 px-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#e0b86a] uppercase">Solana tools</h2>
+            <div className="grid grid-cols-2 gap-3">
+              {show.xray && !telegram ? <SolanaToolCard art="xray.webp" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} /> : null}
+              {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} /> : null}
+              {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
+              {show.solanaExtras ? <SolanaToolCard art="wrapped.webp" icon={Sparkles} title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} /> : null}
+              {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
+            </div>
+          </section>
         ) : null}
 
         {!telegram && (show.solanaExtras || show.dappConnections || (show.invite && referralLinksEnabled())) ? (
@@ -366,15 +361,28 @@ function MoreRoot() {
         </SettingsGroup>
         ) : null}
 
+        {/* Secondary on web, like Tools for Solana in Telegram: only the existing
+            read-only TON routes. TON contacts stay Telegram-only (route refused on
+            web), and no TON Connect, signing, custody or marketplace comes with this.
+            Bare routes on web: Practice or watch mode must never hand over an unlocked
+            session's real TON address, so the user pastes what they want checked. */}
+        {!telegram && (show.tonXray || show.jettonCheck || show.tonNfts) ? (
+        <SettingsGroup title="Tools for TON" emphasis>
+          {show.tonXray ? <SettingsRow art="ton-xray-card.svg" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => window.location.assign("/ton-xray")} /> : null}
+          {show.jettonCheck ? <SettingsRow art="jetton-check-card.svg" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
+          {show.tonNfts ? <SettingsRow art="ton-collectibles-card.svg" icon={Images} tone="gold" title="TON Collectibles" subtitle="NFTs and Gift Check, read-only" onClick={() => window.location.assign("/ton-nfts")} /> : null}
+        </SettingsGroup>
+        ) : null}
+
         <SettingsGroup title="Help" emphasis={!telegram}>
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          {/* The Solana guide and the Flight manual are web only (blueprint isn't on Telegram's allowlist either). */}
+          {/* The Solana guide is web only. */}
           {telegram ? null : (
             <>
               <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-              <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
             </>
           )}
+          <ReportProblemRow version={APP_VERSION} telegram={telegram} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
         </SettingsGroup>
 
@@ -472,6 +480,64 @@ function MoreRoot() {
   );
 }
 
+/** One engraved Solana tool card on web More, mirroring Telegram's TON cards.
+ * The existing emblem art is small (128/192px), so it is drawn at emblem size on
+ * an engraved gradient, never stretched full-card. Decoration only: same title,
+ * copy and tap with or without it, a minimum height that can grow so narrow
+ * phones and enlarged text never clip, plain gold icon if art cannot load.
+ */
+function SolanaToolCard({ art, icon: Icon, title, subtitle, onClick, wide = false }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void; wide?: boolean }) {
+  const src = `/more-art/${art}`;
+  const image = useRetryingImage(src);
+  const emblem = image.failed ? (
+    <span aria-hidden className="grid size-[4.5rem] shrink-0 place-items-center rounded-2xl border border-[#e0b86a]/40 bg-black/40 text-[#e0b86a]"><Icon className="size-9" aria-hidden /></span>
+  ) : (
+    <img
+      key={image.attempt}
+      src={image.src ?? src}
+      alt=""
+      aria-hidden
+      width={192}
+      height={192}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      onError={image.onError}
+      ref={(node) => {
+        if (node?.complete && node.currentSrc && node.naturalWidth === 0) image.onError();
+      }}
+      className="size-[4.5rem] shrink-0 rounded-2xl border border-[#e0b86a]/45 object-cover shadow-[0_6px_18px_rgb(0_0_0/0.5),0_0_18px_rgb(224_184_106/0.14)]"
+    />
+  );
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`relative w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : "min-h-52"}`}
+      style={{ background: "radial-gradient(120% 90% at 50% 0%, #2c2313 0%, #171410 58%, #1d1a14 100%)" }}
+    >
+      <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-[calc(var(--radius-card)-6px)] border border-[#e0b86a]/15" />
+      {wide ? (
+        <span className="relative flex min-h-24 items-center gap-4 p-4">
+          {emblem}
+          <span className="min-w-0">
+            <span className="block text-[16px] leading-tight font-bold tracking-tight text-white">{title}</span>
+            <span className="mt-1 block text-xs leading-snug font-medium text-white/75">{subtitle}</span>
+          </span>
+        </span>
+      ) : (
+        <span className="relative flex h-full flex-col p-3.5">
+          <span className="grid flex-1 place-items-center pt-1">{emblem}</span>
+          <span className="block pt-2">
+            <span className="block text-[16px] leading-tight font-bold tracking-tight text-white">{title}</span>
+            <span className="mt-1 block text-xs leading-snug font-medium text-white/75">{subtitle}</span>
+          </span>
+        </span>
+      )}
+    </button>
+  );
+}
+
 /** One full-card engraved TON destination in Telegram More (Joe-approved scenes, 2026-12-13).
  * The picture is decoration only: same title, copy and tap with or without it, a fixed
  * aspect ratio so nothing shifts, and the plain gold icon if the art cannot load. */
@@ -531,7 +597,7 @@ function ProfileCard({
   watching: boolean;
   onSwitch: () => void;
   switchLabel?: string;
-  /** Telegram: wear the main wallet card's chosen paint, smaller. */
+  /** Wear the main wallet card's chosen paint, smaller (Telegram first, web since 2026-12-14). */
   skinned?: boolean;
 }) {
   const setToast = useVela((state) => state.setToast);
@@ -743,15 +809,6 @@ function StakePage() {
     <div>
       <PageBar title="Stake" />
       <StakeView />
-    </div>
-  );
-}
-
-function BlueprintPage() {
-  return (
-    <div>
-      <PageBar title="Flight manual" />
-      <Blueprint embedded />
     </div>
   );
 }

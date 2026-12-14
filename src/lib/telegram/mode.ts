@@ -9,7 +9,8 @@
  * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
  * Wallet, SOL → GRAM, Solana swaps, staking, cleanup, X-ray, Token Check, Survival Radar). The dApp browser, site
  * connections, external-wallet connections, Explore, the web multichain Market, the web promo banners, Buy, Invite and every link
- * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram nothing changes.
+ * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram Solana leads, with only the existing
+ * read-only TON tools secondary in More (2026-12-14).
  *
  * isTelegramMode() is the one switch every screen reads (detection lives in mini-app.ts). What each mode
  * shows is decided by the pure telegramVisibility(), which the tests pin.
@@ -96,13 +97,13 @@ export type Visibility = {
   tokenCheck: boolean;
   /** Survival Radar (in-app page): web Solana settings, and only Tools for Solana in Telegram. */
   survivalRadar: boolean;
-  /** Read-only TON Jetton Check in Telegram More/Market. */
+  /** Read-only TON Jetton Check: Telegram More/Market, secondary Tools for TON on web. */
   jettonCheck: boolean;
   /** Local-only TON contacts in Telegram More. */
   tonContacts: boolean;
-  /** Read-only TON NFTs/Collectibles in Telegram More. */
+  /** Read-only TON NFTs/Collectibles and Gift Check: Telegram More, secondary on web. */
   tonNfts: boolean;
-  /** Read-only TON X-ray entry in Telegram More (direct route also works on web). */
+  /** Read-only TON X-ray entry: Telegram More, secondary Tools for TON on web. */
   tonXray: boolean;
   /** In-app Solana liquid staking (fully in-app: quote, simulate, sign; no outbound links). */
   solanaStake: boolean;
@@ -142,10 +143,10 @@ export function telegramVisibility(telegram: boolean): Visibility {
       xray: true,
       tokenCheck: true,
       survivalRadar: true,
-      jettonCheck: false,
+      jettonCheck: true,
       tonContacts: false,
-      tonNfts: false,
-      tonXray: false,
+      tonNfts: true,
+      tonXray: true,
       solanaStake: true,
       buy: true,
       invite: true,

@@ -2,7 +2,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   Archive,
-  ArrowLeft,
   ArrowRight,
   BadgeAlert,
   CalendarCheck,
@@ -57,6 +56,7 @@ import {
   ringPoint,
   type MedalCheck,
 } from "@/components/vela/xray-medal";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
 // A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
@@ -126,14 +126,7 @@ function Header() {
             SolPortal <span className="xray-gold-text">X-ray</span>
           </span>
         </a>
-        <a
-          href="/"
-          className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-accent/35 bg-accent/[0.08] px-4 text-[15px] font-medium text-accent transition hover:border-accent/60 hover:bg-accent/15"
-        >
-          <ArrowLeft className="size-4" aria-hidden />
-          <span className="sm:hidden">Wallet</span>
-          <span className="hidden sm:inline">Back to wallet</span>
-        </a>
+        <ToolWalletBack wideLabel="Back to wallet" />
       </div>
     </header>
   );

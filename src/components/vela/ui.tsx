@@ -44,6 +44,27 @@ export function TokenMark({ symbol, src, small }: { symbol: string; src?: string
   );
 }
 
+/**
+ * Stamped-metal gold primaries: dark bronze edge, inner gold
+ * line, lit top and shaded bottom. Opt-in only — PrimaryButton below stays
+ * as it was, so surfaces that must not move (TON Connect) do not. The card,
+ * ghost, tray and kicker tokens are the Telegram Send/Receive skin, shared
+ * so Solana screens adopt one language instead of copying local constants.
+ */
+export const engravedGoldButton =
+  "border border-[#5a3f16] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_34%,#d9ae5c_58%,#b98736_100%)] font-black text-black shadow-[inset_0_1px_0_rgba(255,248,220,.9),inset_0_0_0_2px_rgba(255,230,170,.5),inset_0_-2px_0_rgba(90,63,22,.55),inset_0_-10px_16px_rgba(90,63,22,.18),0_2px_5px_rgba(0,0,0,.45)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-50";
+
+export const engravedGoldCard =
+  "overflow-hidden rounded-[28px] border border-[#e0b86a]/45 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.2),transparent_42%),linear-gradient(180deg,#211a10,#100e0a_58%)] shadow-[inset_0_1px_0_rgba(224,184,106,0.35),0_18px_50px_rgba(0,0,0,0.45)]";
+
+export const engravedGhostButton =
+  "border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(240,205,132,0.13),rgba(224,184,106,0.04)_48%,rgba(0,0,0,0.4))] font-black text-[#f3e3bd] shadow-[inset_0_1px_0_rgba(240,205,132,0.3),inset_0_-8px_16px_rgba(0,0,0,0.45)] transition-[border-color,transform] hover:border-[#e0b86a]/80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40";
+
+export const engravedInsetTray =
+  "rounded-2xl border border-[#e0b86a]/25 bg-black/45 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(240,205,132,0.1)]";
+
+export const engravedKicker = "font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase";
+
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button

@@ -17,7 +17,8 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_CONNECT_BRIDGE, TonConnectError, isTonConnectClientId, pruneTonConnectSessions, signedValidUntil,
+  TON_CONNECT_BRIDGE, TON_CONNECT_MANIFEST_CONTENT, TON_CONNECT_MANIFEST_NOT_FOUND, TON_CONNECT_MANIFEST_WIRE_MESSAGES,
+  TonConnectError, isTonConnectClientId, pruneTonConnectSessions, signedValidUntil,
   validateTonConnectManifest, type TonConnectManifest, type TonConnectSession, type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
 import { bytesOfB64, decryptTonConnectMessage, encryptTonConnectMessage } from "@/lib/vela/ton-connect-crypto";
@@ -68,18 +69,43 @@ export async function saveTonConnectSessions(sessions: TonConnectSession[], now 
 
 /* ---------------- bridge ---------------- */
 
-/** POST one encrypted protocol value. Body is standard base64 ciphertext, not JSON. */
+/**
+ * POST one encrypted protocol value. Body is standard base64 ciphertext, not JSON.
+ *
+ * A lost reply is not a lost transaction: launch 1443's [Mobile Browser] Send was
+ * approved on the phone and Test Runner never received the answer, and the old code
+ * made exactly one bridge attempt and swallowed the failure. So the REPLY (same
+ * ciphertext, same id, same BoC — never a rebroadcast) is retried a bounded three
+ * times on a network throw or a 5xx. A 4xx, 429 included, is never retried. A
+ * duplicate delivery is harmless protocol-side: the SDK resolves a pending request
+ * once and rejects an event id it has already processed.
+ */
 export async function postTonConnectMessage(args: {
   walletClientId: string;
   secretKey: Uint8Array;
   dAppId: string;
   value: unknown;
   fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<void> {
+  // The bridge is the only destination, and only for two real client ids:
+  // a hostile or malformed id never becomes a URL this wallet posts to.
+  if (!isTonConnectClientId(args.walletClientId) || !isTonConnectClientId(args.dAppId))
+    throw new Error("The TON Connect bridge didn't answer.");
   const f = args.fetch ?? fetch;
+  const sleep = args.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const url = `${TON_CONNECT_BRIDGE}/message?client_id=${args.walletClientId}&to=${args.dAppId}&ttl=300`;
-  const res = await f(url, { method: "POST", headers: { "content-type": "text/plain" }, body: encryptTonConnectMessage(args.value, args.secretKey, args.dAppId) });
-  if (!res.ok) throw new Error("The TON Connect bridge didn't answer.");
+  const body = encryptTonConnectMessage(args.value, args.secretKey, args.dAppId);
+  for (let attempt = 0; ; attempt++) {
+    let retryable = false;
+    try {
+      const res = await f(url, { method: "POST", headers: { "content-type": "text/plain" }, body });
+      if (res.ok) return;
+      retryable = res.status >= 500;
+    } catch { retryable = true; }
+    if (!retryable || attempt >= 2) throw new Error("The TON Connect bridge didn't answer.");
+    await sleep(300 * (attempt + 1));
+  }
 }
 
 export const sessionSecret = (s: TonConnectSession): Uint8Array => bytesOfB64(s.sessionSecretB64)!;
@@ -117,12 +143,20 @@ export async function fetchManifest(manifestUrl: string): Promise<{ manifest: To
     method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
     body: JSON.stringify({ url: manifestUrl }),
   });
-  const j = (await res.json().catch(() => null)) as { manifest?: unknown; finalUrl?: unknown; error?: string; code?: number } | null;
-  if (!res.ok || !j?.manifest) throw new TonConnectError(typeof j?.code === "number" ? j.code : 2, j?.error ?? "That app's manifest couldn't be loaded.");
+  const j = (await res.json().catch(() => null)) as { manifest?: unknown; finalUrl?: unknown; error?: string; code?: number; wire?: unknown } | null;
+  if (!res.ok || !j?.manifest) {
+    const code = typeof j?.code === "number" ? j.code : 2;
+    // Only a canonical protocol string may reach the bridge; anything else the
+    // route (or a spoofed answer) says falls back by code, with no request detail.
+    const wire = (TON_CONNECT_MANIFEST_WIRE_MESSAGES as readonly string[]).includes(j?.wire as string)
+      ? (j!.wire as string)
+      : code === 3 ? TON_CONNECT_MANIFEST_CONTENT : TON_CONNECT_MANIFEST_NOT_FOUND;
+    throw new TonConnectError(code, j?.error ?? "That app's manifest couldn't be loaded.", wire);
+  }
   let final: URL | null = null;
   try { final = typeof j.finalUrl === "string" && j.finalUrl.length <= 1024 ? new URL(j.finalUrl) : null; } catch { /* refused below */ }
   if (!final || final.protocol !== "https:" || (final.port !== "" && final.port !== "443") || final.username || final.password)
-    throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+    throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
   return { manifest: validateTonConnectManifest(j.manifest), finalUrl: final.toString() };
 }
 
@@ -159,25 +193,30 @@ export async function executeTonConnectTx(
   args: { tonAddress: string; request: TonConnectTxRequest; decoded: DecodedTonConnectMessage[] },
   deps: TonConnectExecuteDeps = {},
 ): Promise<{ boc: string; outcome: "accepted" | "unknown" }> {
-  if (!beginTonSend()) throw new TonConnectError(0, "A TON send is already in progress. Nothing was sent.");
   const api = deps.api ?? tonSendApi;
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  // Approval-time expiry first, before the lock, state or balance: a request that expired
+  // while the sheet was open is code 1 and never reaches the signer.
+  let validUntil = signedValidUntil(args.request.validUntil, nowSeconds());
+  if (!beginTonSend()) throw new TonConnectError(0, "A TON send is already in progress. Nothing was sent.");
   try {
     const total = args.decoded.reduce((n, m) => n + m.amountNano, 0n);
     const state = (await api({ action: "state", address: args.tonAddress })) as TonWalletState;
     if (state.state === "frozen") throw new TonConnectError(0, "This TON account is frozen, so it can't send.");
     const balance = BigInt(state.balanceNano);
     if (balance < total + TON_FEE_RESERVE_NANO)
-      throw new TonConnectError(0, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
+      throw new TonConnectError(1, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
     let usdtJettonWallet: string | null = null;
     const usdtTotal = args.decoded.reduce((n, m) => n + (m.usdt?.units ?? 0n), 0n);
     if (usdtTotal > 0n) {
       const usdt = await readUsdt(args.tonAddress, api);
       if (!usdt) throw new TonConnectError(0, "Couldn't read the USDT balance. Nothing was sent.");
-      if (BigInt(usdt.units) < usdtTotal) throw new TonConnectError(0, "Not enough USDT for this transaction. Nothing was sent.");
+      if (BigInt(usdt.units) < usdtTotal) throw new TonConnectError(1, "Not enough USDT for this transaction. Nothing was sent.");
       usdtJettonWallet = usdt.jettonWallet;
     }
-    const validUntil = signedValidUntil(args.request.validUntil, nowSeconds());
+    // State/balance reads can take time; re-check the same expiry (never extend a null
+    // request's first deadline) immediately before signing.
+    validUntil = signedValidUntil(validUntil, nowSeconds());
     const sign = deps.sign ?? (async (a) => (await loadMainnet()).signTonConnect(a));
     const signed = await sign({
       messages: args.request.messages,
@@ -190,8 +229,14 @@ export async function executeTonConnectTx(
     // Zero-signature estimate only, fail-closed: no estimate, no broadcast.
     const feeNano = await checkedTonFeeNano(api, args.tonAddress, signed, deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))
       .catch((e: unknown) => { throw new TonConnectError(0, e instanceof Error ? e.message : "Couldn't check the TON network fee, so nothing was sent."); });
-    if (feeNano > TON_CONNECT_MAX_FEE_NANO || balance < total + feeNano)
+    if (feeNano > TON_CONNECT_MAX_FEE_NANO)
       throw new TonConnectError(0, "The estimated network fee is unusually high, so nothing was sent.");
+    if (balance < total + feeNano)
+      throw new TonConnectError(1, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
+    // Signing and the fee estimate take time too: an expiry that passed meanwhile is
+    // code 1 and the signed BoC never leaves this function.
+    if (nowSeconds() >= validUntil)
+      throw new TonConnectError(1, "That transaction request has expired. Ask the app for a new one.");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // Provably not sent (server budget denied it before Toncenter): an RPC
     // error, never the success BoC an accepted/unknown broadcast returns.

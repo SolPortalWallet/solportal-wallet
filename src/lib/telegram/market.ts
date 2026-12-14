@@ -34,6 +34,7 @@ import { USDT_MASTER } from "@/lib/vela/ton-jetton";
 import { DEDUST_NATIVE_GAS_NANO, STONFI_BUY_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
 import { parseTonAmount, TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
+import { TON_MARKET_FAILURE_COOLDOWN_MS } from "@/lib/telegram/ton-market";
 
 export type TelegramMarketNetwork = "ton" | "sol";
 
@@ -47,6 +48,37 @@ export const TELEGRAM_MARKET_DEFAULT: TelegramMarketNetwork = "ton";
 export function telegramMarketUrl(network: TelegramMarketNetwork, tab: string): string {
   if (network === "ton") return `/api/telegram-ton-market?tab=${encodeURIComponent(tab)}`;
   return `/api/market-coins?network=sol&tab=${encodeURIComponent(tab)}`;
+}
+
+/**
+ * Waits before TON auto-retry 1 and 2, each counted from the last answer
+ * settling. Derived from the origin's failure cooldown, never restated:
+ * a retry inside the cooldown would only re-read the same parked blank,
+ * so each wait lands past it (the cooldown starts when the server's
+ * upstream call settled, before this client even saw the answer).
+ */
+export const TON_MARKET_RETRY_DELAYS_MS = [TON_MARKET_FAILURE_COOLDOWN_MS + 5_000, TON_MARKET_FAILURE_COOLDOWN_MS + 15_000] as const;
+/** Most a retry's jitter may add, so clients that blanked together do not all ask in the same instant. */
+export const TON_MARKET_RETRY_JITTER_MS = 10_000;
+
+/**
+ * Bounded auto-retry for a blank TON Market (Joe's phone 2026-12-13: one
+ * transient native-only answer, then nothing asked again until he did).
+ * TON unavailable only, twice at most; a real answer — fresh, partial or
+ * stale last-good — and the Solana list are never retried. Unavailable
+ * answers are no-store and never client-cached, so each retry really
+ * reaches the origin, whose per-instance cooldown (not the client) is
+ * what bounds GeckoTerminal calls while degraded. `jitter` is the
+ * caller's random fraction in [0, 1] — an input, so this stays pure —
+ * clamped, junk read as none, and only ever added: no jitter can pull a
+ * retry back inside the cooldown. Null means stop: Try again stays.
+ */
+export function tonMarketRetryDelayMs(network: TelegramMarketNetwork, feed: { unavailable?: boolean } | null, retriesDone: number, jitter = 0): number | null {
+  if (network !== "ton" || !feed?.unavailable) return null;
+  const base = TON_MARKET_RETRY_DELAYS_MS[retriesDone];
+  if (base === undefined) return null;
+  const fraction = Number.isFinite(jitter) ? Math.min(1, Math.max(0, jitter)) : 0;
+  return base + Math.round(fraction * TON_MARKET_RETRY_JITTER_MS);
 }
 
 /**
@@ -262,6 +294,117 @@ export function pinnedHoldingText(
 }
 
 /**
+ * The balance on one TON Market row (Joe, 2026-12-14: they should all
+ * have a balance, like the SOL row's "Solana · 0 SOL"), or null for a row
+ * that is not native GRAM or an exact pinned master. Only balances Home
+ * already proved for the same unlocked wallet may be handed in: a true
+ * zero shows 0, unknown, failed and locked show "—", never a fake zero.
+ * Exact digits only — GRAM through the string formatter, jettons through
+ * the table's decimals, never a float and never the feed's decimals. A
+ * copycat sharing a symbol gets no balance at all, and a jetton flagged
+ * native can never borrow GRAM's.
+ */
+export function tonMarketBalanceText(
+  coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean },
+  proven: { gramBalance?: string | null; holdings?: PinnedMarketHoldings } | null | undefined,
+): string | null {
+  if (coin.network !== "ton") return null;
+  if (coin.native) {
+    if (coin.address !== null) return null;
+    const gram = tonMarketYourGramText(proven?.gramBalance);
+    return gram === null ? "— GRAM" : `${gram} GRAM`;
+  }
+  const id = tradableJettonIdForCoin(coin);
+  const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
+  if (!entry || !id) return null;
+  const units = proven?.holdings?.[id];
+  return typeof units === "string" && /^\d{1,40}$/.test(units)
+    ? `${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}`
+    : `— ${entry.symbol}`;
+}
+
+/**
+ * The balance on one Solana Market row, from the wallet's ONE batched
+ * holdings read (balance plus both token programs) — never a read per
+ * coin. Identity is network + exact, case-sensitive mint, never the
+ * lowercased row id, symbol or a trusted native flag: the exact wrapped-SOL
+ * mint (however the feed flags or labels it) is native lamports only, with
+ * wSOL token accounts never added; a native flag with no address is SOL,
+ * and a native flag carrying any other address is that exact token. Token
+ * accounts are summed in bigint with their own decimals, but only from a
+ * read proven complete (getHoldings' tokensComplete): an incomplete read
+ * can neither prove a sum nor an absent mint's 0, so tokens read unknown
+ * while native SOL still shows. Conflicting decimals, junk amounts and
+ * decimals over 18 read unknown too. `amountText` null is unknown; the
+ * whole result null is a row that gets no balance line at all.
+ */
+export type SolMarketCoin = Pick<MarketCoin, "network" | "address" | "symbol"> & { native?: boolean };
+export type SolMarketHoldings = {
+  solLamports: number | null;
+  tokens: readonly { mint: string; amountRaw: string; decimals: number }[];
+  /** Only a raw-reply-proven complete token read may prove sums and zeros. */
+  tokensComplete?: boolean;
+};
+export type SolMarketBalance = { amountText: string | null; symbol: string };
+
+export function solMarketBalance(coin: SolMarketCoin, holdings: SolMarketHoldings | null): SolMarketBalance | null {
+  if (coin.network !== "sol") return null;
+  const nativeSol = coin.address === SOL_HOME_MINT || (Boolean(coin.native) && !coin.address);
+  const symbol = nativeSol ? "SOL" : coin.symbol;
+  const unknown = { amountText: null, symbol };
+  if (!holdings) return unknown;
+  if (nativeSol) {
+    const lamports = holdings.solLamports;
+    return lamports !== null && Number.isSafeInteger(lamports) && lamports >= 0
+      ? { amountText: formatPinnedUnits(String(lamports), 9), symbol }
+      : unknown;
+  }
+  if (!coin.address || holdings.tokensComplete !== true) return unknown;
+  const accounts = holdings.tokens.filter((t) => t.mint === coin.address);
+  if (!accounts.length) return { amountText: "0", symbol };
+  const decimals = accounts[0]!.decimals;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) return unknown;
+  if (!accounts.every((t) => t.decimals === decimals && /^\d{1,40}$/.test(t.amountRaw))) return unknown;
+  const text = formatPinnedUnits(accounts.reduce((sum, t) => sum + BigInt(t.amountRaw), 0n).toString(), decimals);
+  return text === "—" ? unknown : { amountText: text, symbol };
+}
+
+/** One balance line: exact digits, or a dash for unknown — never a fake zero. */
+export function solMarketBalanceLine(balance: SolMarketBalance | null): string | null {
+  return balance ? `${balance.amountText ?? "—"} ${balance.symbol}` : null;
+}
+
+export function solMarketBalanceText(coin: SolMarketCoin, holdings: SolMarketHoldings | null): string | null {
+  return solMarketBalanceLine(solMarketBalance(coin, holdings));
+}
+
+/**
+ * Whether the web Market may show this wallet's balance on a row at all.
+ * Only a ready, mainnet, non-watched wallet with an address is eligible —
+ * sandbox, watch and not-ready get no line, and neither does a non-Solana
+ * coin. An eligible Solana row always gets one: locked, loading, failed
+ * and a snapshot bound to any other address are a dash, never another
+ * wallet's digits and never a zero.
+ */
+export function solMarketBalanceForWallet(
+  coin: SolMarketCoin,
+  wallet: {
+    ready: boolean;
+    walletNetwork: string;
+    address: string | null;
+    watching: boolean;
+    unlocked: boolean;
+    holdings: (SolMarketHoldings & { address?: string | null; loading?: boolean; error?: string | null }) | null;
+  },
+): SolMarketBalance | null {
+  if (coin.network !== "sol" || !wallet.ready || wallet.walletNetwork !== "mainnet" || !wallet.address || wallet.watching) return null;
+  const holdings = wallet.holdings;
+  if (!wallet.unlocked || !holdings || holdings.loading || holdings.error || (holdings.address !== undefined && holdings.address !== wallet.address))
+    return solMarketBalance(coin, null);
+  return solMarketBalance(coin, holdings);
+}
+
+/**
  * Quick amounts for the coin screen's Buy/Sell, or none. Percentages only
  * ever come from a balance the app already proved (Home's GRAM read, a
  * proven non-zero pinned holding) — never a fresh automatic read and never
@@ -333,34 +476,42 @@ export function tradeCapError(entry: TradableJetton, direction: DedustDirection,
  * Market may reuse them only for that same wallet while unlocked. A lock
  * clears it, another wallet never sees it, nothing is persisted, and the
  * quote tap still re-reads both balances before anything can sign.
- * Holdings stay proven-non-zero only, so a missing coin is unknown,
- * never a claimed zero.
+ * Holdings keep proven zeros; a missing coin is unknown, never a
+ * claimed zero. A read sequence guards refreshes: a newer snapshot
+ * replaces the old one whole, and a stale one can never overwrite it.
  */
 export type ProvenTonBalances = { gramBalance: string | null; holdings: PinnedMarketHoldings };
-let provenTon: { wallet: string } & ProvenTonBalances | null = null;
+let provenTon: { wallet: string; seq?: number } & ProvenTonBalances | null = null;
 
 export function rememberProvenTonBalances(args: {
   wallet?: string | null;
   unlocked: boolean;
   gramBalance?: string | null;
   holdings?: PinnedMarketHoldings;
+  /** Home's refresh count for this read; lower than the stored one is stale. */
+  seq?: number;
 }): void {
   if (!args.unlocked) { provenTon = null; return; }
   if (!args.wallet) return;
   const gram = typeof args.gramBalance === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(args.gramBalance) ? args.gramBalance : null;
   if (gram === null && args.holdings === undefined) return;
-  const old = provenTon?.wallet === args.wallet ? provenTon : null;
+  const same = provenTon?.wallet === args.wallet ? provenTon : null;
+  if (same && args.seq !== undefined && same.seq !== undefined && args.seq < same.seq) return;
+  // A newer refresh is a new snapshot: parts still loading read unknown,
+  // never the previous refresh's balance dressed as current.
+  const old = same && !(args.seq !== undefined && same.seq !== undefined && args.seq > same.seq) ? same : null;
   const holdings: PinnedMarketHoldings = {};
   if (args.holdings !== undefined) {
     for (const entry of TRADABLE_JETTONS) {
       const units = args.holdings[entry.id];
-      if (typeof units === "string" && /^\d{1,40}$/.test(units) && BigInt(units) > 0n) holdings[entry.id] = units;
+      if (typeof units === "string" && /^\d{1,40}$/.test(units)) holdings[entry.id] = BigInt(units).toString();
     }
   }
   provenTon = {
     wallet: args.wallet,
     gramBalance: gram ?? old?.gramBalance ?? null,
     holdings: args.holdings !== undefined ? holdings : old?.holdings ?? {},
+    seq: args.seq ?? old?.seq,
   };
 }
 
@@ -373,12 +524,49 @@ export function provenTonBalances(wallet: string | null | undefined, unlocked: b
   return { gramBalance: provenTon.gramBalance, holdings: { ...provenTon.holdings } };
 }
 
-/** Honest feed state line: stale and unavailable are said out loud, sources are credited. */
-export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[] } | null): string {
+/**
+ * How old a stale answer is, in plain words, or null when its time is
+ * missing or junk — an age is never invented. A time slightly ahead of
+ * this clock (the server tolerates a few minutes) reads as just loaded,
+ * never negative; hours carry their minutes, so 1h59m is never rounded
+ * down to a younger-looking "1 hour".
+ */
+export function marketStaleAgeText(updatedAt: number | undefined, now = Date.now()): string | null {
+  if (typeof updatedAt !== "number" || !Number.isFinite(updatedAt) || updatedAt <= 0 || !Number.isFinite(now)) return null;
+  const minutes = Math.floor(Math.max(0, now - updatedAt) / 60_000);
+  if (minutes < 1) return "less than a minute ago";
+  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
+  if (minutes < 24 * 60) {
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return `${hours} hour${hours === 1 ? "" : "s"}${rest ? ` ${rest} minute${rest === 1 ? "" : "s"}` : ""} ago`;
+  }
+  const days = Math.floor(minutes / (24 * 60));
+  return `${days} day${days === 1 ? "" : "s"} ago`;
+}
+
+/**
+ * The stale warning for one feed, age included, or null for a fresh or
+ * unavailable one. One wording for the list's status line and the coin
+ * sheet, so a price can never look live in one place and old in another.
+ * TON's updatedAt is when the pinned jettons actually came from upstream
+ * (GRAM is read separately), so this is never shown on the GRAM sheet.
+ */
+export function telegramMarketStaleNotice(feed: { stale?: boolean; unavailable?: boolean; updatedAt?: number } | null, now = Date.now()): string | null {
+  if (!feed?.stale || feed.unavailable) return null;
+  const age = marketStaleAgeText(feed.updatedAt, now);
+  return age
+    ? `Showing the last prices we could load, from ${age}. They may be out of date.`
+    : "Showing the last prices we could load. They may be out of date.";
+}
+
+/** Honest feed state line: stale (with its age) and unavailable are said out loud, sources are credited. */
+export function telegramMarketStatus(feed: { stale?: boolean; unavailable?: boolean; sources?: string[]; updatedAt?: number } | null, now = Date.now()): string {
   if (!feed || feed.unavailable) return "Market prices are unavailable right now. Try again in a moment.";
   const names = (feed.sources ?? []).map((s) => (s === "geckoterminal" ? "GeckoTerminal" : s === "dexscreener" ? "DexScreener" : s));
   const credit = names.length ? `Prices from ${names.join(" and ")}.` : "Prices from the market feed.";
-  return feed.stale ? `Showing the last prices we could load. They may be out of date. ${credit}` : credit;
+  const stale = telegramMarketStaleNotice(feed, now);
+  return stale ? `${stale} ${credit}` : credit;
 }
 
 /**

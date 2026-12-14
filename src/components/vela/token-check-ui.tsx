@@ -294,8 +294,8 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const { credible: pools, excluded: excludedPools } = crediblePoolSelection(data.pools);
   const liq = totalLiquidity(pools);
   const first = firstPoolAt(pools);
-  const buys = pools.reduce((s, p) => s + (p.buys24h ?? 0), 0);
-  const sells = pools.reduce((s, p) => s + (p.sells24h ?? 0), 0);
+  const buys = pools.length && pools.every((p) => p.buys24h !== null) ? pools.reduce((s, p) => s + p.buys24h!, 0) : null;
+  const sells = pools.length && pools.every((p) => p.sells24h !== null) ? pools.reduce((s, p) => s + p.sells24h!, 0) : null;
   const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
   const biggest = biggestPool(pools);
   const oldest = pools.filter((x) => x.createdAt !== null).sort((a, b) => a.createdAt! - b.createdAt!)[0] ?? null;
@@ -390,7 +390,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         <div className={`grid grid-cols-2 gap-2.5 ${compact ? "" : "sm:gap-3 lg:grid-cols-3"}`}>
           <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Liquidity (retained pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} reserve${excludedPools.length === 1 ? "" : "s"} failed the filter` : "Retained after the reserve filter"} />
           <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Oldest pool retained after the reserve filter" : undefined} />
-          <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="24h buys / sells" value={pools.length ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} volume` : undefined} />
+          <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="Retained pools 24h buys / sells" value={buys !== null && sells !== null ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} retained-pool volume` : undefined} />
           <Stat
             scrollTo={compact ? undefined : "tc-whale"}
             href={compact ? tokenUrl : null}
@@ -403,9 +403,9 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         </div>
         {data.trades ? (
           <p className="tc-panel mt-2.5 px-4 py-3 text-xs leading-relaxed text-pretty text-muted sm:mt-3">
-            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top pool" : ""}: {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
+            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top retained pool" : " across all pools"} (recent sample, not 24h): {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
             {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).{" "}
-            {biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
+            {data.trades.source === "pool" && biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
           </p>
         ) : null}
       </section>

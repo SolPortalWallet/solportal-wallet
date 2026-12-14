@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useId, useSyncExternalStore } from "react";
 import { sparkStore, type SparkState } from "@/lib/vela/spark-store";
-import { sparkTrendUp, type SparkPoint } from "@/lib/vela/sparklines";
+import { SPARK_WINDOW_MS, normalizeSpark24h, sparkDomainX, sparkMinSpanFraction, sparkSegments, sparkTrendUp, type SparkPoint } from "@/lib/vela/sparklines";
 
 const SERVER_STATE: SparkState = { status: "loading", points: [] };
 /** How often a mounted chart re-asks the store; the store only fetches when its cache is stale or a miss has aged out. */
@@ -37,7 +37,13 @@ export function Sparkline({
   }, [store, mint]);
 
   const { points } = state;
-  if (points.length < 2) {
+  // Fixed last-24h domain, from the clock, with the server's real-data floor re-applied at
+  // render: a stale cached series (misses keep it) loses its left edge and blanks once what is
+  // left in-window no longer has 12 hourly closes over 18h, instead of drawing a shrinking stub.
+  const end = Date.now();
+  const fixedWindow = { start: end - SPARK_WINDOW_MS, end };
+  const drawn = normalizeSpark24h(points, end);
+  if (!sparkSegments(drawn, fixedWindow.start, fixedWindow.end).length) {
     const loading = state.status === "loading";
     return (
       <svg
@@ -60,31 +66,48 @@ export function Sparkline({
     );
   }
 
-  return <SparklineChart points={points} width={width} height={height} change24hPct={change24hPct} />;
+  return <SparklineChart points={drawn} width={width} height={height} change24hPct={change24hPct} fixedWindow={fixedWindow} minSpanFraction={sparkMinSpanFraction(mint)} />;
 }
 
-/** The chart itself, shared by Solana mints and Telegram TON pools. Points must be a real series. */
-export function SparklineChart({ points, width = 72, height = 28, change24hPct }: { points: SparkPoint[]; width?: number; height?: number; change24hPct?: number | null }) {
+/**
+ * The chart itself, shared by Solana mints and Telegram TON pools. Points must be a real series.
+ * Default (Telegram): first-to-last domain, one joined line — unchanged. Opt-in `fixedWindow`
+ * (Solana rows): x is the point's real place in that window, holes over 2.5h break both the line
+ * and the area fill, and `minSpanFraction` floors the price range (2% exact USDC/USDT, else 0.5%).
+ */
+export function SparklineChart({ points, width = 72, height = 28, change24hPct, fixedWindow, minSpanFraction = 0.005 }: { points: SparkPoint[]; width?: number; height?: number; change24hPct?: number | null; fixedWindow?: { start: number; end: number } | null; minSpanFraction?: number }) {
   const gradientId = `spark-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
-  const values = points.map((point) => point.p);
+  const segments = fixedWindow ? sparkSegments(points, fixedWindow.start, fixedWindow.end) : [points];
+  const drawn = segments.flat();
+  const values = (drawn.length ? drawn : points).map((point) => point.p);
   const min = Math.min(...values);
   const max = Math.max(...values);
-  // Floor the range at 0.5% of price so stablecoins draw flat instead of magnified noise.
-  const span = Math.max(max - min, max * 0.005) || 1;
+  // Floor the range so stablecoins draw flat instead of magnified noise.
+  const span = Math.max(max - min, max * minSpanFraction) || 1;
   const mid = (max + min) / 2;
   const lo = mid - span / 2;
   const pad = 2;
   const t0 = points[0]!.t;
   const tSpan = points[points.length - 1]!.t - t0 || 1;
-  const coords = points.map((point, i) => {
-    // Place by time so coarse fallback series (uneven spacing) keep the right shape.
-    const x = (Number.isFinite(point.t) && tSpan > 0 ? (point.t - t0) / tSpan : i / (points.length - 1)) * width;
-    const y = pad + (1 - (point.p - lo) / span) * (height - pad * 2);
-    return [x, y] as const;
-  });
-  const line = coords.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-  const area = `${line} L${width},${height} L0,${height} Z`;
-  const up = sparkTrendUp(points, change24hPct);
+  const coordsOf = (segment: SparkPoint[]) =>
+    segment.map((point, i) => {
+      const x = fixedWindow
+        ? sparkDomainX(point.t, fixedWindow.start, fixedWindow.end, width)
+        : (Number.isFinite(point.t) && tSpan > 0 ? (point.t - t0) / tSpan : i / (points.length - 1)) * width;
+      const y = pad + (1 - (point.p - lo) / span) * (height - pad * 2);
+      return [x, y] as const;
+    });
+  const lines = segments.map((segment) => coordsOf(segment).map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`).join(" "));
+  const line = lines.join(" ");
+  const area = fixedWindow
+    ? segments
+        .map((segment, i) => {
+          const coords = coordsOf(segment);
+          return `${lines[i]} L${coords[coords.length - 1]![0].toFixed(1)},${height} L${coords[0]![0].toFixed(1)},${height} Z`;
+        })
+        .join(" ")
+    : `${line} L${width},${height} L0,${height} Z`;
+  const up = sparkTrendUp(fixedWindow && drawn.length ? drawn : points, change24hPct);
   const color = up ? "#34d399" : "var(--color-danger)";
 
   return (

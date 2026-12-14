@@ -95,7 +95,7 @@ import { runCritical } from "@/lib/vela/chunk-reload";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 import { onAddressBookChange, readAddressBook, type SavedAddress } from "@/lib/vela/address-book";
-import { DangerButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { DangerButton, engravedGoldButton, GhostButton, Overlay, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, Engraved, MainnetBadge, MainnetUnlock, PasswordUpgradeNotice, SecurityGradeBadge, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { TelegramFaceIdCard } from "@/components/vela/telegram-faceid";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
@@ -108,20 +108,24 @@ import { PhraseQuiz } from "@/components/vela/phrase-quiz";
 import { WalletSwitcher } from "@/components/vela/mainnet-wallet-switcher";
 import { markBackupPending } from "@/lib/vela/backup-pending";
 import { CHANGE_PASSWORD_EVENT, takeChangePasswordRequest } from "@/lib/vela/password-upgrade";
+import { shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
 
 const GOLD = "#e0b86a";
 const TITLE = "Mainnet Wallet";
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, premium = false, children }: { label: string; premium?: boolean; children: ReactNode }) {
   return (
-    <label className="mt-3 block">
-      <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
+    <label className={`${premium ? "mt-4" : "mt-3"} block`}>
+      <span className={premium ? "mb-1.5 block text-[13px] font-semibold text-fg/90" : "mb-1 block text-xs font-medium text-muted"}>{label}</span>
       {children}
     </label>
   );
 }
 
 const inputCls = "h-12 w-full rounded-control border border-line bg-bg px-3 text-[16px] outline-none focus:border-[#e0b86a]/70";
+/** Import-confirm fields only: inset dark metal, never a replacement for the native input. */
+const importInputCls =
+  "h-[52px] w-full rounded-[14px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#100e0a_0%,#17130d_100%)] px-4 text-[16px] text-fg shadow-[inset_0_2px_5px_rgba(0,0,0,.55),inset_0_-1px_0_rgba(255,230,170,.08)] outline-none transition-[border-color,box-shadow] placeholder:text-muted/70 focus:border-[#e0b86a]/80 focus:shadow-[inset_0_2px_5px_rgba(0,0,0,.55),0_0_0_3px_rgba(224,184,106,.14)]";
 
 /**
  * `onExit`: where Back goes from the first-run screens (warning, set up). Onboarding passes it so
@@ -575,6 +579,9 @@ function Setup({
       }
       reset();
     } catch (e) {
+      // Locked add-wallet: a wrong or paused existing password is never left typed for
+      // one-character guessing. A brand-new password being chosen is not a verdict.
+      if (passwordMode === "existing" && shouldClearUnlockPassword(e)) setPassword("");
       setError(e instanceof WrongPasswordError ? (adding ? WRONG_PASSWORD_ADD_TEXT : "Wrong SolPortal password.") : e instanceof Error ? e.message : "Couldn't save the wallet.");
     } finally {
       setBusy(false);
@@ -598,32 +605,47 @@ function Setup({
   const pendingSecret: StoredSecret | null =
     step.kind === "password" ? { kind: "mnemonic", phrase: step.phrase } : step.kind === "confirmImport" ? step.secret : null;
 
-  const nameField = adding ? (
-    <Field label="Nickname">
-      <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="e.g. Savings" className={inputCls} />
-    </Field>
-  ) : null;
+  const nameFieldFor = (premium = false) =>
+    adding ? (
+      <Field label="Nickname" premium={premium}>
+        <input value={name} maxLength={32} onChange={(e) => setName(e.target.value)} placeholder="e.g. Savings" className={premium ? importInputCls : inputCls} />
+      </Field>
+    ) : null;
 
-  const passwordFields =
+  // `premium` is presentation only for the import-confirm step: same fields,
+  // handlers, password rules and notes as the create-wallet step.
+  const passwordFieldsFor = (premium = false) =>
     passwordMode === "new" ? (
       <>
-        <Field label={`SolPortal password (at least ${MIN_PASSWORD} characters)`}>
-          <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+        <Field label={`SolPortal password (at least ${MIN_PASSWORD} characters)`} premium={premium}>
+          <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
-        <PasswordMeter password={password} />
-        <Field label="Confirm password">
-          <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+        <PasswordMeter password={password} variant={premium ? "engraved" : "default"} />
+        <Field label="Confirm password" premium={premium}>
+          <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
-        <p className="mt-2 text-xs text-pretty text-muted">
-          One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. If you forget it, you can reset it with your recovery phrase{tonFirstRun ? "" : " or private key"} from the unlock screen.
-        </p>
+        {premium ? (
+          <div className="mt-4 flex items-start gap-3 rounded-[14px] border border-[#e0b86a]/18 bg-[#e0b86a]/[0.045] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,230,170,.06)]">
+            <Lock className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+            <div className="text-xs leading-5 text-pretty text-muted">
+              <p>
+                <span className="font-semibold text-fg/90">One password</span> unlocks all your mainnet wallets on this device, and you can turn on Face ID after.
+              </p>
+              <p className="mt-1">If you forget it, you can reset it with your recovery phrase{tonFirstRun ? "" : " or private key"} from the unlock screen.</p>
+            </div>
+          </div>
+        ) : (
+          <p className="mt-2 text-xs text-pretty text-muted">
+            One password unlocks all your mainnet wallets on this device, and you can turn on Face ID after. If you forget it, you can reset it with your recovery phrase{tonFirstRun ? "" : " or private key"} from the unlock screen.
+          </p>
+        )}
       </>
     ) : passwordMode === "existing" ? (
       <>
-        <Field label="SolPortal password">
-          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={inputCls} />
+        <Field label="SolPortal password" premium={premium}>
+          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
-        <p className="mt-2 text-xs text-muted">The password you already use to unlock SolPortal. Not a new one.</p>
+        <p className={premium ? "mt-2 text-xs leading-5 text-muted" : "mt-2 text-xs text-muted"}>The password you already use to unlock SolPortal. Not a new one.</p>
         {adding ? (
           <button
             type="button"
@@ -647,8 +669,14 @@ function Setup({
         ) : null}
       </>
     ) : (
-      <p className="mt-3 flex items-start gap-2 text-xs text-pretty text-muted">
-        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[#e0b86a]" aria-hidden />
+      <p
+        className={
+          premium
+            ? "mt-4 flex items-start gap-3 rounded-[14px] border border-[#e0b86a]/18 bg-[#e0b86a]/[0.045] px-3.5 py-3 text-xs leading-5 text-pretty text-muted shadow-[inset_0_1px_0_rgba(255,230,170,.06)]"
+            : "mt-3 flex items-start gap-2 text-xs text-pretty text-muted"
+        }
+      >
+        <ShieldCheck className={`mt-0.5 shrink-0 text-[#e0b86a] ${premium ? "size-4" : "size-3.5"}`} aria-hidden />
         <span>No new password: it's encrypted under your SolPortal password and unlocks with your other wallets.</span>
       </p>
     );
@@ -851,8 +879,8 @@ function Setup({
         {step.kind === "password" ? (
           <>
             <h2 className="mt-3 text-2xl font-semibold">{adding ? "Nickname your wallet" : passwordMode === "new" ? "Choose your SolPortal password" : "Save your wallet"}</h2>
-            {nameField}
-            {passwordFields}
+            {nameFieldFor()}
+            {passwordFieldsFor()}
             {recoverDone("Create wallet")}
             {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
             <div className="mt-5 grid grid-cols-2 gap-2">
@@ -956,41 +984,67 @@ function Setup({
 
         {step.kind === "confirmImport" ? (
           <>
-            <h2 className="mt-3 text-2xl font-semibold">Is this your wallet?</h2>
-            <p className="mt-2 text-sm text-pretty text-muted">
+            <h2 className="mt-4 text-[28px] leading-tight font-bold tracking-tight">Is this your wallet?</h2>
+            <p className="mt-2 text-sm leading-6 text-pretty text-muted">
               {tonFirstRun
                 ? "This recovery phrase controls the Solana address below. Check it matches the wallet you expect before saving. Your TON address will be shown on Home."
                 : `This ${step.secret.kind === "mnemonic" ? "recovery phrase" : "private key"} controls the address below. Check it matches the wallet you expect before saving.`}
             </p>
-            <Engraved className="mt-4">
-              <p className="font-mono text-[10px] tracking-[0.2em] text-[#e0b86a] uppercase">{tonFirstRun ? "Solana address" : "Address"}</p>
-              <p className="mt-1 text-2xl font-semibold tracking-tight">{shortAddr(step.address)}</p>
-              <p data-testid="import-address" className="mt-2 font-mono text-xs break-all text-fg/85">
-                {step.address}
-              </p>
-            </Engraved>
+            <div className="relative mt-5 overflow-hidden rounded-[20px] border border-[#e0b86a]/38 bg-[linear-gradient(145deg,#231c11_0%,#13100b_52%,#29200f_100%)] p-5 shadow-[inset_0_1px_0_rgba(255,230,170,.16),inset_0_0_0_1px_rgba(0,0,0,.35),0_14px_32px_rgba(0,0,0,.3)]">
+              <span
+                aria-hidden
+                className="pointer-events-none absolute -top-20 -right-14 size-52 rounded-full bg-[radial-gradient(circle,rgba(224,184,106,.2)_0%,transparent_70%)]"
+              />
+              <span aria-hidden className="pointer-events-none absolute inset-x-5 top-0 h-px bg-[linear-gradient(90deg,transparent,rgba(255,230,170,.65),transparent)]" />
+              <div className="relative">
+                <div className="flex items-start justify-between gap-4">
+                  <p className="pt-1 font-mono text-[10px] font-medium tracking-[0.22em] text-[#e0b86a] uppercase">{tonFirstRun ? "Solana address" : "Address"}</p>
+                  <span
+                    aria-hidden
+                    className="grid size-10 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-[linear-gradient(180deg,#2b2213,#17120b)] text-[#e0b86a] shadow-[inset_0_1px_0_rgba(255,230,170,.18),inset_0_-2px_4px_rgba(0,0,0,.35)]"
+                  >
+                    <KeyRound className="size-[18px]" />
+                  </span>
+                </div>
+                <p className="mt-1 text-[27px] leading-none font-bold tracking-tight">{shortAddr(step.address)}</p>
+                <p data-testid="import-address" className="mt-4 border-t border-[#e0b86a]/16 pt-3.5 font-mono text-[11.5px] leading-[1.7] break-all text-fg/82">
+                  {step.address}
+                </p>
+              </div>
+            </div>
             {wallets.some((w) => w.address === step.address) ? (
-              <p className="mt-3 text-sm text-danger" role="alert">
+              <p className="mt-3 rounded-[14px] border border-danger/40 bg-danger/10 px-3.5 py-3 text-sm leading-5 text-danger" role="alert">
                 This wallet is already on this device as "{wallets.find((w) => w.address === step.address)?.name}".
               </p>
             ) : null}
-            {nameField}
-            {passwordFields}
+            {nameFieldFor(true)}
+            {passwordFieldsFor(true)}
             {recoverDone("Save wallet", wallets.some((w) => w.address === step.address))}
-            {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
-            <div className="mt-5 grid grid-cols-2 gap-2">
-              <GhostButton
+            {error ? (
+              <p className="mt-3 rounded-[14px] border border-danger/40 bg-danger/10 px-3.5 py-3 text-sm leading-5 text-danger" role="alert">
+                {error}
+              </p>
+            ) : null}
+            <div className="mt-6 grid grid-cols-2 gap-3">
+              <button
+                type="button"
                 disabled={busy}
                 onClick={() => {
                   reset();
                   setStep({ kind: "import" });
                 }}
+                className="flex h-[52px] w-full items-center justify-center rounded-control border border-[#e0b86a]/35 bg-[linear-gradient(180deg,#221c13_0%,#15110c_100%)] px-4 text-base font-semibold text-fg shadow-[inset_0_1px_0_rgba(255,230,170,.13),inset_0_-2px_0_rgba(0,0,0,.4),0_2px_5px_rgba(0,0,0,.35)] transition-[filter,transform] hover:brightness-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40"
               >
                 Back
-              </GhostButton>
-              <PrimaryButton disabled={busy || wallets.some((w) => w.address === step.address)} onClick={() => void finish(step.secret)}>
+              </button>
+              <button
+                type="button"
+                disabled={busy || wallets.some((w) => w.address === step.address)}
+                onClick={() => void finish(step.secret)}
+                className={`flex h-[52px] w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`}
+              >
                 {busy ? "Encrypting…" : "Save wallet"}
-              </PrimaryButton>
+              </button>
             </div>
           </>
         ) : null}

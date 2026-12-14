@@ -14,6 +14,7 @@ import { MIN_NEW_PASSWORD } from "../../../extension/src/shared/password-strengt
 import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 import { biometricLabel } from "@/lib/telegram/biometric";
+import { canOfferTelegramFaceIdSetup, shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -194,14 +195,24 @@ function unlockErr(err: unknown, wrong: string): string {
  * - A wallet that still needs its old password asks for it once, after SolPortal is unlocked.
  * Keys go straight into the mainnet.ts session (memory), never into React state.
  */
-export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string; variant?: "inline" | "page" }) {
+export function MainnetUnlock({
+  purpose,
+  variant = "inline",
+  offerTelegramFaceIdSetup = false,
+}: {
+  purpose: string;
+  variant?: "inline" | "page";
+  /** TON Home only: offer setup on the lock screen instead of making people find Security. */
+  offerTelegramFaceIdSetup?: boolean;
+}) {
   const setToast = useVela((state) => state.setToast);
   const [info, setInfo] = useState<UnlockInfo | null>(null);
   const [face, setFace] = useState<FaceIdSupport | null>(null);
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
-  const [busy, setBusy] = useState<"password" | "face" | "old" | null>(null);
+  const [busy, setBusy] = useState<"password" | "face" | "face-setup" | "old" | null>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
   const [recovering, setRecovering] = useState(false);
   /** Loaded at render so the Face ID tap can call WebAuthn with no await before it (Safari user activation). */
   const mainnetRef = useRef<Awaited<ReturnType<typeof loadMainnet>> | null>(null);
@@ -236,11 +247,13 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
     };
   }, []);
 
-  const { bio } = useTelegramBiometric();
+  const { bio, refresh: refreshBio } = useTelegramBiometric();
   // Telegram biometrics win inside Telegram (passkeys don't exist there); the button shows only
   // when a copy is set up AND this verified launch really has Face ID / fingerprint.
   const tgFaceOn = Boolean(info?.keyring && info.tgFaceId && bio?.accessGranted && bio.tokenSaved);
-  const faceOn = Boolean(info?.keyring && info.faceId) && !tgFaceOn;
+  // A verified Telegram launch with biometrics never also shows the WebAuthn button:
+  // passkeys don't exist there, and two Face ID buttons would fight.
+  const faceOn = Boolean(info?.keyring && info.faceId) && !tgFaceOn && !bio;
   useEffect(() => {
     if (faceOn) void faceIdSupport().then(setFace);
   }, [faceOn]);
@@ -271,9 +284,55 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
         setToast(info?.keyring ? "Unlocked with this wallet's old password. Your SolPortal password is different." : "Unlocked");
       }
     } catch (err) {
+      if (shouldClearUnlockPassword(err)) setPassword("");
       setError(unlockErr(err, stage === "old" ? `That isn't the old password for ${info?.name ?? "this wallet"}.` : "Wrong password."));
     } finally {
       setBusy(null);
+    }
+  }
+
+  async function turnOnTelegramFaceId() {
+    if (busy) return;
+    if (!password) {
+      setError(null);
+      setNote(`Enter your SolPortal password first, then tap Turn on ${bio ? biometricLabel(bio.type) : "Face ID"}.`);
+      passwordRef.current?.focus();
+      return;
+    }
+    const label = bio ? biometricLabel(bio.type) : "Face ID";
+    setBusy("face-setup");
+    setError(null);
+    setNote(null);
+    let unlocked = false;
+    let typed = password;
+    try {
+      const m = await loadMainnet();
+      // Password proof first, under the same 5-wrong / 60-second guard. Only the
+      // password-unlocked session #240 requires may then create the biometric wrap.
+      const out = await m.unlockWithPassword(typed);
+      typed = ""; // strings can't be wiped, but no copy is held through the native prompts
+      setPassword("");
+      unlocked = true;
+      if (out.kind === "legacy-only") {
+        setToast(`${label} needs your SolPortal password, not this wallet's old password`);
+        return;
+      }
+      await m.turnOnTelegramFaceId();
+      setToast(`${label} unlock is on`);
+    } catch (err) {
+      typed = "";
+      if (!unlocked && shouldClearUnlockPassword(err)) setPassword("");
+      const message = unlocked
+        ? err instanceof Error
+          ? err.message
+          : `Couldn't turn on ${label}. Your password still works.`
+        : unlockErr(err, "Wrong password.");
+      // A successful unlock unmounts this lock screen, so setup results go to the toast.
+      if (unlocked) setToast(message);
+      else setError(message);
+    } finally {
+      setBusy(null);
+      refreshBio();
     }
   }
 
@@ -311,6 +370,13 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
   const label = stage === "set" ? `Password for ${info.name}` : stage === "old" ? `Old password for ${info.name}` : "SolPortal password";
   const faceReady = stage === "unlock" && (faceOn || tgFaceOn);
   const tgLabel = bio ? biometricLabel(bio.type) : "Face ID";
+  const faceSetupReady = canOfferTelegramFaceIdSetup({
+    offered: offerTelegramFaceIdSetup,
+    stage,
+    keyring: info.keyring,
+    tgFaceId: info.tgFaceId,
+    bio,
+  });
 
   if (recovering && stage !== "old") {
     return (
@@ -354,6 +420,7 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
             <input
+              ref={passwordRef}
               type="password"
               autoComplete="current-password"
               aria-label={label}
@@ -380,6 +447,23 @@ export function MainnetUnlock({ purpose, variant = "inline" }: { purpose: string
                   : "Unlock"}
           </button>
         </form>
+        {faceSetupReady ? (
+          <div className="mt-3">
+            <button
+              type="button"
+              data-testid="ton-turn-on-faceid"
+              onClick={() => void turnOnTelegramFaceId()}
+              disabled={busy !== null}
+              className="flex h-12 w-full items-center justify-center gap-2 rounded-control border border-[#e0b86a]/70 bg-[#e0b86a]/10 px-4 text-base font-bold text-[#e0b86a] disabled:opacity-45"
+            >
+              {bio?.type === "finger" ? <Fingerprint className="size-5" aria-hidden /> : <ScanFace className="size-5" aria-hidden />}{" "}
+              {busy === "face-setup" ? `Waiting for ${tgLabel}…` : `Turn on ${tgLabel}`}
+            </button>
+            <p className="mt-1.5 text-center text-[11px] text-pretty text-muted">
+              Enter your password above first. Your password and phrase are never stored for this.
+            </p>
+          </div>
+        ) : null}
         {stage !== "old" ? (
           <button
             type="button"

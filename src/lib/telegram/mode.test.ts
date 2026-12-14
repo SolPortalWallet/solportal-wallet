@@ -51,7 +51,6 @@ const ALL_ROUTES: MoreRoute[] = [
   "sites",
   "pro",
   "security",
-  "blueprint",
   "collectibles",
   "watch",
   "support",
@@ -62,16 +61,18 @@ const ALL_ROUTES: MoreRoute[] = [
 ];
 
 describe("telegram mode visibility", () => {
-  it("outside Telegram the web app is unchanged: every tab and feature shows, no TON home, no Assets entry", () => {
+  it("outside Telegram: every tab and feature shows, no TON home or Assets entry, read-only TON tools secondary", () => {
     const v = telegramVisibility(false);
     assert.deepEqual([...v.tabs], ["home", "market", "swap", "explore", "more"]);
     assert.equal(v.tonHome, false);
     assert.equal(v.assetsEntry, false);
     assert.equal(v.tonHomeBanners, false);
-    assert.equal(v.jettonCheck, false);
+    // Existing read-only TON routes show secondary in web More; contacts
+    // stay Telegram-only (their route is refused on web).
+    assert.equal(v.jettonCheck, true);
     assert.equal(v.tonContacts, false);
-    assert.equal(v.tonNfts, false);
-    assert.equal(v.tonXray, false);
+    assert.equal(v.tonNfts, true);
+    assert.equal(v.tonXray, true);
     for (const k of FLAGS) assert.equal(v[k], true, k);
     // Every key is pinned here, so a new flag can't silently change the web app.
     assert.deepEqual(Object.keys(v).sort(), [...FLAGS, "tabs", "tonHome", "tonHomeBanners", "assetsEntry", "jettonCheck", "tonContacts", "tonNfts", "tonXray"].sort());
@@ -128,7 +129,7 @@ describe("telegram mode visibility", () => {
     for (const r of allowed) assert.equal(moreRouteAllowed(r, true), true, r);
     // Not a denylist: pages outside the allowlist stay shut even when nothing names them as hidden.
     for (const r of ALL_ROUTES.filter((route) => !allowed.includes(route))) assert.equal(moreRouteAllowed(r, true), false, r);
-    for (const r of ["devnet", "activity", "buy", "sites", "pro", "blueprint", "collectibles", "watch", "revenue", "rewards", "claim-links", "invite"] as const) {
+    for (const r of ["devnet", "activity", "buy", "sites", "pro", "collectibles", "watch", "revenue", "rewards", "claim-links", "invite"] as const) {
       assert.equal(moreRouteAllowed(r, true), false, r);
     }
   });
@@ -286,9 +287,8 @@ describe("telegram mode visibility", () => {
     assert.equal(more.match(/window\.location\.assign\("\/survival-radar"\)/g)?.length, 1);
     assert.match(assets, /show\.survivalRadar/);
     assert.equal(assets.match(/window\.location\.assign\("\/survival-radar"\)/g)?.length, 1);
-    for (const source of [more, assets]) {
-      assert.match(source, /art="survival-radar\.svg" icon=\{Radar\} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive"/);
-    }
+    assert.match(more, /art="survival-radar\.svg" icon=\{Radar\} title="Survival Radar" subtitle="See how many liquidity pools survive"/);
+    assert.match(assets, /art="survival-radar\.svg" icon=\{Radar\} tone="gold" title="Survival Radar" subtitle="See how many liquidity pools survive"/);
     // Bare art names keep meaning .webp; an explicit extension is honoured.
     assert.match(ui, /art\.includes\("\."\) \? art : `\$\{art\}\.webp`/);
     assert.match(art, /^<svg[^>]*><image[^>]*href="data:image\/webp;base64,/);

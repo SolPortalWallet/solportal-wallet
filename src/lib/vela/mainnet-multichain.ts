@@ -29,11 +29,12 @@ import { HDKey as Slip10 } from "micro-ed25519-hdkey";
 import { Buffer } from "buffer";
 import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
-import { derivePinnedJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import {
   DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
   STONFI_BUY_GAS_NANO, STONFI_FEE_ADDRESS, STONFI_JETTON_ATTACH_NANO, STONFI_JETTON_FORWARD_NANO, STONFI_REF_FEE_BPS,
   assertDedustTradeCap, dedustJetton, dedustMinimumOut, stonfiJetton, type DedustDirection, type DedustJetton, type StonfiJetton, type TradableJettonId,
+  GRAM_STAKE_RESERVE_NANO, GRAM_UNSTAKE_ATTACH_NANO, TONSTAKERS_POOL, assertGramStakeCap, assertGramUnstakeCap,
 } from "./mainnet-core.ts";
 
 export const EVM_PATH = "m/44'/60'/0'/0/0";
@@ -214,7 +215,8 @@ export type SignedTonTransfer = { boc: string; estimateBody: string; bodyHash: s
  * Signed-message expiry must sit near DEVICE time, whatever an RPC claimed the time was:
  * a far-future sync_utime must not mint a long-lived signed message that can be withheld
  * and broadcast later, and a past one is refused instead of signing a dead message.
- * Same window as TON Connect (now-30 .. now+300); clients ask for about now+120.
+ * In-app window now-30 .. now+300; clients ask for about now+120. (TON Connect has its
+ * own >now+15 .. now+900 bound in signTonConnectWithKey.)
  */
 function assertTonExpiry(validUntil: number): void {
   const now = Math.floor(Date.now() / 1000);
@@ -590,6 +592,75 @@ export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: Dedus
   return signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, minimumOut);
 }
 
+/* ---------------- GRAM liquid staking (Tonstakers tsTON, Telegram v1) ---------------- */
+
+/**
+ * Hand-built cells from the 2026-12-13 mainnet vectors; no Tonstakers SDK.
+ * Stake body is exactly uint32 0x47d54391 + uint64 query_id — the pool has no
+ * partner-code field, so nothing trails it and SolPortal earns $0. Best-rate
+ * unstake is a TEP-74 burn whose custom payload is hard-coded (1,0) here:
+ * instant (0,1), standard (0,0) and the always-re-mint (1,1) cannot be built
+ * by any caller. Destination/value are fixed in the signer (pool + stake+1
+ * GRAM reserve; signer-derived own tsTON wallet + 1.05 GRAM), bounceable, mode 3 so
+ * the contract receives the exact value. Caps run on the exact units signed.
+ */
+export type GramStakingArgs =
+  | { side: "stake"; amountNano: bigint; queryId: bigint; seqno: number; validUntil: number; deploy: boolean }
+  | { side: "unstake"; units: bigint; jettonWallet: string; totalBalanceNano: bigint; supplyUnits: bigint; queryId: bigint; seqno: number; validUntil: number; deploy: boolean };
+export type SignedGramStaking = SignedTonTransfer & { destination: string; valueNano: string };
+
+export function tonstakersStakeBody(ton: typeof import("@ton/core"), queryId: bigint) {
+  return ton.beginCell().storeUint(0x47d54391, 32).storeUint(queryId, 64).endCell();
+}
+export function tonstakersBestRatePayload(ton: typeof import("@ton/core")) {
+  return ton.beginCell().storeUint(1, 1).storeUint(0, 1).endCell(); // waitTillRoundEnd=1, fillOrKill=0
+}
+export function tonstakersUnstakeBody(ton: typeof import("@ton/core"), own: InstanceType<TonCore["Address"]>, units: bigint, queryId: bigint) {
+  return ton.beginCell().storeUint(0x595f07bc, 32).storeUint(queryId, 64).storeCoins(units)
+    .storeAddress(own).storeBit(1).storeRef(tonstakersBestRatePayload(ton)).endCell();
+}
+
+export async function signGramStakingWithKey(privateKey: Uint8Array, args: GramStakingArgs): Promise<SignedGramStaking> {
+  if (args.side === "stake") assertGramStakeCap(args.amountNano);
+  else if (args.side === "unstake") assertGramUnstakeCap(args.units, args.totalBalanceNano, args.supplyUnits);
+  else throw new Error("Only GRAM staking is available. Nothing was sent.");
+  if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
+  assertTonExpiry(args.validUntil);
+  if (args.queryId <= 0n || args.queryId >= 2n ** 64n) throw new Error("Bad query id.");
+  const ton = await loadTonCore();
+  const pub = ed25519.getPublicKey(privateKey);
+  const from = tonFriendlyAddress(tonV4R2AccountId(pub));
+  const own = ton.Address.parse(from);
+  let destination, value, body;
+  if (args.side === "stake") {
+    destination = ton.Address.parse(TONSTAKERS_POOL); // pinned here, never caller-named
+    value = args.amountNano + GRAM_STAKE_RESERVE_NANO;
+    body = tonstakersStakeBody(ton, args.queryId);
+  } else {
+    // The destination is DERIVED HERE from the signer's own address and the
+    // pinned tsTON code/master (ton-usdt-wallet.ts, six mainnet vectors),
+    // never taken from the caller: 0x595f07bc is the standard TEP-74 burn,
+    // so a server-named destination could have been the user's USDT or
+    // other jetton wallet. The caller's server-read wallet is only an
+    // expectation to fail closed against — any disagreement refuses.
+    destination = deriveTsTonJettonWallet(ton, own);
+    if (args.jettonWallet.trim().length !== 48) throw new Error("tsTON wallet mismatch. Nothing was sent.");
+    let expected;
+    try {
+      const f = ton.Address.parseFriendly(args.jettonWallet.trim());
+      if (f.isTestOnly) throw new Error("testnet");
+      expected = f.address;
+    } catch { throw new Error("tsTON wallet mismatch. Nothing was sent."); }
+    if (!expected.equals(destination))
+      throw new Error("tsTON wallet mismatch. Nothing was sent.");
+    value = GRAM_UNSTAKE_ATTACH_NANO;
+    body = tonstakersUnstakeBody(ton, own, args.units, args.queryId);
+  }
+  const signed = signTradeInternal(ton, privateKey, pub, own, from, args, destination, value, body, 0n);
+  const { minimumOut: _unused, ...rest } = signed;
+  return rest;
+}
+
 /* ---------------- TON Connect (wallet side, Telegram beta) ---------------- */
 
 /**
@@ -597,7 +668,7 @@ export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: Dedus
  * and the ONE payload policy. The approval sheet decodes through decodeTonConnectMessages
  * (reached via mainnet.ts) and the signer runs the same function again on the exact values
  * it signs, so what was shown and what is enforced can never be two implementations.
- * Policy refusals carry the TON Connect error code (1 malformed, 400 not in this beta).
+ * Policy refusals carry the TON Connect error code (1 malformed, wrong network or money cap; 400 unsupported shape).
  */
 export function tonConnectPolicyError(code: 1 | 400, message: string): Error & { code: number } {
   return Object.assign(new Error(message), { code });
@@ -736,7 +807,7 @@ export function signTonConnectTextWithKey(
   };
 }
 
-export type TonConnectSignerMessage = { address: string; amountNano: bigint; payload: string | null };
+export type TonConnectSignerMessage = { address: string; amountNano: bigint; payload: string | null; stateInit?: string | null };
 export type DecodedTonConnectMessage = {
   /** Friendly address exactly as requested (its tag decides bounce). */
   address: string;
@@ -744,6 +815,8 @@ export type DecodedTonConnectMessage = {
   bounce: boolean;
   kind: "plain" | "comment" | "usdt";
   comment: string | null;
+  /** Address-bound stateInit on a native plain/comment message; sheet must warn. */
+  deploysContract: boolean;
   usdt: { units: bigint; recipient: string; forwardNano: bigint; response: string } | null;
 };
 
@@ -765,7 +838,7 @@ function parseFriendlyWc0(ton: TonCore, value: string) {
   let f;
   try { f = ton.Address.parseFriendly(value.trim()); }
   catch { throw tonConnectPolicyError(1, "That transaction has a bad TON address."); }
-  if (f.isTestOnly) throw tonConnectPolicyError(400, "That's a TON testnet address. SolPortal connects to mainnet only.");
+  if (f.isTestOnly) throw tonConnectPolicyError(1, "That's a TON testnet address. SolPortal connects to mainnet only.");
   if (f.address.workChain !== 0) throw tonConnectPolicyError(400, "SolPortal beta signs regular TON addresses (workchain 0) only.");
   return f;
 }
@@ -788,8 +861,8 @@ const dexRefusal = () => tonConnectPolicyError(400, "SolPortal beta doesn't sign
  * not exactly one well-formed BoC is refused rather than tidied. Standard and legacy
  * magics, with or without index/CRC, are all measured, never re-serialised.
  */
-function checkExactBoc(bytes: Uint8Array): void {
-  const bad = () => { throw tonConnectPolicyError(1, "That transaction payload couldn't be read."); };
+function checkExactBoc(bytes: Uint8Array, what = "payload"): void {
+  const bad = () => { throw tonConnectPolicyError(1, `That transaction ${what} couldn't be read.`); };
   if (bytes.length < 10) bad();
   let at = 0;
   const read = (n: number) => { if (n < 1 || n > 4 || at + n > bytes.length) bad(); let v = 0; for (let i = 0; i < n; i++) v = v * 256 + bytes[at++]!; return v; };
@@ -818,6 +891,52 @@ function checkBoundedCell(root: InstanceType<TonCore["Cell"]>): void {
     if (cell.isExotic || depth > 8 || ++count > 16) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that payload.");
     for (const ref of cell.refs) stack.push([ref, depth + 1]);
   }
+}
+
+/**
+ * A dApp stateInit, narrowly. TON derives a new contract's address from the StateInit
+ * cell hash, so SolPortal accepts one only when that hash is exactly the recipient shown
+ * on the sheet (no split depth, which would let leading address bits differ). Code and
+ * data must both be present; tick/tock and a library dictionary stay refused. This does
+ * not make the contract known or safe — the sheet says so — but it cannot redirect the
+ * capped native amount to another address, and callers below allow it only beside no
+ * payload or a decoded comment, never a contract-call or USDT payload. An already-active
+ * account ignores a matching init on chain; an uninitialized one is deployed by it.
+ */
+function parseTonConnectStateInit(ton: TonCore, value: string, recipient: InstanceType<TonCore["Address"]>) {
+  const bad = () => tonConnectPolicyError(1, "That transaction stateInit couldn't be read.");
+  if (typeof value !== "string" || value.length === 0 || value.length > 16384 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) throw bad();
+  const boc = Buffer.from(value, "base64");
+  if (boc.toString("base64") !== value) throw bad(); // canonical base64 only
+  checkExactBoc(boc, "stateInit");
+  let cells;
+  try { cells = ton.Cell.fromBoc(boc); } catch { throw bad(); }
+  if (cells.length !== 1) throw bad();
+  const cell = cells[0]!;
+  // Bounded contract tree. A library-reference exotic cell is legitimate contract code;
+  // pruned branches and Merkle proofs/updates are not a deployable plain StateInit here.
+  const stack: [InstanceType<TonCore["Cell"]>, number][] = [[cell, 0]];
+  let count = 0;
+  while (stack.length) {
+    const [c, depth] = stack.pop()!;
+    if (depth > 64 || ++count > 512 || (c.type !== ton.CellType.Ordinary && c.type !== ton.CellType.Library))
+      throw tonConnectPolicyError(400, "SolPortal beta doesn't sign that stateInit.");
+    for (const ref of c.refs) stack.push([ref, depth + 1]);
+  }
+  if (cell.type !== ton.CellType.Ordinary) throw bad();
+  let init;
+  try {
+    const slice = cell.beginParse();
+    init = ton.loadStateInit(slice);
+    if (slice.remainingBits !== 0 || slice.remainingRefs !== 0) throw new Error("trailing");
+  } catch { throw bad(); }
+  if (init.splitDepth != null || init.special != null || init.libraries != null)
+    throw tonConnectPolicyError(400, "SolPortal beta doesn't sign split, tick-tock or library-dictionary stateInit.");
+  if (!init.code || !init.data) throw bad();
+  if (!ton.beginCell().store(ton.storeStateInit(init)).endCell().hash().equals(cell.hash())) throw bad(); // signed init is exactly the approved cell
+  if (!cell.hash().equals(recipient.hash))
+    throw tonConnectPolicyError(1, "That stateInit doesn't belong to the address shown, so SolPortal won't sign it.");
+  return init;
 }
 
 /**
@@ -903,7 +1022,7 @@ function refuseNftTransfer(slice: TonSlice): never {
 async function decodeMessages(
   messages: TonConnectSignerMessage[],
   ctx: { ownAddress: string; usdtJettonWallet: string | null },
-): Promise<(DecodedTonConnectMessage & { cell: InstanceType<TonCore["Cell"]> | null })[]> {
+): Promise<(DecodedTonConnectMessage & { cell: InstanceType<TonCore["Cell"]> | null; init: ReturnType<TonCore["loadStateInit"]> | null })[]> {
   const ton = await loadTonCore();
   if (!Array.isArray(messages) || messages.length < 1) throw tonConnectPolicyError(1, "That transaction has no messages.");
   if (messages.length > 4) throw tonConnectPolicyError(400, "SolPortal beta signs at most 4 messages at once.");
@@ -922,11 +1041,12 @@ async function decodeMessages(
     if (typeof m.amountNano !== "bigint" || m.amountNano <= 0n) throw tonConnectPolicyError(1, "That transaction has a bad amount.");
     totalNano += m.amountNano;
     const f = parseFriendlyWc0(ton, m.address);
-    const base = { address: m.address.trim(), amountNano: m.amountNano, bounce: f.isBounceable };
+    const init = m.stateInit != null ? parseTonConnectStateInit(ton, m.stateInit, f.address) : null;
+    const base = { address: m.address.trim(), amountNano: m.amountNano, bounce: f.isBounceable, deploysContract: init !== null };
     // Plain and comment sends to this wallet itself are allowed (the demo game found #166
     // refusing them): the money comes back here, the same caps and approval sheet apply,
     // and the sheet says "your own wallet". A USDT transfer to self stays refused below.
-    if (!m.payload) return { ...base, kind: "plain" as const, comment: null, usdt: null, cell: null };
+    if (!m.payload) return { ...base, kind: "plain" as const, comment: null, usdt: null, cell: null, init };
     // The signer bounds the payload itself, whatever the parser already checked.
     if (typeof m.payload !== "string" || m.payload.length > 8192 || !/^[A-Za-z0-9+/]+={0,2}$/.test(m.payload))
       throw tonConnectPolicyError(1, "That transaction payload couldn't be read.");
@@ -941,7 +1061,8 @@ async function decodeMessages(
     const slice = cell.beginParse();
     if (slice.remainingBits < 32) throw tonConnectPolicyError(400, "SolPortal beta doesn't sign contract calls or unknown payloads.");
     const op = slice.preloadUint(32);
-    if (op === 0) return { ...base, kind: "comment" as const, comment: decodeComment(slice), usdt: null, cell };
+    if (op === 0) return { ...base, kind: "comment" as const, comment: decodeComment(slice), usdt: null, cell, init };
+    if (init) throw tonConnectPolicyError(400, "SolPortal beta signs stateInit only with plain GRAM or a comment, never a contract call or USDT transfer.");
     if (DEX_SWAP_OPS.has(op)) throw dexRefusal();
     if (op === 0x5fcc3d14) refuseNftTransfer(slice);
     if (op !== 0x0f8a7ea5)
@@ -979,19 +1100,19 @@ async function decodeMessages(
     if (!response.equals(own)) throw tonConnectPolicyError(400, "That USDT transfer sends the leftover gas somewhere else, so SolPortal won't sign it.");
     if (forwardNano > m.amountNano) throw tonConnectPolicyError(1, "That USDT transfer forwards more GRAM than it carries.");
     if (m.amountNano > TON_CONNECT_USDT_ATTACHED_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 1 GRAM attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
+      throw tonConnectPolicyError(1, "Beta cap: up to 1 GRAM attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
     if (forwardNano > TON_CONNECT_USDT_FORWARD_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 0.2 GRAM forwarded to the USDT recipient. Forwarded GRAM is a payment to them, not refundable gas.");
+      throw tonConnectPolicyError(1, "Beta cap: up to 0.2 GRAM forwarded to the USDT recipient. Forwarded GRAM is a payment to them, not refundable gas.");
     return {
       ...base, kind: "usdt" as const, comment,
       usdt: { units, recipient: recipient.toString({ bounceable: false, testOnly: false }), forwardNano, response: ctx.ownAddress },
-      cell,
+      cell, init: null,
     };
   });
   // Batch caps on the SUMS, so splitting a send across messages buys nothing. Fees are on
   // top of the TON total, exactly as in a plain send.
-  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(400, `Beta cap: up to ${TON_SEND_CAP_TON} GRAM in total per transaction.`);
-  if (totalUsdt > USDT_SEND_CAP_UNITS) throw tonConnectPolicyError(400, `Beta cap: up to ${USDT_SEND_CAP} USDT in total per transaction.`);
+  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(1, `Beta cap: up to ${TON_SEND_CAP_TON} GRAM in total per transaction.`);
+  if (totalUsdt > USDT_SEND_CAP_UNITS) throw tonConnectPolicyError(1, `Beta cap: up to ${USDT_SEND_CAP} USDT in total per transaction.`);
   return out;
 }
 
@@ -1000,7 +1121,7 @@ export async function decodeTonConnectMessages(
   messages: TonConnectSignerMessage[],
   ctx: { ownAddress: string; usdtJettonWallet: string | null },
 ): Promise<DecodedTonConnectMessage[]> {
-  return (await decodeMessages(messages, ctx)).map(({ cell: _cell, ...rest }) => rest);
+  return (await decodeMessages(messages, ctx)).map(({ cell: _cell, init: _init, ...rest }) => rest);
 }
 
 export type TonConnectSignArgs = {
@@ -1021,7 +1142,12 @@ export type TonConnectSignArgs = {
 export async function signTonConnectWithKey(privateKey: Uint8Array, args: TonConnectSignArgs): Promise<SignedTonTransfer> {
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   const now = Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now - 30 || args.validUntil > now + 300)
+  // No clock-skew grace here: the caller already requires 15 seconds of life, and the
+  // signer itself must never sign an expired (or about-to-expire) Connect request.
+  // Upper bound is TON_CONNECT_MAX_VALID_UNTIL_SECONDS (ton-connect.ts): official
+  // +600s requests sign exactly, a far-future signature never leaves the keystore.
+  // In-app sends/trades keep their own tighter assertTonExpiry bound.
+  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now + 15 || args.validUntil > now + 900)
     throw tonConnectPolicyError(1, "That transaction request has expired. Ask the app for a new one.");
   const ton = await loadTonCore();
   const pub = ed25519.getPublicKey(privateKey);
@@ -1037,7 +1163,7 @@ export async function signTonConnectWithKey(privateKey: Uint8Array, args: TonCon
   for (const m of decoded) {
     signing.storeUint(3, 8).storeRef(ton.beginCell().store(ton.storeMessageRelaxed(ton.internal({
       to: ton.Address.parse(m.address), value: m.amountNano, bounce: m.bounce,
-      body: m.cell ?? undefined,
+      init: m.init ?? undefined, body: m.cell ?? undefined,
     }))));
   }
   const signature = ed25519.sign(signing.endCell().hash(), privateKey);
@@ -1070,5 +1196,7 @@ export const signTonConnectFromPhrase = (phrase: string, args: TonConnectSignArg
   withTonKey(phrase, (key) => signTonConnectWithKey(key, args));
 export const signDedustTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signDedustTradeWithKey(key, args));
+export const signGramStakingFromPhrase = (phrase: string, args: GramStakingArgs) =>
+  withTonKey(phrase, (key) => signGramStakingWithKey(key, args));
 export const signStonfiTradeFromPhrase = (phrase: string, args: DedustTradeArgs) =>
   withTonKey(phrase, (key) => signStonfiTradeWithKey(key, args));

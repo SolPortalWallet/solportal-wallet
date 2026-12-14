@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  TON_CONNECT_FEATURES, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
+  TON_CONNECT_FEATURES, TON_CONNECT_FIRST_EVENT_ID, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
   packTonConnectStartParam, parseSendTransaction, parseTonConnectParams, parseTonConnectRpc,
   pruneTonConnectSessions, rpcError, rpcIdIsFresh, rpcResult, signedValidUntil, tonConnectLaunchFromSignedStartParam,
   tonConnectPlatform, tonProofDomain, unpackTonConnectStartParam, validateTonConnectManifest,
@@ -65,9 +65,10 @@ describe("TON Connect launch links", () => {
   it("keeps unknown items for a per-item 400, and maps platforms conservatively", () => {
     const launch = parseTonConnectParams(new URLSearchParams({ v: "2", id: ID, r: request([{ name: "ton_addr" }, { name: "something_new" }]) }));
     assert.deepEqual(launch?.kind === "connect" ? launch.request.unknownItems : null, ["something_new"]);
-    assert.equal(tonConnectPlatform("ios"), "iphone");
-    assert.equal(tonConnectPlatform("tdesktop"), "browser");
-    assert.equal(tonConnectPlatform(null), "browser");
+    // A web wallet in Telegram's WebView on every OS, never a native app:
+    // launch 1443 graded "iphone" Invalid where "browser" was expected.
+    for (const tg of ["ios", "android", "macos", "tdesktop", "web", "weba", "", null, undefined, "IPHONE"])
+      assert.equal(tonConnectPlatform(tg), "browser", String(tg));
   });
 });
 
@@ -77,6 +78,21 @@ describe("TON Connect manifest and proof domain", () => {
     assert.equal(validateTonConnectManifest(good).name, "Example");
     for (const bad of [null, {}, { ...good, url: "http://app.example.com" }, { ...good, name: " " }, { ...good, name: "x".repeat(65) }, { ...good, iconUrl: "data:image/png;base64,x" }, { ...good, privacyPolicyUrl: "http://x.example.com" }])
       assert.equal(code(() => validateTonConnectManifest(bad)), 3, JSON.stringify(bad));
+  });
+  it("wire wording is canonical and carries no request detail", () => {
+    const wire = (fn: () => unknown) => { try { fn(); } catch (e) { return e instanceof TonConnectError ? [e.code, e.wireMessage] : null; } return null; };
+    // Launch 1443 grades this exact string for a fake app URL.
+    for (const url of ["http://app.example.com", "https://localhost", "not a url", 7, undefined, "https://user:secret@app.example.com"])
+      assert.deepEqual(wire(() => validateTonConnectManifest({ ...good, url })), [3, "App manifest contains invalid app url"], JSON.stringify(url));
+    assert.deepEqual(wire(() => validateTonConnectManifest({ ...good, name: " " })), [3, "App manifest content error"]);
+    assert.deepEqual(wire(() => validateTonConnectManifest(null)), [3, "App manifest content error"]);
+    assert.ok(!JSON.stringify(wire(() => validateTonConnectManifest({ ...good, url: "https://user:secret@app.example.com" }))).includes("secret"), "no URL or credential on the wire");
+    // Exact connect_error shape, positive id: id 0 was read as "id is missing".
+    assert.equal(TON_CONNECT_FIRST_EVENT_ID, 1);
+    assert.deepEqual(connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 3, "App manifest contains invalid app url"),
+      { event: "connect_error", id: 1, payload: { code: 3, message: "App manifest contains invalid app url" } });
+    assert.deepEqual(connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 2, "App manifest not found"),
+      { event: "connect_error", id: 1, payload: { code: 2, message: "App manifest not found" } });
   });
   it("a proof domain is a plain https hostname only", () => {
     assert.equal(tonProofDomain("https://App.Example.com/path"), "app.example.com");
@@ -116,27 +132,49 @@ describe("TON Connect events, RPC and sendTransaction structure", () => {
     assert.ok(!rpcIdIsFresh("10", "9"));
   });
 
-  const tx = (v: unknown) => () => parseSendTransaction([JSON.stringify(v)], OWN);
+  const tx = (v: unknown) => () => parseSendTransaction([JSON.stringify(v)], OWN, 1000);
   const msg = { address: OWN, amount: "1000000000" };
-  it("accepts plain messages and refuses items, stateInit, extra currencies, testnet and a wrong from", () => {
-    const ok = parseSendTransaction([JSON.stringify({ valid_until: 2000, network: "-239", from: OWN, messages: [msg] })], OWN);
+  it("accepts plain and stateInit messages and refuses items, extra currencies, testnet and a wrong from", () => {
+    const ok = parseSendTransaction([JSON.stringify({ valid_until: 2000, network: "-239", from: OWN, messages: [msg] })], OWN, 1000);
     assert.equal(ok.messages[0]!.amountNano, 1_000_000_000n);
     assert.equal(code(tx({ items: [], messages: [msg] })), 400);
-    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "te6c" }] })), 400);
+    assert.equal(parseSendTransaction([JSON.stringify({ messages: [{ ...msg, stateInit: "te6ccg==" }] })], OWN).messages[0]!.stateInit, "te6ccg==", "signer checks the BoC and address");
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "" }] })), 1);
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: 7 }] })), 1);
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "A".repeat(16388) }] })), 1);
     assert.equal(code(tx({ messages: [{ ...msg, extra_currency: { 1: "2" } }] })), 400);
-    assert.equal(code(tx({ network: "-3", messages: [msg] })), 400);
+    // Test Runner launch 1443: wrong network is a bad request, never 400.
+    for (const network of ["-3", -239, -3, null, true, "mainnet"])
+      assert.equal(code(tx({ network, messages: [msg] })), 1, `network ${JSON.stringify(network)}`);
     assert.equal(code(tx({ from: "UQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVflu", messages: [msg] })), 1);
     assert.equal(code(tx({ messages: Array(5).fill(msg) })), 400);
     assert.equal(code(tx({ messages: [{ ...msg, amount: "1.5" }] })), 1);
     assert.equal(code(tx({ messages: [] })), 1);
   });
 
-  it("signed expiry is capped at 120 seconds and an expired request refuses", () => {
-    assert.equal(signedValidUntil(null, 1000), 1120);
-    assert.equal(signedValidUntil(9999, 1000), 1120);
-    assert.equal(signedValidUntil(1060, 1000), 1060);
+  it("requested expiry is exact to 900s, absent defaults to 120s, far-future is capped", () => {
+    // Launch 1443: +180s (<5 min) and +600s (>5 min, the official-docs value) were
+    // silently rewritten to +120s and the BoCs graded wrong. Both must stay exact.
+    assert.equal(signedValidUntil(null, 1000), 1120, "absent keeps the plain-send default");
+    assert.equal(signedValidUntil(1180, 1000), 1180, "<5 minutes exact");
+    assert.equal(signedValidUntil(1300, 1000), 1300, "5 minutes exact");
+    assert.equal(signedValidUntil(1600, 1000), 1600, ">5 minutes exact");
+    assert.equal(signedValidUntil(1900, 1000), 1900, "900s boundary exact");
+    assert.equal(signedValidUntil(1901, 1000), 1900, "one past the boundary caps");
+    assert.equal(signedValidUntil(4600, 1000), 1900, "an hour-long app request caps, never refuses");
+    assert.equal(signedValidUntil(0xffffffff, 1000), 1900, "uint32 max caps, never truncates");
+    assert.equal(code(() => signedValidUntil(0x100000000, 1000)), 1, "past uint32 is a bad request");
+    assert.equal(code(() => signedValidUntil(1060.5, 1000)), 1, "float");
+    assert.equal(code(() => signedValidUntil(Number.NaN, 1000)), 1, "NaN");
     assert.equal(code(() => signedValidUntil(1000, 1000)), 1);
-    assert.equal(code(() => signedValidUntil(1015, 1000)), 1);
+    assert.equal(code(() => signedValidUntil(1015, 1000)), 1, "within 15s, no grace");
+    assert.equal(signedValidUntil(1016, 1000), 1016);
+    // Parser refuses expiry before decode, balance or an approval sheet.
+    for (const valid_until of [999, 1000, 1015])
+      assert.equal(code(tx({ valid_until, messages: [msg] })), 1, `expired ${valid_until}`);
+    assert.equal(parseSendTransaction([JSON.stringify({ valid_until: 1016, messages: [msg] })], OWN, 1000).validUntil, 1016);
+    for (const valid_until of ["1060", 1060.5, null, 0, -5, 0x100000000, true])
+      assert.equal(code(tx({ valid_until, messages: [msg] })), 1, `bad expiry ${JSON.stringify(valid_until)}`);
   });
 });
 

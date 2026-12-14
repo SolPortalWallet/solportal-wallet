@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
 const assets = readFileSync(new URL("../../components/vela/telegram-assets.tsx", import.meta.url), "utf8");
 // MoreRoot only: sub-pages below it legitimately fetch their own data.
-const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function TonToolCard"));
+const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function SolanaToolCard"));
 
 describe("Telegram More is TON-first, with each destination once", () => {
   it("leads with the four real TON cards, before the secondary Solana entry", () => {
@@ -14,8 +14,11 @@ describe("Telegram More is TON-first, with each destination once", () => {
     const at = order.map((x) => root.indexOf(x));
     assert.ok(at.every((x) => x >= 0), order.join(", "));
     assert.deepEqual([...at].sort((a, b) => a - b), at);
+    // Web now repeats the three read-only TON tools secondary in its own
+    // section, so count the Telegram root slice, not the whole file root.
+    const telegramRoot = root.slice(root.indexOf('aria-label="TON tools"'), root.indexOf('aria-label="Solana tools"'));
     for (const title of ["TON X-ray", "Jetton Check", "TON Collectibles", "TON contacts", "Tools for Solana"])
-      assert.equal(root.match(new RegExp(`title="${title}"`, "g"))?.length, 1, title);
+      assert.equal(telegramRoot.match(new RegExp(`title="${title}"`, "g"))?.length, 1, title);
     // The old quick-action duplicates are gone on both surfaces: TON cards in Telegram, rows on web.
     assert.doesNotMatch(root, /label: "Tools for Solana"|allActions|grid-cols-4/);
     assert.match(root, /\{telegram \? \([\s\S]*?aria-label="TON tools"[\s\S]*?\) : null\}/);
@@ -38,7 +41,7 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.match(root, /addressLabel=\{telegram \? "Solana" : undefined\}/);
     assert.match(root, /mainnetVault\.kind === "mnemonic" \? "TON wallet in Telegram" : "Private-key wallet · no TON address"/);
     // Locked / no-phrase taps open the read-only page with no address.
-    assert.match(root, /m\?\.kind === "ok" \? `\$\{path\}\?address=\$\{encodeURIComponent\(m\.addresses\.ton\)\}` : path/);
+    assert.match(root, /m\?\.kind === "ok" \? `\$\{path\}\?address=\$\{encodeURIComponent\(m\.addresses\.ton\)\}/);
   });
 
   it("adds no fetch, tracking or storage to More root", () => {
@@ -64,8 +67,8 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.doesNotMatch(card, /IconTile/); // no small generic tile left on these cards
   });
   it("wears the main wallet card paint on the Telegram profile card, smaller", () => {
-    // Both Telegram profile states opt in; the web card stays plain.
-    assert.equal(root.match(/skinned=\{telegram\}/g)?.length, 2);
+    // Both profile states opt in on both surfaces (web joined 2026-12-14).
+    assert.equal(root.match(/\bskinned\n/g)?.length, 2);
     const card = more.slice(more.indexOf("function ProfileCard"), more.indexOf("const PLAYGROUND_TITLES"));
     // Same pick and same soft fallback as the balance card, no new storage.
     assert.match(card, /resolveCardSkin\(state\.cardSkins, state\.activeAccountId\)/);

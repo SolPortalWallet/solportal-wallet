@@ -34,7 +34,8 @@ export type SparkStoreDeps = {
   maxAttempts?: number;
 };
 
-export const SPARK_STORAGE_KEY = "solportal:sparks:v1";
+// v2: v1 could hold synthetic lines built from % changes; a new key purges them instead of redrawing them.
+export const SPARK_STORAGE_KEY = "solportal:sparks:v2";
 const MAX_STORED = 150;
 const EMPTY: SparkState = { status: "loading", points: [] };
 

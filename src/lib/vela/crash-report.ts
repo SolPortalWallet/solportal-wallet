@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { scrubSecrets } from "@/lib/vela/claim-scrub";
+import { recordSafeError } from "@/lib/vela/report-problem";
 
 /** Sends uncaught browser errors to /api/client-error (shows in Vercel logs). */
 export function installCrashReporter(): void {
@@ -18,8 +19,9 @@ export function installCrashReporter(): void {
       /* ignore */
     }
   };
-  window.addEventListener("error", (event) => send(String(event.message), event.error instanceof Error ? event.error.stack : undefined));
+  window.addEventListener("error", (event) => { recordSafeError("uncaught-error", location.pathname); send(String(event.message), event.error instanceof Error ? event.error.stack : undefined); });
   window.addEventListener("unhandledrejection", (event) => {
+    recordSafeError("unhandled-rejection", location.pathname);
     const reason = event.reason as unknown;
     send(reason instanceof Error ? reason.message : String(reason), reason instanceof Error ? reason.stack : undefined);
   });

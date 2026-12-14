@@ -5,6 +5,7 @@ import type { TonJettonsReply } from "@/lib/vela/ton-jettons";
 import { formatPinnedUnits, pinnedJetton } from "@/lib/vela/ton-jetton-registry";
 import { useTonContacts } from "@/components/vela/ton-contacts";
 import { tonContactFor } from "@/lib/vela/ton-contacts";
+import { PublicAddress } from "@/components/vela/address-actions";
 
 /**
  * Read-only jettons on TON Home. Two collapsed sections:
@@ -87,13 +88,13 @@ export function TonJettonsSection({ reply }: { reply: TonJettonsReply | undefine
                     <span className="min-w-0">
                       <span className="block text-sm font-extrabold">{label} {entry.symbol}{contact ? ` · ${contact.name}` : ""}</span>
                       <span className="block text-xs text-muted">{when}</span>
-                      {t.counterparty ? <span className="block font-mono text-[10px] break-all text-muted">{t.counterparty}</span> : null}
                     </span>
                     <span className="shrink-0 text-sm font-semibold tabular-nums">
                       {sign}
                       {formatPinnedUnits(t.units, entry.decimals)} {entry.symbol}
                     </span>
                   </a>
+                  {t.counterparty ? <PublicAddress address={t.counterparty} label="counterparty address" className="px-4 pb-3" /> : null}
                 </li>
               );
             })}
@@ -131,7 +132,7 @@ export function TonJettonsSection({ reply }: { reply: TonJettonsReply | undefine
                 {r.name ? (
                   <span className="block truncate text-xs text-muted">{r.name}</span>
                 ) : null}
-                <span className="block font-mono text-[10px] break-all text-muted">{r.master}</span>
+                <PublicAddress address={r.master} label="token contract" className="mt-1" />
               </li>
             ))}
           </ul>
