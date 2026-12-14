@@ -44,6 +44,14 @@ export function TokenMark({ symbol, src, small }: { symbol: string; src?: string
   );
 }
 
+/**
+ * Stamped-metal gold for Telegram primaries: dark bronze edge, inner gold
+ * line, lit top and shaded bottom. Opt-in only — PrimaryButton below stays
+ * as it was, so surfaces that must not move (TON Connect) do not.
+ */
+export const engravedGoldButton =
+  "border border-[#5a3f16] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_34%,#d9ae5c_58%,#b98736_100%)] font-black text-black shadow-[inset_0_1px_0_rgba(255,248,220,.9),inset_0_0_0_2px_rgba(255,230,170,.5),inset_0_-2px_0_rgba(90,63,22,.55),inset_0_-10px_16px_rgba(90,63,22,.18),0_2px_5px_rgba(0,0,0,.45)] transition-[filter,transform] hover:brightness-105 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f1d08e] active:scale-[0.98] active:brightness-95 disabled:pointer-events-none disabled:opacity-50";
+
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button

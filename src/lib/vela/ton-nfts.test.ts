@@ -129,3 +129,40 @@ describe("wallet gift inventory", () => {
     assert.equal((await handleTonNftsPost(cross, { fetch: f, env: {} })).status, 403);
   });
 });
+
+import { readFileSync } from "node:fs";
+import { giftArtKind, giftPriceRows } from "./ton-nfts.ts";
+
+describe("gift card display", () => {
+  it("unknown prices draw no row; proven values keep their exact labels", () => {
+    assert.deepEqual(giftPriceRows(null, null), []);
+    assert.deepEqual(giftPriceRows("", "  "), []);
+    assert.deepEqual(giftPriceRows("9.2", null), [{ label: "Listed", value: "9.2" }]);
+    assert.deepEqual(giftPriceRows(null, "4"), [{ label: "Last sold", value: "4" }]);
+    assert.deepEqual(giftPriceRows("9.2", "4").map((r) => r.label), ["Listed", "Last sold"]);
+  });
+  it("failed or missing art falls back, flagged art stays hidden", () => {
+    assert.equal(giftArtKind(false, "/api/image?u=x", false), "image");
+    assert.equal(giftArtKind(false, "/api/image?u=x", true), "fallback"); // Messier proxy failure
+    assert.equal(giftArtKind(false, null, false), "fallback");
+    assert.equal(giftArtKind(true, "/api/image?u=x", false), "flagged");
+    assert.equal(giftArtKind(true, null, true), "flagged");
+    const view = readFileSync(new URL("../../components/vela/ton-nfts-view.tsx", import.meta.url), "utf8");
+    assert.match(view, /onError=\{\(\) => setFailedSrc\(src\)\}/);
+    assert.match(view, /solportal-mark\.jpg/);
+    assert.doesNotMatch(view, /— means no exact GetGems/);
+    assert.match(view, /A price shows only when an exact GetGems ask is found/);
+  });
+  it("engraved gold is opt-in with focus, pressed and disabled states; TON Connect keeps PrimaryButton", () => {
+    const ui = readFileSync(new URL("../../components/vela/ui.tsx", import.meta.url), "utf8");
+    const gold = ui.slice(ui.indexOf("export const engravedGoldButton"), ui.indexOf("export function PrimaryButton"));
+    for (const part of ["#5a3f16", "inset_0_0_0_2px", "inset_0_1px_0", "inset_0_-2px_0", "text-black", "font-black", "focus-visible:outline", "active:scale", "disabled:opacity-50"]) assert.ok(gold.includes(part), part);
+    assert.doesNotMatch(gold, /purple|teal|#5fd4c4|#8b5cf6/i);
+    // The shared PrimaryButton body itself is unchanged, so TON Connect does not move.
+    assert.match(ui, /rounded-control bg-accent px-4 text-base font-semibold text-on-accent disabled:opacity-40/);
+    for (const f of ["ton-home", "ton-nfts-view", "address-actions", "jetton-check-view", "ton-xray-view", "ton-coin-trade", "ton-gram-actions"]) {
+      assert.match(readFileSync(new URL(`../../components/vela/${f}.tsx`, import.meta.url), "utf8"), /engravedGoldButton/, f);
+    }
+    assert.doesNotMatch(readFileSync(new URL("../../components/vela/ton-connect-host.tsx", import.meta.url), "utf8"), /engravedGoldButton/);
+  });
+});

@@ -15,6 +15,17 @@ export type TonNft = {
   saleContract: string | null;
 };
 export type TonNfts = { owner: string; items: TonNft[]; offset: number; nextOffset: number | null; truncated: boolean; at: number };
+/** Card prices are evidence, not placeholders: unknown rows are omitted entirely. */
+export function giftPriceRows(listed: string | null, lastSold: string | null): { label: "Listed" | "Last sold"; value: string }[] {
+  const rows: { label: "Listed" | "Last sold"; value: string }[] = [];
+  if (listed?.trim()) rows.push({ label: "Listed", value: listed });
+  if (lastSold?.trim()) rows.push({ label: "Last sold", value: lastSold });
+  return rows;
+}
+/** Flagged art stays hidden even if a caller passes a URL; a failed proxy load gets the SolPortal fallback, never the browser's broken-image icon. */
+export function giftArtKind(flagged: boolean | undefined, src: string | null, failed: boolean): "flagged" | "image" | "fallback" {
+  return flagged ? "flagged" : src && !failed ? "image" : "fallback";
+}
 const rec = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : null);
 /** Spam NFTs advertise in name/description: drop URLs and @handles from display text. */
 export const cleanNftText = (v: unknown, max: number) => {

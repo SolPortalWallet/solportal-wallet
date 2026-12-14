@@ -4,6 +4,7 @@ import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { formatJettonSupply, type JettonCheck } from "@/lib/vela/jetton-check";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { CopyAddressButton, PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
+import { engravedGoldButton } from "@/components/vela/ui";
 
 const card="rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const usd=(n:number|null|undefined)=>n===null||n===undefined?"Unknown":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
@@ -33,7 +34,7 @@ export function JettonCheckView(){
   <form className={`${card} mt-6`} onSubmit={e=>{e.preventDefault();void run(address)}}>
    <div className="flex items-center justify-between gap-3"><label className="font-extrabold" htmlFor="jetton">Jetton master address</label><PasteAddressButton onPaste={v=>{setAddress(v);setError("")}} onError={setError}/></div>
    <input id="jetton" value={address} onChange={e=>setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="EQ… or UQ…" className="mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]"/>
-   <button disabled={busy} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60"><ShieldCheck/> {busy?"Checking…":"Check jetton"}</button>
+   <button disabled={busy} className={`mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-xl py-3 ${engravedGoldButton}`}><ShieldCheck/> {busy?"Checking…":"Check jetton"}</button>
    {error?<p role="alert" className="mt-3 font-semibold text-red-300">{error}</p>:null}
   </form>
   {result?<div className="mt-6 space-y-5">

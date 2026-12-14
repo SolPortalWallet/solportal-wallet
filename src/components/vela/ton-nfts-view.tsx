@@ -3,12 +3,13 @@ import { privateImageSrc } from "@/lib/vela/private-image";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Images, ScanLine, TriangleAlert, X } from "lucide-react";
 import type { GiftCheck } from "@/lib/vela/ton-gift-check";
-import type { TonNft, TonNfts } from "@/lib/vela/ton-nfts";
+import { giftArtKind, giftPriceRows, type TonNft, type TonNfts } from "@/lib/vela/ton-nfts";
+import { engravedGoldButton } from "@/components/vela/ui";
 import { PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
 
 const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const input = "mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]";
-const button = "mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60";
+const button = `mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-xl py-3 ${engravedGoldButton}`;
 
 function Gram({ value }: { value: string | null }) {
   return <span className="inline-flex items-center gap-1 font-black tabular-nums">
@@ -17,13 +18,21 @@ function Gram({ value }: { value: string | null }) {
 }
 function Art({ image, flagged, className }: { image: string | null; flagged?: boolean; className: string }) {
   const src = privateImageSrc(image);
-  return src ? <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" className={className} />
-    : <div className={`flex items-center justify-center bg-[#1a1409] ${className}`}>{flagged ? <TriangleAlert className="size-8 text-red-300" /> : <img src="/solportal-mark.jpg" alt="" className="size-12 rounded-xl object-cover opacity-70" />}</div>;
+  // Messier #5112 (Joe, 2026-12-14): the indexer gave art, the guarded proxy
+  // load failed, and the card showed the browser's broken-image icon because
+  // only a missing URL had a fallback. Track failure per exact source.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const kind = giftArtKind(flagged, src, failedSrc === src);
+  if (kind === "image" && src) return <img src={src} alt="" loading="lazy" referrerPolicy="no-referrer" onError={() => setFailedSrc(src)} className={className} />;
+  return <div aria-hidden className={`flex items-center justify-center bg-[radial-gradient(120%_120%_at_50%_0%,#2a1f0d_0%,#171108_52%,#0a0703_100%)] shadow-[inset_0_1px_0_rgba(246,222,162,.22),inset_0_0_0_1px_rgba(224,184,106,.18)] ${className}`}>
+    {kind === "flagged" ? <TriangleAlert className="size-8 text-red-300" /> : <img src="/solportal-mark.jpg" alt="" className="size-14 rounded-full border-2 border-[#e0b86a]/70 object-cover shadow-[0_0_0_3px_rgba(0,0,0,.65),0_6px_16px_rgba(0,0,0,.55)]" />}
+  </div>;
 }
 function Prices({ listed, lastSold, small = false }: { listed: string | null; lastSold: string | null; small?: boolean }) {
+  const rows = giftPriceRows(listed, lastSold);
+  if (!rows.length) return null;
   return <div className={small ? "mt-1 space-y-0.5 text-[11px] leading-tight" : "mt-3 grid grid-cols-2 gap-2 text-sm"}>
-    <p><span className="block text-[10px] font-black tracking-wider text-muted uppercase">Listed</span><Gram value={listed} /></p>
-    <p><span className="block text-[10px] font-black tracking-wider text-muted uppercase">Last sold</span><Gram value={lastSold} /></p>
+    {rows.map((row) => <p key={row.label}><span className="block text-[10px] font-black tracking-wider text-muted uppercase">{row.label}</span><Gram value={row.value} /></p>)}
   </div>;
 }
 
@@ -104,7 +113,7 @@ export function TonNftsView() {
       {clean.length ? <div className="mt-3">{grid(clean)}</div> : null}
       {flagged.length ? <details className="mt-5"><summary className="min-h-11 cursor-pointer font-black text-red-300">Spam / flagged · {flagged.length}</summary><div className="mt-2">{grid(flagged)}</div></details> : null}
       {nextOffset ? <button type="button" disabled={busy} onClick={() => void run(wallet, nextOffset, own)} className={button}>{busy ? "Loading…" : "Load more"}</button> : null}
-      <p className="mt-3 text-center text-xs text-muted">TON NFTs from Toncenter. Official Telegram gift status is not proven. — means no exact GetGems ask was found.</p>
+      <p className="mt-3 text-center text-xs text-muted">TON NFTs from Toncenter. Official Telegram gift status is not proven. A price shows only when an exact GetGems ask is found.</p>
     </section> : null}
 
     <details className={`${card} mt-6`}>
@@ -170,7 +179,7 @@ export function TonNftsView() {
             {open.description ? <p className="text-muted">{open.description}</p> : null}
             <p><b>Contract</b><br /><PublicAddress address={open.address} label="gift contract" /></p>
             {open.collectionAddress ? <p><b>Collection</b><br /><PublicAddress address={open.collectionAddress} label="collection contract" /></p> : null}
-            <p className="text-xs leading-relaxed text-muted">Toncenter indexer read. Names and art can be copied; this does not prove an official Telegram gift. Listed is the GetGems asking price Toncenter reports for this item, not worth. Last sold stays — because Toncenter has no bounded batch exact-item completed-sale read. Read-only. No buy, sell, transfer, or signing.</p>
+            <p className="text-xs leading-relaxed text-muted">Toncenter indexer read. Names and art can be copied; this does not prove an official Telegram gift. Listed is the GetGems asking price Toncenter reports for this item, not worth. Last sold is not shown because Toncenter has no bounded batch exact-item completed-sale read. Read-only. No buy, sell, transfer, or signing.</p>
           </div>
         </details>
       </section>

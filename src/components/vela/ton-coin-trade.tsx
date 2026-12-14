@@ -7,6 +7,7 @@ import { tonWalletState } from "@/lib/telegram/mode";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { useVela } from "@/lib/vela/store";
 import type { DedustDirection, TradableJettonId } from "@/lib/vela/mainnet-core";
+import { engravedGoldButton } from "@/components/vela/ui";
 
 /**
  * Buy/Sell for one pinned coin, gated exactly as Home's trade always was:
@@ -50,7 +51,7 @@ export default function PinnedCoinTrade({ tradeId, gramBalance, holdingUnits, on
               ? "This wallet has no TON address, so it can't trade. A phrase wallet can."
               : "Trading is inside Telegram only."}
         </p>
-        <button type="button" onClick={() => { onClose(); setTabNav("home"); }} className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black">
+        <button type="button" onClick={() => { onClose(); setTabNav("home"); }} className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}>
           Go to Home
         </button>
       </div>
