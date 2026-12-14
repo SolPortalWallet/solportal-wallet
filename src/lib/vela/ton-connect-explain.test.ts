@@ -2,6 +2,10 @@
 /**
  * Unwired TON Connect explainer. These tests do not sign, broadcast, or change caps.
  * The same cells the explainer names are still refused by decodeTonConnectMessages.
+ * Provenance: cells built with dedustSwapBody / stonfiSwapBody / payload builders
+ * are in-repo round-trips only, not independent SDK or mainnet vectors. The
+ * hard-coded comment/TEP-74/TEP-62 BoCs below are in-repo fixtures; no external
+ * source or hash is claimed for them here.
  */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
@@ -210,8 +214,15 @@ describe("TON Connect explainer stays unwired and cap-locked", () => {
     assert.equal(batch.messages[1]!.facts?.units, "10000000");
     assert.equal(batch.messages[1]!.facts?.comment, "rent");
     assert.match(text(batch.messages[1]!.lines), /10 USDT \(10000000 units\)/);
-    assert.match(text(batch.messages[1]!.lines), /matches the signer's per-message rules/);
-    assert.doesNotMatch(text(batch.messages[1]!.lines), /would still refuse/);
+    assert.match(text(batch.messages[1]!.lines), /matches the copied per-message checks/);
+    assert.doesNotMatch(text(batch.messages[1]!.lines), /fails the copied per-message checks/);
+    assert.match(text(batch.messages[1]!.lines), /USDT wallet read.*does not have.*not proven/);
+    await assert.rejects(
+      decodeTonConnectMessages(
+        [{ address: usdtWallet, amountNano: 100_000_000n, payload: TEP74_BOC }],
+        { ownAddress: OWN, usdtJettonWallet: null },
+      ),
+    );
     assert.equal(batch.totalNano, "1600000000");
     assert.equal(batch.totalUsdtUnits, "10000000");
     assert.equal(batch.overGramCap, false);
@@ -279,7 +290,7 @@ describe("pinned DeDust and STON.fi bodies", () => {
     assert.equal(row.facts?.units, "1000000000");
     assert.equal(row.facts?.minimumOut, "500000000");
     assert.match(text(row.lines), /0\.5 GRAM \(500000000 nanotons\)/);
-    assert.match(text(row.lines), /does not come back/);
+    assert.match(text(row.lines), /any return is not proven/);
     const spoofed = explain([msg(RECIPIENT, DEDUST_JETTON_ATTACH_NANO, payload)]);
     assert.equal(spoofed.messages[0]!.kind, "unknown");
     assert.notEqual(spoofed.messages[0]!.kind, "dedust-jetton-swap");
@@ -458,7 +469,7 @@ describe("jetton, NFT, and game-shaped calls", () => {
     assert.equal(row.facts?.forwardNano, "5000000000");
     assert.match(text(row.lines), /Custom payload/);
     assert.match(text(row.lines), /published DEX opcode/);
-    assert.match(text(row.lines), /does not come back/);
+    assert.match(text(row.lines), /any return is not proven/);
     assert.match(text(row.lines), /above 0\.2 GRAM/);
     assert.match(text(row.lines), /above 1 GRAM/);
     assert.equal(batch.totalUsdtUnits, "1000000");
@@ -522,7 +533,7 @@ describe("jetton, NFT, and game-shaped calls", () => {
     assert.equal(row.verdict, "unknown");
     assert.equal(row.facts?.opcode, "0x5fcc3d14");
     assert.match(text(row.lines), /New owner/);
-    assert.match(text(row.lines), /does not come back/);
+    assert.match(text(row.lines), /any return is not proven/);
     assert.match(text(row.lines), /No NFT collection is pinned/);
     assert.match(text(row.lines), /still refuses NFT transfers/);
     assert.match(
@@ -539,16 +550,22 @@ describe("jetton, NFT, and game-shaped calls", () => {
   });
 
   it("does not identify a game, stake, or unknown opcode from the opcode alone", () => {
-    const stake = boc(ton.beginCell().storeUint(0x47d54391, 32).storeUint(1n, 64).endCell());
-    const named = explain([msg(RECIPIENT, 1_000_000_000n, stake)]);
-    assert.equal(named.messages[0]!.verdict, "unknown");
-    assert.match(text(named.messages[0]!.lines), /Tonstakers stake/);
-    assert.match(text(named.messages[0]!.lines), /does not review that action/);
-    assert.doesNotMatch(text(named.messages[0]!.lines), /not to the pinned contract/);
+    for (const op of [0x47d54391, 0x37c096df]) {
+      const body = boc(ton.beginCell().storeUint(op, 32).storeUint(1n, 64).endCell());
+      const row = explain([msg(RECIPIENT, 1_000_000_000n, body)]).messages[0]!;
+      assert.equal(row.verdict, "unknown");
+      assert.match(text(row.lines), /Unknown contract call/);
+      assert.doesNotMatch(
+        text(row.lines),
+        /Tonstakers|liquidity deposit|not to the pinned contract/,
+      );
+    }
+    const named = explain([
+      msg(RECIPIENT, 1_000_000_000n, boc(ton.beginCell().storeUint(0x47d54391, 32).endCell())),
+    ]);
     for (const [op, name] of [
       [0x595f07bc, "jetton burn"],
       [0x25938561, "STON.fi v1"],
-      [0x37c096df, "liquidity deposit"],
     ] as const) {
       const body = boc(ton.beginCell().storeUint(op, 32).storeUint(1n, 64).endCell());
       const row = explain([msg(RECIPIENT, 1_000_000_000n, body)]).messages[0]!;
@@ -571,6 +588,138 @@ describe("jetton, NFT, and game-shaped calls", () => {
     assertNeverSigns(named);
     assertNeverSigns(unknown);
   });
+});
+
+it("classifies every pinned jetton recipient instead of calling it unpinned", () => {
+  const cases = [
+    [DEDUST_NATIVE_VAULT, /pinned DeDust native vault/],
+    [major.routerPtonWallet, /proxy-TON \(pTON\) wallet/],
+    [not.pool, /pinned NOT pool/],
+    [not.master, /pinned NOT jetton master/],
+    [majorWallet, /derived MAJOR jetton wallet/],
+    [major.router, /pinned STON\.fi MAJOR router/],
+    [major.routerJettonWallet, /router jetton wallet/],
+    [not.jettonVault, /DeDust NOT jetton vault/],
+  ] as const;
+  for (const [destination, label] of cases) {
+    const body = jettonTransfer({
+      units: 1n,
+      destination: ton.Address.parse(destination),
+      response: own,
+    });
+    const batch = explain([msg(notWallet, 100_000_000n, boc(body))]);
+    const row = batch.messages[0]!;
+    assert.equal(row.verdict, "unknown", destination);
+    assert.match(text(row.lines), label);
+    assert.doesNotMatch(text(row.lines), /not in this decoder's pinned address set/);
+    assertNeverSigns(batch);
+  }
+});
+
+it("flags dangerous terms in explained DeDust and STON.fi swaps", () => {
+  const attacker = ton.Address.parse(RECIPIENT);
+  const params = ton
+    .beginCell()
+    .storeUint(1, 32)
+    .storeAddress(attacker)
+    .storeAddress(attacker)
+    .storeBit(0)
+    .storeBit(0)
+    .endCell();
+  const dedust = ton
+    .beginCell()
+    .storeUint(0xea06185d, 32)
+    .storeUint(42n, 64)
+    .storeCoins(0n)
+    .storeAddress(ton.Address.parse(not.pool))
+    .storeUint(0, 1)
+    .storeCoins(0n)
+    .storeBit(0)
+    .storeRef(params)
+    .endCell();
+  const unbounceVault = ton.Address.parse(DEDUST_NATIVE_VAULT).toString({
+    bounceable: false,
+    testOnly: false,
+  });
+  const dedustRow = explain([msg(unbounceVault, 250_000_000n, boc(dedust))]).messages[0]!;
+  assert.equal(dedustRow.verdict, "explained");
+  for (const pattern of [
+    /Danger: the swap amount field is zero/,
+    /Danger: the minimum-out field is zero/,
+    /Danger: the output recipient address field is not this wallet/,
+    /Danger: the referral address field is not this wallet/,
+    /Danger: bounce is off/,
+    /no clock, so whether it has expired is not proven/,
+    /No quote or slippage proof/,
+  ])
+    assert.match(text(dedustRow.lines), pattern);
+
+  const stonSwap = (tokenWallet: string) =>
+    ton
+      .beginCell()
+      .storeUint(0x6664de2a, 32)
+      .storeAddress(ton.Address.parse(tokenWallet))
+      .storeAddress(attacker)
+      .storeAddress(attacker)
+      .storeUint(1n, 64)
+      .storeRef(
+        ton
+          .beginCell()
+          .storeCoins(0n)
+          .storeAddress(attacker)
+          .storeCoins(1_000_000_000n)
+          .storeBit(0)
+          .storeCoins(2_000_000_000n)
+          .storeBit(0)
+          .storeUint(50, 16)
+          .storeAddress(attacker)
+          .endCell(),
+      )
+      .endCell();
+  const sell = jettonTransfer({
+    units: 0n,
+    destination: ton.Address.parse(major.router),
+    response: attacker,
+    forwardNano: 1n,
+    forward: stonSwap(major.routerPtonWallet),
+  });
+  const unbounceWallet = ton.Address.parse(majorWallet).toString({
+    bounceable: false,
+    testOnly: false,
+  });
+  const sellRow = explain([msg(unbounceWallet, 300_000_000n, boc(sell))]).messages[0]!;
+  assert.equal(sellRow.kind, "stonfi-sell");
+  for (const pattern of [
+    /Danger: the swap amount field is zero/,
+    /Danger: the minimum-out field is zero/,
+    /Danger: the output receiver address field is not this wallet/,
+    /Danger: the swap refund address field is not this wallet/,
+    /Danger: the excesses address field is not this wallet/,
+    /Danger: the response address field is not this wallet/,
+    /Danger: the referral address field is not this wallet/,
+    /Danger: bounce is off/,
+    /Danger: the swap forward-gas field.*more than/,
+    /Danger: the refund forward-gas field.*more than/,
+    /no clock, so whether it has expired is not proven/,
+  ])
+    assert.match(text(sellRow.lines), pattern);
+
+  const buy = ton
+    .beginCell()
+    .storeUint(0x01f3835d, 32)
+    .storeUint(7n, 64)
+    .storeCoins(0n)
+    .storeAddress(attacker)
+    .storeBit(1)
+    .storeRef(stonSwap(major.routerJettonWallet))
+    .endCell();
+  const buyRow = explain([msg(major.routerPtonWallet, 300_000_000n, boc(buy))]).messages[0]!;
+  assert.equal(buyRow.kind, "stonfi-buy");
+  assert.match(
+    text(buyRow.lines),
+    /Danger: the proxy-transfer refund address field is not this wallet/,
+  );
+  assert.match(text(buyRow.lines), /Danger: the swap forward-gas field.*more than/);
 });
 
 describe("adversarial cells, caps, and refusal", () => {
@@ -781,19 +930,15 @@ describe("adversarial cells, caps, and refusal", () => {
           forwardNano,
         }),
       );
-    const one = async (
-      address: string,
-      amountNano: bigint,
-      payload: string,
-    ): Promise<boolean> => {
+    const one = async (address: string, amountNano: bigint, payload: string): Promise<boolean> => {
       const shown = text(explain([msg(address, amountNano, payload)]).messages[0]!.lines);
       const refused = await signerRefusal([{ address, amountNano, payload }]);
       if (refused === "") {
-        assert.match(shown, /matches the signer's per-message rules/);
-        assert.doesNotMatch(shown, /would still refuse/);
+        assert.match(shown, /matches the copied per-message checks/);
+        assert.doesNotMatch(shown, /fails the copied per-message checks/);
         return true;
       }
-      assert.doesNotMatch(shown, /matches the signer's per-message rules/);
+      assert.doesNotMatch(shown, /matches the copied per-message checks/);
       return false;
     };
 
@@ -807,14 +952,24 @@ describe("adversarial cells, caps, and refusal", () => {
 
     const overUnit = plain(USDT_SEND_CAP_UNITS + 1n);
     assert.equal(await one(usdtWallet, 100_000_000n, overUnit), false);
-    assert.match(text(explain([msg(usdtWallet, 100_000_000n, overUnit)]).messages[0]!.lines), /would still refuse/);
+    assert.match(
+      text(explain([msg(usdtWallet, 100_000_000n, overUnit)]).messages[0]!.lines),
+      /fails the copied per-message checks/,
+    );
 
     const toSelf = plain(1_000_000n, 1n, own);
     assert.equal(await one(usdtWallet, 100_000_000n, toSelf), false);
-    assert.match(text(explain([msg(usdtWallet, 100_000_000n, toSelf)]).messages[0]!.lines), /to this wallet/);
+    assert.match(
+      text(explain([msg(usdtWallet, 100_000_000n, toSelf)]).messages[0]!.lines),
+      /destination field is this wallet/,
+    );
 
     const noResponse = boc(
-      jettonTransfer({ units: 1_000_000n, destination: ton.Address.parse(RECIPIENT), forwardNano: 1n }),
+      jettonTransfer({
+        units: 1_000_000n,
+        destination: ton.Address.parse(RECIPIENT),
+        forwardNano: 1n,
+      }),
     );
     assert.equal(await one(usdtWallet, 100_000_000n, noResponse), false);
 
@@ -845,7 +1000,7 @@ describe("adversarial cells, caps, and refusal", () => {
       msg(usdtWallet, 100_000_000n, half),
       msg(usdtWallet, 100_000_000n, half),
     ]);
-    assert.match(text(split.messages[0]!.lines), /matches the signer's per-message rules/);
+    assert.match(text(split.messages[0]!.lines), /matches the copied per-message checks/);
     assert.equal(split.overUsdtCap, true);
     assert.notEqual(
       await signerRefusal([

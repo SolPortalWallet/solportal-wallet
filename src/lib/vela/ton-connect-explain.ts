@@ -21,8 +21,12 @@
  *   cell layout in stonfiSwapPayloadCell / the SDK snapshots)
  * Jetton identity is the local derivation in ton-usdt-wallet.ts for the owner
  * passed in. A supplied jetton-wallet address is rejected, not trusted.
- * Tonstakers, jetton burn, STON.fi v1, and liquidity-deposit opcodes are named
- * and then left unidentified: this file does not check a pin for them.
+ * Jetton burn (TEP-74 burn#595f07bc) and STON.fi v1 (0x25938561,
+ * docs.ston.fi router reference) opcodes are named and then left unidentified:
+ * this file does not check a pin for them. Opcodes without a primary
+ * citation in this file (including 0x47d54391 and 0x37c096df) are not named.
+ * DeDust/STON.fi tests built with SolPortal builders are in-repo round-trips,
+ * not independent SDK or mainnet vectors.
  * No game contract is pinned.
  */
 import * as ton from "@ton/core";
@@ -53,9 +57,7 @@ export const TON_CONNECT_EXPLAIN_MESSAGE_CAP = 4;
 const REFUSED = "Refused. This decoder does not sign and is not wired into approval.";
 const MESSAGE_KEYS = new Set(["address", "amountNano", "payload", "stateInit", "extraCurrency"]);
 const PIN_CHECKED_OPS = new Set([0x0f8a7ea5, 0xea06185d, 0xe3a0d482, 0x6664de2a, 0x01f3835d]);
-const DEX_FORWARD_OPS = new Set([
-  0xe3a0d482, 0x6664de2a, 0xea06185d, 0x25938561, 0x01f3835d, 0x37c096df,
-]);
+const DEX_FORWARD_OPS = new Set([0xe3a0d482, 0x6664de2a, 0xea06185d, 0x25938561, 0x01f3835d]);
 const PUBLISHED: Record<number, string> = {
   0x0f8a7ea5: "a TEP-74 jetton transfer",
   0x5fcc3d14: "a TEP-62 NFT transfer",
@@ -65,8 +67,6 @@ const PUBLISHED: Record<number, string> = {
   0x01f3835d: "a STON.fi proxy-TON transfer",
   0x25938561: "a STON.fi v1 swap",
   0x595f07bc: "a TEP-74 jetton burn",
-  0x47d54391: "a Tonstakers stake",
-  0x37c096df: "a STON.fi liquidity deposit",
 };
 
 export type ExplainMessage = {
@@ -109,7 +109,7 @@ export type ExplainBatch = {
   lines: string[];
   /** Nanotons, decimal. Null when the batch was not fully added up. */
   totalNano: string | null;
-  /** USDT units leaving the derived USDT wallet. Null when that sum is incomplete. */
+  /** USDT units in identified bodies for the derived USDT wallet. Null when that sum is incomplete. */
   totalUsdtUnits: string | null;
   overGramCap: boolean;
   overUsdtCap: boolean;
@@ -149,7 +149,7 @@ type Index = {
   nativeRaw: string;
   jettonByRaw: Map<string, TradableJetton>;
   ptonByRaw: Map<string, StonfiJetton>;
-  dexDestRaw: Set<string>;
+  pinnedByRaw: Map<string, string>;
 };
 
 type Tep74 = {
@@ -577,40 +577,45 @@ function referralLine(referral: Address | null, index: Index): string {
 }
 
 function responseLine(response: Address | null, index: Index): string {
-  if (!response) return "The response address is empty, so leftover GRAM is not sent to a wallet.";
-  return `Leftover GRAM is aimed at ${who(response, index)}. The exact leftover after fees is not knowable here.`;
+  if (!response)
+    return "No response address is in the body. Where any leftover GRAM goes is not proven here.";
+  return `The response-address field is ${who(response, index)}. Whether leftover GRAM is returned, or how much, is not proven here.`;
 }
 
 function buildIndex(ownText: string): Index {
   const outer = parseOuter(ownText);
-  const seen = new Set<string>();
-  const claim = (key: string) => {
-    if (seen.has(key)) throw new Error("Pinned TON address collision.");
-    seen.add(key);
+  const pinnedByRaw = new Map<string, string>();
+  const claim = (key: string, label: string) => {
+    if (pinnedByRaw.has(key)) throw new Error("Pinned TON address collision.");
+    pinnedByRaw.set(key, label);
   };
   const nativeRaw = raw(ton.Address.parse(DEDUST_NATIVE_VAULT));
-  claim(nativeRaw);
+  claim(nativeRaw, "the pinned DeDust native vault");
   const jettonByRaw = new Map<string, TradableJetton>();
   const ptonByRaw = new Map<string, StonfiJetton>();
-  const dexDestRaw = new Set<string>();
   let usdtRaw = "";
   for (const entry of TRADABLE_JETTONS) {
     const wallet = derivePinnedJettonWallet(ton, entry, outer.address);
     const key = raw(wallet);
-    claim(key);
+    claim(key, `this wallet's derived ${entry.symbol} jetton wallet`);
     jettonByRaw.set(key, entry);
     if (entry.symbol === "USDT") usdtRaw = key;
+    claim(raw(ton.Address.parse(entry.master)), `the pinned ${entry.symbol} jetton master`);
+    claim(raw(ton.Address.parse(entry.pool)), `the pinned ${entry.symbol} pool`);
     if (entry.venue === "dedust") {
-      const vault = raw(ton.Address.parse(entry.jettonVault));
-      claim(vault);
-      dexDestRaw.add(vault);
+      claim(
+        raw(ton.Address.parse(entry.jettonVault)),
+        `the pinned DeDust ${entry.symbol} jetton vault`,
+      );
     } else {
       const pton = raw(ton.Address.parse(entry.routerPtonWallet));
-      const router = raw(ton.Address.parse(entry.router));
-      claim(pton);
-      claim(router);
+      claim(pton, `the pinned STON.fi ${entry.symbol} proxy-TON (pTON) wallet`);
+      claim(raw(ton.Address.parse(entry.router)), `the pinned STON.fi ${entry.symbol} router`);
+      claim(
+        raw(ton.Address.parse(entry.routerJettonWallet)),
+        `the pinned STON.fi ${entry.symbol} router jetton wallet`,
+      );
       ptonByRaw.set(pton, entry);
-      dexDestRaw.add(router);
     }
   }
   if (!usdtRaw) throw new Error("Pinned USDT wallet missing.");
@@ -621,7 +626,7 @@ function buildIndex(ownText: string): Index {
     nativeRaw,
     jettonByRaw,
     ptonByRaw,
-    dexDestRaw,
+    pinnedByRaw,
   };
 }
 
@@ -658,32 +663,31 @@ function publishedOnWrongContract(op: number): string {
     return `Unknown contract call, opcode ${hex}. No game contract is pinned, so this is not identified as a game action.`;
   if (!PIN_CHECKED_OPS.has(op))
     return `Opcode ${hex} is published as ${name}. This decoder does not review that action, so it is not identified. An opcode alone is not enough.`;
-  return `Opcode ${hex} is published as ${name}, but this message is not to the pinned contract for that action. A matching opcode on another contract is not that action. Not identified.`;
+  return `Opcode ${hex} is published as ${name}, but this message is not to the pinned contract and message layer reviewed for that action. A matching opcode elsewhere is not that action. Not identified.`;
 }
 
-function usdtDecisionNotes(
-  body: Tep74,
-  index: Index,
-  attached: bigint,
-  bounce: boolean,
-): string[] {
+function usdtDecisionNotes(body: Tep74, index: Index, attached: bigint, bounce: boolean): string[] {
   const reasons: string[] = [];
   if (body.units <= 0n) reasons.push("the amount is zero");
-  if (body.units > USDT_SEND_CAP_UNITS) reasons.push(`it is over the ${USDT_SEND_CAP} USDT signer cap`);
-  if (raw(body.destination) === index.ownRaw) reasons.push("it sends USDT to this wallet");
+  if (body.units > USDT_SEND_CAP_UNITS)
+    reasons.push(`it is over the ${USDT_SEND_CAP} USDT signer cap`);
+  if (raw(body.destination) === index.ownRaw)
+    reasons.push("the USDT destination field is this wallet");
   if (!body.response || raw(body.response) !== index.ownRaw)
-    reasons.push("leftover GRAM is not aimed at this wallet");
+    reasons.push("the response-address field is missing or is not this wallet");
   if (!bounce) reasons.push("the jetton wallet address is not bounceable");
-  if (body.forwardNano > attached) reasons.push("it forwards more GRAM than the message carries");
-  if (attached > USDT_ATTACH_NOTE_NANO) reasons.push("attached GRAM is above the 1 GRAM USDT attach cap");
+  if (body.forwardNano > attached)
+    reasons.push("the forward amount field is more than the message carries");
+  if (attached > USDT_ATTACH_NOTE_NANO)
+    reasons.push("attached GRAM is above the 1 GRAM USDT attach cap");
   if (body.forwardNano > USDT_FORWARD_NOTE_NANO)
     reasons.push("forwarded GRAM is above the 0.2 GRAM forward cap");
   if (reasons.length)
     return [
-      `The signer would still refuse this USDT message: ${reasons.join("; ")}. This decoder does not sign.`,
+      `This USDT message fails the copied per-message checks in this decoder: ${reasons.join("; ")}. The signer also needs its USDT wallet read, which this decoder does not have. This decoder does not sign.`,
     ];
   return [
-    "This USDT message matches the signer's per-message rules. Batch caps still apply. This decoder does not sign.",
+    "This USDT message matches the copied per-message checks tested here. The signer also needs its USDT wallet read, which this decoder does not have, so signer acceptance is not proven. Batch caps still apply. This decoder does not sign.",
   ];
 }
 
@@ -698,7 +702,7 @@ function usdtCapNotes(
   if (units > USDT_SEND_CAP_UNITS) notes.push(`That is over the ${USDT_SEND_CAP} USDT signer cap.`);
   if (forwardNano > USDT_FORWARD_NOTE_NANO)
     notes.push(
-      `Forwarded GRAM is above 0.2 GRAM, the signer's per-transfer forward cap. Forwarded GRAM is a payment, not a refund.`,
+      `Forwarded GRAM is above 0.2 GRAM, the signer's per-transfer forward cap. The forward amount is a body field; any return is not proven.`,
     );
   if (attached > USDT_ATTACH_NOTE_NANO)
     notes.push(
@@ -710,7 +714,46 @@ function usdtCapNotes(
 function bounceNote(bounce: boolean): string {
   return bounce
     ? "Bounce is on."
-    : "Bounce is off. GRAM sent to a missing contract with bounce off does not come back.";
+    : "Bounce is off in the message address. Any return if the destination is missing or fails is not proven here.";
+}
+
+function swapDangerLines(
+  index: Index,
+  terms: {
+    amount: bigint;
+    minimumOut: bigint;
+    deadline: bigint;
+    bounce: boolean;
+    attached: bigint;
+    addresses: readonly (readonly [string, Address | null])[];
+    referral?: Address | null;
+    gasFields?: readonly (readonly [string, bigint])[];
+  },
+): string[] {
+  const lines: string[] = [];
+  if (terms.amount === 0n) lines.push("Danger: the swap amount field is zero.");
+  if (terms.minimumOut === 0n)
+    lines.push("Danger: the minimum-out field is zero, so the body sets no output floor.");
+  for (const [label, address] of terms.addresses) {
+    if (!address) lines.push(`Danger: no ${label} address is in the body.`);
+    else if (raw(address) !== index.ownRaw)
+      lines.push(`Danger: the ${label} address field is not this wallet.`);
+  }
+  if (terms.referral && raw(terms.referral) !== index.ownRaw)
+    lines.push("Danger: the referral address field is not this wallet.");
+  if (!terms.bounce) lines.push("Danger: bounce is off in the message address.");
+  if (terms.deadline === 0n) lines.push("Danger: the deadline field is zero.");
+  lines.push(
+    "The deadline is a body field only. This pure decoder has no clock, so whether it has expired is not proven.",
+  );
+  for (const [label, value] of terms.gasFields ?? []) {
+    if (value > terms.attached)
+      lines.push(
+        `Danger: the ${label} field, ${gram(value)}, is more than the ${gram(terms.attached)} attached to this message.`,
+      );
+  }
+  lines.push("No quote or slippage proof exists in this body.");
+  return lines;
 }
 
 function jettonFacts(entry: TradableJetton, body: Tep74, attached: bigint): Record<string, string> {
@@ -792,6 +835,15 @@ function explainDedustNative(
         `Deadline field is unix ${step.deadline.toString()}. Query id ${queryId.toString()}.`,
         gasLine(attached, amount, DEDUST_NATIVE_GAS_NANO),
         "Single hop, no fulfill payload, and no reject payload.",
+        ...swapDangerLines(index, {
+          amount,
+          minimumOut: step.limit,
+          deadline: step.deadline,
+          bounce,
+          attached,
+          addresses: [["output recipient", step.recipient]],
+          referral: step.referral,
+        }),
         bounceNote(bounce),
         "TON Connect still refuses DEX swaps. This result is not a signature.",
       ],
@@ -855,6 +907,24 @@ function explainStonfiBuy(
         `Swap forward-gas field is ${gram(swap.fwdGas)}. Refund forward-gas field is ${gram(swap.refundFwd)}.`,
         gasLine(attached, amount, null),
         "No custom payload and no refund payload on the swap.",
+        ...swapDangerLines(index, {
+          amount,
+          minimumOut: swap.minimumOut,
+          deadline: swap.deadline,
+          bounce,
+          attached,
+          addresses: [
+            ["output receiver", swap.receiver],
+            ["swap refund", swap.refund],
+            ["excesses", swap.excesses],
+            ["proxy-transfer refund", refund],
+          ],
+          referral: swap.refFeeBps > 0 ? swap.refAddress : null,
+          gasFields: [
+            ["swap forward-gas", swap.fwdGas],
+            ["refund forward-gas", swap.refundFwd],
+          ],
+        }),
         bounceNote(bounce),
         "TON Connect still refuses DEX swaps. This result is not a signature.",
       ],
@@ -907,7 +977,7 @@ function explainJetton(
         lines: say([
           `Derived ${entry.symbol} wallet, jetton-transfer opcode, amount ${token(body.units, entry.decimals, entry.symbol)}.`,
           `Custom payload is present.${extra} TEP-74 lets that payload change wallet logic, so this is not a plain transfer and not a reviewed swap.`,
-          `Forwarded ${gram(body.forwardNano)} is a payment to ${who(body.destination, index)} and does not come back.`,
+          `Forwarded ${gram(body.forwardNano)} is the forward amount addressed to ${who(body.destination, index)}; any return is not proven.`,
           responseLine(body.response, index),
         ]),
       },
@@ -944,14 +1014,26 @@ function explainJetton(
             facts: swapFacts,
             lines: say([
               `DeDust given-in swap from the derived ${entry.symbol} wallet into the pinned ${entry.symbol} vault and pool.`,
-              `Jettons sent: ${token(body.units, entry.decimals, entry.symbol)}.`,
+              `Jetton amount field: ${token(body.units, entry.decimals, entry.symbol)}.`,
               `Minimum out is ${gram(step.limit)}. That is a floor on the GRAM side, not a quote, and not an amount you are promised.`,
               `Output recipient is ${who(step.recipient, index)}.`,
               referralLine(step.referral, index),
-              `Forwarded ${gram(body.forwardNano)} goes to the vault with the swap and does not come back as a full refund.`,
+              `Forwarded ${gram(body.forwardNano)} is the forward amount addressed to the vault with the swap; any return is not proven.`,
               responseLine(body.response, index),
               `Deadline field is unix ${step.deadline.toString()}. Query id ${body.queryId.toString()}.`,
               "Single hop, no fulfill payload, no reject payload, and no custom jetton payload.",
+              ...swapDangerLines(index, {
+                amount: body.units,
+                minimumOut: step.limit,
+                deadline: step.deadline,
+                bounce,
+                attached,
+                addresses: [
+                  ["output recipient", step.recipient],
+                  ["response", body.response],
+                ],
+                referral: step.referral,
+              }),
               "TON Connect still refuses DEX swaps. This result is not a signature.",
             ]),
           },
@@ -990,15 +1072,34 @@ function explainJetton(
             facts: swapFacts,
             lines: say([
               `STON.fi v2 sell from the derived ${entry.symbol} wallet to the pinned ${entry.symbol} router.`,
-              `Jettons sent: ${token(body.units, entry.decimals, entry.symbol)}.`,
+              `Jetton amount field: ${token(body.units, entry.decimals, entry.symbol)}.`,
               `Minimum out is ${gram(swap.minimumOut)} of proxy-TON (9 decimals). That is a floor, not proof of GRAM received.`,
               `Output receiver is ${who(swap.receiver, index)}.`,
               `Swap refund address is ${who(swap.refund, index)}. Excesses address is ${who(swap.excesses, index)}.`,
               `Referral fee field is ${swap.refFeeBps} bps. This decoder does not multiply that into tokens. Referral address is ${who(swap.refAddress, index)}.`,
-              `Forwarded ${gram(body.forwardNano)} goes to the router with the swap and is not a full refund.`,
+              `Forwarded ${gram(body.forwardNano)} is the forward amount addressed to the router with the swap; any return is not proven.`,
               responseLine(body.response, index),
               `Deadline field is unix ${swap.deadline.toString()}. Query id ${body.queryId.toString()}.`,
+              `Swap forward-gas field is ${gram(swap.fwdGas)}. Refund forward-gas field is ${gram(swap.refundFwd)}.`,
               "No custom payload and no refund payload.",
+              ...swapDangerLines(index, {
+                amount: body.units,
+                minimumOut: swap.minimumOut,
+                deadline: swap.deadline,
+                bounce,
+                attached,
+                addresses: [
+                  ["output receiver", swap.receiver],
+                  ["swap refund", swap.refund],
+                  ["excesses", swap.excesses],
+                  ["response", body.response],
+                ],
+                referral: swap.refFeeBps > 0 ? swap.refAddress : null,
+                gasFields: [
+                  ["swap forward-gas", swap.fwdGas],
+                  ["refund forward-gas", swap.refundFwd],
+                ],
+              }),
               "TON Connect still refuses DEX swaps. This result is not a signature.",
             ]),
           },
@@ -1034,22 +1135,24 @@ function explainJetton(
         },
         book,
       );
-    if (index.dexDestRaw.has(raw(body.destination)))
+    const pinnedRecipient = index.pinnedByRaw.get(raw(body.destination));
+    if (pinnedRecipient)
       return row(
         {
           verdict: "unknown",
           kind: "unknown",
           facts,
           lines: say([
-            `Derived ${entry.symbol} wallet would send ${token(body.units, entry.decimals, entry.symbol)} to a pinned DEX contract.`,
+            `Derived ${entry.symbol} wallet body names ${token(body.units, entry.decimals, entry.symbol)} for ${pinnedRecipient}.`,
             "The forward payload is not the reviewed swap for that contract. Not identified as a swap or as a plain transfer.",
-            `Forwarded ${gram(body.forwardNano)} is a payment and does not come back.`,
+            `Forwarded ${gram(body.forwardNano)} is the forward amount in the body; any return is not proven.`,
           ]),
         },
         book,
       );
     const commentLine = comment ? `Forward comment is "${comment}".` : "No forward comment.";
-    const notes = entry.symbol === "USDT" ? usdtDecisionNotes(body, index, attached, bounce) : capNotes;
+    const notes =
+      entry.symbol === "USDT" ? usdtDecisionNotes(body, index, attached, bounce) : capNotes;
     const signerLine =
       entry.symbol === "USDT"
         ? "Official USDT is the only jetton the signer can accept, and only under the existing caps. This result is not a signature."
@@ -1062,8 +1165,8 @@ function explainJetton(
         lines: [
           `Jetton transfer from the derived ${entry.symbol} wallet: ${token(body.units, entry.decimals, entry.symbol)}.`,
           `Jetton recipient is ${who(body.destination, index)}.`,
-          "That recipient is not a pinned DeDust vault or STON.fi router. It may be a game or any other contract. What it does with the tokens is not known.",
-          `Forwarded ${gram(body.forwardNano)} is a payment to that recipient and does not come back.`,
+          "That recipient is not in this decoder's pinned address set (DeDust native and jetton vaults, STON.fi routers and proxy-TON wallets, pools, masters, router wallets, or this wallet's derived jetton wallets). It may be a game or any other contract. What it does with the tokens is not known.",
+          `Forwarded ${gram(body.forwardNano)} is the forward amount addressed to that recipient; any return is not proven.`,
           responseLine(body.response, index),
           commentLine,
           `Query id ${body.queryId.toString()}. No custom payload.`,
@@ -1084,7 +1187,7 @@ function explainJetton(
       lines: say([
         `Derived ${entry.symbol} wallet, amount ${token(body.units, entry.decimals, entry.symbol)}.`,
         `Forward opcode ${typeof op === "number" ? hexOp(op) : "unknown"} was not decoded. Not a plain transfer.`,
-        `Forwarded ${gram(body.forwardNano)} is a payment to ${who(body.destination, index)} and does not come back.`,
+        `Forwarded ${gram(body.forwardNano)} is the forward amount addressed to ${who(body.destination, index)}; any return is not proven.`,
       ]),
     },
     book,
@@ -1132,7 +1235,7 @@ function explainNft(cell: Cell, index: Index, attached: bigint, bounce: boolean)
         "The body matches a TEP-62 NFT transfer shape.",
         `New owner field is ${who(owner, index)}.`,
         responseLine(response, index),
-        `Forwarded ${gram(forwardNano)} is a payment to the new owner and does not come back.`,
+        `Forwarded ${gram(forwardNano)} is the forward amount addressed to the new-owner field; any return is not proven.`,
         custom ? "A custom payload is present and was not decoded." : "No custom payload.",
         forwardRef || inline
           ? "A forward payload is present and was not decoded."
@@ -1229,6 +1332,13 @@ function explainCell(
     }
     return explainJetton(cell, jetton, index, attached, bounce);
   }
+  const pinnedDest = index.pinnedByRaw.get(raw(dest));
+  if (pinnedDest)
+    return unknownRow(
+      `This is ${pinnedDest}, but opcode ${hexOp(op)} is not a reviewed action for that destination or message layer. Not identified.`,
+      attached,
+      true,
+    );
   if (op === 0) return explainComment(cell, index, attached, bounce, dest);
   if (op === 0x5fcc3d14) return explainNft(cell, index, attached, bounce);
   return unknownRow(publishedOnWrongContract(op), attached, true);
@@ -1265,13 +1375,10 @@ function explainOne(message: ExplainMessage, index: Index): Internal {
       stop("unknown", "This message carries an extra currency. It was not decoded.", "policy");
     const payload = message.payload;
     if (payload === undefined || payload === null || payload === "") {
-      const pinned =
-        raw(outer.address) === index.nativeRaw ||
-        index.ptonByRaw.has(raw(outer.address)) ||
-        index.jettonByRaw.has(raw(outer.address));
+      const pinned = index.pinnedByRaw.get(raw(outer.address));
       if (pinned)
         return unknownRow(
-          `Plain GRAM of ${gram(amount)} to a pinned contract, with no payload. That is not a reviewed swap or jetton transfer.`,
+          `Plain GRAM of ${gram(amount)} to ${pinned}, with no payload. That is not a reviewed swap or jetton transfer.`,
           amount,
           true,
         );
@@ -1384,7 +1491,9 @@ export function explainTonConnectMessages(
       `The USDT total is incomplete because a message was not fully read. Treated as over the ${USDT_SEND_CAP} USDT cap.`,
     );
   else {
-    lines.push(`Identified USDT leaving the derived USDT wallet: ${token(usdt, 6, "USDT")}.`);
+    lines.push(
+      `USDT units in identified bodies for the derived USDT wallet: ${token(usdt, 6, "USDT")}.`,
+    );
     if (usdt > USDT_SEND_CAP_UNITS)
       lines.push(
         `That is over the ${USDT_SEND_CAP} USDT cap. Splitting it across messages does not raise the cap.`,
