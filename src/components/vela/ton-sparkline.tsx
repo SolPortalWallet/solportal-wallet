@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import { SparklineChart } from "@/components/vela/sparkline";
 import type { SparkPoint } from "@/lib/vela/sparklines";
+import { createGramMarketSparkLoader, type GramMarketSpark } from "@/lib/telegram/coin-chart";
 
 /**
  * Real pool chart for a Telegram TON row, fetched only when the row nears the
@@ -135,3 +136,41 @@ export function TonSparkline({ pool, change24hPct, width = 64, height = 28 }: { 
   );
 }
 
+
+/**
+ * Native GRAM's Market graph and 24h (Joe, 2026-12-13: GRAM should have a
+ * graph too). GRAM has no pool row of its own, so this reuses the coin
+ * screen's exact cached route — local "gram" id, 15m, the pinned DeDust
+ * GRAM/USDT pool's quote-token candles decided server-side (#255), same
+ * shared upstream budget, per-IP limit and 429 hard stop. One shared
+ * in-flight request, a five-minute phone cache and a one-minute negative
+ * cache for blanks across Home and the Market tab (coin-chart.ts loader),
+ * at most two bounded retries honouring the server's delay,
+ * so it can never become a rate storm. A server-flagged stale chart,
+ * an old/sparse series or any failure is no line and an honest dash
+ * (marketSpark24h); USDT's roughly-$1 base series is never asked for.
+ */
+export type { GramMarketSpark };
+const gramSparkLoader = createGramMarketSparkLoader(() =>
+  fetch("/api/telegram-ton-sparklines?coin=gram&tf=15m")
+    .then((r) => r.json().catch(() => null))
+    .catch(() => null));
+
+export function useGramMarketSpark(enabled: boolean): GramMarketSpark {
+  const [value, setValue] = useState<GramMarketSpark>(() => gramSparkLoader.cached());
+  useEffect(() => {
+    if (!enabled) return;
+    let live = true;
+    void gramSparkLoader.load().then((next) => { if (live) setValue(next); });
+    return () => { live = false; };
+  }, [enabled]);
+  return value;
+}
+
+export function GramSparkline({ spark, width = 64, height = 28 }: { spark: GramMarketSpark; width?: number; height?: number }) {
+  return (
+    <span className="shrink-0" style={{ width, height }} aria-hidden={spark.points.length < 2}>
+      {spark.points.length >= 2 ? <SparklineChart points={spark.points} width={width} height={height} change24hPct={spark.change24hPct} /> : null}
+    </span>
+  );
+}

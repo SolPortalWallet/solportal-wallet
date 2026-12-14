@@ -127,3 +127,87 @@ export function chartRetryDelay(retryMs: unknown, retriesDone: number): number |
 export function axisLabelHidden(axisY: number, lastY: number): boolean {
   return Number.isFinite(axisY) && Number.isFinite(lastY) && Math.abs(axisY - lastY) < 10;
 }
+
+/**
+ * A Market-row sparkline and 24h change from the coin screen's own real
+ * 15m candles (native GRAM: the pinned DeDust GRAM/USDT pool's quote-token
+ * series, #255) — the same candles, never another pool, a symbol lookup
+ * or a line built from a % change. Only candles inside the last 24h of
+ * the newest one draw, so a sparse series spanning days is never dressed
+ * as a day. The % is the newest close against the open of the oldest
+ * candle in that window, and line and % alike only when the window
+ * really spans at least 23h (96 complete 15m candles span 23.75h) with
+ * at least half its candles, no internal hole over an hour (the row
+ * renderer joins neighbours, so a bigger hole would draw a straight
+ * line through hours that never traded), inside sanity bounds; anything
+ * shorter, sparser, absurd, broken or older than two hours stays an honest dash
+ * with no line — a few candles stretched full width is not a day. Callers must also refuse a server-flagged stale chart:
+ * a row has nowhere to label it.
+ */
+export function marketSpark24h(
+  candles: readonly CoinCandle[],
+  now: number,
+): { points: Array<{ t: number; p: number }>; change24hPct: number | null } {
+  const none = { points: [], change24hPct: null };
+  const clean = cleanCoinCandles(candles);
+  const last = clean.at(-1);
+  if (!last || !Number.isFinite(now) || last.t > now + 15 * 60_000 || now - last.t > 2 * 60 * 60_000) return none;
+  const window = clean.filter((c) => c.t >= last.t - 24 * 60 * 60_000);
+  const first = window[0];
+  if (!first || window.length < 48 || last.t - first.t < 23 * 60 * 60_000) return none;
+  // 15m candles: neighbours over an hour apart mean at least three missing
+  // candles. Count and span alone pass a day with a hole in the middle.
+  for (let i = 1; i < window.length; i++) if (window[i]!.t - window[i - 1]!.t > 60 * 60_000) return none;
+  const change = (last.c / first.o - 1) * 100;
+  if (!Number.isFinite(change) || Math.abs(change) > 10_000) return none;
+  return { points: window.map((c) => ({ t: c.t, p: c.c })), change24hPct: change };
+}
+
+export type GramMarketSpark = ReturnType<typeof marketSpark24h>;
+export const GRAM_SPARK_NONE: GramMarketSpark = { points: [], change24hPct: null };
+const GRAM_SPARK_TTL_MS = 5 * 60_000;
+/** Short: a blank must not block recovery, but tab flips must not refetch. */
+const GRAM_SPARK_MISS_TTL_MS = 60_000;
+
+type GramSparkBody = { candles?: unknown; retryMs?: unknown; stale?: unknown } | null;
+
+/**
+ * One shared GRAM row loader, pure enough to runtime-test: one in-flight
+ * request, a five-minute cache for a real series, and a one-minute
+ * negative cache for every blank outcome (stale, empty, sparse, gapped,
+ * broken or failed after the bounded retries) so later mounts cannot
+ * repeat the request. Retries still honour the server's delay through
+ * chartRetryDelay — a 429 cooldown is never retried sooner, and retryMs
+ * 0 (a definitive answer) is never retried at all.
+ */
+export function createGramMarketSparkLoader(
+  fetchBody: () => Promise<GramSparkBody>,
+  deps: { now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+): { load: () => Promise<GramMarketSpark>; cached: () => GramMarketSpark } {
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  let cache: { until: number; value: GramMarketSpark } | null = null;
+  let inflight: Promise<GramMarketSpark> | null = null;
+  const remember = (value: GramMarketSpark) => {
+    cache = { until: now() + (value.points.length >= 2 ? GRAM_SPARK_TTL_MS : GRAM_SPARK_MISS_TTL_MS), value };
+    return value;
+  };
+  const attempt = async (retries: number): Promise<GramMarketSpark> => {
+    const body = await fetchBody().catch(() => null);
+    if (body?.stale === true) return remember(GRAM_SPARK_NONE); // a row cannot label an old chart
+    const value = marketSpark24h(cleanCoinCandles(body?.candles), now());
+    if (value.points.length >= 2) return remember(value);
+    const delay = chartRetryDelay(body ? body.retryMs : 5_000, retries);
+    if (delay === null) return remember(GRAM_SPARK_NONE);
+    await sleep(delay);
+    return attempt(retries + 1);
+  };
+  return {
+    cached: () => (cache && now() < cache.until ? cache.value : GRAM_SPARK_NONE),
+    load: () => {
+      if (cache && now() < cache.until) return Promise.resolve(cache.value);
+      inflight ??= attempt(0).catch(() => remember(GRAM_SPARK_NONE)).finally(() => { inflight = null; });
+      return inflight;
+    },
+  };
+}
