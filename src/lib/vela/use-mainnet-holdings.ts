@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { MainnetTokenAccount } from "@/lib/vela/mainnet";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
+import { createHoldingsCache } from "@/lib/vela/holdings-cache";
 
 export type MainnetHoldings = {
   /** The address this snapshot was read for, or null when there is none for the current address. */
@@ -16,6 +17,8 @@ export type MainnetHoldings = {
 };
 
 type Snapshot = Omit<MainnetHoldings, "refresh">;
+type Read = { solLamports: number; tokens: MainnetTokenAccount[]; tokensComplete: boolean };
+const shared = createHoldingsCache<Read>();
 const IDLE: Snapshot = { address: null, solLamports: null, tokens: [], tokensComplete: false, loading: false, error: null };
 
 /**
@@ -28,33 +31,50 @@ export function useMainnetHoldings(address: string | null): MainnetHoldings {
   const [snapshot, setSnapshot] = useState<Snapshot>(IDLE);
   const seq = useRef(0);
 
-  const refresh = useCallback(async () => {
-    if (!address) return;
-    const id = ++seq.current;
-    // A re-read of the same wallet keeps its digits under the spinner; a
-    // different wallet starts from nothing.
-    setSnapshot((prev) => (prev.address === address ? { ...prev, loading: true, error: null } : { ...IDLE, address, loading: true }));
-    try {
-      const m = await loadMainnet();
-      // One batched request (balance + both token programs) instead of three separate calls:
-      // Home fires this on load, and the burst is what trips Helius's per-second limit.
-      const holdings = await m.getHoldings(address);
-      if (seq.current !== id) return;
-      setSnapshot({ address, solLamports: holdings.solLamports, tokens: holdings.tokens, tokensComplete: holdings.tokensComplete, loading: false, error: null });
-    } catch (e) {
-      const error = await mainnetErrText(e);
-      if (seq.current !== id) return;
-      setSnapshot((prev) => (prev.address === address ? { ...prev, loading: false, error } : { ...IDLE, address, error }));
-    }
-  }, [address]);
+  const load = useCallback(
+    async (force: boolean) => {
+      if (!address) return;
+      const id = ++seq.current;
+      // A recent proven read of this exact wallet (Home, a minute ago)
+      // renders at once instead of dashes under a fresh spinner.
+      const cached = force ? null : shared.fresh(address);
+      if (cached) {
+        setSnapshot({ address, ...cached, loading: false, error: null });
+        return;
+      }
+      // A re-read of the same wallet keeps its digits under the spinner; a
+      // different wallet starts from nothing.
+      setSnapshot((prev) => (prev.address === address ? { ...prev, loading: true, error: null } : { ...IDLE, address, loading: true }));
+      try {
+        const holdings = await shared.load(
+          address,
+          async () => {
+            const m = await loadMainnet();
+            // One batched request (balance + both token programs): Home
+            // fires this on load, and the burst trips Helius's limit.
+            return m.getHoldings(address);
+          },
+          force,
+        );
+        if (seq.current !== id) return;
+        setSnapshot({ address, solLamports: holdings.solLamports, tokens: holdings.tokens, tokensComplete: holdings.tokensComplete, loading: false, error: null });
+      } catch (e) {
+        const error = await mainnetErrText(e);
+        if (seq.current !== id) return;
+        setSnapshot((prev) => (prev.address === address ? { ...prev, loading: false, error } : { ...IDLE, address, error }));
+      }
+    },
+    [address],
+  );
+  const refresh = useCallback(() => load(true), [load]);
 
   useEffect(() => {
-    if (address) void refresh();
+    if (address) void load(false);
     // Switching or leaving invalidates whatever is still in flight.
     return () => {
       seq.current += 1;
     };
-  }, [address, refresh]);
+  }, [address, load]);
 
   const bound = address !== null && snapshot.address === address;
   return { ...(bound ? snapshot : { ...IDLE, loading: address !== null }), refresh };

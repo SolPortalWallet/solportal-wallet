@@ -1,8 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { Redis } from "@upstash/redis";
+import { getRateStore, redisCredentials } from "@/lib/rate-store";
 import {
   SPARK_CANDLES,
-  SPARK_MISS_TTL_MS,
-  SPARK_TTL_MS,
+  SPARK_MIN_COVERAGE_MS,
+  SPARK_MIN_HOURLY_POINTS,
   backoffDelay,
   chunk,
   isRetryableStatus,
@@ -14,147 +16,268 @@ import {
   type GeckoPoolRef,
   type SparkPoint,
 } from "@/lib/vela/sparklines";
-import { spendUpstream } from "@/lib/upstream-budget.server";
+import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 
 /**
- * Batched 24h series for many mints at once (see sparklines.ts for the sources).
+ * Batched real 24h series for Solana mints (see sparklines.ts).
  *
- * GeckoTerminal's free API allows about 30 calls a minute per IP. The old path spent two calls per
- * asset row (pool lookup + candles) every two minutes, in parallel, and turned a 429 into an empty
- * series, so the rows past the first few went blank. Here pool lookups are batched, candle calls run
- * a few at a time, and results are cached for five minutes. The old DEX Screener fallback built
- * a five-point line from % changes (flat for hours, then a cliff), so it is gone: a mint without
- * enough real closes for its own side of its pool stays blank. A 429 is never retried — it puts
- * this instance's GeckoTerminal chart calls in cooldown instead.
+ * Phone check 2026-12-14: SOL/USDC drew gapped lines while USDT/JUP/JitoSOL/
+ * BONK were dashed blanks. A bounded live check proved the USDT pool had 96
+ * candles in 24h (25 hourly buckets) and JUP 19 hourly buckets spanning
+ * 23.5h — both clear the real-data floor — then GeckoTerminal answered 429
+ * on the sixth call. The data existed; delivery dropped it, exactly as TON
+ * Market graphs did on 2026-12-11. This path now mirrors that proven fix:
+ * series live 60 minutes in memory and the existing shared Redis/KV when
+ * configured (15-minute candles do not need a 5-minute cache; a graph can be
+ * up to an hour old, the price beside it is not), upstream calls spend the
+ * SAME shared chart budget as TON so the two surfaces cannot burst the free
+ * tier together, only a real empty/sparse 200 is remembered as a miss, and a
+ * 429, budget denial, timeout or 5xx is reported as retryMs so the client
+ * asks again instead of leaving a blank. A 429 is never retried upstream: it
+ * puts this instance's chart calls in cooldown. No synthetic, interpolated,
+ * inverted or other-side series is ever built; a mint without enough real
+ * closes for its own proven side of its pool stays blank.
  */
 
 const GECKO = "https://api.geckoterminal.com/api/v2/networks/solana";
+export const SOL_SPARK_TTL_MS = 60 * 60_000;
+const MISS_TTL_MS = 10 * 60_000;
 const POOL_TTL_MS = 60 * 60_000;
 const GECKO_CONCURRENCY = 3;
 const MAX_ATTEMPTS = 3;
 /** Whole-request budget so the route answers well inside a serverless timeout. */
 const BUDGET_MS = 9_000;
 
-type Entry<T> = { at: number; value: T };
-const seriesCache = new Map<string, Entry<SparkPoint[]>>();
-const poolCache = new Map<string, Entry<GeckoPoolRef>>();
+export type SolSparkStore = {
+  get: (mints: string[]) => Promise<Record<string, SparkPoint[]>>;
+  set: (mint: string, points: SparkPoint[]) => Promise<void>;
+};
+export type SolSparkDeps = {
+  get: (url: string) => Promise<{ status: number; body: unknown; retryAfter?: string | null }>;
+  now?: () => number;
+  store?: SolSparkStore | null;
+  /** Reserve one upstream call; 0 = allowed, else ms until worth asking again. */
+  reserve?: (now: number) => Promise<number>;
+  sleep?: (ms: number) => Promise<void>;
+};
+/** retryMs > 0 means some wanted mints failed transiently and are worth asking again then. */
+export type SolSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: number };
+
+type Entry = { at: number; points: SparkPoint[] };
+const seriesCache = new Map<string, Entry>();
+const poolCache = new Map<string, { at: number; value: GeckoPoolRef }>();
 let geckoCooldownUntil = 0;
-const inflight = new Map<string, Promise<SparkPoint[]>>();
+const inflight = new Map<string, Promise<MintResult>>();
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** GET JSON with retry + backoff on 5xx/network errors, never past `deadline`. A 429 is a hard stop: cooldown, no retry. Null when it gives up. */
-async function getJsonRetry(url: string, deadline: number): Promise<unknown> {
-  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
-    const left = deadline - Date.now();
-    if (left <= 300 || Date.now() < geckoCooldownUntil) return null;
-    if (!(await spendUpstream(url))) return null; // shared Gecko ceiling
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(6_000, left));
-    let retryAfter: string | null = null;
-    try {
-      const res = await fetch(url, { signal: controller.signal, headers: { accept: "application/json" } });
-      if (res.ok) return await res.json();
-      if (res.status === 429) {
-        geckoCooldownUntil = Date.now() + spark429CooldownMs(res.headers.get("retry-after"));
-        return null;
-      }
-      if (!isRetryableStatus(res.status)) return null;
-      retryAfter = res.headers.get("retry-after");
-    } catch {
-      // network error or timeout: retry
-    } finally {
-      clearTimeout(timer);
-    }
-    const wait = backoffDelay(attempt, retryAfter);
-    if (Date.now() + wait >= deadline) return null;
-    await sleep(wait);
-  }
-  return null;
+export function clearSolSparkCache(): void {
+  seriesCache.clear();
+  poolCache.clear();
+  inflight.clear();
+  geckoCooldownUntil = 0;
 }
 
-async function topPools(mints: string[], deadline: number): Promise<Record<string, GeckoPoolRef>> {
-  const now = Date.now();
-  const out: Record<string, GeckoPoolRef> = {};
+/** Redis is not trusted blind: a stored series must still clear the real-data floor on its own points. */
+function cleanStored(v: unknown): SparkPoint[] {
+  if (!Array.isArray(v)) return [];
+  const points = v
+    .filter((x): x is SparkPoint => !!x && typeof x === "object" && Number.isFinite((x as SparkPoint).t) && Number.isFinite((x as SparkPoint).p) && (x as SparkPoint).p > 0)
+    .map((x) => ({ t: x.t, p: x.p }))
+    .sort((a, b) => a.t - b.t)
+    .slice(0, 30);
+  if (points.length < SPARK_MIN_HOURLY_POINTS) return [];
+  if (points[points.length - 1]!.t - points[0]!.t < SPARK_MIN_COVERAGE_MS) return [];
+  return points;
+}
+let redis: Redis | null | undefined;
+function sharedRedis(): Redis | null {
+  if (redis === undefined) {
+    const c = redisCredentials(process.env);
+    redis = c ? new Redis({ url: c.url, token: c.token }) : null;
+  }
+  return redis;
+}
+const timed = <T,>(p: Promise<T>) => Promise.race([p, new Promise<T>((_, rej) => setTimeout(() => rej(new Error("timeout")), 600))]);
+/** Fail-open public series store: mint -> real closes, nothing about a user. */
+const sharedStore: SolSparkStore = {
+  get: async (mints) => {
+    const r = sharedRedis();
+    if (!r || !mints.length) return {};
+    try {
+      const vals = await timed(r.mget<unknown[]>(...mints.map((m) => `solspark:v1:${m}`)));
+      const out: Record<string, SparkPoint[]> = {};
+      mints.forEach((m, i) => {
+        const pts = cleanStored(vals[i]);
+        if (pts.length) out[m] = pts;
+      });
+      return out;
+    } catch {
+      return {};
+    }
+  },
+  set: async (mint, points) => {
+    const r = sharedRedis();
+    if (r) await timed(r.set(`solspark:v1:${mint}`, points, { ex: SOL_SPARK_TTL_MS / 1000 })).catch(() => {});
+  },
+};
+
+/**
+ * One upstream chart call from the shared rate store. The minute/day keys are
+ * the TON sparkline keys on purpose (legacy name, one GeckoTerminal free
+ * tier): Solana and Telegram charts pace together under 30/minute instead of
+ * each bursting to a 429. Public counters only.
+ */
+async function reserveUpstream(now: number): Promise<number> {
+  const r = await getRateStore().consume(now, [
+    { key: "gecko:ton-spark", limit: 24, windowMs: 60_000 },
+    { key: "gecko:ton-spark:day", limit: 12_000, windowMs: 24 * 60 * 60_000 },
+    ...upstreamBudgetOps("geckoterminal", 1),
+  ]);
+  if (!r.ok) noteBudgetDenial("geckoterminal", now);
+  return r.ok ? 0 : Math.max(1_000, r.retryAfterSec * 1000);
+}
+
+const defaultDeps: SolSparkDeps = {
+  store: sharedStore,
+  reserve: reserveUpstream,
+  get: async (url) => {
+    const res = await fetch(url, { signal: AbortSignal.timeout(6_000), headers: { accept: "application/json" } });
+    return { status: res.status, body: res.ok ? await res.json().catch(() => null) : null, retryAfter: res.headers.get("retry-after") };
+  },
+};
+
+type GetResult = { ok: true; body: unknown } | { ok: false; transient: boolean; waitMs: number };
+type MintResult = { points: SparkPoint[]; transient: boolean; waitMs: number };
+
+/** GET with retry + backoff on 5xx/network only, never past `deadline`. 429 = hard stop + cooldown. */
+async function getJson(url: string, deadline: number, deps: SolSparkDeps): Promise<GetResult> {
+  const now = deps.now ?? Date.now;
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
+    if (deadline - now() <= 300) return { ok: false, transient: true, waitMs: 5_000 };
+    if (now() < geckoCooldownUntil) return { ok: false, transient: true, waitMs: geckoCooldownUntil - now() };
+    const wait = deps.reserve ? await deps.reserve(now()) : 0;
+    if (wait > 0) return { ok: false, transient: true, waitMs: wait };
+    let retryAfter: string | null = null;
+    try {
+      const res = await deps.get(url);
+      if (res.status >= 200 && res.status < 300) return { ok: true, body: res.body };
+      if (res.status === 429) {
+        geckoCooldownUntil = now() + spark429CooldownMs(res.retryAfter ?? null);
+        return { ok: false, transient: true, waitMs: geckoCooldownUntil - now() };
+      }
+      if (!isRetryableStatus(res.status)) return { ok: false, transient: false, waitMs: 0 };
+      retryAfter = res.retryAfter ?? null;
+    } catch {
+      // network error or timeout: retryable
+    }
+    const pause = backoffDelay(attempt, retryAfter);
+    if (attempt + 1 >= MAX_ATTEMPTS || now() + pause >= deadline) return { ok: false, transient: true, waitMs: 5_000 };
+    await sleep(pause);
+  }
+  return { ok: false, transient: true, waitMs: 5_000 };
+}
+
+async function fetchFresh(mints: string[], deps: SolSparkDeps): Promise<Map<string, MintResult>> {
+  const now = deps.now ?? Date.now;
+  const deadline = now() + BUDGET_MS;
+  const out = new Map<string, MintResult>();
+  const stale = (mint: string) => seriesCache.get(mint)?.points ?? [];
+  const settle = (mint: string, r: MintResult) => {
+    const before = stale(mint);
+    if (r.points.length >= 2) seriesCache.set(mint, { at: now(), points: r.points });
+    // A real miss with nothing before it is remembered; a stale real series
+    // is kept (and re-tried next ask) rather than blanking a row that drew.
+    else if (!r.transient && before.length < 2) seriesCache.set(mint, { at: now(), points: [] });
+    out.set(mint, r.points.length >= 2 ? r : { ...r, points: before, transient: r.transient && before.length < 2 });
+  };
+
+  // Pool + proven side, batched; a transient lookup failure is retryable for
+  // the whole group, never a remembered "no pool".
+  const pools: Record<string, GeckoPoolRef> = {};
   const missing: string[] = [];
   for (const mint of mints) {
     const hit = poolCache.get(mint);
-    if (hit && now - hit.at < POOL_TTL_MS) out[mint] = hit.value;
+    if (hit && now() - hit.at < POOL_TTL_MS) pools[mint] = hit.value;
     else missing.push(mint);
   }
   for (const group of chunk(missing, 30)) {
-    const payload = await getJsonRetry(`${GECKO}/tokens/multi/${group.map(encodeURIComponent).join(",")}?include=top_pools`, deadline);
-    const found = parseGeckoTopPools(payload);
-    for (const [mint, pool] of Object.entries(found)) {
-      poolCache.set(mint, { at: Date.now(), value: pool });
-      out[mint] = pool;
+    const res = await getJson(`${GECKO}/tokens/multi/${group.map(encodeURIComponent).join(",")}?include=top_pools`, deadline, deps);
+    if (!res.ok) {
+      for (const mint of group) settle(mint, { points: [], transient: res.transient, waitMs: res.waitMs });
+      continue;
+    }
+    const found = parseGeckoTopPools(res.body);
+    for (const mint of group) {
+      const pool = found[mint];
+      if (pool) {
+        poolCache.set(mint, { at: now(), value: pool });
+        pools[mint] = pool;
+      } else settle(mint, { points: [], transient: false, waitMs: 0 }); // answered: no proven pool/side
     }
   }
-  return out;
-}
 
-async function geckoSeries(mints: string[], deadline: number): Promise<Record<string, SparkPoint[]>> {
-  const pools = await topPools(mints, deadline);
-  const withPool = mints.filter((mint) => pools[mint]);
-  const lists = await mapLimited(withPool, GECKO_CONCURRENCY, async (mint) => {
+  const withPool = mints.filter((mint) => pools[mint] && !out.has(mint));
+  await mapLimited(withPool, GECKO_CONCURRENCY, async (mint) => {
     const ref = pools[mint]!;
     // The mint's OWN side of the pool — `base` hardcoded here drew the other coin for quote mints.
-    const payload = await getJsonRetry(
+    const res = await getJson(
       `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
       deadline,
+      deps,
     );
-    return normalizeSpark24h(parseGeckoOhlcv(payload), Date.now());
+    if (!res.ok) return settle(mint, { points: [], transient: res.transient, waitMs: res.waitMs });
+    const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
+    if (points.length >= 2 && deps.store) await deps.store.set(mint, points).catch(() => {});
+    settle(mint, { points, transient: false, waitMs: 0 });
   });
-  const out: Record<string, SparkPoint[]> = {};
-  withPool.forEach((mint, i) => {
-    const points = lists[i];
-    if (points?.length) out[mint] = points; // normalizeSpark24h already enforced the real-data floor
-  });
+  for (const mint of mints) if (!out.has(mint)) settle(mint, { points: [], transient: true, waitMs: 5_000 });
   return out;
 }
 
-async function fetchFresh(mints: string[]): Promise<Record<string, SparkPoint[]>> {
-  const deadline = Date.now() + BUDGET_MS;
-  const out = await geckoSeries(mints, deadline).catch(() => ({}) as Record<string, SparkPoint[]>);
-  const now = Date.now();
-  for (const mint of mints) {
-    const points = out[mint];
-    if (points && points.length >= 2) seriesCache.set(mint, { at: now, value: points });
-    else {
-      // Keep a stale series rather than blanking the row; remember the miss so it is retried after a minute.
-      const stale = seriesCache.get(mint);
-      if (stale?.value.length) out[mint] = stale.value;
-      seriesCache.set(mint, { at: now - (SPARK_TTL_MS - SPARK_MISS_TTL_MS), value: stale?.value ?? [] });
-    }
-  }
-  return out;
-}
-
-/** 24h series for each mint that has one. Fresh cache hits are free; concurrent asks for a mint share one fetch. */
-export async function loadSparklines(mints: string[]): Promise<Record<string, SparkPoint[]>> {
-  const now = Date.now();
-  const out: Record<string, SparkPoint[]> = {};
+/** 24h series per mint that has one, plus when transient blanks are worth re-asking. */
+export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps = defaultDeps): Promise<SolSparkResult> {
+  const now = deps.now ?? Date.now;
+  const sparks: Record<string, SparkPoint[]> = {};
+  let retryMs = 0;
   const waits: Array<Promise<void>> = [];
-  const todo: string[] = [];
+  const take = (mint: string) => (r: MintResult) => {
+    if (r.points.length >= 2) sparks[mint] = r.points;
+    else if (r.transient) retryMs = Math.max(retryMs, r.waitMs, 5_000);
+  };
+  let todo: string[] = [];
   for (const mint of mints) {
     const hit = seriesCache.get(mint);
-    if (hit && now - hit.at < SPARK_TTL_MS) {
-      if (hit.value.length >= 2) out[mint] = hit.value;
+    if (hit && now() - hit.at < (hit.points.length >= 2 ? SOL_SPARK_TTL_MS : MISS_TTL_MS)) {
+      if (hit.points.length >= 2) sparks[mint] = hit.points;
       continue;
     }
     const pending = inflight.get(mint);
-    if (pending) waits.push(pending.then((points) => void (points.length >= 2 && (out[mint] = points))));
+    if (pending) waits.push(pending.then(take(mint)));
     else todo.push(mint);
   }
+  if (todo.length && deps.store) {
+    const shared = await deps.store.get(todo).catch(() => ({} as Record<string, SparkPoint[]>));
+    todo = todo.filter((mint) => {
+      const pts = shared[mint];
+      if (!pts || pts.length < 2) return true;
+      sparks[mint] = pts;
+      seriesCache.set(mint, { at: now(), points: pts });
+      return false;
+    });
+  }
   if (todo.length) {
-    const batch = fetchFresh(todo);
+    const batch = fetchFresh(todo, deps);
     for (const mint of todo) {
-      const one = batch.then((found) => found[mint] ?? []).catch(() => [] as SparkPoint[]);
+      const one = batch.then((found) => found.get(mint) ?? { points: [], transient: true, waitMs: 5_000 }).catch(() => ({ points: [], transient: true, waitMs: 5_000 }));
       inflight.set(mint, one);
       void one.finally(() => inflight.delete(mint));
-      waits.push(one.then((points) => void (points.length >= 2 && (out[mint] = points))));
+      waits.push(one.then(take(mint)));
     }
   }
   await Promise.all(waits);
-  return out;
+  return { sparks, retryMs };
+}
+
+export async function loadSparklines(mints: string[]): Promise<Record<string, SparkPoint[]>> {
+  return (await loadSparklinesDetailed(mints)).sparks;
 }
