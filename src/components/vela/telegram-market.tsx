@@ -43,6 +43,7 @@ import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
+import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address-actions";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
@@ -316,6 +317,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   const [tab, setTab] = useState<MarketTab>("trending");
   const [sort, setSort] = useState<MarketSortKey>("popularity");
   const [query, setQuery] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const openSwap = useVela((s) => s.openSwap);
@@ -373,7 +375,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
   // One search pill, exact behavior both networks: Solana keeps it under
   // its tabs; TON puts it under the TON MARKET divider (Joe, 2026-12-13).
-  const searchBar = (
+  const searchBar = (<>
     <label className={network === "ton" ? "mx-5 mt-3 flex h-12 items-center gap-2.5 rounded-full border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 shadow-[0_6px_22px_-12px_rgba(224,184,106,0.55)] focus-within:border-[#e0b86a]" : "mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent"}>
       <Search className={network === "ton" ? "size-5 shrink-0 text-[#e0b86a]" : "size-4 shrink-0 text-muted"} aria-hidden />
       <input
@@ -386,21 +388,24 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
         spellCheck={false}
         className={network === "ton" ? "min-w-0 flex-1 bg-transparent text-base font-bold text-white outline-none placeholder:font-bold placeholder:text-[#f3e3bd]/70 [&::-webkit-search-cancel-button]:hidden" : "min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"}
       />
+      {network === "ton" ? <PasteAddressButton compact onPaste={(v) => { setPasteError(null); setQuery(v); }} onError={setPasteError} /> : null}
       {query ? (
         <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
           <X className="size-4" />
         </button>
       ) : null}
     </label>
-  );
+    {pasteError ? <p className="mx-5 mt-2 text-sm font-bold text-danger" role="alert">{pasteError}</p> : null}
+  </>);
 
   return (
     <div className="pb-10" data-testid={`telegram-market-${network}`}>
       {!embedded ? (
         <div data-testid="ton-market-header" className="relative mx-5 mt-4 overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 py-3 shadow-[0_8px_28px_-14px_rgba(224,184,106,0.5)]">
-          {/* Soft gold glow only: the old portal arches sat above the card,
-              so with the GRAM chip hidden just stray vertical lines showed. */}
-          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(180px_90px_at_88%_50%,rgba(224,184,106,0.16),transparent_70%)]" />
+          {/* Existing original engraved Market art, darkened hard on the
+              wording side. If the art fails, the dark card and words remain. */}
+          <img src="/banners/market.webp" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-[78%_50%] opacity-70" />
+          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.97)_0%,rgba(10,8,5,0.88)_48%,rgba(10,8,5,0.38)_100%)]" />
           <div className="relative flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-[28px] leading-none font-black tracking-[0.08em] text-white">MARKET</h1>
@@ -573,7 +578,7 @@ function JettonSheet({ coin, onClose, holdings, onSendUsdt, gramBalance, onTrade
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-xl font-semibold">{coin.name} <span className="text-sm font-bold text-[#e0b86a]">{coin.symbol}</span></h2>
-            <p className="truncate font-mono text-[10px] text-muted">{coin.address}</p>
+            {coin.address ? <div className="mt-1 flex items-center gap-2"><p className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted">{coin.address}</p><CopyAddressButton address={coin.address} label="coin contract" /></div> : null}
           </div>
         </div>
         {direction && tradeId ? (
@@ -746,6 +751,7 @@ export function TonHomeMarket({
   onTradeDone?: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const [near, setNear] = useState(false);
@@ -804,6 +810,7 @@ export function TonHomeMarket({
           spellCheck={false}
           className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
         />
+        <PasteAddressButton compact onPaste={(v) => { setPasteError(null); setQuery(v); }} onError={setPasteError} />
         {query ? (
           <button
             type="button"
@@ -815,6 +822,7 @@ export function TonHomeMarket({
           </button>
         ) : null}
       </label>
+      {pasteError ? <p className="mt-2 text-sm font-bold text-danger" role="alert">{pasteError}</p> : null}
 
       {loading && !feed?.coins.length ? (
         <ul className="mt-3" aria-label="Loading markets">

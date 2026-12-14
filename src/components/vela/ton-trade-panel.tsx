@@ -11,12 +11,14 @@
  * nothing here is called safe or audited. TON Connect DEX swaps for apps
  * stay refused. */
 import { useState } from "react";
+import { ArrowUpDown } from "lucide-react";
+import { CopyAddressButton } from "@/components/vela/address-actions";
 import { mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { parseTonAmount } from "@/lib/vela/ton-send";
 import { formatTon } from "@/lib/vela/ton-parse";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
 import {
-  DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, tradableJetton,
+  DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, tradableJetton,
   type DedustDirection, type TradableJetton, type TradableJettonId,
 } from "@/lib/vela/mainnet-core";
 import { executeDedustTrade, prepareDedustTrade, type PreparedTrade } from "@/lib/vela/ton-trade-client";
@@ -73,7 +75,10 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   const PHASE_TEXT = phaseText(venue);
   const [direction, setDirection] = useState<DedustDirection>(initialDirection ?? "TON_TO_JETTON");
   const [amount, setAmount] = useState("");
-  const [slippageBps, setSlippageBps] = useState(50);
+  // Auto is a fixed, disclosed 0.5% tolerance: pool price impact is already
+  // inside the exact quote, and reserves cannot predict movement after it.
+  // The exact minimum is calculated from that quote; never widened to pass.
+  const slippageBps = DEDUST_SLIPPAGE_DEFAULT_BPS;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [review, setReview] = useState<PreparedTrade | null>(null);
@@ -129,15 +134,15 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           <div><dt className="text-xs text-muted">Estimated receive</dt><dd className="font-semibold">{fmtOut(e, review.direction, q.amountOut)}</dd></div>
           <div><dt className="text-xs text-muted">Minimum receive (on-chain limit)</dt><dd>{fmtOut(e, review.direction, q.minimumOut)} — below this, {venue} rejects it.</dd></div>
           {"venue" in q && q.venue === "stonfi" ? (<>
-            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{((q.lpFeeBps + q.protocolFeeBps) / 100).toFixed(2)}% pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
+            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{((q.lpFeeBps + q.protocolFeeBps) / 100).toFixed(2)}% pool fee, price impact {impact(q.priceImpactBps)}, Auto slippage {(review.slippageBps / 100).toFixed(1)}% max.</dd></div>
             <div><dt className="text-xs text-muted">SolPortal fee</dt><dd>0.5% ({fmtOut(e, review.direction, q.solportalFee)}), already taken out of the estimate above. It accrues in a STON.fi vault for later withdrawal.</dd></div>
           </>) : (
-            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, slippage {(review.slippageBps / 100).toFixed(1)}%.</dd></div>
+            <div><dt className="text-xs text-muted">Pool fee and price impact</dt><dd>{fmtIn(e, review.direction, q.tradeFee)} pool fee, price impact {impact(q.priceImpactBps)}, Auto slippage {(review.slippageBps / 100).toFixed(1)}% max.</dd></div>
           )}
           {gramWords ? <div><dt className="text-xs text-muted">SolPortal fee</dt><dd>$0 — DeDust pays SolPortal nothing on this trade.</dd></div> : null}
           <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? (e.venue === "stonfi" ? "0.31 GRAM" : "0.25 GRAM") : "0.3 GRAM"} for {venue} gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
           <div><dt className="text-xs text-muted">Where</dt><dd>Pinned {venue} GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
-          <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="font-mono text-[10px] break-all">{e.master}</dd></div>
+          <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="flex items-start gap-2"><span className="min-w-0 flex-1 font-mono text-[10px] break-all">{e.master}</span><CopyAddressButton address={e.master} label="coin contract" /></dd></div>
           <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
         </dl>
         {review.direction === "TON_TO_JETTON" ? <RiskNote entry={e} /> : null}
@@ -147,13 +152,11 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
       </div>
     );
   }
-  const toggle = (active: boolean) =>
-    `h-10 flex-1 rounded-control border text-sm font-black tabular-nums ${active ? "border-[#e0b86a]/70 bg-[#e0b86a]/15 text-fg" : "border-line bg-surface text-muted"}`;
   const buying = direction === "TON_TO_JETTON";
   const quick = tradeQuickAmounts({ entry, direction, gramBalance, holdingUnits });
   const held = holdingUnits && /^\d{1,40}$/.test(holdingUnits) && BigInt(holdingUnits) > 0n ? fmtJetton(entry, holdingUnits) : null;
   const capError = tradeCapError(entry, direction, keypadAmount(amount));
-  const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); };
+  const switchTo = (next: DedustDirection) => { setDirection(next); setAmount(""); setError(null); setReview(null); };
   return (
     <div className="pb-2" data-testid="ton-trade-form">
       {embedded ? null : <h2 className="text-lg font-semibold">Trade GRAM ↔ {entry.symbol}</h2>}
@@ -192,7 +195,12 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           <span className="shrink-0 rounded-full border border-[#e0b86a]/50 px-3 py-1 text-sm font-black text-[#e0b86a]">{buying ? "GRAM" : entry.symbol}</span>
         </div>
       </div>
-      <div className="mt-2 rounded-card border border-line bg-surface px-4 py-2.5">
+      <div className="relative z-10 -my-1 flex justify-center">
+        <button type="button" data-testid="ton-trade-flip" aria-label={`Swap direction: sell ${buying ? entry.symbol : "GRAM"} and buy ${buying ? "GRAM" : entry.symbol}`} onClick={() => switchTo(buying ? "JETTON_TO_TON" : "TON_TO_JETTON")} className="grid size-11 place-items-center rounded-full border-2 border-[#f1d08e]/80 bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-black shadow-[0_6px_18px_rgba(0,0,0,0.45),inset_0_1px_0_rgb(255_255_255/0.35)] active:scale-95">
+          <ArrowUpDown className="size-5" aria-hidden />
+        </button>
+      </div>
+      <div className="rounded-card border border-line bg-surface px-4 py-2.5">
         <div className="flex items-baseline justify-between gap-2">
           <span className="text-[11px] font-bold tracking-widest text-muted uppercase">Buy</span>
           {!buying && gramBalance ? <span className="truncate text-xs tabular-nums text-muted">Balance {gramBalance} GRAM</span>
@@ -226,13 +234,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.{gramWords ? " SolPortal fee $0." : ""}
       </p>
       {buying ? <RiskNote entry={entry} /> : null}
-      <div className="mt-2 flex items-center gap-2">
-        <span className="text-xs text-muted">Slippage limit</span>
-        <div className="flex flex-1 gap-2" role="group" aria-label="Slippage limit">
-          <button type="button" className={toggle(slippageBps === 50)} onClick={() => setSlippageBps(50)}>0.5%</button>
-          <button type="button" className={toggle(slippageBps === 100)} onClick={() => setSlippageBps(100)}>1%</button>
-        </div>
-      </div>
+      <p className="mt-2 text-xs text-muted" data-testid="ton-trade-auto-slippage"><strong className="text-[#e0b86a]">Auto slippage · 0.5% max.</strong> Price impact is already in the pool quote; your exact minimum received is calculated from it and shown before you confirm.</p>
       {/* Solid bar with a fade above it: the cap/risk/slippage lines scroll
           under this footer, and a hard edge sliced their descenders off
           mid-line on iPhone (commas read as periods). */}

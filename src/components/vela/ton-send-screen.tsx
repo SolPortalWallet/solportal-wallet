@@ -44,6 +44,7 @@ import { tonSendLocks } from "@/lib/vela/ton-send-lock";
 import { AmountKeypad } from "@/components/vela/amount-keypad";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { TonContactLabel, TonContactPicker } from "@/components/vela/ton-contacts";
+import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address-actions";
 
 /** The real, existing clients. Tests drive the same controller with mocks (ton-send-flow.test.ts). */
 const REAL_DEPS: SendDeps = {
@@ -151,6 +152,7 @@ function Frame({ title, onBack, backLabel, children, footer, backDisabled = fals
 }
 
 function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPrice, onDone, onClose }: TonSendScreenProps & { from: string }) {
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [stored, dispatch] = useReducer(sendReducer, undefined, () => initialSendState(from, initialAsset, lockOpen(REAL_DEPS.lock.read(from))));
   // A wallet switch resets recipient, amount, review, result and error, and opens on that
   // wallet's persisted unknown-send lock if it has one. The render below never shows the old
@@ -231,7 +233,7 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
           <dl className={`mt-3 space-y-4 rounded-card p-5 text-[15px] leading-relaxed ${gold}`}>
             <div>
               <dt className={fieldLabel}>To (full address)</dt>
-              <dd><TonContactLabel address={p.to} /><span className="mt-1.5 block rounded-control border border-[#e0b86a]/35 bg-black/50 px-3 py-2.5 font-mono text-[13px] leading-relaxed break-all select-all" data-testid="ton-send-review-address">{p.to}</span></dd>
+              <dd><TonContactLabel address={p.to} /><span className="mt-1.5 block rounded-control border border-[#e0b86a]/35 bg-black/50 px-3 py-2.5 font-mono text-[13px] leading-relaxed break-all select-all" data-testid="ton-send-review-address">{p.to}</span><CopyAddressButton address={p.to} label="recipient address" className="mt-2" /></dd>
             </div>
             {p.comment ? <div><dt className={fieldLabel}>Comment (public)</dt><dd className="break-words">{p.comment}</dd></div> : null}
             {review.asset === "GRAM"
@@ -329,10 +331,11 @@ function SendFlow({ from, initialAsset = "GRAM", gramBalance, usdtUnits, usdPric
         {asset === "USDT" && gas === "short" ? <Warn testId="ton-send-gas-short">{USDT_GAS_MESSAGE}</Warn> : null}
         {block ? <Warn testId="ton-send-in-flight-warning">{block}</Warn> : null}
 
-        <label className={`mt-5 ${fieldLabel}`} htmlFor="ton-send-to">Recipient&apos;s TON address</label>
+        <div className="mt-5 flex items-center justify-between gap-3"><label className={fieldLabel} htmlFor="ton-send-to">Recipient&apos;s TON address</label><PasteAddressButton onPaste={(v) => { setPasteError(null); dispatch({ type: "to", value: v }); }} onError={setPasteError} /></div>
         <textarea id="ton-send-to" rows={2} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={s.to}
           onChange={(e) => dispatch({ type: "to", value: e.target.value })} placeholder="UQ… or EQ…"
           className={`mt-2 resize-none py-3 font-mono break-all ${field}`} />
+        {pasteError ? <p className="mt-2 text-sm font-bold text-danger" role="alert">{pasteError}</p> : null}
         {recipient.ok ? <TonContactLabel address={recipient.address} /> : null}
         {!recipient.ok && recipient.error ? <p className="mt-2 text-sm leading-relaxed font-bold text-danger" role="alert" data-testid="ton-send-to-error">{recipient.error}</p> : null}
         <TonContactPicker onPick={(address) => dispatch({ type: "to", value: address })} />

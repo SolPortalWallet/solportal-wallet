@@ -47,6 +47,7 @@ import { QrSvg } from "@/components/vela/mainnet-receive";
 import { checkExternalSender, checkExternalXchainOrder, externalDepositUsable, localSwapNeedsTracking, singleFlight, solanaPayDepositUrl } from "@/lib/vela/external-xchain-pay";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
+import { PasteAddressButton } from "@/components/vela/address-actions";
 
 /** The wallet's own address on a target's network, from its recovery phrase. */
 function ownAddressFor(chain: XchainChainId, a: MultichainAddresses | null): string | null {
@@ -166,6 +167,7 @@ export function SolToGramPanel({
   const [payExternal, setPayExternal] = useState(false);
   const [sender, setSender] = useState("");
   const [senderAck, setSenderAck] = useState(false);
+  const [pasteError, setPasteError] = useState<string | null>(null);
   /** A creation call that got no answer may still have made an order: never auto-retry it. */
   const [creationUnknown, setCreationUnknown] = useState(false);
   const externalFlight = useRef(singleFlight<void>());
@@ -688,12 +690,14 @@ export function SolToGramPanel({
           {quote ? <QuoteRows quote={quote} sym={sym} /> : null}
 
           <Field label={`Your ${net.name} address`}>
+            {tonOnly ? <span className="mb-2 flex justify-end"><PasteAddressButton onPaste={(v) => { setPasteError(null); setAck(false); setRecipient(v); }} onError={setPasteError} /></span> : null}
             {tonOnly ? (
               <textarea value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none scroll-mb-36 rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
             ) : (
               <input value={recipient} onChange={(e) => setRecipient(e.target.value)} placeholder={net.placeholder} autoCapitalize="none" autoCorrect="off" spellCheck={false} className={`${inputCls} font-mono text-[14px]`} />
             )}
           </Field>
+          {pasteError ? <p className="mt-1.5 text-xs text-danger" role="alert">{pasteError}</p> : null}
           {recipientCheck && !recipientCheck.ok ? <p className="mt-1.5 text-xs text-danger">{recipientCheck.error}</p> : null}
           {isOwn ? <p className="mt-1.5 text-xs text-emerald-300">This wallet's own {net.name} address, from your recovery phrase.</p> : null}
           {!own && !recipient.trim() ? (
@@ -730,6 +734,7 @@ export function SolToGramPanel({
           {external ? (
             <>
               <Field label="Sending wallet address — refunds go here">
+                <span className="mb-2 flex justify-end"><PasteAddressButton onPaste={(v) => { setPasteError(null); setSender(v); setSenderAck(false); }} onError={setPasteError} /></span>
                 <textarea value={sender} onChange={(e) => { setSender(e.target.value); setSenderAck(false); }} placeholder="Public Solana address" autoCapitalize="none" autoCorrect="off" spellCheck={false} rows={2} className="w-full resize-none scroll-mb-36 rounded-2xl border border-[#e0b86a]/35 bg-black/45 px-3.5 py-3 font-mono text-xs leading-relaxed break-all outline-none focus:border-[#e0b86a]" />
               </Field>
               {sender.trim() && !senderCheck.ok ? <p className="mt-1.5 text-xs text-danger">{senderCheck.error}</p> : null}
