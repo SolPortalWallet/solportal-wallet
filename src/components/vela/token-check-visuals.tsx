@@ -295,9 +295,9 @@ export function TokenCheckVisuals({
   includeTrapMap?: boolean;
 }) {
   const insights = useMemo(() => tokenCheckInsights(result.data, now), [result.data, now]);
-  const { flow, pools, whale, biggest } = insights;
+  const { flow, pools, whale, biggest, exitPool } = insights;
   const [sell, setSell] = useState(500);
-  const exit = biggest?.liquidityUsd ? estimatedExit(biggest.liquidityUsd, sell) : null;
+  const exit = exitPool?.liquidityUsd ? estimatedExit(exitPool.liquidityUsd, sell) : null;
   const exitTone = !exit ? "text-muted" : exit.priceDropPct < 2 ? "text-emerald-300" : exit.priceDropPct < 10 ? "text-accent" : exit.priceDropPct < 30 ? "text-amber-300" : "text-danger";
   const exitHex = !exit ? "#8d8577" : exit.priceDropPct < 2 ? "#5ee0a0" : exit.priceDropPct < 10 ? "#e0b86a" : exit.priceDropPct < 30 ? "#f5c451" : "#ff6b4a";
   const exitLabel = !exit ? "Cannot estimate" : exit.priceDropPct < 2 ? "Wide exit" : exit.priceDropPct < 10 ? "Noticeable squeeze" : exit.priceDropPct < 30 ? "Hard exit" : "Trap door";
@@ -308,7 +308,7 @@ export function TokenCheckVisuals({
     <div className={compact ? "space-y-4" : "space-y-5 sm:space-y-6"}>
       {includeTrapMap ? <TrapMapInstrument result={result} now={now} compact={compact} /> : null}
 
-      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={biggest?.liquidityUsd ? `Exit Check uses the biggest pool retained after the reserve filter (${usdShort(biggest.liquidityUsd)}${biggest.dex ? ` on ${biggest.dex}` : ""}), not all pools added together.` : "No pool liquidity was retained after the reserve filter."}>
+      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={exitPool?.liquidityUsd ? `Exit Check uses the biggest simple pool retained after the reserve filter (${usdShort(exitPool.liquidityUsd)}${exitPool.dex ? ` on ${exitPool.dex}` : ""}), not all pools added together.` : biggest ? "No known simple pool was retained. A concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown." : "No pool liquidity was retained after the reserve filter."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
@@ -365,7 +365,7 @@ export function TokenCheckVisuals({
                 </div>
               ))}
             </div>
-            {biggest ? <PoolLinks address={biggest.address} /> : null}
+            {exitPool ? <PoolLinks address={exitPool.address} /> : null}
             <p className="mt-3 text-[11px] leading-relaxed text-pretty text-muted">Rough simple-pool math before fees. Real routing, concentrated liquidity, other traders and a changing pool can make the result better or worse.</p>
           </>
         ) : <p className="text-sm text-muted">Token Check cannot estimate an exit without a usable pool. That is not a green light.</p>}
@@ -411,8 +411,8 @@ export function TokenCheckVisuals({
                   {flow.sellUsd !== null ? <span className="text-[13px] font-bold text-muted tabular-nums">{usdShort(flow.sellUsd)}</span> : null}
                 </span>
               </div>
-              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.volume24hUsd !== null ? ` Pools retained after the reserve filter traded ${usdShort(flow.volume24hUsd)} in 24h.` : ""}</p>
-              {biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null}
+              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.source === "recent-trades" && flow.volume24hUsd !== null ? ` Separate 24h scope: pools retained after the reserve filter traded ${usdShort(flow.volume24hUsd)}${flow.buys24h !== null && flow.sells24h !== null ? ` (${flow.buys24h.toLocaleString("en-US")} buys / ${flow.sells24h.toLocaleString("en-US")} sells)` : ""}.` : ""}</p>
+              {flow.source !== "recent-trades" || result.data.trades?.source === "pool" ? (biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null) : null}
             </>
           ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
@@ -427,7 +427,7 @@ export function TokenCheckVisuals({
             {[
               { label: "Largest holder", value: whale.largestPct === null ? "—" : pctText(whale.largestPct) },
               { label: "Top 10 hold", value: whale.top10Pct === null ? "—" : pctText(whale.top10Pct) },
-              { label: "Biggest pool", value: biggest?.liquidityUsd ? usdShort(biggest.liquidityUsd) : "—" },
+              { label: "Biggest retained pool", value: biggest?.liquidityUsd ? usdShort(biggest.liquidityUsd) : "—" },
             ].map((x) => (
               <div key={x.label} className="tc-stat min-w-0 px-3 py-3 text-center">
                 <p className="text-[22px] leading-none font-bold tabular-nums">{x.value}</p>
@@ -486,7 +486,7 @@ export function TokenCheckVisuals({
         {pools.excludedPools ? (
           <p className="tc-stat mt-3 px-3.5 py-2.5 text-[11px] leading-snug text-pretty text-muted">
             <span aria-hidden className="mr-1.5 inline-block size-1.5 rotate-45 bg-accent/80 align-middle" />
-            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, or unsupported by 24h trading).
+            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve).
           </p>
         ) : null}
       </Section> : null}

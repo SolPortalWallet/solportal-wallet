@@ -26,6 +26,14 @@ export type TokenCheckPool = {
   buys24h: number | null;
   sells24h: number | null;
   priceChange24hPct: number | null;
+  /** Three-state venue class. Unknown never feeds simple-pool math. */
+  poolKind?: "concentrated" | "simple" | "unknown";
+  /**
+   * Both pool tokens have a CoinGecko coin id (or are an exact known SOL/USDC/USDT mint).
+   * Identity only: the pool payload has no side balances, so this never proves depth.
+   */
+  bothTokensCoinGeckoListed?: boolean;
+  counterpartyMint?: string | null;
 };
 
 export type TokenCheckHolder = { address: string; label: string | null; pct: number };
@@ -121,6 +129,30 @@ export type TokenCheckResponse = {
  * so a fake "USDC" gets nothing from it.
  */
 export const OFFICIAL_USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+/** Exact mints whose identity needs no CoinGecko coin id in the pool row. Never symbols. */
+export const TOKEN_CHECK_KNOWN_MINTS = new Set([
+  "So11111111111111111111111111111111111111112",
+  OFFICIAL_USDC_MINT,
+  "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+]);
+
+/**
+ * Venue class from the provider dex id/name (Solana dex list checked 2026-12-13:
+ * plain `meteora` is the DLMM venue; Byreal, PancakeSwap V3 and DeFiTuna are
+ * concentrated too). Only known constant-product venues are "simple"; bonding
+ * curves, order books, missing and unknown venues stay unknown and never feed
+ * simple-pool exit math.
+ */
+const CONCENTRATED_DEX_IDS = new Set(["raydium-clmm", "orca", "meteora", "meteora-dlmm-pro", "saros-dlmm", "byreal", "pancakeswap-v3-solana", "defituna"]);
+const SIMPLE_DEX_IDS = new Set(["raydium", "pumpswap", "saros-amm"]);
+export function tokenCheckPoolKind(dexId: string | null, dexName: string | null): "concentrated" | "simple" | "unknown" {
+  const id = (dexId ?? "").toLowerCase();
+  if (CONCENTRATED_DEX_IDS.has(id)) return "concentrated";
+  if (SIMPLE_DEX_IDS.has(id)) return "simple";
+  const name = (dexName ?? "").trim();
+  if (/^(?:meteora|orca|byreal|defituna)$/i.test(name) || /(?:^|[^a-z])(?:clmm|dlmm)(?:[^a-z]|$)|whirlpool|concentrated|pancakeswap v3/i.test(name)) return "concentrated";
+  return "unknown";
+}
 export const isOfficialUsdc = (d: TokenCheckData): boolean => d.address === OFFICIAL_USDC_MINT;
 
 /**
@@ -219,15 +251,30 @@ export function estimatedPriceMovePct(liquidityUsd: number, buyUsd = EXAMPLE_BUY
  * unsupported reserves; it does not prove a retained pool is genuine. User copy
  * therefore says "retained after the reserve filter", never "credible".
  * Jetton Check reuses the same floors for TON pools.
+ *
+ * Concentrated liquidity gets one harder rule (seen live 2026-12-13: a 16-hour
+ * NBR/USDC CLMM read $236M on about $3M / 62 trades, while public sources put it
+ * under $10K). CoinGecko's pool row carries only total `reserve_in_usd` — no side
+ * balances and no in-range depth — so a one-sided or out-of-range deposit of an
+ * unlisted token, valued at the pool's own price, can invent the reserve, and
+ * manufactured volume must not vouch for it. A concentrated reserve of $100K+ is
+ * therefore credited only when both tokens are CoinGecko-listed (or exact known
+ * SOL/USDC/USDT mints), at any volume or trade count. One thin unlisted
+ * concentrated pool stays visible and warned (selection below keeps only the
+ * largest, so many sub-$100K spoofs cannot aggregate into deep liquidity), and
+ * no flagged concentrated total feeds simple-pool exit math.
  */
 export function isReserveSupportedByTrading(pool: {
   liquidityUsd: number | null;
   volume24hUsd: number | null;
   buys24h?: number | null;
   sells24h?: number | null;
+  poolKind?: TokenCheckPool["poolKind"];
+  bothTokensCoinGeckoListed?: boolean;
 }): boolean {
   const reserve = pool.liquidityUsd;
   if (reserve === null || !Number.isFinite(reserve) || reserve <= 0) return false;
+  if (pool.poolKind === "concentrated" && !pool.bothTokensCoinGeckoListed && reserve >= 100_000) return false;
   const volume = pool.volume24hUsd !== null && Number.isFinite(pool.volume24hUsd) && pool.volume24hUsd >= 0 ? pool.volume24hUsd : null;
   if (volume === null) return false;
   if (reserve < 100_000) return true;
@@ -268,6 +315,12 @@ export function crediblePoolSelection(pools: TokenCheckPool[]): CrediblePoolSele
     if (address && isReserveSupportedByTrading(pool)) credible.push(pool);
     else excluded.push(pool);
   }
+  const thinUnlisted = credible.filter((p) => p.poolKind === "concentrated" && !p.bothTokensCoinGeckoListed);
+  if (thinUnlisted.length > 1) {
+    const keep = [...thinUnlisted].sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0))[0];
+    for (const p of thinUnlisted) if (p !== keep) excluded.push(p);
+    return { credible: credible.filter((p) => !thinUnlisted.includes(p) || p === keep), excluded, duplicates };
+  }
   return { credible, excluded, duplicates };
 }
 
@@ -279,6 +332,11 @@ export function totalLiquidity(pools: TokenCheckPool[]): number | null {
 /** The deepest pool retained after the reserve filter: the pool a single unrouted trade would most plausibly use. */
 export function biggestPool(pools: TokenCheckPool[]): TokenCheckPool | null {
   return crediblePoolSelection(pools).credible.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!)[0] ?? null;
+}
+
+/** Biggest retained simple (non-concentrated) pool: the only pool Exit Check math may use. */
+export function biggestSimplePool(pools: TokenCheckPool[]): TokenCheckPool | null {
+  return crediblePoolSelection(pools).credible.filter((p) => p.poolKind === "simple" && p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!)[0] ?? null;
 }
 
 export type ExitEstimate = { sellUsd: number; proceedsUsd: number; priceDropPct: number; shortfallPct: number };
@@ -401,19 +459,23 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const { credible: pools, excluded: excludedPools } = crediblePoolSelection(d.pools);
   const liq = totalLiquidity(pools);
   const biggest = biggestPool(pools);
-  const excludedText = excludedPools.length ? ` Excluded ${excludedPools.length} pool reserve${excludedPools.length === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, or unsupported by 24h trading).` : "";
+  const excludedText = excludedPools.length ? ` Excluded ${excludedPools.length} pool reserve${excludedPools.length === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve).` : "";
   if (d.pools.length === 0) {
     add("liquidity", "danger", "No trading pool found", `CoinGecko lists no pool for ${name}. You may not be able to sell it later.`);
   } else if (liq !== null && biggest?.liquidityUsd) {
-    const move = estimatedPriceMovePct(biggest.liquidityUsd);
-    const moveText = move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
+    const simple = biggestSimplePool(pools);
+    const move = simple?.liquidityUsd ? estimatedPriceMovePct(simple.liquidityUsd) : null;
+    const moveText = move === null ? null : move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
     const poolText = `The biggest pool retained after the reserve filter has ${usdShort(biggest.liquidityUsd)}`;
+    const exitText = simple?.liquidityUsd
+      ? `Exit Check below uses the biggest simple pool (${usdShort(simple.liquidityUsd)}), not every pool added together.`
+      : "No known simple pool was retained, and a concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown.";
     if (liq < LIQUIDITY_DANGER_USD) {
-      add("liquidity", "danger", `Only ${usdShort(liq)} of liquidity`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}, and selling later can be just as hard.${excludedText}`);
+      add("liquidity", "danger", `Only ${usdShort(liq)} of liquidity`, `${poolText}. ${moveText ? `In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price in the biggest simple pool ${moveText}, and selling later can be just as hard.` : exitText}${excludedText}`);
     } else if (liq < LIQUIDITY_WARN_USD) {
-      add("liquidity", "warn", `Thin liquidity: ${usdShort(liq)}`, `${poolText}. In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price there ${moveText}. Keep trades small.${excludedText}`);
+      add("liquidity", "warn", `Thin liquidity: ${usdShort(liq)}`, `${poolText}. ${moveText ? `In simple pool math, a $${EXAMPLE_BUY_USD} buy could move the price in the biggest simple pool ${moveText}.` : exitText} Keep trades small.${excludedText}`);
     } else {
-      add("liquidity", "good", `Liquidity retained after the reserve filter: ${usdShort(liq)}`, `${poolText}. Exit Check below uses that pool, not every pool added together.${excludedText}`);
+      add("liquidity", "good", `Liquidity retained after the reserve filter: ${usdShort(liq)}`, `${poolText}. ${exitText}${excludedText}`);
     }
     const share = (biggest.liquidityUsd / liq) * 100;
     if (share >= ONE_POOL_WARN_PCT && liq < 500_000 && !(listed && liq >= DEEP_LISTED_USD)) {
@@ -431,7 +493,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
       }
     }
   } else if (excludedPools.length) {
-    add("liquidity", "warn", "Pool depth could not be verified", `CoinGecko returned pools, but none had a positive reserve supported by known 24h trading.${excludedText} Token Check will not use them for an exit estimate.`);
+    add("liquidity", "warn", "Pool depth could not be verified", `CoinGecko returned pools, but none passed the reserve filter.${excludedText} Token Check will not use them for an exit estimate.`);
   }
 
   // Mint / freeze authority (who can create more tokens or freeze balances).
