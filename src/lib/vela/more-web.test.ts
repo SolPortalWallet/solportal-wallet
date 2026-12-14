@@ -41,12 +41,12 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.equal(count(root, "onClick={resetWallet}"), 1);
   });
 
-  it("groups Tools, Wallet, Earn & Buy, Help, then Settings & security", () => {
-    const order = ['title="Tools" emphasis', 'title="Wallet" emphasis', 'title="Earn & Buy" emphasis', 'title="Help"', 'title="Settings & security"'];
+  it("groups Solana tool cards, Wallet, Earn & Buy, Tools for TON, Help, then Settings & security", () => {
+    const order = ['aria-label="Solana tools"', 'title="Wallet" emphasis', 'title="Earn & Buy" emphasis', 'title="Tools for TON" emphasis', 'title="Help"', 'title="Settings & security"'];
     const at = order.map((x) => root.indexOf(x));
     assert.ok(at.every((x) => x >= 0), order.join(", "));
     assert.deepEqual([...at].sort((a, b) => a - b), at);
-    const tools = between('title="Tools"', 'title="Wallet"');
+    const tools = between('aria-label="Solana tools"', 'title="Wallet"');
     for (const t of ["Wallet X-ray", "Token Check", "Survival Radar", "Wallet Wrapped 2026", "Incinerator for Phantom & Solflare"])
       assert.ok(tools.includes(`title="${t}"`), t);
     const wallet = between('title="Wallet"', 'title="Earn & Buy"');
@@ -81,6 +81,27 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.match(ui, /"truncate text-muted"/);
     assert.match(ui, /"leading-snug font-medium text-fg\/70"/);
     assert.match(ui, /createContext\(false\)/);
+  });
+
+  it("mirrors TON More: skinned profile and engraved Solana cards, emblems never stretched", () => {
+    assert.equal(root.match(/\bskinned\n/g)?.length, 2);
+    assert.match(root, /grid grid-cols-2 gap-3[\s\S]*?SolanaToolCard/);
+    const card = more.slice(more.indexOf("function SolanaToolCard"), more.indexOf("function TonToolCard"));
+    assert.match(card, /aspect-\[5\/6\]/);
+    assert.match(card, /size-\[4\.5rem\]/); // 128/192px emblems at emblem size
+    assert.match(card, /image\.failed/);
+    assert.match(card, /col-span-2/); // long Incinerator title gets the wide card
+  });
+
+  it("puts only the existing read-only TON routes secondary on web", () => {
+    const ton = between('title="Tools for TON"', 'title="Help"');
+    for (const t of ["TON X-ray", "Jetton Check", "TON Collectibles"]) assert.ok(ton.includes(`title="${t}"`), t);
+    assert.ok(ton.includes("Gift Check, read-only"));
+    assert.match(root, /\{!telegram && \(show\.tonXray \|\| show\.jettonCheck \|\| show\.tonNfts\) \? \(/);
+    // No contacts (Telegram-only route), Connect, signing or marketplace on web.
+    assert.doesNotMatch(ton, /TON contacts|ton-connect|TON Connect|marketplace|\bsigning\b/i);
+    for (const route of ["ton-xray", "jetton-check", "ton-nfts"])
+      assert.ok(readFileSync(new URL(`../../routes/${route}.tsx`, import.meta.url), "utf8").length > 0, route);
   });
 
   it("adds no fetch, tracking or storage to More root", () => {
