@@ -170,6 +170,7 @@ export const TONCENTER_COST = {
   retry: 1,
   jettonCheck: 2,
   nfts: 1,
+  giftCheck: 5, // item row, get_nft_data, address-by-index, royalty_params, collection data; no retries
   tonXrayCore: 2, // account + jetton wallets, 0 retries
   tonXrayActivity: 1, // tap-only
   gramStaking: 6, // pool+master accounts, pool data, wallet derive+account+data; zero retries

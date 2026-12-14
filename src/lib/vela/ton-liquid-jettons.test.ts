@@ -495,6 +495,7 @@ describe("client, balance action, market", () => {
       ["./dedust-quote.server.ts", ["dedustQuoteWarm", "dedustQuoteCold", "retry"]],
       ["./stonfi-quote.server.ts", ["stonfiQuote", "retry"]],
       ["./ton-xray.server.ts", ["tonXrayCore", "tonXrayActivity"]],
+      ["./ton-gift-check.server.ts", ["giftCheck"]],
     ] as const) {
       const src = readFileSync(new URL(file, import.meta.url), "utf8");
       for (const n of names) assert.match(src, new RegExp(`TONCENTER_COST\\.${n}\\b`), `${file} charges ${n}`);

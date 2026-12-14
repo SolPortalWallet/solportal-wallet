@@ -4,7 +4,7 @@ import { TonNftsView } from "@/components/vela/ton-nfts-view";
 export const Route = createFileRoute("/ton-nfts")({
   head: () => ({ meta: [
     { title: "TON Collectibles · SolPortal" },
-    { name: "description", content: "Read-only TON NFTs with collections and spam flags. No send, sell or signing." },
+    { name: "description", content: "Read-only TON NFTs and a gift item check. No buy, sell, transfer, or signing." },
   ] }),
   component: TonNftsView,
 });
