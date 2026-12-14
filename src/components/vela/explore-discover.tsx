@@ -5,6 +5,8 @@ import { dappById } from "@/lib/vela/dapps";
 import { DISCOVER_TABS, appsForTab, discoverAppForDapp, type DiscoverApp, type DiscoverTab } from "@/lib/vela/discover";
 import { useVela } from "@/lib/vela/store";
 import { AppLogo, SectionHeader } from "@/components/vela/explore-ui";
+import { hostOf } from "@/lib/vela/explore-search";
+import { engravedGoldCard } from "@/components/vela/ui";
 
 function openApp(app: DiscoverApp) {
   const state = useVela.getState();
@@ -19,6 +21,7 @@ export function AppRow({ app }: { app: DiscoverApp }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-semibold">{app.name}</span>
         <span className="block truncate text-xs text-muted">{app.tagline}</span>
+        <span className="block truncate font-mono text-[10px] text-muted">{hostOf(app.url) ?? "external site"}</span>
       </span>
       <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
     </button>
@@ -44,13 +47,14 @@ export function Discover() {
                 setTab(item);
                 setAll(false);
               }}
-              className={`h-8 min-w-0 rounded-full px-0.5 text-[12px] font-medium tracking-tight transition ${tab === item ? "bg-surface-2 text-fg shadow-[inset_0_0_0_1px_rgb(224_184_106/0.5)]" : "text-muted"}`}
+              className={`h-11 min-w-0 rounded-full px-0.5 text-[12px] font-medium tracking-tight transition ${tab === item ? "bg-surface-2 text-fg shadow-[inset_0_0_0_1px_rgb(224_184_106/0.5)]" : "text-muted"}`}
             >
               {item}
             </button>
           ))}
       </div>
-      <div className="mt-3 rounded-card border border-line bg-surface">
+      <p className="mt-1 text-xs text-muted">External sites. Not partners.</p>
+      <div className={`${engravedGoldCard} mt-3`}>
         <ul className="divide-y divide-line">
           {shown.map((app) => (
             <li key={app.id}>

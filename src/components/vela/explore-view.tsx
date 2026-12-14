@@ -17,27 +17,38 @@ import { AppRow, Discover, Recents } from "@/components/vela/explore-discover";
 import { NewsSection } from "@/components/vela/news-section";
 import { LearnCard } from "@/components/vela/explore-learn";
 import { CoinImage, SectionHeader } from "@/components/vela/explore-ui";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
+import { solMarketBalanceForWallet } from "@/lib/telegram/market";
+import { shortMint } from "@/lib/vela/explore-presentation";
+import { engravedKicker } from "@/components/vela/ui";
 
 export function ExploreView() {
   const [query, setQuery] = useState("");
-  const { feed, loading } = useMemeFeed(false, 30_000);
+  const { feed } = useMemeFeed(false, 30_000);
+  const net = useWalletNetwork();
+  const watching = useVela((state) => state.watchAddress) !== null;
+  // Market's one holdings read, once per Explore mount; never a read per row.
+  const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
+  const balanceFor = (mint: string, symbol: string) => solMarketBalanceForWallet({ network: "sol", address: mint, symbol }, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });
   const { news, failed } = useNews();
   const searching = query.trim().length > 0;
 
   return (
     <div className="pb-8">
+      <header className="px-5 pt-5 pb-1"><p className={engravedKicker}>Solana discovery</p><h1 className="text-2xl font-black tracking-tight">EXPLORE</h1><p className="text-sm text-muted">Apps, coins and safety tools.</p></header>
       <TopBar query={query} onQuery={setQuery} />
       {searching ? (
-        <SearchResults query={query} feedCoins={feed?.coins ?? []} trending={news?.trending ?? []} onDone={() => setQuery("")} />
+        <SearchResults query={query} feedCoins={feed?.coins ?? []} trending={news?.trending ?? []} onDone={() => setQuery("")} balanceFor={balanceFor} />
       ) : (
         <>
           <ExploreBanners />
-          <HotMarkets feed={feed} loading={loading} />
-          <ExploreMarkets feed={feed} news={news} />
+          <HotMarkets news={news} balanceFor={balanceFor} />
+          <ExploreMarkets feed={feed} news={news} balanceFor={balanceFor} />
           <Discover />
           <Recents />
-          <NewsSection news={news} failed={failed} />
           <LearnCard />
+          <NewsSection news={news} failed={failed} />
         </>
       )}
     </div>
@@ -52,7 +63,7 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (value: string) =>
   const isUrl = looksLikeUrl(query);
 
   return (
-    <div className="sticky top-0 z-30 border-b border-line/50 bg-bg/85 px-5 pt-4 pb-3 backdrop-blur-md">
+    <div className="sticky top-0 z-30 border-b border-[#e0b86a]/25 bg-bg/90 px-5 pt-4 pb-3 backdrop-blur-md">
       <form
         className="flex items-center gap-3"
         role="search"
@@ -85,7 +96,7 @@ function TopBar({ query, onQuery }: { query: string; onQuery: (value: string) =>
             className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted"
           />
           {query ? (
-            <button type="button" aria-label="Clear" onClick={() => onQuery("")} className="-mr-2 grid size-8 shrink-0 place-items-center rounded-full text-muted">
+            <button type="button" aria-label="Clear" onClick={() => onQuery("")} className="-mr-2 grid size-11 shrink-0 place-items-center rounded-full text-muted">
               <X className="size-4" />
             </button>
           ) : null}
@@ -100,11 +111,13 @@ function SearchResults({
   feedCoins,
   trending,
   onDone,
+  balanceFor,
 }: {
   query: string;
   feedCoins: SearchToken[];
   trending: SearchToken[];
   onDone: () => void;
+  balanceFor: (mint: string, symbol: string) => { amountText: string | null } | null;
 }) {
   const openExternal = useVela((state) => state.openExternal);
   const isUrl = looksLikeUrl(query);
@@ -161,7 +174,7 @@ function SearchResults({
           <ul className="mt-2 divide-y divide-line rounded-card border border-line bg-surface">
             {tokens.map((token) => (
               <li key={token.mint}>
-                <button type="button" onClick={() => openCoinSheet(token)} className="flex w-full items-center gap-3 px-3.5 py-3 text-left">
+                <button type="button" onClick={() => openCoinSheet(token, balanceFor(token.mint, token.symbol))} className="flex w-full items-center gap-3 px-3.5 py-3 text-left">
                   {tokenByMint(token.mint) ? <TokenMark symbol={token.symbol} src={token.image} /> : <CoinImage src={token.image} symbol={token.symbol} />}
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{token.symbol}</span>
@@ -169,6 +182,7 @@ function SearchResults({
                       {token.name}
                       {token.marketCapUsd ? ` · ${formatCompactUsd(token.marketCapUsd)} MC` : ""}
                     </span>
+                    <span className="block font-mono text-[10px] text-muted">{shortMint(token.mint)}</span>
                   </span>
                   {token.priceUsd !== null ? <span className="shrink-0 text-sm tabular-nums">{formatTokenPrice(token.priceUsd)}</span> : null}
                 </button>

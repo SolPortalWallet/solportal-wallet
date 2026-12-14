@@ -16,7 +16,7 @@ export type CoinRef = {
 };
 
 /** Open the coin detail sheet for any mint (same sheet the Market tab uses). */
-export function openCoinSheet(coin: CoinRef) {
+export function openCoinSheet(coin: CoinRef, balance?: { amountText: string | null } | null) {
   const state = useVela.getState();
   const known = tokenByMint(coin.mint);
   const decimals = provenCoinDecimals(coin, known);
@@ -24,10 +24,13 @@ export function openCoinSheet(coin: CoinRef) {
     state.setToast("This coin's mint or decimals couldn't be proven, so it won't open for trading.");
     return;
   }
-  const amount = known ? (state.holdings[known.symbol] ?? 0) : 0;
+  // A caller with Market's one proven holdings read passes it in: exact
+  // digits or unknown. Without one, legacy pinned behavior is unchanged.
+  const amount = balance ? (balance.amountText ? Number(balance.amountText) : 0) : known ? (state.holdings[known.symbol] ?? 0) : 0;
   state.setSheet({
     kind: "asset",
     amount,
+    amountText: balance ? balance.amountText : undefined,
     token: {
       symbol: coin.symbol,
       name: coin.name,

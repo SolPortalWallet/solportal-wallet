@@ -56,45 +56,14 @@ function useHomeBanners(): Banner[] {
 }
 
 function useBanners(): Banner[] {
-  const setMore = useVela((state) => state.setMore);
   const setTab = useVela((state) => state.setTab);
+  // Tools first (Joe, 2026-12-14). Buy SOL is not live on mainnet, so it
+  // does not headline Explore with a test-mode amount.
   return [
-    {
-      id: "buy",
-      kicker: "Buy",
-      title: "Buy SOL from $20",
-      body: "Pick $20, $25 or $50.",
-      cta: "Buy SOL",
-      image: "/banners/buy.webp",
-      go: () => setMore("buy"),
-    },
-    {
-      id: "market",
-      kicker: "New",
-      title: "Market tab, live memecoins",
-      body: "New pools with mint and freeze checks.",
-      cta: "Open Market",
-      image: "/banners/market.webp",
-      go: () => setTab("market"),
-    },
-    {
-      id: "stake",
-      kicker: "Earn",
-      title: "Stake SOL",
-      body: "JitoSOL, mSOL or bSOL in a few taps.",
-      cta: "Start staking",
-      image: "/banners/stake.webp",
-      go: () => setMore("stake"),
-    },
-    {
-      id: "watch",
-      kicker: "Track",
-      title: "Track any wallet",
-      body: "See live holdings for any address.",
-      cta: "Watch a wallet",
-      image: "/banners/track.webp",
-      go: () => setMore("watch"),
-    },
+    { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray.webp", go: () => window.location.assign("/xray") },
+    { id: "token-check", kicker: "Before you swap", title: "Check any token", body: "See the Trap Map first.", cta: "Open Token Check", image: "/banners/token-check.webp", go: () => window.location.assign("/token-check") },
+    { id: "incinerate", kicker: "1 tap", title: "Turn dead coins into SOL", body: "Burn dust, close accounts.", cta: "Clean up", image: "/banners/incinerate.webp", go: () => { setTab("home"); window.setTimeout(() => document.getElementById("incinerator")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } },
+    { id: "radar", kicker: "Survival Radar", title: "How many pools survive?", body: "A labelled CoinGecko sample.", cta: "Open Radar", image: "/more-art/survival-radar.svg", go: () => window.location.assign("/survival-radar") },
   ];
 }
 
@@ -120,7 +89,7 @@ export function ExploreBanners() {
   const banners = useBanners();
   const visibility = useVisibility();
   if (!visibility.homeBanners) return null;
-  return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-4" />;
+  return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-3" compact />;
 }
 
 /**
@@ -198,11 +167,14 @@ function BannerCarousel({
   storageKey,
   className,
   autoAdvance,
+  compact,
 }: {
   banners: Banner[];
   storageKey: string;
   className: string;
   autoAdvance?: boolean;
+  /** Explore only: shorter card, so coins are visible sooner. Home/Telegram unchanged. */
+  compact?: boolean;
 }) {
   const [paused, setPaused] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -306,7 +278,7 @@ function BannerCarousel({
               onClick={banner.go}
               aria-label={`${banner.title}. ${banner.body} ${banner.cta}`}
               aria-current={i === index ? "true" : undefined}
-              className="group relative block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
+              className={`group relative block ${compact ? "h-[9.25rem]" : "aspect-[1000/558] min-h-[11.75rem]"} w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none`}
             >
               <BannerImage key={banner.image} src={banner.image} first={i === 0} />
               <span
@@ -342,7 +314,7 @@ function BannerCarousel({
           </div>
         ))}
       </div>
-      <div className="mt-3 grid grid-cols-[2.25rem_1fr_2.25rem] items-center px-5">
+      <div className={`${compact ? "mt-1" : "mt-3"} grid grid-cols-[2.25rem_1fr_2.25rem] items-center px-5`}>
         <span aria-hidden />
         <div className="flex justify-center gap-1">
           {banners.length > 1
@@ -357,7 +329,7 @@ function BannerCarousel({
                     resumeLater();
                     scrollToSlide(i);
                   }}
-                  className="grid h-6 min-w-6 place-items-center"
+                  className={`grid ${compact ? "h-11 min-w-8" : "h-6 min-w-6"} place-items-center`}
                 >
                   <span
                     className={`block h-2 rounded-full transition-all duration-300 ${i === index ? "w-6 bg-[#e0b86a] shadow-[0_0_8px_rgb(224_184_106/0.6)]" : "w-2 bg-white/25"}`}
@@ -370,7 +342,7 @@ function BannerCarousel({
           type="button"
           onClick={dismiss}
           aria-label="Hide highlights"
-          className="grid size-9 place-items-center justify-self-end rounded-full bg-black/70 text-white/90 ring-1 ring-[#e0b86a]/35"
+          className={`grid ${compact ? "size-11" : "size-9"} place-items-center justify-self-end rounded-full bg-black/70 text-white/90 ring-1 ring-[#e0b86a]/35`}
         >
           <X className="size-4" />
         </button>
