@@ -4,6 +4,7 @@ import { ArrowLeft, Copy, Images, ScanLine } from "lucide-react";
 import { balanceCardAmountClass } from "@/lib/vela/card-skins";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatTon, friendlyTonAddress, isValidTonAddress, parseClientTonTxs, type TonTx } from "@/lib/vela/ton-parse";
+import { PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
 import { formatXrayAmount, formatXrayExact, parseClientTonXray, type TonXrayReply } from "@/lib/vela/ton-xray";
 
 const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
@@ -54,7 +55,7 @@ export function TonXrayView() {
       <h1 className="mt-4 text-4xl font-black tracking-tight">TON X-ray</h1>
       <p className="mt-2 font-semibold text-muted">Any TON address, read-only. Nothing to connect.</p></div>
     <form className={`${card} mt-6`} onSubmit={(e) => { e.preventDefault(); void run(address); }}>
-      <label className="font-extrabold" htmlFor="ton-xray-address">TON address</label>
+      <div className="flex items-center justify-between gap-3"><label className="font-extrabold" htmlFor="ton-xray-address">TON address</label><PasteAddressButton onPaste={(v) => { setAddress(v); setError(""); }} onError={setError} /></div>
       <input id="ton-xray-address" value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="UQ… or EQ…" className="mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]" />
       <button disabled={busy} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60"><ScanLine /> {busy ? "Reading TON…" : "X-ray this address"}</button>
       {error ? <p role="alert" className="mt-3 font-semibold text-red-300">{error}</p> : null}
@@ -92,8 +93,7 @@ export function TonXrayView() {
                 <span className="flex flex-wrap items-baseline justify-between gap-x-3"><strong>{r.symbol}</strong><span className="font-black break-all">{formatXrayAmount(r.amount)}</span></span>
                 <span className="text-sm text-muted">{r.name}</span>
                 {formatXrayAmount(r.amount).startsWith("≈") ? <span className="block text-xs font-semibold text-muted break-all">Exact: {formatXrayExact(r.amount)}</span> : null}
-                <span className="block font-mono text-xs break-all text-muted">{r.master}</span>
-              </a></li>)}
+                </a><PublicAddress address={r.master} label="token contract" className="mt-1" /></li>)}
           </ul>
         : <p className="mt-3 font-semibold">{result.jettons.truncated ? "None in the first 100 token wallets read — there may be more." : "No pinned coins in this read."}</p>}
       </section>
@@ -109,7 +109,7 @@ export function TonXrayView() {
               {r.symbol && r.name && r.name !== r.symbol ? <span className="block text-sm text-muted break-words">{r.name}</span> : null}
               <span className="block font-bold break-all">{formatXrayExact(r.units)} <span className="text-xs font-semibold text-muted">raw units</span></span>
               {r.indexerScam ? <span className="block text-sm font-black text-red-300">Flagged as scam by the indexer</span> : null}
-              <span className="block font-mono text-xs break-all text-muted">{r.master}</span>
+              <PublicAddress address={r.master} label="token contract" className="mt-1" />
               {friendly ? <a className="mt-1 inline-flex min-h-11 items-center font-bold text-[#e0b86a]" href={`/jetton-check?address=${encodeURIComponent(friendly)}`}>Jetton Check</a> : null}
             </li>; })}
           </ul></>}
@@ -123,8 +123,7 @@ export function TonXrayView() {
             <a href={`https://tonviewer.com/transaction/${t.hash}`} target="_blank" rel="noreferrer" className="block">
               <span className="flex flex-wrap justify-between gap-x-3"><strong>{t.direction === "in" ? "Received" : t.direction === "out" ? "Sent" : "Other"}</strong><span className="font-black break-all">{formatXrayAmount(formatTon(t.amountNano))} GRAM</span></span>
               <span className="text-sm text-muted">{new Date(t.utime * 1000).toLocaleString()}</span>
-              {t.counterparty ? <span className="block font-mono text-xs break-all text-muted">{t.counterparty}</span> : null}
-            </a></li>)}</ul>
+              </a>{t.counterparty ? <PublicAddress address={t.counterparty} label="counterparty address" className="mt-1" /> : null}</li>)}</ul>
         : <p className="mt-3 font-semibold">No transactions in this read.</p>}
       </section>
 

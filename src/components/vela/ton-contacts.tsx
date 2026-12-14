@@ -8,6 +8,7 @@ import {
 } from "@/lib/vela/ton-contacts";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { CopyAddressButton, PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
 
 export function useTonContacts(): TonContact[] {
   const [book, setBook] = useState<TonContact[]>([]);
@@ -33,10 +34,13 @@ export function TonContactPicker({ onPick }: { onPick: (address: string) => void
       <ul className="divide-y divide-line border-t border-line">
         {book.map((c) => (
           <li key={c.address}>
-            <button type="button" className="min-h-12 w-full px-3 py-2 text-left active:bg-white/5" onClick={() => onPick(c.address)}>
-              <span className="block text-sm font-bold">{c.name}</span>
-              <span className="block font-mono text-[10px] break-all text-muted">{c.address}</span>
-            </button>
+            <div className="flex items-start gap-2 px-3 py-2">
+              <button type="button" className="min-h-12 min-w-0 flex-1 text-left active:bg-white/5" onClick={() => onPick(c.address)}>
+                <span className="block text-sm font-bold">{c.name}</span>
+                <span className="block font-mono text-[10px] break-all text-muted">{c.address}</span>
+              </button>
+              <CopyAddressButton address={c.address} label="contact address" />
+            </div>
           </li>
         ))}
       </ul>
@@ -79,7 +83,7 @@ export default function TonContactsPage() {
         <div className={`${panel} mt-4`}>
           <label className="block text-xs font-bold text-muted" htmlFor="ton-contact-name">Name</label>
           <input id="ton-contact-name" autoComplete="off" maxLength={32} value={name} onChange={(e) => setName(e.target.value)} placeholder="Mom" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
-          <label className="mt-3 block text-xs font-bold text-muted" htmlFor="ton-contact-address">Full TON address</label>
+          <div className="mt-3 flex items-center justify-between gap-3"><label className="text-xs font-bold text-muted" htmlFor="ton-contact-address">Full TON address</label><PasteAddressButton onPaste={(v) => { setAddress(v); setError(null); }} onError={setError} /></div>
           <input id="ton-contact-address" autoComplete="off" autoCapitalize="none" spellCheck={false} value={address} onChange={(e) => setAddress(e.target.value)} placeholder="UQ… or EQ…" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs" />
           <p className="mt-2 text-xs text-pretty text-muted">A name can be wrong or copied. Always check the full address again on the send review.</p>
           {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -92,7 +96,7 @@ export default function TonContactsPage() {
             {book.map((c) => (
               <li key={c.address} className={panel}>
                 <p className="font-extrabold">{c.name}</p>
-                <p className="mt-1 font-mono text-[11px] break-all text-muted">{c.address}</p>
+                <PublicAddress address={c.address} label="contact address" className="mt-1" />
                 <div className="mt-3 grid grid-cols-2 gap-2">
                   <GhostButton onClick={() => { setName(c.name); setAddress(c.address); setNotice(null); setError(null); }}>
                     <Pencil className="mr-1 size-4" aria-hidden /> Edit

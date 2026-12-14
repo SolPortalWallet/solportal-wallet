@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Images, ScanLine, TriangleAlert, X } from "lucide-react";
 import type { GiftCheck } from "@/lib/vela/ton-gift-check";
 import type { TonNft, TonNfts } from "@/lib/vela/ton-nfts";
+import { PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
 
 const card = "rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const input = "mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]";
@@ -91,7 +92,7 @@ export function TonNftsView() {
       <p className="mt-2 font-semibold text-muted">Paste any TON wallet.</p></div>
 
     <form className={`${card} mt-6`} onSubmit={(e) => { e.preventDefault(); void run(address); }}>
-      <label className="font-extrabold" htmlFor="owner">TON wallet</label>
+      <div className="flex items-center justify-between gap-3"><label className="font-extrabold" htmlFor="owner">TON wallet</label><PasteAddressButton onPaste={(v) => { setAddress(v); setError(""); }} onError={setError} /></div>
       <input id="owner" value={address} onChange={(e) => setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="UQ… or EQ…" className={input} />
       <button disabled={busy} className={button}><Images /> {busy && !items ? "Loading…" : "Show gifts"}</button>
       {error ? <p role="alert" className="mt-3 font-semibold text-red-300">{error}</p> : null}
@@ -109,7 +110,7 @@ export function TonNftsView() {
     <details className={`${card} mt-6`}>
       <summary className="min-h-11 cursor-pointer font-black">Check one gift</summary>
       <form onSubmit={(e) => { e.preventDefault(); void checkItem(item); }}>
-        <label className="sr-only" htmlFor="gift-item">Gift item address</label>
+        <div className="mt-2 flex justify-end"><label className="sr-only" htmlFor="gift-item">Gift item address</label><PasteAddressButton onPaste={(v) => { setItem(v); setGiftError(""); }} onError={setGiftError} /></div>
         <input id="gift-item" value={item} onChange={(e) => setItem(e.target.value)} autoComplete="off" spellCheck={false} placeholder="EQ… item address" className={input} />
         <button disabled={giftBusy} className={button}><ScanLine /> {giftBusy ? "Checking…" : "Check"}</button>
         <p className="mt-2 text-xs text-muted">Read-only. No buy, bid, or sell.</p>
@@ -143,10 +144,10 @@ export function TonNftsView() {
             {gift.content.image ? <p>Picture: on-chain content, through the image proxy.</p> : gift.indexerImage ? <p>Picture: indexer-supplied for this exact contract, not proven from the item cell.</p> : null}
             {gift.listing ? <p>GetGems via Toncenter · seller asking price, not worth or a floor.</p> : null}
             {gift.lines.filter((line) => !line.startsWith("A scam collection can point back")).map((line, i) => <p key={i} className="[overflow-wrap:anywhere]">{line}</p>)}
-            <p><b>Item</b><br /><span className="font-mono text-xs break-all text-muted">{gift.item}</span></p>
-            {gift.provenOwner ? <p><b>{gift.listing ? "Sale contract holding it now" : "Owner"}</b><br /><span className="font-mono text-xs break-all text-muted">{gift.provenOwner}</span></p> : null}
-            {gift.provenCollection ? <p><b>Collection</b><br /><span className="font-mono text-xs break-all text-muted">{gift.provenCollection}</span></p> : null}
-            {gift.claimedCollection ? <p><b>Claimed collection, not confirmed</b><br /><span className="font-mono text-xs break-all text-muted">{gift.claimedCollection}</span></p> : null}
+            <p><b>Item</b><br /><PublicAddress address={gift.item} label="gift item contract" /></p>
+            {gift.provenOwner ? <p><b>{gift.listing ? "Sale contract holding it now" : "Owner"}</b><br /><PublicAddress address={gift.provenOwner} label="owner address" /></p> : null}
+            {gift.provenCollection ? <p><b>Collection</b><br /><PublicAddress address={gift.provenCollection} label="collection contract" /></p> : null}
+            {gift.claimedCollection ? <p><b>Claimed collection, not confirmed</b><br /><PublicAddress address={gift.claimedCollection} label="claimed collection contract" /></p> : null}
             <p className="text-xs text-muted">Toncenter and the contract methods only. No floor, rarity, or profit. Not a buy button.</p>
           </div>
         </details>
@@ -167,8 +168,8 @@ export function TonNftsView() {
           <summary className="min-h-11 cursor-pointer font-black text-[#e0b86a]">Details</summary>
           <div className="space-y-3 text-sm">
             {open.description ? <p className="text-muted">{open.description}</p> : null}
-            <p><b>Contract</b><br /><span className="font-mono text-xs break-all text-muted">{open.address}</span></p>
-            {open.collectionAddress ? <p><b>Collection</b><br /><span className="font-mono text-xs break-all text-muted">{open.collectionAddress}</span></p> : null}
+            <p><b>Contract</b><br /><PublicAddress address={open.address} label="gift contract" /></p>
+            {open.collectionAddress ? <p><b>Collection</b><br /><PublicAddress address={open.collectionAddress} label="collection contract" /></p> : null}
             <p className="text-xs leading-relaxed text-muted">Toncenter indexer read. Names and art can be copied; this does not prove an official Telegram gift. Listed is the GetGems asking price Toncenter reports for this item, not worth. Last sold stays — because Toncenter has no bounded batch exact-item completed-sale read. Read-only. No buy, sell, transfer, or signing.</p>
           </div>
         </details>

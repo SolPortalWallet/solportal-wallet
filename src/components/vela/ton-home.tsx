@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState, type ButtonHTMLAttributes } from "react";
-import { ArrowDownLeft, ArrowUpRight, ExternalLink, Info, Lock, RefreshCw, Repeat } from "lucide-react";
+import { ArrowDownLeft, ArrowUpRight, ExternalLink, Lock, RefreshCw, Repeat } from "lucide-react";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela } from "@/lib/vela/store";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
@@ -28,10 +28,7 @@ import { destinationForTarget } from "@/lib/vela/xchain-targets";
 import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-switcher";
 import { useTonContacts } from "@/components/vela/ton-contacts";
 import { tonContactFor, type TonContact } from "@/lib/vela/ton-contacts";
-
-/** The address is derived by SolPortal (m/44'/607'/0', wallet v4R2), which not every TON wallet uses. */
-export const TON_OWN_ADDRESS_NOTE =
-  "This TON address is SolPortal's own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive GRAM here using the address above.";
+import { PublicAddress } from "@/components/vela/address-actions";
 
 /** Telegram TON Home's gold actions: brand gold, black label and icon. */
 function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -250,10 +247,6 @@ export function TonHome() {
             onSendUsdt={usdtWallet === null || holdings.usdt ? () => setSendOpen(TON_SEND_FROM_MARKET_USDT) : undefined}
           />
 
-          <p className="mt-4 flex gap-2 rounded-control border border-line bg-surface px-3 py-2.5 text-xs text-pretty text-muted" data-testid="ton-own-address-note">
-            <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-            <span>{TON_OWN_ADDRESS_NOTE}</span>
-          </p>
 
           <TonConnectApps solAddress={solAddress} tonAddress={ton!} />
 
@@ -349,13 +342,13 @@ function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
               {when}{tx.feeNano !== "0" ? ` · fee ${formatTon(tx.feeNano)} GRAM` : ""}
               {tx.direction === "out" && !tx.counterparty ? " · multiple or unknown recipients" : ""}
             </span>
-            {tx.counterparty ? <span className="block font-mono text-[10px] break-all text-muted">{tx.counterparty}</span> : null}
           </span>
         </span>
         <span className={`shrink-0 text-sm font-semibold tabular-nums ${tx.direction === "in" ? "text-[#5fd4c4]" : ""}`}>
           {tx.direction === "other" ? "" : `${sign}${formatTon(tx.amountNano)} GRAM`}
         </span>
       </a>
+      {tx.counterparty ? <PublicAddress address={tx.counterparty} label="counterparty address" className="px-4 pb-3" /> : null}
     </li>
   );
 }
