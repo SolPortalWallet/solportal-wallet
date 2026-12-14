@@ -215,7 +215,8 @@ export type SignedTonTransfer = { boc: string; estimateBody: string; bodyHash: s
  * Signed-message expiry must sit near DEVICE time, whatever an RPC claimed the time was:
  * a far-future sync_utime must not mint a long-lived signed message that can be withheld
  * and broadcast later, and a past one is refused instead of signing a dead message.
- * Same window as TON Connect (now-30 .. now+300); clients ask for about now+120.
+ * In-app window now-30 .. now+300; clients ask for about now+120. (TON Connect has its
+ * own >now+15 .. now+900 bound in signTonConnectWithKey.)
  */
 function assertTonExpiry(validUntil: number): void {
   const now = Math.floor(Date.now() / 1000);
@@ -1143,7 +1144,10 @@ export async function signTonConnectWithKey(privateKey: Uint8Array, args: TonCon
   const now = Math.floor(Date.now() / 1000);
   // No clock-skew grace here: the caller already requires 15 seconds of life, and the
   // signer itself must never sign an expired (or about-to-expire) Connect request.
-  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now + 15 || args.validUntil > now + 300)
+  // Upper bound is TON_CONNECT_MAX_VALID_UNTIL_SECONDS (ton-connect.ts): official
+  // +600s requests sign exactly, a far-future signature never leaves the keystore.
+  // In-app sends/trades keep their own tighter assertTonExpiry bound.
+  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now + 15 || args.validUntil > now + 900)
     throw tonConnectPolicyError(1, "That transaction request has expired. Ask the app for a new one.");
   const ton = await loadTonCore();
   const pub = ed25519.getPublicKey(privateKey);

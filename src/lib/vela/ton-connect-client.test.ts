@@ -96,6 +96,47 @@ describe("TON Connect execution", () => {
     )), 0, "upstream refusal");
   });
 
+  it("the signer gets the requested expiry exactly, even after slow reads", async () => {
+    const seen: number[] = [];
+    const capturing = async (a: { validUntil: number }) => { seen.push(a.validUntil); return sign(); };
+    // Approved at 1000, state/balance reads finish at 1050: no rewrite, no extension.
+    for (const [requested, expected] of [[1180, 1180], [1600, 1600], [87_400, 1900], [null, 1120]] as const) {
+      let reads = 0;
+      await executeTonConnectTx(
+        { tonAddress: OWN, request: { ...request, validUntil: requested }, decoded },
+        { api: fakeApi().api, sign: capturing, nowSeconds: () => (reads++ === 0 ? 1000 : 1050) },
+      );
+      assert.equal(seen.at(-1), expected, `requested ${requested}`);
+    }
+  });
+
+  it("expired during confirmation is code 1 with no broadcast, at every stage", async () => {
+    // Test Runner timed case: valid_until = arrival+60, sheet left open past it.
+    let signs = 0;
+    const counting = async () => { signs++; return sign(); };
+    const sheet = fakeApi();
+    assert.equal(await codeOf(executeTonConnectTx(
+      { tonAddress: OWN, request: { ...request, validUntil: 1060 }, decoded },
+      { api: sheet.api, sign: counting, nowSeconds: () => 1070 },
+    )), 1, "expired while the sheet was open");
+    assert.deepEqual(sheet.calls, [], "no state, fee or broadcast");
+    assert.equal(signs, 0);
+    // Within 15s at approval refuses the same way, no grace.
+    assert.equal(await codeOf(executeTonConnectTx(
+      { tonAddress: OWN, request: { ...request, validUntil: 1060 }, decoded },
+      { api: fakeApi().api, sign: counting, nowSeconds: () => 1045 },
+    )), 1, "about to expire at approval");
+    assert.equal(signs, 0);
+    // Valid at signing, expired during the fee estimate: signed, never broadcast.
+    const fee = fakeApi();
+    let reads = 0;
+    assert.equal(await codeOf(executeTonConnectTx(
+      { tonAddress: OWN, request: { ...request, validUntil: 1060 }, decoded },
+      { api: fee.api, sign: counting, nowSeconds: () => (reads++ < 2 ? 1000 : 1060) },
+    )), 1, "expired during the fee estimate");
+    assert.deepEqual(fee.calls, ["state", "fee"], "no broadcast");
+  });
+
   it("bridge posts are base64 ciphertext to the official bridge, ttl and all", async () => {
     const wallet = newTonConnectKeyPair();
     const app = newTonConnectKeyPair();

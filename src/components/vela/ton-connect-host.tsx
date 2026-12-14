@@ -429,7 +429,7 @@ export function TonConnectHost() {
         <p className="mt-3 text-sm">Total <span className="font-semibold tabular-nums">{formatTon(total.toString())} GRAM</span> plus the network fee (refused if the estimate is unusually high).</p>
         <p className="mt-1 text-xs text-pretty text-muted">
           {p.request.validUntil ? `The app's request expires ${new Date(p.request.validUntil * 1000).toLocaleTimeString()}. ` : ""}
-          SolPortal signs for at most 2 minutes. Sends are final. Open beta caps apply: 75 GRAM and 50 USDT per transaction.
+          SolPortal signs for at most 15 minutes. Sends are final. Open beta caps apply: 75 GRAM and 50 USDT per transaction.
         </p>
         {p.phase === "done" ? (
           <>

@@ -136,17 +136,29 @@ describe("TON Connect events, RPC and sendTransaction structure", () => {
     assert.equal(code(tx({ messages: [] })), 1);
   });
 
-  it("signed expiry is capped at 120 seconds and an expired request refuses", () => {
-    assert.equal(signedValidUntil(null, 1000), 1120);
-    assert.equal(signedValidUntil(9999, 1000), 1120);
-    assert.equal(signedValidUntil(1060, 1000), 1060);
+  it("requested expiry is exact to 900s, absent defaults to 120s, far-future is capped", () => {
+    // Launch 1443: +180s (<5 min) and +600s (>5 min, the official-docs value) were
+    // silently rewritten to +120s and the BoCs graded wrong. Both must stay exact.
+    assert.equal(signedValidUntil(null, 1000), 1120, "absent keeps the plain-send default");
+    assert.equal(signedValidUntil(1180, 1000), 1180, "<5 minutes exact");
+    assert.equal(signedValidUntil(1300, 1000), 1300, "5 minutes exact");
+    assert.equal(signedValidUntil(1600, 1000), 1600, ">5 minutes exact");
+    assert.equal(signedValidUntil(1900, 1000), 1900, "900s boundary exact");
+    assert.equal(signedValidUntil(1901, 1000), 1900, "one past the boundary caps");
+    assert.equal(signedValidUntil(4600, 1000), 1900, "an hour-long app request caps, never refuses");
+    assert.equal(signedValidUntil(0xffffffff, 1000), 1900, "uint32 max caps, never truncates");
+    assert.equal(code(() => signedValidUntil(0x100000000, 1000)), 1, "past uint32 is a bad request");
+    assert.equal(code(() => signedValidUntil(1060.5, 1000)), 1, "float");
+    assert.equal(code(() => signedValidUntil(Number.NaN, 1000)), 1, "NaN");
     assert.equal(code(() => signedValidUntil(1000, 1000)), 1);
-    assert.equal(code(() => signedValidUntil(1015, 1000)), 1);
+    assert.equal(code(() => signedValidUntil(1015, 1000)), 1, "within 15s, no grace");
+    assert.equal(signedValidUntil(1016, 1000), 1016);
     // Parser refuses expiry before decode, balance or an approval sheet.
     for (const valid_until of [999, 1000, 1015])
       assert.equal(code(tx({ valid_until, messages: [msg] })), 1, `expired ${valid_until}`);
     assert.equal(parseSendTransaction([JSON.stringify({ valid_until: 1016, messages: [msg] })], OWN, 1000).validUntil, 1016);
-    assert.equal(code(tx({ valid_until: "1060", messages: [msg] })), 1, "string expiry stays 1");
+    for (const valid_until of ["1060", 1060.5, null, 0, -5, 0x100000000, true])
+      assert.equal(code(tx({ valid_until, messages: [msg] })), 1, `bad expiry ${JSON.stringify(valid_until)}`);
   });
 });
 
