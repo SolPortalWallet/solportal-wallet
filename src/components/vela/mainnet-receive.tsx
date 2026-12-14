@@ -4,7 +4,7 @@ import { encode } from "uqr";
 import { AlertTriangle, Copy, ExternalLink } from "lucide-react";
 import { useVela } from "@/lib/vela/store";
 import { OutLink } from "@/components/vela/out-link";
-import { GhostButton, HScrollFade, PrimaryButton } from "@/components/vela/ui";
+import { engravedGoldButton, engravedGoldCard, engravedInsetTray, engravedKicker, HScrollFade } from "@/components/vela/ui";
 import { useMultichainAddresses } from "@/lib/vela/use-multichain";
 import { fetchChainBalance, type BalanceChain } from "@/lib/vela/chain-balance-client";
 import type { MultichainAddresses } from "@/lib/vela/mainnet";
@@ -86,27 +86,26 @@ export function ReceivePanel({
     );
   }
 
-  const premiumTon = telegram && offered.length === 1 && chain === "ton";
+  // One premium skin for every network (Telegram TON first had it): the
+  // chain picker, QR value, address, balance and warnings below are the
+  // same code as before — only the frame around them changed.
+  const selected = offered.find((c) => c.id === chain) ?? offered[0]!;
   return (
-    <div className={premiumTon ? "mt-2 overflow-hidden rounded-[28px] border border-[#e0b86a]/45 bg-[radial-gradient(circle_at_50%_0%,rgba(224,184,106,0.2),transparent_42%),linear-gradient(180deg,#211a10,#100e0a_58%)] p-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.35),0_18px_50px_rgba(0,0,0,0.45)]" : "mt-4 rounded-2xl bg-[#18181B] p-4"}>
-      {premiumTon ? (
-        <div className="relative -mx-4 -mt-4 mb-4 overflow-hidden border-b border-[#e0b86a]/30 px-4 py-4">
-          <img src="/more-art/wallets.webp" alt="" aria-hidden draggable={false} className="absolute inset-0 size-full object-cover opacity-35" />
-          <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_20%,rgba(10,8,5,0.62)_68%,rgba(10,8,5,0.3))]" />
-          <div className="relative flex items-center gap-3">
-            <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)]" />
-            <div className="min-w-0">
-              <p className="font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase">SolPortal · TON</p>
-              <h3 className="mt-0.5 text-2xl leading-tight font-bold">Receive GRAM</h3>
-              <p className="text-xs text-white/70">Your TON address</p>
-            </div>
+    <div className={`mt-2 p-4 ${engravedGoldCard}`}>
+      <div className="relative -mx-4 -mt-4 mb-4 overflow-hidden border-b border-[#e0b86a]/30 px-4 py-4">
+        <img src="/more-art/wallets.webp" alt="" aria-hidden draggable={false} className="absolute inset-0 size-full object-cover opacity-35" />
+        <div aria-hidden className="absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.96)_20%,rgba(10,8,5,0.62)_68%,rgba(10,8,5,0.3))]" />
+        <div className="relative flex items-center gap-3">
+          <img src="/solportal-mark.jpg" alt="" aria-hidden draggable={false} className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/70 object-cover shadow-[0_8px_24px_rgba(0,0,0,0.5)]" />
+          <div className="min-w-0">
+            <p className={engravedKicker}>SolPortal · {selected.name}</p>
+            <h3 className="mt-0.5 text-2xl leading-tight font-black">{chain === "ton" ? "Receive GRAM" : `Receive on ${selected.name}`}</h3>
+            <p className="text-xs text-white/70">Your {selected.name} address</p>
           </div>
         </div>
-      ) : (
-        <p className="text-xs font-medium text-muted">{offered.length === 1 ? `Your ${offered[0]!.name} address` : "Your addresses"}</p>
-      )}
+      </div>
       {offered.length > 1 ? (
-      <HScrollFade role="tablist" aria-label="Network" fadeFrom="#18181B" className="mt-2 pb-1">
+      <HScrollFade role="tablist" aria-label="Network" fadeFrom="#171208" className="mt-2 pb-1">
         {offered.map((c) => {
           const on = c.id === chain;
           return (
@@ -126,23 +125,23 @@ export function ReceivePanel({
       ) : null}
 
       {chain !== "sol" && multi?.kind === "no-phrase" ? (
-        <p className="mt-4 rounded-2xl bg-[#0E0E10] px-3 py-3 text-xs text-muted">
+        <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>
           {NO_PHRASE_NOTE}
         </p>
       ) : chain !== "sol" && multi?.kind === "locked" ? (
-        <p className="mt-4 rounded-2xl bg-[#0E0E10] px-3 py-3 text-xs text-muted">Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>
+        <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>Lock and unlock with your SolPortal password to show this wallet's {info?.name} address.</p>
       ) : !address ? (
-        <p className="mt-4 text-xs text-muted">Making your {info?.name} address on this device…</p>
+        <p className={`mt-4 px-3.5 py-3 text-sm text-muted ${engravedInsetTray}`}>Making your {info?.name} address on this device…</p>
       ) : (
-        <div className={`${premiumTon ? "mt-1" : "mt-4"} flex flex-col items-center`}>
-          <div className={premiumTon ? "rounded-[26px] border border-[#e0b86a]/70 bg-[linear-gradient(145deg,#f0d18a,#8a6428_45%,#e0b86a)] p-[3px] shadow-[0_14px_38px_rgba(0,0,0,0.5)]" : undefined}>
-            <div className={premiumTon ? "rounded-[23px] bg-[#f6f0e3] p-1.5" : undefined}>
+        <div className="mt-1 flex flex-col items-center">
+          <div className="rounded-[26px] border border-[#e0b86a]/70 bg-[linear-gradient(145deg,#f0d18a,#8a6428_45%,#e0b86a)] p-[3px] shadow-[0_14px_38px_rgba(0,0,0,0.5)]">
+            <div className="rounded-[23px] bg-[#f6f0e3] p-1.5">
               <QrSvg value={address} />
             </div>
           </div>
-          <p className={premiumTon ? "mt-4 w-full rounded-2xl border border-[#e0b86a]/25 bg-black/45 px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all" : "mt-3 text-center font-mono text-[11px] break-all"}>{address}</p>
+          <p className={`mt-4 w-full px-3.5 py-3 text-center font-mono text-xs leading-relaxed break-all select-all ${engravedInsetTray}`}>{address}</p>
           {chain !== "sol" && info ? (
-            <p className={premiumTon ? "mt-2.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/10 px-3 py-1 text-xs font-semibold text-[#e0b86a] tabular-nums" : "mt-1 text-xs text-muted tabular-nums"}>
+            <p className="mt-2.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/10 px-3 py-1 text-xs font-semibold text-[#e0b86a] tabular-nums">
               Balance: {bal ? (bal.value === null ? "—" : `${bal.value} ${info.symbol}`) : "…"}
             </p>
           ) : null}
@@ -161,15 +160,9 @@ export function ReceivePanel({
             </details>
           ) : null}
           <div className="mt-3 grid w-full grid-cols-1 gap-2">
-            {premiumTon ? (
-              <PrimaryButton onClick={copy} className="shadow-[0_10px_28px_rgba(224,184,106,0.22)]">
-                <Copy className="mr-1 size-4" aria-hidden /> Copy address
-              </PrimaryButton>
-            ) : (
-              <GhostButton onClick={copy}>
-                <Copy className="mr-1 size-4" aria-hidden /> Copy address
-              </GhostButton>
-            )}
+            <button type="button" onClick={copy} className={`flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`}>
+              <Copy className="mr-1 size-4" aria-hidden /> Copy address
+            </button>
           </div>
           {chain !== "sol" && info ? (
             <OutLink href={info.explorer(address)} className="mt-2 inline-flex items-center gap-1 text-xs text-muted">

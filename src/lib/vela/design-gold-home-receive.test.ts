@@ -1,0 +1,51 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+// Design PR 1 guards: Telegram's engraved skin reaches Solana Home/Receive
+// without moving TON Connect's shared button or any address/balance logic.
+import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
+import assert from "node:assert/strict";
+
+const src = (f: string) => readFileSync(new URL(f, import.meta.url), "utf8");
+const ui = src("../../components/vela/ui.tsx");
+const home = src("../../components/vela/mainnet-home.tsx");
+const receive = src("../../components/vela/mainnet-receive.tsx");
+const app = src("../../components/vela/app.tsx");
+const styles = src("../../styles.css");
+
+describe("Solana engraved gold Home and Receive", () => {
+  it("shares opt-in tokens and leaves PrimaryButton exactly flat for TON Connect", () => {
+    for (const token of ["engravedGoldButton", "engravedGoldCard", "engravedGhostButton", "engravedInsetTray", "engravedKicker"]) {
+      assert.ok(ui.includes(`export const ${token}`), token);
+    }
+    assert.ok(ui.includes("rounded-control bg-accent px-4 text-base font-semibold text-on-accent"));
+    assert.ok(ui.includes("focus-visible:outline-[#f1d08e]"));
+    assert.ok(ui.includes("disabled:pointer-events-none"));
+  });
+
+  it("Home stamps Send, Receive and Swap, keeps Buy secondary and every handler", () => {
+    assert.equal(home.match(/h-12 min-w-0[^`]*engravedGoldButton/g)?.length, 3);
+    assert.ok(home.includes('openMainnetAction("send")'));
+    assert.ok(home.includes('openMainnetAction("receive")'));
+    assert.ok(home.includes('writePreference("mainnet");\n            openSwap();'));
+    assert.ok(home.includes('setMore("buy")') && home.includes("engravedGhostButton"));
+    assert.ok(home.includes("size-10 shrink-0"), "refresh tap target is no longer 24px");
+    assert.ok(!home.includes("<Quick"));
+  });
+
+  it("Receive has no Telegram-only skin gate, but QR, picker and honest balance stay", () => {
+    assert.ok(!receive.includes("premiumTon"));
+    assert.ok(receive.includes("engravedGoldCard") && receive.includes("Receive on ${selected.name}"));
+    assert.ok(receive.includes('chain === "ton" ? "Receive GRAM"'));
+    assert.ok(receive.includes("<QrSvg value={address} />"));
+    assert.ok(receive.includes('role="tablist"'));
+    assert.ok(receive.includes('bal.value === null ? "—"'), "unknown balance stays a dash");
+    assert.ok(receive.includes("break-all select-all"), "full long address remains selectable");
+    assert.ok(receive.includes("Only send Solana network assets"));
+  });
+
+  it("tab circle is stamped and the atmosphere has no teal orb", () => {
+    assert.ok(app.includes("size-11 place-items-center rounded-full ${engravedGoldButton}"));
+    assert.ok(app.includes("app-atmosphere__orb--bronze"));
+    assert.ok(!app.includes("orb--teal") && !styles.includes("rgb(20 241 149"));
+  });
+});
