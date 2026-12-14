@@ -258,12 +258,12 @@ describe("store create and approve", () => {
     assert.match(after.activity[0]?.detail ?? "", /Simulated/);
   });
 
-  it("opens a typed https URL in the in-app browser", () => {
+  it("gates a typed unknown https URL before it can load in the in-app browser", () => {
     useVela.getState().openExternal("example.com");
     const browser = useVela.getState().browser;
     assert.equal(browser?.dappId, "external");
     assert.equal(browser?.url, "https://example.com/");
-    assert.equal(browser?.stage, "live");
+    assert.equal(browser?.stage, "gate", "unknown sites show the warning gate first (browser-gate.test.ts)");
   });
 });
 

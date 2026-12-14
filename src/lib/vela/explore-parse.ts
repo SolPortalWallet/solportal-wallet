@@ -14,6 +14,7 @@ import {
   type ExplorePerpMarket,
   type ExplorePerpVenue,
 } from "@/lib/vela/explore";
+import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 
 function num(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return value;
@@ -261,8 +262,9 @@ export function parseGeckoTerminalPools(body: unknown, trending = false): Explor
     const base = includedAttrs(included, "token", baseId);
     const quote = includedAttrs(included, "token", quoteId);
     const dex = includedAttrs(included, "dex", dexId);
-    const baseMint = text(base?.address);
-    if (!baseMint) continue;
+    const baseMint = validSolanaMint(base?.address);
+    const baseDecimals = validCoinDecimals(base?.decimals);
+    if (!baseMint || baseDecimals === null) continue;
     const priceUsd = num(attrs.base_token_price_usd);
     if (priceUsd === null || priceUsd <= 0) continue;
     const volume = obj(attrs.volume_usd);
@@ -279,7 +281,7 @@ export function parseGeckoTerminalPools(body: unknown, trending = false): Explor
       baseSymbol,
       baseName: text(base?.name) ?? baseSymbol,
       baseMint,
-      baseDecimals: num(base?.decimals) ?? 9,
+      baseDecimals,
       quoteSymbol,
       priceUsd,
       change24hPct: num(change?.h24),

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, ArrowDown, ChevronDown, CreditCard, RefreshCw, SlidersHorizontal } from "lucide-react";
 import { PLATFORM_FEE_BPS, DEFAULT_SLIPPAGE_BPS, quoteDemo } from "@/lib/vela/jupiter";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
+import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { capSolPriceUsd, withLivePrice } from "@/lib/vela/market";
 import { intentBlocked, type TxIntent } from "@/lib/vela/provider";
 import { useVisibility } from "@/lib/telegram/mode";
@@ -91,6 +92,9 @@ export function SwapView() {
   const [accountState, setAccountState] = useState<SwapAccountState | null>(null);
   // If the account check can't be read, review stays possible: the simulation still catches a shortfall.
   const [accountStateFailed, setAccountStateFailed] = useState(false);
+  // Mint-account proof for the exact pair on screen; a different pair is never proven by it.
+  const [mintCheck, setMintCheck] = useState<{ key: string; error: string | null } | null>(null);
+  const [mintCheckTick, setMintCheckTick] = useState(0);
   const mainnetAddress = onMainnet ? net.mainnetAddress : null;
   // Token Check (Long Tail hackathon): CoinGecko on-chain safety check of the token being received.
   const tokenCheck = useTokenCheck(outTok.mint);
@@ -117,6 +121,31 @@ export function SwapView() {
     };
   }, [mainnetAddress, inTok.mint, outTok.mint, accountsKey]);
 
+  const pairKey = `${inTok.mint}|${inTok.decimals}|${outTok.mint}|${outTok.decimals}`;
+  // Mainnet: both mint accounts are read before any quote math; unknown or mismatched
+  // decimals block the swap. Native SOL is the explicit special case in the checker.
+  // Playground stays simulated, so demo tokens need no mainnet mint.
+  useEffect(() => {
+    if (!onMainnet) return;
+    let live = true;
+    const key = pairKey;
+    void importFresh(() => import("@/lib/vela/mainnet-swap-client"))
+      .then((m) =>
+        m.verifySwapMintDecimals([
+          { mint: inTok.mint, symbol: inTok.symbol, decimals: inTok.decimals },
+          { mint: outTok.mint, symbol: outTok.symbol, decimals: outTok.decimals },
+        ]),
+      )
+      .then(
+        () => live && setMintCheck({ key, error: null }),
+        (e: unknown) => live && setMintCheck({ key, error: e instanceof Error ? e.message : "These coins' decimals couldn't be proven." }),
+      );
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onMainnet, pairKey, mintCheckTick]);
+
   useEffect(() => {
     if (!prefill) return;
     const resolve = (symbol: string): CustomToken | null => {
@@ -124,7 +153,7 @@ export function SwapView() {
       const known = tokenLookup(symbol);
       // A coin that only shares a symbol with a known token (another "TSLA") keeps its own mint.
       if (known && (!meta || meta.symbol !== symbol || meta.mint === known.mint)) return asSwapSideToken(known);
-      if (!meta || meta.symbol !== symbol) return null;
+      if (!meta || meta.symbol !== symbol || !validSolanaMint(meta.mint) || validCoinDecimals(meta.decimals) === null) return null;
       return {
         symbol: holdingKeyFor(meta.symbol, meta.mint),
         name: meta.name,
@@ -139,6 +168,7 @@ export function SwapView() {
     if (prefill.buy) {
       // Buy from a coin sheet: pay with the chosen SOL/USDC, receive the coin, type an amount.
       const coin = resolve(prefill.output);
+      if (!coin && prefill.token) useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
       if (coin) {
         setOutTok(coin);
         setInTok(defaultToken(prefill.input));
@@ -149,7 +179,14 @@ export function SwapView() {
       return;
     }
     const first = resolve(prefill.input);
-    const second = resolve(prefill.output) ?? defaultToken("USDC");
+    const wanted = resolve(prefill.output);
+    // A tapped coin that fails mint/decimals proof is never silently swapped for USDC.
+    if (prefill.token && prefill.token.symbol === prefill.output && !wanted) {
+      useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
+      clearSwapPrefill();
+      return;
+    }
+    const second = wanted ?? defaultToken("USDC");
     if (first && (useVela.getState().holdings[first.symbol] ?? 0) > 0) {
       setInTok(first);
       setOutTok(second.mint === first.mint ? defaultToken(first.symbol === "USDC" ? "SOL" : "USDC") : second);
@@ -176,9 +213,11 @@ export function SwapView() {
   const outSide: SwapSide = { symbol: outTok.symbol, mint: outTok.mint, decimals: outTok.decimals, priceUsd: outLive.priceUsd };
   const amountIn = Number(amount);
 
+  const mintError = onMainnet && mintCheck?.key === pairKey ? mintCheck.error : null;
+  const mintProven = !onMainnet || (mintCheck?.key === pairKey && !mintCheck.error);
   const { quote, status, error, secondsLeft, refresh, pending } = useSwapQuote({
-    input: inSide,
-    output: outSide,
+    input: mintProven ? inSide : null,
+    output: mintProven ? outSide : null,
     amountText: amount,
     slippageBps,
     // The confirm sheet has its own prepared quote; refreshing this one underneath it only
@@ -228,6 +267,7 @@ export function SwapView() {
   const mainnetLocked = onMainnet && !net.unlocked;
   const blocked = onMainnet
     ? mainnetLocked ||
+      !mintProven ||
       !shown ||
       tooMuch ||
       overCapIn ||
@@ -249,7 +289,12 @@ export function SwapView() {
     setPreparing(true);
     setMainnetError(null);
     try {
-      const { prepareMainnetSwap } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
+      const { prepareMainnetSwap, verifySwapMintDecimals } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
+      // Fresh mint read at review time too, not only the pair check that gated the quote.
+      await verifySwapMintDecimals([
+        { mint: inTok.mint, symbol: inTok.symbol, decimals: inTok.decimals },
+        { mint: outTok.mint, symbol: outTok.symbol, decimals: outTok.decimals },
+      ]);
       // Audit M5: the beta cap is only checked against a live SOL price, never the built-in table.
       const solPrice = capSolPriceUsd(market);
       const p = await prepareMainnetSwap({
@@ -585,6 +630,14 @@ export function SwapView() {
           {budgetMsg}
         </p>
       ) : null}
+      {mintError ? (
+        <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-pretty text-danger" role="alert">
+          {mintError}{" "}
+          <button type="button" className="font-semibold underline" onClick={() => setMintCheckTick((tick) => tick + 1)}>
+            Check again
+          </button>
+        </p>
+      ) : null}
       {mainnetError ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger" role="alert">{mainnetError}</p> : null}
       <div className="mt-4">
         <PrimaryButton disabled={blocked} onClick={startReview}>
@@ -603,9 +656,13 @@ export function SwapView() {
                       ? "Amount too small to swap"
                       : preparing
                       ? "Simulating…"
-                      : !shown
-                        ? "Fetching quote…"
-                        : "Review mainnet swap"
+                      : mintError
+                        ? "Decimals unproven"
+                        : !mintProven
+                          ? "Checking mints…"
+                          : !shown
+                            ? "Fetching quote…"
+                            : "Review mainnet swap"
             : viewOnly
               ? "View only"
               : tooMuch

@@ -6,6 +6,7 @@
  * checks it against what the user confirmed, then signs and lands it straight away. A blockhash
  * from review time can be most of its ~60-90 s life old by the swipe, which is how swaps expired.
  */
+import { checkMintDecimals, validCoinDecimals, validSolanaMint, type RawMintAccount } from "@/lib/vela/coin-data";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { Buffer } from "buffer";
 import { TransactionInstruction, TransactionMessage, VersionedTransaction, type Connection } from "@solana/web3.js";
@@ -70,6 +71,49 @@ export async function valueSwapInput(inputMint: string, deps: { getPrices?: Pric
     inputDecimals = null;
   }
   return { inputUsdPrice, inputDecimals };
+}
+
+export type SwapMintSide = { mint: string; symbol: string; decimals: number };
+
+/**
+ * Both swap sides against their mint accounts, before any quote or amount math is trusted.
+ * Native SOL is the one explicit special case: the wSOL mint with exactly 9 decimals needs
+ * no read. Every other mint (pinned, held or discovered) is read in one batched RPC call
+ * through the existing mainnet connection; an unread, non-mint or mismatched account throws,
+ * so the swap blocks instead of guessing. SPL Token and Token-2022 mints both pass.
+ */
+export async function verifySwapMintDecimals(
+  sides: SwapMintSide[],
+  deps: { getAccounts?: (mints: string[]) => Promise<Array<RawMintAccount | null>> } = {},
+): Promise<void> {
+  const toRead: SwapMintSide[] = [];
+  for (const side of sides) {
+    if (!validSolanaMint(side.mint) || validCoinDecimals(side.decimals) === null)
+      throw new Error(`${side.symbol}'s mint or decimals couldn't be proven. Nothing was swapped.`);
+    if (side.mint === WSOL_MINT) {
+      if (side.decimals !== 9) throw new Error("SOL is listed with the wrong decimals. Nothing was swapped.");
+      continue;
+    }
+    if (!toRead.some((item) => item.mint === side.mint)) toRead.push(side);
+  }
+  if (!toRead.length) return;
+  let accounts: Array<RawMintAccount | null>;
+  try {
+    accounts = deps.getAccounts
+      ? await deps.getAccounts(toRead.map((side) => side.mint))
+      : await mainnetConnection()
+          .getMultipleAccountsInfo(toRead.map((side) => new PublicKey(side.mint)), "confirmed")
+          .then((infos) => infos.map((info) => (info ? { owner: info.owner.toBase58(), data: new Uint8Array(info.data), executable: info.executable } : null)));
+  } catch {
+    throw new Error("Solana couldn't be reached to prove these coins' decimals. Nothing was swapped.");
+  }
+  if (accounts.length !== toRead.length) throw new Error("Solana returned an incomplete mint check. Nothing was swapped.");
+  const byMint = new Map(toRead.map((side, i) => [side.mint, accounts[i]]));
+  for (const side of sides) {
+    if (side.mint === WSOL_MINT) continue;
+    const check = checkMintDecimals(side, byMint.get(side.mint));
+    if (!check.ok) throw new Error(check.reason);
+  }
 }
 
 export type PreparedSwap = {

@@ -4,7 +4,9 @@
  * DexScreener payloads, merge them into one card list, read mint safety from a parsed
  * mint account, and format ages. No network here, so everything is unit-testable.
  */
+import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
+import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 
 export type MemeSocials = { x: string | null; telegram: string | null; discord: string | null; website: string | null };
 
@@ -37,10 +39,37 @@ export type MemeCoin = {
   dexUrl: string;
   socials: MemeSocials;
   safety: MemeSafety | null;
+  /** "checked" only when the mint account was read this cycle (or from its fresh cache). */
+  safetyState: "checked" | "not-checked";
   sources: Array<"geckoterminal" | "dexscreener">;
 };
 
-export type MemeFeed = { coins: MemeCoin[]; updatedAt: number; sources: string[]; stale: boolean };
+export type MemeFeed = {
+  coins: MemeCoin[];
+  /** Oldest source timestamp still on show (never reset by a failed refresh). */
+  updatedAt: number;
+  sources: string[];
+  stale: boolean;
+  /** When each source on show was actually fetched, so a stale age can be labelled. */
+  sourceUpdatedAt?: { geckoterminal: number | null; dexscreener: number | null };
+};
+
+/** Draft headline floors for New/Memes (Joe, 2026-12-14): both real, or the coin is out. */
+export const MEME_MIN_LIQUIDITY_USD = 5_000;
+export const MEME_MIN_VOLUME_24H_USD = 1_000;
+/** Hard expiry for a reused last-good feed: past this, nothing shows instead of old pools. */
+export const MEME_FEED_MAX_STALE_MS = 30 * 60_000;
+
+export function meetsMemeFloors(coin: Pick<MemeCoin, "liquidityUsd" | "volume24hUsd">): boolean {
+  return (
+    coin.liquidityUsd !== null &&
+    Number.isFinite(coin.liquidityUsd) &&
+    coin.liquidityUsd >= MEME_MIN_LIQUIDITY_USD &&
+    coin.volume24hUsd !== null &&
+    Number.isFinite(coin.volume24hUsd) &&
+    coin.volume24hUsd >= MEME_MIN_VOLUME_24H_USD
+  );
+}
 
 const QUOTE_MINTS = new Set([
   "So11111111111111111111111111111111111111112",
@@ -108,8 +137,11 @@ export function parseGeckoNewPools(payload: unknown): MemeCoin[] {
     const baseId = asString(asRecord(asRecord(rel?.base_token)?.data)?.id);
     const dex = asString(asRecord(asRecord(rel?.dex)?.data)?.id);
     const token = baseId ? tokens.get(baseId) : undefined;
-    const mint = asString(token?.address) ?? (baseId?.startsWith("solana_") ? baseId.slice(7) : null);
+    const mint = validSolanaMint(token?.address) ?? validSolanaMint(baseId?.startsWith("solana_") ? baseId.slice(7) : null);
     if (!mint || QUOTE_MINTS.has(mint) || seen.has(mint)) continue;
+    // Missing decimals stay unknown until the mint account is read; malformed ones drop the row.
+    const decimals = token?.decimals === undefined || token?.decimals === null ? null : validCoinDecimals(token.decimals);
+    if (token?.decimals !== undefined && token?.decimals !== null && decimals === null) continue;
     seen.add(mint);
     const symbol = asString(token?.symbol) ?? asString(attrs.name)?.split(" / ")[0] ?? "?";
     const tx = asRecord(asRecord(attrs.transactions)?.h24);
@@ -122,7 +154,7 @@ export function parseGeckoNewPools(payload: unknown): MemeCoin[] {
       mint,
       symbol,
       name: asString(token?.name) ?? symbol,
-      decimals: num(token?.decimals),
+      decimals,
       image: httpImageUrl(token?.image_url),
       createdAt: Number.isFinite(createdAt) ? createdAt : null,
       marketCapUsd: mc ?? fdv,
@@ -137,6 +169,7 @@ export function parseGeckoNewPools(payload: unknown): MemeCoin[] {
       dexUrl: dexScreenerUrl(mint),
       socials: emptySocials(),
       safety: null,
+      safetyState: "not-checked",
       sources: ["geckoterminal"],
     });
   }
@@ -150,7 +183,7 @@ export function parseDexProfiles(payload: unknown): Array<{ mint: string; icon: 
   for (const item of asArray(payload)) {
     const rec = asRecord(item);
     if (asString(rec?.chainId) !== "solana") continue;
-    const mint = asString(rec?.tokenAddress);
+    const mint = validSolanaMint(rec?.tokenAddress);
     if (!mint || seen.has(mint) || QUOTE_MINTS.has(mint)) continue;
     seen.add(mint);
     let socials = emptySocials();
@@ -167,7 +200,7 @@ export function parseDexPairs(payload: unknown): Map<string, MemeCoin> {
     const pair = asRecord(item);
     if (asString(pair?.chainId) !== "solana") continue;
     const base = asRecord(pair?.baseToken);
-    const mint = asString(base?.address);
+    const mint = validSolanaMint(base?.address);
     if (!mint) continue;
     const liq = num(asRecord(pair?.liquidity)?.usd);
     const info = asRecord(pair?.info);
@@ -198,6 +231,7 @@ export function parseDexPairs(payload: unknown): Map<string, MemeCoin> {
       dexUrl: httpUrl(pair?.url) ?? dexScreenerUrl(mint),
       socials,
       safety: null,
+      safetyState: "not-checked",
       sources: ["dexscreener"],
     };
     const prev = best.get(mint);
@@ -252,7 +286,11 @@ export function mergeFeed(
     if (!ds) continue; // No pair yet: nothing honest to show for mcap/liquidity.
     byMint.set(profile.mint, { ...ds, image: ds.image ?? profile.icon, socials: mergeSocials(ds.socials, profile.socials) });
   }
-  return [...byMint.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, limit);
+  // Floors before the slice, so eligible coins backfill instead of thin pools taking slots.
+  return [...byMint.values()]
+    .filter(meetsMemeFloors)
+    .sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+    .slice(0, limit);
 }
 
 const RISKY_EXTENSIONS: Record<string, string> = {
@@ -289,6 +327,48 @@ export function parseMintSafety(account: unknown): MemeSafety | null {
     freezeRevoked: info.freezeAuthority === null || info.freezeAuthority === undefined,
     riskyExtensions,
   };
+}
+
+export type MintCheck = { decimals: number; safety: MemeSafety };
+
+/**
+ * One `getMultipleAccounts` (jsonParsed) value as a proven mint: owned by SPL Token or
+ * Token-2022, parsed as a mint, integer decimals in range. Null for anything else.
+ */
+export function parseMintCheck(account: unknown): MintCheck | null {
+  const rec = asRecord(account);
+  const owner = asString(rec?.owner);
+  if (owner !== TOKEN_PROGRAM_ID && owner !== TOKEN_2022_PROGRAM_ID) return null;
+  const parsed = asRecord(asRecord(rec?.data)?.parsed);
+  if (asString(parsed?.type) !== "mint") return null;
+  const decimals = validCoinDecimals(asRecord(parsed?.info)?.decimals);
+  const safety = parseMintSafety(account);
+  return decimals === null || !safety ? null : { decimals, safety };
+}
+
+/**
+ * Coins against their mint checks. A read mint proves decimals and safety, and a mismatch
+ * with the feed's decimals (or a missing/non-mint account) drops the coin. A mint that
+ * could not be read keeps the coin only when the feed itself carried valid decimals, with
+ * safety honestly "not-checked" — unknown decimals never reach a card.
+ */
+export function withMintChecks(coins: MemeCoin[], checks: Map<string, MintCheck | null | undefined>): MemeCoin[] {
+  const out: MemeCoin[] = [];
+  for (const coin of coins) {
+    const check = checks.get(coin.mint);
+    if (check === undefined) {
+      if (coin.decimals !== null) out.push({ ...coin, safety: null, safetyState: "not-checked" });
+      continue;
+    }
+    if (!check || (coin.decimals !== null && coin.decimals !== check.decimals)) continue;
+    out.push({ ...coin, decimals: check.decimals, safety: check.safety, safetyState: "checked" });
+  }
+  return out;
+}
+
+/** The last-good feed as a stale copy inside its hard expiry, else null (show nothing). */
+export function staleMemeFeed(last: MemeFeed | null | undefined, now: number): MemeFeed | null {
+  return last && now - last.updatedAt <= MEME_FEED_MAX_STALE_MS ? { ...last, stale: true } : null;
 }
 
 /** "52s", "14m 52s", "3h 05m", "2d 4h". */

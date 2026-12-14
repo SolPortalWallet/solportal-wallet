@@ -2,6 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { buildPickerRows, mapJupiterSearch, matchScore, pickerRowToToken, POPULAR_TOKENS, otherChainPickerRows, shortMint, tonPickerRows, type PickerRow } from "./token-picker.ts";
+import { base58Encode } from "./crypto.ts";
 import { holdingKeyFor, setCustomTokens, tokenByMint, tokenLookup, walletTokens } from "./tokens.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -28,7 +29,7 @@ describe("mapJupiterSearch", () => {
     assert.deepEqual(mapJupiterSearch({ error: 1 }), []);
   });
   it("caps results", () => {
-    const many = Array.from({ length: 40 }, (_, i) => ({ id: `mint${i}`, symbol: `T${i}`, decimals: 6 }));
+    const many = Array.from({ length: 40 }, (_, i) => ({ id: base58Encode(new Uint8Array(32).fill(i + 1)), symbol: `T${i}`, decimals: 6 }));
     assert.equal(mapJupiterSearch(many).length, 20);
   });
 });

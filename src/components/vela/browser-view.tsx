@@ -11,6 +11,8 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { MainnetBadge } from "@/components/vela/mainnet-ui";
 import { MainnetBridgeHost } from "@/components/vela/mainnet-bridge";
 import { originOf } from "@/lib/vela/bridge";
+import { liveLoadAllowed, webBlocklist } from "@/lib/vela/browser-gate";
+import { assessDomain, BLOCKLIST_UNAVAILABLE_MESSAGE, checkDomainRisk, localBlocklistRisk, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
 
 export function BrowserView() {
   const browser = useVela((state) => state.browser);
@@ -27,7 +29,7 @@ export function BrowserView() {
 
   if (!browser) return null;
   const dapp = browser.dappId === "external" ? null : dappById(browser.dappId);
-  if (browser.stage === "live") return <LiveBrowser url={browser.url} dapp={dapp ?? null} />;
+  if (browser.stage === "live") return <LiveBrowser url={browser.url} dapp={dapp ?? null} bridge={browser.bridge} />;
   const saved = dapp ? bookmarks.some((bookmark) => bookmark.dappId === dapp.id) : false;
   const linked = dapp ? connected.some((site) => site.origin === dapp.origin) : false;
 
@@ -67,31 +69,166 @@ export function BrowserView() {
       </header>
 
       {browser.stage === "gate" ? (
-        <div className="flex flex-1 flex-col px-5 pt-8">
-          <ShieldAlert className="size-8 text-danger" />
-          <h2 className="mt-4 text-3xl font-semibold tracking-tight text-balance">Unverified site</h2>
-          <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
-            {dapp?.host ?? browser.url} is not a verified SolPortal listing. You can open the real site in a new tab, or continue into a clearly labeled sandbox preview. The sandbox wallet cannot connect to real sites.
-          </p>
-          <RealSiteNote />
-          <div className="mt-auto flex flex-col gap-3 pb-6">
-            <PrimaryButton onClick={goLive}>Open site anyway</PrimaryButton>
-            <GhostButton onClick={acceptGate}>Continue to sandbox preview</GhostButton>
-            <GhostButton onClick={closeBrowser}>Go back</GhostButton>
-          </div>
-        </div>
+        dapp ? (
+          <DappGate dapp={dapp} onSandbox={acceptGate} onLive={() => goLive()} onClose={closeBrowser} />
+        ) : (
+          <ExternalGate key={browser.url} url={browser.url} bridge={browser.bridge} />
+        )
       ) : (
         <div className="flex-1 overflow-y-auto px-5 pt-6 pb-8">
           <div className="mb-5 rounded-card border border-line bg-surface p-4">
             <p className="font-mono text-xs tracking-widest text-accent uppercase">Sandbox preview · simulated</p>
-            <RealSiteNote compact />
-            <div className="mt-3">
-              <GhostButton onClick={goLive}>Open live site</GhostButton>
-            </div>
+            {dapp && !dapp.listed ? (
+              <p className="mt-2 text-sm leading-relaxed text-pretty text-muted">
+                A simulated scam site. The real site won&apos;t open inside SolPortal, and nothing here can touch real funds.
+              </p>
+            ) : (
+              <>
+                <RealSiteNote compact />
+                {liveLoadAllowed(browser.url) ? (
+                  <div className="mt-3">
+                    <GhostButton onClick={() => goLive()}>Open live site</GhostButton>
+                  </div>
+                ) : null}
+              </>
+            )}
           </div>
           {dapp ? <Site dapp={dapp} linked={linked} onAct={() => act(dapp)} /> : <UnknownSite url={browser.url} />}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The catalog gate. The only unlisted entry is the simulated drainer, which never loads live. */
+function DappGate({ dapp, onSandbox, onLive, onClose }: { dapp: Dapp; onSandbox: () => void; onLive: () => void; onClose: () => void }) {
+  const live = dapp.listed && liveLoadAllowed(dapp.origin);
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto px-5 pt-8">
+      <ShieldAlert className="size-8 shrink-0 text-danger" />
+      <h2 className="mt-4 text-3xl font-semibold tracking-tight text-balance">{live ? "External site" : "Simulated drainer"}</h2>
+      <p className="mt-3 font-mono text-sm break-all">{dapp.host}</p>
+      <p className="mt-3 text-sm leading-relaxed text-pretty text-muted">
+        {live
+          ? "This site is listed in SolPortal for convenience. It is not a partner, and listing is not a safety promise."
+          : "This is a sandbox demo of a scam site, so you can see what the signer catches. The real site won't open inside SolPortal, and nothing here can touch real funds."}
+      </p>
+      <div className="mt-auto flex flex-col gap-3 pt-6 pb-6">
+        {live ? <PrimaryButton onClick={onLive}>Open live site</PrimaryButton> : null}
+        {live ? (
+          <GhostButton onClick={onSandbox}>Continue to sandbox preview</GhostButton>
+        ) : (
+          <PrimaryButton onClick={onSandbox}>Continue to sandbox preview</PrimaryButton>
+        )}
+        <GhostButton onClick={onClose}>Go back</GhostButton>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The warning gate for every site that is not an exact listed HTTPS origin. The page has not
+ * loaded yet: the full host and the risk show first, the phishing blocklist is checked on
+ * the device, and a danger or plain-http site never loads inside SolPortal at all.
+ */
+function ExternalGate({ url, bridge }: { url: string; bridge: boolean }) {
+  const closeBrowser = useVela((state) => state.closeBrowser);
+  const goLive = useVela((state) => state.goLive);
+  const setToast = useVela((state) => state.setToast);
+  const localRisk = assessDomain(url);
+  const canLoadLocal = liveLoadAllowed(url, localRisk);
+  const [checked, setChecked] = useState<DomainRisk | null>(null);
+  const [checkFailed, setCheckFailed] = useState(false);
+
+  useEffect(() => {
+    if (!canLoadLocal) return;
+    let live = true;
+    void checkDomainRisk(originOf(url) ?? url, localBlocklistRisk(webBlocklist)).then(
+      (risk) => {
+        if (live) setChecked(risk);
+      },
+      () => {
+        if (live) setCheckFailed(true);
+      },
+    );
+    return () => {
+      live = false;
+    };
+  }, [url, canLoadLocal]);
+
+  const risk = checked ?? localRisk;
+  const danger = risk.level === "danger";
+  const unavailable = checkFailed || risk.blocklistUnavailable === true;
+  const checking = canLoadLocal && !checked && !checkFailed;
+  const canLoad = canLoadLocal && !danger;
+  const host = (() => {
+    try {
+      return new URL(url).host;
+    } catch {
+      return url;
+    }
+  })();
+  const title = danger
+    ? "Blocked site"
+    : localRisk.insecure
+      ? "Not a secure site"
+      : risk.level === "warning"
+        ? "Check this site"
+        : risk.level === "trusted"
+          ? "External site"
+          : "Unknown site";
+
+  return (
+    <div className="flex flex-1 flex-col overflow-y-auto px-5 pt-8">
+      <ShieldAlert className={`size-8 shrink-0 ${danger || localRisk.insecure ? "text-danger" : "text-accent"}`} />
+      <h2 className="mt-4 text-3xl font-semibold tracking-tight text-balance">{title}</h2>
+      <div className="mt-4 rounded-card border border-line bg-surface p-4">
+        <p className="font-mono text-base font-semibold break-all">{host}</p>
+        <p className="mt-1 line-clamp-3 font-mono text-xs break-all text-muted">{url}</p>
+      </div>
+      <div role="alert" className="mt-4">
+        {risk.reasons.map((reason) => (
+          <p key={reason} className="mt-1 text-sm leading-relaxed text-pretty text-muted">
+            {reason}
+          </p>
+        ))}
+        {checkFailed ? <p className="mt-1 text-sm leading-relaxed text-pretty text-muted">{BLOCKLIST_UNAVAILABLE_MESSAGE}</p> : null}
+        {risk.level === "trusted" ? (
+          <p className="mt-1 text-sm leading-relaxed text-pretty text-muted">It isn&apos;t one of SolPortal&apos;s listed addresses, so check every character first.</p>
+        ) : null}
+        {danger ? <p className="mt-2 text-sm font-semibold text-danger">SolPortal won&apos;t open this site inside the wallet.</p> : null}
+        {!danger && localRisk.insecure ? (
+          <p className="mt-2 text-sm leading-relaxed text-pretty text-muted">It won&apos;t open inside SolPortal. Your own browser has no wallet connected to it.</p>
+        ) : null}
+        {canLoad && !bridge ? <p className="mt-2 text-sm leading-relaxed text-pretty text-muted">Your wallet won&apos;t connect to this site.</p> : null}
+        {checking ? <p className="mt-2 text-sm text-muted">Checking this site against known scam sites…</p> : null}
+      </div>
+      <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
+        Never enter your recovery phrase or private key on any site. SolPortal will never ask for it here.
+        {canLoad && bridge && !unavailable ? " If the site asks to connect or sign, SolPortal shows its own approval first." : ""}
+      </p>
+      <div className="mt-auto flex flex-col gap-3 pt-6 pb-6">
+        {canLoad ? (
+          <PrimaryButton disabled={checking} onClick={() => goLive(unavailable ? false : undefined)}>
+            {checking ? "Checking…" : unavailable && bridge ? "Continue without wallet" : "Continue to site"}
+          </PrimaryButton>
+        ) : null}
+        {!danger && localRisk.insecure ? (
+          <GhostButton
+            onClick={() => {
+              if (!openSafeHttpUrl(url)) setToast("That link can't open.");
+            }}
+          >
+            <ExternalLink className="mr-2 size-4" />
+            Open in Safari
+          </GhostButton>
+        ) : null}
+        {canLoad || (!danger && localRisk.insecure) ? (
+          <GhostButton onClick={closeBrowser}>Go back</GhostButton>
+        ) : (
+          <PrimaryButton onClick={closeBrowser}>Go back</PrimaryButton>
+        )}
+      </div>
     </div>
   );
 }
@@ -260,7 +397,7 @@ function RealSiteNote({ compact = false }: { compact?: boolean }) {
 
 type FrameState = "checking" | "ok" | "blocked";
 
-function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
+function LiveBrowser({ url, dapp, bridge }: { url: string; dapp: Dapp | null; bridge: boolean }) {
   const closeBrowser = useVela((state) => state.closeBrowser);
   const acceptGate = useVela((state) => state.acceptGate);
   const setToast = useVela((state) => state.setToast);
@@ -370,7 +507,8 @@ function LiveBrowser({ url, dapp }: { url: string; dapp: Dapp | null }) {
               className="size-full border-0 bg-white"
             />
           ) : null}
-          {frame === "ok" && onMainnet ? <MainnetBridgeHost iframeRef={iframeRef} url={url} net={net} loadTick={loadTick} /> : null}
+          {/* Only a page the gate allowed a bridge for; the host re-checks eligibility too. */}
+          {frame === "ok" && onMainnet && bridge ? <MainnetBridgeHost iframeRef={iframeRef} url={url} net={net} loadTick={loadTick} /> : null}
         </div>
       )}
     </div>

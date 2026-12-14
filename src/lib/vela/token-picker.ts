@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Pure helpers for the Swap token picker: Jupiter search mapping and row ordering. */
+import { jupiterAuditIsSus, validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { TICKER_COINS } from "@/lib/vela/market-tickers";
 import { holdingKeyFor, type CustomToken, type Token } from "@/lib/vela/tokens";
 import { TON_ONLY_XCHAIN_ID, XCHAIN_TARGETS, matchOtherChainCoins, matchTonCoins, type XchainTarget } from "@/lib/vela/xchain-targets";
@@ -50,10 +51,11 @@ export function mapJupiterSearch(body: unknown, limit = SEARCH_LIMIT): PickerTok
   const out: PickerToken[] = [];
   const seen = new Set<string>();
   for (const row of body as Array<Record<string, unknown>>) {
-    const mint = typeof row?.id === "string" ? row.id : "";
-    const symbol = typeof row?.symbol === "string" ? row.symbol.trim() : "";
-    const decimals = typeof row?.decimals === "number" ? row.decimals : NaN;
-    if (!mint || !symbol || !Number.isInteger(decimals) || seen.has(mint)) continue;
+    if (!row || typeof row !== "object") continue;
+    const mint = validSolanaMint(row.id);
+    const symbol = typeof row.symbol === "string" ? row.symbol.trim() : "";
+    const decimals = validCoinDecimals(row.decimals);
+    if (!mint || !symbol || decimals === null || jupiterAuditIsSus(row) || seen.has(mint)) continue;
     seen.add(mint);
     const tags = Array.isArray(row.tags) ? (row.tags as unknown[]).filter((tag): tag is string => typeof tag === "string") : [];
     const price = typeof row.usdPrice === "number" && row.usdPrice > 0 ? row.usdPrice : null;

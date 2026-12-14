@@ -122,7 +122,7 @@ function HotCard({ coin, change, livePrice }: { coin: MemeCoin; change: number |
       ) : null}
     </button>
     <span className="absolute top-1 right-1">
-      <WatchStar size="sm" item={{ mint: coin.mint, symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image: coin.image }} />
+      <WatchStar size="sm" item={{ mint: coin.mint, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, image: coin.image }} />
     </span>
     </div>
   );
@@ -277,7 +277,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                       mint: row.mint,
                       symbol: row.symbol,
                       name: row.name,
-                      decimals: row.decimals ?? 6,
+                      decimals: row.decimals,
                       image: row.image,
                       ...(row.other ? { network: row.other.network, xchain: row.other.xchain, priceUsd: row.priceUsd, change24hPct: row.change24hPct, marketCapUsd: row.marketCapUsd } : {}),
                     }}

@@ -8,10 +8,24 @@
  * domains) through /api/domain-risk; `mergeDomainRisk` combines both.
  *
  * "danger" blocks connect and signing on mainnet. "warning" is shown prominently but allowed.
+ * Two blocks are kept beside the level instead of folded into it, so Devnet keeps its old
+ * behavior and the screens can say what really happened: `insecure` (plain http — mainnet
+ * connect/signing is HTTPS-only, official domains included) and `blocklistUnavailable`
+ * (a blocklist check was asked for and no list answered — mainnet fails closed, never
+ * silently local-rules-only). `domainBlocksOnMainnet` is the one place that decides.
  */
 
 export type DomainRiskLevel = "trusted" | "unknown" | "warning" | "danger";
-export type DomainRisk = { host: string; level: DomainRiskLevel; reasons: string[]; lookalikeOf?: string };
+export type DomainRisk = {
+  host: string;
+  level: DomainRiskLevel;
+  reasons: string[];
+  lookalikeOf?: string;
+  /** The input was a plain http:// URL. Bare hosts (the on-device blocklist check) are not. */
+  insecure?: boolean;
+  /** A blocklist check was requested but no list was available; mainnet must fail closed. */
+  blocklistUnavailable?: boolean;
+};
 
 /** Official domains of well-known Solana apps (registrable domain, lower case). */
 /**
@@ -139,24 +153,42 @@ export function onBlocklist(host: string, list: Iterable<string>): string | null
   return null;
 }
 
+export const INSECURE_MESSAGE = "The connection is not HTTPS, so anyone on the network can change this page. SolPortal only connects and signs over HTTPS on Mainnet.";
+export const BLOCKLIST_UNAVAILABLE_MESSAGE = "SolPortal couldn't check this site against known scam sites, so it won't connect or sign for it on Mainnet right now.";
+
+/** Protocol and credentials of a full URL input; a bare host has neither. */
+function urlFacts(raw: string): { insecure: boolean; credentials: boolean } {
+  if (!/^[a-z][a-z0-9+.-]*:/.test(raw)) return { insecure: false, credentials: false };
+  try {
+    const url = new URL(raw);
+    return { insecure: url.protocol === "http:", credentials: Boolean(url.username || url.password) };
+  } catch {
+    return { insecure: raw.startsWith("http:"), credentials: false };
+  }
+}
+
 /** Instant local assessment of a site origin or host. */
 export function assessDomain(input: string, extraBlocklist: Iterable<string> = []): DomainRisk {
   const raw = input.trim().toLowerCase();
   const host = hostOf(raw);
+  const { insecure, credentials } = urlFacts(raw);
   const reasons: string[] = [];
-  if (!host) return { host: input, level: "danger", reasons: ["This site has no valid address."] };
+  if (!host) return { host: input, level: "danger", reasons: ["This site has no valid address."], insecure };
+  // "https://jup.ag@evil.example" really goes to evil.example. An origin never carries
+  // credentials, so this only fires on a full URL that slipped past the URL gate.
+  if (credentials)
+    return { host, level: "danger", reasons: ["This address hides its real site behind a username or password."], insecure };
   if (isLocalDevHost(host))
-    return { host, level: "warning", reasons: [LOCAL_MAINNET_MESSAGE] };
+    return { host, level: "warning", reasons: [LOCAL_MAINNET_MESSAGE], insecure };
 
   const blocked = onBlocklist(host, [...BUILTIN_BLOCKLIST, ...extraBlocklist]);
-  if (blocked) return { host, level: "danger", reasons: [`${blocked} is on a list of reported phishing sites.`] };
+  if (blocked) return { host, level: "danger", reasons: [`${blocked} is on a list of reported phishing sites.`], insecure };
 
   const official = isOfficial(host);
   if (official) {
-    const insecure = raw.startsWith("http://");
     return insecure
-      ? { host, level: "warning", reasons: [`Official ${official.brand} domain, but the connection is not HTTPS.`] }
-      : { host, level: "trusted", reasons: [`Official ${official.brand} site.`] };
+      ? { host, level: "warning", reasons: [`Official ${official.brand} domain, but the connection is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet.`], insecure }
+      : { host, level: "trusted", reasons: [`Official ${official.brand} site.`], insecure };
   }
 
   let level: DomainRiskLevel = "unknown";
@@ -196,8 +228,8 @@ export function assessDomain(input: string, extraBlocklist: Iterable<string> = [
     reasons.push("The site is a raw IP address, not a named site.");
     if (level !== "danger") level = "warning";
   }
-  if (raw.startsWith("http://")) {
-    reasons.push("The connection is not HTTPS.");
+  if (insecure) {
+    reasons.push(INSECURE_MESSAGE);
     if (level !== "danger") level = "warning";
   }
   if (bait) {
@@ -205,7 +237,7 @@ export function assessDomain(input: string, extraBlocklist: Iterable<string> = [
     if (level !== "danger") level = "warning";
   }
   if (level === "unknown") reasons.push("SolPortal doesn't know this site. Check the address carefully.");
-  return { host, level, reasons, ...(lookalikeOf ? { lookalikeOf } : {}) };
+  return { host, level, reasons, insecure, ...(lookalikeOf ? { lookalikeOf } : {}) };
 }
 
 const RANK: Record<DomainRiskLevel, number> = { trusted: 0, unknown: 1, warning: 2, danger: 3 };
@@ -248,7 +280,8 @@ export const MAX_BLOCKLIST_HOSTS = 50_000;
  * Downloads the whole public phishing blocklist from GET {origin}/api/domain-blocklist.
  * The request carries no site, address or wallet data: every user gets the same list and the
  * check happens on the device, so the server never learns which sites the user visits.
- * Resolves null on any failure.
+ * Resolves null on any failure, an empty list included: the server answers an empty list
+ * when its own upstream is down on a cold cache, and that is "unavailable", not "all clear".
  */
 export function blocklistDownloader(origin = "", fetchImpl: typeof fetch = (...a) => fetch(...a), timeoutMs = 2500): () => Promise<string[] | null> {
   return async () => {
@@ -258,7 +291,8 @@ export function blocklistDownloader(origin = "", fetchImpl: typeof fetch = (...a
       const body = (await res.json()) as { hosts?: unknown };
       const hosts = body?.hosts;
       if (!Array.isArray(hosts) || hosts.length > MAX_BLOCKLIST_HOSTS) return null;
-      return hosts.filter((h): h is string => typeof h === "string" && h.length > 0 && h.length <= 253).map((h) => h.toLowerCase());
+      const clean = hosts.filter((h): h is string => typeof h === "string" && h.length > 0 && h.length <= 253).map((h) => h.toLowerCase());
+      return clean.length ? clean : null;
     } catch {
       return null;
     }
@@ -267,20 +301,39 @@ export function blocklistDownloader(origin = "", fetchImpl: typeof fetch = (...a
 
 /**
  * A DomainRiskFetch that checks the site on the device against a downloaded blocklist.
- * Nothing about the site leaves the device. Null (local rules only) when no list is available.
+ * Nothing about the site leaves the device. Null when no usable list is available (an empty
+ * list counts as none); `checkDomainRisk` turns that into a fail-closed mainnet block.
  */
 export function localBlocklistRisk(getList: () => Promise<Iterable<string> | null>): DomainRiskFetch {
   return async (host) => {
     const list = await getList().catch(() => null);
-    return list ? assessDomain(host, list) : null;
+    if (!list) return null;
+    const hosts = [...list];
+    return hosts.length ? assessDomain(host, hosts) : null;
   };
 }
 
-/** Local check, upgraded by the server's blocklist when it answers in time. */
+/**
+ * Local check, upgraded by the blocklist. When a blocklist check was asked for and no list
+ * answered (null, or a verdict with no level), the result is marked `blocklistUnavailable`
+ * and raised to at least "warning", so mainnet fails closed instead of silently keeping the
+ * local rules only. Production callers pass the shipped snapshot under the fresh list
+ * (`pickBlocklist`), so unavailable means even the snapshot could not be read. No `remote`
+ * at all stays the plain local check for display-only callers; signing always passes one.
+ */
 export async function checkDomainRisk(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
   const local = assessDomain(origin);
   if (!remote || local.level === "danger") return local;
-  return mergeDomainRisk(local, await remote(local.host));
+  const verdict = await remote(local.host);
+  if (!verdict?.level || !(verdict.level in RANK)) {
+    return {
+      ...local,
+      level: RANK[local.level] >= RANK.warning ? local.level : "warning",
+      reasons: [...local.reasons, BLOCKLIST_UNAVAILABLE_MESSAGE],
+      blocklistUnavailable: true,
+    };
+  }
+  return mergeDomainRisk(local, verdict);
 }
 
 /** localhost / 127.0.0.1: any local process can serve these pages, so they never sign on Mainnet. */
@@ -291,8 +344,13 @@ export function isLocalDevHost(host: string): boolean {
 export const LOCAL_MAINNET_MESSAGE =
   "Local development site. SolPortal only works with local sites on Devnet: any program on this computer can serve a localhost page.";
 
+/**
+ * The mainnet connect/signing block: a danger site, a local dev site, plain http (HTTPS-only,
+ * official domains included), or a blocklist check that could not run. Devnet callers do not
+ * apply this, so local and http development sites keep working there.
+ */
 export function domainBlocksOnMainnet(risk: DomainRisk): boolean {
-  return risk.level === "danger" || isLocalDevHost(risk.host);
+  return risk.level === "danger" || isLocalDevHost(risk.host) || risk.insecure === true || risk.blocklistUnavailable === true;
 }
 
 /**
@@ -310,16 +368,20 @@ export function domainAllowsApproval(checked: boolean, risk: DomainRisk): boolea
 export async function recheckDomainBeforeSigning(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
   const risk = await checkDomainRisk(origin, remote);
   if (domainBlocksOnMainnet(risk)) {
-    throw new Error(isLocalDevHost(risk.host) ? LOCAL_MAINNET_MESSAGE : `Blocked: ${risk.host} looks like a phishing site. Nothing was signed.`);
+    if (isLocalDevHost(risk.host)) throw new Error(LOCAL_MAINNET_MESSAGE);
+    if (risk.level === "danger") throw new Error(`Blocked: ${risk.host} looks like a phishing site. Nothing was signed.`);
+    if (risk.insecure) throw new Error(`Blocked: ${risk.host} is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet. Nothing was signed.`);
+    throw new Error(`${BLOCKLIST_UNAVAILABLE_MESSAGE} Nothing was signed.`);
   }
   return risk;
 }
 
 /**
- * Blocklist to check against: the snapshot shipped inside the extension, plus a fresh download or,
- * when that fails, the last one saved (even if stale). Never empty, so the check never falls back to
- * local rules alone when SolPortal's server is down or the extension was just installed offline, and
- * a short or empty download can't shrink the list below the snapshot.
+ * Blocklist to check against: the shipped snapshot, plus a fresh download or, when that fails,
+ * the last one saved (even if stale). Never empty, so the check never falls back to local rules
+ * alone when SolPortal's server is down or the extension was just installed offline, and a short
+ * or empty download can't shrink the list below the snapshot. The extension and the web wallet
+ * (browser-gate.ts) both build their list this way.
  */
 export function pickBlocklist(fresh: string[] | null, cached: string[] | null, snapshot: readonly string[]): string[] {
   const live = fresh && fresh.length ? fresh : cached ?? [];

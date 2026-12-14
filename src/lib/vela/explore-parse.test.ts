@@ -150,7 +150,7 @@ describe("explore parsers", () => {
           {
             id: "solana_fiona",
             type: "token",
-            attributes: { address: "FionaMint111111111111111111111111111111111", symbol: "FIONA", name: "Fiona", decimals: 6, image_url: "https://example.com/f.png" },
+            attributes: { address: "8DMBwTqebhHT8mm1dnw29LPWmg5ZtbDknSLgNGzw5Quz", symbol: "FIONA", name: "Fiona", decimals: 6, image_url: "https://example.com/f.png" },
           },
           { id: "pumpswap", type: "dex", attributes: { name: "PumpSwap" } },
         ],
