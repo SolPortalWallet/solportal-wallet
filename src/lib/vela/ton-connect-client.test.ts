@@ -150,4 +150,40 @@ describe("TON Connect execution", () => {
     assert.ok(!seen!.body.includes("disconnect"), "ciphertext only");
     assert.deepEqual(decryptTonConnectMessage({ from: wallet.clientId, message: seen!.body }, app.secretKey, wallet.clientId), { event: "disconnect", id: 1, payload: {} });
   });
+
+  it("a lost bridge reply is retried bounded, same ciphertext, never on 4xx/429", async () => {
+    const wallet = newTonConnectKeyPair();
+    const app = newTonConnectKeyPair();
+    const value = { result: "signed-boc", id: "7" };
+    const noSleep = async () => {};
+    // Network throw, then 5xx, then through: the reply Test Runner never got.
+    const bodies: string[] = [];
+    let calls = 0;
+    const flaky = (async (_url: string, init: RequestInit) => {
+      bodies.push(String(init.body)); calls++;
+      if (calls === 1) throw new Error("offline");
+      if (calls === 2) return new Response("x", { status: 502 });
+      return new Response("ok");
+    }) as typeof fetch;
+    await postTonConnectMessage({ walletClientId: wallet.clientId, secretKey: wallet.secretKey, dAppId: app.clientId, value, fetch: flaky, sleep: noSleep });
+    assert.equal(calls, 3);
+    assert.ok(bodies.every((b) => b === bodies[0]), "same ciphertext and id, never a new message or rebroadcast");
+    for (const status of [400, 403, 404, 429]) {
+      let n = 0;
+      const refuse = (async () => { n++; return new Response("x", { status }); }) as typeof fetch;
+      await assert.rejects(postTonConnectMessage({ walletClientId: wallet.clientId, secretKey: wallet.secretKey, dAppId: app.clientId, value, fetch: refuse, sleep: noSleep }));
+      assert.equal(n, 1, `status ${status} is never retried`);
+    }
+    let down = 0;
+    const dead = (async () => { down++; throw new Error("offline"); }) as typeof fetch;
+    await assert.rejects(postTonConnectMessage({ walletClientId: wallet.clientId, secretKey: wallet.secretKey, dAppId: app.clientId, value, fetch: dead, sleep: noSleep }));
+    assert.equal(down, 3, "bounded, then it gives up");
+    // Hostile or malformed ids never become a URL this wallet posts to.
+    let fetched = 0;
+    const spy = (async () => { fetched++; return new Response("ok"); }) as typeof fetch;
+    for (const dAppId of ["../../evil", "https://evil.example", "A".repeat(64), "a".repeat(63), ""])
+      await assert.rejects(postTonConnectMessage({ walletClientId: wallet.clientId, secretKey: wallet.secretKey, dAppId, value, fetch: spy, sleep: noSleep }));
+    await assert.rejects(postTonConnectMessage({ walletClientId: "x", secretKey: wallet.secretKey, dAppId: app.clientId, value, fetch: spy, sleep: noSleep }));
+    assert.equal(fetched, 0);
+  });
 });

@@ -22,7 +22,7 @@ import { useVela } from "@/lib/vela/store";
 import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
-  TON_CONNECT_MAX_SESSIONS, TON_CONNECT_UNPROVEN_DOMAIN, TonConnectError, buildConnectEvent, connectErrorEvent,
+  TON_CONNECT_FIRST_EVENT_ID, TON_CONNECT_MAX_SESSIONS, TON_CONNECT_UNPROVEN_DOMAIN, TonConnectError, buildConnectEvent, connectErrorEvent,
   parseSendTransaction, parseSignData, parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectIdentity,
   tonConnectLaunchFromSignedStartParam, tonConnectLaunchStep, tonConnectPlatform, usdtTonSheetLines,
   type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
@@ -59,6 +59,8 @@ let launchConsumed = false;
 
 const errCode = (e: unknown) => (e instanceof TonConnectError ? e.code : typeof (e as { code?: unknown })?.code === "number" ? (e as { code: number }).code : 0);
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : "Something went wrong. Nothing was sent.");
+/** Bridge wording: the canonical protocol string when the error carries one. */
+const errWire = (e: unknown) => (e instanceof TonConnectError ? e.wireMessage : errMsg(e));
 const hostOf = (url: string) => { try { return new URL(url).hostname; } catch { return url; } };
 
 export function TonConnectHost() {
@@ -277,7 +279,7 @@ export function TonConnectHost() {
       handled.current = true;
       if (launch.dAppId) {
         const kp = newTonConnectKeyPair();
-        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, launch.code, launch.message) }).catch(() => {});
+        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, launch.code, launch.message) }).catch(() => {});
       }
       setConnectError(launch.message);
       setLaunch(null);
@@ -288,7 +290,7 @@ export function TonConnectHost() {
       const kp = newTonConnectKeyPair();
       const message = "TON needs a recovery-phrase wallet. This private-key wallet has no TON key.";
       if (launch.kind === "connect")
-        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, 400, message) }).catch(() => {});
+        void postTonConnectMessage({ walletClientId: kp.clientId, secretKey: kp.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 400, message) }).catch(() => {});
       setConnectError(message);
       setLaunch(null);
       return;
@@ -305,7 +307,7 @@ export function TonConnectHost() {
     void fetchManifest(launch.request.manifestUrl).then(
       ({ manifest, finalUrl }) => setPendingConnect({ dAppId: launch.dAppId, proofPayload: launch.request.proofPayload, unknownItems: launch.request.unknownItems, manifestUrl: launch.request.manifestUrl, manifestFinalUrl: finalUrl, manifest, keyPair }),
       (e: unknown) => {
-        void postTonConnectMessage({ walletClientId: keyPair.clientId, secretKey: keyPair.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(0, errCode(e) || 2, errMsg(e)) }).catch(() => {});
+        void postTonConnectMessage({ walletClientId: keyPair.clientId, secretKey: keyPair.secretKey, dAppId: launch.dAppId, value: connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, errCode(e) || 2, errWire(e)) }).catch(() => {});
         setConnectError(errMsg(e));
       },
     ).finally(() => setLaunch(null));
@@ -332,12 +334,12 @@ export function TonConnectHost() {
       const session: TonConnectSession = {
         v: 1, walletClientId: p.keyPair.clientId, sessionSecretB64: b64Of(p.keyPair.secretKey), dAppId: p.dAppId,
         manifestUrl: p.manifestUrl, manifestFinalUrl: p.manifestFinalUrl, manifest: p.manifest, solAddress: wallet.sol, tonAddress: wallet.ton,
-        lastRpcId: null, nextEventId: 1, lastEventId: null, createdAt: Date.now(), lastUsedAt: Date.now(),
+        lastRpcId: null, nextEventId: TON_CONNECT_FIRST_EVENT_ID + 1, lastEventId: null, createdAt: Date.now(), lastUsedAt: Date.now(),
       };
       await persist([...others, session]);
       const platform = tonConnectPlatform(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppPlatform"));
       try {
-        await postSessionMessage(session, buildConnectEvent({ id: 0, account, proof, proofError, unknownItems: p.unknownItems, platform }));
+        await postSessionMessage(session, buildConnectEvent({ id: TON_CONNECT_FIRST_EVENT_ID, account, proof, proofError, unknownItems: p.unknownItems, platform }));
       } catch (e) {
         await persist(others);
         throw e;
@@ -352,7 +354,7 @@ export function TonConnectHost() {
   function declineConnect() {
     const p = pendingConnect;
     setPendingConnect(null);
-    if (p) void postTonConnectMessage({ walletClientId: p.keyPair.clientId, secretKey: p.keyPair.secretKey, dAppId: p.dAppId, value: connectErrorEvent(0, 300, "Declined in SolPortal.") }).catch(() => {});
+    if (p) void postTonConnectMessage({ walletClientId: p.keyPair.clientId, secretKey: p.keyPair.secretKey, dAppId: p.dAppId, value: connectErrorEvent(TON_CONNECT_FIRST_EVENT_ID, 300, "Declined in SolPortal.") }).catch(() => {});
   }
 
   if (connectError) {
@@ -360,7 +362,7 @@ export function TonConnectHost() {
       <Overlay label="TON Connect failed" surface="plain" onClose={() => setConnectError(null)}>
         <SectionLabel>TON Connect</SectionLabel>
         <p className="mt-2 text-sm text-pretty text-fg">{connectError}</p>
-        <p className="mt-2 text-xs text-pretty text-muted">Nothing was shared or sent. Go back to the app and tap Connect again.</p>
+        <p className="mt-2 text-xs text-pretty text-muted">No wallet details were shared. Go back to the app and tap Connect again.</p>
         <PrimaryButton className="mt-4" onClick={() => setConnectError(null)}>Done</PrimaryButton>
       </Overlay>
     );

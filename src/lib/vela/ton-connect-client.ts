@@ -17,7 +17,8 @@
  */
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_CONNECT_BRIDGE, TonConnectError, isTonConnectClientId, pruneTonConnectSessions, signedValidUntil,
+  TON_CONNECT_BRIDGE, TON_CONNECT_MANIFEST_CONTENT, TON_CONNECT_MANIFEST_NOT_FOUND, TON_CONNECT_MANIFEST_WIRE_MESSAGES,
+  TonConnectError, isTonConnectClientId, pruneTonConnectSessions, signedValidUntil,
   validateTonConnectManifest, type TonConnectManifest, type TonConnectSession, type TonConnectTxRequest,
 } from "@/lib/vela/ton-connect";
 import { bytesOfB64, decryptTonConnectMessage, encryptTonConnectMessage } from "@/lib/vela/ton-connect-crypto";
@@ -68,18 +69,43 @@ export async function saveTonConnectSessions(sessions: TonConnectSession[], now 
 
 /* ---------------- bridge ---------------- */
 
-/** POST one encrypted protocol value. Body is standard base64 ciphertext, not JSON. */
+/**
+ * POST one encrypted protocol value. Body is standard base64 ciphertext, not JSON.
+ *
+ * A lost reply is not a lost transaction: launch 1443's [Mobile Browser] Send was
+ * approved on the phone and Test Runner never received the answer, and the old code
+ * made exactly one bridge attempt and swallowed the failure. So the REPLY (same
+ * ciphertext, same id, same BoC — never a rebroadcast) is retried a bounded three
+ * times on a network throw or a 5xx. A 4xx, 429 included, is never retried. A
+ * duplicate delivery is harmless protocol-side: the SDK resolves a pending request
+ * once and rejects an event id it has already processed.
+ */
 export async function postTonConnectMessage(args: {
   walletClientId: string;
   secretKey: Uint8Array;
   dAppId: string;
   value: unknown;
   fetch?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
 }): Promise<void> {
+  // The bridge is the only destination, and only for two real client ids:
+  // a hostile or malformed id never becomes a URL this wallet posts to.
+  if (!isTonConnectClientId(args.walletClientId) || !isTonConnectClientId(args.dAppId))
+    throw new Error("The TON Connect bridge didn't answer.");
   const f = args.fetch ?? fetch;
+  const sleep = args.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const url = `${TON_CONNECT_BRIDGE}/message?client_id=${args.walletClientId}&to=${args.dAppId}&ttl=300`;
-  const res = await f(url, { method: "POST", headers: { "content-type": "text/plain" }, body: encryptTonConnectMessage(args.value, args.secretKey, args.dAppId) });
-  if (!res.ok) throw new Error("The TON Connect bridge didn't answer.");
+  const body = encryptTonConnectMessage(args.value, args.secretKey, args.dAppId);
+  for (let attempt = 0; ; attempt++) {
+    let retryable = false;
+    try {
+      const res = await f(url, { method: "POST", headers: { "content-type": "text/plain" }, body });
+      if (res.ok) return;
+      retryable = res.status >= 500;
+    } catch { retryable = true; }
+    if (!retryable || attempt >= 2) throw new Error("The TON Connect bridge didn't answer.");
+    await sleep(300 * (attempt + 1));
+  }
 }
 
 export const sessionSecret = (s: TonConnectSession): Uint8Array => bytesOfB64(s.sessionSecretB64)!;
@@ -117,12 +143,20 @@ export async function fetchManifest(manifestUrl: string): Promise<{ manifest: To
     method: "POST", cache: "no-store", headers: { "content-type": "application/json" },
     body: JSON.stringify({ url: manifestUrl }),
   });
-  const j = (await res.json().catch(() => null)) as { manifest?: unknown; finalUrl?: unknown; error?: string; code?: number } | null;
-  if (!res.ok || !j?.manifest) throw new TonConnectError(typeof j?.code === "number" ? j.code : 2, j?.error ?? "That app's manifest couldn't be loaded.");
+  const j = (await res.json().catch(() => null)) as { manifest?: unknown; finalUrl?: unknown; error?: string; code?: number; wire?: unknown } | null;
+  if (!res.ok || !j?.manifest) {
+    const code = typeof j?.code === "number" ? j.code : 2;
+    // Only a canonical protocol string may reach the bridge; anything else the
+    // route (or a spoofed answer) says falls back by code, with no request detail.
+    const wire = (TON_CONNECT_MANIFEST_WIRE_MESSAGES as readonly string[]).includes(j?.wire as string)
+      ? (j!.wire as string)
+      : code === 3 ? TON_CONNECT_MANIFEST_CONTENT : TON_CONNECT_MANIFEST_NOT_FOUND;
+    throw new TonConnectError(code, j?.error ?? "That app's manifest couldn't be loaded.", wire);
+  }
   let final: URL | null = null;
   try { final = typeof j.finalUrl === "string" && j.finalUrl.length <= 1024 ? new URL(j.finalUrl) : null; } catch { /* refused below */ }
   if (!final || final.protocol !== "https:" || (final.port !== "" && final.port !== "443") || final.username || final.password)
-    throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+    throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
   return { manifest: validateTonConnectManifest(j.manifest), finalUrl: final.toString() };
 }
 

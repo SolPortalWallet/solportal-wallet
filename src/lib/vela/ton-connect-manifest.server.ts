@@ -15,7 +15,7 @@
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { hostIsSafe, type Resolver } from "@/lib/vela/frame-check.server";
-import { TonConnectError, validateTonConnectManifest, type TonConnectManifest } from "@/lib/vela/ton-connect";
+import { TON_CONNECT_MANIFEST_CONTENT, TON_CONNECT_MANIFEST_NOT_FOUND, TonConnectError, validateTonConnectManifest, type TonConnectManifest } from "@/lib/vela/ton-connect";
 import { clientIp } from "@/lib/vela/xchain.server";
 
 export const MANIFEST_MAX_REDIRECTS = 3;
@@ -63,31 +63,31 @@ async function readBounded(res: Response): Promise<string | null> {
  */
 export async function fetchTonConnectManifest(rawUrl: unknown, deps: ManifestDeps = {}): Promise<{ manifest: TonConnectManifest; finalUrl: string }> {
   let url = manifestUrl(rawUrl);
-  if (!url) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+  if (!url) throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
   const doFetch = deps.fetch ?? globalThis.fetch;
   for (let hop = 0; ; hop++) {
-    if (!(await hostIsSafe(url.hostname, deps.resolve))) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+    if (!(await hostIsSafe(url.hostname, deps.resolve))) throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
     let res: Response;
     try {
       res = await doFetch(url, { redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) });
     } catch {
-      throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+      throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
     }
     const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
     if (location) {
       void res.body?.cancel().catch(() => {});
-      if (hop >= MANIFEST_MAX_REDIRECTS) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+      if (hop >= MANIFEST_MAX_REDIRECTS) throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
       let next: URL | null = null;
       try { next = manifestUrl(new URL(location, url).toString()); } catch { /* refused below */ }
-      if (!next) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+      if (!next) throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
       url = next;
       continue;
     }
-    if (!res.ok) throw new TonConnectError(2, "That app's manifest couldn't be loaded.");
+    if (!res.ok) throw new TonConnectError(2, "That app's manifest couldn't be loaded.", TON_CONNECT_MANIFEST_NOT_FOUND);
     const text = await readBounded(res).catch(() => null);
-    if (text === null) throw new TonConnectError(3, "That app's manifest isn't valid.");
+    if (text === null) throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_MANIFEST_CONTENT);
     let json: unknown;
-    try { json = JSON.parse(text); } catch { throw new TonConnectError(3, "That app's manifest isn't valid."); }
+    try { json = JSON.parse(text); } catch { throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_MANIFEST_CONTENT); }
     return { manifest: validateTonConnectManifest(json), finalUrl: url.toString() };
   }
 }
@@ -108,6 +108,8 @@ export async function handleTonConnectManifest(request: Request, deps: ManifestD
     return json(await fetchTonConnectManifest(b.url, deps));
   } catch (e) {
     const code = e instanceof TonConnectError ? e.code : 0;
-    return json({ error: e instanceof Error ? e.message : "That app's manifest couldn't be loaded.", code }, code === 3 ? 400 : 502);
+    // wire is one of the canonical protocol strings (never a URL or host); the
+    // client allowlists it again before it can reach the bridge.
+    return json({ error: e instanceof Error ? e.message : "That app's manifest couldn't be loaded.", code, wire: e instanceof TonConnectError ? e.wireMessage : undefined }, code === 3 ? 400 : 502);
   }
 }

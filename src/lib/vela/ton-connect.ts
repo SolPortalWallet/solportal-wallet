@@ -63,11 +63,34 @@ export const TON_PROOF_TIMESTAMP_IS_NUMBER = true;
 export const TON_PROOF_MAX_DOMAIN_BYTES = 128;
 export const TON_PROOF_MAX_PAYLOAD_BYTES = 128;
 
+/**
+ * Canonical wire wording for manifest connect_errors. The sheet keeps its plain
+ * sentence; the bridge gets these exact strings. Evidence: Test Runner launch 1443
+ * graded a fake app URL against "App manifest contains invalid app url" verbatim,
+ * and the spec names code 2 "App manifest not found" (spec/connect.md). No URL,
+ * host or other request detail ever rides in a wire message.
+ */
+export const TON_CONNECT_MANIFEST_NOT_FOUND = "App manifest not found";
+export const TON_CONNECT_MANIFEST_CONTENT = "App manifest content error";
+export const TON_CONNECT_INVALID_APP_URL = "App manifest contains invalid app url";
+export const TON_CONNECT_MANIFEST_WIRE_MESSAGES = [
+  TON_CONNECT_MANIFEST_NOT_FOUND, TON_CONNECT_MANIFEST_CONTENT, TON_CONNECT_INVALID_APP_URL,
+] as const;
+/**
+ * First wallet event id in a session. The spec only asks for an increasing counter,
+ * but launch 1443 read our id 0 connect_error as "id is missing" (a falsy check on
+ * their side), so counting starts at 1 and the stored next id follows it.
+ */
+export const TON_CONNECT_FIRST_EVENT_ID = 1;
+
 export class TonConnectError extends Error {
   readonly code: number;
-  constructor(code: number, message: string) {
+  /** Exact protocol wording for the bridge, when it differs from the sheet sentence. */
+  readonly wireMessage: string;
+  constructor(code: number, message: string, wireMessage: string = message) {
     super(message);
     this.code = code;
+    this.wireMessage = wireMessage;
   }
 }
 const bad = (message: string) => new TonConnectError(1, message);
@@ -203,13 +226,17 @@ export function tonConnectLaunchStep(
   return sessionsLoaded ? "handle" : "wait";
 }
 
-/** Telegram platform string -> TON Connect device platform, conservatively. */
-export function tonConnectPlatform(tgPlatform: string | null | undefined): string {
-  const p = (tgPlatform ?? "").toLowerCase();
-  if (p === "ios") return "iphone";
-  if (p === "android") return "android";
-  if (p === "macos") return "mac";
-  return "browser"; // tdesktop / web / unknown: the OS is not actually known
+/**
+ * TON Connect device platform. SolPortal is a web wallet in Telegram's WebView on
+ * every OS, never a native iPhone/Android/Mac app, so the truthful DeviceInfo
+ * platform is "browser" whatever Telegram reports. Evidence: launch 1443
+ * [Mobile Browser] Connect expected "browser" and graded "iphone" Invalid.
+ * Features stay exactly what the wallet does (no ExtraCurrency, no contract calls)
+ * even though that test's truncated features predicate also failed; we do not
+ * advertise support we refuse at signing time to satisfy a predicate we cannot see.
+ */
+export function tonConnectPlatform(_tgPlatform?: string | null | undefined): string {
+  return "browser";
 }
 
 /* ---------------- manifest ---------------- */
@@ -227,13 +254,16 @@ function httpsUrl(v: unknown, max = 1024): string | null {
 /** Validate a fetched manifest's content. Throws code 3 (manifest content error). */
 export function validateTonConnectManifest(json: unknown): TonConnectManifest {
   const m = json as Record<string, unknown> | null;
-  const fail = () => { throw new TonConnectError(3, "That app's manifest isn't valid."); };
+  const fail = () => { throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_MANIFEST_CONTENT); };
   if (!m || typeof m !== "object") fail();
   const url = httpsUrl(m!.url);
+  // A bad app URL is its own wire error (launch 1443 grades the exact string);
+  // every other content problem keeps the generic content error.
+  if (!url) throw new TonConnectError(3, "That app's manifest isn't valid.", TON_CONNECT_INVALID_APP_URL);
   const iconUrl = httpsUrl(m!.iconUrl);
   const name = typeof m!.name === "string" ? m!.name.trim() : "";
   // eslint-disable-next-line no-control-regex
-  if (!url || !iconUrl || !name || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) fail();
+  if (!iconUrl || !name || name.length > 64 || /[\u0000-\u001f\u007f]/.test(name)) fail();
   const out: TonConnectManifest = { url: url!, name, iconUrl: iconUrl! };
   for (const k of ["termsOfUseUrl", "privacyPolicyUrl"] as const) {
     if (m![k] !== undefined) {
