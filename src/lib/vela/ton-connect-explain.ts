@@ -21,6 +21,9 @@
  *   cell layout in stonfiSwapPayloadCell / the SDK snapshots)
  * Jetton identity is the local derivation in ton-usdt-wallet.ts for the owner
  * passed in. A supplied jetton-wallet address is rejected, not trusted.
+ * Tonstakers, jetton burn, STON.fi v1, and liquidity-deposit opcodes are named
+ * and then left unidentified: this file does not check a pin for them.
+ * No game contract is pinned.
  */
 import * as ton from "@ton/core";
 import type { Address, Cell, Slice } from "@ton/core";
@@ -49,6 +52,7 @@ export const TON_CONNECT_EXPLAIN_MESSAGE_CAP = 4;
 
 const REFUSED = "Refused. This decoder does not sign and is not wired into approval.";
 const MESSAGE_KEYS = new Set(["address", "amountNano", "payload", "stateInit", "extraCurrency"]);
+const PIN_CHECKED_OPS = new Set([0x0f8a7ea5, 0xea06185d, 0xe3a0d482, 0x6664de2a, 0x01f3835d]);
 const DEX_FORWARD_OPS = new Set([
   0xe3a0d482, 0x6664de2a, 0xea06185d, 0x25938561, 0x01f3835d, 0x37c096df,
 ]);
@@ -338,7 +342,10 @@ function loadStd(slice: Slice, allowNone: boolean): Loaded {
   }
   if (type !== 2)
     stop("malformed", "That payload has an address type this decoder does not read.", "hard");
-  if (slice.remainingBits < 3 || slice.preloadUint(3) !== 4)
+  // The anycast bit is the third bit. Fewer than three bits is a short address,
+  // not an anycast. @ton/core would throw or rewrite; neither is identified.
+  if (slice.remainingBits < 3) stop("malformed", "That payload is truncated.", "hard");
+  if (slice.preloadUint(3) !== 4)
     stop(
       "unknown",
       "That payload uses an anycast address. It was not rewritten and nothing was identified.",
@@ -649,7 +656,35 @@ function publishedOnWrongContract(op: number): string {
   const hex = hexOp(op);
   if (!name)
     return `Unknown contract call, opcode ${hex}. No game contract is pinned, so this is not identified as a game action.`;
+  if (!PIN_CHECKED_OPS.has(op))
+    return `Opcode ${hex} is published as ${name}. This decoder does not review that action, so it is not identified. An opcode alone is not enough.`;
   return `Opcode ${hex} is published as ${name}, but this message is not to the pinned contract for that action. A matching opcode on another contract is not that action. Not identified.`;
+}
+
+function usdtDecisionNotes(
+  body: Tep74,
+  index: Index,
+  attached: bigint,
+  bounce: boolean,
+): string[] {
+  const reasons: string[] = [];
+  if (body.units <= 0n) reasons.push("the amount is zero");
+  if (body.units > USDT_SEND_CAP_UNITS) reasons.push(`it is over the ${USDT_SEND_CAP} USDT signer cap`);
+  if (raw(body.destination) === index.ownRaw) reasons.push("it sends USDT to this wallet");
+  if (!body.response || raw(body.response) !== index.ownRaw)
+    reasons.push("leftover GRAM is not aimed at this wallet");
+  if (!bounce) reasons.push("the jetton wallet address is not bounceable");
+  if (body.forwardNano > attached) reasons.push("it forwards more GRAM than the message carries");
+  if (attached > USDT_ATTACH_NOTE_NANO) reasons.push("attached GRAM is above the 1 GRAM USDT attach cap");
+  if (body.forwardNano > USDT_FORWARD_NOTE_NANO)
+    reasons.push("forwarded GRAM is above the 0.2 GRAM forward cap");
+  if (reasons.length)
+    return [
+      `The signer would still refuse this USDT message: ${reasons.join("; ")}. This decoder does not sign.`,
+    ];
+  return [
+    "This USDT message matches the signer's per-message rules. Batch caps still apply. This decoder does not sign.",
+  ];
 }
 
 function usdtCapNotes(
@@ -846,7 +881,16 @@ function explainJetton(
   const usdtUnits = entry.symbol === "USDT" ? body.units : null;
   const book = { amountNano: attached, usdtUnits, usdtKnown: true };
   const capNotes = usdtCapNotes(entry.symbol, body.units, body.forwardNano, attached);
-  const say = (lines: string[]) => [...lines, ...capNotes, bounceNote(bounce)];
+  const overpay =
+    body.forwardNano > attached
+      ? `Forwarded ${gram(body.forwardNano)} is more than the ${gram(attached)} this message carries.`
+      : null;
+  const say = (lines: string[]) => [
+    ...lines,
+    ...(overpay ? [overpay] : []),
+    ...capNotes,
+    bounceNote(bounce),
+  ];
   const op = forwardOpcode(body.forward);
   if (op === "short")
     stop("malformed", "That jetton forward payload is truncated or has trailing bits.", "hard");
@@ -1005,12 +1049,17 @@ function explainJetton(
         book,
       );
     const commentLine = comment ? `Forward comment is "${comment}".` : "No forward comment.";
+    const notes = entry.symbol === "USDT" ? usdtDecisionNotes(body, index, attached, bounce) : capNotes;
+    const signerLine =
+      entry.symbol === "USDT"
+        ? "Official USDT is the only jetton the signer can accept, and only under the existing caps. This result is not a signature."
+        : "The signer still refuses every jetton except official USDT under the existing caps. This result is not a signature.";
     return row(
       {
         verdict: "explained",
         kind: "jetton-transfer",
         facts: comment ? { ...facts, comment } : facts,
-        lines: say([
+        lines: [
           `Jetton transfer from the derived ${entry.symbol} wallet: ${token(body.units, entry.decimals, entry.symbol)}.`,
           `Jetton recipient is ${who(body.destination, index)}.`,
           "That recipient is not a pinned DeDust vault or STON.fi router. It may be a game or any other contract. What it does with the tokens is not known.",
@@ -1018,8 +1067,11 @@ function explainJetton(
           responseLine(body.response, index),
           commentLine,
           `Query id ${body.queryId.toString()}. No custom payload.`,
-          "The signer still refuses every jetton except official USDT under the existing caps. This result is not a signature.",
-        ]),
+          signerLine,
+          ...(overpay ? [overpay] : []),
+          ...notes,
+          bounceNote(bounce),
+        ],
       },
       book,
     );

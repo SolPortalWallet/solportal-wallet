@@ -210,6 +210,8 @@ describe("TON Connect explainer stays unwired and cap-locked", () => {
     assert.equal(batch.messages[1]!.facts?.units, "10000000");
     assert.equal(batch.messages[1]!.facts?.comment, "rent");
     assert.match(text(batch.messages[1]!.lines), /10 USDT \(10000000 units\)/);
+    assert.match(text(batch.messages[1]!.lines), /matches the signer's per-message rules/);
+    assert.doesNotMatch(text(batch.messages[1]!.lines), /would still refuse/);
     assert.equal(batch.totalNano, "1600000000");
     assert.equal(batch.totalUsdtUnits, "10000000");
     assert.equal(batch.overGramCap, false);
@@ -541,7 +543,26 @@ describe("jetton, NFT, and game-shaped calls", () => {
     const named = explain([msg(RECIPIENT, 1_000_000_000n, stake)]);
     assert.equal(named.messages[0]!.verdict, "unknown");
     assert.match(text(named.messages[0]!.lines), /Tonstakers stake/);
-    assert.match(text(named.messages[0]!.lines), /not to the pinned contract/);
+    assert.match(text(named.messages[0]!.lines), /does not review that action/);
+    assert.doesNotMatch(text(named.messages[0]!.lines), /not to the pinned contract/);
+    for (const [op, name] of [
+      [0x595f07bc, "jetton burn"],
+      [0x25938561, "STON.fi v1"],
+      [0x37c096df, "liquidity deposit"],
+    ] as const) {
+      const body = boc(ton.beginCell().storeUint(op, 32).storeUint(1n, 64).endCell());
+      const row = explain([msg(RECIPIENT, 1_000_000_000n, body)]).messages[0]!;
+      assert.equal(row.verdict, "unknown");
+      assert.match(text(row.lines), new RegExp(name));
+      assert.match(text(row.lines), /does not review that action/);
+      assert.doesNotMatch(text(row.lines), /not to the pinned contract/);
+    }
+    const burnOnUsdt = explain([
+      msg(usdtWallet, 100_000_000n, boc(ton.beginCell().storeUint(0x595f07bc, 32).endCell())),
+    ]);
+    assert.equal(burnOnUsdt.messages[0]!.kind, "unknown");
+    assert.match(text(burnOnUsdt.messages[0]!.lines), /jetton burn/);
+    assert.equal(burnOnUsdt.totalUsdtUnits, null);
 
     const game = boc(ton.beginCell().storeUint(0x12345678, 32).storeUint(1n, 64).endCell());
     const unknown = explain([msg(RECIPIENT, 1_000_000_000n, game)]);
@@ -737,5 +758,121 @@ describe("adversarial cells, caps, and refusal", () => {
       ]),
       /doesn't sign|contract calls|unknown/,
     );
+
+    const shortAddr = ton
+      .beginCell()
+      .storeUint(0x0f8a7ea5, 32)
+      .storeUint(7n, 64)
+      .storeCoins(1n)
+      .storeUint(2, 2);
+    const shortAddress = explain([msg(usdtWallet, 100_000_000n, boc(shortAddr.endCell()))]);
+    assert.equal(shortAddress.messages[0]!.verdict, "malformed");
+    assert.doesNotMatch(text(shortAddress.messages[0]!.lines), /anycast/);
+    assert.equal(shortAddress.totalUsdtUnits, null);
+  });
+
+  it("USDT notes agree with the signer, including the exact caps and a split", async () => {
+    const plain = (units: bigint, forwardNano = 1n, destination = ton.Address.parse(RECIPIENT)) =>
+      boc(
+        jettonTransfer({
+          units,
+          destination,
+          response: own,
+          forwardNano,
+        }),
+      );
+    const one = async (
+      address: string,
+      amountNano: bigint,
+      payload: string,
+    ): Promise<boolean> => {
+      const shown = text(explain([msg(address, amountNano, payload)]).messages[0]!.lines);
+      const refused = await signerRefusal([{ address, amountNano, payload }]);
+      if (refused === "") {
+        assert.match(shown, /matches the signer's per-message rules/);
+        assert.doesNotMatch(shown, /would still refuse/);
+        return true;
+      }
+      assert.doesNotMatch(shown, /matches the signer's per-message rules/);
+      return false;
+    };
+
+    assert.equal(await one(usdtWallet, 100_000_000n, TEP74_BOC), true);
+    assert.equal(
+      await one(usdtWallet, USDT_ATTACH_NOTE_NANO, plain(1_000_000n, USDT_FORWARD_NOTE_NANO)),
+      true,
+      "1 GRAM attached and 0.2 GRAM forwarded are still inside",
+    );
+    assert.equal(await one(usdtWallet, 100_000_000n, plain(USDT_SEND_CAP_UNITS)), true);
+
+    const overUnit = plain(USDT_SEND_CAP_UNITS + 1n);
+    assert.equal(await one(usdtWallet, 100_000_000n, overUnit), false);
+    assert.match(text(explain([msg(usdtWallet, 100_000_000n, overUnit)]).messages[0]!.lines), /would still refuse/);
+
+    const toSelf = plain(1_000_000n, 1n, own);
+    assert.equal(await one(usdtWallet, 100_000_000n, toSelf), false);
+    assert.match(text(explain([msg(usdtWallet, 100_000_000n, toSelf)]).messages[0]!.lines), /to this wallet/);
+
+    const noResponse = boc(
+      jettonTransfer({ units: 1_000_000n, destination: ton.Address.parse(RECIPIENT), forwardNano: 1n }),
+    );
+    assert.equal(await one(usdtWallet, 100_000_000n, noResponse), false);
+
+    const unbounce = ton.Address.parse(usdtWallet).toString({ bounceable: false, testOnly: false });
+    assert.equal(await one(unbounce, 100_000_000n, plain(1_000_000n)), false);
+    assert.match(
+      text(explain([msg(unbounce, 100_000_000n, plain(1_000_000n))]).messages[0]!.lines),
+      /not bounceable/,
+    );
+
+    const overAttach = plain(1_000_000n);
+    assert.equal(await one(usdtWallet, USDT_ATTACH_NOTE_NANO + 1n, overAttach), false);
+    const overForward = plain(1_000_000n, USDT_FORWARD_NOTE_NANO + 1n);
+    assert.equal(await one(usdtWallet, USDT_ATTACH_NOTE_NANO, overForward), false);
+    const forwardTooBig = plain(1_000_000n, 200_000_000n);
+    assert.equal(await one(usdtWallet, 100_000_000n, forwardTooBig), false);
+    assert.match(
+      text(explain([msg(usdtWallet, 100_000_000n, forwardTooBig)]).messages[0]!.lines),
+      /more than the/,
+    );
+
+    const zero = plain(0n);
+    assert.equal(await one(usdtWallet, 100_000_000n, zero), false);
+
+    const half = plain(30_000_000n);
+    assert.equal(await one(usdtWallet, 100_000_000n, half), true);
+    const split = explain([
+      msg(usdtWallet, 100_000_000n, half),
+      msg(usdtWallet, 100_000_000n, half),
+    ]);
+    assert.match(text(split.messages[0]!.lines), /matches the signer's per-message rules/);
+    assert.equal(split.overUsdtCap, true);
+    assert.notEqual(
+      await signerRefusal([
+        { address: usdtWallet, amountNano: 100_000_000n, payload: half },
+        { address: usdtWallet, amountNano: 100_000_000n, payload: half },
+      ]),
+      "",
+    );
+
+    const custom = boc(
+      jettonTransfer({
+        units: 1_000_000n,
+        destination: ton.Address.parse(RECIPIENT),
+        response: own,
+        custom: ton.beginCell().storeUint(1, 8).endCell(),
+      }),
+    );
+    assert.equal(await one(usdtWallet, 100_000_000n, custom), false);
+    const dexForward = boc(
+      jettonTransfer({
+        units: 1_000_000n,
+        destination: ton.Address.parse(RECIPIENT),
+        response: own,
+        forwardNano: 1n,
+        forward: ton.beginCell().storeUint(0xe3a0d482, 32).endCell(),
+      }),
+    );
+    assert.equal(await one(usdtWallet, 100_000_000n, dexForward), false);
   });
 });
