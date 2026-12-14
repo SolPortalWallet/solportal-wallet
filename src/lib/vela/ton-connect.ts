@@ -42,6 +42,18 @@ export const TON_CONNECT_FEATURES = [
   { name: "SignData", types: ["text"] },
 ] as const;
 export const TON_CONNECT_SIGN_DATA_MAX_TEXT_BYTES = 1024;
+/** Absent valid_until: the same short lifetime as a plain send. */
+export const TON_CONNECT_DEFAULT_VALID_UNTIL_SECONDS = 120;
+/**
+ * Longest TON Connect signature SolPortal will make. The current normative spec
+ * (ton-blockchain/ton-connect spec/rpc.md, checked 2026-12-14) sets no maximum — only
+ * "reject after this moment" — and official docs/Test Runner use +600s, so the old 120s
+ * cap silently rewrote valid requests (launch 1443: +180s and +600s BoCs graded wrong).
+ * 900s signs those exactly with clock-skew room, while a far-future request is capped
+ * to 15 minutes of device time, not a long-lived signed seqno. The keystore signer
+ * re-bounds to the same 900s (mainnet-multichain.ts; tests pin both).
+ */
+export const TON_CONNECT_MAX_VALID_UNTIL_SECONDS = 900;
 /**
  * The spec text calls ton_proof `timestamp` a string; the SDK and every wallet in the wild
  * send a number, and verifiers read a number. SolPortal sends a NUMBER. This constant is the
@@ -432,12 +444,19 @@ export function parseSendTransaction(
 }
 
 /**
- * The expiry actually signed: the app's valid_until, capped at 120 seconds from now (the
- * same short lifetime as a plain send, so an ambiguous broadcast resolves by expiry).
- * A request already expired, or about to be, is refused before anything is signed.
+ * The expiry actually signed. A valid requested valid_until is used EXACTLY — Test
+ * Runner grades the BoC against it — up to TON_CONNECT_MAX_VALID_UNTIL_SECONDS from now;
+ * beyond that it is capped (not refused, so an app asking for an hour still works, and
+ * never unbounded). Absent keeps the 120-second plain-send default. A request already
+ * expired, or about to be, is refused before anything is signed; a value the v4
+ * uint32 field cannot hold is a bad request, never truncated.
  */
 export function signedValidUntil(requested: number | null, nowSeconds: number): number {
-  const until = Math.min(requested ?? nowSeconds + 120, nowSeconds + 120);
+  if (requested !== null && (!Number.isSafeInteger(requested) || requested <= 0 || requested > 0xffffffff))
+    throw bad("That transaction expiry isn't valid.");
+  const until = requested === null
+    ? nowSeconds + TON_CONNECT_DEFAULT_VALID_UNTIL_SECONDS
+    : Math.min(requested, nowSeconds + TON_CONNECT_MAX_VALID_UNTIL_SECONDS);
   if (until <= nowSeconds + 15) throw bad("That transaction request has expired. Ask the app for a new one.");
   return until;
 }

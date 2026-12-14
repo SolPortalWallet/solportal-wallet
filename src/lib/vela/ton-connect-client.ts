@@ -199,6 +199,10 @@ export async function executeTonConnectTx(
       throw new TonConnectError(0, "The estimated network fee is unusually high, so nothing was sent.");
     if (balance < total + feeNano)
       throw new TonConnectError(1, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
+    // Signing and the fee estimate take time too: an expiry that passed meanwhile is
+    // code 1 and the signed BoC never leaves this function.
+    if (nowSeconds() >= validUntil)
+      throw new TonConnectError(1, "That transaction request has expired. Ask the app for a new one.");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // Provably not sent (server budget denied it before Toncenter): an RPC
     // error, never the success BoC an accepted/unknown broadcast returns.

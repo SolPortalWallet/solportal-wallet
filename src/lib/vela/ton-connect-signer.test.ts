@@ -12,6 +12,7 @@ import {
   tonConnectAccountWithKey, tonProofDigest, tonProofMessageBytes, tonV4R2AccountId,
 } from "./mainnet-multichain.ts";
 import { deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { signedValidUntil } from "./ton-connect.ts";
 
 /** A public test key (32 fixed bytes). Never holds funds. */
 const KEY = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
@@ -44,6 +45,13 @@ const codeOf = async (p: Promise<unknown>) => {
   try { await p; } catch (e) { return typeof (e as { code?: unknown })?.code === "number" ? (e as { code: number }).code : -1; }
   return 0;
 };
+/** valid_until as actually signed: v4 external body is signature, wallet_id, valid_until, … */
+function bocValidUntil(ton: Awaited<ReturnType<typeof fixtures>>["ton"], boc: string): number {
+  const body = ton.loadMessage(ton.Cell.fromBase64(boc).beginParse()).body.beginParse();
+  body.loadBuffer(64); // signature
+  body.loadUint(32); // wallet_id
+  return body.loadUint(32);
+}
 
 describe("TON Connect account and ton_proof", () => {
   it("raw address, public key and a StateInit whose hash is the account", async () => {
@@ -184,6 +192,26 @@ describe("TON Connect signer", () => {
     assert.equal(ton.Cell.fromBoc(Buffer.from(signed.boc, "base64")).length, 1);
   });
 
+  it("the BoC carries the requested valid_until exactly, under and over 5 minutes", async () => {
+    const { ton, usdtPayload, jettonWallet } = await fixtures();
+    const t = now();
+    const native: { address: string; amountNano: bigint; payload: string | null }[] = [{ address: OTHER, amountNano: TON, payload: null }];
+    const sign = (validUntil: number, messages = native, usdtJettonWallet: string | null = null) =>
+      signTonConnectWithKey(KEY, { messages, usdtJettonWallet, seqno: 3, validUntil, deploy: false });
+    // Launch 1443 graded both of these wrong when the wallet substituted now+120.
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(t + 180, t))).boc), t + 180, "<5 minutes exact in the BoC");
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(t + 600, t))).boc), t + 600, ">5 minutes exact in the BoC");
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(null, t))).boc), t + 120, "absent keeps the 120s default");
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(t + 900, t))).boc), t + 900, "900s boundary exact");
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(t + 86_400, t))).boc), t + 900, "far-future capped, never a day-long signature");
+    const usdt = [{ address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload() }];
+    assert.equal(bocValidUntil(ton, (await sign(signedValidUntil(t + 600, t), usdt, jettonWallet)).boc), t + 600, "USDT path exact too");
+    // In-app sends keep their own tighter bound: +600s is Connect-only.
+    await assert.rejects(signTonTransferWithKey(KEY, {
+      destination: OTHER, amountNano: TON, bounce: false, comment: null, seqno: 3, validUntil: now() + 600, deploy: false,
+    }), Error, "plain in-app send unchanged");
+  });
+
   it("the signer itself refuses over-cap, opaque and expired, whatever the caller checked", async () => {
     const { ton } = await fixtures();
     const base = { usdtJettonWallet: null, seqno: 1, validUntil: now() + 120, deploy: false };
@@ -194,6 +222,8 @@ describe("TON Connect signer", () => {
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now(), messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "expired at signing, no grace");
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 15, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "about to expire at signing");
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 86_400, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "a day-long signature");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 960, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "past the 900s keystore bound, whatever the caller computed");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 600.5, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "float expiry at the signer");
   });
 });
 
@@ -210,7 +240,9 @@ describe("TON Connect stateInit", () => {
     const decoded = await decodeTonConnectMessages([msg], ctx);
     assert.deepEqual([decoded[0]!.kind, decoded[0]!.comment, decoded[0]!.deploysContract], ["comment", "Hello world!", true]);
     assert.equal((await decodeTonConnectMessages([{ ...msg, payload: null }], ctx))[0]!.kind, "plain");
-    const signed = await signTonConnectWithKey(KEY, { messages: [msg], usdtJettonWallet: null, seqno: 3, validUntil: now() + 120, deploy: false });
+    const t = now();
+    const signed = await signTonConnectWithKey(KEY, { messages: [msg], usdtJettonWallet: null, seqno: 3, validUntil: signedValidUntil(t + 600, t), deploy: false });
+    assert.equal(bocValidUntil(ton, signed.boc), t + 600, "stateInit path carries the requested valid_until exactly");
     const internal = ton.loadMessageRelaxed(ton.Cell.fromBase64(signed.estimateBody).refs[0]!.beginParse());
     assert.equal(internal.info.type, "internal");
     assert.ok(internal.init?.code && internal.init.data);
