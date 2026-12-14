@@ -61,6 +61,7 @@ import { Collectibles } from "@/components/vela/home";
 import { NftArt } from "@/components/vela/sheets";
 import { StakeView } from "@/components/vela/stake-view";
 import { SupportChat } from "@/components/vela/support-chat";
+import { ReportProblemRow } from "@/components/vela/report-problem";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -371,6 +372,7 @@ function MoreRoot() {
               <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
             </>
           )}
+          <ReportProblemRow version={APP_VERSION} telegram={telegram} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
         </SettingsGroup>
 
