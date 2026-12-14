@@ -135,7 +135,7 @@ export type Sheet =
   | { kind: "card-skin" }
   | { kind: "backup" }
   | { kind: "nft"; id: string }
-  | { kind: "asset"; token: AssetSheetToken; amount: number; viewOnly?: boolean };
+  | { kind: "asset"; token: AssetSheetToken; amount: number; /** Exact proven digits, null = unknown; missing keeps the legacy numeric amount. */ amountText?: string | null; viewOnly?: boolean };
 
 export type AccountKind = WalletMode | "watch";
 
