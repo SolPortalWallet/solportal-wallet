@@ -445,14 +445,14 @@ describe("client, balance action, market", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
     const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.doesNotMatch(home, /TRADABLE_JETTONS\.map|-show|loadPinnedHolding|showHolding/);
-    // The one gold Trade entry stays; holdings are proven non-zero only and
+    // The one gold Trade entry stays; proven zeros show, Send needs a real balance, and
     // USDT Send is handed to its Market sheet (holder or unknown read).
     assert.match(home, /data-testid="ton-trade-entry"/);
-    assert.match(home, /BigInt\(usdtWallet\.units\) > 0n/);
-    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
+    assert.match(home, /usdtWallet && BigInt\(usdtWallet\.units\) > 0n/);
+    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\) \? \(\) => setSendOpen\(TON_SEND_FROM_MARKET_USDT\) : undefined\}/);
     assert.match(market, /data-testid="ton-usdt-send-entry"/);
     assert.match(market, /tradeId === "usdt" \? onSendUsdt : undefined/);
-    assert.match(market, /pinnedHoldingText\(coin, holdings\)/);
+    assert.match(market, /tonMarketBalanceText\(coin, proven\)/);
   });
   it("budget: uncached cold Home + prepare + execute + one charged retry fits the per-IP minute", () => {
     // Review 2026-12-13 blocking case, summed from the real charge table
