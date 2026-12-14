@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { loadTelegramTonMarket } from "@/lib/telegram/ton-market.server";
+import { telegramTonMarketCacheControl } from "@/lib/telegram/ton-market";
 import { cachedTonSparklines } from "@/lib/telegram/ton-sparklines.server";
 
 /**
@@ -25,8 +26,11 @@ export async function handleTelegramTonMarket(request: Request, now = Date.now()
     const feed = await loadTelegramTonMarket(url.searchParams.get("tab") ?? "trending");
     // Warm graphs ride along cache-only (no upstream call, list never waits on charts).
     const sparks = await cachedTonSparklines(feed.coins.map((c) => c.poolAddress ?? "")).catch(() => ({}));
+    // Degraded (unavailable, stale or thin partial) is no-store: a CDN
+    // copy of a blank Market outlived the transient failure that made
+    // it; the origin cooldown bounds upstream calls instead.
     return Response.json({ ...feed, sparks }, {
-      headers: { "cache-control": "public, max-age=30, s-maxage=60, stale-while-revalidate=120" },
+      headers: { "cache-control": telegramTonMarketCacheControl(feed) },
     });
   } catch {
     return Response.json(
