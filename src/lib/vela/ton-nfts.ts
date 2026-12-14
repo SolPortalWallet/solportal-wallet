@@ -7,8 +7,14 @@ export type TonNft = {
   address: string; index: string | null; name: string | null; description: string | null;
   image: string | null; collectionAddress: string | null; collectionName: string | null;
   scam: boolean; nsfw: boolean; onSale: boolean;
+  traits: { type: string; value: string }[];
+  /** Exact open GetGems fixed-price ask, filled by the server batch read. */
+  listedGram: string | null;
+  /** Toncenter has no bounded batch exact-item completed-sale read, so this stays unknown. */
+  lastSoldGram: string | null;
+  saleContract: string | null;
 };
-export type TonNfts = { owner: string; items: TonNft[]; truncated: boolean; at: number };
+export type TonNfts = { owner: string; items: TonNft[]; offset: number; nextOffset: number | null; truncated: boolean; at: number };
 const rec = (v: unknown) => (v && typeof v === "object" ? (v as Record<string, unknown>) : null);
 /** Spam NFTs advertise in name/description: drop URLs and @handles from display text. */
 export const cleanNftText = (v: unknown, max: number) => {
@@ -45,13 +51,21 @@ export function parseTonNfts(json: unknown, owner: string, limit = 100): TonNft[
   for (const raw of j.nft_items.slice(0, limit)) {
     const r = rec(raw); if (!r || typeof r.address !== "string") continue;
     const id = tonAddressIdentity(r.address);
-    // Only rows the indexer actually attributes to this owner.
-    if (!id || seen.has(id) || typeof r.owner_address !== "string" || tonAddressIdentity(r.owner_address) !== ownerId) continue;
+    // Held rows are owner-pinned. Listed rows (include_on_sale) are pinned
+    // the other way: real_owner is this wallet and the current owner is the
+    // exact sale/auction contract the indexer names. Anything looser drops.
+    const currentOwner = typeof r.owner_address === "string" ? tonAddressIdentity(r.owner_address) : null;
+    const realOwner = typeof r.real_owner === "string" ? tonAddressIdentity(r.real_owner) : null;
+    const saleContract = typeof r.sale_contract_address === "string" ? tonAddressIdentity(r.sale_contract_address) : null;
+    const auctionContract = typeof r.auction_contract_address === "string" ? tonAddressIdentity(r.auction_contract_address) : null;
+    const held = currentOwner === ownerId;
+    const listed = r.on_sale === true && realOwner === ownerId && Boolean(currentOwner) && currentOwner !== ownerId && currentOwner !== id && (currentOwner === saleContract || currentOwner === auctionContract);
+    if (!id || seen.has(id) || (!held && !listed)) continue;
     seen.add(id);
     const info = infoFor(j, id, "nft_items"), extra = rec(info.extra) ?? {};
     const collAddr = typeof r.collection_address === "string" && tonAddressIdentity(r.collection_address) ? r.collection_address : null;
     const coll = infoFor(j, collAddr ? tonAddressIdentity(collAddr) : null, "nft_collections");
-    const scam = info.is_scam === true || coll.is_scam === true, nsfw = info.is_nsfw === true;
+    const scam = info.is_scam === true || coll.is_scam === true, nsfw = info.is_nsfw === true || coll.is_nsfw === true;
     out.push({
       address: r.address,
       index: typeof r.index === "string" && /^\d{1,20}$/.test(r.index) ? r.index : null,
@@ -59,7 +73,13 @@ export function parseTonNfts(json: unknown, owner: string, limit = 100): TonNft[
       // Toncenter's processed image first; flagged items never show art.
       image: scam || nsfw ? null : safeNftImage(extra._image_medium) ?? safeNftImage(info.image),
       collectionAddress: collAddr, collectionName: cleanNftText(coll.name, 64),
-      scam, nsfw, onSale: r.on_sale === true,
+      scam, nsfw, onSale: listed,
+      traits: scam || nsfw ? [] : (Array.isArray(extra.attributes) ? extra.attributes.slice(0, 8) : []).flatMap((raw) => {
+        const trait = rec(raw); const type = cleanNftText(trait?.trait_type, 32); const value = cleanNftText(trait?.value, 64);
+        return type && value ? [{ type, value }] : [];
+      }),
+      listedGram: null, lastSoldGram: null,
+      saleContract: listed && saleContract && currentOwner === saleContract ? String(r.sale_contract_address) : null,
     });
   }
   // Clean items first, flagged spam last.
