@@ -18,6 +18,14 @@ describe("safeHttpUrl", () => {
     assert.equal(safeHttpUrl(""), null);
     assert.equal(safeHttpUrl("   "), null);
   });
+
+  it("rejects a username or password in the address, however trusted it looks", () => {
+    assert.equal(safeHttpUrl("https://jup.ag@evil.example"), null, "the real host is evil.example");
+    assert.equal(safeHttpUrl("https://user@jup.ag"), null);
+    assert.equal(safeHttpUrl("https://user:pass@example.com/path"), null);
+    assert.equal(safeHttpUrl("http://user@example.com"), null);
+    assert.equal(safeHttpUrl("https://example.com/@user"), "https://example.com/@user", "an @ in the path is fine");
+  });
 });
 
 describe("openSafeHttpUrl", () => {

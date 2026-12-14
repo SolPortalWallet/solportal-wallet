@@ -4,6 +4,7 @@ import { useState } from "react";
 import { hostOf } from "@/lib/vela/explore-search";
 import { initialsOf } from "@/lib/vela/discover";
 import { formatWhen } from "@/lib/vela/format";
+import { openSafeHttpUrl } from "@/lib/vela/open-url";
 import type { Headline, NewsSnapshot } from "@/lib/vela/social";
 import { useVela } from "@/lib/vela/store";
 import { SectionHeader } from "@/components/vela/explore-ui";
@@ -46,7 +47,11 @@ function NewsRow({ item }: { item: Headline }) {
   return (
     <button
       type="button"
-      onClick={() => useVela.getState().openExternal(item.url)}
+      // A feed item link can be any host, so News opens the user's own browser with
+      // noopener/noreferrer — never the in-app browser and never the Mainnet bridge.
+      onClick={() => {
+        if (!openSafeHttpUrl(item.url)) useVela.getState().setToast("That headline link can't open.");
+      }}
       className="flex w-full items-center gap-3 px-3.5 py-3 text-left"
     >
       <span className="min-w-0 flex-1">

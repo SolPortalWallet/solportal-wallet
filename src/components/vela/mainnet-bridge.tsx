@@ -9,18 +9,11 @@ import type { TxSummary } from "../../../extension/src/shared/summary.ts";
 import { approvalAddresses } from "../../../extension/src/shared/approval-addresses.ts";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 import { pricesFetcher, valueSummaries, type TokenOutflow } from "../../../extension/src/shared/token-value.ts";
-import { assessDomain, blocklistDownloader, checkDomainRisk, domainAllowsApproval, domainBlocksOnMainnet, localBlocklistRisk, recheckDomainBeforeSigning, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
-
-// The phishing blocklist is downloaded whole (same for everyone) and checked here, so the
-// server never sees which dApp the user opened. One download per page load; retried on failure.
-let blocklistLoad: Promise<string[] | null> | null = null;
-function webBlocklist(): Promise<string[] | null> {
-  blocklistLoad ??= blocklistDownloader("")().then((list) => {
-    if (!list) blocklistLoad = null;
-    return list;
-  });
-  return blocklistLoad;
-}
+import { assessDomain, checkDomainRisk, domainAllowsApproval, domainBlocksOnMainnet, localBlocklistRisk, recheckDomainBeforeSigning, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
+// The phishing blocklist is downloaded whole (same for everyone) over the shipped snapshot
+// and checked here, so the server never sees which dApp the user opened and an outage can
+// never shrink the check to local rules alone (browser-gate.ts).
+import { bridgeAllowedForUrl, bridgeMessageFromFrame, webBlocklist } from "@/lib/vela/browser-gate";
 import {
   advertisedChains,
   checkBridgeChain,
@@ -51,6 +44,9 @@ const claims = new BridgeClaims();
 /**
  * Host side of the in-app browser bridge for the Mainnet Wallet. Listens only to the iframe it
  * was given, only from that frame's origin; answers with results, never with key material.
+ * The browser only mounts this for a page the gate allowed a bridge for, and eligibility is
+ * re-checked here anyway: plain http, a local or raw-IP host, and a local-rules danger site
+ * get no announcement, no listener and no approval sheet.
  */
 export function MainnetBridgeHost({ iframeRef, url, net, loadTick }: { iframeRef: RefObject<HTMLIFrameElement | null>; url: string; net: WalletNetworkState; loadTick: number }) {
   const [pending, setPending] = useState<Pending | null>(null);
@@ -58,7 +54,8 @@ export function MainnetBridgeHost({ iframeRef, url, net, loadTick }: { iframeRef
   const connected = useRef(new Set<string>());
   const netRef = useRef(net);
   netRef.current = net;
-  const frameOrigin = originOf(url);
+  const eligible = bridgeAllowedForUrl(url);
+  const frameOrigin = eligible ? originOf(url) : null;
 
   const setP = useCallback((p: Pending | null) => {
     pendingRef.current = p;
@@ -80,7 +77,8 @@ export function MainnetBridgeHost({ iframeRef, url, net, loadTick }: { iframeRef
   useEffect(() => {
     function onMessage(event: MessageEvent) {
       const win = iframeRef.current?.contentWindow;
-      if (!win || event.source !== win || !frameOrigin || event.origin !== frameOrigin) return;
+      // Exact iframe, exact opening origin: a redirect to another site keeps no wallet.
+      if (!win || !bridgeMessageFromFrame({ frameOrigin, eventOrigin: event.origin, sourceIsFrame: event.source === win })) return;
       const req = parseBridgeRequest(event.data);
       if (!req) return;
       const origin = event.origin;
@@ -142,7 +140,8 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
   const [domainChecked, setDomainChecked] = useState(false);
   useEffect(() => {
     let live = true;
-    // Audit M4: "checked" only once the check really answered (a failure leaves approval disabled).
+    // Audit M4: "checked" only once the check really answered (a thrown failure leaves
+    // approval disabled; no usable list answers blocklistUnavailable, which blocks too).
     void checkDomainRisk(origin, localBlocklistRisk(webBlocklist)).then(
       (r) => {
         if (!live) return;
@@ -228,7 +227,7 @@ function ApprovalSheet({ pending, net, onDone }: { pending: Pending; net: Wallet
       const m = await loadMainnet();
       const kp = m.getSession();
       if (!kp || kp.publicKey.toBase58() !== owner) throw new Error("Wallet locked. Unlock and try again.");
-      if (!domainOk) throw new Error(domainBlocked ? `Blocked: ${host} looks like a phishing site.` : "Still checking this site. Try again in a moment.");
+      if (!domainOk) throw new Error(domainBlocked ? `Blocked: SolPortal won't connect or sign for ${host} on Mainnet.` : "Still checking this site. Try again in a moment.");
       // Audit M4: check the site again now (blocklist included); the screen's result may be stale.
       await recheckDomainBeforeSigning(origin, localBlocklistRisk(webBlocklist));
       if (req.method === "standard:connect") {
@@ -442,9 +441,10 @@ function DomainRiskNotice({ risk, checked }: { risk: DomainRisk; checked: boolea
   if (risk.level === "trusted") return null;
   if (risk.level === "unknown") return checked ? null : <p className="mt-1 text-[11px] text-muted">Checking this site against known scams…</p>;
   const danger = risk.level === "danger";
+  const blocked = domainBlocksOnMainnet(risk);
   return (
-    <div role="alert" className={`mt-3 rounded-control border px-3 py-3 text-sm ${danger ? "border-danger text-danger" : "border-amber-300/60 text-amber-300"}`}>
-      <p className="font-semibold">{danger ? "Blocked: this looks like a scam site" : "Be careful with this site"}</p>
+    <div role="alert" className={`mt-3 rounded-control border px-3 py-3 text-sm ${blocked ? "border-danger text-danger" : "border-amber-300/60 text-amber-300"}`}>
+      <p className="font-semibold">{danger ? "Blocked: this looks like a scam site" : blocked ? "Blocked on Mainnet" : "Be careful with this site"}</p>
       {risk.reasons.map((r) => (
         <p key={r} className="mt-1 text-xs">
           {r}

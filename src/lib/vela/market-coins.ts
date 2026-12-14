@@ -271,7 +271,7 @@ export function watchKey(coin: Pick<MarketCoin, "id" | "network" | "address">): 
 
 /** The watchlist entry the Market star saves, for any network. Other chains keep a price snapshot and their swap target. */
 export function watchItemForCoin(coin: MarketCoin, image: string | null): Omit<WatchItem, "addedAt"> {
-  const base = { mint: watchKey(coin), symbol: coin.symbol, name: coin.name, decimals: coin.decimals ?? 6, image };
+  const base = { mint: watchKey(coin), symbol: coin.symbol, name: coin.name, decimals: coin.decimals, image };
   if (coin.network === "sol" && coin.address) return base;
   return {
     ...base,

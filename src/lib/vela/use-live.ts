@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
-import type { MemeFeed } from "@/lib/vela/memecoins";
+import { staleMemeFeed, type MemeFeed } from "@/lib/vela/memecoins";
 
 export type LiveQuote = { priceUsd: number | null; change24hPct: number | null };
 
@@ -74,7 +74,7 @@ export function useMemeFeed(paused: boolean, ms = 15_000, view: "new" | "trendin
         if (viewRef.current === wanted) setState({ feed, error: false, loading: false });
       })
       .catch(() => {
-        if (viewRef.current === wanted) setState((prev) => ({ ...prev, error: true, loading: false }));
+        if (viewRef.current === wanted) setState((prev) => ({ feed: staleMemeFeed(prev.feed, Date.now()), error: true, loading: false }));
       });
   };
   useEffect(() => {

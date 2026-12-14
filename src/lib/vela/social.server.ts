@@ -1,16 +1,17 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { jupHeaders, JUP_BASE } from "@/lib/vela/jupiter-api.server";
-import { rssItemImage, type Headline, type NewsSnapshot, type TokenLinks, type TrendingCoin } from "@/lib/vela/social";
+import { combineNewsSnapshot, parseJupiterTrending, publisherLink, rssItemImage, type Headline, type NewsSnapshot, type TokenLinks, type TrendingCoin } from "@/lib/vela/social";
 
 const NEWS_TTL_MS = 5 * 60_000;
 const LINKS_TTL_MS = 6 * 60 * 60_000;
 
 /** Free RSS feeds. `all` feeds are Solana-only; the rest are filtered by keyword. */
-const FEEDS: Array<{ url: string; source: string; all?: boolean }> = [
-  { url: "https://cointelegraph.com/rss/tag/solana", source: "Cointelegraph", all: true },
-  { url: "https://decrypt.co/feed", source: "Decrypt" },
-  { url: "https://www.coindesk.com/arc/outboundfeeds/rss/", source: "CoinDesk" },
-  { url: "https://thedefiant.io/api/feed", source: "The Defiant" },
+/** Item links must stay on the publisher's own hosts; an off-host link or guid is dropped. */
+const FEEDS: Array<{ url: string; source: string; hosts: string[]; all?: boolean }> = [
+  { url: "https://cointelegraph.com/rss/tag/solana", source: "Cointelegraph", hosts: ["cointelegraph.com", "www.cointelegraph.com"], all: true },
+  { url: "https://decrypt.co/feed", source: "Decrypt", hosts: ["decrypt.co", "www.decrypt.co"] },
+  { url: "https://www.coindesk.com/arc/outboundfeeds/rss/", source: "CoinDesk", hosts: ["coindesk.com", "www.coindesk.com"] },
+  { url: "https://thedefiant.io/api/feed", source: "The Defiant", hosts: ["thedefiant.io", "www.thedefiant.io"] },
 ];
 const SOLANA_WORDS =
   /\b(solana|sol|jupiter|phantom|bonk|pump\.fun|raydium|helius|firedancer|jito|marinade|backpack|meteora|orca|drift|kamino|wif|pyth|saga|seeker)\b/i;
@@ -65,8 +66,8 @@ async function loadFeed(feed: (typeof FEEDS)[number]): Promise<Headline[]> {
   const out: Headline[] = [];
   for (const item of items.slice(0, 40)) {
     const title = tag(item, "title");
-    const link = tag(item, "link") ?? tag(item, "guid");
-    if (!title || !link || !/^https?:\/\//.test(link)) continue;
+    const link = publisherLink(tag(item, "link"), feed.hosts) ?? publisherLink(tag(item, "guid"), feed.hosts);
+    if (!title || !link) continue;
     if (!feed.all && !SOLANA_WORDS.test(`${title} ${tag(item, "description") ?? ""}`)) continue;
     const date = Date.parse(tag(item, "pubDate") ?? "");
     out.push({
@@ -87,23 +88,7 @@ async function loadTrending(): Promise<TrendingCoin[]> {
   try {
     const res = await fetch(`${JUP_BASE}/tokens/v2/toptrending/1h?limit=40`, { signal: controller.signal, headers: jupHeaders() });
     if (!res.ok) return [];
-    const rows = (await res.json()) as Array<Record<string, unknown>>;
-    return rows
-      .filter((row) => row.isVerified === true && typeof row.id === "string")
-      .slice(0, 15)
-      .map((row) => {
-        const stats = (row.stats24h ?? {}) as Record<string, unknown>;
-        return {
-          mint: row.id as string,
-          symbol: String(row.symbol ?? "?"),
-          name: String(row.name ?? row.symbol ?? "Unknown"),
-          priceUsd: typeof row.usdPrice === "number" ? row.usdPrice : null,
-          change24hPct: typeof stats.priceChange === "number" ? stats.priceChange : null,
-          image: typeof row.icon === "string" ? row.icon : null,
-          decimals: typeof row.decimals === "number" ? row.decimals : 6,
-          marketCapUsd: typeof row.mcap === "number" && row.mcap > 0 ? row.mcap : null,
-        };
-      });
+    return parseJupiterTrending(await res.json());
   } finally {
     clearTimeout(timer);
   }
@@ -127,11 +112,7 @@ export async function loadNews(): Promise<NewsSnapshot> {
     })
     .sort((a, b) => (b.publishedAt ?? 0) - (a.publishedAt ?? 0))
     .slice(0, 25);
-  const value: NewsSnapshot = {
-    headlines: headlines.length ? headlines : (newsCache?.value.headlines ?? []),
-    trending: trending.length ? trending : (newsCache?.value.trending ?? []),
-    updatedAt: now,
-  };
+  const value = combineNewsSnapshot({ now, headlines, trending, previous: newsCache?.value ?? null });
   newsCache = { at: now, value };
   return value;
 }

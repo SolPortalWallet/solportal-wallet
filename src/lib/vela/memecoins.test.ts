@@ -28,9 +28,9 @@ const gecko = {
         pool_created_at: "2026-11-26T20:28:07Z",
         fdv_usd: "2018.86",
         market_cap_usd: null,
-        reserve_in_usd: "1601.1",
+        reserve_in_usd: "16011",
         base_token_price_usd: "0.000002",
-        volume_usd: { m5: "22.38", h24: "22.38" },
+        volume_usd: { m5: "22.38", h24: "2222.38" },
         transactions: { h24: { buys: 2, sells: 0 } },
       },
       relationships: {
@@ -65,7 +65,7 @@ describe("memecoin feed parsing", () => {
     assert.equal(coin.decimals, 6);
     assert.equal(coin.marketCapKind, "fdv");
     assert.equal(coin.marketCapUsd, 2018.86);
-    assert.equal(coin.liquidityUsd, 1601.1);
+    assert.equal(coin.liquidityUsd, 16011);
     assert.equal(coin.buys24h, 2);
     assert.equal(coin.sells24h, 0);
     assert.equal(coin.createdAt, Date.parse("2026-11-26T20:28:07Z"));
@@ -105,6 +105,7 @@ describe("memecoin feed parsing", () => {
         liquidity: { usd: 33488 },
         marketCap: 16797,
         pairCreatedAt: Date.parse("2026-11-26T19:00:00Z"),
+        volume: { h24: 5000 },
         txns: { h24: { buys: 30, sells: 15 } },
       },
     ]);
@@ -120,7 +121,7 @@ describe("memecoin feed parsing", () => {
       [MINT_A, MINT_B],
     );
     assert.equal(feed[0]!.socials.telegram, "https://t.me/finu");
-    assert.equal(feed[0]!.liquidityUsd, 1601.1, "GeckoTerminal numbers win");
+    assert.equal(feed[0]!.liquidityUsd, 16011, "GeckoTerminal numbers win");
     assert.equal(feed[1]!.socials.x, "https://x.com/z");
     assert.equal(feed[1]!.image, "https://cdn.example/z.png");
     assert.equal(feed[1]!.marketCapKind, "mc");

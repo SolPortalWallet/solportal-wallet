@@ -43,6 +43,7 @@ import { TonCoinChart } from "@/components/vela/ton-coin-chart";
 import { tradableJetton, type DedustDirection, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { coinDeepLink, coinLinkOpening } from "@/lib/telegram/coin-link";
 import { copyTextNow } from "@/lib/vela/copy-text";
+import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
@@ -403,11 +404,16 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
     const action = telegramMarketAction(coin);
     if (action === "ton-gram" || action === "read-only") setReadOnly(coin);
     else if (action === "solana-swap" && coin.address) {
+      const decimals = validCoinDecimals(coin.decimals);
+      if (!validSolanaMint(coin.address) || decimals === null) {
+        useVela.getState().setToast("This coin's mint or decimals couldn't be proven, so Swap is blocked.");
+        return;
+      }
       writePreference("mainnet");
       openSwap({
         input: "SOL",
         output: coin.symbol,
-        token: { symbol: coin.symbol, name: coin.name, mint: coin.address, decimals: coin.decimals ?? 6, priceUsd: coin.priceUsd, image: coin.image },
+        token: { symbol: coin.symbol, name: coin.name, mint: coin.address, decimals, priceUsd: coin.priceUsd, image: coin.image },
       });
     }
   }

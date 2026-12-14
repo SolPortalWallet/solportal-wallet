@@ -6,7 +6,7 @@ import { GLOBAL_SKIN_KEY, type CardSkinId } from "@/lib/vela/card-skins";
 import { addressFromPhrase, fakeSignature, randomAddress } from "@/lib/vela/crypto";
 import { dappById } from "@/lib/vela/dapps";
 import { uid } from "@/lib/vela/format";
-import { safeHttpUrl } from "@/lib/vela/open-url";
+import { bridgeAllowedForUrl, liveLoadAllowed, planExternalOpen } from "@/lib/vela/browser-gate";
 import type { TxIntent } from "@/lib/vela/provider";
 import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
@@ -106,6 +106,8 @@ export type BrowserState = {
   dappId: string;
   url: string;
   stage: "gate" | "site" | "live";
+  /** May the Mainnet bridge mount for this page? Decided by browser-gate.ts before loading; a gate can only turn it off, never on. */
+  bridge: boolean;
 };
 
 export type SwapPrefill = {
@@ -165,7 +167,8 @@ export type WatchItem = {
   mint: string;
   symbol: string;
   name: string;
-  decimals: number;
+  /** Proven decimals, or null when the feed did not prove them. Never guessed. */
+  decimals: number | null;
   image: string | null;
   addedAt: number;
   /** Market network id ("eth", "bsc", "base"…). Missing = Solana (older saved items). */
@@ -249,7 +252,8 @@ type Actions = {
   resetWallet: () => void;
   restoreSandbox: () => void;
   openDapp: (dappId: string, stage?: "gate" | "site" | "live") => void;
-  goLive: () => void;
+  /** Load the gated page live when the local rules allow it; `bridge: false` downgrades to no wallet (blocklist unavailable). */
+  goLive: (bridge?: boolean) => void;
   openExternal: (url: string) => void;
   closeBrowser: () => void;
   acceptGate: () => void;
@@ -627,37 +631,40 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         const dapp = dappById(dappId);
         if (!dapp) return;
         const recents = [dappId, ...get().recents.filter((id) => id !== dappId)].slice(0, 8);
-        const nextStage = stage ?? (dapp.verified ? "live" : "gate");
-        set({ browser: { dappId, url: dapp.origin, stage: nextStage }, recents });
+        // An unlisted catalog entry is the simulated drainer: its gate and sandbox preview
+        // only, never the live site and never the bridge, whatever stage was asked for.
+        const wanted = stage ?? (dapp.verified ? "live" : "gate");
+        const nextStage = !dapp.listed && wanted === "live" ? "gate" : wanted;
+        set({
+          browser: { dappId, url: dapp.origin, stage: nextStage, bridge: dapp.listed && bridgeAllowedForUrl(dapp.origin) },
+          recents,
+        });
       },
 
       openExternal: (url) => {
-        const dapp = dappById("drainer");
-        const hostish = url.trim();
-        const matched = hostish.includes("sol-rewards.gift") ? dapp : undefined;
-        if (matched) {
-          set({
-            browser: { dappId: matched.id, url: matched.origin, stage: "gate" },
-            sheet: null,
-          });
-          return;
-        }
-        const safe = safeHttpUrl(hostish);
-        if (!safe) {
-          set({ sheet: null, toast: "Only http and https links can open." });
+        // browser-gate.ts decides before anything loads: an exact listed HTTPS origin goes
+        // direct, everything else stops on the warning gate, and bad schemes or a username/
+        // password in the address never open. No substring match can claim a listed site.
+        const plan = planExternalOpen(url);
+        if (plan.kind === "reject") {
+          set({ sheet: null, toast: "Only http and https links without a username or password can open." });
           return;
         }
         set({
-          browser: { dappId: "external", url: safe, stage: "live" },
+          browser: { dappId: "external", url: plan.url, stage: plan.kind, bridge: plan.bridge },
           sheet: null,
         });
       },
 
       closeBrowser: () => set({ browser: null, sheet: null }),
-      goLive: () => {
+      goLive: (bridge) => {
         const browser = get().browser;
         if (!browser) return;
-        set({ browser: { ...browser, stage: "live" } });
+        // Re-checked here, not trusted from the screen: a danger or http page, and the
+        // unlisted simulated drainer, can never be loaded live inside SolPortal.
+        const dapp = browser.dappId === "external" ? null : dappById(browser.dappId);
+        if ((dapp && !dapp.listed) || !liveLoadAllowed(browser.url)) return;
+        set({ browser: { ...browser, stage: "live", bridge: browser.bridge && bridge !== false } });
       },
       acceptGate: () => {
         const browser = get().browser;

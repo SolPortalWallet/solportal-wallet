@@ -1,7 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Allow only http(s) URLs before opening them in a real browser tab.
- * javascript:, data:, file:, and other schemes are rejected.
+ * javascript:, data:, file:, and other schemes are rejected, and so are URLs with a username
+ * or password: "https://jup.ag@evil.example" really goes to evil.example, and a typed or
+ * upstream link should never carry credentials into the in-app browser, Safari or frame-check.
+ * Plain http stays parseable here (a News link can still open in the user's own browser);
+ * the wallet browser gate and bridge are HTTPS-only (browser-gate.ts, domain-risk.ts).
  */
 export function safeHttpUrl(input: string): string | null {
   const trimmed = input.trim();
@@ -12,6 +16,7 @@ export function safeHttpUrl(input: string): string | null {
     const url = new URL(candidate);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
     if (!url.hostname) return null;
+    if (url.username || url.password) return null;
     return url.toString();
   } catch {
     return null;

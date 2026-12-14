@@ -68,10 +68,13 @@ describe("M4: approval waits for the full domain check, and re-checks before sig
   it("attack: a site the blocklist flags at signing time is refused even if the screen said ok", async () => {
     await assert.rejects(recheckDomainBeforeSigning("https://late-flagged.example", async () => ({ level: "danger", reasons: ["blocklist"] })), /phishing/);
     await assert.rejects(recheckDomainBeforeSigning("http://localhost:3000"), /Devnet/);
+    // Explore review 2026-12-14: plain http and a blocklist that cannot answer refuse too.
+    await assert.rejects(recheckDomainBeforeSigning("http://jup.ag", async () => ({ level: "trusted", reasons: [] })), /not HTTPS/);
+    await assert.rejects(recheckDomainBeforeSigning("https://jup.ag", async () => null), /couldn't check/);
   });
 
   it("normal: a clean site passes the re-check", async () => {
-    const r = await recheckDomainBeforeSigning("https://jup.ag", async () => null);
+    const r = await recheckDomainBeforeSigning("https://jup.ag", async () => ({ level: "trusted", reasons: [] }));
     assert.notEqual(r.level, "danger");
   });
 });

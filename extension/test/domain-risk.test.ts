@@ -49,14 +49,22 @@ test("H5: helpers", () => {
   assert.ok(list.has("evil.example") && list.has("other.example"));
 });
 
-test("H5: the remote blocklist answer escalates an unknown site; a remote outage keeps the local verdict", async () => {
+test("H5: the remote blocklist answer escalates an unknown site; no list at all fails closed", async () => {
   const r = await checkDomainRisk("https://fresh-scam.example", async () => ({ level: "danger", reasons: ["On Phantom's phishing blocklist."] }));
   assert.equal(r.level, "danger");
   assert.ok(r.reasons.includes("On Phantom's phishing blocklist."));
   const down = await checkDomainRisk("https://jup-ag.claims", async () => null);
   assert.equal(down.level, "danger");
-  const ok = await checkDomainRisk("https://example.com", async () => null);
-  assert.equal(ok.level, "unknown");
+  // Asked for a blocklist and none answered: never silently local-rules-only on mainnet.
+  const unavailable = await checkDomainRisk("https://example.com", async () => null);
+  assert.deepEqual([unavailable.level, unavailable.blocklistUnavailable], ["warning", true]);
+  assert.ok(domainBlocksOnMainnet(unavailable));
+  const trustedDown = await checkDomainRisk("https://jup.ag", async () => null);
+  assert.ok(domainBlocksOnMainnet(trustedDown), "even an official site waits for a usable list");
+  const malformed = await checkDomainRisk("https://example.com", async () => ({ reasons: [] }));
+  assert.ok(domainBlocksOnMainnet(malformed), "a verdict with no level is unavailable, not all clear");
+  // No blocklist asked for at all stays the plain local check (display-only callers).
+  assert.equal((await checkDomainRisk("https://example.com")).level, "unknown");
   // a remote "trusted" can't downgrade a local lookalike verdict
   const noDowngrade = await checkDomainRisk("https://raydiurn.io", async () => ({ level: "trusted", reasons: [] }));
   assert.equal(noDowngrade.level, "danger");
@@ -75,13 +83,19 @@ test("Privacy: the blocklist download carries no site data, and the check runs o
   assert.ok(!urls[0]!.includes("fresh-drainer"), "the visited site must never be in the request");
 });
 
-test("Privacy: a failed or oversized blocklist download falls back to local rules", async () => {
+test("Privacy: a failed, empty or oversized blocklist download is unavailable, not all clear", async () => {
   const down = blocklistDownloader("", (async () => new Response("nope", { status: 500 })) as unknown as typeof fetch);
   assert.equal(await down(), null);
   const huge = blocklistDownloader("", (async () => new Response(JSON.stringify({ hosts: new Array(50_001).fill("x.example") }))) as unknown as typeof fetch);
   assert.equal(await huge(), null);
+  // The server answers an empty list when its upstream is down on a cold cache.
+  const empty = blocklistDownloader("", (async () => new Response(JSON.stringify({ hosts: [], count: 0 }))) as unknown as typeof fetch);
+  assert.equal(await empty(), null);
   assert.equal((await checkDomainRisk("https://jup-ag.claims", localBlocklistRisk(down))).level, "danger");
-  assert.equal((await checkDomainRisk("https://example.com", localBlocklistRisk(down))).level, "unknown");
+  const unchecked = await checkDomainRisk("https://example.com", localBlocklistRisk(down));
+  assert.equal(unchecked.blocklistUnavailable, true);
+  assert.ok(domainBlocksOnMainnet(unchecked));
+  assert.ok(domainBlocksOnMainnet(await checkDomainRisk("https://example.com", localBlocklistRisk(async () => []))), "an empty list counts as none");
 });
 
 test("Local sites never connect or sign on Mainnet", () => {
@@ -93,6 +107,32 @@ test("Local sites never connect or sign on Mainnet", () => {
   }
   assert.ok(!domainBlocksOnMainnet(assessDomain("https://localhost.example.com")));
   assert.ok(!domainBlocksOnMainnet(assessDomain("https://example.com")));
+});
+
+test("Mainnet is HTTPS-only, official domains included; Devnet's local warning is unchanged", async () => {
+  for (const o of ["http://jup.ag", "http://raydium.io", "http://example.com", "HTTP://EXAMPLE.COM", "http://8.8.8.8"]) {
+    const r = assessDomain(o);
+    assert.equal(r.insecure, true, o);
+    assert.ok(domainBlocksOnMainnet(r), o);
+    assert.match(r.reasons.join(" "), /not HTTPS/, o);
+  }
+  // The blocklist check works on the bare host; merging it must not lose the http block.
+  const merged = await checkDomainRisk("http://example.com", localBlocklistRisk(async () => ["some-scam.example"]));
+  assert.deepEqual([merged.insecure, domainBlocksOnMainnet(merged)], [true, true]);
+  // Local development stays a warning (the extension only applies the block on mainnet).
+  const local = assessDomain("http://localhost:3000");
+  assert.deepEqual([local.level, local.insecure], ["warning", true]);
+  assert.equal(assessDomain("https://jup.ag").insecure, false);
+  assert.ok(!domainBlocksOnMainnet(assessDomain("https://jup.ag")));
+});
+
+test("A username or password in the address is danger, however trusted the rest looks", () => {
+  for (const o of ["https://jup.ag@evil.example", "https://user@jup.ag", "https://user:pass@example.com"]) {
+    const r = assessDomain(o);
+    assert.equal(r.level, "danger", o);
+    assert.ok(domainBlocksOnMainnet(r), o);
+  }
+  assert.equal(assessDomain("https://jup.ag@evil.example").host, "evil.example", "the real host is named");
 });
 
 test("Fail closed: the shipped snapshot stays in force when the blocklist server is down", async () => {

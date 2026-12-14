@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { planCoinBuy } from "@/lib/vela/buy-coin";
+import { provenCoinDecimals } from "@/lib/vela/coin-data";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
 import { tokenByMint, tokenBySymbol } from "@/lib/vela/tokens";
 import { marketSnapshotNow } from "@/lib/vela/use-market";
@@ -18,6 +19,11 @@ export type CoinRef = {
 export function openCoinSheet(coin: CoinRef) {
   const state = useVela.getState();
   const known = tokenByMint(coin.mint);
+  const decimals = provenCoinDecimals(coin, known);
+  if (decimals === null) {
+    state.setToast("This coin's mint or decimals couldn't be proven, so it won't open for trading.");
+    return;
+  }
   const amount = known ? (state.holdings[known.symbol] ?? 0) : 0;
   state.setSheet({
     kind: "asset",
@@ -26,7 +32,7 @@ export function openCoinSheet(coin: CoinRef) {
       symbol: coin.symbol,
       name: coin.name,
       mint: coin.mint,
-      decimals: coin.decimals ?? known?.decimals ?? 6,
+      decimals,
       priceUsd: coin.priceUsd,
       change24hPct: coin.change24hPct ?? null,
       image: coin.image,

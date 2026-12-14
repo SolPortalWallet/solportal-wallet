@@ -10,6 +10,7 @@ import { useLivePrices } from "@/lib/vela/use-live";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
+import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 
 const STORAGE_KEY = "solportal.market-network";
 
@@ -159,6 +160,11 @@ export function MarketBoard({
 
   function open(coin: MarketCoin) {
     if (coin.network === "sol" && coin.address) {
+      const decimals = validCoinDecimals(coin.decimals);
+      if (!validSolanaMint(coin.address) || decimals === null) {
+        setToast("This coin's mint or decimals couldn't be proven, so Swap is blocked.");
+        return;
+      }
       openSwap({
         input: "SOL",
         output: coin.symbol,
@@ -166,7 +172,7 @@ export function MarketBoard({
           symbol: coin.symbol,
           name: coin.name,
           mint: coin.address,
-          decimals: coin.decimals ?? 6,
+          decimals,
           priceUsd: coin.priceUsd,
           image: coin.image,
         },
