@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** Gift Check: proven TEP-62 facts, and unknowns that stay unknown. No network. */
+/** Gift Check: proven TEP-62 facts, unknowns stay unknown. Self-built mocks of documented shapes only; no network, no live Toncenter proof. */
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -20,7 +20,7 @@ import {
   parseRoyaltyParams,
   type StackEntry,
 } from "./ton-gift-check.ts";
-import { clearGiftCheckCache, fetchGiftCheck, handleTonGiftCheck } from "./ton-gift-check.server.ts";
+import { fetchGiftCheck, handleTonGiftCheck } from "./ton-gift-check.server.ts";
 import { handleTonNfts } from "./ton-nfts.server.ts";
 
 const addr = (n: number) => new Address(0, Buffer.alloc(32, n));
@@ -102,8 +102,9 @@ describe("TON Gift Check proofs", () => {
     assert.match(text(report.lines), /not a price/);
     assert.match(text(report.lines), /No sale contract is pinned/);
     assert.match(text(report.lines), /No official collection list is pinned/);
-    assert.match(text(report.lines), /cached for about two minutes/);
-    assert.doesNotMatch(text(report.lines), /not cached/);
+    assert.match(text(report.lines), /scam collection can point back.*membership in that collection only/);
+    assert.match(text(report.lines), /not cached/);
+    assert.doesNotMatch(text(report.lines), /cached for about two minutes/);
     assert.match(text(report.lines), /No floor, rarity, or profit is claimed/);
   });
 
@@ -191,6 +192,38 @@ describe("TON Gift Check proofs", () => {
     assert.doesNotMatch(text(report.lines), /cached for about two minutes/);
   });
 
+  it("gates owner, royalty and collection name on the back-pointer; uint256, collection-less and fragments stay honest", () => {
+    const chain = parseGetNftData(nftStack(onChainContent("Plush")));
+    for (const pointsBack of [false, null] as const) {
+      const r = buildGiftCheck({ item: ITEM, at: 1, indexer: null, chain, pointsBack, royalty: { numerator: "5", denominator: "100", destination: OWNER }, collectionName: "Gifts", readFailed: false });
+      assert.equal(r.provenOwner, null); assert.equal(r.claimedOwner, OWNER); assert.equal(r.royalty, null);
+      assert.match(text(r.lines), /Contract-claimed owner, not proven/);
+      assert.doesNotMatch(text(r.lines), /5\/100|Collection content name/);
+    }
+    const big = (1n << 255n) + 7n;
+    const bigChain = parseGetNftData(nftStack(onChainContent("Big"), 4, 3, `0x${big.toString(16)}`));
+    assert.equal(bigChain?.status === "initialized" ? bigChain.index : null, big.toString());
+    assert.equal(parseGetNftData(nftStack(onChainContent("Big"), 4, 3, `0x${(1n << 256n).toString(16)}`)), null);
+    const none = beginCell().storeUint(0, 2).endCell();
+    const looseStack = nftStack(beginCell().storeStringTail("7.json").endCell()); looseStack[2] = sliceOf(none);
+    const loose = parseGetNftData(looseStack);
+    assert.equal(loose?.status === "initialized" ? loose.collection : "x", null);
+    const looseReport = buildGiftCheck({ item: ITEM, at: 1, indexer: null, chain: loose, pointsBack: true, royalty: null, collectionName: null, readFailed: false });
+    assert.equal(looseReport.provenNft, false); assert.equal(looseReport.provenOwner, null);
+    assert.match(text(looseReport.lines), /collection-less/);
+    assert.match(text(looseReport.lines), /path or fragment.*get_nft_content was not read/);
+    const trailing = nftStack(onChainContent("X")); trailing[2] = sliceOf(beginCell().storeUint(0, 2).storeBit(1).endCell());
+    assert.equal(parseGetNftData(trailing), null);
+    // Documented raw indexer rows, collection NSFW hides art.
+    const raw = parseIndexerItem({ nft_items: [{ address: Address.parse(ITEM).toRawString(), owner_address: Address.parse(OWNER).toRawString(), collection_address: Address.parse(COLLECTION).toRawString(), index: big.toString() }],
+      metadata: { [Address.parse(COLLECTION).toRawString()]: { token_info: [{ type: "nft_collections", is_nsfw: true }] } } }, ITEM);
+    assert.equal(raw?.row?.index, big.toString()); assert.equal(raw?.row?.nsfw, true); assert.equal(raw?.row?.image, null);
+    const hidden = buildGiftCheck({ item: ITEM, at: 1, indexer: raw?.row ?? null, chain, pointsBack: true, royalty: null, collectionName: null, readFailed: false });
+    assert.match(text(hidden.lines), /Art is hidden/); assert.doesNotMatch(text(hidden.lines), /No usable individual-content image/);
+    assert.equal(parseRoyaltyParams([num("0x1"), num(`0x${(10n**13n).toString(16)}`), sliceOf(addressCell(4))]), null);
+    assert.equal(parseCollectionContentName([num("0x1"), { type: "num", value: onChainContent("G").toBoc().toString("base64") }, sliceOf(addressCell(4))]), null);
+  });
+
   it("does not parse an oversized content cell or an oversized collection cell", () => {
     const huge = nftStack(onChainContent("Z"));
     huge[4] = { type: "cell", value: "a".repeat(20_000) };
@@ -204,10 +237,11 @@ describe("Gift Check reads", () => {
   beforeEach(() => {
     resetRateStoreCache();
     setRateStore(new MemoryRateStore());
-    clearGiftCheckCache();
   });
   const req = (q: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.8" }) =>
     new Request(`https://app.solportalwallet.com/api/ton-nfts?${q}`, { headers });
+  const giftReq = (address: string, headers: Record<string, string> = { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.8" }) =>
+    new Request("https://app.solportalwallet.com/api/ton-nfts", { method: "POST", headers: { ...headers, "content-type": "application/json" }, body: JSON.stringify({ check: "item", address }) });
 
   function upstream(mode: "ok" | "429" | "hang" | "bad-back") {
     const calls: string[] = [];
@@ -245,7 +279,7 @@ describe("Gift Check reads", () => {
 
   it("reads Toncenter only, proves the round trip, and does not follow a wrong sale item", async () => {
     const { calls, f } = upstream("ok");
-    const res = await handleTonGiftCheck(req(`check=item&address=${ITEM}`), { fetch: f, env: {}, now: 10 });
+    const res = await handleTonGiftCheck(giftReq(ITEM), { fetch: f, env: {}, now: 10 });
     assert.equal(res.status, 200);
     assert.equal(res.headers.get("cache-control"), "no-store");
     const body = await res.json() as { provenNft: boolean; sale: string; official: string; readOnly: boolean };
@@ -256,9 +290,10 @@ describe("Gift Check reads", () => {
     assert.equal(calls.length, 5);
     assert.ok(calls.every((u) => u.startsWith("https://toncenter.com/")));
     const again = upstream("ok");
-    const cached = await handleTonGiftCheck(req(`check=item&address=${ITEM}`), { fetch: again.f, env: {}, now: 11 });
-    assert.equal(cached.status, 200);
-    assert.equal(again.calls.length, 0);
+    const uncached = await handleTonGiftCheck(giftReq(ITEM), { fetch: again.f, env: {}, now: 11 });
+    assert.equal(uncached.status, 200);
+    assert.equal(again.calls.length, 5); // no report cache
+    assert.equal((await handleTonGiftCheck(req(`check=item&address=${ITEM}`), { fetch: f, env: {} })).status, 400); // handler refuses non-POST; route GET is the separate wallet list
     const wrong = await fetchGiftCheck(ITEM, { fetch: upstream("bad-back").f, env: {}, now: 12 });
     assert.equal(wrong?.provenNft, false);
     assert.match(text(wrong?.lines ?? []), /did not return this item/);
@@ -266,25 +301,24 @@ describe("Gift Check reads", () => {
 
   it("fails closed on a cross-site caller, a bad address, a timeout, and a rate limit", async () => {
     const { f } = upstream("ok");
-    assert.equal((await handleTonGiftCheck(req(`address=${ITEM}`, { "sec-fetch-site": "cross-site" }), { fetch: f, env: {} })).status, 403);
-    assert.equal((await handleTonGiftCheck(req("address=not-an-address"), { fetch: f, env: {} })).status, 400);
-    assert.equal((await handleTonGiftCheck(req(`address=0:${"ab".repeat(32)}`), { fetch: f, env: {} })).status, 400);
-    const hung = await handleTonGiftCheck(req(`address=${ITEM}`), { fetch: upstream("hang").f, env: {}, now: 50, timeoutMs: 20 });
+    assert.equal((await handleTonGiftCheck(giftReq(ITEM, { "sec-fetch-site": "cross-site" }), { fetch: f, env: {} })).status, 403);
+    assert.equal((await handleTonGiftCheck(giftReq("not-an-address"), { fetch: f, env: {} })).status, 400);
+    assert.equal((await handleTonGiftCheck(giftReq(`0:${"ab".repeat(32)}`), { fetch: f, env: {} })).status, 400);
+    const hung = await handleTonGiftCheck(giftReq(ITEM), { fetch: upstream("hang").f, env: {}, now: 50, timeoutMs: 20 });
     assert.equal(hung.status, 502);
-    const oversized = await handleTonGiftCheck(req(`address=${friendly(6)}`), {
+    const oversized = await handleTonGiftCheck(giftReq(friendly(6)), {
       fetch: (async () => new Response("x".repeat(300_000), { status: 200 })) as typeof fetch,
       env: {},
       now: 55,
     });
     assert.equal(oversized.status, 502);
-    const limited = await handleTonGiftCheck(req(`address=${OTHER}`), { fetch: upstream("429").f, env: {}, now: 60 });
+    const limited = await handleTonGiftCheck(giftReq(OTHER), { fetch: upstream("429").f, env: {}, now: 60 });
     assert.equal(limited.status, 502);
-    clearGiftCheckCache();
     for (let i = 0; i < 10; i++) {
-      const status = (await handleTonGiftCheck(req(`address=${friendly(20 + i)}`, { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.9" }), { fetch: upstream("429").f, env: {}, now: 100 })).status;
+      const status = (await handleTonGiftCheck(giftReq(friendly(20 + i), { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.9" }), { fetch: upstream("429").f, env: {}, now: 100 })).status;
       assert.equal(status, 502);
     }
-    const busy = await handleTonGiftCheck(req(`address=${friendly(40)}`, { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.9" }), { fetch: upstream("ok").f, env: {}, now: 100 });
+    const busy = await handleTonGiftCheck(giftReq(friendly(40), { "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.9" }), { fetch: upstream("ok").f, env: {}, now: 100 });
     assert.equal(busy.status, 429);
   });
 
@@ -299,9 +333,14 @@ describe("Gift Check reads", () => {
     assert.match(calls[0] ?? "", /owner_address=/);
     assert.doesNotMatch(calls[0] ?? "", /runGetMethod/);
     const route = readFileSync(new URL("../../routes/api/ton-nfts.ts", import.meta.url), "utf8");
-    assert.match(route, /get\("check"\) === "item" \? handleTonGiftCheck/);
+    assert.match(route, /POST:.*handleTonGiftCheck/);
+    assert.doesNotMatch(route, /check.*item.*handleTonGiftCheck|searchParams/);
     const view = readFileSync(new URL("../../components/vela/ton-nfts-view.tsx", import.meta.url), "utf8");
-    assert.match(view, /check=item/);
+    assert.match(view, /method: "POST".*check: "item"/);
+    assert.doesNotMatch(view, /check=item|params\.get\("item"\)|searchParams\.set\("item"/);
+    assert.match(view, /scam collection can point back/);
+    assert.match(view, /overflow-wrap:anywhere/);
+    assert.match(view, /indexer-supplied/);
     assert.match(view, /privateImageSrc/);
     assert.match(view, /referrerPolicy="no-referrer"/);
     assert.match(view, /No buy, bid, or sell/);

@@ -2,7 +2,7 @@
 /**
  * Read-only Gift Check. One item address in, a plain-English report out.
  * Toncenter only, sequential, no retries, no metadata URL fetches, no logs.
- * The in-memory cache matches Jetton Check: 120 seconds, not a database.
+ * Pasted item arrives in a POST body, is never cached, stored, or logged.
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
@@ -24,16 +24,10 @@ import {
 export type GiftDeps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; timeoutMs?: number };
 type Read = { ok: true; json: unknown } | { ok: false };
 
-const cache = new Map<string, { at: number; body: GiftCheck }>();
-
-export function clearGiftCheckCache(): void {
-  cache.clear();
-}
-
 async function read(deps: GiftDeps, url: string, init: RequestInit, headers: Record<string, string>): Promise<Read> {
   if (!url.startsWith("https://toncenter.com/")) return { ok: false };
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 7000);
+  const timer = setTimeout(() => controller.abort(), deps.timeoutMs ?? 4000);
   try {
     const response = await (deps.fetch ?? fetch)(url, {
       ...init,
@@ -41,10 +35,11 @@ async function read(deps: GiftDeps, url: string, init: RequestInit, headers: Rec
       redirect: "error",
       signal: controller.signal,
     });
-    if (!response.ok) return { ok: false };
-    const raw = await response.text();
-    // One item row or one get-method cell. A larger body is not parsed.
-    if (raw.length > 262144) return { ok: false };
+    if (!response.ok || !response.body) return { ok: false };
+    // Stream with a hard cap: one item row or one get-method cell.
+    const reader = response.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > 262144) { await reader.cancel(); return { ok: false }; } chunks.push(value); }
+    const raw = new TextDecoder().decode(Buffer.concat(chunks));
     const json = JSON.parse(raw) as unknown;
     return json === null ? { ok: false } : { ok: true, json };
   } catch {
@@ -88,7 +83,7 @@ export async function fetchGiftCheck(item: string, deps: GiftDeps = {}): Promise
   let royalty: Royalty | null = null;
   let collectionName: string | null = null;
   let readFailed = !indexerRead.ok || !chainRead.ok || (indexerRead.ok && !indexerParsed);
-  if (initialized) {
+  if (initialized?.collection) {
     const index = `0x${BigInt(initialized.index).toString(16)}`;
     const backRead = await read(
       deps,
@@ -104,33 +99,36 @@ export async function fetchGiftCheck(item: string, deps: GiftDeps = {}): Promise
       },
       headers,
     );
-    const royaltyRead = await read(
-      deps,
-      "https://toncenter.com/api/v3/runGetMethod",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ address: initialized.collection, method: "royalty_params", stack: [] }),
-      },
-      headers,
-    );
-    const collectionRead = await read(
-      deps,
-      "https://toncenter.com/api/v3/runGetMethod",
-      {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ address: initialized.collection, method: "get_collection_data", stack: [] }),
-      },
-      headers,
-    );
-    if (!backRead.ok || !royaltyRead.ok || !collectionRead.ok) readFailed = true;
+    if (!backRead.ok) readFailed = true;
     const backStack = backRead.ok ? methodStack(backRead.json) : null;
     pointsBack = backStack ? parseNftAddressByIndex(backStack, item) : null;
-    const royaltyStack = royaltyRead.ok ? methodStack(royaltyRead.json) : null;
-    royalty = royaltyStack ? parseRoyaltyParams(royaltyStack) : null;
-    const collectionStack = collectionRead.ok ? methodStack(collectionRead.json) : null;
-    collectionName = collectionStack ? parseCollectionContentName(collectionStack) : null;
+    if (pointsBack === true) {
+      const royaltyRead = await read(
+        deps,
+        "https://toncenter.com/api/v3/runGetMethod",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ address: initialized.collection, method: "royalty_params", stack: [] }),
+        },
+        headers,
+      );
+      const collectionRead = await read(
+        deps,
+        "https://toncenter.com/api/v3/runGetMethod",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ address: initialized.collection, method: "get_collection_data", stack: [] }),
+        },
+        headers,
+      );
+      if (!royaltyRead.ok || !collectionRead.ok) readFailed = true;
+      const royaltyStack = royaltyRead.ok ? methodStack(royaltyRead.json) : null;
+      royalty = royaltyStack ? parseRoyaltyParams(royaltyStack) : null;
+      const collectionStack = collectionRead.ok ? methodStack(collectionRead.json) : null;
+      collectionName = collectionStack ? parseCollectionContentName(collectionStack) : null;
+    }
   }
   return buildGiftCheck({
     item,
@@ -148,11 +146,12 @@ export async function handleTonGiftCheck(request: Request, deps: GiftDeps = {}):
   const json = (body: unknown, status = 200) =>
     Response.json(body, { status, headers: { "cache-control": "no-store" } });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const check = validateTonAddress(new URL(request.url).searchParams.get("address"));
+  if (request.method !== "POST" || Number(request.headers.get("content-length") ?? 0) > 512) return json({ error: "Paste a full TON item address." }, 400);
+  const parsed = await request.text().then((raw) => raw.length <= 512 ? JSON.parse(raw) as { check?: unknown; address?: unknown } : null).catch(() => null);
+  if (parsed?.check !== "item" || typeof parsed.address !== "string") return json({ error: "Paste a full TON item address." }, 400);
+  const check = validateTonAddress(parsed.address);
   if (!check.ok || check.address.length !== 48) return json({ error: "Paste a full TON item address." }, 400);
   const now = deps.now ?? Date.now();
-  const hit = cache.get(check.address);
-  if (hit && now - hit.at < 120000) return json(hit.body);
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "tongift:global", limit: 120, windowMs: 60000 },
@@ -162,9 +161,5 @@ export async function handleTonGiftCheck(request: Request, deps: GiftDeps = {}):
   if (!rate.ok) return json({ error: "Busy. Try again in a minute." }, 429);
   const body = await fetchGiftCheck(check.address, { ...deps, now });
   if (!body) return json({ error: "Gift Check is unavailable right now. Nothing was proven." }, 502);
-  if (!body.upstreamIncomplete) {
-    cache.set(check.address, { at: now, body });
-    if (cache.size > 1000) cache.delete(cache.keys().next().value!);
-  }
   return json(body);
 }

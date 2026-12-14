@@ -5,8 +5,8 @@ import { handleTonNfts } from "@/lib/vela/ton-nfts.server";
 export const Route = createFileRoute("/api/ton-nfts")({
   server: {
     handlers: {
-      GET: ({ request }) =>
-        new URL(request.url).searchParams.get("check") === "item" ? handleTonGiftCheck(request) : handleTonNfts(request),
+      GET: ({ request }) => handleTonNfts(request),
+      POST: ({ request }) => handleTonGiftCheck(request),
     },
   },
 });

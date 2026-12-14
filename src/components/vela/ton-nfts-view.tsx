@@ -25,20 +25,19 @@ export function TonNftsView() {
     const a = value.trim(); if (a.length !== 48) { setGiftError("Paste a full TON item address."); return; }
     setGiftBusy(true); setGiftError(""); setGift(null);
     try {
-      const r = await fetch(`/api/ton-nfts?check=item&address=${encodeURIComponent(a)}`); const b = await r.json().catch(() => null);
+      const controller = new AbortController(); const timer = setTimeout(() => controller.abort(), 25000);
+      let r: Response;
+      try { r = await fetch("/api/ton-nfts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ check: "item", address: a }), signal: controller.signal }); } finally { clearTimeout(timer); }
+      const b = await r.json().catch(() => null);
       if (!r.ok) throw new Error(b?.error || "Gift Check is unavailable.");
       setGift(b as GiftCheck);
-      const url = new URL(location.href);
-      url.searchParams.set("item", a);
-      history.replaceState(null, "", `${url.pathname}?${url.searchParams.toString()}`);
     } catch (e) { setGiftError(e instanceof Error ? e.message : "Gift Check is unavailable."); } finally { setGiftBusy(false); }
   }, []);
   useEffect(() => {
     const params = new URLSearchParams(location.search);
-    const a = params.get("address"); const giftItem = params.get("item");
+    const a = params.get("address");
     if (a) { setAddress(a); void run(a); }
-    if (giftItem) { setItem(giftItem); void checkItem(giftItem); }
-  }, [run, checkItem]);
+  }, [run]);
   const groups = useMemo(() => {
     const m = new Map<string, TonNft[]>();
     for (const n of result?.items ?? []) { const k = n.collectionName ?? "No collection"; m.set(k, [...(m.get(k) ?? []), n]); }
@@ -64,9 +63,11 @@ export function TonNftsView() {
     </form>
     {gift ? <section className={`${card} mt-4`}>
       <p className="text-sm font-black tracking-[.18em] text-[#e0b86a] uppercase">{gift.provenNft ? "Collection points back" : "Not proven"}</p>
-      <h2 className="mt-1 text-2xl font-black">{gift.content.name ?? gift.indexerName ?? "Unnamed item"}</h2>
+      <h2 className="mt-1 text-2xl font-black [overflow-wrap:anywhere]">{gift.content.name ?? gift.indexerName ?? "Unnamed item"}</h2>
+      {gift.provenNft ? <p className="mt-2 font-semibold text-amber-200">A scam collection can point back at its own item. This proves membership in that collection only.</p> : null}
       {privateImageSrc(gift.content.image ?? gift.indexerImage) ? <img src={privateImageSrc(gift.content.image ?? gift.indexerImage)!} alt="" loading="lazy" referrerPolicy="no-referrer" className="mt-4 aspect-square w-full rounded-2xl border-2 border-[#e0b86a]/45 object-cover" /> : <div className="mt-4 flex aspect-square w-full items-center justify-center rounded-2xl bg-[#1a1409]">{gift.indexerScam || gift.indexerNsfw ? <TriangleAlert className="size-10 text-red-300" /> : <img src="/solportal-mark.jpg" alt="" className="size-16 rounded-2xl object-cover opacity-70" />}</div>}
-      <div className="mt-4 space-y-3 text-[15px] leading-relaxed">{gift.lines.map((line, i) => <p key={i}>{line}</p>)}</div>
+      {gift.content.image ? <p className="mt-2 text-xs text-muted">Art: individual item content, through the image proxy.</p> : gift.indexerImage ? <p className="mt-2 text-xs text-muted">Art: indexer-supplied, not proven from the item cell.</p> : null}
+      <div className="mt-4 space-y-3 text-[15px] leading-relaxed">{gift.lines.filter((line) => !line.startsWith("A scam collection can point back")).map((line, i) => <p key={i} className="[overflow-wrap:anywhere]">{line}</p>)}</div>
       <p className="mt-4 text-sm font-bold">Item</p><p className="font-mono text-xs break-all text-muted">{gift.item}</p>
       {gift.provenOwner ? <><p className="mt-3 text-sm font-bold">Owner</p><p className="font-mono text-xs break-all text-muted">{gift.provenOwner}</p></> : null}
       {gift.provenCollection ? <><p className="mt-3 text-sm font-bold">Collection</p><p className="font-mono text-xs break-all text-muted">{gift.provenCollection}</p></> : null}
