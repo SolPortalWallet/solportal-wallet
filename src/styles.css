@@ -126,7 +126,7 @@
   background:
     radial-gradient(1200px 700px at 50% -8%, rgb(224 184 106 / 0.08), transparent 58%),
     radial-gradient(900px 640px at 112% 6%, rgb(224 184 106 / 0.05), transparent 55%),
-    radial-gradient(820px 620px at -8% 88%, rgb(20 241 149 / 0.05), transparent 52%),
+    radial-gradient(820px 620px at -8% 88%, rgb(185 135 54 / 0.05), transparent 52%),
     linear-gradient(165deg, #070605 0%, #050506 50%, #040607 100%);
 }
 
@@ -160,8 +160,9 @@
   top: -12%;
 }
 
-.app-atmosphere__orb--teal {
-  --orb: rgb(20 241 149 / 0.07);
+.app-atmosphere__orb--bronze {
+  /* Was teal; SolPortal stays engraved gold, no teal anywhere. */
+  --orb: rgb(185 135 54 / 0.07);
   --orb-duration: 34s;
   width: min(70vw, 26rem);
   height: min(70vw, 26rem);

@@ -14,13 +14,13 @@ import { useLivePrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
-import { SectionLabel, TokenMark } from "@/components/vela/ui";
+import { engravedGhostButton, engravedGoldButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { CardNetworkBadge, NetworkPill, PasswordUpgradeNotice } from "@/components/vela/mainnet-ui";
 import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { AssetRow, AssetSearch, matchesQuery, Quick, TokenAddressResult } from "@/components/vela/home";
+import { AssetRow, AssetSearch, matchesQuery, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { BackupReminder } from "@/components/vela/backup-reminder";
@@ -128,7 +128,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
             <span className="block text-base font-bold text-fg">Back up your wallet</span>
             <span className="block text-sm text-pretty text-muted">Without your recovery phrase, this wallet can&apos;t be restored.</span>
           </span>
-          <span className="shrink-0 rounded-control bg-[#e0b86a] px-3 py-2 text-sm font-bold text-[#15130f]">Back up now</span>
+          <span className={`shrink-0 rounded-control px-3 py-2 text-sm ${engravedGoldButton}`}>Back up now</span>
         </button>
       ) : null}
       {reminder && backupPending ? (
@@ -162,7 +162,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
                 setChainRefresh((n) => n + 1);
                 void refresh();
               }}
-              className="grid size-6 place-items-center rounded-full disabled:opacity-50"
+              className="-my-2 grid size-10 shrink-0 place-items-center rounded-full focus-visible:outline-2 focus-visible:outline-[#f1d08e] disabled:opacity-50"
             >
               <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} aria-hidden />
             </button>
@@ -171,19 +171,27 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       />
       {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
-      <div className="mt-6 grid grid-cols-4 gap-2">
-        <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => openMainnetAction("send")} />
-        <Quick icon={<ArrowDownLeft className="size-4" />} label="Receive" onClick={() => openMainnetAction("receive")} />
-        <Quick
-          icon={<ArrowLeftRight className="size-4" />}
-          label="Swap"
+      <div className="mt-6 grid grid-cols-3 gap-2">
+        <button type="button" onClick={() => openMainnetAction("send")} className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}>
+          <ArrowUpRight className="size-4 shrink-0" aria-hidden /> Send
+        </button>
+        <button type="button" onClick={() => openMainnetAction("receive")} className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}>
+          <ArrowDownLeft className="size-4 shrink-0" aria-hidden /> Receive
+        </button>
+        <button
+          type="button"
           onClick={() => {
             writePreference("mainnet");
             openSwap();
           }}
-        />
-        <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
+          className={`flex h-12 min-w-0 items-center justify-center gap-1 rounded-control px-1 text-sm whitespace-nowrap ${engravedGoldButton}`}
+        >
+          <ArrowLeftRight className="size-4 shrink-0" aria-hidden /> Swap
+        </button>
       </div>
+      <button type="button" onClick={() => setMore("buy")} className={`mt-2 flex h-11 w-full items-center justify-center gap-2 rounded-control px-4 text-sm ${engravedGhostButton}`}>
+        <CreditCard className="size-4" aria-hidden /> Buy Crypto
+      </button>
 
       <HomeBanners mainnet />
 

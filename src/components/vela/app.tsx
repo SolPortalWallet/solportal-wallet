@@ -19,6 +19,7 @@ import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visible
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
+import { engravedGoldButton } from "@/components/vela/ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 
 // TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
@@ -174,9 +175,9 @@ function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab
             key={item.id}
             onClick={() => onTab(item.id)}
             aria-label={item.label}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs ${active ? "text-fg" : "text-muted"}`}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? "text-fg" : "text-muted"}`}
           >
-            <span className={swap ? "grid size-10 place-items-center rounded-full bg-accent text-on-accent" : ""}>
+            <span className={swap ? `grid size-11 place-items-center rounded-full ${engravedGoldButton}` : ""}>
               <Icon className="size-5" />
             </span>
             {swap ? null : item.label}
@@ -192,7 +193,7 @@ function Atmosphere() {
     <div className="app-atmosphere" aria-hidden="true">
       <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
       <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
-      <div className="app-atmosphere__orb app-atmosphere__orb--teal" />
+      <div className="app-atmosphere__orb app-atmosphere__orb--bronze" />
       <div className="app-atmosphere__grain" />
     </div>
   );
