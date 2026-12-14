@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
 const ui = readFileSync(new URL("../../components/vela/more-ui.tsx", import.meta.url), "utf8");
 // MoreRoot only: sub-pages below it legitimately repeat routes and fetch their own data.
-const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function TonToolCard"));
+const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function SolanaToolCard"));
 const count = (haystack: string, needle: string) => haystack.split(needle).length - 1;
 const between = (from: string, to: string) => root.slice(root.indexOf(from), root.indexOf(to, root.indexOf(from)));
 
@@ -87,10 +87,13 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.equal(root.match(/\bskinned\n/g)?.length, 2);
     assert.match(root, /grid grid-cols-2 gap-3[\s\S]*?SolanaToolCard/);
     const card = more.slice(more.indexOf("function SolanaToolCard"), more.indexOf("function TonToolCard"));
-    assert.match(card, /aspect-\[5\/6\]/);
+    assert.match(card, /min-h-52/); // grows: 320px/enlarged text never clips
+    assert.doesNotMatch(card, /aspect-\[5\/6\]/);
     assert.match(card, /size-\[4\.5rem\]/); // 128/192px emblems at emblem size
     assert.match(card, /image\.failed/);
     assert.match(card, /col-span-2/); // long Incinerator title gets the wide card
+    for (const art of ["xray.webp", "tokencheck.webp", "survival-radar.svg", "wrapped.webp", "incinerator.webp"])
+      assert.ok(readFileSync(new URL(`../../../public/more-art/${art}`, import.meta.url)).length > 0, art);
   });
 
   it("puts only the existing read-only TON routes secondary on web", () => {
@@ -100,6 +103,10 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.match(root, /\{!telegram && \(show\.tonXray \|\| show\.jettonCheck \|\| show\.tonNfts\) \? \(/);
     // No contacts (Telegram-only route), Connect, signing or marketplace on web.
     assert.doesNotMatch(ton, /TON contacts|ton-connect|TON Connect|marketplace|\bsigning\b/i);
+    // Bare routes on web: Practice/watch never hands over a real TON address.
+    for (const path of ["/ton-xray", "/jetton-check", "/ton-nfts"])
+      assert.ok(ton.includes(`window.location.assign("${path}")`), path);
+    assert.doesNotMatch(ton, /openTonPage/);
     for (const route of ["ton-xray", "jetton-check", "ton-nfts"])
       assert.ok(readFileSync(new URL(`../../routes/${route}.tsx`, import.meta.url), "utf8").length > 0, route);
   });

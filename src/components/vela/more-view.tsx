@@ -363,12 +363,14 @@ function MoreRoot() {
 
         {/* Secondary on web, like Tools for Solana in Telegram: only the existing
             read-only TON routes. TON contacts stay Telegram-only (route refused on
-            web), and no TON Connect, signing, custody or marketplace comes with this. */}
+            web), and no TON Connect, signing, custody or marketplace comes with this.
+            Bare routes on web: Practice or watch mode must never hand over an unlocked
+            session's real TON address, so the user pastes what they want checked. */}
         {!telegram && (show.tonXray || show.jettonCheck || show.tonNfts) ? (
         <SettingsGroup title="Tools for TON" emphasis>
-          {show.tonXray ? <SettingsRow art="ton-xray-card.svg" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
+          {show.tonXray ? <SettingsRow art="ton-xray-card.svg" icon={ScanLine} tone="gold" title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => window.location.assign("/ton-xray")} /> : null}
           {show.jettonCheck ? <SettingsRow art="jetton-check-card.svg" icon={ShieldCheck} tone="gold" title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
-          {show.tonNfts ? <SettingsRow art="ton-collectibles-card.svg" icon={Images} tone="gold" title="TON Collectibles" subtitle="NFTs and Gift Check, read-only" onClick={() => openTonPage("/ton-nfts")} /> : null}
+          {show.tonNfts ? <SettingsRow art="ton-collectibles-card.svg" icon={Images} tone="gold" title="TON Collectibles" subtitle="NFTs and Gift Check, read-only" onClick={() => window.location.assign("/ton-nfts")} /> : null}
         </SettingsGroup>
         ) : null}
 
@@ -481,7 +483,8 @@ function MoreRoot() {
 /** One engraved Solana tool card on web More, mirroring Telegram's TON cards.
  * The existing emblem art is small (128/192px), so it is drawn at emblem size on
  * an engraved gradient, never stretched full-card. Decoration only: same title,
- * copy and tap with or without it, fixed box, plain gold icon if art cannot load.
+ * copy and tap with or without it, a minimum height that can grow so narrow
+ * phones and enlarged text never clip, plain gold icon if art cannot load.
  */
 function SolanaToolCard({ art, icon: Icon, title, subtitle, onClick, wide = false }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void; wide?: boolean }) {
   const src = `/more-art/${art}`;
@@ -510,7 +513,7 @@ function SolanaToolCard({ art, icon: Icon, title, subtitle, onClick, wide = fals
     <button
       type="button"
       onClick={onClick}
-      className={`relative w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : "aspect-[5/6]"}`}
+      className={`relative w-full overflow-hidden rounded-card border border-[#e0b86a]/45 text-left shadow-[inset_0_1px_0_rgb(224_184_106/0.18)] transition-transform focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#e0b86a] active:scale-[0.98] ${wide ? "col-span-2" : "min-h-52"}`}
       style={{ background: "radial-gradient(120% 90% at 50% 0%, #2c2313 0%, #171410 58%, #1d1a14 100%)" }}
     >
       <span aria-hidden className="pointer-events-none absolute inset-1.5 rounded-[calc(var(--radius-card)-6px)] border border-[#e0b86a]/15" />

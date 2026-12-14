@@ -9,7 +9,8 @@
  * So in Telegram: Home is TON-first, and an "Assets" entry opens the in-app Solana section (Mainnet
  * Wallet, SOL → GRAM, Solana swaps, staking, cleanup, X-ray, Token Check, Survival Radar). The dApp browser, site
  * connections, external-wallet connections, Explore, the web multichain Market, the web promo banners, Buy, Invite and every link
- * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram nothing changes.
+ * out to a Solana site (explorers, jup.ag, dApps) stay hidden. Outside Telegram Solana leads, with only the existing
+ * read-only TON tools secondary in More (2026-12-14).
  *
  * isTelegramMode() is the one switch every screen reads (detection lives in mini-app.ts). What each mode
  * shows is decided by the pure telegramVisibility(), which the tests pin.

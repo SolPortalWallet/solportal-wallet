@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 const more = readFileSync(new URL("../../components/vela/more-view.tsx", import.meta.url), "utf8");
 const assets = readFileSync(new URL("../../components/vela/telegram-assets.tsx", import.meta.url), "utf8");
 // MoreRoot only: sub-pages below it legitimately fetch their own data.
-const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function TonToolCard"));
+const root = more.slice(more.indexOf("function MoreRoot()"), more.indexOf("function SolanaToolCard"));
 
 describe("Telegram More is TON-first, with each destination once", () => {
   it("leads with the four real TON cards, before the secondary Solana entry", () => {
