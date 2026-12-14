@@ -4,9 +4,10 @@
  * verdict from CoinGecko on-chain data. No wallet needed. Long Tail hackathon feature, built from Dec 1 2026.
  */
 import { useState, type FormEvent } from "react";
-import { Activity, AlertTriangle, ArrowLeft, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";
+import { Activity, AlertTriangle, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { CoinGeckoAttribution, TokenCheckReport, useTokenCheck } from "@/components/vela/token-check-ui";
+import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 
 const LOGO_SRC = "/icons/icon-512.png";
 
@@ -19,9 +20,9 @@ const EXAMPLES = [
 
 /** The same five dimensions the Trap Map plots, in Trap Map order. */
 const CHECKS = [
-  { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and whether a $50–$5,000 holding could actually get out." },
+  { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and a rough estimate of what a $50–$5,000 holding might get back before fees." },
   { icon: Users, title: "Holders", art: "/token-check-art/check-holders.svg", body: "How much of the supply the 10 biggest wallets own." },
-  { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority, the honeypot answer, and the mint account itself — including Token-2022 extensions." },
+  { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority, CoinGecko's reported honeypot field (missing stays unknown), and the mint account itself — including Token-2022 extensions." },
   { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest pool retained after the reserve filter is." },
   { icon: Activity, title: "Trading", art: "/token-check-art/check-trading.svg", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
 ];
@@ -218,13 +219,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
             <span className="hidden h-4 w-px bg-white/15 min-[380px]:block" aria-hidden />
             <span className="hidden text-[15px] text-muted min-[380px]:block">Token Check</span>
           </a>
-          <a
-            href="/"
-            className="flex h-11 shrink-0 items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3.5 text-sm font-semibold transition hover:border-accent/50 hover:text-accent"
-          >
-            <ArrowLeft className="size-4" aria-hidden />
-            Wallet
-          </a>
+          <ToolWalletBack />
         </div>
       </header>
 
@@ -256,7 +251,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
                   What could <span className="xray-gold-text">trap you?</span>
                 </h1>
                 <p className="mt-4 max-w-xl text-base leading-relaxed text-pretty text-muted sm:text-lg">
-                  Paste a token's mint address. See its Trap Map, test whether you could get out, and read the plain-English verdict in seconds. No wallet needed.
+                  Paste a token's mint address. See its Trap Map, estimate what you might get out, and read the plain-English verdict in seconds. No wallet needed.
                 </p>
 
                 <div className="mt-7">{scanner(false)}</div>

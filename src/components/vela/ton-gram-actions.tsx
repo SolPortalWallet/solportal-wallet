@@ -20,7 +20,7 @@ import PinnedCoinTrade from "@/components/vela/ton-coin-trade";
 import { ReceivePanel } from "@/components/vela/mainnet-receive";
 import { TonSendScreen } from "@/components/vela/ton-send-screen";
 import { TonGramStaking } from "@/components/vela/ton-gram-staking";
-import { Overlay } from "@/components/vela/ui";
+import { engravedGoldButton, Overlay } from "@/components/vela/ui";
 import { gramActionsGate, gramSolDirection, gramUsdtDirection, type GramTradeSide } from "@/lib/telegram/gram-screen";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { tonWalletState } from "@/lib/telegram/mode";
@@ -104,7 +104,7 @@ export default function TonGramActions({ gramBalance, usdtUnits, returnTo, onDon
         <button
           type="button"
           onClick={() => { onClose(); setTabNav("home"); }}
-          className="mt-3 h-12 w-full rounded-xl border-2 border-[#e0b86a] bg-[#e0b86a] font-black text-black"
+          className={`mt-3 h-12 w-full rounded-xl ${engravedGoldButton}`}
         >
           Go to Home
         </button>

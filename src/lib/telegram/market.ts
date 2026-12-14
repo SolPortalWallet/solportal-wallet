@@ -294,6 +294,63 @@ export function pinnedHoldingText(
 }
 
 /**
+ * The balance on one TON Market row (Joe, 2026-12-14: they should all
+ * have a balance, like the SOL row's "Solana · 0 SOL"), or null for a row
+ * that is not native GRAM or an exact pinned master. Only balances Home
+ * already proved for the same unlocked wallet may be handed in: a true
+ * zero shows 0, unknown, failed and locked show "—", never a fake zero.
+ * Exact digits only — GRAM through the string formatter, jettons through
+ * the table's decimals, never a float and never the feed's decimals. A
+ * copycat sharing a symbol gets no balance at all, and a jetton flagged
+ * native can never borrow GRAM's.
+ */
+export function tonMarketBalanceText(
+  coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean },
+  proven: { gramBalance?: string | null; holdings?: PinnedMarketHoldings } | null | undefined,
+): string | null {
+  if (coin.network !== "ton") return null;
+  if (coin.native) {
+    if (coin.address !== null) return null;
+    const gram = tonMarketYourGramText(proven?.gramBalance);
+    return gram === null ? "— GRAM" : `${gram} GRAM`;
+  }
+  const id = tradableJettonIdForCoin(coin);
+  const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
+  if (!entry || !id) return null;
+  const units = proven?.holdings?.[id];
+  return typeof units === "string" && /^\d{1,40}$/.test(units)
+    ? `${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}`
+    : `— ${entry.symbol}`;
+}
+
+/**
+ * The balance on one secondary Solana Market row, from the wallet's ONE
+ * batched holdings read (balance plus both token programs) — never a read
+ * per coin. Exact mint only, every account for that mint summed in bigint
+ * with the accounts' own decimals; conflicting decimals or junk read
+ * unknown. A successful read with no account for the mint is a true 0;
+ * no read yet, a failed read and a locked wallet are "—".
+ */
+export function solMarketBalanceText(
+  coin: Pick<MarketCoin, "network" | "address" | "symbol"> & { native?: boolean },
+  holdings: { solLamports: number | null; tokens: readonly { mint: string; amountRaw: string; decimals: number }[] } | null,
+): string | null {
+  if (coin.network !== "sol") return null;
+  if (!holdings || holdings.solLamports === null) return `— ${coin.symbol}`;
+  if (coin.native)
+    return Number.isSafeInteger(holdings.solLamports) && holdings.solLamports >= 0
+      ? `${formatPinnedUnits(String(holdings.solLamports), 9)} SOL` : "— SOL";
+  if (!coin.address) return `— ${coin.symbol}`;
+  const accounts = holdings.tokens.filter((t) => t.mint === coin.address);
+  if (!accounts.length) return `0 ${coin.symbol}`;
+  const decimals = accounts[0]!.decimals;
+  if (!accounts.every((t) => t.decimals === decimals && /^\d{1,40}$/.test(t.amountRaw))) return `— ${coin.symbol}`;
+  const total = accounts.reduce((sum, t) => sum + BigInt(t.amountRaw), 0n);
+  const text = formatPinnedUnits(total.toString(), decimals);
+  return text === "—" ? `— ${coin.symbol}` : `${text} ${coin.symbol}`;
+}
+
+/**
  * Quick amounts for the coin screen's Buy/Sell, or none. Percentages only
  * ever come from a balance the app already proved (Home's GRAM read, a
  * proven non-zero pinned holding) — never a fresh automatic read and never
@@ -365,34 +422,42 @@ export function tradeCapError(entry: TradableJetton, direction: DedustDirection,
  * Market may reuse them only for that same wallet while unlocked. A lock
  * clears it, another wallet never sees it, nothing is persisted, and the
  * quote tap still re-reads both balances before anything can sign.
- * Holdings stay proven-non-zero only, so a missing coin is unknown,
- * never a claimed zero.
+ * Holdings keep proven zeros; a missing coin is unknown, never a
+ * claimed zero. A read sequence guards refreshes: a newer snapshot
+ * replaces the old one whole, and a stale one can never overwrite it.
  */
 export type ProvenTonBalances = { gramBalance: string | null; holdings: PinnedMarketHoldings };
-let provenTon: { wallet: string } & ProvenTonBalances | null = null;
+let provenTon: { wallet: string; seq?: number } & ProvenTonBalances | null = null;
 
 export function rememberProvenTonBalances(args: {
   wallet?: string | null;
   unlocked: boolean;
   gramBalance?: string | null;
   holdings?: PinnedMarketHoldings;
+  /** Home's refresh count for this read; lower than the stored one is stale. */
+  seq?: number;
 }): void {
   if (!args.unlocked) { provenTon = null; return; }
   if (!args.wallet) return;
   const gram = typeof args.gramBalance === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(args.gramBalance) ? args.gramBalance : null;
   if (gram === null && args.holdings === undefined) return;
-  const old = provenTon?.wallet === args.wallet ? provenTon : null;
+  const same = provenTon?.wallet === args.wallet ? provenTon : null;
+  if (same && args.seq !== undefined && same.seq !== undefined && args.seq < same.seq) return;
+  // A newer refresh is a new snapshot: parts still loading read unknown,
+  // never the previous refresh's balance dressed as current.
+  const old = same && !(args.seq !== undefined && same.seq !== undefined && args.seq > same.seq) ? same : null;
   const holdings: PinnedMarketHoldings = {};
   if (args.holdings !== undefined) {
     for (const entry of TRADABLE_JETTONS) {
       const units = args.holdings[entry.id];
-      if (typeof units === "string" && /^\d{1,40}$/.test(units) && BigInt(units) > 0n) holdings[entry.id] = units;
+      if (typeof units === "string" && /^\d{1,40}$/.test(units)) holdings[entry.id] = BigInt(units).toString();
     }
   }
   provenTon = {
     wallet: args.wallet,
     gramBalance: gram ?? old?.gramBalance ?? null,
     holdings: args.holdings !== undefined ? holdings : old?.holdings ?? {},
+    seq: args.seq ?? old?.seq,
   };
 }
 

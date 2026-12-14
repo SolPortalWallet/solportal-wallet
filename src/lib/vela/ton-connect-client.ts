@@ -159,25 +159,30 @@ export async function executeTonConnectTx(
   args: { tonAddress: string; request: TonConnectTxRequest; decoded: DecodedTonConnectMessage[] },
   deps: TonConnectExecuteDeps = {},
 ): Promise<{ boc: string; outcome: "accepted" | "unknown" }> {
-  if (!beginTonSend()) throw new TonConnectError(0, "A TON send is already in progress. Nothing was sent.");
   const api = deps.api ?? tonSendApi;
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  // Approval-time expiry first, before the lock, state or balance: a request that expired
+  // while the sheet was open is code 1 and never reaches the signer.
+  let validUntil = signedValidUntil(args.request.validUntil, nowSeconds());
+  if (!beginTonSend()) throw new TonConnectError(0, "A TON send is already in progress. Nothing was sent.");
   try {
     const total = args.decoded.reduce((n, m) => n + m.amountNano, 0n);
     const state = (await api({ action: "state", address: args.tonAddress })) as TonWalletState;
     if (state.state === "frozen") throw new TonConnectError(0, "This TON account is frozen, so it can't send.");
     const balance = BigInt(state.balanceNano);
     if (balance < total + TON_FEE_RESERVE_NANO)
-      throw new TonConnectError(0, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
+      throw new TonConnectError(1, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
     let usdtJettonWallet: string | null = null;
     const usdtTotal = args.decoded.reduce((n, m) => n + (m.usdt?.units ?? 0n), 0n);
     if (usdtTotal > 0n) {
       const usdt = await readUsdt(args.tonAddress, api);
       if (!usdt) throw new TonConnectError(0, "Couldn't read the USDT balance. Nothing was sent.");
-      if (BigInt(usdt.units) < usdtTotal) throw new TonConnectError(0, "Not enough USDT for this transaction. Nothing was sent.");
+      if (BigInt(usdt.units) < usdtTotal) throw new TonConnectError(1, "Not enough USDT for this transaction. Nothing was sent.");
       usdtJettonWallet = usdt.jettonWallet;
     }
-    const validUntil = signedValidUntil(args.request.validUntil, nowSeconds());
+    // State/balance reads can take time; re-check the same expiry (never extend a null
+    // request's first deadline) immediately before signing.
+    validUntil = signedValidUntil(validUntil, nowSeconds());
     const sign = deps.sign ?? (async (a) => (await loadMainnet()).signTonConnect(a));
     const signed = await sign({
       messages: args.request.messages,
@@ -190,8 +195,10 @@ export async function executeTonConnectTx(
     // Zero-signature estimate only, fail-closed: no estimate, no broadcast.
     const feeNano = await checkedTonFeeNano(api, args.tonAddress, signed, deps.sleep ?? ((ms) => new Promise<void>((r) => setTimeout(r, ms))))
       .catch((e: unknown) => { throw new TonConnectError(0, e instanceof Error ? e.message : "Couldn't check the TON network fee, so nothing was sent."); });
-    if (feeNano > TON_CONNECT_MAX_FEE_NANO || balance < total + feeNano)
+    if (feeNano > TON_CONNECT_MAX_FEE_NANO)
       throw new TonConnectError(0, "The estimated network fee is unusually high, so nothing was sent.");
+    if (balance < total + feeNano)
+      throw new TonConnectError(1, "Not enough GRAM to cover this transaction and the network fee. Nothing was sent.");
     const outcome = await broadcastTonBoc(api, signed.boc);
     // Provably not sent (server budget denied it before Toncenter): an RPC
     // error, never the success BoC an accepted/unknown broadcast returns.

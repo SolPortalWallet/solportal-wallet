@@ -3,6 +3,8 @@ import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
 import { formatJettonSupply, type JettonCheck } from "@/lib/vela/jetton-check";
 import { copyTextNow } from "@/lib/vela/copy-text";
+import { CopyAddressButton, PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
+import { engravedGoldButton } from "@/components/vela/ui";
 
 const card="rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const usd=(n:number|null|undefined)=>n===null||n===undefined?"Unknown":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
@@ -30,16 +32,16 @@ export function JettonCheckView(){
   <div className="mt-3 text-center"><img src="/solportal-mark.jpg" alt="SolPortal" className="mx-auto size-24 rounded-3xl border-2 border-[#e0b86a] object-cover"/>
   <h1 className="mt-4 text-4xl font-black tracking-tight">Jetton Check</h1><p className="mt-2 font-semibold text-muted">TON token traps, in plain English. Free and read-only. No wallet needed.</p></div>
   <form className={`${card} mt-6`} onSubmit={e=>{e.preventDefault();void run(address)}}>
-   <label className="font-extrabold" htmlFor="jetton">Jetton master address</label>
+   <div className="flex items-center justify-between gap-3"><label className="font-extrabold" htmlFor="jetton">Jetton master address</label><PasteAddressButton onPaste={v=>{setAddress(v);setError("")}} onError={setError}/></div>
    <input id="jetton" value={address} onChange={e=>setAddress(e.target.value)} autoComplete="off" spellCheck={false} placeholder="EQ… or UQ…" className="mt-3 h-14 w-full rounded-xl border-2 border-[#e0b86a]/60 bg-black px-3 font-mono text-sm outline-none focus:border-[#e0b86a]"/>
-   <button disabled={busy} className="mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-xl bg-[#e0b86a] py-3 font-black text-black disabled:opacity-60"><ShieldCheck/> {busy?"Checking…":"Check jetton"}</button>
+   <button disabled={busy} className={`mt-3 flex h-13 w-full items-center justify-center gap-2 rounded-xl py-3 ${engravedGoldButton}`}><ShieldCheck/> {busy?"Checking…":"Check jetton"}</button>
    {error?<p role="alert" className="mt-3 font-semibold text-red-300">{error}</p>:null}
   </form>
   {result?<div className="mt-6 space-y-5">
    <section className={`${card} text-center`}><img src="/solportal-mark.jpg" alt="" className="mx-auto size-16 rounded-2xl border-2 border-[#e0b86a] object-cover"/>
     <p className="mt-3 text-sm font-black tracking-[.2em] text-accent uppercase">{result.symbol??"Unnamed jetton"}</p>
     <h2 className="mt-1 text-4xl font-black">{label[result.verdict]}</h2>
-    <p className="mt-2 font-semibold text-muted">{result.name??"Name unknown"}</p><p className="mt-2 font-mono text-xs break-all text-muted">{result.master}</p>
+    <p className="mt-2 font-semibold text-muted">{result.name??"Name unknown"}</p><PublicAddress address={result.master} label="jetton contract" className="mt-2 text-left"/>
     <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p>{result.verdict==="looks-ok"?<p className="mt-2 text-sm font-semibold text-amber-200">Indexer data only — contract code unchecked. Looks OK means the Toncenter and GeckoTerminal rows raised no flag.</p>:null}</section>
    <Section art="check-controls" title="Controls">
     <Row k="Official pinned USDT" v={result.officialPinned?"Yes":"No"}/><Row k="Mintable" v={result.mintable===null?"Unknown":result.mintable?"Yes":"No"}/>
@@ -48,7 +50,7 @@ export function JettonCheckView(){
    <Section art="check-holders" title="Holders">
     {result.holders?<><Row k="Non-zero wallets returned" v={`${result.holders.sampled}${result.holders.atLeast?"+ (first page)":""}`}/><Row k="Top 10 share" v={result.holders.top10Pct===null?"Unknown":`${result.holders.top10Pct}%`}/><p className="text-muted">Pools, exchanges and issuers can be top wallets.</p></>:<p>Holder data unavailable.</p>}</Section>
    <Section art="pools" title="Pools and liquidity">
-    {result.pools?<><Row k="Liquidity retained after filters" v={usd(liq)}/><Row k="Retained pools" v={result.pools.length}/>{result.pools.slice(0,5).map(p=><div key={p.address} className="border-t border-[#e0b86a]/15 py-3"><strong>{p.name??"Pool"}</strong><p className="text-muted">{p.dex??"DEX unknown"} · {usd(p.liquidityUsd)} liquidity · {usd(p.volume24hUsd)} 24h volume</p><p className="text-sm text-muted">{p.createdAt?`Created ${new Date(p.createdAt).toLocaleDateString()}`:"Age unknown"}</p></div>)}</>:<p>DEX pool data unavailable.</p>}</Section>
+    {result.pools?<><Row k="Liquidity retained after filters" v={usd(liq)}/><Row k="Retained pools" v={result.pools.length}/>{result.pools.slice(0,5).map(p=><div key={p.address} className="border-t border-[#e0b86a]/15 py-3"><div className="flex items-start justify-between gap-2"><strong>{p.name??"Pool"}</strong><CopyAddressButton address={p.address} label="pool contract"/></div><p className="font-mono text-[10px] break-all text-muted">{p.address}</p><p className="text-muted">{p.dex??"DEX unknown"} · {usd(p.liquidityUsd)} liquidity · {usd(p.volume24hUsd)} 24h volume</p><p className="text-sm text-muted">{p.createdAt?`Created ${new Date(p.createdAt).toLocaleDateString()}`:"Age unknown"}</p></div>)}</>:<p>DEX pool data unavailable.</p>}</Section>
    <Section art="check-trading" title="Why">
     {result.reasons.length?result.reasons.map(x=><p key={x}>• {x}</p>):<p>No warning was triggered by the returned checks.</p>}
     {result.unknowns.length?<p className="font-bold text-amber-200">Unknown: {result.unknowns.join(", ")}. Missing data is never treated as safe.</p>:null}

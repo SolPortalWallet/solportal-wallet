@@ -16,7 +16,7 @@
  * outright (raw elementary units are shown) because a copycat controls its own
  * name, symbol and decimals. Pinned masters are excluded from discovery. USDT is
  * read through its own contract; the same wallets answer may also carry a
- * non-zero pinned non-USDT balance for display only (parsePinnedJettonHoldings),
+ * pinned non-USDT balances for display only (parsePinnedJettonHoldings),
  * so Home needs no extra Toncenter read — signing always re-reads the contract.
  * Anything malformed is dropped; a malformed top-level answer is null
  * (unavailable), never an empty/zero wallet.
@@ -179,40 +179,60 @@ export function parseOtherJettons(
 }
 
 /**
- * Non-zero pinned non-USDT balances from the SAME /jetton/wallets answer discovery
- * already reads (exclude_zero_balance=true), keyed by pinned table id. This
- * replaces the old per-row Show taps without adding an automatic Toncenter
- * read, however many coins are pinned: auto-reading contracts on every
- * Home mount is what broke the
- * per-IP budget (review 2026-12-13). Display only and indexer-derived — the
- * trade panel re-reads the pinned contract fresh before anything signs, so a
- * stale or lying indexer row can draw a wrong "You hold" line but can never
- * size or authorize a trade. USDT is deliberately absent: it is sendable and
- * keeps its own contract read, never the indexer. Only a proven non-zero row
- * for this owner and the exact pinned master is returned; an absent id means
- * "not shown", never a claimed zero (the answer is capped at 100 wallets, so
- * absence can also be truncation), and conflicting duplicate rows for one
- * master drop that id rather than picking a winner. Null is unavailable.
+ * Pinned non-USDT balances from the SAME /jetton/wallets answer discovery
+ * already reads (exclude_zero_balance=true, limit JETTON_WALLETS_LIMIT),
+ * keyed by pinned table id. This replaces the old per-row Show taps without
+ * adding an automatic Toncenter read, however many coins are pinned:
+ * auto-reading contracts on every Home mount is what broke the per-IP
+ * budget (review 2026-12-13). Display only and indexer-derived — the trade
+ * panel re-reads the pinned contract fresh before anything signs, so a
+ * stale or lying indexer row can draw a wrong balance line but can never
+ * size or authorize a trade. USDT is deliberately absent: it is sendable
+ * and keeps its own contract read, never the indexer.
+ *
+ * Zero is claimed only when the answer proves it (Joe, 2026-12-14: every
+ * Market coin should have a balance): fewer rows than the limit means the
+ * non-zero list is complete, so a pin with no row really holds 0 — but
+ * only if every row in the answer is readable and this owner's, because
+ * one malformed or foreign row could be the pin in disguise. A full page
+ * may be truncated, so absence there stays unknown. A malformed or
+ * conflicting row for one master drops only that id; the other coins keep
+ * their proven balances. Null is unavailable.
  */
+export const JETTON_WALLETS_LIMIT = 100;
 export type PinnedJettonHoldings = Partial<Record<Exclude<TradableJettonId, "usdt">, string>>;
 export function parsePinnedJettonHoldings(json: unknown, owner: string): PinnedJettonHoldings | null {
   const j = json as { jetton_wallets?: unknown } | null;
   const ownerId = tonAddressIdentity(owner);
   if (!j || !Array.isArray(j.jetton_wallets) || !ownerId) return null;
+  const pins = PINNED_JETTONS.filter((e) => e.id !== "usdt");
   const byMaster = new Map(
-    PINNED_JETTONS.filter((e) => e.id !== "usdt").map((e) => [tonAddressIdentity(e.master), e.id as Exclude<TradableJettonId, "usdt">]),
+    pins.map((e) => [tonAddressIdentity(e.master), e.id as Exclude<TradableJettonId, "usdt">]),
   );
   const out: PinnedJettonHoldings = {};
   const conflicted = new Set<string>();
+  let readable = true;
   for (const raw of j.jetton_wallets.slice(0, 200)) {
     const w = raw as { balance?: unknown; owner?: unknown; jetton?: unknown } | null;
-    const id = w ? byMaster.get(rawOf(w.jetton) ?? "") : undefined;
-    if (!w || !id || rawOf(w.owner) !== ownerId) continue;
-    if (typeof w.balance !== "string" || !DIGITS.test(w.balance) || BigInt(w.balance) === 0n) continue;
-    if (out[id] !== undefined && out[id] !== w.balance) conflicted.add(id);
-    else out[id] = w.balance;
+    const master = rawOf(w?.jetton);
+    if (!w || !master || rawOf(w.owner) !== ownerId || typeof w.balance !== "string" || !DIGITS.test(w.balance)) {
+      readable = false;
+      const id = master ? byMaster.get(master) : undefined;
+      if (id && rawOf(w?.owner) === ownerId) conflicted.add(id);
+      continue;
+    }
+    const id = byMaster.get(master);
+    if (!id) continue;
+    const units = BigInt(w.balance).toString();
+    if (out[id] !== undefined && out[id] !== units) conflicted.add(id);
+    else out[id] = units;
   }
   for (const id of conflicted) delete out[id as Exclude<TradableJettonId, "usdt">];
+  if (readable && j.jetton_wallets.length < JETTON_WALLETS_LIMIT)
+    for (const entry of pins) {
+      const id = entry.id as Exclude<TradableJettonId, "usdt">;
+      if (out[id] === undefined && !conflicted.has(id)) out[id] = "0";
+    }
   return out;
 }
 
@@ -283,14 +303,15 @@ export type TonJettonsReply = { other: OtherJetton[] | null; history: JettonTran
 const ADDRESS = /^([A-Za-z0-9_-]{48}|0:[0-9a-f]{64})$/;
 export function parseClientTonJettons(json: unknown): TonJettonsReply {
   const j = json as { other?: unknown; history?: unknown; pinned?: unknown } | null;
-  // Only the pinned indexer-display ids, non-zero digit units; anything else
-  // (a USDT key, a zero, junk) is dropped, a missing part is unavailable.
+  // Only the pinned indexer-display ids, digit units including a proven
+  // zero; anything else (a USDT key, junk) is dropped, a missing part is
+  // unavailable.
   const pinned: PinnedJettonHoldings | null =
     j?.pinned && typeof j.pinned === "object" && !Array.isArray(j.pinned)
       ? Object.fromEntries(
           (PINNED_JETTONS.filter((e) => e.id !== "usdt").map((e) => e.id)).flatMap((id) => {
             const units = (j.pinned as Record<string, unknown>)[id];
-            return typeof units === "string" && DIGITS.test(units) && BigInt(units) > 0n ? [[id, units]] : [];
+            return typeof units === "string" && DIGITS.test(units) ? [[id, BigInt(units).toString()]] : [];
           }),
         )
       : null;

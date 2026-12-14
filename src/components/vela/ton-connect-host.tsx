@@ -387,7 +387,7 @@ export function TonConnectHost() {
           <p className="mt-2 font-mono text-xs break-all text-muted">{wallet.kind === "ok" ? wallet.ton : ""}</p>
         </Engraved>
         <p className="mt-3 text-xs text-pretty text-muted">Check that host is the app you meant, and that you started this request in that app. A link someone sent you can point at a real app's manifest.</p>
-        <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 GRAM and 50 USDT per transaction, plain GRAM, comments and USDT transfers only — no contract calls.</p>
+        <p className="mt-2 text-xs text-pretty text-muted">Open beta, not independently audited. Beta caps: at most 4 messages, 75 GRAM and 50 USDT per transaction, plain GRAM, comments, address-checked contract setup and USDT transfers only — no contract calls.</p>
         <PrimaryButton className="mt-4" disabled={busy} onClick={() => void approveConnect()}>{busy ? "Connecting…" : "Connect"}</PrimaryButton>
         <GhostButton className="mt-2" disabled={busy} onClick={declineConnect}>Decline</GhostButton>
       </Overlay>
@@ -421,6 +421,7 @@ export function TonConnectHost() {
                 </div>
               ) : null}
               {m.comment ? <p className="mt-2 text-sm text-pretty">Comment (public): “{m.comment}”</p> : null}
+              {m.deploysContract ? <p className="mt-2 text-sm text-pretty text-[#e0b86a]">This also sets up a contract at the address above. SolPortal checked it belongs to that address, but can’t verify what the contract does.</p> : null}
               {!m.bounce ? <p className="mt-1 text-xs text-[#e0b86a]">Non-bounceable address: if this account can't take it, the GRAM is not returned.</p> : null}
             </li>
           ))}

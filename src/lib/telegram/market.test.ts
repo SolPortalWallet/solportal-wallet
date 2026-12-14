@@ -162,12 +162,14 @@ describe("telegram market", () => {
     assert.doesNotMatch(home, /-show|TRADABLE_JETTONS\.map|loadPinnedHolding/);
     assert.match(home, /verifiedLaunch \? \([\s\S]*?data-testid="ton-trade-entry"/);
     assert.match(home, /#e0b86a/);
-    assert.match(home, /text-black/);
-    assert.match(home, /focus-visible:outline-2/);
+    // Gold label/focus live in the one engraved class the buttons wear.
+    assert.match(home, /engravedGoldButton/);
+    const ui = readFileSync(new URL("../../components/vela/ui.tsx", import.meta.url), "utf8");
+    assert.match(ui, /engravedGoldButton =[\s\S]*?text-black[\s\S]*?focus-visible:outline-2/);
     // USDT Send lives in its Market sheet, handed over by Home only.
     const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.match(market, /data-testid="ton-usdt-send-entry"/);
-    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| holdings\.usdt/);
+    assert.match(home, /onSendUsdt=\{usdtWallet === null \|\| \(usdtWallet && BigInt\(usdtWallet\.units\) > 0n\)/);
     // Neither card is advertised on TON Home.
     assert.doesNotMatch(home, /Tools for Solana|ton-assets-entry/);
     assert.doesNotMatch(banners, /Your keys stay on your phone|ton-safety-banner|TON_SAFETY_BANNER/);

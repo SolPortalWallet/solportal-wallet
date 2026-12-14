@@ -242,7 +242,7 @@ describe("pinned jetton history", () => {
     });
     assert.equal(reply.other!.length, 1);
     assert.equal(reply.history, null);
-    assert.deepEqual(reply.pinned, { not: "5", fish: "8000000000000000000" }); // zero, USDT, junk and rejected keys dropped
+    assert.deepEqual(reply.pinned, { not: "5", dogs: "0", fish: "8000000000000000000" }); // proven zero kept; USDT, junk and rejected keys dropped
     assert.equal(parseClientTonJettons({}).pinned, null); // missing is unavailable, never zero
   });
 });
@@ -274,7 +274,7 @@ describe("/api/ton-jettons", () => {
     assert.equal(res.status, 200);
     const body = (await res.json()) as { other: unknown[]; history: unknown[]; pinned: unknown };
     assert.equal(body.other.length, 1);
-    assert.deepEqual(body.pinned, { not: "3000000000000" }); // same wallets answer, no extra read
+    assert.equal((body.pinned as Record<string,string>).not, "3000000000000"); assert.equal((body.pinned as Record<string,string>).dogs, "0"); // same complete wallets answer, no extra read
     assert.equal(body.history.length, 1);
     assert.match(
       calls[0]!,
@@ -328,21 +328,26 @@ describe("/api/ton-jettons", () => {
 describe("pinned display holdings from the wallets answer", () => {
   const NOT_RAW = tonAddressIdentity(pinnedJetton("not")!.master)!;
   const DOGS_RAW = tonAddressIdentity(pinnedJetton("dogs")!.master)!;
-  it("non-zero NOT/DOGS by exact master; USDT, copycat, zero, foreign and junk never count", () => {
+  it("NOT/DOGS by exact master; a complete answer proves absent zeros, USDT/copycat never count", () => {
     const out = parsePinnedJettonHoldings({ jetton_wallets: [
       walletRow(NOT_RAW, "3000000000000"),
       walletRow(DOGS_RAW, "0"),
       walletRow(USDT_RAW, "5000000"), // sendable: contract read only, never the indexer
       walletRow(COPYCAT, "999000000"),
     ] }, OWNER);
-    assert.deepEqual(out, { not: "3000000000000" });
+    assert.equal(out!.not, "3000000000000"); assert.equal(out!.dogs, "0"); assert.equal(out!.fish, "0");
+    assert.equal(Object.keys(out!).length, 10); // every non-USDT pin, no USDT
+    // Foreign or malformed rows make absence unprovable: no zeros claimed.
     assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [
       walletRow(NOT_RAW, "5", tonAddressIdentity(addr(4).toString())!),
       walletRow(DOGS_RAW, "not-digits"),
     ] }, OWNER), {});
-    // Friendly forms of the same master match; absence is not a claimed zero.
-    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(pinnedJetton("dogs")!.master, "7")] }, OWNER), { dogs: "7" });
-    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [] }, OWNER), {});
+    // Friendly forms of the same master match; a complete empty answer is all zero.
+    assert.equal(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(pinnedJetton("dogs")!.master, "7")] }, OWNER)!.dogs, "7");
+    assert.deepEqual(Object.values(parsePinnedJettonHoldings({ jetton_wallets: [] }, OWNER)!), Array(10).fill("0"));
+    // A full page may be truncated: absent pins stay unknown, never zero.
+    const full = Array.from({ length: 100 }, (_, i) => walletRow(tonAddressIdentity(addr(10 + (i % 50)).toString())!, "1"));
+    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: full }, OWNER), {});
   });
   it("all ten non-USDT pins from the same answer; copycat and unverified stay separate", () => {
     const rows = PINNED_JETTONS.slice(1).map((e, i) => walletRow(tonAddressIdentity(e.master)!, String(i + 11)));
@@ -355,10 +360,12 @@ describe("pinned display holdings from the wallets answer", () => {
     assert.deepEqual(parseClientTonJettons({ other: [{ master: pinnedJetton("fish")!.master, symbol: "FISH", name: null, units: "5", indexerScam: false }], history: [], pinned: {} }).other, []);
   });
   it("conflicting duplicates drop the id; malformed answer is null", () => {
-    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(NOT_RAW, "5"), walletRow(NOT_RAW, "6"), walletRow(DOGS_RAW, "7")] }, OWNER), { dogs: "7" });
-    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(NOT_RAW, "5"), walletRow(NOT_RAW, "5")] }, OWNER), { not: "5" });
+    const conflict = parsePinnedJettonHoldings({ jetton_wallets: [walletRow(NOT_RAW, "5"), walletRow(NOT_RAW, "6"), walletRow(DOGS_RAW, "7")] }, OWNER)!;
+    assert.equal(conflict.not, undefined); assert.equal(conflict.dogs, "7"); assert.equal(conflict.fish, "0"); // one bad coin never poisons the rest
+    assert.equal(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(NOT_RAW, "5"), walletRow(NOT_RAW, "5")] }, OWNER)!.not, "5");
     const FISH_RAW = tonAddressIdentity(pinnedJetton("fish")!.master)!;
-    assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(FISH_RAW, "5"), walletRow(FISH_RAW, "6"), walletRow(NOT_RAW, "7")] }, OWNER), { not: "7" });
+    const fishBad = parsePinnedJettonHoldings({ jetton_wallets: [walletRow(FISH_RAW, "5"), walletRow(FISH_RAW, "6"), walletRow(NOT_RAW, "7")] }, OWNER)!;
+    assert.equal(fishBad.fish, undefined); assert.equal(fishBad.not, "7");
     assert.equal(parsePinnedJettonHoldings({ jetton_wallets: "nope" }, OWNER), null);
     assert.equal(parsePinnedJettonHoldings(null, OWNER), null);
   });

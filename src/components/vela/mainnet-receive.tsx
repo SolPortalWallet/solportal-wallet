@@ -154,6 +154,12 @@ export function ReceivePanel({
             </span>
           </p>
           {chain !== "sol" && info ? <p className="mt-2 w-full text-xs text-muted">{receivePhraseNote(telegram, chain, info.name)}</p> : null}
+          {chain === "ton" ? (
+            <details className="mt-2 w-full rounded-control border border-line px-3 py-2 text-xs text-muted" data-testid="ton-receive-address-details">
+              <summary className="min-h-8 cursor-pointer font-bold text-fg">Details</summary>
+              <p className="pb-1 leading-relaxed">This TON address is SolPortal&apos;s own, made from your recovery phrase on this device (wallet v4R2). Tonkeeper or Telegram Wallet may show a different TON address for the same phrase, so receive GRAM here using the address above.</p>
+            </details>
+          ) : null}
           <div className="mt-3 grid w-full grid-cols-1 gap-2">
             {premiumTon ? (
               <PrimaryButton onClick={copy} className="shadow-[0_10px_28px_rgba(224,184,106,0.22)]">

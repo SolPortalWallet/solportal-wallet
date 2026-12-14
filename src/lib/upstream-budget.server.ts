@@ -169,7 +169,8 @@ export const TONCENTER_COST = {
   stonfiQuote: 2, // get_pool_type + get_pool_data (STON.fi simulate is route-limited, not Toncenter)
   retry: 1,
   jettonCheck: 2,
-  nfts: 1,
+  nfts: 2, // one items page + at most one batch sale-contract read; no retries
+  giftCheck: 7, // item row, get_nft_data, address-by-index, royalty, collection, full content, one sale; no retries
   tonXrayCore: 2, // account + jetton wallets, 0 retries
   tonXrayActivity: 1, // tap-only
   gramStaking: 6, // pool+master accounts, pool data, wallet derive+account+data; zero retries

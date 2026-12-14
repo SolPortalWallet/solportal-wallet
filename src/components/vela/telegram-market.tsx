@@ -9,7 +9,8 @@ import { useWalletNetwork, writePreference } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   jettonSheetCopy,
-  pinnedHoldingText,
+  tonMarketBalanceText,
+  solMarketBalanceText,
   tradableJettonIdForCoin,
   type PinnedMarketHoldings,
   SOL_HOME_LOGO,
@@ -45,6 +46,7 @@ import { copyTextNow } from "@/lib/vela/copy-text";
 import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import type { SparkPoint } from "@/lib/vela/sparklines";
 import { Sparkline } from "@/components/vela/sparkline";
+import { CopyAddressButton, PasteAddressButton } from "@/components/vela/address-actions";
 import { SOL_HOME_MINT } from "@/lib/telegram/market";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
@@ -160,7 +162,7 @@ function CheckContractButton({ query }: { query: string }) {
  * is the row's own tap — the same coin screen, no automatic quote. If
  * the art cannot load, the dark card and words stay.
  */
-function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => void }) {
+function TonMarketBanner({ coin, onOpen, balance }: { coin: MarketCoin; onOpen: () => void; balance: string | null }) {
   const [artFailed, setArtFailed] = useState(false);
   const change = coin.change24hPct ?? 0;
   return (
@@ -199,6 +201,7 @@ function TonMarketBanner({ coin, onOpen }: { coin: MarketCoin; onOpen: () => voi
             {`${change >= 0 ? "+" : ""}${change.toFixed(1)}% 24h`}
           </span>
         </span>
+        {balance ? <span className="mt-1 text-xs font-bold text-[#e0b86a] tabular-nums" data-testid="ton-market-banner-balance">You: {balance}</span> : null}
       </span>
     </button>
   );
@@ -310,6 +313,23 @@ function TonMarketDivider() {
   );
 }
 
+/**
+ * One coin row under its symbol: name, then the same unlocked wallet's
+ * proven balance in gold on its own line (Joe, 2026-12-14 — exact GRAM
+ * digits beside the name truncated it to "G.."). The graph is 48px and
+ * hides under 360px so the fixed right price column never crowds the balance out.
+ * A copycat keeps the plain name, no balance.
+ */
+function TonRowSubline({ coin, balance }: { coin: MarketCoin; balance: string | null }) {
+  if (balance === null) return <span className="block truncate text-xs text-muted">{coin.name}</span>;
+  return (
+    <>
+      <span className="block truncate text-xs text-muted">{coin.name}</span>
+      <span className="block truncate text-xs font-semibold text-[#e0b86a] tabular-nums" data-testid={`${coin.network}-${coin.native ? (coin.network === "ton" ? "gram" : "sol") : tradableJettonIdForCoin(coin) ?? coin.address}-balance`}>{balance}</span>
+    </>
+  );
+}
+
 export function TelegramMarketView({ coinLinkId = null, onCoinLinkConsumed }: { coinLinkId?: TradableJettonId | null; onCoinLinkConsumed?: () => void } = {}) {
   return <TelegramMarket network="ton" coinLinkId={coinLinkId} onCoinLinkConsumed={onCoinLinkConsumed} />;
 }
@@ -329,6 +349,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   const [tab, setTab] = useState<MarketTab>("trending");
   const [sort, setSort] = useState<MarketSortKey>("popularity");
   const [query, setQuery] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const openSwap = useVela((s) => s.openSwap);
@@ -338,6 +359,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   // none. No read here: Market first, locked, or another wallet stays
   // honestly unknown and the quote tap re-reads either way.
   const proven = network === "ton" ? provenTonBalances(net.mainnetAddress, net.unlocked) : null;
+  // Secondary Solana list: the wallet's one batched holdings read, only
+  // unlocked and only on that surface. TON adds no read at all.
+  const solHoldings = useMainnetHoldings(network === "sol" && net.unlocked ? net.mainnetAddress : null);
   const { feed, loading } = useTelegramMarketFeed(network, tab, attempt);
 
   const rows = useMemo(
@@ -386,7 +410,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
   // One search pill, exact behavior both networks: Solana keeps it under
   // its tabs; TON puts it under the TON MARKET divider (Joe, 2026-12-13).
-  const searchBar = (
+  const searchBar = (<>
     <label className={network === "ton" ? "mx-5 mt-3 flex h-12 items-center gap-2.5 rounded-full border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 shadow-[0_6px_22px_-12px_rgba(224,184,106,0.55)] focus-within:border-[#e0b86a]" : "mx-5 mt-3 flex h-11 items-center gap-2 rounded-control border border-line bg-surface px-3 focus-within:border-accent"}>
       <Search className={network === "ton" ? "size-5 shrink-0 text-[#e0b86a]" : "size-4 shrink-0 text-muted"} aria-hidden />
       <input
@@ -399,21 +423,24 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
         spellCheck={false}
         className={network === "ton" ? "min-w-0 flex-1 bg-transparent text-base font-bold text-white outline-none placeholder:font-bold placeholder:text-[#f3e3bd]/70 [&::-webkit-search-cancel-button]:hidden" : "min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"}
       />
+      {network === "ton" ? <PasteAddressButton compact onPaste={(v) => { setPasteError(null); setQuery(v); }} onError={setPasteError} /> : null}
       {query ? (
         <button type="button" aria-label="Clear search" className="-mr-1 grid size-8 place-items-center text-muted" onClick={() => setQuery("")}>
           <X className="size-4" />
         </button>
       ) : null}
     </label>
-  );
+    {pasteError ? <p className="mx-5 mt-2 text-sm font-bold text-danger" role="alert">{pasteError}</p> : null}
+  </>);
 
   return (
     <div className="pb-10" data-testid={`telegram-market-${network}`}>
       {!embedded ? (
         <div data-testid="ton-market-header" className="relative mx-5 mt-4 overflow-hidden rounded-card border-2 border-[#e0b86a]/60 bg-[#12100c] px-4 py-3 shadow-[0_8px_28px_-14px_rgba(224,184,106,0.5)]">
-          {/* Soft gold glow only: the old portal arches sat above the card,
-              so with the GRAM chip hidden just stray vertical lines showed. */}
-          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[radial-gradient(180px_90px_at_88%_50%,rgba(224,184,106,0.16),transparent_70%)]" />
+          {/* Existing original engraved Market art, darkened hard on the
+              wording side. If the art fails, the dark card and words remain. */}
+          <img src="/banners/market.webp" alt="" aria-hidden draggable={false} className="pointer-events-none absolute inset-0 size-full object-cover object-[78%_50%] opacity-70" />
+          <span aria-hidden className="pointer-events-none absolute inset-0 bg-[linear-gradient(90deg,rgba(10,8,5,0.97)_0%,rgba(10,8,5,0.88)_48%,rgba(10,8,5,0.38)_100%)]" />
           <div className="relative flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="text-[28px] leading-none font-black tracking-[0.08em] text-white">MARKET</h1>
@@ -469,7 +496,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
 
       {network === "ton" ? (
         <TonMarketCarousel slides={[
-          ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} /> }] : []),
+          ...(banner ? [{ id: "top-gainer", node: <TonMarketBanner coin={banner} onOpen={() => open(banner)} balance={tonMarketBalanceText(banner, proven)} /> }] : []),
           { id: "jetton-check", node: <TonMarketToolSlide testid="ton-market-slide-jetton-check" art="/more-art/jetton-check-card.svg" kicker="JETTON CHECK" title="Check before you buy" body="Traps and copycats, in plain English" onOpen={() => window.location.assign("/jetton-check")} /> },
           { id: "ton-xray", node: <TonMarketToolSlide testid="ton-market-slide-ton-xray" art="/more-art/ton-xray-card.svg" kicker="TON X-RAY" title="X-ray any TON wallet" body="Coins, spam and activity, read-only" onOpen={openTonXray} /> },
           ...(net.unlocked ? [{ id: "sol-to-gram", node: <TonMarketToolSlide testid="ton-market-slide-sol-to-gram" art="/more-art/sol-to-ton.webp" kicker="SOL → GRAM" title="Bring SOL into GRAM" body="In the app. No bridge site." onOpen={() => openXchain(destinationForTarget("ton.ton"), "market")} /> }] : []),
@@ -508,9 +535,9 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
                     {coin.symbol}
                     {coin.native ? <span className="ml-2 text-[11px] font-semibold text-accent uppercase">Native</span> : null}
                   </span>
-                  <span className="block truncate text-xs text-muted">{coin.name}</span>
+                  <TonRowSubline coin={coin} balance={network === "ton" ? tonMarketBalanceText(coin, proven) : solMarketBalanceText(coin, net.unlocked ? solHoldings : null)} />
                 </span>
-                {network === "ton" ? <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} /> : null}
+                {network === "ton" ? <span className="max-[359px]:hidden"><TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} width={48} /></span> : null}
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span className={`block text-xs tabular-nums ${(coin.change24hPct ?? 0) < 0 ? "text-danger" : "text-muted"}`}>
@@ -565,7 +592,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
   const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   const change = coin.change24hPct;
   const units = tradeId ? holdings?.[tradeId] : undefined;
-  const held = entry && typeof units === "string" && /^\d{1,40}$/.test(units) && BigInt(units) > 0n
+  const held = entry && typeof units === "string" && /^\d{1,40}$/.test(units)
     ? `${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}` : null;
   const stat = (label: string, value: string, testid: string) => (
     <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid={testid}>
@@ -588,7 +615,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
           <CoinMark symbol={coin.symbol} src={telegramCoinLogo(coin)} />
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-xl font-semibold">{coin.name} <span className="text-sm font-bold text-[#e0b86a]">{coin.symbol}</span></h2>
-            <p className="truncate font-mono text-[10px] text-muted">{coin.address}</p>
+            {coin.address ? <div className="mt-1 flex items-center gap-2"><p className="min-w-0 flex-1 truncate font-mono text-[10px] text-muted">{coin.address}</p><CopyAddressButton address={coin.address} label="coin contract" /></div> : null}
           </div>
         </div>
         {direction && tradeId ? (
@@ -737,8 +764,8 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
  * row (own balance, tap to Tools for Solana); locked, loading and search states never draw it.
  * Charts are the exact pool's real GeckoTerminal OHLCV, lazy per visible row;
  * no candles means no line. GRAM leads, then all eight tradable jettons
- * (a proven non-zero holding is one gold line on its row; zero or unknown
- * shows nothing) — no prices-only dead ends. Native GRAM opens the same
+ * (every row carries the same wallet's proven balance, true zero
+ * included, unknown a dash) — no prices-only dead ends. Native GRAM opens the same
  * GRAM coin screen as the Market tab; locked and private-key wallets
  * read its price and chart only.
  */
@@ -750,11 +777,12 @@ export function TonHomeMarket({
   gramBalance,
   usdtUnits,
   onTradeDone,
+  balanceSeq,
 }: {
   /** Only an unlocked wallet may show its own SOL row; locked/loading/no wallet pass false. */
   unlocked?: boolean;
   solAddress?: string | null;
-  /** Proven non-zero pinned balances only; locked/no-phrase wallets pass none. */
+  /** Proven pinned balances, true zero included; locked/no-phrase wallets pass none. */
   holdings?: PinnedMarketHoldings;
   /** Opens Home's full-screen Send on USDT above this coin sheet (closing it returns here); passed only for a holder or an unknown balance read. */
   onSendUsdt?: () => void;
@@ -764,8 +792,11 @@ export function TonHomeMarket({
   usdtUnits?: string | null;
   /** Refresh Home after a settled coin-screen trade. */
   onTradeDone?: () => void;
+  /** Home's refresh count, so a stale snapshot never overwrites a newer one. */
+  balanceSeq?: number;
 }) {
   const [query, setQuery] = useState("");
+  const [pasteError, setPasteError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [readOnly, setReadOnly] = useState<MarketCoin | null>(null);
   const [near, setNear] = useState(false);
@@ -777,8 +808,8 @@ export function TonHomeMarket({
   const sol = useSolHomeRow(near && unlocked ? solAddress : null);
   const rows = useMemo(() => tonHomeMarketRows(feed?.coins ?? [], query), [feed, query]);
   useEffect(() => {
-    rememberProvenTonBalances({ wallet: solAddress, unlocked, gramBalance, holdings });
-  }, [solAddress, unlocked, gramBalance, holdings]);
+    rememberProvenTonBalances({ wallet: solAddress, unlocked, gramBalance, holdings, seq: balanceSeq });
+  }, [solAddress, unlocked, gramBalance, holdings, balanceSeq]);
 
   useEffect(() => {
     const el = section.current;
@@ -824,6 +855,7 @@ export function TonHomeMarket({
           spellCheck={false}
           className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
         />
+        <PasteAddressButton compact onPaste={(v) => { setPasteError(null); setQuery(v); }} onError={setPasteError} />
         {query ? (
           <button
             type="button"
@@ -835,6 +867,7 @@ export function TonHomeMarket({
           </button>
         ) : null}
       </label>
+      {pasteError ? <p className="mt-2 text-sm font-bold text-danger" role="alert">{pasteError}</p> : null}
 
       {loading && !feed?.coins.length ? (
         <ul className="mt-3" aria-label="Loading markets">
@@ -880,13 +913,9 @@ export function TonHomeMarket({
                       </span>
                     ) : null}
                   </span>
-                  {pinnedHoldingText(coin, holdings) ? (
-                    <span className="block truncate text-xs font-semibold text-[#e0b86a]" data-testid={`ton-${tradableJettonIdForCoin(coin)}-holding`}>{pinnedHoldingText(coin, holdings)}</span>
-                  ) : (
-                    <span className="block truncate text-xs text-muted">{coin.name}</span>
-                  )}
+                  <TonRowSubline coin={coin} balance={tonMarketBalanceText(coin, unlocked ? { gramBalance, holdings } : null)} />
                 </span>
-                <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />
+                <span className="max-[359px]:hidden"><TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} width={48} /></span>
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span

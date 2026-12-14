@@ -157,7 +157,7 @@ describe("chart and cap fix (Joe's phone, 2026-12-13)", () => {
     rememberProvenTonBalances({ wallet: "A", unlocked: false });
     assert.equal(provenTonBalances("A", true), null);
     rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "0", holdings: { fish: "5", dogs: "0", not: "junk" } });
-    assert.deepEqual(provenTonBalances("A", true), { gramBalance: "0", holdings: { fish: "5" } });
+    assert.deepEqual(provenTonBalances("A", true), { gramBalance: "0", holdings: { dogs: "0", fish: "5" } }); // proven zero kept, junk dropped
     assert.equal(provenTonBalances("B", true), null, "another wallet never sees it");
     assert.equal(provenTonBalances("A", false), null, "lock clears");
     assert.equal(provenTonBalances("A", true), null);

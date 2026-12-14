@@ -19,6 +19,7 @@ import {
   platformFeeRaw,
   minOutAfterSlippage,
   quoteMathError,
+  quotedPlatformFeeRaw,
   solInputOverCap,
   swapCapCheck,
   type SwapCapInput,
@@ -325,14 +326,51 @@ test("audit M7: the quote's threshold and fee must match the client's own math (
   // Slippage above the beta max or junk amounts are refused.
   assert.match(quoteMathError({ quote: { ...q, slippageBps: 1_001 }, fee: null, feeBps: 0 })!, /slippage/);
   assert.match(quoteMathError({ quote: { ...q, outAmount: "1e6" }, fee: null, feeBps: 0 })!, /amounts/);
-  // Input-side fee: 85 bps of 10,000,000 = 85,000.
+  // Jupiter /quote reports platformFee.amount in OUTPUT units even when wSOL (input) collects
+  // it: 1,400,000 * 85 / 9915 = 12,002, not 85,000 lamports. The old input-unit comparison was
+  // the live "fee doesn't match" bug on every SOL-input swap.
   const inFee = { mint: WSOL_MINT, side: "input" as const };
-  assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "85000" }, fee: inFee, feeBps: 85 }), null);
-  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "90000" }, fee: inFee, feeBps: 85 })!, /fee/);
+  assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "12002" }, fee: inFee, feeBps: 85 }), null);
+  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "85000" }, fee: inFee, feeBps: 85 })!, /fee/);
+  assert.match(quoteMathError({ quote: q, fee: inFee, feeBps: 85 })!, /missing/);
+  assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "12002" }, fee: inFee, feeBps: 86 })!, /fee/);
   // Output-side fee: 1,400,000 * 85 / 9915 = 12,002.
   const outFee = { mint: USDC_MINT, side: "output" as const };
   assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "12002" }, fee: outFee, feeBps: 85 }), null);
   assert.equal(quoteMathError({ quote: { ...q, platformFeeAmount: "12003" }, fee: outFee, feeBps: 85 }), null);
   assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "12005" }, fee: outFee, feeBps: 85 })!, /fee/);
   assert.match(quoteMathError({ quote: { ...q, platformFeeAmount: "abc" }, fee: outFee, feeBps: 85 })!, /fee/);
+});
+
+test("swap fee regression: screenshot shapes, directions and LST normal swap use Jupiter output units", () => {
+  const WIF = "EKpQGSJtjMFqKZ9KQanSqYXRcF8fBopzLHYxdM65zcjm";
+  const JITO = "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn";
+  // Raw shapes from Joe's 2026-12-13 phone quotes (displayed output, 0.5% slippage), plus
+  // reverse/stable directions. Threshold and quoted fee are recomputed independently here.
+  const cases = [
+    [WSOL_MINT, BONK, "500000", "1522833000"],
+    [WSOL_MINT, WIF, "500000", "254215"],
+    [WSOL_MINT, JUP, "1482000", "420507"],
+    [WSOL_MINT, JITO, "1482000", "1117000"], // normal Swap, not Stake: 85 bps stays
+    [BONK, WSOL_MINT, "1522833000", "500000"],
+    [USDC_MINT, BONK, "1000000", "20000000000"],
+    [JUP, USDC_MINT, "1000000", "250000"],
+    [USDT_MINT, WSOL_MINT, "1000000", "14000000"],
+    [WSOL_MINT, USDC_MINT, "1000000000", "70725541"], // recorded live quote below
+    [WSOL_MINT, USDC_MINT, "1000", "70"], // tiny: quoted fee rounds to 0 output units
+  ] as const;
+  for (const [inputMint, outputMint, inAmount, outAmount] of cases) {
+    const fee = pickFeeMint(inputMint, outputMint)!;
+    const expected = (BigInt(outAmount) * 85n) / 9915n;
+    const quote = { inputMint, outputMint, inAmount, outAmount, otherAmountThreshold: String((BigInt(outAmount) * 9950n) / 10000n), priceImpactPct: "0", slippageBps: 50, route: "x", swapUsdValue: null, platformFeeAmount: String(expected) };
+    assert.equal(quotedPlatformFeeRaw(85, outAmount), expected);
+    assert.equal(quoteMathError({ quote, fee, feeBps: 85 }), null, `${inputMint}->${outputMint}`);
+    assert.equal(quoteMathError({ quote: { ...quote, platformFeeAmount: String(expected + 1n) }, fee, feeBps: 85 }), null, "1 unit rounding");
+    assert.match(quoteMathError({ quote: { ...quote, platformFeeAmount: String(expected + 2n) }, fee, feeBps: 85 })!, /fee/, "higher fee refused");
+    assert.match(quoteMathError({ quote: { ...quote, platformFeeAmount: null }, fee, feeBps: 85 })!, /missing/);
+  }
+  // Exact recorded live Jupiter vector (swap-quote.test.ts): fee is USDC output units.
+  assert.equal(quotedPlatformFeeRaw(85, "70725541"), 606320n);
+  // Collected-fee math is unchanged: input wSOL account must still receive 85 bps of input.
+  assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "input" }, 85, "500000", "1522833000"), 4250n);
 });

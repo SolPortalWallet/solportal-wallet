@@ -3,6 +3,7 @@ import { useState } from "react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { useVela } from "@/lib/vela/store";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { PasteAddressButton } from "@/components/vela/address-actions";
 
 export function WatchAddressForm({
   compact = false,
@@ -44,9 +45,7 @@ export function WatchAddressForm({
         submit();
       }}
     >
-      <label className="block text-xs text-muted" htmlFor="watch-address">
-        Watch a public address
-      </label>
+      <div className="flex items-center justify-between gap-3"><label className="text-xs text-muted" htmlFor="watch-address">Watch a public address</label><PasteAddressButton onPaste={(v) => { setValue(v); setError(""); }} onError={setError} /></div>
       <p className="mt-1 text-xs text-pretty text-muted">
         Paste any Solana wallet to see live holdings, logos, and NFT images. Read-only — this app cannot sign or send.
       </p>

@@ -70,7 +70,7 @@ test("on mainnet only Daily rewards and Revenue stay Playground-only", () => {
   for (const route of ["rewards", "revenue"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "mainnet"), true, route);
   }
-  for (const route of ["stake", "activity", "sites", "security", "buy", "collectibles", "root", "mainnet", "incinerator", "watch", "pro", "support", "blueprint", "devnet"]) {
+  for (const route of ["stake", "activity", "sites", "security", "buy", "collectibles", "root", "mainnet", "incinerator", "watch", "pro", "support", "devnet"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "mainnet"), false, route);
   }
 });
@@ -79,7 +79,7 @@ test("on the Playground side every sandbox page still needs a Playground wallet"
   for (const route of ["stake", "activity", "sites", "security", "rewards", "revenue", "buy", "collectibles"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "sandbox"), true, route);
   }
-  for (const route of ["root", "mainnet", "incinerator", "watch", "support", "blueprint", "devnet"]) {
+  for (const route of ["root", "mainnet", "incinerator", "watch", "support", "devnet"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "sandbox"), false, route);
   }
 });

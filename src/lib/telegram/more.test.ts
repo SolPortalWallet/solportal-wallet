@@ -38,7 +38,7 @@ describe("Telegram More is TON-first, with each destination once", () => {
     assert.match(root, /addressLabel=\{telegram \? "Solana" : undefined\}/);
     assert.match(root, /mainnetVault\.kind === "mnemonic" \? "TON wallet in Telegram" : "Private-key wallet · no TON address"/);
     // Locked / no-phrase taps open the read-only page with no address.
-    assert.match(root, /m\?\.kind === "ok" \? `\$\{path\}\?address=\$\{encodeURIComponent\(m\.addresses\.ton\)\}` : path/);
+    assert.match(root, /m\?\.kind === "ok" \? `\$\{path\}\?address=\$\{encodeURIComponent\(m\.addresses\.ton\)\}/);
   });
 
   it("adds no fetch, tracking or storage to More root", () => {

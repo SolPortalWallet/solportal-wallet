@@ -24,6 +24,7 @@ import {
   MAX_JETTON_HISTORY,
   JETTON_HISTORY_IDS,
   MAX_OTHER_JETTONS,
+  JETTON_WALLETS_LIMIT,
   parseOtherJettons,
   parsePinnedJettonHoldings,
   parsePinnedJettonTransfers,
@@ -40,7 +41,7 @@ export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<strin
 export type TonJettonsServerReply = {
   other: OtherJetton[] | null;
   history: JettonTransfer[] | null;
-  /** Non-zero pinned non-USDT display balances from the same wallets answer; no extra read. */
+  /** Pinned non-USDT display balances (proven zero included) from the same wallets answer; no extra read. */
   pinned: PinnedJettonHoldings | null;
   at: number;
 };
@@ -68,7 +69,7 @@ export async function fetchTonJettons(
   const owner = encodeURIComponent(address);
   const wallets = await toncenterV3(
     deps,
-    `jetton/wallets?owner_address=${owner}&exclude_zero_balance=true&limit=100&offset=0`,
+    `jetton/wallets?owner_address=${owner}&exclude_zero_balance=true&limit=${JETTON_WALLETS_LIMIT}&offset=0`,
   );
   const other = wallets === null ? null : parseOtherJettons(wallets, address, MAX_OTHER_JETTONS);
   // Same answer, second parser: pinned display holdings cost no extra

@@ -142,7 +142,7 @@ test("H3: fee terms are pinned to the client's build config", () => {
 
 test("H3: with fees on, the Jupiter swap must pay the pinned fee account; its creation must be declared", () => {
   const fee = new PublicKey(feeAta);
-  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta, quote: { ...body().quote, platformFeeAmount: "12002" } });
   assert.deepEqual(verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), good, U, undefined, FEES_ON), { ok: true });
   const noFee = verifySwapTx(swapTx(jupiter([], { feeBps: 85 })), good, U, undefined, FEES_ON);
   assert.ok(!noFee.ok && /doesn't pay the fee/.test(noFee.reason));
@@ -362,7 +362,7 @@ test("M6: the Jupiter instruction must enforce exactly the approved input, minim
   }
   // Fees on: the instruction's bps must be the pinned 85.
   const fee = new PublicKey(feeAta);
-  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  const good = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta, quote: { ...body().quote, platformFeeAmount: "12002" } });
   for (const bps of [0, 84, 86, 255]) {
     const r = verifySwapTx(swapTx(jupiter([fee], { feeBps: bps })), good, U, undefined, FEES_ON);
     assert.ok(!r.ok && /isn't the 85 bps/.test(r.reason), `${bps}: ${JSON.stringify(r)}`);
@@ -398,6 +398,9 @@ test("M7: a quote whose threshold or fee doesn't add up is refused before signin
   const inflated = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta, quote: { ...body().quote, platformFeeAmount: "850000" } });
   const f = verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), inflated, U, undefined, FEES_ON);
   assert.ok(!f.ok && /fee doesn't match/.test(f.reason), JSON.stringify(f));
+  const missing = body({ feeBps: 85, fee: { mint: WSOL_MINT, side: "input" }, feeAccount: feeAta });
+  const m = verifySwapTx(swapTx(jupiter([fee], { feeBps: 85 })), missing, U, undefined, FEES_ON);
+  assert.ok(!m.ok && /missing/.test(m.reason), JSON.stringify(m));
 });
 
 test("Stake signer binding: fees on still requires 0 bps, and only for pinned capped LST terms", () => {

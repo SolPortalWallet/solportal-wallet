@@ -18,7 +18,6 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowUpRight,
-  BookOpen,
   BookUser,
   ChartNoAxesCombined,
   Check,
@@ -54,7 +53,6 @@ import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
 import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
-import { Blueprint } from "@/components/vela/blueprint";
 import { LearnGuide } from "@/components/vela/explore-learn";
 import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage, type Tone } from "@/components/vela/more-ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
@@ -63,6 +61,7 @@ import { Collectibles } from "@/components/vela/home";
 import { NftArt } from "@/components/vela/sheets";
 import { StakeView } from "@/components/vela/stake-view";
 import { SupportChat } from "@/components/vela/support-chat";
+import { ReportProblemRow } from "@/components/vela/report-problem";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
@@ -173,7 +172,6 @@ export function MoreView() {
   if (more === "buy") return <BuyPage />;
   if (more === "sites") return <SitesPage />;
   if (more === "security") return <SecurityPage />;
-  if (more === "blueprint") return <BlueprintPage />;
   if (more === "support") return <SupportPage />;
   if (more === "revenue") return <RevenuePage />;
   if (more === "rewards") return <RewardsPage />;
@@ -225,7 +223,7 @@ function MoreRoot() {
   // read-only page without an address, exactly as the old rows did.
   const openTonPage = (path: "/ton-nfts" | "/ton-xray") => void (async () => {
     const m = await import("@/lib/vela/mainnet").then((x) => x.getMultichainAddresses()).catch(() => null);
-    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}` : path);
+    window.location.assign(m?.kind === "ok" ? `${path}?address=${encodeURIComponent(m.addresses.ton)}${path === "/ton-nfts" ? "&own=1" : ""}` : path);
   })();
 
   // This root reads the vault itself, so it can mount before its own read lands: in Telegram stay
@@ -272,7 +270,7 @@ function MoreRoot() {
             <div className="grid grid-cols-2 gap-3">
               {show.tonXray ? <TonToolCard art="ton-xray-card.svg" icon={ScanLine} title="TON X-ray" subtitle="Any TON address, read-only" onClick={() => openTonPage("/ton-xray")} /> : null}
               {show.jettonCheck ? <TonToolCard art="jetton-check-card.svg" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
-              {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your TON NFTs, spam flagged" onClick={() => openTonPage("/ton-nfts")} /> : null}
+              {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your NFTs, or check one gift" onClick={() => openTonPage("/ton-nfts")} /> : null}
               {show.tonContacts ? <TonToolCard art="ton-contacts-card.svg" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
             </div>
           </section>
@@ -368,13 +366,13 @@ function MoreRoot() {
 
         <SettingsGroup title="Help" emphasis={!telegram}>
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
-          {/* The Solana guide and the Flight manual are web only (blueprint isn't on Telegram's allowlist either). */}
+          {/* The Solana guide is web only. */}
           {telegram ? null : (
             <>
               <SettingsRow art="learn" icon={GraduationCap} tone="lime" title="SolPortal guide" subtitle="Protect and grow your crypto" onClick={() => setLearn(true)} />
-              <SettingsRow art="manual" icon={BookOpen} tone="slate" title="Flight manual" subtitle="Architecture, fees, roadmap" onClick={() => setMore("blueprint")} />
             </>
           )}
+          <ReportProblemRow version={APP_VERSION} telegram={telegram} />
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
         </SettingsGroup>
 
@@ -743,15 +741,6 @@ function StakePage() {
     <div>
       <PageBar title="Stake" />
       <StakeView />
-    </div>
-  );
-}
-
-function BlueprintPage() {
-  return (
-    <div>
-      <PageBar title="Flight manual" />
-      <Blueprint embedded />
     </div>
   );
 }
