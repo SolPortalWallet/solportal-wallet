@@ -107,6 +107,7 @@ import {
 } from "@/lib/vela/mainnet-wallets";
 import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { clearPasswordUpgrade, notePasswordUnlock } from "@/lib/vela/password-upgrade";
+import { assertCreationAllowed } from "@/lib/vela/domain-migration";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -294,6 +295,7 @@ export async function migrateActiveWallet(oldPassword: string): Promise<void> {
 
 /** New device / first wallet: sets the SolPortal password and seals the wallet under it. */
 export async function createFirstWallet(secret: StoredSecret, password: string): Promise<MainnetWallet> {
+  assertCreationAllowed(); // never trap a new wallet on the old address (domain-migration.ts)
   const store = localStorage;
   if (listWallets(store).length > 0) throw new Error("A mainnet wallet already exists on this device.");
   let mk = getMasterKey();
@@ -324,6 +326,7 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
  * Needs SolPortal unlocked, or its password in `password`.
  */
 export async function addMainnetWallet(name: string, secret: StoredSecret, password?: string): Promise<MainnetWallet> {
+  assertCreationAllowed(); // existing wallets keep working here; new ones go to the canonical host
   const store = localStorage;
   if (!hasKeyring(store)) throw new Error("Unlock your wallet first to set your SolPortal password.");
   let mk = getMasterKey();
@@ -499,6 +502,15 @@ export function passwordLockRemainingMs(): number {
 export function turnOnFaceId(auth: PrfAuthenticator = webAuthnPrf()): Promise<FaceIdSetupResult> {
   const mk = getMasterKey();
   if (!mk) return Promise.reject(new Error("Unlock SolPortal first."));
+  // No NEW passkey on the old address; finishing one that already exists there stays allowed,
+  // and this synchronous check keeps the WebAuthn call inside the tap.
+  if (!faceIdPending(localStorage)) {
+    try {
+      assertCreationAllowed();
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  }
   return enableFaceId(localStorage, mk, auth).then((result) => {
     touch();
     notify();
