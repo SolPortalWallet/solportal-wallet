@@ -1,17 +1,32 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useMemo, useState } from "react";
-import { ArrowDown, ArrowUp, Heart } from "lucide-react";
+import { Heart, ShieldCheck } from "lucide-react";
 import { formatCompactUsd } from "@/lib/vela/format";
-import { formatCount, formatTokenPrice } from "@/lib/vela/explore-search";
+import { formatTokenPrice } from "@/lib/vela/explore-search";
 import { sortMemeCoins, type MemeCoin, type MemeFeed } from "@/lib/vela/memecoins";
 import { openCoinSheet } from "@/lib/vela/open-coin";
-import type { NewsSnapshot } from "@/lib/vela/social";
+import type { NewsSnapshot, TrendingCoin } from "@/lib/vela/social";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-ui";
 import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
+import { exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { solMarketBalanceLine, type SolMarketBalance } from "@/lib/telegram/market";
+import { engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+
+export type ExploreBalanceFor = (mint: string, symbol: string) => SolMarketBalance | null;
+
+function TokenCheckLink({ mint, symbol }: { mint: string; symbol: string }) {
+  const href = exploreTokenCheckHref(mint);
+  if (!href) return null;
+  return <a href={href} aria-label={`Token Check ${symbol}, exact mint ${mint}`} className="grid size-11 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 bg-black/40 text-[#e0b86a]"><ShieldCheck className="size-5" aria-hidden /></a>;
+}
+function BalanceLine({ balance }: { balance: SolMarketBalance | null }) {
+  const line = solMarketBalanceLine(balance);
+  return line ? <span className="block truncate text-xs font-bold text-[#e0b86a] tabular-nums">{line}</span> : null;
+}
 
 type Row = {
   mint: string;
@@ -43,87 +58,54 @@ function fromMeme(coin: MemeCoin): Row {
 
 // ---------- Hot Markets ----------
 
-export function HotMarkets({ feed, loading }: { feed: MemeFeed | null; loading: boolean }) {
-  const coins = useMemo(() => (feed ? sortMemeCoins(feed.coins, "trending").slice(0, 10) : []), [feed]);
+/** Jupiter-verified only (#290 rejects audit.isSus and malformed mints). Verified is canonical-ticker evidence, never safe/official. New pools stay under New. */
+export function HotMarkets({ news, balanceFor }: { news: NewsSnapshot | null; balanceFor: ExploreBalanceFor }) {
+  const coins = useMemo(() => headlineCoins(news?.trending ?? []).slice(0, 10), [news]);
   const mints = useMemo(() => coins.map((coin) => coin.mint), [coins]);
   const prices = useLivePrices(mints, 30_000);
-
+  const stale = staleDataLabel(news?.trendingStale, news?.trendingUpdatedAt);
   return (
-    <section className="mt-7">
+    <section className="mt-6">
       <div className="px-5">
-        <SectionHeader title="Hot Markets" onMore={() => useVela.getState().setTab("market")} />
+        <p className={engravedKicker}>Jupiter verified · not a safety verdict</p>
+        <SectionHeader title="Hot Markets" onMore={() => useVela.getState().setTab("market")} right={stale ? <span className="text-[11px] text-muted">{stale}</span> : undefined} />
       </div>
       <div className="mt-2 flex snap-x gap-3 overflow-x-auto scroll-px-5 px-5 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {coins.length === 0
           ? Array.from({ length: 3 }, (_, i) => (
-              <div key={i} className="h-[8.5rem] w-40 shrink-0 rounded-card border border-line bg-surface p-3">
-                {loading ? <div className="h-full animate-pulse rounded-control bg-surface-2/60" /> : i === 0 ? <p className="text-xs text-muted">Live market data is unavailable right now.</p> : null}
+              <div key={i} className={`${engravedGoldCard} h-[10rem] w-44 shrink-0 p-3`}>
+                {!news ? <div className="h-full animate-pulse rounded-control bg-surface-2/60" /> : i === 0 ? <p className="text-xs text-muted">Verified market data is unavailable right now.</p> : null}
               </div>
             ))
-          : coins.map((coin) => <HotCard key={coin.mint} coin={coin} change={prices[coin.mint]?.change24hPct ?? null} livePrice={prices[coin.mint]?.priceUsd ?? null} />)}
+          : coins.map((coin) => <HotCard key={coin.mint} coin={coin} balance={balanceFor(coin.mint, coin.symbol)} change={prices[coin.mint]?.change24hPct ?? coin.change24hPct} livePrice={prices[coin.mint]?.priceUsd ?? null} />)}
       </div>
     </section>
   );
 }
 
-function HotCard({ coin, change, livePrice }: { coin: MemeCoin; change: number | null; livePrice: number | null }) {
-  const buys = coin.buys24h;
-  const sells = coin.sells24h;
-  const trades = buys !== null || sells !== null ? (buys ?? 0) + (sells ?? 0) : null;
-  const hasChange = change !== null && Number.isFinite(change);
+function HotCard({ coin, change, livePrice, balance }: { coin: TrendingCoin; change: number | null; livePrice: number | null; balance: SolMarketBalance | null }) {
+  const price = livePrice ?? coin.priceUsd;
   return (
-    <div className="relative w-40 shrink-0 snap-start">
-    <button
-      type="button"
-      onClick={() => openCoinSheet({ ...coin, priceUsd: livePrice ?? coin.priceUsd, change24hPct: change })}
-      className="flex w-full flex-col rounded-card border border-line bg-surface p-3 pr-8 text-left transition active:scale-[0.98]"
-    >
-      <span className="flex items-center gap-2">
-        <CoinImage src={coin.image} symbol={coin.symbol} small />
-        <span className="min-w-0">
-          <span className="block truncate text-sm font-semibold">{coin.symbol}</span>
-          <span className="block truncate text-[11px] text-muted">
-            {coin.marketCapUsd !== null ? `${coin.marketCapKind === "fdv" ? "FDV" : "MC"} ${formatCompactUsd(coin.marketCapUsd)}` : "MC —"}
+    <div className={`${engravedGoldCard} relative w-44 shrink-0 snap-start p-3`}>
+      <button type="button" onClick={() => openCoinSheet({ ...coin, priceUsd: price, change24hPct: change }, balance)} className="block w-full pr-9 text-left">
+        <span className="flex items-center gap-2">
+          <CoinImage src={coin.image} symbol={coin.symbol} small />
+          <span className="min-w-0">
+            <span className="block truncate text-sm font-black">{coin.symbol}</span>
+            <span className="block truncate text-[11px] text-muted">{coin.name}</span>
           </span>
         </span>
-      </span>
-      <span className="mt-2 block">
-        <Sparkline mint={coin.mint} width={112} height={24} change24hPct={hasChange ? change : null} />
-      </span>
-      <span className="mt-2 flex">
-        {hasChange ? (
-          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${change >= 0 ? "bg-emerald-400/15 text-emerald-400" : "bg-danger/15 text-danger"}`}>
-            {change > 0 ? "+" : ""}
-            {change.toFixed(2)}%
-          </span>
-        ) : trades !== null ? (
-          <span
-            className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2 py-0.5 text-xs font-semibold tabular-nums"
-            aria-label={`${buys ?? 0} buys, ${sells ?? 0} sells in 24h`}
-          >
-            <span className="inline-flex items-center text-emerald-400">
-              <ArrowUp className="size-3" aria-hidden />
-              {formatCount(buys ?? 0)}
-            </span>
-            <span className="inline-flex items-center text-danger">
-              <ArrowDown className="size-3" aria-hidden />
-              {formatCount(sells ?? 0)}
-            </span>
-          </span>
-        ) : (
-          <span className="rounded-full bg-surface-2 px-2 py-0.5 text-xs text-muted">—</span>
-        )}
-      </span>
-      {trades !== null ? (
-        <span className="mt-2.5 flex items-center gap-1.5 text-[11px] text-muted">
-          <span className="size-1.5 shrink-0 animate-pulse rounded-full bg-emerald-400" aria-hidden />
-          <span className="truncate">{formatCount(trades)} trades in 24h</span>
+        <span className="mt-2 block text-base font-black tabular-nums">{formatTokenPrice(price)}</span>
+        <span className="flex items-center justify-between gap-2 text-[11px] text-muted">
+          <span className="truncate">{coin.marketCapUsd ? `MC ${formatCompactUsd(coin.marketCapUsd)}` : "MC —"}</span>
+          <ChangeText pct={change} />
         </span>
-      ) : null}
-    </button>
-    <span className="absolute top-1 right-1">
-      <WatchStar size="sm" item={{ mint: coin.mint, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, image: coin.image }} />
-    </span>
+        <span className="mt-1 block"><Sparkline mint={coin.mint} width={132} height={24} change24hPct={change} /></span>
+        <BalanceLine balance={balance} />
+        <span className="block font-mono text-[10px] text-muted">{shortMint(coin.mint)}</span>
+      </button>
+      <span className="absolute top-1 right-1"><WatchStar item={{ mint: coin.mint, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, image: coin.image }} /></span>
+      <span className="absolute right-2 bottom-2"><TokenCheckLink mint={coin.mint} symbol={coin.symbol} /></span>
     </div>
   );
 }
@@ -138,7 +120,7 @@ const CHIPS = [
 ] as const;
 type Chip = (typeof CHIPS)[number]["id"];
 
-export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: NewsSnapshot | null }) {
+export function ExploreMarkets({ feed, news, balanceFor }: { feed: MemeFeed | null; news: NewsSnapshot | null; balanceFor: ExploreBalanceFor }) {
   const watchlist = useVela((state) => state.watchlist);
   const [chip, setChip] = useState<Chip>("trending");
   const [expanded, setExpanded] = useState(false);
@@ -179,7 +161,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
       });
     }
     if (chip === "trending") {
-      return (news?.trending ?? []).map((coin) => ({
+      return headlineCoins(news?.trending ?? []).map((coin) => ({
         mint: coin.mint,
         symbol: coin.symbol,
         name: coin.name,
@@ -191,17 +173,19 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
         change24hPct: coin.change24hPct,
       }));
     }
-    return sortMemeCoins(memes, chip === "new" ? "new" : "volume").map(fromMeme);
+    return headlineCoins(sortMemeCoins(memes, chip === "new" ? "new" : "volume")).map(fromMeme);
   }, [chip, feed, news, watchlist]);
 
   const rows = useMemo(() => all.slice(0, expanded ? 15 : 5), [all, expanded]);
   const mints = useMemo(() => rows.filter((row) => !row.other).map((row) => row.mint), [rows]);
   const prices = useLivePrices(mints, 30_000);
   const loading = chip === "trending" ? !news : chip === "watchlist" ? false : !feed;
+  const stale = chip === "trending" ? staleDataLabel(news?.trendingStale, news?.trendingUpdatedAt) : chip === "watchlist" ? null : staleDataLabel(feed?.stale, feed?.updatedAt);
 
   return (
     <section className="mt-7 px-5">
-      <SectionHeader title="Explore Markets" onMore={() => useVela.getState().setTab("market")} />
+      <p className={engravedKicker}>Exact mint · check first</p>
+      <SectionHeader title="Explore Markets" onMore={() => useVela.getState().setTab("market")} right={stale ? <span className="text-[11px] text-muted">{stale}</span> : undefined} />
       <div role="tablist" aria-label="Market lists" className="-mx-5 mt-2 flex gap-2 overflow-x-auto px-5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {CHIPS.map((item) => {
           const active = chip === item.id;
@@ -215,7 +199,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                 setChip(item.id);
                 setExpanded(false);
               }}
-              className={`inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium ${
+              className={`inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full border px-3 text-xs font-medium ${
                 active ? "border-accent bg-accent text-on-accent" : "border-line bg-surface text-muted"
               }`}
             >
@@ -226,7 +210,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
         })}
       </div>
 
-      <div className="mt-3 rounded-card border border-line bg-surface">
+      <div className={`${engravedGoldCard} mt-3`}>
         {rows.length === 0 ? (
           <p className="px-4 py-6 text-center text-sm text-muted">
             {chip === "watchlist"
@@ -250,7 +234,7 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                         if (row.other.xchain) return useVela.getState().openXchain(row.other.xchain);
                         return useVela.getState().setToast("Swap to other chains doesn't offer this coin yet.");
                       }
-                      openCoinSheet({ ...row, priceUsd: price, change24hPct: change });
+                      openCoinSheet({ ...row, priceUsd: price, change24hPct: change }, balanceFor(row.mint, row.symbol));
                     }}
                     className="flex min-w-0 flex-1 items-center gap-3 py-3 pr-1 pl-3.5 text-left"
                   >
@@ -259,20 +243,21 @@ export function ExploreMarkets({ feed, news }: { feed: MemeFeed | null; news: Ne
                       <RankBadge rank={i + 1} />
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-semibold">{row.name}</span>
+                      <span className="block truncate text-sm font-black">{row.symbol}</span>
                       <span className="block truncate text-xs text-muted">
-                        {row.symbol}
+                        {row.name}
                         {row.marketCapUsd !== null ? ` · ${formatCompactUsd(row.marketCapUsd)} ${row.capLabel}` : ""}
                       </span>
+                      {!row.other ? <><BalanceLine balance={balanceFor(row.mint, row.symbol)} /><span className="block font-mono text-[10px] text-muted">{shortMint(row.mint)}</span></> : null}
                     </span>
-                    {row.other ? <span className="w-14 shrink-0" aria-hidden /> : <Sparkline mint={row.mint} width={56} height={24} change24hPct={change} />}
+                    {row.other ? null : <span className="hidden min-[390px]:block"><Sparkline mint={row.mint} width={48} height={24} change24hPct={change} /></span>}
                     <span className="shrink-0 text-right">
                       <span className="block text-sm font-medium tabular-nums">{formatTokenPrice(price)}</span>
                       <ChangeText pct={change} className="block text-xs" />
                     </span>
                   </button>
+                  {!row.other ? <TokenCheckLink mint={row.mint} symbol={row.symbol} /> : null}
                   <WatchStar
-                    size="sm"
                     item={{
                       mint: row.mint,
                       symbol: row.symbol,

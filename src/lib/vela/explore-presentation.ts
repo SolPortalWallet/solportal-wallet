@@ -1,0 +1,49 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/** Presentation-only Explore rules. A filter here is never a safety verdict. */
+import { validSolanaMint } from "@/lib/vela/coin-data";
+
+const HEADLINE_TERMS = new Set([
+  "fuck", "fucking", "fucker", "shit", "shitty", "bitch", "cunt", "dick", "cock",
+  "pussy", "porn", "porno", "whore", "slut", "asshole", "bastard", "motherfucker",
+]);
+
+function words(value: string): string[] {
+  const folded = value
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[0@]/g, "o").replace(/[1!|]/g, "i").replace(/3/g, "e")
+    .replace(/4/g, "a").replace(/5/g, "s").replace(/7/g, "t").replace(/\$/g, "s");
+  const parts = folded.split(/[^a-z]+/).filter(Boolean);
+  // Spaced-out letters ("f u c k") are one word; ordinary substrings are not.
+  const joined: string[] = []; let run = "";
+  for (const p of [...parts, ""]) { if (p.length === 1) run += p; else { if (run.length > 2) joined.push(run); run = ""; } }
+  return [...parts, ...joined];
+}
+
+/** Obvious profanity does not headline Explore; explicit search and watchlist stay untouched. */
+export function headlineCoinAllowed(coin: { symbol: string; name: string }): boolean {
+  return ![...words(coin.symbol), ...words(coin.name)].some((word) => HEADLINE_TERMS.has(word));
+}
+
+export function headlineCoins<T extends { symbol: string; name: string }>(coins: readonly T[]): T[] {
+  return coins.filter(headlineCoinAllowed);
+}
+
+export function shortMint(mint: string): string {
+  return validSolanaMint(mint) ? `${mint.slice(0, 4)}…${mint.slice(-4)}` : "mint unproven";
+}
+
+/** Token Check only for an exact validated mint. */
+export function exploreTokenCheckHref(mint: string): string | null {
+  const exact = validSolanaMint(mint);
+  return exact ? `/token-check?address=${encodeURIComponent(exact)}` : null;
+}
+
+/** Visible age for reused data; fresh or undated data gets no invented label. */
+export function staleDataLabel(stale: boolean | undefined, at: number | null | undefined, now = Date.now()): string | null {
+  if (!stale || typeof at !== "number" || !Number.isFinite(at) || at > now) return null;
+  const minutes = Math.max(1, Math.round((now - at) / 60_000));
+  return minutes < 60 ? `Stale · ${minutes}m old` : `Stale · ${Math.round(minutes / 60)}h old`;
+}
