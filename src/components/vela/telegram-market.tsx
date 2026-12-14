@@ -501,7 +501,7 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
                   </span>
                   <span className="block truncate text-xs text-muted">{coin.name}</span>
                 </span>
-                {network === "ton" ? (telegramMarketAction(coin) === "ton-gram" ? <GramSparkline spark={gramSpark} /> : <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />) : null}
+                {network === "ton" ? <span className="max-[359px]:hidden"><TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} width={48} /></span> : null}
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span className={`block text-xs tabular-nums ${(coin.change24hPct ?? 0) < 0 ? "text-danger" : "text-muted"}`}>
@@ -875,7 +875,7 @@ export function TonHomeMarket({
                     <span className="block truncate text-xs text-muted">{coin.name}</span>
                   )}
                 </span>
-                {telegramMarketAction(coin) === "ton-gram" ? <GramSparkline spark={gramSpark} /> : <TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} />}
+                <span className="max-[359px]:hidden"><TonSparkline pool={coin.poolAddress} change24hPct={coin.change24hPct} width={48} /></span>
                 <span className="shrink-0 text-right">
                   <span className="block text-sm tabular-nums">{telegramPriceText(coin.priceUsd)}</span>
                   <span
