@@ -7,33 +7,33 @@
  * is untrusted and sanitized. Off-chain metadata links are not fetched.
  * Anycast addresses are not rewritten.
  *
- * Official Telegram gifts and sales stay unknown while the pin lists below
- * are empty. Do not fill them from a name, a marketplace, or memory.
+ * Official Telegram gift status stays unknown while the pin list below is
+ * empty. Do not fill it from a name, a marketplace, or memory. The only
+ * price shown is one exact, still-open GetGems fixed-price listing read
+ * through Toncenter and bound to this item and its on-chain owner. It is an
+ * asking price, never "worth", a floor, or a valuation.
  *
- * Documented shapes only (no live Toncenter proof yet; tests are self-built
- * mocks until a phone check): TEP-62 methods and uint256 index,
+ * Documented shapes, with the sale fields also checked read-only against
+ * live Toncenter on 2026-12-14: TEP-62 methods and uint256 index,
  * https://docs.ton.org/contracts/standard/tokens/nft/nft-reference ;
  * get-method stack, https://docs.ton.org/tvm/get-method ;
  * Toncenter v3, https://docs.ton.org/api/v3/overview .
- * get_nft_data content is individual content. This check does not call the
- * collection get_nft_content, so it never claims full TEP-64 metadata.
+ * get_nft_data content is individual content. When membership is proven
+ * and that content is unreadable or incomplete on-chain, the collection
+ * get_nft_content may complete it; off-chain links are still never fetched.
+ * Toncenter indexer name/art/traits are labelled indexer-supplied.
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 import { Address, Cell, Dictionary, type Slice } from "@ton/core";
 import { cleanNftText, safeNftImage } from "./ton-nfts.ts";
 import { indexedToncenter } from "./ton-jettons.ts";
-import { tonAddressIdentity } from "./ton-parse.ts";
+import { formatTon, tonAddressIdentity } from "./ton-parse.ts";
 
 /**
  * Empty on purpose. An official Telegram, TON, or Fragment source has not
  * published the exact gift-collection addresses this wallet will pin.
  */
 export const OFFICIAL_TELEGRAM_GIFT_COLLECTIONS: readonly string[] = [];
-/**
- * Empty on purpose. A sale is proven only for a pinned sale contract whose
- * code, seller, NFT, and GRAM price all match. None are pinned.
- */
-export const PINNED_SALE_CONTRACTS: readonly { address: string; codeHash: string }[] = [];
 
 const LOOKS_OFFICIAL = /telegram|fragment|official gift|tg gift/i;
 const INDEX = /^\d{1,78}$/;
@@ -43,6 +43,8 @@ const isUint256 = (n: bigint) => n >= 0n && n < UINT256;
 const MAX_ADDRESS_BOC = 4096;
 /** Item and collection content cells are untrusted. Cap before Cell.fromBase64. */
 const MAX_CONTENT_BOC = 16384;
+/** A listing above ten billion GRAM is not a plausible GRAM ask. */
+const MAX_LISTING_NANO = 10_000_000_000n * 1_000_000_000n;
 
 export type StackEntry = { type?: unknown; value?: unknown };
 export type ContentKind = "on-chain" | "off-chain-unfetched" | "unreadable" | "missing";
@@ -62,6 +64,8 @@ export type NftData =
       collection: string | null;
       owner: string | null;
       content: ParsedContent;
+      /** Internal only: bounded individual-content BOC for get_nft_content. Never copied into GiftCheck. */
+      contentCell: string | null;
     }
   | { status: "not-initialized" };
 
@@ -76,6 +80,19 @@ export type IndexerNft = {
   scam: boolean;
   nsfw: boolean;
   onSale: boolean | null;
+  saleContract: string | null;
+  auctionContract: string | null;
+  realOwner: string | null;
+  traits: { type: string; value: string }[];
+};
+
+/** One exact open GetGems fixed-price ask. Not worth, floor, or last sale. */
+export type GiftListing = {
+  priceNano: string;
+  priceGram: string;
+  saleContract: string;
+  seller: string;
+  source: "GetGems via Toncenter";
 };
 
 export type Royalty = { numerator: string; denominator: string; destination: string | null };
@@ -95,12 +112,14 @@ export type GiftCheck = {
   indexerName: string | null;
   indexerDescription: string | null;
   indexerImage: string | null;
+  indexerCollectionName: string | null;
+  traits: { type: string; value: string }[];
   metadataDisagreement: boolean;
   royalty: Royalty | null;
   indexerScam: boolean;
   indexerNsfw: boolean;
   indexerOnSale: boolean | null;
-  sale: "unknown";
+  listing: GiftListing | null;
   official: OfficialGift;
   nameLooksOfficial: boolean;
   upstreamIncomplete: boolean;
@@ -255,6 +274,7 @@ export function parseGetNftData(stack: unknown): NftData | null {
     collection: collection.kind === "addr" ? friendly(collection.address) : null,
     owner: owner.kind === "addr" ? friendly(owner.address) : null,
     content: parseContentCell(contentCell),
+    contentCell: contentCell && typeof contentEntry.value === "string" ? contentEntry.value : null,
   };
 }
 
@@ -297,6 +317,19 @@ export function parseCollectionContentName(stack: unknown): string | null {
   }
 }
 
+/** Full TEP-64 content cell from get_nft_content, bounded like item content. */
+export function parseFullContent(stack: unknown): ParsedContent | null {
+  if (!Array.isArray(stack) || stack.length !== 1) return null;
+  const entry = (stack as StackEntry[])[0];
+  if (!entry || (entry.type !== "cell" && entry.type !== "slice") || typeof entry.value !== "string") return null;
+  if (entry.value.length < 1 || entry.value.length > MAX_CONTENT_BOC) return null;
+  try {
+    return parseContentCell(Cell.fromBase64(entry.value));
+  } catch {
+    return null;
+  }
+}
+
 export function parseIndexerItem(json: unknown, item: string): { row: IndexerNft | null } | null {
   const body = rec(json);
   const itemId = tonAddressIdentity(item);
@@ -325,14 +358,55 @@ export function parseIndexerItem(json: unknown, item: string): { row: IndexerNft
       collection: displayAccount(collection),
       collectionName: cleanNftText(collInfo.name, 64),
       index: typeof row.index === "string" && INDEX.test(row.index) && isUint256(BigInt(row.index)) ? row.index : null,
-      name: cleanNftText(info.name, 64),
+      name: cleanNftText(info.name, 64) ?? cleanNftText(extra.domain, 64), // TON DNS items carry only the domain
       description: cleanNftText(info.description, 240),
-      image: scam || nsfw ? null : safeNftImage(extra._image_medium) ?? safeNftImage(info.image),
+      image: scam || nsfw ? null : safeNftImage(extra._image_big) ?? safeNftImage(extra._image_medium) ?? safeNftImage(info.image),
       scam,
       nsfw,
       onSale: typeof row.on_sale === "boolean" ? row.on_sale : null,
+      saleContract: displayAccount(typeof row.sale_contract_address === "string" ? tonAddressIdentity(row.sale_contract_address) : null),
+      auctionContract: displayAccount(typeof row.auction_contract_address === "string" ? tonAddressIdentity(row.auction_contract_address) : null),
+      realOwner: displayAccount(typeof row.real_owner === "string" ? tonAddressIdentity(row.real_owner) : null),
+      traits: (Array.isArray(extra.attributes) ? extra.attributes.slice(0, 8) : []).flatMap((raw) => {
+        const trait = rec(raw);
+        const type = cleanNftText(trait?.trait_type, 32);
+        const value = cleanNftText(trait?.value, 64);
+        return type && value ? [{ type, value }] : [];
+      }),
     },
   };
+}
+
+/**
+ * Toncenter /nft/sales -> one open GetGems fixed-price ask, or null.
+ * The row must be the exact sale contract asked for, for this exact item,
+ * incomplete, with a valid seller and a bounded positive nanoton price.
+ * Auctions, telemint, completed sales, and duplicates are refused. The
+ * caller still binds the contract to the item's on-chain owner.
+ */
+export function parseGiftListing(json: unknown, item: string, saleContract: string): GiftListing | null {
+  const body = rec(json);
+  const itemId = tonAddressIdentity(item);
+  const saleId = tonAddressIdentity(saleContract);
+  if (!body || !itemId || !saleId || !Array.isArray(body.nft_sales)) return null;
+  const rows = body.nft_sales.map(rec).filter(
+    (row) => row && typeof row.address === "string" && tonAddressIdentity(row.address) === saleId,
+  );
+  if (rows.length !== 1) return null;
+  const row = rows[0]!;
+  const details = rec(row.details);
+  const seller = displayAccount(typeof row.nft_owner_address === "string" ? tonAddressIdentity(row.nft_owner_address) : null);
+  const contract = displayAccount(saleId);
+  if (row.type !== "getgems_sale" || typeof row.nft_address !== "string" || tonAddressIdentity(row.nft_address) !== itemId) return null;
+  if (!details || details.is_complete !== false || !seller || !contract) return null;
+  // full_price is documented in nanotons. If Toncenter ever names a price
+  // token/currency on the row, do not guess it is GRAM (GetGems v4 can also
+  // price in jettons); Price unknown beats a wrong unit.
+  if (Object.entries(details).some(([k, v]) => /jetton|token|currency/i.test(k) && v !== null && v !== undefined && v !== "")) return null;
+  if (typeof details.full_price !== "string" || !/^[1-9]\d{0,18}$/.test(details.full_price)) return null;
+  const nano = BigInt(details.full_price);
+  if (nano <= 0n || nano > MAX_LISTING_NANO) return null;
+  return { priceNano: nano.toString(), priceGram: formatTon(nano.toString()), saleContract: contract, seller, source: "GetGems via Toncenter" };
 }
 
 export function matchOfficialCollection(collection: string | null, list: readonly string[]): OfficialGift {
@@ -359,6 +433,10 @@ export function buildGiftCheck(input: {
   royalty: Royalty | null;
   collectionName: string | null;
   readFailed: boolean;
+  /** Collection get_nft_content, only read after the back-pointer. */
+  fullContent?: ParsedContent | null;
+  /** Parsed sale candidate; buildGiftCheck re-binds it before showing it. */
+  listing?: GiftListing | null;
 }): GiftCheck {
   const indexer = input.indexer;
   const chain = input.chain?.status === "initialized" ? input.chain : null;
@@ -373,7 +451,28 @@ export function buildGiftCheck(input: {
   // Defensive: royalty/collection name from an unconfirmed collection are dropped, not qualified into proof.
   const royalty = pointsBack ? input.royalty : null;
   const collectionName = pointsBack ? input.collectionName : null;
-  const content = chain?.content ?? missingContent();
+  const individual = chain?.content ?? missingContent();
+  const full = pointsBack ? input.fullContent ?? null : null;
+  const content: ParsedContent = full?.kind === "on-chain" && individual.kind !== "off-chain-unfetched"
+    ? {
+        kind: "on-chain",
+        name: individual.name ?? full.name,
+        description: individual.description ?? full.description,
+        image: individual.image ?? full.image,
+      }
+    : full?.kind === "off-chain-unfetched" && individual.kind === "unreadable"
+      ? full
+      : { ...individual };
+  const completedByCollection = Boolean(full?.kind === "on-chain" && (!individual.name || !individual.image) && (content.name || content.image));
+  // A price is shown only for a proven member whose on-chain owner right
+  // now is that exact sale contract. Indexer flag, name, or a stale sale
+  // row alone never prices anything; scam-flagged items are not priced.
+  const listing = pointsBack && input.listing && !indexer?.scam &&
+    sameAccount(chainOwner, input.listing.saleContract) &&
+    sameAccount(indexer?.saleContract ?? null, input.listing.saleContract) &&
+    (!indexer?.realOwner || sameAccount(indexer.realOwner, input.listing.seller))
+    ? input.listing
+    : null;
   const hideArt = Boolean(indexer?.scam || indexer?.nsfw);
   const artHidden = hideArt && Boolean(content.image);
   if (hideArt) content.image = null;
@@ -391,38 +490,37 @@ export function buildGiftCheck(input: {
   const unknowns: string[] = [];
 
   if (input.chain?.status === "not-initialized") {
-    lines.push("get_nft_data says this contract is not initialized. It was not proven to be a TEP-62 item.");
+    lines.push("This contract is not initialized, so it was not proven to be an NFT item.");
   } else if (pointsBack && chain) {
     lines.push(
-      `This item answers get_nft_data as an initialized NFT, index ${chain.index}, and the collection's get_nft_address_by_index returns this same item.`,
+      chain.index.length <= 12
+        ? `The collection confirmed this exact item, #${chain.index}.`
+        : "The collection confirmed this exact item. Its internal index is a very long number, so it is not shown here.",
     );
-    lines.push(`Proven collection: ${chain.collection}.`);
     lines.push("A scam collection can point back at its own item. This proves membership in that collection only.");
   } else if (chain && chain.collection === null) {
-    lines.push("get_nft_data says this is an initialized collection-less item. There is no collection to point back, so membership, owner, royalties, and collection name are not proven here.");
+    lines.push("This is a collection-less item. There is no collection to confirm it, so membership, owner, royalties, and collection name are not proven here.");
     unknowns.push("Collection membership");
   } else if (chain && input.pointsBack === false) {
     lines.push(
-      "get_nft_data returned a collection and index, but get_nft_address_by_index did not return this item. It was not proven to be in that collection.",
+      "The named collection did not return this item. It was not proven to be in that collection.",
     );
     lines.push(`Claimed collection, not confirmed: ${chain.collection}.`);
   } else if (chain) {
     lines.push(
-      "get_nft_data returned a collection and index, but the collection did not return a usable back-pointer. Membership is not proven.",
+      "The named collection did not give a usable confirmation. Membership is not proven.",
     );
     unknowns.push("Collection membership");
   } else {
-    lines.push("This address was not proven to be an initialized TEP-62 item whose collection points back at it.");
-    unknowns.push("TEP-62 item");
+    lines.push("This address was not proven to be an NFT item whose collection confirms it.");
+    unknowns.push("NFT item");
   }
 
   if (indexer?.index && chain && indexer.index !== chain.index) {
-    lines.push(
-      `The indexer index is ${indexer.index} and the contract index is ${chain.index}. The back-pointer was checked only at the contract index.`,
-    );
+    lines.push("The indexer and the contract disagree on the item index. Only the contract index was checked with the collection.");
   }
   if (indexer?.collection && chain?.collection && !sameAccount(indexer.collection, chain.collection)) {
-    lines.push("The indexer collection and the contract collection disagree. Only a confirmed back-pointer is treated as the collection.");
+    lines.push("The indexer and the contract name different collections. Only the collection that confirmed this item counts.");
   }
 
   if (ownerDisagreement) {
@@ -433,14 +531,16 @@ export function buildGiftCheck(input: {
   } else if (provenOwner) {
     lines.push(
       indexerOwner
-        ? `Current owner from get_nft_data, and the indexer names the same account: ${provenOwner}.`
-        : `Owner from get_nft_data: ${provenOwner}. The indexer did not confirm an owner.`,
+        ? listing
+          ? "Right now the item is held by its GetGems sale contract, not in the seller wallet."
+          : "The contract and the indexer name the same current owner, shown below."
+        : "The current owner is shown below. The indexer did not confirm an owner.",
     );
   } else if (claimedOwner) {
-    lines.push(`Contract-claimed owner, not proven: ${claimedOwner}. Membership was not confirmed, so this is not a proven owner.`);
+    lines.push("The contract names an owner, but membership was not confirmed, so that owner is not proven.");
     unknowns.push("Current owner");
   } else if (indexerOwner) {
-    lines.push(`Indexer owner: ${indexerOwner}. The contract read did not confirm it, so the current owner is not proven.`);
+    lines.push("Only the indexer names an owner. The contract read did not confirm it, so the current owner is not proven.");
     unknowns.push("Current owner");
   } else {
     lines.push("No owner was proven.");
@@ -450,45 +550,48 @@ export function buildGiftCheck(input: {
   if (content.kind === "on-chain") {
     lines.push(
       content.name
-        ? `Individual item content name (not full collection get_nft_content): ${content.name}.`
-        : "Individual item content was read and had no usable name. Full collection get_nft_content was not read.",
+        ? `On-chain name: ${content.name}.`
+        : "The on-chain content had no usable name.",
     );
-    if (content.description) lines.push(`Individual item content description: ${content.description}.`);
-    lines.push(artHidden ? "Art is hidden because the indexer flags this item or collection." : content.image ? "Individual-content art is an https image and is shown through the image proxy." : "No usable individual-content image.");
+    if (content.description) lines.push(content.description);
+    if (completedByCollection) lines.push("The collection completed the on-chain name or picture for this exact item.");
+    lines.push(artHidden ? "Art is hidden because the indexer flags this item or collection." : content.image ? "The picture above comes from the on-chain content." : "No usable on-chain picture.");
   } else if (content.kind === "off-chain-unfetched") {
-    lines.push("Metadata is an off-chain link. It was not fetched. The link is not shown.");
+    lines.push("The contract points to metadata outside the chain. SolPortal does not fetch that link; any name, picture, or traits above are the Toncenter indexer copy.");
     unknowns.push("Off-chain metadata");
   } else if (content.kind === "unreadable") {
-    lines.push("The individual item content was not a metadata layout this check reads. It may be only a path or fragment; full collection get_nft_content was not read.");
+    lines.push("The on-chain content was not a layout this check reads. It may be only a path or fragment.");
     unknowns.push("On-chain metadata");
   } else {
     lines.push("No item content cell was proven.");
     unknowns.push("On-chain metadata");
   }
-  if (indexer?.name) lines.push(`Indexer name, not proven from the item cell: ${indexer.name}.`);
-  if (indexer?.description) lines.push(`Indexer description, not proven from the item cell: ${indexer.description}.`);
+  if (indexer?.name && indexer.name !== content.name) lines.push(`Indexer name: ${indexer.name}. Names can be copied; the contract address is the identity.`);
+  if (indexer?.description && indexer.description !== content.description) lines.push(indexer.description);
   if (metadataDisagreement) lines.push("On-chain text and indexer text disagree. Neither one is chosen as the real name.");
-  if (indexerImage && !content.image) lines.push("Art shown is indexer-supplied, not proven from the item cell, and is fetched through the image proxy.");
-  if (collectionName) lines.push(`Collection content name: ${collectionName}.`);
+  if (indexerImage && !content.image) lines.push("The picture above is indexer-supplied for this exact contract, not read from the item cell.");
+  if (collectionName) lines.push(`Collection: ${collectionName}.`);
+  else if (pointsBack && indexer?.collectionName) lines.push(`Collection, per the indexer: ${indexer.collectionName}.`);
   else unknowns.push("Collection name");
 
   if (royalty) {
     const dest = royalty.destination ?? "an empty destination";
     lines.push(
-      `royalty_params fraction is ${royalty.numerator}/${royalty.denominator} to ${dest}. That is not a price, and it is not proof a marketplace pays it.`,
+      `Collection royalty setting: ${royalty.numerator}/${royalty.denominator} to ${dest}. That is not a price, and it is not proof a marketplace pays it.`,
     );
   } else {
-    lines.push("Royalties were not proven. A missing royalty_params result is not zero.");
+    lines.push("Royalties were not proven. A missing answer is not zero.");
     unknowns.push("Royalties");
   }
 
-  if (indexer?.onSale === true) lines.push("The indexer says this item is on sale. That flag is not a sale.");
-  else if (indexer?.onSale === false) lines.push("The indexer does not say this item is on sale. That is not proof it is unlisted.");
-  else lines.push("The indexer did not return a sale flag.");
-  lines.push(
-    "Sale is unknown. No sale contract is pinned, so the contract, its code, the seller, this NFT, and a GRAM price were not proven.",
-  );
-  unknowns.push("Sale");
+  if (listing) {
+    lines.push(`Listed now: ${listing.priceGram} GRAM · GetGems via Toncenter. That is this seller asking price for this exact item, not what it is worth, not a floor, and not a promise anyone will pay it.`);
+  } else {
+    if (indexer?.auctionContract) lines.push("The indexer points to an auction. Auctions are not priced here.");
+    else if (indexer?.onSale === true) lines.push("The indexer says this item is on sale, but no exact open GetGems fixed-price listing was proven for it.");
+    lines.push("Price unknown. No exact open GetGems fixed-price listing was proven, and no floor or value is guessed. It may still be listed somewhere else.");
+    unknowns.push("Price");
+  }
 
   if (!indexer) {
     lines.push("The indexer did not return a usable item row. Scam and NSFW flags are unknown.");
@@ -521,7 +624,7 @@ export function buildGiftCheck(input: {
   } else {
     lines.push(`This read is ${new Date(input.at).toISOString()}. It is not cached. A later transfer is not shown here.`);
   }
-  lines.push("Read-only. No buy, bid, sell, transfer, or signature. No floor, rarity, or profit is claimed.");
+  lines.push("Read-only. No buy, bid, sell, transfer, or signature. No floor, rarity, value, or profit is claimed.");
 
   return {
     readOnly: true,
@@ -538,12 +641,14 @@ export function buildGiftCheck(input: {
     indexerName: indexer?.name ?? null,
     indexerDescription: indexer?.description ?? null,
     indexerImage,
+    indexerCollectionName: pointsBack ? indexer?.collectionName ?? null : null,
+    traits: !pointsBack || indexer?.scam || indexer?.nsfw ? [] : indexer?.traits ?? [],
     metadataDisagreement,
     royalty,
     indexerScam: indexer?.scam === true,
     indexerNsfw: indexer?.nsfw === true,
     indexerOnSale: indexer?.onSale ?? null,
-    sale: "unknown",
+    listing,
     official,
     nameLooksOfficial,
     upstreamIncomplete: input.readFailed,

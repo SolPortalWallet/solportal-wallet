@@ -22,7 +22,11 @@ export function safeNftImage(v: unknown): string | null {
   if (typeof v !== "string" || v.length > 600) return null;
   try {
     const u = new URL(v);
-    if (u.protocol !== "https:" || u.username || u.password) return null;
+    if (u.protocol !== "https:" || (u.port && u.port !== "443") || u.username || u.password) return null;
+    // Art is fetched only through the SSRF-guarded image proxy, but obvious
+    // local/private targets never even become a URL the app carries.
+    const host = u.hostname.toLowerCase();
+    if (host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(":")) return null;
     if (/\.(?:svg|html?|js|php)$/i.test(u.pathname)) return null;
     return u.toString();
   } catch { return null; }
