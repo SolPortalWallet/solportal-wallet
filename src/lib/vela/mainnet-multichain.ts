@@ -667,7 +667,7 @@ export async function signGramStakingWithKey(privateKey: Uint8Array, args: GramS
  * and the ONE payload policy. The approval sheet decodes through decodeTonConnectMessages
  * (reached via mainnet.ts) and the signer runs the same function again on the exact values
  * it signs, so what was shown and what is enforced can never be two implementations.
- * Policy refusals carry the TON Connect error code (1 malformed, 400 not in this beta).
+ * Policy refusals carry the TON Connect error code (1 malformed, wrong network or money cap; 400 unsupported shape).
  */
 export function tonConnectPolicyError(code: 1 | 400, message: string): Error & { code: number } {
   return Object.assign(new Error(message), { code });
@@ -837,7 +837,7 @@ function parseFriendlyWc0(ton: TonCore, value: string) {
   let f;
   try { f = ton.Address.parseFriendly(value.trim()); }
   catch { throw tonConnectPolicyError(1, "That transaction has a bad TON address."); }
-  if (f.isTestOnly) throw tonConnectPolicyError(400, "That's a TON testnet address. SolPortal connects to mainnet only.");
+  if (f.isTestOnly) throw tonConnectPolicyError(1, "That's a TON testnet address. SolPortal connects to mainnet only.");
   if (f.address.workChain !== 0) throw tonConnectPolicyError(400, "SolPortal beta signs regular TON addresses (workchain 0) only.");
   return f;
 }
@@ -1099,9 +1099,9 @@ async function decodeMessages(
     if (!response.equals(own)) throw tonConnectPolicyError(400, "That USDT transfer sends the leftover gas somewhere else, so SolPortal won't sign it.");
     if (forwardNano > m.amountNano) throw tonConnectPolicyError(1, "That USDT transfer forwards more GRAM than it carries.");
     if (m.amountNano > TON_CONNECT_USDT_ATTACHED_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 1 GRAM attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
+      throw tonConnectPolicyError(1, "Beta cap: up to 1 GRAM attached to one USDT transfer. A plain USDT transfer needs about 0.1.");
     if (forwardNano > TON_CONNECT_USDT_FORWARD_CAP_NANO)
-      throw tonConnectPolicyError(400, "Beta cap: up to 0.2 GRAM forwarded to the USDT recipient. Forwarded GRAM is a payment to them, not refundable gas.");
+      throw tonConnectPolicyError(1, "Beta cap: up to 0.2 GRAM forwarded to the USDT recipient. Forwarded GRAM is a payment to them, not refundable gas.");
     return {
       ...base, kind: "usdt" as const, comment,
       usdt: { units, recipient: recipient.toString({ bounceable: false, testOnly: false }), forwardNano, response: ctx.ownAddress },
@@ -1110,8 +1110,8 @@ async function decodeMessages(
   });
   // Batch caps on the SUMS, so splitting a send across messages buys nothing. Fees are on
   // top of the TON total, exactly as in a plain send.
-  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(400, `Beta cap: up to ${TON_SEND_CAP_TON} GRAM in total per transaction.`);
-  if (totalUsdt > USDT_SEND_CAP_UNITS) throw tonConnectPolicyError(400, `Beta cap: up to ${USDT_SEND_CAP} USDT in total per transaction.`);
+  if (totalNano > TON_SEND_CAP_NANO) throw tonConnectPolicyError(1, `Beta cap: up to ${TON_SEND_CAP_TON} GRAM in total per transaction.`);
+  if (totalUsdt > USDT_SEND_CAP_UNITS) throw tonConnectPolicyError(1, `Beta cap: up to ${USDT_SEND_CAP} USDT in total per transaction.`);
   return out;
 }
 
@@ -1141,7 +1141,9 @@ export type TonConnectSignArgs = {
 export async function signTonConnectWithKey(privateKey: Uint8Array, args: TonConnectSignArgs): Promise<SignedTonTransfer> {
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   const now = Math.floor(Date.now() / 1000);
-  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now - 30 || args.validUntil > now + 300)
+  // No clock-skew grace here: the caller already requires 15 seconds of life, and the
+  // signer itself must never sign an expired (or about-to-expire) Connect request.
+  if (!Number.isSafeInteger(args.validUntil) || args.validUntil <= now + 15 || args.validUntil > now + 300)
     throw tonConnectPolicyError(1, "That transaction request has expired. Ask the app for a new one.");
   const ton = await loadTonCore();
   const pub = ed25519.getPublicKey(privateKey);

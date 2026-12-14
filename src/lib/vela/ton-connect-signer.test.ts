@@ -107,12 +107,13 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
     assert.equal(await codeOf(decodeTonConnectMessages([
       { address: OTHER, amountNano: 40n * TON, payload: null },
       { address: OTHER, amountNano: 40n * TON, payload: null },
-    ], ctx)), 400, "80 GRAM split in two");
+    ], ctx)), 1, "80 GRAM split in two");
     assert.equal(await codeOf(decodeTonConnectMessages([
       { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
       { address: jettonWallet, amountNano: 100_000_000n, payload: usdtPayload({ units: 26_000_000n }) },
-    ], ctx)), 400, "52 USDT split in two");
+    ], ctx)), 1, "52 USDT split in two");
     assert.equal((await decodeTonConnectMessages([{ address: OTHER, amountNano: 75n * TON, payload: null }], ctx)).length, 1, "exactly at the cap");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: 100_000n * TON, payload: null }], ctx)), 1, "Test Runner insufficient-balance amount hits the cap as 1");
     assert.equal(await codeOf(decodeTonConnectMessages(Array(5).fill({ address: OTHER, amountNano: TON, payload: null }), ctx)), 400, "5 messages");
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER, amountNano: 0n, payload: null }], ctx)), 1);
   });
@@ -122,11 +123,11 @@ describe("TON Connect payload policy (sheet and signer, one function)", () => {
     const ctx = { ownAddress: account.friendly, usdtJettonWallet: jettonWallet };
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: `0:${"d".repeat(64)}`, amountNano: TON, payload: null }], ctx)), 1, "raw form");
     const testnet = ton.Address.parse(OTHER).toString({ testOnly: true });
-    assert.equal(await codeOf(decodeTonConnectMessages([{ address: testnet, amountNano: TON, payload: null }], ctx)), 400);
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: testnet, amountNano: TON, payload: null }], ctx)), 1, "testnet address");
     // Self plain/comment: allowed under the same caps (the demo game's only destination).
     assert.equal((await decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: null }], ctx))[0]!.kind, "plain", "self plain");
     assert.equal((await decodeTonConnectMessages([{ address: account.friendly, amountNano: TON, payload: ton.comment("me").toBoc().toString("base64") }], ctx))[0]!.comment, "me", "self comment");
-    assert.equal(await codeOf(decodeTonConnectMessages([{ address: account.friendly, amountNano: 76n * TON, payload: null }], ctx)), 400, "self is still capped");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ address: account.friendly, amountNano: 76n * TON, payload: null }], ctx)), 1, "self is still capped");
     const opaque = ton.beginCell().storeUint(0x25938561, 32).storeUint(1, 64).endCell().toBoc().toString("base64"); // a swap-shaped op
     assert.equal(await codeOf(decodeTonConnectMessages([{ address: OTHER_EQ, amountNano: TON, payload: opaque }], ctx)), 400, "contract call");
     const nft = ton.beginCell().storeUint(0x5fcc3d14, 32).storeUint(1, 64).endCell().toBoc().toString("base64");
@@ -186,10 +187,12 @@ describe("TON Connect signer", () => {
   it("the signer itself refuses over-cap, opaque and expired, whatever the caller checked", async () => {
     const { ton } = await fixtures();
     const base = { usdtJettonWallet: null, seqno: 1, validUntil: now() + 120, deploy: false };
-    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, messages: [{ address: OTHER, amountNano: 76n * TON, payload: null }] })), 400);
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, messages: [{ address: OTHER, amountNano: 76n * TON, payload: null }] })), 1, "signer cap");
     const opaque = ton.beginCell().storeUint(0x25938561, 32).endCell().toBoc().toString("base64");
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, messages: [{ address: OTHER_EQ, amountNano: TON, payload: opaque }] })), 400);
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() - 600, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "expired");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now(), messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "expired at signing, no grace");
+    assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 15, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "about to expire at signing");
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 86_400, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "a day-long signature");
   });
 });
@@ -234,7 +237,7 @@ describe("TON Connect stateInit", () => {
     const opaque = ton.beginCell().storeUint(0x25938561, 32).endCell().toBoc().toString("base64");
     assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, payload: opaque }], ctx)), 400, "contract call beside init");
     assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, payload: usdtPayload() }], ctx)), 400, "USDT beside init");
-    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, amountNano: 76n * TON }], ctx)), 400, "cap unchanged");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, amountNano: 76n * TON }], ctx)), 1, "cap unchanged");
     assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, amountNano: 0n }], ctx)), 1, "amount 0 still refused");
   });
 });

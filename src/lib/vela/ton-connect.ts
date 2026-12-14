@@ -18,9 +18,11 @@
  * not independently audited; the caps are the point, not a detail.
  *
  * Error codes (spec): 0 unknown, 1 bad request, 2 manifest not found, 3 manifest content,
- * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule:
- * malformed or mismatched input is 1; a well-formed thing this beta does not do (testnet,
- * items, extra_currency, binary/cell SignData, signMessage, an opaque payload) is 400.
+ * 100 unknown app, 300 user declined, 400 method not supported. Consistent local rule for
+ * sendTransaction: malformed or mismatched input, the wrong network, a money cap,
+ * insufficient balance and an expired request are 1 (Test Runner launch 1443 proved the
+ * old 400/0 answers wrong); an unsupported method or shape this beta does not do (items,
+ * extra_currency, an opaque payload) stays 400.
  */
 import { formatTon, tonAddressIdentity } from "./ton-parse.ts";
 
@@ -378,14 +380,20 @@ export type TonConnectTxRequest = { validUntil: number | null; messages: TonConn
  * addresses and payloads are enforced again in the keystore signer on the exact values
  * signed, so this layer refusing early is convenience, never the enforcement.
  */
-export function parseSendTransaction(params: string[], ownTonAddress: string): TonConnectTxRequest {
+export function parseSendTransaction(
+  params: string[],
+  ownTonAddress: string,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): TonConnectTxRequest {
   if (params.length !== 1) throw bad("That transaction request couldn't be read.");
   let j: unknown;
   try { j = JSON.parse(params[0]!); } catch { throw bad("That transaction request couldn't be read."); }
   const t = j as Record<string, unknown> | null;
   if (!t || typeof t !== "object") throw bad("That transaction request couldn't be read.");
   if (t.items !== undefined) throw unsupported("SolPortal beta doesn't do structured transaction items yet.");
-  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw unsupported("SolPortal connects to TON mainnet only.");
+  // Any network but the mainnet string "-239" — testnet, a number, anything else — is a
+  // bad request for this wallet, not an unsupported method.
+  if (t.network !== undefined && t.network !== TON_CONNECT_NETWORK) throw bad("SolPortal connects to TON mainnet only.");
   if (t.from !== undefined) {
     if (typeof t.from !== "string" || !tonAddressIdentity(t.from) || tonAddressIdentity(t.from) !== tonAddressIdentity(ownTonAddress))
       throw bad("That transaction is for a different wallet.");
@@ -394,6 +402,9 @@ export function parseSendTransaction(params: string[], ownTonAddress: string): T
   if (t.valid_until !== undefined) {
     if (typeof t.valid_until !== "number" || !Number.isSafeInteger(t.valid_until) || t.valid_until <= 0) throw bad("That transaction expiry isn't valid.");
     validUntil = t.valid_until;
+    // Expiry before decoding, balance reads or an approval sheet: an expired request is
+    // code 1 even when the wallet also could not cover it.
+    signedValidUntil(validUntil, nowSeconds);
   }
   if (!Array.isArray(t.messages) || t.messages.length < 1) throw bad("That transaction has no messages.");
   if (t.messages.length > TON_CONNECT_MAX_MESSAGES)
