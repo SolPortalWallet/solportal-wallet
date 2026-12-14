@@ -7,8 +7,8 @@ import type { DecodedTonConnectMessage } from "./mainnet.ts";
 
 const OWN = "UQAzWZa6nM5mJev91wGc7VCSfBoIsYRqKJpV78N8Add9-RKY";
 const OTHER = "UQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVflu";
-const decoded: DecodedTonConnectMessage[] = [{ address: OTHER, amountNano: 1_000_000_000n, bounce: false, kind: "plain", comment: null, usdt: null }];
-const request = { validUntil: null, messages: [{ address: OTHER, amountNano: 1_000_000_000n, payload: null }] };
+const decoded: DecodedTonConnectMessage[] = [{ address: OTHER, amountNano: 1_000_000_000n, bounce: false, kind: "plain", comment: null, deploysContract: false, usdt: null }];
+const request = { validUntil: null, messages: [{ address: OTHER, amountNano: 1_000_000_000n, payload: null, stateInit: null }] };
 
 function fakeApi(args: { balance?: string; fee?: string | null; outcome?: string; state?: string } = {}) {
   const calls: string[] = [];

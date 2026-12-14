@@ -57,8 +57,13 @@ Protocol source: `ton-blockchain/ton-connect` `spec/` and docs.ton.org, checked 
 - Everything else refuses with a plain error that says what it was: a TEP-62 NFT transfer is
   decoded exactly and refused as an NFT (decoding proves no collection, ownership or value),
   known DeDust/STON.fi swap opcodes refuse as DEX swaps at the top and inside a jetton forward
-  payload, and contract calls, other jettons, unknown payloads, `stateInit` deploys,
-  `extra_currency`, structured `items` and SignMessage stay refused.
+  payload, and contract calls, other jettons, unknown payloads, `extra_currency`, structured
+  `items` and SignMessage stay refused.
+- `stateInit` is accepted only on a native plain/comment message, never beside a contract
+  call or USDT transfer. It must be one exact bounded BoC with code and data, no split depth,
+  tick/tock or library dictionary, and its cell hash must be exactly the recipient shown.
+  The sheet warns SolPortal cannot verify what the contract does; caps and fee refusal are
+  unchanged. Amount 0 still refuses.
 - **SignData, text only.** At most 1,024 UTF-8 bytes, never truncated, shown verbatim in
   monospace with the app, domain and wallet; controls, zero-width/bidi tricks and unpaired
   surrogates refuse. The domain is the session manifest's (never the request's), `from` must

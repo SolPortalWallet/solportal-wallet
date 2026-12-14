@@ -4,7 +4,7 @@
  *
  * Nothing in this file is imported by the signer, the approval sheet, or a route.
  * `signable` is always false. Identifying a payload here does not allow it.
- * The keystore policy in mainnet-multichain.ts is unchanged: plain GRAM, comments,
+ * The keystore policy in mainnet-multichain.ts is: plain GRAM/comments (native messages may carry address-bound stateInit),
  * and official USDT under the existing caps; everything else stays refused.
  *
  * A match needs the pinned contract AND the opcode AND a fully consumed canonical
@@ -1465,7 +1465,7 @@ export function explainTonConnectMessages(
     else if (item.usdtUnits !== null) usdt += item.usdtUnits;
   }
   const lines = [
-    "Nothing here is approved for signing. The signer still allows only plain GRAM, comments, and official USDT, under the existing caps.",
+    "Nothing here is approved for signing. The signer still allows only plain GRAM/comments with optional address-bound stateInit, and official USDT, under the existing caps.",
   ];
   if (totalGram === null)
     lines.push(
