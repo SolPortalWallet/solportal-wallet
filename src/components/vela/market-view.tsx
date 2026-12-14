@@ -15,20 +15,32 @@ import { TokenMark } from "@/components/vela/ui";
 import { MarketBoard } from "@/components/vela/market-board";
 import { WatchStar } from "@/components/vela/watch-star";
 import { marketMintQuery } from "@/lib/vela/market-search";
+import { useWalletNetwork } from "@/lib/vela/network";
+import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
+import { solMarketBalanceForWallet, solMarketBalanceLine, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 
 export function MarketView() {
   const [network, setNetwork] = useState(ALL_NETWORK);
   const [query, setQuery] = useState("");
+  const net = useWalletNetwork();
+  const watching = useVela((state) => state.watchAddress) !== null;
+  // The one holdings read behind every balance line on this screen — board
+  // tabs, watchlist, local search and remote search alike. Unlocked mainnet
+  // only, once per mount, no polling and never a read per row; locked,
+  // sandbox and watched wallets read nothing (the resolver says what shows).
+  const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
+  const solBalance = (coin: SolMarketCoin) =>
+    solMarketBalanceForWallet(coin, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });
   const solana = network === ALL_NETWORK || network === "sol";
   // A pasted mint gets only the explicit Check this mint tap in the board —
   // no remote search, quote or trade runs for it automatically.
   const remote = solana && query.trim() && !marketMintQuery(query, network);
   return (
     <div className="bg-[#0E0E10] pt-5 pb-8">
-      <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} />
+      <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} balanceTextFor={(coin) => solMarketBalanceLine(solBalance(coin))} />
       {remote ? (
         <div className="px-5">
-          <MarketSearchResults query={query} />
+          <MarketSearchResults query={query} balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })} />
         </div>
       ) : null}
       <NewsTicker />
@@ -41,18 +53,23 @@ export function MarketView() {
 const SEARCH_PREVIEW = 6;
 
 /** Existing debounced Solana token search, shown under the locally filtered list. Same endpoint and budget as before. */
-function MarketSearchResults({ query }: { query: string }) {
+function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor: (token: PickerToken) => SolMarketBalance | null }) {
   const [showAll, setShowAll] = useState(false);
   const { results, searching, error } = useTokenSearch(query);
   const setSheet = useVela((state) => state.setSheet);
   const q = query.trim();
   useEffect(() => setShowAll(false), [q]);
-  const open = (token: PickerToken) =>
+  const open = (token: PickerToken) => {
+    // The same one holdings read as the row: exact digits, or unknown —
+    // never the old hardcoded 0. No balance line (sandbox, watch) keeps
+    // the legacy amount exactly as before.
+    const balance = balanceFor(token);
     setSheet({
       kind: "asset",
-      amount: 0,
+      amount: balance?.amountText ? Number(balance.amountText) : 0,
+      amountText: balance ? balance.amountText : undefined,
       token: {
-        symbol: token.symbol,
+        symbol: balance?.symbol ?? token.symbol,
         name: token.name,
         mint: token.mint,
         decimals: token.decimals,
@@ -60,6 +77,7 @@ function MarketSearchResults({ query }: { query: string }) {
         image: token.icon,
       },
     });
+  };
   const rows = showAll ? results : results.slice(0, SEARCH_PREVIEW);
   return (
     <div className="mt-3">
@@ -83,7 +101,7 @@ function MarketSearchResults({ query }: { query: string }) {
             <>
               <ul className={`divide-y divide-line rounded-card border border-line bg-surface ${searching ? "opacity-60" : ""}`} aria-label="Search results">
                 {rows.map((token) => (
-                  <SearchRow key={token.mint} token={token} onOpen={() => open(token)} />
+                  <SearchRow key={token.mint} token={token} balance={solMarketBalanceLine(balanceFor(token))} onOpen={() => open(token)} />
                 ))}
               </ul>
               {results.length > SEARCH_PREVIEW ? (
@@ -99,7 +117,7 @@ function MarketSearchResults({ query }: { query: string }) {
   );
 }
 
-function SearchRow({ token, onOpen }: { token: PickerToken; onOpen: () => void }) {
+function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: string | null; onOpen: () => void }) {
   return (
     <li className="flex items-center gap-1 pr-2">
       <button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left" onClick={onOpen}>
@@ -110,6 +128,7 @@ function SearchRow({ token, onOpen }: { token: PickerToken; onOpen: () => void }
             {token.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
           </span>
           <span className="block truncate text-xs text-muted">{token.name}</span>
+          {balance ? <span className="block text-xs font-semibold text-[#e0b86a] tabular-nums [overflow-wrap:anywhere]">{balance}</span> : null}
         </span>
         {token.priceUsd !== null ? <span className="shrink-0 text-right text-sm tabular-nums">{priceText(token.priceUsd)}</span> : null}
       </button>

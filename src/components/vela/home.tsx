@@ -555,7 +555,7 @@ export function AssetRow({
           <p className="truncate text-xs text-muted">{name}</p>
         )}
       </div>
-      {mint ? <Sparkline mint={mint} /> : null}
+      {mint ? <Sparkline mint={mint} change24hPct={change24hPct} /> : null}
       <div className="min-w-[5.5rem] text-right">
         <p className="tabular-nums">{formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
         <p className="text-xs text-muted tabular-nums">{usd === null ? "—" : formatUsd(usd)}</p>

@@ -89,3 +89,18 @@ export function formatWhen(ts: number): string {
 export function uid(): string {
   return crypto.randomUUID();
 }
+
+/**
+ * A proven exact amount for a detail sheet, or undefined when the opener
+ * read none (the legacy numeric amount stands). Unknown and junk digits
+ * are a dash with no USD, a true zero is $0 with or without a price, and
+ * only the USD side ever touches a float — the digits themselves stay
+ * exactly as read.
+ */
+export function exactAmountDisplay(amountText: string | null | undefined, priceUsd: number | null): { text: string | null; usd: number | null } | undefined {
+  if (amountText === undefined) return undefined;
+  if (typeof amountText !== "string" || !/^\d+(?:\.\d+)?$/.test(amountText)) return { text: null, usd: null };
+  if (/^0(?:\.0+)?$/.test(amountText)) return { text: amountText, usd: 0 };
+  const usd = priceUsd !== null && Number.isFinite(priceUsd) ? Number(amountText) * priceUsd : null;
+  return { text: amountText, usd: usd !== null && Number.isFinite(usd) ? usd : null };
+}

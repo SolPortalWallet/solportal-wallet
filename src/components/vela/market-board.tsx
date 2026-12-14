@@ -63,7 +63,20 @@ function money(value: number | null): string {
   return value !== null && Number.isFinite(value) && value > 0 ? formatCompactUsd(value) : "—";
 }
 
-export function MarketBoard({ network, onNetwork, query, onQuery }: { network: string; onNetwork: (id: string) => void; query: string; onQuery: (value: string) => void }) {
+export function MarketBoard({
+  network,
+  onNetwork,
+  query,
+  onQuery,
+  balanceTextFor,
+}: {
+  network: string;
+  onNetwork: (id: string) => void;
+  query: string;
+  onQuery: (value: string) => void;
+  /** Gold balance line from the screen's one holdings read, or null for no line. */
+  balanceTextFor?: (coin: MarketCoin) => string | null;
+}) {
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
   const setToast = useVela((state) => state.setToast);
@@ -273,7 +286,7 @@ export function MarketBoard({ network, onNetwork, query, onQuery }: { network: s
       ) : (
         <ul className="mt-2">
           {rows.map((coin) => (
-            <CoinRow key={coin.id} coin={coin} range={range} networks={networks} onOpen={() => open(coin)} />
+            <CoinRow key={coin.id} coin={coin} range={range} networks={networks} balance={balanceTextFor?.(coin) ?? null} onOpen={() => open(coin)} />
           ))}
         </ul>
       )}
@@ -307,11 +320,13 @@ function CoinRow({
   coin,
   range,
   networks,
+  balance,
   onOpen,
 }: {
   coin: MarketCoin;
   range: MarketWindow;
   networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
+  balance: string | null;
   onOpen: () => void;
 }) {
   const change = range === "1h" ? coin.change1hPct : coin.change24hPct;
@@ -339,6 +354,7 @@ function CoinRow({
           <span className="block truncate text-xs text-muted">
             MC {money(coin.marketCapUsd)} • Vol {money(volume)}
           </span>
+          {balance ? <span className="block text-xs font-semibold text-[#e0b86a] tabular-nums [overflow-wrap:anywhere]">{balance}</span> : null}
         </span>
         <span className="shrink-0 text-right">
           <span className="block text-sm font-medium tabular-nums">{priceText(coin.priceUsd)}</span>

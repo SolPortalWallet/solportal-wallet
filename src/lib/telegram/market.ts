@@ -324,30 +324,84 @@ export function tonMarketBalanceText(
 }
 
 /**
- * The balance on one secondary Solana Market row, from the wallet's ONE
- * batched holdings read (balance plus both token programs) — never a read
- * per coin. Exact mint only, every account for that mint summed in bigint
- * with the accounts' own decimals; conflicting decimals or junk read
- * unknown. A successful read with no account for the mint is a true 0;
- * no read yet, a failed read and a locked wallet are "—".
+ * The balance on one Solana Market row, from the wallet's ONE batched
+ * holdings read (balance plus both token programs) — never a read per
+ * coin. Identity is network + exact, case-sensitive mint, never the
+ * lowercased row id, symbol or a trusted native flag: the exact wrapped-SOL
+ * mint (however the feed flags or labels it) is native lamports only, with
+ * wSOL token accounts never added; a native flag with no address is SOL,
+ * and a native flag carrying any other address is that exact token. Token
+ * accounts are summed in bigint with their own decimals, but only from a
+ * read proven complete (getHoldings' tokensComplete): an incomplete read
+ * can neither prove a sum nor an absent mint's 0, so tokens read unknown
+ * while native SOL still shows. Conflicting decimals, junk amounts and
+ * decimals over 18 read unknown too. `amountText` null is unknown; the
+ * whole result null is a row that gets no balance line at all.
  */
-export function solMarketBalanceText(
-  coin: Pick<MarketCoin, "network" | "address" | "symbol"> & { native?: boolean },
-  holdings: { solLamports: number | null; tokens: readonly { mint: string; amountRaw: string; decimals: number }[] } | null,
-): string | null {
+export type SolMarketCoin = Pick<MarketCoin, "network" | "address" | "symbol"> & { native?: boolean };
+export type SolMarketHoldings = {
+  solLamports: number | null;
+  tokens: readonly { mint: string; amountRaw: string; decimals: number }[];
+  /** Only a raw-reply-proven complete token read may prove sums and zeros. */
+  tokensComplete?: boolean;
+};
+export type SolMarketBalance = { amountText: string | null; symbol: string };
+
+export function solMarketBalance(coin: SolMarketCoin, holdings: SolMarketHoldings | null): SolMarketBalance | null {
   if (coin.network !== "sol") return null;
-  if (!holdings || holdings.solLamports === null) return `— ${coin.symbol}`;
-  if (coin.native)
-    return Number.isSafeInteger(holdings.solLamports) && holdings.solLamports >= 0
-      ? `${formatPinnedUnits(String(holdings.solLamports), 9)} SOL` : "— SOL";
-  if (!coin.address) return `— ${coin.symbol}`;
+  const nativeSol = coin.address === SOL_HOME_MINT || (Boolean(coin.native) && !coin.address);
+  const symbol = nativeSol ? "SOL" : coin.symbol;
+  const unknown = { amountText: null, symbol };
+  if (!holdings) return unknown;
+  if (nativeSol) {
+    const lamports = holdings.solLamports;
+    return lamports !== null && Number.isSafeInteger(lamports) && lamports >= 0
+      ? { amountText: formatPinnedUnits(String(lamports), 9), symbol }
+      : unknown;
+  }
+  if (!coin.address || holdings.tokensComplete !== true) return unknown;
   const accounts = holdings.tokens.filter((t) => t.mint === coin.address);
-  if (!accounts.length) return `0 ${coin.symbol}`;
+  if (!accounts.length) return { amountText: "0", symbol };
   const decimals = accounts[0]!.decimals;
-  if (!accounts.every((t) => t.decimals === decimals && /^\d{1,40}$/.test(t.amountRaw))) return `— ${coin.symbol}`;
-  const total = accounts.reduce((sum, t) => sum + BigInt(t.amountRaw), 0n);
-  const text = formatPinnedUnits(total.toString(), decimals);
-  return text === "—" ? `— ${coin.symbol}` : `${text} ${coin.symbol}`;
+  if (!Number.isInteger(decimals) || decimals < 0 || decimals > 18) return unknown;
+  if (!accounts.every((t) => t.decimals === decimals && /^\d{1,40}$/.test(t.amountRaw))) return unknown;
+  const text = formatPinnedUnits(accounts.reduce((sum, t) => sum + BigInt(t.amountRaw), 0n).toString(), decimals);
+  return text === "—" ? unknown : { amountText: text, symbol };
+}
+
+/** One balance line: exact digits, or a dash for unknown — never a fake zero. */
+export function solMarketBalanceLine(balance: SolMarketBalance | null): string | null {
+  return balance ? `${balance.amountText ?? "—"} ${balance.symbol}` : null;
+}
+
+export function solMarketBalanceText(coin: SolMarketCoin, holdings: SolMarketHoldings | null): string | null {
+  return solMarketBalanceLine(solMarketBalance(coin, holdings));
+}
+
+/**
+ * Whether the web Market may show this wallet's balance on a row at all.
+ * Only a ready, mainnet, non-watched wallet with an address is eligible —
+ * sandbox, watch and not-ready get no line, and neither does a non-Solana
+ * coin. An eligible Solana row always gets one: locked, loading, failed
+ * and a snapshot bound to any other address are a dash, never another
+ * wallet's digits and never a zero.
+ */
+export function solMarketBalanceForWallet(
+  coin: SolMarketCoin,
+  wallet: {
+    ready: boolean;
+    walletNetwork: string;
+    address: string | null;
+    watching: boolean;
+    unlocked: boolean;
+    holdings: (SolMarketHoldings & { address?: string | null; loading?: boolean; error?: string | null }) | null;
+  },
+): SolMarketBalance | null {
+  if (coin.network !== "sol" || !wallet.ready || wallet.walletNetwork !== "mainnet" || !wallet.address || wallet.watching) return null;
+  const holdings = wallet.holdings;
+  if (!wallet.unlocked || !holdings || holdings.loading || holdings.error || (holdings.address !== undefined && holdings.address !== wallet.address))
+    return solMarketBalance(coin, null);
+  return solMarketBalance(coin, holdings);
 }
 
 /**

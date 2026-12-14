@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, MessageCircle, Send as SendIcon, Wallet } from "lucide-react";
 import type { TokenLinks } from "@/lib/vela/social";
 import { Area, AreaChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { formatAmt, formatChangePct, formatUsd } from "@/lib/vela/format";
+import { exactAmountDisplay, formatAmt, formatChangePct, formatUsd } from "@/lib/vela/format";
 import { buyCoin } from "@/lib/vela/open-coin";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
@@ -40,7 +40,7 @@ function timeLabel(t: number, range: Range): string {
   return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-export function AssetSheet({ token, amount, viewOnly }: { token: AssetSheetToken; amount: number; viewOnly?: boolean }) {
+export function AssetSheet({ token, amount, amountText, viewOnly }: { token: AssetSheetToken; amount: number; amountText?: string | null; viewOnly?: boolean }) {
   const setSheet = useVela((state) => state.setSheet);
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
@@ -129,7 +129,9 @@ export function AssetSheet({ token, amount, viewOnly }: { token: AssetSheetToken
   const lo = values.length ? Math.min(...values) : null;
   const pad = hi !== null && lo !== null ? (hi - lo || hi * 0.002) * 0.15 : 0;
   const last = series[series.length - 1];
-  const value = price !== null ? amount * price : null;
+  // Exact proven digits when the opener read them (Market search); missing keeps the legacy amount.
+  const exact = exactAmountDisplay(amountText, price);
+  const value = exact ? exact.usd : price !== null ? amount * price : null;
   const up = (change24h ?? 0) >= 0;
 
   const swap = () =>
@@ -246,7 +248,7 @@ export function AssetSheet({ token, amount, viewOnly }: { token: AssetSheetToken
 
       <div className="mt-5 grid grid-cols-2 divide-x divide-line rounded-card border border-line bg-surface-2 py-4 text-center">
         <div>
-          <p className="text-2xl font-semibold tabular-nums">{formatAmt(amount, 4)}</p>
+          <p className="text-2xl font-semibold tabular-nums [overflow-wrap:anywhere]">{exact ? (exact.text ?? "—") : formatAmt(amount, 4)}</p>
           <p className="mt-1 text-sm text-muted">{token.symbol}</p>
         </div>
         <div>
