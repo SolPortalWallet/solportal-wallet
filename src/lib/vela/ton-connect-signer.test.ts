@@ -193,3 +193,48 @@ describe("TON Connect signer", () => {
     assert.equal(await codeOf(signTonConnectWithKey(KEY, { ...base, validUntil: now() + 86_400, messages: [{ address: OTHER, amountNano: TON, payload: null }] })), 1, "a day-long signature");
   });
 });
+
+describe("TON Connect stateInit", () => {
+  // Official ton-connect demo EchoContract vector (demo-dapp-with-wallet TxForm):
+  // its StateInit hash is exactly this recipient. Test Runner uses the same address.
+  const ECHO = "EQCKWpx7cNMpvmcN5ObM5lLUZHZRFKqYA4xmw9jOry0ZsF9M";
+  const INIT = "te6cckEBBAEAOgACATQCAQAAART/APSkE/S88sgLAwBI0wHQ0wMBcbCRW+D6QDBwgBDIywVYzxYh+gLLagHPFsmAQPsAlxCarA==";
+
+  it("official Echo vector decodes, warns, and the signed message carries the same init", async () => {
+    const { ton, account } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: null };
+    const msg = { address: ECHO, amountNano: 1000n, payload: ton.comment("Hello world!").toBoc().toString("base64"), stateInit: INIT };
+    const decoded = await decodeTonConnectMessages([msg], ctx);
+    assert.deepEqual([decoded[0]!.kind, decoded[0]!.comment, decoded[0]!.deploysContract], ["comment", "Hello world!", true]);
+    assert.equal((await decodeTonConnectMessages([{ ...msg, payload: null }], ctx))[0]!.kind, "plain");
+    const signed = await signTonConnectWithKey(KEY, { messages: [msg], usdtJettonWallet: null, seqno: 3, validUntil: now() + 120, deploy: false });
+    const internal = ton.loadMessageRelaxed(ton.Cell.fromBase64(signed.estimateBody).refs[0]!.beginParse());
+    assert.equal(internal.info.type, "internal");
+    assert.ok(internal.init?.code && internal.init.data);
+    const rebuilt = ton.beginCell().store(ton.storeStateInit(internal.init)).endCell();
+    assert.equal(rebuilt.hash().toString("hex"), ton.Cell.fromBase64(INIT).hash().toString("hex"));
+    assert.equal(rebuilt.hash().toString("hex"), ton.Address.parse(ECHO).hash.toString("hex"));
+  });
+
+  it("mismatch, malformed, split, missing code, contract/USDT payloads and caps refuse", async () => {
+    const { ton, account, usdtPayload, jettonWallet } = await fixtures();
+    const ctx = { ownAddress: account.friendly, usdtJettonWallet: jettonWallet };
+    const msg = { address: ECHO, amountNano: 1000n, payload: null, stateInit: INIT };
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, address: OTHER_EQ }], ctx)), 1, "init for another address");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, stateInit: "te6c" }], ctx)), 1, "not a BoC");
+    const trailing = Buffer.concat([Buffer.from(INIT, "base64"), Buffer.from([0])]).toString("base64");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, stateInit: trailing }], ctx)), 1, "trailing bytes");
+    const make = (init: Parameters<typeof ton.storeStateInit>[0]) => {
+      const cell = ton.beginCell().store(ton.storeStateInit(init)).endCell();
+      return { address: new ton.Address(0, cell.hash()).toString(), stateInit: cell.toBoc().toString("base64") };
+    };
+    const code = ton.beginCell().storeUint(1, 8).endCell(), data = ton.beginCell().endCell();
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, ...make({ code, data, splitDepth: 1 }) }], ctx)), 400, "split depth");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, ...make({ data }) }], ctx)), 1, "no code");
+    const opaque = ton.beginCell().storeUint(0x25938561, 32).endCell().toBoc().toString("base64");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, payload: opaque }], ctx)), 400, "contract call beside init");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, payload: usdtPayload() }], ctx)), 400, "USDT beside init");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, amountNano: 76n * TON }], ctx)), 400, "cap unchanged");
+    assert.equal(await codeOf(decodeTonConnectMessages([{ ...msg, amountNano: 0n }], ctx)), 1, "amount 0 still refused");
+  });
+});

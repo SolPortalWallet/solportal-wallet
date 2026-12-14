@@ -118,11 +118,14 @@ describe("TON Connect events, RPC and sendTransaction structure", () => {
 
   const tx = (v: unknown) => () => parseSendTransaction([JSON.stringify(v)], OWN);
   const msg = { address: OWN, amount: "1000000000" };
-  it("accepts plain messages and refuses items, stateInit, extra currencies, testnet and a wrong from", () => {
+  it("accepts plain and stateInit messages and refuses items, extra currencies, testnet and a wrong from", () => {
     const ok = parseSendTransaction([JSON.stringify({ valid_until: 2000, network: "-239", from: OWN, messages: [msg] })], OWN);
     assert.equal(ok.messages[0]!.amountNano, 1_000_000_000n);
     assert.equal(code(tx({ items: [], messages: [msg] })), 400);
-    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "te6c" }] })), 400);
+    assert.equal(parseSendTransaction([JSON.stringify({ messages: [{ ...msg, stateInit: "te6ccg==" }] })], OWN).messages[0]!.stateInit, "te6ccg==", "signer checks the BoC and address");
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "" }] })), 1);
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: 7 }] })), 1);
+    assert.equal(code(tx({ messages: [{ ...msg, stateInit: "A".repeat(16388) }] })), 1);
     assert.equal(code(tx({ messages: [{ ...msg, extra_currency: { 1: "2" } }] })), 400);
     assert.equal(code(tx({ network: "-3", messages: [msg] })), 400);
     assert.equal(code(tx({ from: "UQAT3OD7z1oIW9VfKvYxjBe5FHytgET5pnlf88Ed-bCnVflu", messages: [msg] })), 1);
