@@ -1,8 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * Pure policy/math for STON.fi pinned plain constant-product GRAM pools
- * (pins in mainnet-core.ts). Exact contract math from
- * official dex-core-v2 FunC (2026-12-13): only lp_fee is in the CP curve;
+ * (pins in mainnet-core.ts). For v2.2 this is the exact contract math from
+ * the official dex-core-v2 FunC (2026-12-13). For the v2.1 noprovision
+ * pool the source is unpublished, so the same formulas are a model, not
+ * proven contract math: it is gated by the pinned code hashes and the
+ * STON.fi simulate cross-check on every quote, and it is not audited.
+ * Either way: only lp_fee is in the CP curve;
  * protocol and referral fees are separate ceil cuts of the same base_out,
  * in the OUTPUT asset; min_out is checked by the pool after both. Never
  * total-bps-on-input. SolPortal's 50 bps is pinned; no caller can name a
@@ -38,7 +42,7 @@ export function parseStonfiQuoteRequest(input: unknown): { ok: true; request: St
 
 const ceilBps = (n: bigint, bps: number) => (bps > 0 ? (n * BigInt(bps) + 9_999n) / 10_000n : 0n);
 
-/** Exact CP + fee math. Null on any bad input; referral is always the pinned 50 bps. */
+/** CP + fee math (v2.2 exact FunC; v2.1 unpublished-source model, see header). Null on any bad input; referral is always the pinned 50 bps. */
 export function stonfiMath(args: { amountIn: bigint; reserveIn: bigint; reserveOut: bigint; lpFeeBps: number; protocolFeeBps: number }) {
   const { amountIn, reserveIn, reserveOut, lpFeeBps, protocolFeeBps } = args;
   if (amountIn <= 0n || reserveIn <= 0n || reserveOut <= 0n) return null;
@@ -68,11 +72,14 @@ export type StonfiQuote = {
 };
 
 /** Sanity shared server/client: exact pinned fees, input <=1% of input
- *  reserve, curve impact (lp fee excluded) <=200 bps, math recomputed. */
-export function evaluateStonfiQuote(args: {
+ *  reserve, curve impact (lp fee excluded) <=200 bps, math recomputed.
+ *  "sell-cap" is the one refusal worth naming to the user (v2.1 sell whose
+ *  estimated receive is over the GRAM beta cap); every other bad shape is
+ *  a plain null, never a repaired quote. */
+export function evaluateStonfiQuoteResult(args: {
   request: StonfiQuoteRequest; reserveIn: bigint; reserveOut: bigint;
   lpFeeBps: number; protocolFeeBps: number; quotedAtMs: number; nowMs: number;
-}): StonfiQuote | null {
+}): StonfiQuote | "sell-cap" | null {
   const entry: StonfiJetton | null = stonfiJetton(args.request.jettonId);
   if (!entry || args.lpFeeBps !== entry.lpFeeBps || args.protocolFeeBps !== entry.protocolFeeBps) return null;
   const { amountIn } = args.request;
@@ -83,7 +90,7 @@ export function evaluateStonfiQuote(args: {
   if (spot <= 0n) return null;
   const off = spot > m.baseOut ? spot - m.baseOut : 0n;
   if (off * 10_000n > spot * 200n) return null;
-  if (entry.stonfiRouter.version === "2.1-noprovision" && args.request.direction === "JETTON_TO_TON" && m.amountOut > DEDUST_TRADE_CAP_NANO) return null;
+  if (entry.stonfiRouter.version === "2.1-noprovision" && args.request.direction === "JETTON_TO_TON" && m.amountOut > DEDUST_TRADE_CAP_NANO) return "sell-cap";
   const minimumOut = dedustMinimumOut(m.amountOut, args.request.slippageBps);
   if (minimumOut === null) return null;
   return {
@@ -97,6 +104,14 @@ export function evaluateStonfiQuote(args: {
     caps: { ton: DEDUST_TRADE_CAP_TON, jettonUnits: entry.jettonCapUnits.toString() },
     quotedAtMs: args.quotedAtMs, expiresAtMs: args.quotedAtMs + QUOTE_FRESH_MS,
   };
+}
+
+/** Client/shared wrapper: a sell-cap refusal is no quote at all here, so a
+ *  quote answer naming one fails closed in checkedTradeQuote. Only the
+ *  server reads the named result, to say why. */
+export function evaluateStonfiQuote(args: Parameters<typeof evaluateStonfiQuoteResult>[0]): StonfiQuote | null {
+  const r = evaluateStonfiQuoteResult(args);
+  return r === "sell-cap" ? null : r;
 }
 
 /** Simulate cross-check: API ask must be within 10 bps of local net math

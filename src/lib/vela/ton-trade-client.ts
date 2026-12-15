@@ -26,7 +26,8 @@ import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { telegramLaunch, telegramSigningAllowed, type TelegramLaunchResult } from "@/lib/telegram/mini-app";
 import { QUOTE_FRESH_MS, dedustQuoteSanity, type DedustQuote } from "@/lib/vela/dedust-quote";
 import { evaluateStonfiQuote, type StonfiQuote } from "@/lib/vela/stonfi-quote";
-import { tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
+import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import {
   DEDUST_FACTORY, DEDUST_JETTON_ATTACH_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
   DEDUST_TRADE_CAP_TON, STONFI_BUY_GAS_NANO, STONFI_JETTON_ATTACH_NANO,
@@ -106,24 +107,50 @@ export async function fetchTradeQuote(
   request: { jettonId: TradableJettonId; direction: DedustDirection; amountIn: bigint; slippageBps: number },
   deps: { quoteApi?: QuoteApi; nowMs?: () => number } = {},
 ): Promise<TradeQuote> {
-  const raw = await (deps.quoteApi ?? quoteApiFor(tradableJetton(request.jettonId)?.venue ?? "dedust"))({
-    jettonId: request.jettonId, direction: request.direction, amountUnits: request.amountIn.toString(), slippageBps: request.slippageBps,
-  });
+  let raw: unknown;
+  try {
+    raw = await (deps.quoteApi ?? quoteApiFor(tradableJetton(request.jettonId)?.venue ?? "dedust"))({
+      jettonId: request.jettonId, direction: request.direction, amountUnits: request.amountIn.toString(), slippageBps: request.slippageBps,
+    });
+  } catch (e) {
+    // A dropped fetch is a TypeError (iOS: "Load failed"), never shown raw.
+    // A server answer is a plain Error and keeps its own words.
+    if (e instanceof TypeError) throw new Error("Couldn't get a quote — connection dropped. Nothing sent. Try again.");
+    throw e;
+  }
   return checkedTradeQuote(raw, request, deps.nowMs?.() ?? Date.now());
 }
 
-/** Both balances must cover the trade, its fixed gas and the outer fee reserve. */
-export function tradeBalanceCheck(entry: TradableJetton, direction: DedustDirection, amountIn: bigint, tonNano: bigint, jetton: UsdtWallet): void {
-  const ston = entry.venue === "stonfi";
+/**
+ * Why these balances cannot fund the trade, or null. Pure, and every figure
+ * is computed from the gas/reserve constants the signer path actually uses
+ * (STON.fi 0.31 buy / 0.30 sell, DeDust 0.25 / 0.30, plus the 0.05 outer
+ * network-fee reserve) — gas is not lowered to make a small balance fit.
+ * This is a value, not a throw, so prepare can still show the real quote
+ * as quote-only; execute re-reads balances and refuses on it before any
+ * re-quote or signing, so a tampered review object buys nothing.
+ */
+export function tradeBalanceError(entry: TradableJetton, direction: DedustDirection, amountIn: bigint, tonNano: bigint, jetton: UsdtWallet): string | null {
+  const venue = entry.venue === "stonfi" ? "STON.fi" : "DeDust";
+  const gram = (n: bigint) => `${formatTon(n.toString())} GRAM`;
   if (direction === "TON_TO_JETTON") {
-    if (tonNano < amountIn) throw new Error("Not enough GRAM for this amount.");
-    if (tonNano < amountIn + (ston ? STONFI_BUY_GAS_NANO : DEDUST_NATIVE_GAS_NANO) + TON_FEE_RESERVE_NANO)
-      throw new Error(ston ? "Leave at least 0.36 GRAM above the amount for STON.fi gas and the network fee." : "Leave at least 0.3 GRAM above the amount for DeDust gas and the network fee.");
-    return;
+    const gas = entry.venue === "stonfi" ? STONFI_BUY_GAS_NANO : DEDUST_NATIVE_GAS_NANO;
+    const total = amountIn + gas + TON_FEE_RESERVE_NANO;
+    return tonNano < total
+      ? `Not enough GRAM. You need ${gram(total)} in total (${formatTon(amountIn.toString())} trade + ${formatTon(gas.toString())} ${venue} gas + ${formatTon(TON_FEE_RESERVE_NANO.toString())} network-fee reserve); you have ${gram(tonNano)}. Nothing was sent.`
+      : null;
   }
-  if (!jetton.deployed || BigInt(jetton.units) < amountIn) throw new Error(`Not enough ${entry.symbol} for this amount.`);
-  if (tonNano < (ston ? STONFI_JETTON_ATTACH_NANO : DEDUST_JETTON_ATTACH_NANO) + TON_FEE_RESERVE_NANO)
-    throw new Error(`You need at least 0.35 GRAM for ${ston ? "STON.fi" : "DeDust"} gas and the network fee.`);
+  // Sell: name the coin shortfall and the gas shortfall together, so fixing
+  // one does not just reveal the other on the next tap.
+  const parts: string[] = [];
+  const held = jetton.deployed ? BigInt(jetton.units) : 0n;
+  if (held < amountIn)
+    parts.push(`Not enough ${entry.symbol}: you need ${formatPinnedUnits(amountIn.toString(), entry.decimals)} ${entry.symbol}; you have ${formatPinnedUnits(held.toString(), entry.decimals)} ${entry.symbol}.`);
+  const gas = entry.venue === "stonfi" ? STONFI_JETTON_ATTACH_NANO : DEDUST_JETTON_ATTACH_NANO;
+  const total = gas + TON_FEE_RESERVE_NANO;
+  if (tonNano < total)
+    parts.push(`Not enough GRAM for gas. You need ${gram(total)} in total (${formatTon(gas.toString())} ${venue} gas + ${formatTon(TON_FEE_RESERVE_NANO.toString())} network-fee reserve); you have ${gram(tonNano)}.`);
+  return parts.length ? `${parts.join(" ")} Nothing was sent.` : null;
 }
 
 /** DeDust TL-B payout#474f86cf query_id:uint64 payload:(Maybe ^Cell) (official docs). */
@@ -214,7 +241,8 @@ export function tradeConfirmation(args: {
 }
 
 export type TradeInput = { from: string; jettonId: TradableJettonId; direction: DedustDirection; amountIn: bigint; slippageBps: number };
-export type PreparedTrade = TradeInput & { quote: TradeQuote; state: TonWalletState; jetton: UsdtWallet };
+/** balanceError non-null is quote-only: the quote is real, Confirm must stay disabled. Execute never trusts this copy — it re-reads. */
+export type PreparedTrade = TradeInput & { quote: TradeQuote; state: TonWalletState; jetton: UsdtWallet; balanceError: string | null };
 export type TradeDeps = {
   api?: TonSendApi;
   quoteApi?: QuoteApi;
@@ -247,24 +275,33 @@ function checkedInput(input: TradeInput): TradableJetton {
 }
 
 async function fresh(api: TonSendApi, input: TradeInput, entry: TradableJetton) {
-  const state = (await api({ action: "state", address: input.from })) as TonWalletState;
+  let state: TonWalletState;
+  try {
+    state = (await api({ action: "state", address: input.from })) as TonWalletState;
+  } catch (e) {
+    // Dropped fetch (iOS TypeError "Load failed") in plain words; a server
+    // Error keeps its own message.
+    if (e instanceof TypeError) throw new Error("Couldn't read your GRAM balance — connection dropped. Nothing sent. Try again.");
+    throw e;
+  }
   if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't trade.");
   // Selected asset only, sequential and paced server-side (#216) — never all
   // pinned balances at once. This read also re-proves the local derivation
   // against the master before the signer derives the same wallet.
   const jetton = await fetchPinnedJettonWallet(entry.id, input.from, api);
   if (!jetton) throw new Error(`Couldn't read the ${entry.symbol} balance. Nothing was sent.`);
-  tradeBalanceCheck(entry, input.direction, input.amountIn, BigInt(state.balanceNano), jetton);
-  return { state, jetton };
+  // Frozen/unreadable above still refuse outright — no quote is shown for a
+  // wallet we could not read. A readable short balance is returned instead.
+  return { state, jetton, balanceError: tradeBalanceError(entry, input.direction, input.amountIn, BigInt(state.balanceNano), jetton) };
 }
 
-/** Fresh quote + wallet state for the review screen. Signs nothing. */
+/** Fresh quote + wallet state for the review screen. Signs nothing. The quote is fetched even when the balance is short (quote-only review); only frozen/unreadable wallets refuse before it. */
 export async function prepareDedustTrade(input: TradeInput, deps: TradeDeps = {}): Promise<PreparedTrade> {
   await assertVerifiedTelegram(deps);
   const entry = checkedInput(input);
-  const { state, jetton } = await fresh(deps.api ?? tonSendApi, input, entry);
+  const { state, jetton, balanceError } = await fresh(deps.api ?? tonSendApi, input, entry);
   const quote = await fetchTradeQuote(input, deps);
-  return { ...input, quote, state, jetton };
+  return { ...input, quote, state, jetton, balanceError };
 }
 
 export type TradeResult = { status: "confirmed"; hash: string } | { status: "failed" | "expired" | "unknown" };
@@ -288,7 +325,11 @@ export async function executeDedustTrade(
     // The reviewed quote must be the one for this exact trade, pins included.
     checkedTradeQuote(input.quote, input, null); // age is settled by the fresh re-quote below
     input.onPhase?.("signing");
-    const { state, jetton } = await fresh(api, input, entry);
+    const { state, jetton, balanceError } = await fresh(api, input, entry);
+    // The fresh re-read decides, never input.balanceError (a tampered or
+    // stale review can claim null): refuse before the seqno check, the
+    // re-quote and any signing.
+    if (balanceError) throw new Error(balanceError);
     if (state.seqno !== input.state.seqno || state.state !== input.state.state)
       throw new Error("The wallet changed since review. Nothing was sent — check activity and try again.");
     const requote = await fetchTradeQuote(input, deps);

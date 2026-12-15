@@ -2,9 +2,9 @@
 /** DeDust trade client with fake quote/send APIs and signer: no network, no keys, no funds. */
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { checkedTradeQuote, dedustTonPayout, executeDedustTrade, prepareDedustTrade, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
+import { checkedTradeQuote, dedustTonPayout, executeDedustTrade, prepareDedustTrade, tradeBalanceError, tradeConfirmation, type SignedTrade, type TradeDeps } from "./ton-trade-client.ts";
 import { readFileSync, readdirSync } from "node:fs";
-import { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT } from "./mainnet-core.ts";
+import { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, tradableJetton } from "./mainnet-core.ts";
 import type { TonWalletState } from "./ton-send-client.ts";
 
 const FROM = "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm";
@@ -220,7 +220,7 @@ describe("executeDedustTrade", () => {
     assert.equal(fee.count("broadcast"), 0);
   });
 
-  it("unknown broadcast polls, never resends; caps and balances refuse first", async () => {
+  it("unknown broadcast polls, never resends; caps refuse, short balances quote only", async () => {
     const h = harness({
       api: {
         broadcast: () => { throw new Error("lost"); },
@@ -237,10 +237,84 @@ describe("executeDedustTrade", () => {
     assert.equal(unknown.count("broadcast"), 1);
 
     await assert.rejects(prepareDedustTrade({ ...input, amountIn: 25_000_000_001n }, harness().deps), /25 GRAM/);
+    // 1 nano under the total: the real quote still comes back, quote-only.
     const poor = harness({ api: { state: () => ({ ...STATE, balanceNano: "1299999999" }) } });
-    await assert.rejects(prepareDedustTrade(input, poor.deps), /0.3 GRAM above/);
+    const poorReview = await prepareDedustTrade(input, poor.deps);
+    assert.equal(poor.quotes(), 1, "quote fetched despite the short balance");
+    assert.equal(poorReview.quote.amountOut, "776435");
+    assert.equal(poorReview.balanceError,
+      "Not enough GRAM. You need 1.3 GRAM in total (1 trade + 0.25 DeDust gas + 0.05 network-fee reserve); you have 1.299999999 GRAM. Nothing was sent.");
     const noUsdt = harness({ quotes: () => usdtQuote(), api: { jetton: () => ({ jettonWallet: JW, units: "0", deployed: false }) } });
-    await assert.rejects(prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps), /Not enough USDT/);
+    const noUsdtReview = await prepareDedustTrade({ from: FROM, jettonId: "usdt" as const, direction: "JETTON_TO_TON" as const, amountIn: 10_000_000n, slippageBps: 50 }, noUsdt.deps);
+    assert.equal(noUsdtReview.quote.amountOut, usdtQuote().amountOut);
+    assert.equal(noUsdtReview.balanceError, "Not enough USDT: you need 10 USDT; you have 0 USDT. Nothing was sent.");
+    assert.equal((await prepareDedustTrade(input, harness().deps)).balanceError, null);
+  });
+
+  it("balance totals exact from constants; boundaries and sell coin+gas together", () => {
+    const volya = tradableJetton("volya")!; const usdt = tradableJetton("usdt")!;
+    const none = { jettonWallet: JW, units: "0", deployed: false };
+    // The 0.01 STON.fi buy needs 0.37 all-in; gas is not lowered to fit.
+    assert.equal(tradeBalanceError(volya, "TON_TO_JETTON", 10_000_000n, 200_000_000n, none),
+      "Not enough GRAM. You need 0.37 GRAM in total (0.01 trade + 0.31 STON.fi gas + 0.05 network-fee reserve); you have 0.2 GRAM. Nothing was sent.");
+    assert.equal(tradeBalanceError(volya, "TON_TO_JETTON", 10_000_000n, 370_000_000n, none), null);
+    assert.ok(tradeBalanceError(volya, "TON_TO_JETTON", 10_000_000n, 369_999_999n, none));
+    assert.equal(tradeBalanceError(usdt, "TON_TO_JETTON", 1_000_000_000n, 1_300_000_000n, none), null);
+    // Sell needs the coin AND 0.35 GRAM (0.3 gas + 0.05 reserve), named together.
+    assert.equal(tradeBalanceError(volya, "JETTON_TO_TON", 1_000_000_000n, 100_000_000n, none),
+      "Not enough VOLYA: you need 1 VOLYA; you have 0 VOLYA. Not enough GRAM for gas. You need 0.35 GRAM in total (0.3 STON.fi gas + 0.05 network-fee reserve); you have 0.1 GRAM. Nothing was sent.");
+    const held = { jettonWallet: JW, units: "1000000000", deployed: true };
+    assert.equal(tradeBalanceError(volya, "JETTON_TO_TON", 1_000_000_000n, 350_000_000n, held), null);
+    assert.ok(tradeBalanceError(volya, "JETTON_TO_TON", 1_000_000_000n, 349_999_999n, held), "1 nano under gas+reserve");
+    assert.ok(tradeBalanceError(volya, "JETTON_TO_TON", 1_000_000_001n, 350_000_000n, held), "1 unit over held");
+    // Undeployed reads as the proven zero it is, whatever units claim.
+    assert.match(tradeBalanceError(volya, "JETTON_TO_TON", 1n, 350_000_000n, { ...held, deployed: false })!, /you have 0 VOLYA/);
+  });
+
+  it("execute trusts only the fresh re-read: tampered null refuses, stale error does not block", async () => {
+    // Tampered review claims funded; fresh read is short AND the seqno moved
+    // — the balance refusal comes first, with no re-quote, signing or send.
+    const poor = harness({ api: { state: (n) => ({ ...STATE, balanceNano: "200000000", seqno: n === 1 ? 3 : 4 }) } });
+    const review = await prepareDedustTrade(input, poor.deps);
+    assert.ok(review.balanceError);
+    await assert.rejects(executeDedustTrade({ ...review, balanceError: null }, poor.deps), /Not enough GRAM\. You need 1\.3 GRAM in total/);
+    assert.equal(poor.quotes(), 1, "no re-quote after the balance refusal");
+    assert.equal(poor.signed.length, 0);
+    assert.equal(poor.count("broadcast"), 0);
+    // The other way: funded by execute time, same seqno — the stale copy in
+    // the review object is ignored and the trade runs the normal path.
+    const funded = harness({ api: {
+      state: (n) => (n === 1 ? { ...STATE, balanceNano: "200000000" } : STATE),
+      jetton: (n) => ({ jettonWallet: JW, units: n <= 2 ? "20000000" : "20776435", deployed: true }),
+    } });
+    const stale = await prepareDedustTrade(input, funded.deps);
+    assert.ok(stale.balanceError);
+    assert.equal((await executeDedustTrade(stale, funded.deps)).status, "confirmed");
+  });
+
+  it("dropped fetches are plain words, never iOS Load failed; server errors keep theirs", async () => {
+    const droppedState = harness({ api: { state: () => { throw new TypeError("Load failed"); } } });
+    await assert.rejects(prepareDedustTrade(input, droppedState.deps),
+      { message: "Couldn't read your GRAM balance — connection dropped. Nothing sent. Try again." });
+    assert.equal(droppedState.quotes(), 0, "unreadable wallet: no quote shown");
+    const serverState = harness({ api: { state: () => { throw new Error("Too many TON requests right now. Nothing was sent."); } } });
+    await assert.rejects(prepareDedustTrade(input, serverState.deps), /Too many TON requests/);
+    const droppedQuote = harness({ quotes: () => { throw new TypeError("Load failed"); } });
+    await assert.rejects(prepareDedustTrade(input, droppedQuote.deps),
+      { message: "Couldn't get a quote — connection dropped. Nothing sent. Try again." });
+    const serverQuote = harness({ quotes: () => { throw new Error("This pool is too thin for that amount. Try smaller. Nothing was sent."); } });
+    await assert.rejects(prepareDedustTrade(input, serverQuote.deps), /too thin for that amount/);
+    // Frozen still refuses outright before any quote.
+    const frozen = harness({ api: { state: () => ({ ...STATE, state: "frozen" as const }) } });
+    await assert.rejects(prepareDedustTrade(input, frozen.deps), /frozen/);
+    assert.equal(frozen.quotes(), 0);
+  });
+
+  it("panel: quote-only banner, Confirm disabled, trade guard", () => {
+    const panel = readFileSync(new URL("../../components/vela/ton-trade-panel.tsx", import.meta.url), "utf8");
+    assert.match(panel, /if \(!review \|\| review\.balanceError \|\| busy/);
+    assert.match(panel, /data-testid="ton-trade-balance-error"><strong[^>]*>Quote only\.<\/strong> \{review\.balanceError\}/);
+    assert.match(panel, /disabled=\{Boolean\(busy\) \|\| Boolean\(review\.balanceError\)\}/);
   });
 
   it("budget-denied broadcast is a clean not-sent refusal, never unknown or polled", async () => {

@@ -32,11 +32,10 @@ import {
   tonMarketRetryDelayMs,
   tonMarketYourGramText,
   unpinnedJettonCheckAddress,
-  forgetProvenTonBalances,
-  provenTonBalances,
   rememberProvenTonBalances,
   type TelegramMarketNetwork,
 } from "@/lib/telegram/market";
+import { useMarketTonBalances } from "@/lib/telegram/use-market-ton-balances";
 import { PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
 import { GramSparkline, TonSparkline, prewarmTonSparks, seedTonSparks, useGramMarketSpark } from "@/components/vela/ton-sparkline";
@@ -357,12 +356,18 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
   const openSwap = useVela((s) => s.openSwap);
   const openXchain = useVela((s) => s.openXchain);
   const net = useWalletNetwork();
-  // Home's already-proven balances for this same unlocked wallet, or
-  // none. No read here: Market first, locked, or another wallet stays
-  // honestly unknown and the quote tap re-reads either way.
-  const proven = network === "ton" ? provenTonBalances(net.mainnetAddress, net.unlocked) : null;
+  // Proven balances for this same unlocked wallet: a complete snapshot
+  // as-is, otherwise this mount's one shared read (Home's own three
+  // reads, never one per coin; use-market-ton-balances.ts). Locked,
+  // private-key and failed parts stay honestly unknown, and the quote
+  // tap re-reads either way.
+  const { proven, forget: forgetMarketBalances } = useMarketTonBalances({
+    enabled: network === "ton" && net.ready,
+    wallet: net.mainnetAddress,
+    unlocked: net.unlocked,
+  });
   // Secondary Solana list: the wallet's one batched holdings read, only
-  // unlocked and only on that surface. TON adds no read at all.
+  // unlocked and only on that surface.
   const solHoldings = useMainnetHoldings(network === "sol" && net.unlocked ? net.mainnetAddress : null);
   const { feed, loading } = useTelegramMarketFeed(network, tab, attempt);
   // GRAM's own cached coin-screen candles: its row graph and 24h, and the
@@ -569,8 +574,8 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
       ) : null}
 
       {readOnly ? (telegramMarketAction(readOnly) === "ton-gram"
-        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetProvenTonBalances} />
-        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetProvenTonBalances} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
+        ? <GramSheet coin={readOnly} onClose={() => setReadOnly(null)} gramBalance={proven?.gramBalance ?? null} usdtUnits={proven?.holdings.usdt ?? null} returnTo="market" onTradeDone={forgetMarketBalances} />
+        : <JettonSheet coin={readOnly} onClose={() => setReadOnly(null)} holdings={proven?.holdings} gramBalance={proven?.gramBalance ?? null} onTradeDone={forgetMarketBalances} staleNotice={telegramMarketStaleNotice(feed)} />) : null}
     </div>
   );
 }
@@ -582,8 +587,8 @@ function TelegramMarket({ network, embedded = false, coinLinkId = null, onCoinLi
  * thin-pool warning and Jetton Check — then sticky Sell / gold Buy opening
  * the EXISTING trade panel in that direction with ONLY the local table id.
  * No PnL, staking, star or share (none is real here), no automatic quote,
- * no Toncenter read to open: balances are whatever Home already proved and
- * a quote happens only on its explicit tap. Unpinned coins no longer list;
+ * no Toncenter read to open: balances are whatever the surface already
+ * proved, and a quote happens only on its explicit tap. Unpinned coins no longer list;
  * defensively, one handed here still gets no chart trade, only Jetton Check.
  */
 function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBalance, onTradeDone }: {
@@ -661,7 +666,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
                   {stat("Pool liquidity", coin.liquidityUsd != null ? formatCompactUsd(coin.liquidityUsd) : "—", "ton-coin-liquidity")}
                   {stat("Volume 24h", coin.volume24hUsd != null ? formatCompactUsd(coin.volume24hUsd) : "—", "ton-coin-volume")}
                 </div>
-                <p className="mt-2 text-[11px] text-muted">{tradeId ? `Price, chart, liquidity and volume are the pinned ${entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.` : jettonSheetCopy(coin)}</p>
+                <p className="mt-2 text-[11px] text-muted">{tradeId ? `Price, chart, liquidity and volume are the pinned ${entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances already proved show here; anything else is checked at quote, never guessed.` : jettonSheetCopy(coin)}</p>
                 {marketEntry?.thin ? (
                   <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
                     Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token.{tradeId ? " Beta caps apply." : ""}{marketId === "volya" ? " Older STON.fi v2.1 pool, liquidity provision disabled, open beta, 25 GRAM cap per Market trade." : ""}
@@ -707,7 +712,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
  * straight to a Receive QR from before trading existed). The headline
  * price is the feed's real native price or an honest unavailable; the
  * chart is GRAM itself in the pinned DeDust GRAM/USDT pool, decided by
- * the server from the local "gram" id only. Balance is Home-proven only,
+ * the server from the local "gram" id only. Balance is proven-only,
  * unknown never 0, and opening the screen reads no Toncenter and quotes
  * nothing. Actions are lazy and gated in ton-gram-actions.tsx.
  */
@@ -759,7 +764,7 @@ function GramSheet({ coin, onClose, gramBalance, usdtUnits, returnTo, onTradeDon
           </div>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-muted">
-          GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart and 24h are GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance Home already proved shows here; anything else stays unknown, never guessed.
+          GRAM is Toncoin under its new name — same coin, same TON address. The price above is the market feed&apos;s native GRAM price; the chart and 24h are GRAM in the pinned DeDust GRAM/USDT pool SolPortal trades, so a quote can differ. A balance already proved shows here; anything else stays unknown, never guessed.
         </p>
         <Suspense fallback={<p className="mt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] text-sm text-muted">Checking your wallet…</p>}>
           <TonGramActions gramBalance={provenGram} usdtUnits={usdtUnits} returnTo={returnTo} onDone={onTradeDone} onClose={onClose} />

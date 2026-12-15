@@ -5,7 +5,8 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
-  forgetProvenTonBalances, provenTonBalances, rememberProvenTonBalances,
+  forgetProvenTonBalances, mergeTonMarketBalances, provenTonBalances, rememberProvenTonBalances,
+  tonMarketBalancesNeedRead,
   solMarketBalance, solMarketBalanceForWallet, solMarketBalanceText, SOL_HOME_MINT,
   telegramMarketCoins, tonMarketBalanceText,
 } from "./market.ts";
@@ -58,12 +59,53 @@ describe("TON Market row balances", () => {
     assert.equal(provenTonBalances("A", false), null);
     assert.equal(provenTonBalances("A", true), null);
   });
-  it("both surfaces draw the shared line; no new balance read or polling", () => {
+  it("both surfaces draw the shared line; the hook owns the one read, no polling", () => {
     const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.equal(ui.match(/<TonRowSubline /g)!.length, 2); // Market tab (See all/search) + Home preview
     assert.match(ui, /tonMarketBalanceText\(coin, unlocked \? \{ gramBalance, holdings \} : null\)/);
     assert.match(ui, /ton-market-banner-balance/);
     assert.doesNotMatch(ui, /fetchChainBalance|fetchTonJettons|fetchUsdtWallet|setInterval/);
+    assert.equal(ui.match(/useMarketTonBalances\(/g)!.length, 1, "one shared read for the Market mount");
+    assert.match(ui, /enabled: network === "ton" && net\.ready/);
+    assert.equal(ui.match(/onTradeDone=\{forgetMarketBalances\}/g)!.length, 2, "a settled trade clears module and local");
+  });
+  it("needRead: only a complete snapshot skips the read, proven zeros included", () => {
+    const complete = {
+      gramBalance: "0",
+      holdings: Object.fromEntries(MARKET_JETTONS.map((e) => [e.id, "0"])),
+    };
+    assert.equal(tonMarketBalancesNeedRead(complete), false);
+    assert.equal(tonMarketBalancesNeedRead({ ...complete, gramBalance: "0.33084157" }), false);
+    for (const proven of [null, undefined, { gramBalance: null, holdings: {} }, { gramBalance: "1", holdings: {} }])
+      assert.equal(tonMarketBalancesNeedRead(proven), true, JSON.stringify(proven));
+    for (const entry of MARKET_JETTONS) {
+      const holdings = { ...complete.holdings };
+      delete holdings[entry.id];
+      assert.equal(tonMarketBalancesNeedRead({ ...complete, holdings }), true, `missing ${entry.id}`);
+      assert.equal(tonMarketBalancesNeedRead({ ...complete, holdings: { ...complete.holdings, [entry.id]: "junk" } }), true, `junk ${entry.id}`);
+    }
+    for (const gramBalance of [null, "", "junk", "-1", "1.0000000001", "1234567890123", "1e3"])
+      assert.equal(tonMarketBalancesNeedRead({ ...complete, gramBalance }), true, String(gramBalance));
+  });
+  it("merge: fresh valid wins including 0, failures keep base, pins only, nothing made up", () => {
+    const base = { gramBalance: "2.5", holdings: { usdt: "7", fish: "9", dogs: "3" } };
+    // A coin spent since Home read it must not keep Home's old digits.
+    assert.deepEqual(mergeTonMarketBalances(base, { gramBalance: "0", holdings: { fish: "0", usdt: "0" } }),
+      { gramBalance: "0", holdings: { usdt: "0", dogs: "3", fish: "0" } });
+    // Failed, missing and junk fresh parts keep the proven base part.
+    assert.deepEqual(mergeTonMarketBalances(base, { gramBalance: null, holdings: { fish: "junk" } }),
+      { gramBalance: "2.5", holdings: { usdt: "7", dogs: "3", fish: "9" } });
+    assert.deepEqual(mergeTonMarketBalances(base, null), { gramBalance: "2.5", holdings: { usdt: "7", dogs: "3", fish: "9" } });
+    // Neither side proved it: missing, never a manufactured zero.
+    assert.deepEqual(mergeTonMarketBalances(null, null), { gramBalance: null, holdings: {} });
+    assert.deepEqual(mergeTonMarketBalances(null, { gramBalance: "junk", holdings: { fish: "-1" } }), { gramBalance: null, holdings: {} });
+    // Only MARKET_JETTONS ids survive; units normalise; junk base drops.
+    assert.deepEqual(
+      mergeTonMarketBalances({ gramBalance: "junk", holdings: { dogs: "junk" } },
+        { holdings: { fish: "0007", bogus: "9", gram: "9" } as never }),
+      { gramBalance: null, holdings: { fish: "7" } });
+    assert.deepEqual(mergeTonMarketBalances(null, { gramBalance: "0.000000001", holdings: { volya: "0" } }),
+      { gramBalance: "0.000000001", holdings: { volya: "0" } });
   });
   it("Solana list: one batched holdings read, exact mint summed, absent zero, failed dash", () => {
     const coin = { network: "sol" as const, address: "MintA", symbol: "AAA" };
