@@ -18,7 +18,7 @@
  */
 import { USDT_DECIMALS, USDT_MASTER, USDT_SEND_CAP_UNITS, USDT_WALLET_CODE_HASH } from "./ton-jetton.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
-import { DISPLAY_ONLY_JETTONS, TRADABLE_JETTONS, type TradableJettonId } from "./mainnet-core.ts";
+import { TRADABLE_JETTONS, type TradableJettonId } from "./mainnet-core.ts";
 
 export type PinnedJetton = {
   /** Stable local id; server code accepts this, never an arbitrary master. */
@@ -99,6 +99,11 @@ const TRADABLE_PROVENANCE: Record<Exclude<TradableJettonId, "usdt">, { sources: 
     "Wallet code byte-identical to NOT/DOGS library cell; status4 router + 2 undeployed get_wallet_address vectors (stonfi.test.ts)",
     "Gaps, plainly: mintable=true, admin addr_none (not bytecode proof); tax/freeze/upgrade unknown; thin/volatile; not safe or audited",
   ] },
+  volya: { tonAssetsCommit: null, sources: [
+    "Official volya.world prints this exact master (rechecked 2026-12-15); mintable=false, admin addr_none, 9 decimals",
+    "Exact STON.fi CP pool/router/wallets, lp20+protocol10, coins-owner-master-bit0 wallet vectors (2026-12-15)",
+    "Gaps, plainly: unpublished router v2.1 noprovision, LP disabled, SDK withdrawal-recommended; custom wallet unaudited; thin meme, Durov branding is not Telegram endorsement; no SolPortal fill yet; not safe or audited",
+  ] },
 };
 
 export const PINNED_JETTONS: readonly PinnedJetton[] = [
@@ -134,18 +139,8 @@ export const PINNED_JETTONS: readonly PinnedJetton[] = [
     sendCapUnits: null,
     sources: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].sources,
     tonAssetsCommit: TRADABLE_PROVENANCE[e.id as Exclude<TradableJettonId, "usdt">].tonAssetsCommit,
-    onChainCheckDate: "2026-12-13",
+    onChainCheckDate: e.id === "volya" ? "2026-12-15" : "2026-12-13",
     codeHash: e.walletCodeHash,
-  })),
-  ...DISPLAY_ONLY_JETTONS.map((e) => ({
-    id: e.id, master: e.master, decimals: e.decimals, symbol: e.symbol, name: e.name,
-    status: "read-only" as const, sendCapUnits: null,
-    sources: [
-      "Official volya.world prints this exact master (rechecked 2026-12-15); TonAPI whitelist, 9 decimals, mintable=false",
-      "On-chain STON.fi constant-product pool, unlocked, exact router/wallets, lp20+protocol10 (2026-12-15)",
-      "Gaps, plainly: router v2.1 not in proved v2.2 signing lane, display only; thin meme pool, Durov branding is not Telegram endorsement; not safe or audited",
-    ],
-    tonAssetsCommit: null, onChainCheckDate: "2026-12-15", codeHash: null,
   })),
 ];
 

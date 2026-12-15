@@ -428,7 +428,7 @@ export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67"
 export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
 
 export type DedustDirection = "TON_TO_JETTON" | "JETTON_TO_TON";
-export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda" | "major" | "storm" | "px";
+export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda" | "major" | "storm" | "px" | "volya";
 
 type TradableJettonBase = {
   id: TradableJettonId;
@@ -453,8 +453,12 @@ type TradableJettonBase = {
 /** Venue is part of the pin: a STON.fi entry has no jettonVault to fake, and
  *  a DeDust entry has no router. Doors below narrow; cross-venue ids refuse. */
 export type DedustJetton = TradableJettonBase & { venue: "dedust"; jettonVault: string };
+export type StonfiRouterPin =
+  | { version: "2.2"; major: 2; minor: 2 }
+  | { version: "2.1-noprovision"; major: 2; minor: 1; routerCodeHash: string; poolCodeHash: string };
 export type StonfiJetton = TradableJettonBase & {
   venue: "stonfi";
+  stonfiRouter: StonfiRouterPin;
   router: string;
   /** Router's pTON wallet (GRAM side) and coin wallet, from get_pool_data. */
   routerPtonWallet: string;
@@ -504,6 +508,11 @@ const BEB068_WALLET_CODE = {
 const A760_WALLET_CODE = {
   hex: "b5ee9c7241021201000334000114ff00f4a413f4bcf2c80b0102016202110202cc03060201d4040500c30831c02497c138007434c0c05c6c2544d7c0fc02f83e903e900c7e800c5c75c87e800c7e800c1cea6d0000b4c7e08403e29fa954882ea54c4d167c0238208405e3514654882ea58c511100fc02780d60841657c1ef2ea4d67c02b817c12103fcbc2000113e910c1c2ebcb85360020148070e020120080a01f100f4cffe803e90087c007b51343e803e903e90350c144da8548ab1c17cb8b04a30bffcb8b0950d109c150804d50500f214013e809633c58073c5b33248b232c044bd003d0032c032483e401c1d3232c0b281f2fff274013e903d010c7e800835d270803cb8b11de0063232c1540233c59c3e8085f2dac4f3200900ae8210178d4519c8cb1f19cb3f5007fa0222cf165006cf1625fa025003cf16c95005cc2391729171e25008a813a08208e4e1c0aa008208989680a0a014bcf2e2c504c98040fb001023c85004fa0258cf1601cf16ccc9ed5403f73b51343e803e903e90350c0234cffe80145468017e903e9014d6f1c1551cdb5c150804d50500f214013e809633c58073c5b33248b232c044bd003d0032c0327e401c1d3232c0b281f2fff274140371c1472c7cb8b0c2be80146a2860822625a020822625a004ad8228608239387028062849f8c3c975c2c070c008e00b0c0d00705279a018a182107362d09cc8cb1f5230cb3f58fa025007cf165007cf16c9718010c8cb0524cf165006fa0215cb6a14ccc971fb0010241023000e10491038375f040076c200b08e218210d53276db708010c8cb055008cf165004fa0216cb6a12cb1f12cb3fc972fb0093356c21e203c85004fa0258cf1601cf16ccc9ed540201200f1000db3b51343e803e903e90350c01f4cffe803e900c145468549271c17cb8b049f0bffcb8b0a0823938702a8005a805af3cb8b0e0841ef765f7b232c7c572cfd400fe8088b3c58073c5b25c60063232c14933c59c3e80b2dab33260103ec01004f214013e809633c58073c5b3327b55200083200835c87b51343e803e903e90350c0134c7e08405e3514654882ea0841ef765f784ee84ac7cb8b174cfcc7e800c04e81408f214013e809633c58073c5b3327b5520001ba0f605da89a1f401f481f481a861f0a7d84b",
   hash: "a760d629d5343e76d045017d9dc216fc8a307a8377815feb2b0a5c490e733486",
+} as const;
+
+const VOLYA_WALLET_CODE = {
+  hex: "b5ee9c7241021b010004d1000114ff00f4a413f4bcf2c80b0102016202180202ca0307020120040601f3d0831c02497c138007434c0c05c6c2544d7c0fc09b83e903e900c7e800c5c75c87e800c7e800c1cea6d0000b4c7c8608403e29fa96ea54c4d167c083808608405e351466ea58c511100fc08780d4820841657c1ef2ea50c167c08b80820841d0acdb62ea50c167c08f80820843c3f542eeea50c167c09381b0ca0500208210b964422dba92f025e030840ff2f00013a37d2218385d7970a6c0020162081302012009100201200a0c01f700f4cffe803e90087c05bb51343e803e903e9034c00c083cb8b2948ab1c17cb8b05449684830bffcb8b0be0a95094c1c15140851503214013e809633c58073c5b2c03248b232c044bd003d0032c032483e401c1d3232c0b281f2fff274013e903d010c7e800835d270803cb8b11de0063232c1540233c59c3e8085e00b00b8cb6b13cc8210178d4519c8cb1f19cb3f5007fa0222cf165006cf1625fa025003cf16c95005cc2391729171e25008a813a08208e4e1c0aa008208989680a0a014bcf2e2c504c98040fb004303c85004fa0258cf1601cf16cb00c9ed5403f73b51343e803e903e9034c00c0234cffe80145468017e903e9014d6f1c17e0a9519201c15140851503214013e809633c58073c5b2c03248b232c044bd003d0032c0327e401c1d3232c0b281f2fff274140371c154b02c7cb8b0fe80146e6860822625a020822625a004ad822860823938702806684a38c3c935c2c0600d0e0f0070528aa019a182107362d09cc8cb1f5240cb3f5003fa0221cf165009cf16c9718010c8cb0526cf165008fa0217cb6a16ccc971fb001046104500083a373730009ec30027c200b08e228210d53276db708010c8cb055007cf165008fa0215cb6a16cb1f13cb3fc972fb001393303334e2049766c705927134de93317134e25502c85004fa0258cf1601cf16cb00c9ed54020120111200ef3b51343e803e903e9034c00c01f4cffe803e903d010c1458a84abcb8b29496b1c17cb8b04a30bffcb8b0a0823938702a8005e805ef3cb8b0e0841ef765f7b232c7f2cfd4017e808873c59400f3c5bd00325c60063232c14933c59c3e80b2dab33260103ec01004f214013e809633c58073c5b2c0327b552000e73b51343e803e903e9034c00c01f4cffe803e803d010c1458a85496b1c17cb8b04a30bffcb8b0a0823938702a8005e805ef3cb8b0e0842df9daff7232c7f2cfd4017e809400fe8088b3c5bd00325c60063232c14933c59c3e80b2dab33260103ec01004f214013e809633c58073c5b2c0327b55200201201417020120151600a13b51343e803e903e9034c00c0cc1b4cfcc1485b1c17cb8b060823938702a8004e804ef3cb8b0c07cb4b2e08401ab85cfb232c7c4b2cfc073c5b25c60063232c15400f3c59c3e8084b2dab33260103ec020004d3b51343e803e903e9034c00c0c148131c17cb8b0d61c7214013e809633c58073c5b2c0327b552000e548020d721ed44d0fa00fa40fa40d3003004d31fd33f228210178d4519ba2382107bdd97debab1038210b7e76bfdba13b18e1a01fa003014a054122105c85004fa0258cf1601cf16cb00c9ed549410356c41e28210d53276db708010c8cb055004cf1623fa0213cb6a12cb1fcb3fc98040fb008020148191a0021b9a5aed44d0fa00fa40fa40d300306c3180023bbb02ed44d0fa00fa40fa40d3003030f82a8acc9b69b",
+  hash: "a46ef8746f4ea669c2ce9455be129b693cd1c638cb021faaac58c7df01e0a163",
 } as const;
 
 export const TRADABLE_JETTONS: readonly TradableJetton[] = [
@@ -592,7 +601,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "major", symbol: "MAJOR", name: "Major",
     master: "EQCuPm01HldiduQ55xaBF_1kaW_WAUy5DHey8suqzU_MAJOR", decimals: 9,
     pool: "EQCItmol3T2MxI476jbvQa01EDqmBRIZ3xP_FtGdQewuWVUk",
-    venue: "stonfi", router: "EQCDT9dCT52pdfsLNW0e6qP5T3cgq7M4Ug72zkGYgP17tsWD",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQCDT9dCT52pdfsLNW0e6qP5T3cgq7M4Ug72zkGYgP17tsWD",
     routerPtonWallet: "EQCCgTcJEugMCmQjJDJLTFlu56od9fJDfkTSNv4QEGpHihJx",
     routerJettonWallet: "EQCd3HcOX3HiBEAyn71uylPYoRLX-qRF5AQD6Pk8jIYDcGG8",
     lpFeeBps: 70, protocolFeeBps: 30,
@@ -604,7 +613,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "storm", symbol: "STORM", name: "STORM",
     master: "EQBsosmcZrD6FHijA7qWGLw5wo_aH8UN435hi935jJ_STORM", decimals: 9,
     pool: "EQB95X5u5B7pfri4rtiB4yDkiMh2fssW_2iEOEFKfLmAeqVo",
-    venue: "stonfi", router: "EQByADL5Ra2dldrMSBctgfSm2X2W1P61NVW2RYDb8eJNJGx6",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQByADL5Ra2dldrMSBctgfSm2X2W1P61NVW2RYDb8eJNJGx6",
     routerPtonWallet: "EQBzIe_KYGrezmSS3ua9buM0P8vzEnMFDrsv1prFnwP43hFk",
     routerJettonWallet: "EQBhsmeKXUwtseJDgth1QpZiVg0p0ZiOoxFHzN2g-ywlO0u1",
     lpFeeBps: 20, protocolFeeBps: 10,
@@ -616,7 +625,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     id: "px", symbol: "PX", name: "Not Pixel",
     master: "EQB420yQsZobGcy0VYDfSKHpG2QQlw-j1f_tPu1J488I__PX", decimals: 9,
     pool: "EQAOkcLROvIMcaXNnp4mE7x9u1eEOJoTrebPBK-UHPTlZbCe",
-    venue: "stonfi", router: "EQADEFMTMnC-gu5v2U0ZY8AYaGhAOk9TcECg1TOquAW3r-IE",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQADEFMTMnC-gu5v2U0ZY8AYaGhAOk9TcECg1TOquAW3r-IE",
     routerPtonWallet: "EQACuz151snlY46PKdUOkyiCf0zzcxMsN6XmKQkSKZjkvyFH",
     routerJettonWallet: "EQCD9h3nwvP4vZYL0nx2bhlEnRaxRCjaOwKMiDwymBpZWSKi",
     lpFeeBps: 70, protocolFeeBps: 30,
@@ -624,30 +633,30 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
     walletLayout: "status4", thin: true,
   },
+  {
+    id: "volya", symbol: "VOLYA", name: "VOLYA",
+    master: "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", decimals: 9,
+    pool: "EQA6iSEwPMemyd2I3QNnLU2dHUNdW_7Y3wrQ3YKVUEIwscrP",
+    venue: "stonfi", stonfiRouter: { version: "2.1-noprovision", major: 2, minor: 1, routerCodeHash: "9d9e2cab335405d29758ba0145e3fc0b80ef24fa4f54f3ee4e88e6e5ba99062a", poolCodeHash: "cf5d0b99fa704e7cf2c9d50a8ff8b8bc7ce0b8a74e414b9c279ac544e7aade05" },
+    router: "EQDTb1w1TCohFqnNcyPrrbbBJQdAwwPn8DbCoaSUd0S5T4fB",
+    routerPtonWallet: "EQDTN22aBi-Pa_GyDWi8wBuVUxLhOwfAklgN5-bbTk87-uBh",
+    routerJettonWallet: "EQC6zKZEwHrI6Jq1gHX9BRlERCxkMZI6DZEJiuKpOW02ifbB",
+    lpFeeBps: 20, protocolFeeBps: 10,
+    jettonCapUnits: 1200000000000000n, jettonCapText: "1,200,000", capReviewDate: "2026-12-15",
+    walletCodeHex: VOLYA_WALLET_CODE.hex, walletCodeHash: VOLYA_WALLET_CODE.hash,
+    walletLayout: "coins-owner-master-bit0", thin: true,
+  },
 ];
 
-/**
- * Display-only Market pins: exact contract+pool for graph/prices/balance/
- * Jetton Check, deliberately NOT in TRADABLE_JETTONS, so no quote, signer,
- * send or TON Connect path can resolve them. VOLYA (2026-12-15): official
- * volya.world contract; on-chain pool constant_product, unlocked, router
- * EQDTb1w1TCohFqnNcyPrrbbBJQdAwwPn8DbCoaSUd0S5T4fB, coin wallet
- * EQC6zKZEwHrI6Jq1gHX9BRlERCxkMZI6DZEJiuKpOW02ifbB, pTON wallet
- * EQDTN22aBi-Pa_GyDWi8wBuVUxLhOwfAklgN5-bbTk87-uBh, lp20+protocol10,
- * reserves 136,313,304.936493646 VOLYA / 2,651.486179858 GRAM; 9 decimals,
- * TonAPI whitelist, mintable=false, 507 holders. Blocker, plainly: STON.fi
- * simulate names router major 2 / minor 1, while the proved signing lane
- * accepts v2.2 only. No Buy/Sell until v2.1 is separately proved.
- */
-export type DisplayOnlyJetton = { id: "volya"; symbol: string; name: string; master: string; decimals: number; pool: string; venue: "display-only"; thin: true };
-export const DISPLAY_ONLY_JETTONS: readonly DisplayOnlyJetton[] = [{
-  id: "volya", symbol: "VOLYA", name: "VOLYA",
-  master: "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", decimals: 9,
-  pool: "EQA6iSEwPMemyd2I3QNnLU2dHUNdW_7Y3wrQ3YKVUEIwscrP", venue: "display-only", thin: true,
-}];
-export type MarketJetton = TradableJetton | DisplayOnlyJetton;
+/** VOLYA (2026-12-15): official volya.world contract, exact STON.fi CP pool.
+ * SDK swap cells are inherited v2.1 and live buy/sell/referral vectors filled,
+ * but router is unpublished 2.1 noprovision, LP/pool creation disabled, and
+ * official SDK recommends v2.1 only for withdrawals. Exact code hashes and
+ * version are rechecked fresh per quote; custom wallet unaudited; no SolPortal
+ * fill yet. Thin meme, not safe or audited. */
+export type MarketJetton = TradableJetton;
 export type MarketJettonId = MarketJetton["id"];
-export const MARKET_JETTONS: readonly MarketJetton[] = [...TRADABLE_JETTONS, ...DISPLAY_ONLY_JETTONS];
+export const MARKET_JETTONS: readonly MarketJetton[] = TRADABLE_JETTONS;
 export function marketJetton(id: unknown): MarketJetton | null {
   return typeof id === "string" ? MARKET_JETTONS.find((e) => e.id === id) ?? null : null;
 }

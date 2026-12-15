@@ -29,11 +29,11 @@ const DEDUST_ENTRIES = TRADABLE_JETTONS.filter((e) => e.venue === "dedust") as D
 const DUMMY = "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j";
 
 describe("tradable table and derivation", () => {
-  it("eleven ids only (2026-12-13 STON.fi venue change adds major/storm/px); USDT byte-identical to #214/#215; registry cannot drift", () => {
-    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px"]);
+  it("twelve ids only (VOLYA v2.1 2026-12-15); USDT byte-identical to #214/#215; registry cannot drift", () => {
+    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px", "volya"]);
     // Existing three keep status4; the five are standard-code-ref, thin,
     // with the exact researched caps and two shared code cells.
-    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.walletLayout), ["status4", "status4", "status4", ...Array(5).fill("standard-code-ref"), "status4", "status4", "status4"]);
+    assert.deepEqual(TRADABLE_JETTONS.map((e) => e.walletLayout), ["status4", "status4", "status4", ...Array(5).fill("standard-code-ref"), "status4", "status4", "status4", "coins-owner-master-bit0"]);
     assert.ok(NEW.every((e) => e.thin && e.decimals === 9));
     assert.deepEqual(NEW.map((e) => e.jettonCapUnits), [8000000000000000000n, 1000000000000n, 7000000000000n, 200000000000000n, 45000000000000n]);
     assert.equal(NEW[0]!.walletCodeHex, NEW[1]!.walletCodeHex); assert.equal(NEW[0]!.walletCodeHex, NEW[3]!.walletCodeHex);
@@ -477,7 +477,7 @@ describe("client, balance action, market", () => {
     assert.ok(4 * home <= perIp.limit, "four uncached cold Homes fit one per-IP minute");
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
-    // Twelve pins (VOLYA display-only included), same cold Home: history stays three coins and holdings
+    // Twelve pins (VOLYA included), same cold Home: history stays three coins and holdings
     // ride the wallets answer. 
     assert.equal(PINNED_JETTONS.length, 12);
     assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
@@ -493,7 +493,7 @@ describe("client, balance action, market", () => {
       ["../telegram/ton-balance-history.server.ts", ["balanceGraphDay", "balanceGraph"]],
       ["./ton-send.server.ts", ["state", "fee", "broadcast", "confirm", "jettonWallet", "retry"]],
       ["./dedust-quote.server.ts", ["dedustQuoteWarm", "dedustQuoteCold", "retry"]],
-      ["./stonfi-quote.server.ts", ["stonfiQuote", "retry"]],
+      ["./stonfi-quote.server.ts", ["stonfiQuote", "stonfiQuoteV21", "retry"]],
       ["./ton-xray.server.ts", ["tonXrayCore", "tonXrayActivity"]],
       ["./ton-gift-check.server.ts", ["giftCheck"]],
     ] as const) {
