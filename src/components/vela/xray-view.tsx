@@ -82,18 +82,6 @@ function isGraded(report: ScanResult): report is GradedResult {
 
 const LOGO_SRC = "/icons/icon-512.png";
 
-const SCAN_LINES = [
-  "Resolving wallet on Solana mainnet…",
-  "Reading SPL and Token-2022 accounts…",
-  "Checking token approvals for delegates…",
-  "Looking up token metadata and prices…",
-  "Flagging spam and phishing lures…",
-  "Finding empty accounts holding rent…",
-  "Looking for forgotten stake and unstake tickets…",
-  `Reading the last ${XRAY_FEE_TX_LIMIT} transactions for fees…`,
-  "Grading the wallet…",
-];
-
 function fmtDate(ms: number): string {
   return new Date(ms).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 }
@@ -265,7 +253,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
             <div className="relative mx-auto size-[104px] sm:size-28">
               <span className="xray-halo absolute -inset-10 rounded-full" aria-hidden />
               <img
-                src="/more-art/xray.webp"
+                src="/more-art/xray-dragon.svg"
                 alt=""
                 width={192}
                 height={192}
@@ -453,7 +441,7 @@ function Explainer({ onStart }: { onStart: () => void }) {
       <section className="xray-glass xray-cta-panel relative overflow-hidden rounded-[2rem] px-6 py-10 text-center sm:px-12 sm:py-14" aria-labelledby="cta-heading">
         <div className="xray-hero-glow pointer-events-none absolute inset-0" aria-hidden />
         <div className="relative">
-          <Emblem src="/more-art/xray.webp" className="mx-auto size-[72px]" />
+          <Emblem src="/more-art/xray-dragon.svg" className="mx-auto size-[72px]" />
           <h2 id="cta-heading" className="mt-5 text-[28px] leading-tight font-semibold tracking-[-0.02em] text-balance sm:text-4xl">
             Check a wallet <span className="xray-gold-text">before you trust it</span>
           </h2>
@@ -475,41 +463,54 @@ function Explainer({ onStart }: { onStart: () => void }) {
 
 // ---------- loading ----------
 
+/** Decorative dragon-fire loading scene. The request controls when it disappears: no timer,
+ * percentage or staged line pretends to know server progress. Art fails soft to the dark card. */
+function DragonFire() {
+  const [failed, setFailed] = useState(false);
+  const [fireFailed, setFireFailed] = useState(false);
+  return (
+    <div className="xray-dragon relative aspect-[1000/558] w-full max-w-md overflow-hidden rounded-2xl border border-accent/25 bg-[#070504]" aria-hidden>
+      {!failed ? (
+        <img
+          src="/banners/xray-dragon.svg"
+          alt=""
+          width={1000}
+          height={558}
+          decoding="async"
+          onError={() => setFailed(true)}
+          ref={(node) => {
+            if (node?.complete && node.currentSrc && node.naturalWidth === 0) setFailed(true);
+          }}
+          className="absolute inset-0 size-full object-cover"
+        />
+      ) : null}
+      {!fireFailed ? (
+        <>
+          <img src="/brand/xray-dragon-fire.svg" alt="" width={760} height={281} decoding="async" onError={() => setFireFailed(true)} className="xray-fire xray-fire--outer" />
+          <img src="/brand/xray-dragon-fire.svg" alt="" width={760} height={281} decoding="async" onError={() => setFireFailed(true)} className="xray-fire xray-fire--core" />
+        </>
+      ) : null}
+      <span className="xray-dragon-glow absolute inset-0" />
+    </div>
+  );
+}
+
 function ScanningState() {
-  const [line, setLine] = useState(0);
   const [seconds, setSeconds] = useState(0);
   useEffect(() => {
-    const a = window.setInterval(() => setLine((n) => Math.min(n + 1, SCAN_LINES.length - 1)), 2600);
-    const b = window.setInterval(() => setSeconds((n) => n + 1), 1000);
-    return () => {
-      window.clearInterval(a);
-      window.clearInterval(b);
-    };
+    const timer = window.setInterval(() => setSeconds((n) => n + 1), 1000);
+    return () => window.clearInterval(timer);
   }, []);
   return (
-    <section className="xray-fade-up mx-auto mt-12 w-full max-w-2xl px-5" aria-live="polite" aria-busy="true">
+    <section className="xray-fade-up mx-auto mt-12 w-full max-w-2xl px-5" role="status" aria-live="polite" aria-busy="true">
       <div className="xray-glass overflow-hidden rounded-card p-6 sm:p-8">
         <div className="flex flex-col items-center text-center">
-          <div className="relative size-40">
-            <span className="absolute inset-0 rounded-full border border-accent/20" />
-            <span className="absolute inset-5 rounded-full border border-accent/15" />
-            <span className="absolute inset-10 rounded-full border border-accent/10" />
-            <span className="xray-ping absolute inset-0 rounded-full border border-accent/40" />
-            <span className="xray-radar-sweep absolute inset-0 rounded-full" />
-            <span className="absolute inset-0 grid place-items-center">
-              <Logo className="size-14 shadow-[0_0_30px_rgba(224,184,106,0.35)]" />
-            </span>
-          </div>
+          <DragonFire />
           <p className="mt-6 text-lg font-semibold tracking-tight">Scanning wallet</p>
-          <p key={line} className="xray-fade-up mt-1 min-h-5 text-sm text-muted">
-            {SCAN_LINES[line]}
-          </p>
-          <div className="mt-5 h-1.5 w-full max-w-xs overflow-hidden rounded-full bg-white/[0.06]">
-            <div className="xray-progress h-full rounded-full bg-gradient-to-r from-accent/60 to-accent" />
-          </div>
-          <p className="mt-2 font-mono text-xs text-muted/70 tabular-nums">{seconds}s · usually 15–25s</p>
+          <p className="mt-1 text-sm text-muted">Reading public on-chain data…</p>
+          <p className="mt-2 font-mono text-xs text-muted/70 tabular-nums" aria-hidden>{seconds}s · usually 15–25s</p>
         </div>
-        <div className="mt-8 grid gap-3 sm:grid-cols-3">
+        <div className="mt-8 grid gap-3 sm:grid-cols-3" aria-hidden>
           {[0, 1, 2].map((i) => (
             <div key={i} className="rounded-2xl border border-white/[0.06] p-4">
               <div className="xray-shimmer size-9 rounded-xl" />

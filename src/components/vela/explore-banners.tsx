@@ -40,7 +40,7 @@ function useHomeBanners(): Banner[] {
       title: "X-ray any wallet",
       body: "See dust, spam and locked SOL.",
       cta: "Open X-ray",
-      image: "/banners/xray.webp",
+      image: "/banners/xray-dragon.svg",
       go: () => window.location.assign("/xray"),
     },
     {
@@ -60,7 +60,7 @@ function useBanners(): Banner[] {
   // Tools first (Joe, 2026-12-14). Buy SOL is not live on mainnet, so it
   // does not headline Explore with a test-mode amount.
   return [
-    { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray.webp", go: () => window.location.assign("/xray") },
+    { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray-dragon.svg", go: () => window.location.assign("/xray") },
     { id: "token-check", kicker: "Before you swap", title: "Check any token", body: "See the Trap Map first.", cta: "Open Token Check", image: "/banners/token-check.webp", go: () => window.location.assign("/token-check") },
     { id: "incinerate", kicker: "1 tap", title: "Turn dead coins into SOL", body: "Burn dust, close accounts.", cta: "Clean up", image: "/banners/incinerate.webp", go: () => { setTab("home"); window.setTimeout(() => document.getElementById("incinerator")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } },
     { id: "radar", kicker: "Survival Radar", title: "How many pools survive?", body: "A labelled CoinGecko sample.", cta: "Open Radar", image: "/more-art/survival-radar.svg", go: () => window.location.assign("/survival-radar") },

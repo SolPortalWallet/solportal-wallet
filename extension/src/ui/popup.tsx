@@ -264,7 +264,7 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       <div className="tools" aria-label="Tools">
         <p className="engraved">Tools</p>
         <a className="promo" href={xrayUrl(state.address)} target="_blank" rel="noreferrer" data-testid="tool-xray">
-          <img src="/banners/xray.webp" alt="" />
+          <img src="/banners/xray-dragon.svg" alt="" />
           <span className="promo-text">
             <span className="promo-kicker">Free scan</span>
             <span className="promo-title">Wallet X-ray</span>
