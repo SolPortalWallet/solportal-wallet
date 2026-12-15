@@ -17,6 +17,24 @@ export type MarketNetworkInfo = {
 
 export const ALL_NETWORK = "all";
 
+/**
+ * Web Market opens on Solana every mount (Joe, 2026-12-15): Solana is the
+ * main ecosystem, All networks and the rest stay one tap away in the picker.
+ * Switching is session-only — no stored choice is read or written, so an old
+ * saved All/other value can never win the next open. Telegram has its own
+ * GRAM/TON-first Market and does not use this default.
+ */
+export const DEFAULT_MARKET_NETWORK = "sol";
+
+/**
+ * A feed may only render under the exact network and tab it was fetched for.
+ * Previous-network rows staying visible during a switch would label one
+ * chain's coins as another's, so identity mismatch means no rows.
+ */
+export function marketFeedMatches(feed: { network: string; tab: string } | null, network: string, tab: string): boolean {
+  return feed !== null && feed.network === network && feed.tab === tab;
+}
+
 /** Pinned order: All, then the chains the wallet already speaks, then anything Instaswap adds. */
 export const PINNED_NETWORKS: MarketNetworkInfo[] = [
   { id: ALL_NETWORK, name: "All networks", icon: "/networks/all.svg", gecko: null, dex: null },

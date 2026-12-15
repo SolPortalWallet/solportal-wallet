@@ -4,15 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ChevronDown, Search, ShieldCheck, X } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
 import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
-import { ALL_NETWORK, PINNED_NETWORKS, isNetworkId, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
+import { ALL_NETWORK, PINNED_NETWORKS, marketFeedMatches, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
 import { useLivePrices } from "@/lib/vela/use-live";
 import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
-
-const STORAGE_KEY = "solportal.market-network";
 
 type BoardTab = MarketTab | "watchlist";
 
@@ -46,6 +44,9 @@ const LOCAL_COIN: Partial<Record<string, string>> = {
 };
 
 type Feed = {
+  /** Exact network/tab this feed was fetched for; rows render only on a match. */
+  network: string;
+  tab: string;
   coins: MarketCoin[];
   networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
   unavailable: boolean;
@@ -92,32 +93,31 @@ export function MarketBoard({
   const [picker, setPicker] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  useEffect(() => {
-    try {
-      const saved = localStorage.getItem(STORAGE_KEY);
-      if (saved && isNetworkId(saved) && saved !== network && PINNED_NETWORKS.some((item) => item.id === saved)) onNetwork(saved);
-    } catch {
-      // Private mode: stay on All networks.
-    }
-    // Load the remembered network once. `onNetwork` is a setState from the parent.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
+  // No remembered network: the parent opens Solana every mount and switching
+  // here is session-only, so a stored All/other choice can never win.
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
     void fetch(`/api/market-coins?network=${encodeURIComponent(network)}&tab=${feedTab}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : null))
       .then((body: Feed | null) => {
-        if (!body || !Array.isArray(body.coins)) {
-          setFeed({ coins: [], networks: [], unavailable: true });
+        // A body for another network or tab is refused, never relabelled.
+        if (!body || !Array.isArray(body.coins) || !marketFeedMatches(body, network, feedTab)) {
+          // Keep only the picker list, so an extra network keeps its own name.
+          setFeed((prev) => ({ network, tab: feedTab, coins: [], networks: prev?.networks ?? [], unavailable: true }));
           return;
         }
-        setFeed({ coins: body.coins, networks: body.networks ?? [], unavailable: Boolean(body.unavailable) });
+        setFeed((prev) => ({
+          network,
+          tab: feedTab,
+          coins: body.coins,
+          networks: Array.isArray(body.networks) && body.networks.some((item) => item.id === network) ? body.networks : prev?.networks?.length ? prev.networks : Array.isArray(body.networks) ? body.networks : [],
+          unavailable: Boolean(body.unavailable),
+        }));
       })
       .catch((err: unknown) => {
         if (err instanceof DOMException && err.name === "AbortError") return;
-        setFeed({ coins: [], networks: [], unavailable: true });
+        setFeed((prev) => ({ network, tab: feedTab, coins: [], networks: prev?.networks ?? [], unavailable: true }));
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -125,6 +125,9 @@ export function MarketBoard({
     return () => controller.abort();
   }, [network, feedTab, attempt]);
 
+  // Rows only from the feed fetched for this exact network and tab; the
+  // picker list itself may carry over so extra networks stay reachable.
+  const currentFeed = marketFeedMatches(feed, network, feedTab) ? feed : null;
   const networks = feed?.networks?.length ? feed.networks : PINNED_NETWORKS;
   const current = networks.find((item) => item.id === network) ?? PINNED_NETWORKS[0]!;
   const watched = useMemo(
@@ -135,8 +138,8 @@ export function MarketBoard({
   const live = useLivePrices(tab === "watchlist" ? watchedSolMints : [], 30_000);
   const watchRows = useMemo(() => watched.map((item) => coinFromWatchItem(item, live[item.mint] ?? null)), [watched, live]);
   const sorted = useMemo(
-    () => (tab === "watchlist" ? (sort === "popularity" ? watchRows : sortMarketCoins(watchRows, sort, range)) : sortMarketCoins(feed?.coins ?? [], sort, range)),
-    [tab, watchRows, feed, sort, range],
+    () => (tab === "watchlist" ? (sort === "popularity" ? watchRows : sortMarketCoins(watchRows, sort, range)) : sortMarketCoins(currentFeed?.coins ?? [], sort, range)),
+    [tab, watchRows, currentFeed, sort, range],
   );
   // Local filter over the loaded rows only; the pill itself never fetches.
   const rows = useMemo(() => filterMarketCoins(sorted, query, network), [sorted, query, network]);
@@ -149,12 +152,8 @@ export function MarketBoard({
   }
 
   function chooseNetwork(id: string) {
+    // Session-only: the next Market open is Solana again.
     onNetwork(id);
-    try {
-      localStorage.setItem(STORAGE_KEY, id);
-    } catch {
-      // Ignore a full or blocked store.
-    }
     setPicker(false);
   }
 
@@ -188,7 +187,9 @@ export function MarketBoard({
   }
 
   const watching = tab === "watchlist";
-  const empty = watching ? rows.length === 0 : !loading && rows.length === 0;
+  // No current feed yet is loading, not empty — a switch must not flash
+  // "no coins" (or the old rows) before the new fetch lands.
+  const empty = watching ? rows.length === 0 : currentFeed !== null && !loading && rows.length === 0;
 
   return (
     <section aria-label="Markets">
@@ -262,7 +263,7 @@ export function MarketBoard({
         ))}
       </div>
 
-      {!watching && loading && !feed?.coins.length ? (
+      {!watching && (loading || currentFeed === null) && !currentFeed?.coins.length ? (
         <ul className="mt-3 px-5" aria-label="Loading markets">
           {[0, 1, 2, 3].map((key) => (
             <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-[#18181B]" />
@@ -277,13 +278,13 @@ export function MarketBoard({
               ? network === ALL_NETWORK
                 ? "Tap the star on any coin to add it to your watchlist."
                 : `No starred coins on ${current.name} yet. Tap the star on any coin to add it.`
-              : feed?.unavailable
+              : currentFeed?.unavailable
               ? "Couldn't load this market. Try again in a moment."
               : network === "sol" || network === ALL_NETWORK
                 ? "No coins to show right now."
                 : `No coins Instaswap can swap to on ${current.name} yet.`}
           </p>
-          {!searching && !watching && feed?.unavailable ? (
+          {!searching && !watching && currentFeed?.unavailable ? (
             <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 h-11 px-4 text-sm font-semibold text-accent">
               Try again
             </button>
