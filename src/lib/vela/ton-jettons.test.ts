@@ -31,7 +31,7 @@ const OTHER = tonAddressIdentity(addr(3).toString())!;
 const USDT_RAW = tonAddressIdentity(USDT_MASTER)!;
 
 describe("pinned registry", () => {
-  it("eleven pins (2026-12-13 STON.fi venue change), valid, with per-coin provenance; only USDT is sendable", () => {
+  it("twelve pins (VOLYA added 2026-12-15), valid, with per-coin provenance; only USDT is sendable", () => {
     assert.deepEqual(registryProblems(PINNED_JETTONS), []);
     assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px", "volya"]);
     assert.equal(pinnedJetton("fish")!.tonAssetsCommit, "d630895c30a2d2adcfcc389bc6945b72ccac9c15");
@@ -285,7 +285,7 @@ describe("/api/ton-jettons", () => {
       /\/api\/v3\/jetton\/transfers\?owner_address=.+&jetton_master=EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs&/,
     );
     await handleTonJettons(get(`address=${OWNER}`), { fetch: f, env: {}, sleep: async () => {} });
-    assert.equal(calls.length, 4); // wallets + three history coins only, eleven pins or not, cached after
+    assert.equal(calls.length, 4); // wallets + three history coins only, twelve pins or not, cached after
   });
   it("429/failure is null parts, never zero or empty", async () => {
     for (const mode of ["429", "throw"] as const) {

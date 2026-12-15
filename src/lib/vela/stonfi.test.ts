@@ -8,7 +8,7 @@ import { STONFI_FEE_ADDRESS, dedustJetton, stonfiJetton, tradableJetton } from "
 import { derivePinnedJettonWallet } from "./ton-usdt-wallet.ts";
 import { evaluateStonfiQuote, parseStonfiQuoteRequest, stonfiMath, stonfiSimulateAgrees } from "./stonfi-quote.ts";
 import { parseDedustQuoteRequest } from "./dedust-quote.ts";
-import { readStonfiQuote } from "./stonfi-quote.server.ts";
+import { checkSimulate, checkStonfiV21Identity, readStonfiQuote } from "./stonfi-quote.server.ts";
 import { signDedustTradeWithKey, signStonfiTradeWithKey, stonfiJettonBodyCell, stonfiPtonBodyCell, stonfiSwapBody, stonfiSwapPayloadCell } from "./mainnet-multichain.ts";
 import { checkedTradeQuote, executeDedustTrade, prepareDedustTrade, stonfiTonPayout } from "./ton-trade-client.ts";
 import { TONCENTER_COST } from "../upstream-budget.server.ts";
@@ -122,14 +122,14 @@ describe("quote server", () => {
   it("pinned quote; weighted/locked/fee-changed/wrong pool/lying simulate refuse", async () => {
     const f = fakeServer();
     const q = await readStonfiQuote(f.deps, f.req);
-    assert.ok(q && q !== "rate-limited"); assert.equal(q.amountOut, f.local.amountOut);
+    assert.ok(q && q !== "rate-limited" && q !== "thin"); assert.equal(q.amountOut, f.local.amountOut);
     assert.ok(checkedTradeQuote(q, f.req, 1000));
     assert.throws(() => checkedTradeQuote({ ...q, amountOut: "1" }, f.req, 1000), /didn't check out/);
     for (const bad of [fakeServer({ type: "weighted_const_product" }), fakeServer({ locked: 1n }), fakeServer({ lp: 71 }),
       fakeServer({ sim: { pool_address: MAJOR.router } }), fakeServer({ sim: { router_address: MAJOR.pool } }),
       fakeServer({ ask: "1000" })])
       assert.equal(await readStonfiQuote(bad.deps, bad.req), null);
-    assert.equal(TONCENTER_COST.stonfiQuote, 2);
+    assert.equal(TONCENTER_COST.stonfiQuote, 2); assert.equal(TONCENTER_COST.stonfiQuoteV21, 6);
   });
 });
 
@@ -156,7 +156,7 @@ describe("signer and confirmation", () => {
   it("unknown broadcasts once and never resends", async () => {
     const f = fakeServer();
     const quote = await readStonfiQuote(f.deps, f.req);
-    assert.ok(quote && quote !== "rate-limited");
+    assert.ok(quote && quote !== "rate-limited" && quote !== "thin");
     let now = 1000; let broadcasts = 0;
     const deps = {
       api: async (body: Record<string, unknown>) => {
@@ -175,5 +175,49 @@ describe("signer and confirmation", () => {
     const prepared = await prepareDedustTrade({ from: "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm", ...f.req }, deps as never);
     assert.equal((await executeDedustTrade(prepared, deps as never)).status, "unknown");
     assert.equal(broadcasts, 1);
+  });
+});
+
+describe("VOLYA v2.1 noprovision", () => {
+  const V = stonfiJetton("volya")!;
+  it("wallet vectors, caps and live math", () => {
+    assert.equal(derivePinnedJettonWallet(ton, V, ton.Address.parse(V.router)).toString(), V.routerJettonWallet);
+    assert.equal(derivePinnedJettonWallet(ton, V, ton.Address.parse("UQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAZAm")).toString(), "EQB1rcYwTs6zZQFymBPF3MaCYsP84N3caFhubEBA6VwgOYqr");
+    assert.equal(derivePinnedJettonWallet(ton, V, ton.Address.parse("UQAREREREREREREREREREREREREREREREREREREREREREbvW")).toString(), "EQCrep_ulzD7XfErOKMgRHHfZsfexJoadU_fV3x0dFlUmIDo");
+    assert.throws(() => derivePinnedJettonWallet(ton, { ...V, walletLayout: "junk" as never }, ton.Address.parse(V.router)), /Unknown/);
+    assert.ok(parseStonfiQuoteRequest({jettonId:"volya",direction:"JETTON_TO_TON",amountUnits:V.jettonCapUnits.toString()}).ok);
+    assert.equal(parseStonfiQuoteRequest({jettonId:"volya",direction:"JETTON_TO_TON",amountUnits:(V.jettonCapUnits+1n).toString()}).ok,false);
+    const reserves={reserveIn:136580308539319320n,reserveOut:2646313082652n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000};
+    assert.ok(evaluateStonfiQuote({request:{jettonId:"volya",direction:"JETTON_TO_TON",amountIn:50000000000000n,slippageBps:50},...reserves}));
+    assert.equal(evaluateStonfiQuote({request:{jettonId:"volya",direction:"JETTON_TO_TON",amountIn:1200000000000000n,slippageBps:50},reserveIn:1000000000000000000n,reserveOut:100000000000000n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000}),null,"sell estimate over 25 GRAM");
+    assert.equal(stonfiMath({amountIn:1000000000n,reserveIn:2646313082652n,reserveOut:136580308539319320n,lpFeeBps:20,protocolFeeBps:10})!.amountOut,51179971225359n);
+  });
+  it("fresh identity exact; changed code/version/LP and simulate minor refuse", async () => {
+    const rc=ton.beginCell().storeUint(1,8).endCell(), pc=ton.beginCell().storeUint(2,8).endCell();
+    const entry={...V,stonfiRouter:{version:"2.1-noprovision" as const,major:2 as const,minor:1 as const,routerCodeHash:rc.hash().toString("hex"),poolCodeHash:pc.hash().toString("hex")}};
+    const fake=(over:Record<string,unknown>={})=>({env:{},fetch:(async(url:string,init?:{body?:string})=>{
+      const json=(v:unknown)=>({status:200,ok:true,json:async()=>v});
+      if(String(url).includes("getAddressInformation")){const a=decodeURIComponent(String(url));return json({ok:true,result:{state:over.state??"active",code:(a.includes(V.router)?(over.routerCode??rc):(over.poolCode??pc)) instanceof Object?((a.includes(V.router)?(over.routerCode??rc):(over.poolCode??pc)) as {toBoc():Buffer}).toBoc().toString("base64"):undefined}})}
+      const b=JSON.parse(init?.body??"{}");
+      if(b.method==="get_router_version")return json({exit_code:0,stack:over.version??[num(2n),num(1n),cell(ton.beginCell().storeStringTail("noprovision").endCell())]});
+      if(b.method==="get_liquidity_provision_disabled")return json({exit_code:0,stack:over.lp??[{type:"num",value:"-0x1"}]});
+      throw new Error("unknown call "+b.method);
+    }) as unknown as typeof fetch});
+    assert.ok(await checkStonfiV21Identity(fake(),ton,entry));
+    for(const bad of [{routerCode:pc},{poolCode:rc},{state:"frozen"},{version:[num(2n),num(2n),cell(ton.beginCell().storeStringTail("release").endCell())]},{lp:[num(0n)]},{lp:[]}])
+      assert.equal(await checkStonfiV21Identity(fake(bad),ton,entry),false);
+    const req={jettonId:"volya" as const,direction:"TON_TO_JETTON" as const,amountIn:1000000000n,slippageBps:50};
+    const sim={offer_address:"EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c",ask_address:V.master,offer_jetton_wallet:V.routerPtonWallet,ask_jetton_wallet:V.routerJettonWallet,router_address:V.router,pool_address:V.pool,offer_units:"1000000000",ask_units:"51179971225360",router:{address:V.router,major_version:2,minor_version:1,router_type:"ConstantProduct",is_locked:false,pton_master_address:"EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S",pton_wallet_address:V.routerPtonWallet,pton_version:"2.1",pool_creation_enabled:false,liquidity_provision_disabled:true}};
+    assert.ok(checkSimulate(sim,V,req,51179971225359n));
+    assert.equal(checkSimulate({...sim,router:{...sim.router,minor_version:2}},V,req,51179971225359n),false);
+    assert.equal(checkSimulate({...sim,router:{...sim.router,liquidity_provision_disabled:false}},V,req,51179971225359n),false);
+    let calls=0; const wrong={env:{},now:1000,fetch:(async()=>{calls++;return {status:200,ok:true,json:async()=>({ok:true,result:{state:"active",code:rc.toBoc().toString("base64")}})}}) as unknown as typeof fetch};
+    assert.equal(await readStonfiQuote(wrong,req),null); assert.equal(calls,1,"no simulate after changed code");
+  });
+  it("signer sell output cap exact/+1", async () => {
+    const key=new Uint8Array(32).fill(9), now=Math.floor(Date.now()/1000);
+    const base={jettonId:"volya" as const,direction:"JETTON_TO_TON" as const,amountIn:1000000000000n,estimatedOut:25000000000n,slippageBps:50,queryId:42n,seqno:1,validUntil:now+60,deadline:now+180,deploy:false};
+    assert.ok(await signStonfiTradeWithKey(key,base));
+    await assert.rejects(signStonfiTradeWithKey(key,{...base,estimatedOut:25000000001n}),/25 GRAM/);
   });
 });

@@ -37,7 +37,7 @@ type TonCore = typeof import("@ton/core");
  * "standard-code-ref" is the 2026-12-13 next-jettons variant
  * (`balance:Coins=0, owner, master, ^wallet_code`). Anything else throws.
  */
-export type JettonWalletLayout = "status4" | "standard-code-ref";
+export type JettonWalletLayout = "status4" | "standard-code-ref" | "coins-owner-master-bit0";
 
 /**
  * The one USDT jetton wallet for an owner, computed locally from the pinned code
@@ -89,6 +89,8 @@ export function derivePinnedJettonWallet(
       .storeAddress(master)
       .storeRef(code) // ^wallet_code: the pinned cell above, hash-checked
       .endCell();
+  } else if (pins.walletLayout === "coins-owner-master-bit0") {
+    data = ton.beginCell().storeCoins(0).storeAddress(owner).storeAddress(master).storeBit(0).endCell();
   } else {
     throw new Error(`Unknown pinned ${pins.symbol} wallet layout. Nothing was sent.`);
   }

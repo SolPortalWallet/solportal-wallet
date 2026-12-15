@@ -225,3 +225,13 @@ get_wallet_address vectors. Sell caps 1,100 MAJOR / 9,700 STORM / 3,300 PX
 SolPortal 0.5% output referral accrues in STON.fi Vaults. A pin is identity,
 not safe or audited; bytecode tax/freeze/upgrade/alternate mint unknown.
 No mainnet fill yet.
+
+## VOLYA — STON.fi v2.1 noprovision (2026-12-15)
+
+Official volya.world master, exact CP pool/router/wallets, lp20+protocol10,
+mintable=false, admin addr_none, custom coins-owner-master-bit0 wallet.
+Live buy/sell/referral vectors and SDK inheritance proved cells, but router
+is unpublished 2.1 noprovision, LP/pool creation disabled, SDK recommends
+v2.1 only for withdrawals. Fresh code hashes/version/LP per quote, 25 GRAM
+buy and estimated-sell caps, 1,200,000 VOLYA sell cap, thin warnings, no
+Top-gainer headline. Custom wallet unaudited; no SolPortal fill yet.

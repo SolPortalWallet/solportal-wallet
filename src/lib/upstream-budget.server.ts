@@ -167,6 +167,7 @@ export const TONCENTER_COST = {
   dedustQuoteWarm: 6,
   dedustQuoteCold: 11, // warm + 5 identity calls
   stonfiQuote: 2, // get_pool_type + get_pool_data (STON.fi simulate is route-limited, not Toncenter)
+  stonfiQuoteV21: 6, // v2.2 reads + router/pool accounts + version + LP-disabled
   retry: 1,
   jettonCheck: 2,
   nfts: 2, // one items page + at most one batch sale-contract read; no retries

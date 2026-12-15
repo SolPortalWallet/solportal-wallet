@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Pure policy/math for STON.fi v2.2 plain constant-product GRAM pools
- * (MAJOR/STORM/PX only, pins in mainnet-core.ts). Exact contract math from
+ * Pure policy/math for STON.fi pinned plain constant-product GRAM pools
+ * (pins in mainnet-core.ts). Exact contract math from
  * official dex-core-v2 FunC (2026-12-13): only lp_fee is in the CP curve;
  * protocol and referral fees are separate ceil cuts of the same base_out,
  * in the OUTPUT asset; min_out is checked by the pool after both. Never
@@ -83,6 +83,7 @@ export function evaluateStonfiQuote(args: {
   if (spot <= 0n) return null;
   const off = spot > m.baseOut ? spot - m.baseOut : 0n;
   if (off * 10_000n > spot * 200n) return null;
+  if (entry.stonfiRouter.version === "2.1-noprovision" && args.request.direction === "JETTON_TO_TON" && m.amountOut > DEDUST_TRADE_CAP_NANO) return null;
   const minimumOut = dedustMinimumOut(m.amountOut, args.request.slippageBps);
   if (minimumOut === null) return null;
   return {

@@ -519,7 +519,7 @@ function signTradeInternal(ton: TonCore, privateKey: Uint8Array, pub: Uint8Array
   };
 }
 
-/* ---------------- STON.fi v2.2 CP (first-party, Telegram) ---------------- */
+/* ---------------- STON.fi pinned CP (first-party, Telegram) ---------------- */
 
 /**
  * Hand-built cells (no @ston-fi/sdk in key code), byte-identical to official
@@ -575,6 +575,7 @@ export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: Dedus
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
   if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
+  if (entry.stonfiRouter.version === "2.1-noprovision" && args.direction === "JETTON_TO_TON" && (args.estimatedOut > 25_000_000_000n || minimumOut > 25_000_000_000n)) throw new Error("Beta cap: up to 25 GRAM estimated receive per VOLYA sell. Nothing was sent.");
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   const now = Math.floor(Date.now() / 1000);

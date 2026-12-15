@@ -262,7 +262,7 @@ export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "addr
   const id = tonAddressIdentity(coin.address);
   return id ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
 }
-/** Market display id, including display-only pins. Never a trading door. */
+/** Market pin id. Display lookup only; never a trading door. */
 export function marketJettonIdForCoin(coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean }): MarketJettonId | null {
   if (coin.network !== "ton" || coin.native || coin.address === null) return null;
   const id = tonAddressIdentity(coin.address);
@@ -274,7 +274,7 @@ export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): 
   if (coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER))
     return USDT_SHEET_COPY;
   if (marketJettonIdForCoin(coin) === "volya")
-    return "VOLYA graph and prices are here, but Buy/Sell isn't live yet: its STON.fi pool uses router v2.1 and SolPortal's proved signing lane is v2.2. Thin, volatile meme pool — a pin is the contract, not a safe or audited token. Run Jetton Check first.";
+    return "VOLYA is a thin, volatile meme in an older STON.fi v2.1 pool with liquidity provision disabled. Open beta, not independently audited, 25 GRAM cap per Market trade — a pin is the contract, not a safe or audited token. Run Jetton Check first.";
   const id = tradableJettonIdForCoin(coin);
   const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
   return entry
@@ -605,7 +605,7 @@ export function tonMarketBannerCoin(
   if (!feed || feed.stale || feed.unavailable || query.trim()) return null;
   let best: MarketCoin | null = null;
   for (const coin of telegramMarketCoins(coins, "ton")) {
-    if (!tradableJettonIdForCoin(coin)) continue;
+    const tid = tradableJettonIdForCoin(coin); if (!tid || tid === "volya") continue; // thin v2.1 meme never headlines
     if (coin.priceUsd === null || !Number.isFinite(coin.priceUsd) || coin.priceUsd <= 0) continue;
     if (coin.change24hPct === null || !Number.isFinite(coin.change24hPct)) continue;
     // Gainers only, and only a gain the banner can actually show: +0.04%
@@ -635,7 +635,7 @@ export function tonMarketYourGramText(balance: string | null | undefined): strin
   return rest ? `${grouped}.${rest}` : grouped;
 }
 
-/** Rows on TON Home: GRAM plus every Market pin (tradable and display-only), nothing else. */
+/** Rows on TON Home: GRAM plus every Market pin (tradable), nothing else. */
 export const TON_HOME_MARKET_LIMIT = 13;
 /** A search filters those same rows; the bound stays so the preview can never grow past the table. */
 export const TON_HOME_MARKET_SEARCH_LIMIT = 13;

@@ -1,11 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-/** VOLYA display-only pin (2026-12-15): exact graph/prices/balance/Jetton
- * Check, and adversarial proof it cannot reach a quote or trade door.
- * Its STON.fi router is v2.1; SolPortal's proved signing lane is v2.2. */
+/** VOLYA v2.1 pin (2026-12-15): exact graph/prices/balance/Jetton
+ * Check, and exact STON.fi v2.1 noprovision door only. */
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { dedustJetton, DISPLAY_ONLY_JETTONS, marketJetton, stonfiJetton, tradableJetton, TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { dedustJetton, marketJetton, stonfiJetton, TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { pinnedJetton } from "@/lib/vela/ton-jetton-registry";
 import { parseDedustQuoteRequest } from "@/lib/vela/dedust-quote";
 import { parseStonfiQuoteRequest } from "@/lib/vela/stonfi-quote";
@@ -16,34 +15,31 @@ const MASTER = "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz";
 const POOL = "EQA6iSEwPMemyd2I3QNnLU2dHUNdW_7Y3wrQ3YKVUEIwscrP";
 const row = () => telegramMarketCoins([], "ton").find((c) => c.symbol === "VOLYA")!;
 
-describe("VOLYA display-only Market pin", () => {
+describe("VOLYA v2.1 Market pin", () => {
   it("exact official contract and pool, read-only registry, no send cap", () => {
-    assert.deepEqual(DISPLAY_ONLY_JETTONS.map((e) => [e.id, e.master, e.pool, e.decimals, e.venue]), [["volya", MASTER, POOL, 9, "display-only"]]);
+    const e = stonfiJetton("volya")!; assert.deepEqual([e.id,e.master,e.pool,e.decimals,e.venue,e.stonfiRouter.version], ["volya",MASTER,POOL,9,"stonfi","2.1-noprovision"]);
     assert.equal(marketJetton("volya")?.master, MASTER);
     assert.equal(pinnedJetton("volya")?.status, "read-only");
     assert.equal(pinnedJetton("volya")?.sendCapUnits, null);
-    assert.match(pinnedJetton("volya")!.sources.join(" "), /router v2\.1.*display only.*not safe or audited/);
+    assert.match(pinnedJetton("volya")!.sources.join(" "), /router v2\.1 noprovision.*not safe or audited/);
   });
 
-  it("cannot resolve through any trading door or quote parser, either direction", () => {
-    assert.equal(tradableJetton("volya"), null);
-    assert.equal(dedustJetton("volya"), null);
-    assert.equal(stonfiJetton("volya"), null);
-    assert.ok(!TRADABLE_JETTONS.some((e) => e.master === MASTER || e.pool === POOL));
-    for (const jettonId of ["volya", "VOLYA", MASTER, POOL])
-      for (const direction of ["TON_TO_JETTON", "JETTON_TO_TON"]) {
-        const input = { jettonId, direction, amountUnits: "1000000000" };
-        assert.equal(parseStonfiQuoteRequest(input).ok, false, `${jettonId} ${direction}`);
-        assert.equal(parseDedustQuoteRequest(input).ok, false, `${jettonId} ${direction}`);
-      }
-    assert.equal(tradableJettonIdForCoin(row()), null);
+  it("resolves only through exact STON.fi id", () => {
+    assert.equal(dedustJetton("volya"), null); assert.ok(stonfiJetton("volya"));
+    assert.equal(TRADABLE_JETTONS.filter((e) => e.master === MASTER || e.pool === POOL).length, 1);
+    for (const direction of ["TON_TO_JETTON", "JETTON_TO_TON"]) {
+      assert.ok(parseStonfiQuoteRequest({ jettonId: "volya", direction, amountUnits: "1000000000" }).ok);
+      assert.equal(parseDedustQuoteRequest({ jettonId: "volya", direction, amountUnits: "1000000000" }).ok, false);
+    }
+    for (const jettonId of ["VOLYA", MASTER, POOL]) assert.equal(parseStonfiQuoteRequest({ jettonId, direction: "TON_TO_JETTON", amountUnits: "1" }).ok, false);
+    assert.equal(tradableJettonIdForCoin(row()), "volya");
     assert.equal(marketJettonIdForCoin(row()), "volya");
   });
 
   it("exact pool prices; copycat, wrong pool and native spoof stay blank", () => {
     const priced = { ...row(), priceUsd: 0.0000140136, change24hPct: 999, poolAddress: POOL, liquidityUsd: 3816, volume24hUsd: 1310 };
     assert.equal(telegramMarketCoins([priced], "ton").at(-1)?.priceUsd, 0.0000140136);
-    assert.equal(tonMarketBannerCoin([priced], { stale: false, unavailable: false }, ""), null, "display-only never headlines Top gainer");
+    assert.equal(tonMarketBannerCoin([priced], { stale: false, unavailable: false }, ""), null, "thin v2.1 never headlines Top gainer");
     const wrongPool = { ...priced, poolAddress: TRADABLE_JETTONS[0]!.pool };
     assert.equal(telegramMarketCoins([wrongPool], "ton").at(-1)?.priceUsd, null);
     const copycat = { ...priced, address: "EQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAc3j" };
@@ -74,8 +70,8 @@ describe("VOLYA display-only Market pin", () => {
     assert.equal(urls.length, 1, "client addresses never reach upstream");
   });
 
-  it("coin screen: chart and Jetton Check, exact blocker, no Buy/Sell or coin trade link", () => {
-    assert.match(jettonSheetCopy(row()), /Buy\/Sell isn't live yet.*router v2\.1.*proved signing lane is v2\.2.*not a safe or audited token/);
+  it("coin screen: chart, Jetton Check, v2.1 warning, Buy/Sell door", () => {
+    assert.match(jettonSheetCopy(row()), /older STON\.fi v2\.1 pool.*liquidity provision disabled.*25 GRAM cap per Market trade.*not a safe or audited token/);
     const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.match(ui, /marketId \? <TonCoinChart coinId=\{marketId\}/);
     assert.match(ui, /coin\.address\?\.length === 48[\s\S]*?Jetton Check/);

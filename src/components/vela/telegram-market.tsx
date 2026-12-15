@@ -664,7 +664,7 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
                 <p className="mt-2 text-[11px] text-muted">{tradeId ? `Price, chart, liquidity and volume are the pinned ${entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.` : jettonSheetCopy(coin)}</p>
                 {marketEntry?.thin ? (
                   <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
-                    Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token.{tradeId ? " Beta caps apply." : ""}
+                    Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token.{tradeId ? " Beta caps apply." : ""}{marketId === "volya" ? " Older STON.fi v2.1 pool, liquidity provision disabled, open beta, 25 GRAM cap per Market trade." : ""}
                   </p>
                 ) : null}
               </>

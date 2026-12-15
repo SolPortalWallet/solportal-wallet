@@ -58,7 +58,7 @@ describe("telegram market", () => {
     assert.ok(!telegramMarketUrl("sol", "top").includes("all"));
   });
 
-  it("TON tab is GRAM plus the eleven tradable pins ONLY; copycats and dead ends dropped", () => {
+  it("TON tab is GRAM plus the twelve tradable pins ONLY; copycats and dead ends dropped", () => {
     const rows = telegramMarketCoins(mixed, "ton");
     assert.deepEqual(rows.map((c) => c.symbol), TON_SYMBOLS);
     assert.equal(rows[0]!.native, true); assert.equal(rows[0]!.address, null);
@@ -66,7 +66,7 @@ describe("telegram market", () => {
     assert.ok(!rows.some((c) => c.address === "EQusdt"), "copycat USDT is not a row at all");
     assert.ok(rows.every((c) => c.network === "ton" && c.xchainTarget === null));
     // Every token row trades by identity; GRAM gets its own coin screen, never a dead end.
-    assert.ok(rows.slice(1,-1).every((c) => tradableJettonIdForCoin(c) !== null)); assert.equal(tradableJettonIdForCoin(rows.at(-1)!), null, "VOLYA display-only");
+    assert.ok(rows.slice(1).every((c) => tradableJettonIdForCoin(c) !== null));
     assert.equal(telegramMarketAction(rows[0]!), "ton-gram");
   });
 
@@ -122,7 +122,7 @@ describe("telegram market", () => {
     assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "base", "ton", "btc"]);
   });
 
-  it("Home market: GRAM + all eleven tradable, exactly twelve; search filters them only", () => {
+  it("Home market: GRAM + all twelve tradable, exactly thirteen rows; search filters them only", () => {
     const many = [
       ...mixed,
       ...Array.from({ length: 12 }, (_, i) => coin({ id: `ton:eq${i}`, address: `EQ${i}`, symbol: `T${i}`, name: `Token ${i}`, rank: i + 2 })),
@@ -205,7 +205,7 @@ describe("telegram market", () => {
     assert.equal(tradableJettonIdForCoin(copycat), null);
     assert.equal(pinnedHoldingText(copycat, { not: "1000000000" }), null);
     // A broken feed price is blank, pool and all; an empty feed still lists
-    // GRAM + the eleven tradable coins with no numbers; Solana gains nothing.
+    // GRAM + the twelve tradable coins with no numbers; Solana gains nothing.
     const broken = telegramMarketCoins([coin({ address: usdt!.master, priceUsd: 0, poolAddress: usdt!.pool })], "ton")[1]!;
     assert.deepEqual([broken.priceUsd, broken.poolAddress], [null, null]);
     assert.deepEqual(telegramMarketCoins([], "ton").map((c) => [c.symbol, c.priceUsd]), TON_SYMBOLS.map((x) => [x, null]));
