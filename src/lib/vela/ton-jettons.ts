@@ -23,7 +23,7 @@
  */
 import { base64ToHex, isValidTonAddress, tonAddressIdentity } from "./ton-parse.ts";
 import { PINNED_JETTONS, pinnedMasterIdentities, type PinnedJetton } from "./ton-jetton-registry.ts";
-import type { TradableJettonId } from "./mainnet-core.ts";
+import type { MarketJettonId } from "./mainnet-core.ts";
 
 export const MAX_OTHER_JETTONS = 25;
 export const MAX_JETTON_HISTORY = 20;
@@ -35,7 +35,7 @@ export const MAX_JETTON_HISTORY = 20;
  * holdings ride the same wallets answer; their transfer history simply
  * is not auto-read (TON activity and balances still show the trade).
  */
-export const JETTON_HISTORY_IDS: readonly TradableJettonId[] = ["usdt", "not", "dogs"];
+export const JETTON_HISTORY_IDS: readonly MarketJettonId[] = ["usdt", "not", "dogs"];
 
 export type OtherJetton = {
   /** Full master address (friendly when the address book agrees with the raw form, else raw). */
@@ -200,14 +200,14 @@ export function parseOtherJettons(
  * their proven balances. Null is unavailable.
  */
 export const JETTON_WALLETS_LIMIT = 100;
-export type PinnedJettonHoldings = Partial<Record<Exclude<TradableJettonId, "usdt">, string>>;
+export type PinnedJettonHoldings = Partial<Record<Exclude<MarketJettonId, "usdt">, string>>;
 export function parsePinnedJettonHoldings(json: unknown, owner: string): PinnedJettonHoldings | null {
   const j = json as { jetton_wallets?: unknown } | null;
   const ownerId = tonAddressIdentity(owner);
   if (!j || !Array.isArray(j.jetton_wallets) || !ownerId) return null;
   const pins = PINNED_JETTONS.filter((e) => e.id !== "usdt");
   const byMaster = new Map(
-    pins.map((e) => [tonAddressIdentity(e.master), e.id as Exclude<TradableJettonId, "usdt">]),
+    pins.map((e) => [tonAddressIdentity(e.master), e.id as Exclude<MarketJettonId, "usdt">]),
   );
   const out: PinnedJettonHoldings = {};
   const conflicted = new Set<string>();
@@ -227,10 +227,10 @@ export function parsePinnedJettonHoldings(json: unknown, owner: string): PinnedJ
     if (out[id] !== undefined && out[id] !== units) conflicted.add(id);
     else out[id] = units;
   }
-  for (const id of conflicted) delete out[id as Exclude<TradableJettonId, "usdt">];
+  for (const id of conflicted) delete out[id as Exclude<MarketJettonId, "usdt">];
   if (readable && j.jetton_wallets.length < JETTON_WALLETS_LIMIT)
     for (const entry of pins) {
-      const id = entry.id as Exclude<TradableJettonId, "usdt">;
+      const id = entry.id as Exclude<MarketJettonId, "usdt">;
       if (out[id] === undefined && !conflicted.has(id)) out[id] = "0";
     }
   return out;
@@ -338,7 +338,7 @@ export function parseClientTonJettons(json: unknown): TonJettonsReply {
           (r): r is JettonTransfer =>
             !!r &&
             typeof r === "object" &&
-            JETTON_HISTORY_IDS.includes((r as JettonTransfer).jettonId as TradableJettonId) &&
+            JETTON_HISTORY_IDS.includes((r as JettonTransfer).jettonId as MarketJettonId) &&
             typeof (r as JettonTransfer).hash === "string" &&
             /^[0-9a-f]{64}$/.test((r as JettonTransfer).hash) &&
             typeof (r as JettonTransfer).lt === "string" &&

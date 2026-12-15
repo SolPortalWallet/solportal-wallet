@@ -3,7 +3,7 @@
  * Telegram-only TON Market feed (see ton-market.ts for the validation rules).
  *
  * One budgeted GeckoTerminal pools/multi call for exactly the eleven pinned
- * pools in TRADABLE_JETTONS — no trending/discovery page, no user input
+ * pools in MARKET_JETTONS — no trending/discovery page, no user input
  * in the URL, fewer upstream calls than the two pages this replaced. Native
  * GRAM's price comes from the cached Instaswap catalog alone (the shared web
  * feed would spend a trending call just for that row); its 24h stays an
@@ -44,7 +44,7 @@
 import { Redis } from "@upstash/redis";
 import { isMarketTab, type MarketCoin, type MarketTab } from "@/lib/vela/market-coins";
 import { loadNativeMarketCoins, type MarketCoinFeed } from "@/lib/vela/market-feed.server";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { MARKET_JETTONS } from "@/lib/vela/mainnet-core";
 import { cleanTonMarketLastGood, pinnedTonJettons, telegramNativeTon, telegramTonMarketCoins, TON_MARKET_FAILURE_COOLDOWN_MS, TON_MARKET_LAST_GOOD_MAX_AGE_MS, type TonMarketLastGood } from "@/lib/telegram/ton-market";
 import { redisCredentials } from "@/lib/rate-store";
 import { withTransientRetry } from "@/lib/retry-429.server";
@@ -54,7 +54,7 @@ const FEED_TTL_MS = 120_000;
 
 /** The only GeckoTerminal URL this feed ever fetches: local constants only. */
 export const PINNED_TON_POOLS_URL =
-  `https://api.geckoterminal.com/api/v2/networks/ton/pools/multi/${TRADABLE_JETTONS.map((e) => e.pool).join(",")}` +
+  `https://api.geckoterminal.com/api/v2/networks/ton/pools/multi/${MARKET_JETTONS.map((e) => e.pool).join(",")}` +
   "?include=base_token,quote_token";
 
 /** Shared public last-good store (existing Redis/KV when configured). One fixed key, public prices only. */
@@ -215,7 +215,7 @@ async function build(deps: TelegramTonMarketDeps, now: () => number): Promise<Ma
   const native = telegramNativeTon(natives);
   const jettons = pinnedTonJettons(payload);
   const at = now();
-  if (jettons.length >= TRADABLE_JETTONS.length) {
+  if (jettons.length >= MARKET_JETTONS.length) {
     // Fresh and full: the only answer that earns the TTL cache. At least
     // as full as anything stored, so it writes shared without a read — a
     // store that would fail a read cannot stop a full repair.

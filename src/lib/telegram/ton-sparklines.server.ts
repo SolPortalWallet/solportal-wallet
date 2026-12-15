@@ -35,10 +35,10 @@ import { Redis } from "@upstash/redis";
 import { getRateStore, redisCredentials } from "@/lib/rate-store";
 import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
-import { tradableJetton } from "@/lib/vela/mainnet-core";
+import { marketJetton, tradableJetton } from "@/lib/vela/mainnet-core";
 import { cleanCoinCandles, COIN_TIMEFRAME_QUERY, isCoinTimeframe, parseCoinCandles, type CoinCandle } from "@/lib/telegram/coin-chart";
 
-export const TON_SPARK_BATCH_SIZE = 12;
+export const TON_SPARK_BATCH_SIZE = 13;
 export const TON_SPARK_TTL_MS = 60 * 60_000;
 const TTL_MS = TON_SPARK_TTL_MS;
 const MISS_TTL_MS = 10 * 60_000;
@@ -293,7 +293,7 @@ export async function loadPinnedCoinCandles(
   ip?: string,
 ): Promise<TonCandleResult | null> {
   const gram = coinId === "gram";
-  const entry = gram ? tradableJetton("usdt") : tradableJetton(coinId);
+  const entry = gram ? tradableJetton("usdt") : marketJetton(coinId);
   if (!entry || !isCoinTimeframe(timeframe)) return null; // junk never reaches a URL or a Redis key
   const now = deps.now ?? Date.now;
   const q = COIN_TIMEFRAME_QUERY[timeframe];

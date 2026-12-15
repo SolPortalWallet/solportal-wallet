@@ -68,7 +68,7 @@ describe("telegram coin screen wiring", () => {
 
   it("chart first, Buy/Sell right there, verified Telegram and a ready wallet only", () => {
     const market = src("../../components/vela/telegram-market.tsx");
-    assert.ok(market.includes("<TonCoinChart coinId={tradeId}"), "pinned candle chart by local id");
+    assert.ok(market.includes("<TonCoinChart coinId={marketId}"), "pinned candle chart by local id");
     assert.match(market, /ton-coin-sticky-trade/);
     const gate = src("../../components/vela/ton-coin-trade.tsx");
     assert.match(gate, /telegramSigningAllowed\(r\.state\)/);

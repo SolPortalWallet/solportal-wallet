@@ -626,6 +626,32 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
   },
 ];
 
+/**
+ * Display-only Market pins: exact contract+pool for graph/prices/balance/
+ * Jetton Check, deliberately NOT in TRADABLE_JETTONS, so no quote, signer,
+ * send or TON Connect path can resolve them. VOLYA (2026-12-15): official
+ * volya.world contract; on-chain pool constant_product, unlocked, router
+ * EQDTb1w1TCohFqnNcyPrrbbBJQdAwwPn8DbCoaSUd0S5T4fB, coin wallet
+ * EQC6zKZEwHrI6Jq1gHX9BRlERCxkMZI6DZEJiuKpOW02ifbB, pTON wallet
+ * EQDTN22aBi-Pa_GyDWi8wBuVUxLhOwfAklgN5-bbTk87-uBh, lp20+protocol10,
+ * reserves 136,313,304.936493646 VOLYA / 2,651.486179858 GRAM; 9 decimals,
+ * TonAPI whitelist, mintable=false, 507 holders. Blocker, plainly: STON.fi
+ * simulate names router major 2 / minor 1, while the proved signing lane
+ * accepts v2.2 only. No Buy/Sell until v2.1 is separately proved.
+ */
+export type DisplayOnlyJetton = { id: "volya"; symbol: string; name: string; master: string; decimals: number; pool: string; venue: "display-only"; thin: true };
+export const DISPLAY_ONLY_JETTONS: readonly DisplayOnlyJetton[] = [{
+  id: "volya", symbol: "VOLYA", name: "VOLYA",
+  master: "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", decimals: 9,
+  pool: "EQA6iSEwPMemyd2I3QNnLU2dHUNdW_7Y3wrQ3YKVUEIwscrP", venue: "display-only", thin: true,
+}];
+export type MarketJetton = TradableJetton | DisplayOnlyJetton;
+export type MarketJettonId = MarketJetton["id"];
+export const MARKET_JETTONS: readonly MarketJetton[] = [...TRADABLE_JETTONS, ...DISPLAY_ONLY_JETTONS];
+export function marketJetton(id: unknown): MarketJetton | null {
+  return typeof id === "string" ? MARKET_JETTONS.find((e) => e.id === id) ?? null : null;
+}
+
 /** The only door: an exact local id, or null. Addresses, symbols and junk are null. */
 export function tradableJetton(id: unknown): TradableJetton | null {
   return typeof id === "string" ? TRADABLE_JETTONS.find((e) => e.id === id) ?? null : null;

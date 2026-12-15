@@ -21,7 +21,7 @@ import {
   tradableJettonIdForCoin,
   unpinnedJettonCheckAddress,
 } from "./market.ts";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { MARKET_JETTONS, TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 import { moreRouteAllowed, telegramVisibility, tonWalletState, visibleTab } from "./mode.ts";
 import { ALL_NETWORK, ALL_NETWORK_PARTS, PINNED_NETWORKS } from "@/lib/vela/market-networks";
 import type { MarketCoin } from "@/lib/vela/market-coins";
@@ -34,7 +34,7 @@ function coin(over: Partial<MarketCoin>): MarketCoin {
   };
 }
 const ton = coin({ id: "ton:native:TON", address: null, symbol: "TON", name: "Toncoin", native: true, rank: 500, txns24h: null });
-const TON_SYMBOLS = ["GRAM", "USDT", "NOT", "DOGS", "FISH", "UTYA", "DUREV", "Mittens", "Yoda", "MAJOR", "STORM", "PX"];
+const TON_SYMBOLS = ["GRAM", "USDT", "NOT", "DOGS", "FISH", "UTYA", "DUREV", "Mittens", "Yoda", "MAJOR", "STORM", "PX", "VOLYA"];
 const usdtTon = coin({ id: "ton:equsdt", address: "EQusdt", symbol: "USDT", name: "Tether" });
 const mixed = [
   usdtTon, ton,
@@ -62,11 +62,11 @@ describe("telegram market", () => {
     const rows = telegramMarketCoins(mixed, "ton");
     assert.deepEqual(rows.map((c) => c.symbol), TON_SYMBOLS);
     assert.equal(rows[0]!.native, true); assert.equal(rows[0]!.address, null);
-    assert.deepEqual(rows.slice(1).map((c) => c.address), TRADABLE_JETTONS.map((e) => e.master));
+    assert.deepEqual(rows.slice(1).map((c) => c.address), MARKET_JETTONS.map((e) => e.master));
     assert.ok(!rows.some((c) => c.address === "EQusdt"), "copycat USDT is not a row at all");
     assert.ok(rows.every((c) => c.network === "ton" && c.xchainTarget === null));
     // Every token row trades by identity; GRAM gets its own coin screen, never a dead end.
-    assert.ok(rows.slice(1).every((c) => tradableJettonIdForCoin(c) !== null));
+    assert.ok(rows.slice(1,-1).every((c) => tradableJettonIdForCoin(c) !== null)); assert.equal(tradableJettonIdForCoin(rows.at(-1)!), null, "VOLYA display-only");
     assert.equal(telegramMarketAction(rows[0]!), "ton-gram");
   });
 
@@ -93,7 +93,7 @@ describe("telegram market", () => {
   it("locked and private-key wallets still read public prices; native tap opens the prices-only GRAM screen", () => {
     for (const kind of ["ok", "locked", "no-phrase"] as const) {
       assert.ok(tonWalletState(kind));
-      assert.equal(telegramMarketCoins(mixed, "ton").length, 12);
+      assert.equal(telegramMarketCoins(mixed, "ton").length, 13);
       assert.equal(telegramMarketAction(ton), "ton-gram");
     }
   });
@@ -129,7 +129,7 @@ describe("telegram market", () => {
       coin({ id: "ton:eqdeep", address: "EQdeep", symbol: "DEEP", name: "Deep token", rank: 99 }),
     ];
     const home = tonHomeMarketRows(many, "");
-    assert.equal(TON_HOME_MARKET_LIMIT, 12);
+    assert.equal(TON_HOME_MARKET_LIMIT, 13);
     assert.deepEqual(home.map((c) => c.symbol), TON_SYMBOLS);
     assert.ok(home.every((c) => c.network === "ton" && c.xchainTarget === null));
     assert.deepEqual(tonHomeMarketRows(many, "deep"), [], "unpinned feed coin is not a Home row");

@@ -477,9 +477,9 @@ describe("client, balance action, market", () => {
     assert.ok(4 * home <= perIp.limit, "four uncached cold Homes fit one per-IP minute");
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
-    // Eleven pins, same cold Home: history stays three coins and holdings
+    // Twelve pins (VOLYA display-only included), same cold Home: history stays three coins and holdings
     // ride the wallets answer. 
-    assert.equal(PINNED_JETTONS.length, 11);
+    assert.equal(PINNED_JETTONS.length, 12);
     assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
     // TON X-ray and collectibles now fit that same minute too.
     assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 45);

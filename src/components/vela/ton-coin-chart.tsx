@@ -12,13 +12,13 @@ import {
   type CoinCandle, type CoinTimeframe,
 } from "@/lib/telegram/coin-chart";
 import { chartAxisPriceTexts, telegramPriceText } from "@/lib/telegram/market";
-import type { TradableJettonId } from "@/lib/vela/mainnet-core";
+import type { MarketJettonId } from "@/lib/vela/mainnet-core";
 
 const cache = new Map<string, { at: number; candles: CoinCandle[] }>();
 const PLOT_W = 268;
 const PLOT_H = 196;
 
-export function TonCoinChart({ coinId }: { coinId: TradableJettonId | "gram" }) {
+export function TonCoinChart({ coinId }: { coinId: MarketJettonId | "gram" }) {
   const [tf, setTf] = useState<CoinTimeframe>("15m");
   const [mode, setMode] = useState<"candles" | "line">("candles");
   const [state, setState] = useState<{ key: string; candles: CoinCandle[]; settled: boolean; busy?: boolean; staleAsOf?: number }>({ key: "", candles: [], settled: false });
