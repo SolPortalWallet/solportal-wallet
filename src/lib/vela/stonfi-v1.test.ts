@@ -113,7 +113,8 @@ describe("stonfi v1 unsigned messages", () => {
     assert.equal(s.remainingBits, 0); assert.equal(s.remainingRefs, 0);
   });
   it("sell: locally derived own wallet, 0.17/0.125, excesses to user", () => {
-    const m = build("JETTON_TO_TON");
+    // Real UTYA sell vector above: cap units in, 23.338021757 GRAM net.
+    const m = build("JETTON_TO_TON", { amountIn: PIN.jettonCapUnits, estimatedOut: 23338021757n, minimumOut: 23221331648n });
     assert.equal(m.to.toString(), derivePinnedJettonWallet(ton, PIN, OWN).toString());
     assert.equal(m.value, 170_000_000n);
     const s = m.body.beginParse();
@@ -123,11 +124,16 @@ describe("stonfi v1 unsigned messages", () => {
     assert.equal(s.loadBit(), false);
     assert.equal(s.loadCoins(), 125_000_000n);
     s.loadBit();
-    assert.ok(checkStonfiV1SwapPayload(ton, s.loadRef(), { askWallet: PTON_WALLET, minimumOut: 41530049700n, user: OWN.toString() }));
+    assert.ok(checkStonfiV1SwapPayload(ton, s.loadRef(), { askWallet: PTON_WALLET, minimumOut: 23221331648n, user: OWN.toString() }));
   });
   it("caps, expiry, equality minimum and payload tampering refuse", () => {
     assert.throws(() => build("TON_TO_JETTON", { amountIn: 25_000_000_001n }));
     assert.throws(() => build("JETTON_TO_TON", { amountIn: PIN.jettonCapUnits + 1n }));
+    // Signing path, not quote-only: within the coin cap but over 25 GRAM
+    // net refuses on estimated or minimum; exactly 25 GRAM net builds.
+    assert.throws(() => build("JETTON_TO_TON", { estimatedOut: 25_000_000_001n, minimumOut: 24_000_000_000n }), /25 GRAM/);
+    assert.throws(() => build("JETTON_TO_TON", { estimatedOut: 41738743418n, minimumOut: 25_000_000_001n }), /25 GRAM/);
+    assert.ok(build("JETTON_TO_TON", { estimatedOut: 25_000_000_000n, minimumOut: 24_875_000_000n }).body);
     assert.throws(() => build("TON_TO_JETTON", { validUntil: nowSec + 301 }));
     assert.throws(() => build("TON_TO_JETTON", { minimumOut: 41738743418n }));
     const good = stonfiV1SwapPayload(ton, { askWallet: ton.Address.parse(PTON_WALLET), minimumOut: 5n, user: OWN });

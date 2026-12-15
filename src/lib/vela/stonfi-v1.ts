@@ -240,6 +240,11 @@ export function buildStonfiV1Message(ton: TonCore, args: {
   if (own.workChain !== 0) throw new Error("Use a regular TON wallet address (workchain 0).");
   if (minimumOut <= 0n || estimatedOut <= 0n || minimumOut >= estimatedOut)
     throw new Error("Bad quote minimum. Nothing was sent.");
+  // Signing-path cap, not quote-only: a stale per-coin sell cap (or a
+  // caller that skips the quote) must never build over 25 GRAM net.
+  if (direction === "JETTON_TO_TON"
+    && (estimatedOut > DEDUST_TRADE_CAP_NANO || minimumOut > DEDUST_TRADE_CAP_NANO))
+    throw new Error("Beta cap: up to 25 GRAM per trade. Nothing was sent.");
   if (queryId <= 0n || queryId >= 2n ** 63n) throw new Error("Bad query id.");
   const buy = direction === "TON_TO_JETTON";
   const payload = stonfiV1SwapPayload(ton, {
