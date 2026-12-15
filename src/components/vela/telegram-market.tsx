@@ -11,6 +11,7 @@ import {
   jettonSheetCopy,
   tonMarketBalanceText,
   solMarketBalanceText,
+  marketJettonIdForCoin,
   tradableJettonIdForCoin,
   type PinnedMarketHoldings,
   SOL_HOME_LOGO,
@@ -40,7 +41,7 @@ import { PageBar, useRetryingImage } from "@/components/vela/more-ui";
 import { SectionLabel } from "@/components/vela/ui";
 import { GramSparkline, TonSparkline, prewarmTonSparks, seedTonSparks, useGramMarketSpark } from "@/components/vela/ton-sparkline";
 import { TonCoinChart } from "@/components/vela/ton-coin-chart";
-import { tradableJetton, type DedustDirection, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { marketJetton, tradableJetton, type DedustDirection, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { coinDeepLink, coinLinkOpening } from "@/lib/telegram/coin-link";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
@@ -105,7 +106,7 @@ function loadFeed(url: string): Promise<Feed> {
       if (!feed.unavailable) {
         feedCache.set(url, { at: Date.now(), feed });
         // TON feed only (Solana rows carry no pool): cached graphs render now, the rest warm in the background from Home.
-        seedTonSparks(feed.sparks); prewarmTonSparks(feed.coins.filter((c) => c.network !== "ton" || c.native || tradableJettonIdForCoin(c)).map((c) => c.poolAddress));
+        seedTonSparks(feed.sparks); prewarmTonSparks(feed.coins.filter((c) => c.network !== "ton" || c.native || marketJettonIdForCoin(c)).map((c) => c.poolAddress));
       }
       return feed;
     })
@@ -326,7 +327,7 @@ function TonRowSubline({ coin, balance }: { coin: MarketCoin; balance: string | 
   return (
     <>
       <span className="block truncate text-xs text-muted">{coin.name}</span>
-      <span className="block truncate text-xs font-semibold text-[#e0b86a] tabular-nums" data-testid={`${coin.network}-${coin.native ? (coin.network === "ton" ? "gram" : "sol") : tradableJettonIdForCoin(coin) ?? coin.address}-balance`}>{balance}</span>
+      <span className="block truncate text-xs font-semibold text-[#e0b86a] tabular-nums" data-testid={`${coin.network}-${coin.native ? (coin.network === "ton" ? "gram" : "sol") : marketJettonIdForCoin(coin) ?? coin.address}-balance`}>{balance}</span>
     </>
   );
 }
@@ -596,14 +597,16 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
   onTradeDone?: () => void;
 }) {
   const tradeId = tradableJettonIdForCoin(coin);
+  const marketId = marketJettonIdForCoin(coin);
   const entry = tradableJetton(tradeId);
+  const marketEntry = marketJetton(marketId);
   const [direction, setDirection] = useState<DedustDirection | null>(null);
   const [linkCopied, setLinkCopied] = useState<"copied" | "failed" | null>(null);
   const sendUsdt = tradeId === "usdt" ? onSendUsdt : undefined;
   const change = coin.change24hPct;
-  const units = tradeId ? holdings?.[tradeId] : undefined;
-  const held = entry && typeof units === "string" && /^\d{1,40}$/.test(units)
-    ? `${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}` : null;
+  const units = marketId ? holdings?.[marketId] : undefined;
+  const held = marketEntry && typeof units === "string" && /^\d{1,40}$/.test(units)
+    ? `${formatPinnedUnits(units, marketEntry.decimals)} ${marketEntry.symbol}` : null;
   const stat = (label: string, value: string, testid: string) => (
     <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid={testid}>
       <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{label}</p>
@@ -644,24 +647,24 @@ function JettonSheet({ coin, staleNotice, onClose, holdings, onSendUsdt, gramBal
             </p>
             {staleNotice && coin.priceUsd !== null ? (
               <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-stale">
-                {staleNotice} A quote re-reads the pinned pool before anything can sign.
+                {staleNotice}{tradeId ? " A quote re-reads the pinned pool before anything can sign." : ""}
               </p>
             ) : null}
             <div className="mt-3">
-              {tradeId ? <TonCoinChart coinId={tradeId} /> : <p className="text-sm text-muted" data-testid="ton-coin-prices-only">{jettonSheetCopy(coin)}</p>}
+              {marketId ? <TonCoinChart coinId={marketId} /> : <p className="text-sm text-muted" data-testid="ton-coin-prices-only">{jettonSheetCopy(coin)}</p>}
             </div>
-            {tradeId ? (
+            {marketId ? (
               <>
                 <div className="mt-3 grid grid-cols-2 gap-2">
-                  {stat("Balance", held ?? "Checked at quote", "ton-coin-balance")}
-                  {stat("GRAM", gramBalance ? `${gramBalance} GRAM` : "Checked at quote", "ton-coin-gram")}
+                  {stat("Balance", held ?? (tradeId ? "Checked at quote" : "—"), "ton-coin-balance")}
+                  {stat("GRAM", gramBalance ? `${gramBalance} GRAM` : tradeId ? "Checked at quote" : "—", "ton-coin-gram")}
                   {stat("Pool liquidity", coin.liquidityUsd != null ? formatCompactUsd(coin.liquidityUsd) : "—", "ton-coin-liquidity")}
                   {stat("Volume 24h", coin.volume24hUsd != null ? formatCompactUsd(coin.volume24hUsd) : "—", "ton-coin-volume")}
                 </div>
-                <p className="mt-2 text-[11px] text-muted">Price, chart, liquidity and volume are the pinned {entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.</p>
-                {entry?.thin ? (
+                <p className="mt-2 text-[11px] text-muted">{tradeId ? `Price, chart, liquidity and volume are the pinned ${entry?.venue === "stonfi" ? "STON.fi" : "DeDust"} pool SolPortal trades. Balances Home already proved show here; anything else is checked at quote, never guessed.` : jettonSheetCopy(coin)}</p>
+                {marketEntry?.thin ? (
                   <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-coin-thin">
-                    Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token. Beta caps apply.
+                    Thin pool — the price can move fast and {coin.symbol} can lose value. A pin is the contract, not a safe or audited token.{tradeId ? " Beta caps apply." : ""}
                   </p>
                 ) : null}
               </>

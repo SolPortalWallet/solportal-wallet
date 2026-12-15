@@ -33,7 +33,7 @@ const USDT_RAW = tonAddressIdentity(USDT_MASTER)!;
 describe("pinned registry", () => {
   it("eleven pins (2026-12-13 STON.fi venue change), valid, with per-coin provenance; only USDT is sendable", () => {
     assert.deepEqual(registryProblems(PINNED_JETTONS), []);
-    assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px"]);
+    assert.deepEqual(PINNED_JETTONS.map((e) => e.id), ["usdt", "not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px", "volya"]);
     assert.equal(pinnedJetton("fish")!.tonAssetsCommit, "d630895c30a2d2adcfcc389bc6945b72ccac9c15");
     assert.equal(pinnedJetton("not")!.tonAssetsCommit, null);
     assert.match(pinnedJetton("mittens")!.sources.join(" "), /whitelist unproven/);
@@ -43,7 +43,7 @@ describe("pinned registry", () => {
     assert.equal(pinnedJetton("usdt")!.sendCapUnits, 50_000_000n);
     // Trading is not sending: non-USDT pins carry no send cap, so no
     // plain-send or TON Connect path exists. Rejected coins stay out.
-    for (const id of ["not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px"]) {
+    for (const id of ["not", "dogs", "fish", "utya", "durev", "mittens", "yoda", "major", "storm", "px", "volya"]) {
       assert.equal(pinnedJetton(id)!.status, "read-only");
       assert.equal(pinnedJetton(id)!.sendCapUnits, null);
     }
@@ -336,7 +336,7 @@ describe("pinned display holdings from the wallets answer", () => {
       walletRow(COPYCAT, "999000000"),
     ] }, OWNER);
     assert.equal(out!.not, "3000000000000"); assert.equal(out!.dogs, "0"); assert.equal(out!.fish, "0");
-    assert.equal(Object.keys(out!).length, 10); // every non-USDT pin, no USDT
+    assert.equal(Object.keys(out!).length, 11); // every non-USDT pin, no USDT
     // Foreign or malformed rows make absence unprovable: no zeros claimed.
     assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: [
       walletRow(NOT_RAW, "5", tonAddressIdentity(addr(4).toString())!),
@@ -344,7 +344,7 @@ describe("pinned display holdings from the wallets answer", () => {
     ] }, OWNER), {});
     // Friendly forms of the same master match; a complete empty answer is all zero.
     assert.equal(parsePinnedJettonHoldings({ jetton_wallets: [walletRow(pinnedJetton("dogs")!.master, "7")] }, OWNER)!.dogs, "7");
-    assert.deepEqual(Object.values(parsePinnedJettonHoldings({ jetton_wallets: [] }, OWNER)!), Array(10).fill("0"));
+    assert.deepEqual(Object.values(parsePinnedJettonHoldings({ jetton_wallets: [] }, OWNER)!), Array(11).fill("0"));
     // A full page may be truncated: absent pins stay unknown, never zero.
     const full = Array.from({ length: 100 }, (_, i) => walletRow(tonAddressIdentity(addr(10 + (i % 50)).toString())!, "1"));
     assert.deepEqual(parsePinnedJettonHoldings({ jetton_wallets: full }, OWNER), {});
@@ -352,7 +352,7 @@ describe("pinned display holdings from the wallets answer", () => {
   it("all ten non-USDT pins from the same answer; copycat and unverified stay separate", () => {
     const rows = PINNED_JETTONS.slice(1).map((e, i) => walletRow(tonAddressIdentity(e.master)!, String(i + 11)));
     const out = parsePinnedJettonHoldings({ jetton_wallets: [...rows, walletRow(COPYCAT, "999"), walletRow(USDT_RAW, "5")] }, OWNER)!;
-    assert.deepEqual(Object.keys(out).sort(), ["dogs", "durev", "fish", "major", "mittens", "not", "px", "storm", "utya", "yoda"]);
+    assert.deepEqual(Object.keys(out).sort(), ["dogs", "durev", "fish", "major", "mittens", "not", "px", "storm", "utya", "volya", "yoda"]);
     // The owned unverified copycat is still visible as other, raw and view-only.
     const other = parseOtherJettons({ jetton_wallets: [...rows, walletRow(COPYCAT, "999")], metadata: {}, address_book: {} }, OWNER)!;
     assert.deepEqual(other.map((r) => r.units), ["999"]);

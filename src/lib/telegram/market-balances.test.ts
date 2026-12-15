@@ -10,20 +10,20 @@ import {
   telegramMarketCoins, tonMarketBalanceText,
 } from "./market.ts";
 import { exactAmountDisplay } from "@/lib/vela/format";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { MARKET_JETTONS } from "@/lib/vela/mainnet-core";
 
 const rows = telegramMarketCoins([], "ton");
 const bySymbol = (s: string) => rows.find((c) => c.symbol === s)!;
 
 describe("TON Market row balances", () => {
   it("funded GRAM, USDT and jettons exact; every listed row has a balance", () => {
-    const proven = { gramBalance: "0.33084157", holdings: { usdt: "0", not: "3000000000000", dogs: "1", fish: "0", utya: "0", durev: "0", mittens: "0", yoda: "0", major: "0", storm: "0", px: "0" } };
+    const proven = { gramBalance: "0.33084157", holdings: { usdt: "0", not: "3000000000000", dogs: "1", fish: "0", utya: "0", durev: "0", mittens: "0", yoda: "0", major: "0", storm: "0", px: "0", volya: "0" } };
     assert.equal(tonMarketBalanceText(bySymbol("GRAM"), proven), "0.33084157 GRAM");
     assert.equal(tonMarketBalanceText(bySymbol("USDT"), proven), "0 USDT");
     assert.equal(tonMarketBalanceText(bySymbol("NOT"), proven), "3000 NOT");
     assert.equal(tonMarketBalanceText(bySymbol("DOGS"), proven), "0.000000001 DOGS");
     for (const coin of rows) assert.ok(tonMarketBalanceText(coin, proven), coin.symbol);
-    assert.equal(rows.length, 1 + TRADABLE_JETTONS.length);
+    assert.equal(rows.length, 1 + MARKET_JETTONS.length);
   });
   it("true zeros, tiny and large amounts keep exact digits, table decimals", () => {
     assert.equal(tonMarketBalanceText(bySymbol("GRAM"), { gramBalance: "0.000000000" }), "0 GRAM");

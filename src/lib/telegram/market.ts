@@ -31,7 +31,7 @@ import { sortMarketCoins, type MarketCoin, type MarketSortKey, type MarketWindow
 import { friendlyTonAddress, isValidTonAddress, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsd } from "@/lib/vela/format";
 import { USDT_MASTER } from "@/lib/vela/ton-jetton";
-import { DEDUST_NATIVE_GAS_NANO, STONFI_BUY_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, TRADABLE_JETTONS, type DedustDirection, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
+import { DEDUST_NATIVE_GAS_NANO, STONFI_BUY_GAS_NANO, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON, MARKET_JETTONS, TRADABLE_JETTONS, type DedustDirection, type MarketJetton, type MarketJettonId, type TradableJetton, type TradableJettonId } from "@/lib/vela/mainnet-core";
 import { formatPinnedUnits, parsePinnedAmount } from "@/lib/vela/ton-jetton-registry";
 import { parseTonAmount, TON_FEE_RESERVE_NANO } from "@/lib/vela/ton-send";
 import { TON_MARKET_FAILURE_COOLDOWN_MS } from "@/lib/telegram/ton-market";
@@ -92,7 +92,7 @@ export function tonMarketRetryDelayMs(network: TelegramMarketNetwork, feed: { un
  * likewise that row's own (USDT's local logo is added by telegramCoinLogo,
  * by identity); with no feed row the tile falls back to initials.
  */
-function pinnedTonMarketRow(entry: TradableJetton, feed: MarketCoin | undefined): MarketCoin {
+function pinnedTonMarketRow(entry: MarketJetton, feed: MarketCoin | undefined): MarketCoin {
   // Defence in depth behind the server validation: only the exact pinned
   // pool may price a pin — another pool for the same master is a dash.
   const priced = feed && feed.priceUsd !== null && Number.isFinite(feed.priceUsd) && feed.priceUsd > 0
@@ -161,15 +161,15 @@ function nativeTonMarketRow(feed: MarketCoin | undefined): MarketCoin {
  */
 export function telegramMarketCoins(coins: readonly MarketCoin[], network: TelegramMarketNetwork): MarketCoin[] {
   if (network === "ton") {
-    const feedPinned = new Map<TradableJettonId, MarketCoin>();
+    const feedPinned = new Map<MarketJettonId, MarketCoin>();
     let native: MarketCoin | undefined;
     for (const coin of coins) {
       if (coin.network !== "ton") continue;
       if (coin.native) { if (!coin.address) native ??= coin; continue; }
-      const id = tradableJettonIdForCoin(coin);
+      const id = marketJettonIdForCoin(coin);
       if (id && !feedPinned.has(id)) feedPinned.set(id, coin);
     }
-    return [nativeTonMarketRow(native), ...TRADABLE_JETTONS.map((entry) => pinnedTonMarketRow(entry, feedPinned.get(entry.id)))];
+    return [nativeTonMarketRow(native), ...MARKET_JETTONS.map((entry) => pinnedTonMarketRow(entry, feedPinned.get(entry.id)))];
   }
   const seen = new Set<string>();
   const out: MarketCoin[] = [];
@@ -196,7 +196,7 @@ export function unpinnedJettonCheckAddress(query: string): string | null {
   if (!isValidTonAddress(q)) return null;
   const identity = tonAddressIdentity(q);
   if (!identity || identity === `0:${"0".repeat(64)}`) return null;
-  if (tradableJettonIdForCoin({ network: "ton", address: q })) return null;
+  if (marketJettonIdForCoin({ network: "ton", address: q })) return null;
   return friendlyTonAddress(q);
 }
 
@@ -231,7 +231,7 @@ export function sortTelegramMarket(
   if (network !== "ton") return sortMarketCoins([...coins], sort, window);
   return [
     ...coins.filter((coin) => coin.network === "ton" && coin.native).slice(0, 1),
-    ...TRADABLE_JETTONS.flatMap((entry) => coins.filter((coin) => tradableJettonIdForCoin(coin) === entry.id).slice(0, 1)),
+    ...MARKET_JETTONS.flatMap((entry) => coins.filter((coin) => marketJettonIdForCoin(coin) === entry.id).slice(0, 1)),
   ];
 }
 
@@ -262,11 +262,19 @@ export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "addr
   const id = tonAddressIdentity(coin.address);
   return id ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
 }
+/** Market display id, including display-only pins. Never a trading door. */
+export function marketJettonIdForCoin(coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean }): MarketJettonId | null {
+  if (coin.network !== "ton" || coin.native || coin.address === null) return null;
+  const id = tonAddressIdentity(coin.address);
+  return id ? MARKET_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
+}
 
 /** Sheet copy by pinned contract identity, never symbol (defensive: unpinned rows no longer list). */
 export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): string {
   if (coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER))
     return USDT_SHEET_COPY;
+  if (marketJettonIdForCoin(coin) === "volya")
+    return "VOLYA graph and prices are here, but Buy/Sell isn't live yet: its STON.fi pool uses router v2.1 and SolPortal's proved signing lane is v2.2. Thin, volatile meme pool — a pin is the contract, not a safe or audited token. Run Jetton Check first.";
   const id = tradableJettonIdForCoin(coin);
   const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
   return entry
@@ -281,13 +289,13 @@ export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): 
  * no line — never a claimed zero and never a placeholder row. Units are
  * formatted with the table's decimals, never the feed's.
  */
-export type PinnedMarketHoldings = Partial<Record<TradableJettonId, string>>;
+export type PinnedMarketHoldings = Partial<Record<MarketJettonId, string>>;
 export function pinnedHoldingText(
   coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean },
   holdings: PinnedMarketHoldings | undefined,
 ): string | null {
-  const id = tradableJettonIdForCoin(coin);
-  const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
+  const id = marketJettonIdForCoin(coin);
+  const entry = id ? MARKET_JETTONS.find((e) => e.id === id) : null;
   const units = id ? holdings?.[id] : undefined;
   if (!entry || typeof units !== "string" || !/^\d{1,40}$/.test(units) || BigInt(units) === 0n) return null;
   return `You hold ${formatPinnedUnits(units, entry.decimals)} ${entry.symbol}`;
@@ -314,8 +322,8 @@ export function tonMarketBalanceText(
     const gram = tonMarketYourGramText(proven?.gramBalance);
     return gram === null ? "— GRAM" : `${gram} GRAM`;
   }
-  const id = tradableJettonIdForCoin(coin);
-  const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
+  const id = marketJettonIdForCoin(coin);
+  const entry = id ? MARKET_JETTONS.find((e) => e.id === id) : null;
   if (!entry || !id) return null;
   const units = proven?.holdings?.[id];
   return typeof units === "string" && /^\d{1,40}$/.test(units)
@@ -502,7 +510,7 @@ export function rememberProvenTonBalances(args: {
   const old = same && !(args.seq !== undefined && same.seq !== undefined && args.seq > same.seq) ? same : null;
   const holdings: PinnedMarketHoldings = {};
   if (args.holdings !== undefined) {
-    for (const entry of TRADABLE_JETTONS) {
+    for (const entry of MARKET_JETTONS) {
       const units = args.holdings[entry.id];
       if (typeof units === "string" && /^\d{1,40}$/.test(units)) holdings[entry.id] = BigInt(units).toString();
     }
@@ -627,10 +635,10 @@ export function tonMarketYourGramText(balance: string | null | undefined): strin
   return rest ? `${grouped}.${rest}` : grouped;
 }
 
-/** Rows on TON Home: GRAM plus all eleven tradable jettons, exactly twelve — the whole tradable list, nothing else. */
-export const TON_HOME_MARKET_LIMIT = 12;
-/** A search filters those same twelve; the bound stays so the preview can never grow past the table. */
-export const TON_HOME_MARKET_SEARCH_LIMIT = 12;
+/** Rows on TON Home: GRAM plus every Market pin (tradable and display-only), nothing else. */
+export const TON_HOME_MARKET_LIMIT = 13;
+/** A search filters those same rows; the bound stays so the preview can never grow past the table. */
+export const TON_HOME_MARKET_SEARCH_LIMIT = 13;
 
 /**
  * TON Home market rows, from the same cached TON feed as the Market tab. Same rules:

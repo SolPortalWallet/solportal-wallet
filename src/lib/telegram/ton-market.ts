@@ -1,12 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram TON Market prices: the eleven pinned pools (DeDust + STON.fi), nothing else.
+ * Telegram TON Market prices: the pinned pools (DeDust + STON.fi), nothing else.
  *
  * The list was already pinned-only, but prices came from GeckoTerminal's
  * 1h trending discovery pages, so a pinned coin only priced when one of its
  * pools happened to trend (phone 2026-12-13: USDT/FISH/UTYA/Yoda blank, and
  * NOT silently priced from a different NOT/USD₮ pool). Now the server asks
- * for exactly the pools in TRADABLE_JETTONS in one pools/multi call and this
+ * for exactly the pools in MARKET_JETTONS in one pools/multi call and this
  * parser validates every returned pool before use, fail closed per coin:
  * pool identity == pinned pool AND base identity == pinned master AND quote
  * identity == the zero-address native. Copycat, swapped, substituted or
@@ -22,15 +22,15 @@
  */
 import { asArray, asNumber, asRecord, asString, httpImageUrl } from "@/lib/vela/helius-parse";
 import type { MarketCoin } from "@/lib/vela/market-coins";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { MARKET_JETTONS } from "@/lib/vela/mainnet-core";
 import { tonAddressIdentity } from "@/lib/vela/ton-parse";
 
 /** Sanity bounds: a pool quoting past these is broken data, not a coin. */
 export const TON_MARKET_MAX_PRICE_USD = 1_000_000_000;
 export const TON_MARKET_MAX_CHANGE_24H_PCT = 10_000;
 export const TON_MARKET_MAX_USD = 1_000_000_000_000;
-/** Hard cap on rows one feed answer carries (native GRAM plus the eleven pins). */
-export const TON_MARKET_LIMIT = 12;
+/** Hard cap on rows one feed answer carries (native GRAM plus the pins). */
+export const TON_MARKET_LIMIT = 13;
 /**
  * How long a last-good pinned answer may stand in, said stale out loud.
  * 24h covers a cold instance meeting a transient upstream failure or a
@@ -41,7 +41,7 @@ export const TON_MARKET_LIMIT = 12;
 export const TON_MARKET_LAST_GOOD_MAX_AGE_MS = 24 * 60 * 60_000;
 /**
  * Per-instance origin cooldown after a degraded pinned answer (nothing,
- * or fewer than all eleven pins). Degraded answers are no-store so no CDN
+ * or fewer than all pins). Degraded answers are no-store so no CDN
  * copy can outlive the failure, and this is the shield that replaces that
  * cache: for 30s the instance re-serves the same last-good / partial /
  * unavailable answer with no GeckoTerminal call at all, however many
@@ -115,7 +115,7 @@ export function pinnedTonJettons(payload: unknown): MarketCoin[] {
     const poolId = asString(rec?.id);
     const poolAddress = asString(attrs.address) ?? (poolId?.startsWith("ton_") ? poolId.slice(4) : null);
     const poolIdentity = poolAddress ? tonAddressIdentity(poolAddress) : null;
-    const entry = poolIdentity ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.pool) === poolIdentity) : undefined;
+    const entry = poolIdentity ? MARKET_JETTONS.find((e) => tonAddressIdentity(e.pool) === poolIdentity) : undefined;
     if (!entry || byPool.has(entry.id)) continue; // extra/unpinned pool: dropped
     const tokenOf = (key: string) => {
       const id = asString(asRecord(asRecord(rel?.[key])?.data)?.id);
@@ -152,12 +152,12 @@ export function pinnedTonJettons(payload: unknown): MarketCoin[] {
       txns24h: txnCount(asRecord(tx?.h24)),
       xchainTarget: null,
       native: false,
-      rank: TRADABLE_JETTONS.indexOf(entry),
+      rank: MARKET_JETTONS.indexOf(entry),
       poolAddress: entry.pool,
       liquidityUsd: usd(attrs.reserve_in_usd),
     });
   }
-  return TRADABLE_JETTONS.flatMap((e) => byPool.get(e.id) ?? []);
+  return MARKET_JETTONS.flatMap((e) => byPool.get(e.id) ?? []);
 }
 
 /**
@@ -206,7 +206,7 @@ export function cleanTonMarketLastGood(value: unknown, now: number): TonMarketLa
   const root = asRecord(value);
   const at = typeof root?.at === "number" && Number.isFinite(root.at) ? root.at : null;
   if (!root || at === null || at > now + 5 * 60_000 || now - at > TON_MARKET_LAST_GOOD_MAX_AGE_MS) return null;
-  if (!Array.isArray(root.jettons) || root.jettons.length > TRADABLE_JETTONS.length) return null;
+  if (!Array.isArray(root.jettons) || root.jettons.length > MARKET_JETTONS.length) return null;
   const stored = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
   const storedPct = (v: unknown) => { const n = stored(v); return n !== null && Math.abs(n) <= TON_MARKET_MAX_CHANGE_24H_PCT ? n : null; };
   const storedAmount = (v: unknown) => { const n = stored(v); return n !== null && n >= 0 && n <= TON_MARKET_MAX_USD ? n : null; };
@@ -216,7 +216,7 @@ export function cleanTonMarketLastGood(value: unknown, now: number): TonMarketLa
     if (!rec || rec.network !== "ton" || rec.native !== false) continue;
     const address = asString(rec.address);
     const identity = address ? tonAddressIdentity(address) : null;
-    const entry = identity ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === identity) : undefined;
+    const entry = identity ? MARKET_JETTONS.find((e) => tonAddressIdentity(e.master) === identity) : undefined;
     if (!entry || byId.has(entry.id)) continue; // unpinned/copycat or duplicate: first valid row wins
     const pool = asString(rec.poolAddress);
     if (!pool || tonAddressIdentity(pool) !== tonAddressIdentity(entry.pool)) continue;
@@ -243,17 +243,17 @@ export function cleanTonMarketLastGood(value: unknown, now: number): TonMarketLa
       txns24h: storedAmount(rec.txns24h),
       xchainTarget: null,
       native: false,
-      rank: TRADABLE_JETTONS.indexOf(entry),
+      rank: MARKET_JETTONS.indexOf(entry),
       poolAddress: entry.pool,
       liquidityUsd: storedAmount(rec.liquidityUsd),
     });
   }
-  const jettons = TRADABLE_JETTONS.flatMap((e) => byId.get(e.id) ?? []);
+  const jettons = MARKET_JETTONS.flatMap((e) => byId.get(e.id) ?? []);
   return jettons.length ? { at, jettons } : null;
 }
 
 /**
- * Route cache policy: only a fresh full answer (all eleven pins) may be
+ * Route cache policy: only a fresh full answer (all pins) may be
  * shared briefly. Anything degraded — unavailable, stale last-good, or a
  * thin partial — is no-store: a CDN copy of a blank Market is what kept
  * Joe's phone blank after upstream had already recovered (2026-12-13),
@@ -265,7 +265,7 @@ export function cleanTonMarketLastGood(value: unknown, now: number): TonMarketLa
  */
 export function telegramTonMarketCacheControl(feed: { unavailable: boolean; stale?: boolean; coins?: readonly { native: boolean }[] }): string {
   const jettons = (feed.coins ?? []).filter((c) => !c.native).length;
-  return feed.unavailable || feed.stale || jettons < TRADABLE_JETTONS.length
+  return feed.unavailable || feed.stale || jettons < MARKET_JETTONS.length
     ? "no-store"
     : "public, max-age=30, s-maxage=60, stale-while-revalidate=120";
 }

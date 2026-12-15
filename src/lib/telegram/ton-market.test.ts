@@ -5,7 +5,7 @@ import { cleanTonMarketLastGood, pinnedTonJettons, telegramNativeTon, telegramTo
 import { clearTelegramTonMarketCache, loadTelegramTonMarket, PINNED_TON_POOLS_URL, type TelegramTonMarketDeps } from "./ton-market.server.ts";
 import { loadSolHomeQuote, showSolHomeRow, solHomeQuote, SOL_HOME_LOGO, SOL_HOME_MINT, SOL_HOME_ROW_ACTION, telegramCoinLogo, telegramMarketCoins, telegramMarketUrl, marketStaleAgeText, telegramMarketStaleNotice, telegramMarketStatus, telegramPriceText, tonMarketRetryDelayMs, TON_NATIVE_LOGO } from "./market.ts";
 import type { MarketCoin } from "@/lib/vela/market-coins";
-import { TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
+import { MARKET_JETTONS, TRADABLE_JETTONS } from "@/lib/vela/mainnet-core";
 
 /** Real-ish pools/multi fixture: the 2026-12-13 07:32 UTC snapshot in
  * market-feed-gaps (DeDust 8 + STON.fi 3 live 2026-12-13, base = pinned master, quote = zero native). */
@@ -14,13 +14,13 @@ const SNAP: Record<string, [string, string, string, string]> = {
   dogs: ["0.000020686", "-2.477", "467", "15945"], fish: ["0.0000000022294", "4.287", "2290", "98152"],
   utya: ["0.017845", "1.261", "6393", "39820"], durev: ["0.0027051", "-0.42", "964", "61463"],
   mittens: ["0.000092788", "0.597", "741", "12871"], yoda: ["0.00041186", "-0.74", "240", "26337"], major: ["0.0176995", "13.545", "36665", "71198"],
-  storm: ["0.0020205", "1.28", "1399", "151209"], px: ["0.0056829", "-1.261", "1022", "36091"],
+  storm: ["0.0020205", "1.28", "1399", "151209"], px: ["0.0056829", "-1.261", "1022", "36091"], volya: ["0.0000140136", "-24.763", "1310", "3816"],
 };
 type Mut = (pool: any, tokens: any[], id: string) => any;
 function multi(mut?: Mut, extra: any[] = []) {
   const included: any[] = [{ type: "token", id: "ton_zero", attributes: { address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", symbol: "TON", name: "Toncoin" } }];
   const data: any[] = [];
-  for (const e of TRADABLE_JETTONS) {
+  for (const e of MARKET_JETTONS) {
     const [price, change, vol, liq] = SNAP[e.id]!;
     included.push({ type: "token", id: `t_${e.id}`, attributes: { address: e.master, symbol: e.symbol, name: e.name, decimals: e.decimals, image_url: `https://img.example/${e.id}.png` } });
     let pool: any = {
@@ -42,18 +42,18 @@ const native: MarketCoin = {
 };
 
 describe("telegram pinned TON market", () => {
-  it("11/11 pinned pools price with icons, liquidity and the traded pool; USDT is real, not $1", () => {
+  it("12/12 pinned pools price with icons, liquidity and the traded pool; USDT is real, not $1", () => {
     const rows = pinnedTonJettons(multi());
-    assert.deepEqual(rows.map((c) => c.symbol), TRADABLE_JETTONS.map((e) => e.symbol));
+    assert.deepEqual(rows.map((c) => c.symbol), MARKET_JETTONS.map((e) => e.symbol));
     assert.equal(rows[0]?.priceUsd, 0.998307);
     assert.equal(rows.find((c) => c.symbol === "NOT")?.change24hPct, -1.379); // pinned pool, not NOT/USD₮ +1.28
     for (const [i, c] of rows.entries()) {
-      assert.equal(c.poolAddress, TRADABLE_JETTONS[i]?.pool);
-      assert.equal(c.address, TRADABLE_JETTONS[i]?.master);
+      assert.equal(c.poolAddress, MARKET_JETTONS[i]?.pool);
+      assert.equal(c.address, MARKET_JETTONS[i]?.master);
       assert.ok(c.image && (c.liquidityUsd ?? 0) > 0 && !c.verified && c.xchainTarget === null);
     }
     const listed = telegramMarketCoins(telegramTonMarketCoins(native, rows), "ton");
-    assert.equal(listed.length, 12);
+    assert.equal(listed.length, 13);
     assert.ok(listed.every((c) => c.priceUsd !== null));
     assert.equal(listed[0]?.change24hPct, null, "GRAM 24h stays an honest dash");
     assert.equal(listed[0]?.priceUsd, 0.78);
@@ -66,7 +66,7 @@ describe("telegram pinned TON market", () => {
       return pool;
     });
     assert.ok(!pinnedTonJettons(copycat).some((c) => c.symbol === "FISH"));
-    assert.equal(pinnedTonJettons(copycat).length, 10, "only that coin dashes");
+    assert.equal(pinnedTonJettons(copycat).length, 11, "only that coin dashes");
     const swapped = multi((pool, _t, id) => id === "utya"
       ? { ...pool, relationships: { base_token: pool.relationships.quote_token, quote_token: pool.relationships.base_token } } : pool);
     assert.ok(!pinnedTonJettons(swapped).some((c) => c.symbol === "UTYA"));
@@ -79,10 +79,10 @@ describe("telegram pinned TON market", () => {
       return pool;
     }, [{ id: "ton_extra", attributes: { address: `0:${"2".repeat(64)}`, base_token_price_usd: "5", reserve_in_usd: "999999", volume_usd: { h24: "9999" }, price_change_percentage: { h24: "1" } },
       relationships: { base_token: { data: { id: "t_not" } }, quote_token: { data: { id: "t_usdt" } } } }]);
-    assert.deepEqual(pinnedTonJettons(broken).map((c) => c.symbol), ["USDT", "FISH", "UTYA", "MAJOR", "STORM", "PX"]);
+    assert.deepEqual(pinnedTonJettons(broken).map((c) => c.symbol), ["USDT", "FISH", "UTYA", "MAJOR", "STORM", "PX", "VOLYA"]);
     // Reordered answer still lands in table order, by identity not position.
     const m = multi(); m.data.reverse();
-    assert.deepEqual(pinnedTonJettons(m).map((c) => c.symbol), TRADABLE_JETTONS.map((e) => e.symbol));
+    assert.deepEqual(pinnedTonJettons(m).map((c) => c.symbol), MARKET_JETTONS.map((e) => e.symbol));
     assert.deepEqual(pinnedTonJettons(null), []); assert.deepEqual(pinnedTonJettons({ data: "junk" }), []);
   });
 
@@ -102,15 +102,15 @@ describe("telegram pinned TON market", () => {
       natives: async () => [native], now: () => now,
     };
     const ok = await loadTelegramTonMarket("trending", deps);
-    assert.equal(ok.coins.length, 12); assert.deepEqual(ok.sources, ["geckoterminal"]);
+    assert.equal(ok.coins.length, 13); assert.deepEqual(ok.sources, ["geckoterminal"]);
     assert.deepEqual(urls, [PINNED_TON_POOLS_URL]);
     assert.match(urls[0]!, /pools\/multi\//); assert.doesNotMatch(urls[0]!, /trending/);
-    for (const e of TRADABLE_JETTONS) assert.ok(urls[0]?.includes(e.pool), e.id);
+    for (const e of MARKET_JETTONS) assert.ok(urls[0]?.includes(e.pool), e.id);
     await loadTelegramTonMarket("top", deps);
     assert.equal(urls.length, 1, "one cache entry whatever the tab");
     now += 121_000; mode = "down"; // down, 429 and budget denial all arrive as null
     const stale = await loadTelegramTonMarket("trending", deps);
-    assert.equal(stale.stale, true); assert.equal(stale.coins.length, 12);
+    assert.equal(stale.stale, true); assert.equal(stale.coins.length, 13);
     clearTelegramTonMarketCache();
     const cold = await loadTelegramTonMarket("nonsense", { ...deps, natives: async () => [] });
     assert.equal(cold.unavailable, true); assert.equal(cold.tab, "trending");
@@ -205,16 +205,16 @@ describe("telegram TON market last-good", () => {
     };
     await loadTelegramTonMarket("trending", deps);
     assert.equal(fake.sets.length, 1);
-    assert.equal(fake.read().jettons.length, 11);
+    assert.equal(fake.read().jettons.length, 12);
     assert.ok(!fake.read().jettons.some((c: any) => c.native), "GRAM is never stored");
     clearTelegramTonMarketCache(); // a cold serverless instance: no memory at all
     now += 10 * 60_000; mode = "down"; // transient failure / budget denial, both null
     const stale = await loadTelegramTonMarket("trending", deps);
     assert.equal(stale.stale, true); assert.equal(stale.unavailable, false);
-    assert.equal(stale.coins.length, 12);
+    assert.equal(stale.coins.length, 13);
     assert.ok(stale.coins.every((c) => c.priceUsd !== null));
     assert.ok(stale.coins.filter((c) => !c.native).every((c) => c.image), "icons ride last-good");
-    assert.deepEqual(stale.coins.filter((c) => !c.native).map((c) => c.poolAddress), TRADABLE_JETTONS.map((e) => e.pool),
+    assert.deepEqual(stale.coins.filter((c) => !c.native).map((c) => c.poolAddress), MARKET_JETTONS.map((e) => e.pool),
       "exact pools ride last-good, so route sparks and client seed/prewarm draw stale graphs too");
     assert.equal(stale.coins[0]?.priceUsd, 0.7754, "GRAM read fresh, not stored");
     assert.equal(stale.updatedAt, T, "original fetch time, never dressed as just loaded");
@@ -222,7 +222,7 @@ describe("telegram TON market last-good", () => {
     // Cooldown: however many clients ask, no upstream (or store) call at
     // all; the first ask past it really asks again.
     const before = calls; const getsBefore = fake.gets();
-    for (let i = 0; i < 5; i++) assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 12);
+    for (let i = 0; i < 5; i++) assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 13);
     now += TON_MARKET_FAILURE_COOLDOWN_MS - 1;
     await loadTelegramTonMarket("trending", deps);
     assert.equal(calls, before, "inside the cooldown the Gecko budget is untouched");
@@ -253,7 +253,7 @@ describe("telegram TON market last-good", () => {
     now += TON_MARKET_FAILURE_COOLDOWN_MS;
     const back = await loadTelegramTonMarket("trending", deps);
     assert.equal(calls, 2, "the first ask past the cooldown really asks");
-    assert.equal(back.coins.length, 12); assert.equal(back.unavailable, false);
+    assert.equal(back.coins.length, 13); assert.equal(back.unavailable, false);
     assert.match(telegramTonMarketCacheControl(back), /^public, /, "only a fresh full answer may be shared");
     clearTelegramTonMarketCache();
   });
@@ -272,7 +272,7 @@ describe("telegram TON market last-good", () => {
       return c;
     });
     const clean = cleanTonMarketLastGood({ at: T, jettons: poisoned }, T + 60_000);
-    assert.deepEqual(clean?.jettons.map((c) => c.symbol), ["USDT", "NOT", "Mittens", "MAJOR", "STORM", "PX"]);
+    assert.deepEqual(clean?.jettons.map((c) => c.symbol), ["USDT", "NOT", "Mittens", "MAJOR", "STORM", "PX", "VOLYA"]);
     const not = clean?.jettons.find((c) => c.symbol === "NOT");
     assert.equal(not?.name, "Notcoin"); assert.equal(not?.decimals, 9);
     assert.equal(not?.verified, false); assert.equal(not?.xchainTarget, null);
@@ -299,7 +299,7 @@ describe("telegram TON market last-good", () => {
       natives: async () => [native], now: () => now, store: fake.store,
     };
     const served = await loadTelegramTonMarket("trending", deps);
-    assert.equal(served.coins.length, 12, "one complete snapshot, not two fresh coins and nine dashes");
+    assert.equal(served.coins.length, 13, "one complete snapshot, not two fresh coins and nine dashes");
     assert.equal(served.stale, true); assert.equal(served.updatedAt, T - 60 * 60_000);
     assert.equal(telegramTonMarketCacheControl(served), "no-store");
     assert.equal(fake.sets.length, 0, "two coins cannot replace the stored eleven");
@@ -313,9 +313,9 @@ describe("telegram TON market last-good", () => {
     await loadTelegramTonMarket("trending", { ...deps, store: null });
     now += 121_000; mode = "partial";
     const thin = await loadTelegramTonMarket("trending", { ...deps, store: null });
-    assert.equal(thin.coins.length, 12); assert.equal(thin.stale, true); assert.equal(thin.updatedAt, T);
+    assert.equal(thin.coins.length, 13); assert.equal(thin.stale, true); assert.equal(thin.updatedAt, T);
     now += TON_MARKET_FAILURE_COOLDOWN_MS; mode = "down";
-    assert.equal((await loadTelegramTonMarket("trending", { ...deps, store: null })).coins.length, 12,
+    assert.equal((await loadTelegramTonMarket("trending", { ...deps, store: null })).coins.length, 13,
       "the thin partial never became memory last-good");
     // An expired copy no longer protects anything: the partial is served
     // fresh and becomes last-good, for the cooldown only.
@@ -330,7 +330,7 @@ describe("telegram TON market last-good", () => {
     assert.equal((await loadTelegramTonMarket("trending", { ...deps, store: old.store })).coins.length, 3);
     assert.equal(calls, 1, "the partial is parked for the cooldown");
     now += 1;
-    assert.equal((await loadTelegramTonMarket("trending", { ...deps, store: old.store })).coins.length, 12,
+    assert.equal((await loadTelegramTonMarket("trending", { ...deps, store: old.store })).coins.length, 13,
       "and recovery lands at 30s, not behind a 120s TTL");
     // As full as the copy, fresh wins and replaces it.
     clearTelegramTonMarketCache(); now = T; mode = "partial";
@@ -362,8 +362,8 @@ describe("telegram TON market last-good", () => {
     const full = await loadTelegramTonMarket("trending", { ...base, store: {
       get: async () => { gets += 1; throw new Error("redis down"); }, set: async (v) => { sets.push(v); },
     } });
-    assert.equal(full.coins.length, 12); assert.equal(gets, 0, "a full answer needs no read");
-    assert.equal(sets[0]?.jettons.length, 11, "and repairs the shared copy");
+    assert.equal(full.coins.length, 13); assert.equal(gets, 0, "a full answer needs no read");
+    assert.equal(sets[0]?.jettons.length, 12, "and repairs the shared copy");
     clearTelegramTonMarketCache();
   });
 
@@ -375,7 +375,7 @@ describe("telegram TON market last-good", () => {
       pinnedPools: async () => { calls += 1; return null; },
       natives: async () => [native], now: () => now, store: fake.store,
     };
-    assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 12);
+    assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 13);
     now += 10_001; // past the age bound, still inside the cooldown
     const aged = await loadTelegramTonMarket("trending", deps);
     assert.equal(aged.unavailable, true); assert.deepEqual(aged.coins.map((c) => c.symbol), ["GRAM"]);
@@ -391,7 +391,7 @@ describe("telegram TON market last-good", () => {
       natives: async () => [native], now: () => now,
       store: { get: async () => { throw new Error("redis down"); }, set: async () => { throw new Error("redis down"); } },
     };
-    assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 12);
+    assert.equal((await loadTelegramTonMarket("trending", deps)).coins.length, 13);
     clearTelegramTonMarketCache(); mode = "down";
     assert.equal((await loadTelegramTonMarket("trending", deps)).unavailable, true, "no crash, honest blank");
     now += TON_MARKET_FAILURE_COOLDOWN_MS;
