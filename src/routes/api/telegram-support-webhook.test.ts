@@ -80,10 +80,18 @@ describe("support bot", () => {
       `private key: ${"x9".repeat(8)}`, `https://evil.example/${hex}`,
       `${"1".repeat(8)}:${"A".repeat(35)}`, "5" + "z".repeat(50)];
     for (const s of shapes) assert.equal(looksLikeSecret(s), true, s.slice(0, 24));
-    // Exact TON contract and ordinary questions still pass.
-    assert.equal(looksLikeSecret(`list EQ${"A".repeat(46)}`), false);
+    // A CRC-valid TON contract and ordinary questions still pass; an
+    // arbitrary EQ-shaped string does not get the exception.
+    const ton = "EQATcUc69sGSCCMSadsVUKdGwM1BMKS-HKCWGPk60xZGgwsK";
+    assert.equal(looksLikeSecret(`list ${ton}`), false);
+    assert.equal(looksLikeSecret(`{"contract":"${ton}"}`), false);
+    assert.equal(looksLikeSecret(`https://tonscan.org/jetton/${ton}`), false);
+    assert.equal(looksLikeSecret(`list EQ${"A".repeat(46)}`), true);
+    assert.equal(looksLikeSecret(`list ${ton.slice(0, 20)}A${ton.slice(21)}`), true); // CRC broken
     assert.equal(looksLikeSecret("is my private key safe here?"), false);
     assert.equal(looksLikeSecret("see https://app.solportalwallet.com/token-check"), false);
+    assert.equal(looksLikeSecret("see https://github.com/SolPortalWallet/solportal-wallet/pull/294"), false);
+    assert.equal(looksLikeSecret("I sent 25 GRAM on 2026-12-14, where is it?"), false);
     for (const s of [hex, b58, `list my coin ${b64}`, `connect your wallet ${hex}`]) {
       const { calls, f } = recorder();
       await handleTelegramSupportWebhook(req(upd(s)), deps(f));
@@ -91,6 +99,32 @@ describe("support bot", () => {
       assert.ok(!JSON.stringify(calls).includes(hex.slice(0, 32)));
       assert.match(calls[0].body.text, /not stored or forwarded/);
     }
+  });
+  it("punctuation cannot hide a secret: every bypass sends zero owner alerts", async () => {
+    const hex = "a1".repeat(32), b58 = "z".repeat(88), b64 = "Ab3+".repeat(10) + "Ab3=";
+    const groups = hex.match(/.{8}/g)!;
+    const bypasses = [
+      `key:${hex}`, `privatekey=${hex}`, `{"privateKey":"${hex}"}`, `{"k":"0x${hex}"}`,
+      ...[".", ",", "_", "|", "/", ";", "+", ":", "-", " "].map((s) => groups.join(s)),
+      `https://${hex}.example.com`, `https://evil.example/x/${hex}`, `https://evil.example/?k=${hex}`,
+      `https://${b58}.example.com`, `(${b58})`, `{"v":"${b64}"}`, `key=${b64}`,
+      `["5${"z".repeat(50)}"]`, `https://evil.example/${"1".repeat(8)}:${"A".repeat(35)}`,
+      `{"k":[${Array.from({ length: 64 }, (_, i) => i).join(",")}]}`,
+      `x=-----BEGIN PRIVATE KEY-----`, "password=abcdefgh", `{"password":"abcdefgh"}`,
+      `list EQ${"A".repeat(46)}`, `list my coin, also key:${hex}`,
+    ];
+    for (const s of bypasses) {
+      assert.equal(looksLikeSecret(s), true, s.slice(0, 32));
+      const { calls, f } = recorder();
+      await handleTelegramSupportWebhook(req(upd(s)), deps(f));
+      assert.equal(calls.filter(c => c.body.chat_id === 99).length, 0, s.slice(0, 32));
+      assert.ok(!JSON.stringify(calls).includes(hex.slice(0, 32)));
+      assert.match(calls[0].body.text, /not stored or forwarded/);
+    }
+    // A valid listing contract still reaches Joe.
+    const { calls, f } = recorder();
+    await handleTelegramSupportWebhook(req(upd("list my coin EQATcUc69sGSCCMSadsVUKdGwM1BMKS-HKCWGPk60xZGgwsK")), deps(f));
+    assert.equal(calls.filter(c => c.body.chat_id === 99).length, 1);
   });
   it("global alert cap stops many-account floods", async () => {
     const { calls, f } = recorder(); const d = deps(f);
