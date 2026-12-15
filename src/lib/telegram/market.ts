@@ -414,12 +414,13 @@ export function solMarketBalanceForWallet(
 
 /**
  * Quick amounts for the coin screen's Buy/Sell, or none. Percentages only
- * ever come from a balance the app already proved (Home's GRAM read, a
- * proven non-zero pinned holding) — never a fresh automatic read and never
- * a guess — and they are shares of what may actually trade: a buy keeps the
- * fixed DeDust gas plus the fee reserve back, and both sides stop at the
+ * ever come from a balance the app already proved (Home's or the Market
+ * mount's one shared read, a proven non-zero pinned holding) — this
+ * function reads nothing and never guesses — and they are shares of what
+ * may actually trade: a buy keeps the fixed DeDust gas plus the fee
+ * reserve back, and both sides stop at the
  * beta cap, so "Max" is the cap when the cap binds. An unknown GRAM balance
- * (the Market tab has no Home read) gets plain fixed sizes well under the
+ * (no proven read yet, or it failed) gets plain fixed sizes well under the
  * cap; the explicit quote tap still re-reads both balances and refuses
  * what the wallet cannot cover. An unknown holding gets no sell shortcuts.
  * Junk, zero and too-small balances get none rather than a dead button.
@@ -428,9 +429,9 @@ export type TradeQuickAmount = { label: string; value: string };
 export function tradeQuickAmounts(args: {
   entry: TradableJetton;
   direction: DedustDirection;
-  /** Home's proven GRAM balance as a decimal string; null/undefined = unknown. */
+  /** Proven GRAM balance as a decimal string; null/undefined = unknown. */
   gramBalance?: string | null;
-  /** Proven non-zero pinned holding in elementary units, if Home read one. */
+  /** Proven non-zero pinned holding in elementary units, if a read proved one. */
   holdingUnits?: string;
 }): TradeQuickAmount[] {
   const shares = (spendable: bigint, decimals: number): TradeQuickAmount[] => {
@@ -476,12 +477,14 @@ export function tradeCapError(entry: TradableJetton, direction: DedustDirection,
 }
 
 /**
- * Balances Home already proved, kept in memory for the Market tab.
+ * Balances already proved, kept in memory for the Market tab.
  * Joe's phone showed why: FISH opened from Market said "Balance checked
  * at quote" with dash cards, DUREV opened from Home proved 0 GRAM — the
- * Market tab simply never received Home's read. This adds NO read: Home
- * remembers its own proven GRAM/holdings keyed to the active wallet, and
- * Market may reuse them only for that same wallet while unlocked. A lock
+ * Market tab simply never received Home's read. Home remembers its own
+ * proven GRAM/holdings keyed to the active wallet, and Market reuses a
+ * complete same-wallet snapshot as-is; only a missing or partial one
+ * earns the Market mount's one shared read (use-market-ton-balances.ts,
+ * Home's own three reads, never one per coin), merged back in here. A lock
  * clears it, another wallet never sees it, nothing is persisted, and the
  * quote tap still re-reads both balances before anything can sign.
  * Holdings keep proven zeros; a missing coin is unknown, never a
@@ -523,13 +526,56 @@ export function rememberProvenTonBalances(args: {
   };
 }
 
-/** A settled Market trade makes Home's read stale; drop it until Home proves fresh balances. */
+/** A settled Market trade makes the read stale; drop it until a fresh read proves balances. */
 export function forgetProvenTonBalances(): void { provenTon = null; }
 
 export function provenTonBalances(wallet: string | null | undefined, unlocked: boolean): ProvenTonBalances | null {
   if (!unlocked) { provenTon = null; return null; }
   if (!wallet || provenTon?.wallet !== wallet) return null;
   return { gramBalance: provenTon.gramBalance, holdings: { ...provenTon.holdings } };
+}
+
+const validGram = (v: unknown): v is string => typeof v === "string" && /^\d{1,12}(\.\d{1,9})?$/.test(v);
+const validUnits = (v: unknown): v is string => typeof v === "string" && /^\d{1,40}$/.test(v);
+
+/**
+ * Whether a Market mount still needs its one shared balance read. Only a
+ * complete snapshot — a valid GRAM balance AND a valid digit balance for
+ * every MARKET_JETTONS pin, proven zeros included — needs none. Null,
+ * empty, a missing pin, junk or an invalid GRAM balance all need the
+ * read; completeness is never assumed from a partial Home snapshot.
+ */
+export function tonMarketBalancesNeedRead(proven: ProvenTonBalances | null | undefined): boolean {
+  if (!proven || !validGram(proven.gramBalance)) return true;
+  return MARKET_JETTONS.some((entry) => !validUnits(proven.holdings?.[entry.id]));
+}
+
+/**
+ * One snapshot from the snapshot a mount started with and what its shared
+ * read proved. A valid fresh part always wins, a fresh "0" included — a
+ * coin spent since Home read it must not keep Home's old digits — while a
+ * failed, missing or junk fresh part keeps the valid base part rather
+ * than flashing a dash over a proven balance. Only MARKET_JETTONS ids
+ * survive, units are normalised digits, and nothing is manufactured: a
+ * part neither side proved stays missing (GRAM null), never a zero.
+ */
+export function mergeTonMarketBalances(
+  base: ProvenTonBalances | null | undefined,
+  fresh: { gramBalance?: string | null; holdings?: PinnedMarketHoldings } | null | undefined,
+): ProvenTonBalances {
+  const holdings: PinnedMarketHoldings = {};
+  for (const entry of MARKET_JETTONS) {
+    const freshUnits = fresh?.holdings?.[entry.id];
+    const baseUnits = base?.holdings?.[entry.id];
+    const units = validUnits(freshUnits) ? freshUnits : validUnits(baseUnits) ? baseUnits : undefined;
+    if (units !== undefined) holdings[entry.id] = BigInt(units).toString();
+  }
+  const freshGram = fresh?.gramBalance;
+  const baseGram = base?.gramBalance;
+  return {
+    gramBalance: validGram(freshGram) ? freshGram : validGram(baseGram) ? baseGram : null,
+    holdings,
+  };
 }
 
 /**
@@ -619,10 +665,10 @@ export function tonMarketBannerCoin(
 /**
  * The Market header chip's amount, or null (Joe, 2026-12-13: the GRAM
  * price there looked like a balance — the price already sits on the GRAM
- * row). Only Home's proven same-wallet GRAM balance may be handed in
- * (provenTonBalances above), so Market-first, locked and another wallet
- * arrive as null and the chip hides: no fake zero, no price fallback, and
- * no new read. A proven zero is real and shows 0. String work only, never
+ * row). Only a proven same-wallet GRAM balance may be handed in
+ * (provenTonBalances above), so locked, another wallet and a failed or
+ * still-loading read arrive as null and the chip hides: no fake zero and
+ * no price fallback. A proven zero is real and shows 0. String work only, never
  * a float: the exact digits keep their value, with commas added and
  * padding zeros dropped, so 0.000000001 never rounds away.
  */

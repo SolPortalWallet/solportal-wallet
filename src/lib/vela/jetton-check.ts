@@ -6,12 +6,18 @@ import { indexedToncenter, sanitizeJettonText } from "./ton-jettons.ts";
 import { PINNED_JETTONS } from "./ton-jetton-registry.ts";
 
 export type JettonPool = { address: string; name: string | null; dex: string | null; liquidityUsd: number; volume24hUsd: number | null; createdAt: number | null };
+/** "token-pools" is GeckoTerminal's usable token-pool list (empty included);
+ *  "pinned-pool-only" is the exact local Market pin standing in when that list
+ *  was unusable — other pools and pool age stay unknown, so it can never
+ *  read Looks OK. Null when no pool data survived at all. */
+export type JettonPoolScope = "token-pools" | "pinned-pool-only" | null;
 export type JettonCheck = {
   master: string; name: string | null; symbol: string | null; decimals: number | null;
   totalSupplyUnits: string | null; mintable: boolean | null; admin: string | null; adminKnown: boolean;
   indexerScam: boolean; officialPinned: boolean; copycatWarning: boolean;
   holders: { sampled: number; atLeast: boolean; top10Pct: number | null } | null;
   pools: JettonPool[] | null; excludedPools: number;
+  poolScope: JettonPoolScope; poolDataAt: number | null; poolDataStale: boolean;
   verdict: "looks-ok" | "risky" | "high-risk" | "unknown"; reasons: string[]; unknowns: string[]; at: number;
 };
 const rec=(v:unknown)=>v&&typeof v==="object"?v as Record<string,unknown>:null;
@@ -134,10 +140,20 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   if(x.pools===null)unknowns.push("DEX pools");
   else if(!x.pools.length)risk(2,"No DEX pool retained after the identity and reserve filters was returned.");
   else {const liq=x.pools.reduce((s,p)=>s+p.liquidityUsd,0),vol=x.pools.reduce((s,p)=>s+(p.volume24hUsd??0),0);
-    const oldest=Math.min(...x.pools.map(p=>p.createdAt??Infinity));
-    if(liq<1000)risk(2,"Pool liquidity retained after the reserve filter is under $1,000."); else if(liq<10000)risk(1,"Pool liquidity retained after the reserve filter is under $10,000.");
+    const pinnedOnly=x.poolScope==="pinned-pool-only";
+    if(liq<1000)risk(2,pinnedOnly?"Thin pool: liquidity retained after the reserve filter is under $1,000.":"Pool liquidity retained after the reserve filter is under $1,000.");
+    else if(liq<10000)risk(1,pinnedOnly?"Thin pool: liquidity retained after the reserve filter is under $10,000.":"Pool liquidity retained after the reserve filter is under $10,000.");
     if(vol<100)risk(1,"Reported 24-hour pool volume is under $100.");
-    if(!Number.isFinite(oldest))unknowns.push("Pool age"); else if(x.at-oldest<7*86400000)risk(1,"The oldest pool retained after the reserve filter is under 7 days old.");}
+    if(pinnedOnly){
+      // One exact pin is not the token's pool list: what was not checked is
+      // said as unknown (never scored as absent or old), and the pin itself
+      // is an identity, not an endorsement.
+      unknowns.push("Other DEX pools","Pool age");
+      reasons.push("GeckoTerminal did not return a usable token-pool list, so only SolPortal's exact pinned pool for this master was checked. A pin is an identity, not safe or audited.");
+      if(x.poolDataStale){const when=x.poolDataAt!==null&&Number.isFinite(x.poolDataAt)&&Math.abs(x.poolDataAt)<=8_640_000_000_000_000?new Date(x.poolDataAt).toISOString():null;
+        reasons.push(`The pinned pool figures are stale last-good data${when?` from ${when}`:""}, not a live reading.`);}
+    } else {const oldest=Math.min(...x.pools.map(p=>p.createdAt??Infinity));
+      if(!Number.isFinite(oldest))unknowns.push("Pool age"); else if(x.at-oldest<7*86400000)risk(1,"The oldest pool retained after the reserve filter is under 7 days old.");}}
   if(x.excludedPools)reasons.push(`${x.excludedPools} pool row(s) were excluded by the identity or reserve filter.`);
   // Wherever the verdict travels, its limit travels with it (M-A2).
   reasons.push("Indexer data only: Toncenter and GeckoTerminal rows, with the contract code unchecked (no code hash, upgrade, blacklist or custom-logic check). Looks OK means those rows raised no flag, not that the contract behaves like a standard jetton.");

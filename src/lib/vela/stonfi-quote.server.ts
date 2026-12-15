@@ -3,7 +3,9 @@
  * POST /api/stonfi-quote: pinned STON.fi CP quotes (VOLYA v2.1 noprovision gets fresh code/version/LP checks). Trust order: fresh
  * on-chain get_pool_data + get_pool_type via Toncenter (type constant_product,
  * unlocked, router and both router wallets exactly the pins in either token
- * order, fees exactly the pinned expectation), exact local contract math,
+ * order, fees exactly the pinned expectation), local math (v2.2 exact
+ * official FunC; v2.1 unpublished source, so a model gated by the pinned
+ * code hashes and this simulate cross-check, not audited),
  * then the pinned-pool STON.fi simulate as a cross-check only (returned
  * pool/router/wallets/type re-checked, ask_units within 10 bps of local net,
  * min_ask_units never trusted). Any disagreement is unavailable, never a
@@ -18,8 +20,8 @@ import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { clientIp } from "@/lib/vela/xchain.server";
-import { STONFI_FEE_ADDRESS, STONFI_NATIVE_SENTINEL, STONFI_PTON_MASTER, STONFI_REF_FEE_BPS, stonfiJetton, type StonfiJetton } from "@/lib/vela/mainnet-core";
-import { evaluateStonfiQuote, parseStonfiQuoteRequest, stonfiSimulateAgrees, type StonfiQuote, type StonfiQuoteRequest } from "@/lib/vela/stonfi-quote";
+import { DEDUST_TRADE_CAP_TON, STONFI_FEE_ADDRESS, STONFI_NATIVE_SENTINEL, STONFI_PTON_MASTER, STONFI_REF_FEE_BPS, stonfiJetton, type StonfiJetton } from "@/lib/vela/mainnet-core";
+import { evaluateStonfiQuoteResult, parseStonfiQuoteRequest, stonfiSimulateAgrees, type StonfiQuote, type StonfiQuoteRequest } from "@/lib/vela/stonfi-quote";
 import { stackNum, stackTrue } from "@/lib/vela/dedust-quote.server";
 import { codeHashOf } from "@/lib/vela/gram-staking.server";
 
@@ -101,7 +103,7 @@ export async function checkStonfiV21Identity(deps: StonfiDeps, ton: Ton, entry: 
   return Boolean(lp && lp.length === 1 && stackTrue(lp[0]));
 }
 
-export async function readStonfiQuote(deps: StonfiDeps, request: StonfiQuoteRequest): Promise<StonfiQuoteResult | null | "rate-limited" | "thin"> {
+export async function readStonfiQuote(deps: StonfiDeps, request: StonfiQuoteRequest): Promise<StonfiQuoteResult | null | "rate-limited" | "thin" | "sell-cap"> {
   try {
     const entry = stonfiJetton(request.jettonId);
     if (!entry) return null;
@@ -125,11 +127,12 @@ export async function readStonfiQuote(deps: StonfiDeps, request: StonfiQuoteRequ
     const buy = request.direction === "TON_TO_JETTON";
     if (request.amountIn * 10_000n > (buy ? gramReserve : coinReserve) * 100n) return "thin";
     const quotedAtMs = deps.now ?? Date.now();
-    const quote = evaluateStonfiQuote({
+    const quote = evaluateStonfiQuoteResult({
       request, reserveIn: buy ? gramReserve : coinReserve, reserveOut: buy ? coinReserve : gramReserve,
       lpFeeBps: Number(lp), protocolFeeBps: Number(protocol), quotedAtMs, nowMs: quotedAtMs,
     });
     if (!quote) return null;
+    if (quote === "sell-cap") return "sell-cap"; // named beta cap; no simulate for an untradeable size
     const params = new URLSearchParams({
       offer_address: buy ? STONFI_NATIVE_SENTINEL : entry.master,
       ask_address: buy ? entry.master : STONFI_NATIVE_SENTINEL,
@@ -181,6 +184,7 @@ export async function handleStonfiQuote(request: Request, deps: StonfiDeps = {})
   const quote = await readStonfiQuote(live, parsed.request);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
   if (quote === "thin") return json({ error: "This pool is too thin for that amount. Try smaller. Nothing was sent." }, 400);
+  if (quote === "sell-cap") return json({ error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM estimated receive per ${stonfiJetton(parsed.request.jettonId)?.symbol ?? "coin"} sell. Try a smaller amount. Nothing was sent.` }, 400);
   if (!quote) return json({ error: "Couldn't get a STON.fi quote right now. Nothing was sent." }, 502);
   return json(quote);
 }

@@ -153,7 +153,7 @@ describe("chart and cap fix (Joe's phone, 2026-12-13)", () => {
     assert.ok(chartTimeLabels(oneDay, "15m").every((x) => !/13/.test(x.label)));
     assert.match(chartTimeLabels(span, "1D")[0]!.label, /11/);
   });
-  it("Market reuses only the same unlocked wallet's proven balances, no new read", () => {
+  it("Market reuses only the same unlocked wallet's proven balances, one shared hook read", () => {
     rememberProvenTonBalances({ wallet: "A", unlocked: false });
     assert.equal(provenTonBalances("A", true), null);
     rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "0", holdings: { fish: "5", dogs: "0", not: "junk" } });
@@ -164,9 +164,13 @@ describe("chart and cap fix (Joe's phone, 2026-12-13)", () => {
     rememberProvenTonBalances({ wallet: "A", unlocked: true, gramBalance: "junk", holdings: undefined });
     assert.equal(provenTonBalances("A", true), null, "junk is not proven");
     const market = src("../../components/vela/telegram-market.tsx");
-    assert.match(market, /provenTonBalances\(net\.mainnetAddress, net\.unlocked\)/);
+    // The snapshot and the mount's one shared read live in the hook
+    // (use-market-ton-balances.test.ts counts its calls); the screen
+    // itself reads no balance and opens no second door.
+    assert.equal(market.match(/useMarketTonBalances\(/g)!.length, 1);
+    assert.match(market, /enabled: network === "ton" && net\.ready/);
     assert.match(market, /Checked at quote/);
-    assert.doesNotMatch(market, /fetchChainBalance|fetchTonHistory|fetchUsdtWallet/);
+    assert.doesNotMatch(market, /fetchChainBalance|fetchTonHistory|fetchUsdtWallet|fetchTonJettons/);
     assert.match(src("../../components/vela/ton-coin-chart.tsx"), /flex-none px-3/, "Candles pill cannot clip");
     const keypad = src("../../components/vela/amount-keypad.tsx");
     assert.match(keypad, /h-12/, "48px touch targets, tighter sheet");

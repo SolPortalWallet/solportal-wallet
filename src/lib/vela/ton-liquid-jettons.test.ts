@@ -383,7 +383,7 @@ describe("client, balance action, market", () => {
     assert.equal(tradeConfirmation({ ...b, payout: true }), "pending");
     assert.equal(tradeConfirmation({ ...b, payout: true, currentJettonUnits: 2_000_000_000_000n }), "confirmed");
   });
-  it("id injection and non-Telegram refuse before any call; undeployed sell refuses", async () => {
+  it("id injection and non-Telegram refuse before any call; undeployed sell quotes only", async () => {
     let calls = 0;
     const deps = {
       api: async (body: Record<string, unknown>) => {
@@ -401,7 +401,13 @@ describe("client, balance action, market", () => {
       prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "TON_TO_JETTON", amountIn: 1n, slippageBps: 50 },
         { ...deps, launch: async () => ({ state: "absent" as const, user: null, startParam: null }) }), /inside Telegram only/);
     assert.equal(calls, 0);
-    await assert.rejects(prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "JETTON_TO_TON", amountIn: 1_000_000_000n, slippageBps: 50 }, deps), /Not enough NOT/);
+    // Undeployed (proven zero) sell: the real quote comes back quote-only.
+    const q = await readDedustQuote(fakeQuote().deps, { jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 });
+    assert.ok(q && q !== "rate-limited");
+    const review = await prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 },
+      { ...deps, quoteApi: async () => q, nowMs: () => 1_700_000_000_000 });
+    assert.equal(review.quote.amountOut, "909092080");
+    assert.match(review.balanceError ?? "", /Not enough NOT: you need 3000 NOT; you have 0 NOT\./);
   });
   it("jetton balance action: id only before budget, undeployed proven zero, lying RPC closed", async () => {
     setRateStore(new FakeRateStore());
@@ -477,6 +483,16 @@ describe("client, balance action, market", () => {
     assert.ok(4 * home <= perIp.limit, "four uncached cold Homes fit one per-IP minute");
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
+    // Market-first mount (2026-12-15): its one shared read is Home's three
+    // balance reads without history — GRAM chain balance, USDT's contract
+    // read, the one jettons answer — never one read per coin, and a quote
+    // tap plus execute still fits the same per-IP minute.
+    const market = c.chainBalance + c.jettonWallet /* USDT */ +
+      (c.jettonsBase + JETTON_HISTORY_IDS.length);
+    assert.equal(market, 10); // balance 3 + USDT 3 + jettons 4
+    assert.equal(market + prepare + execute + c.retry, 40);
+    assert.ok(market + prepare + execute + c.retry < perIp.limit,
+      `${market}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
     // Twelve pins (VOLYA included), same cold Home: history stays three coins and holdings
     // ride the wallets answer. 
     assert.equal(PINNED_JETTONS.length, 12);

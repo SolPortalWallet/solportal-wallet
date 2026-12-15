@@ -100,7 +100,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
   }
 
   async function trade() {
-    if (!review || busy || tonTransferInFlight() || tradeUnknown) return;
+    if (!review || review.balanceError || busy || tonTransferInFlight() || tradeUnknown) return; // quote-only reviews never reach execute
     setError(null);
     setBusy(PHASE_TEXT.signing);
     try {
@@ -146,8 +146,9 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
         </dl>
         {review.direction === "TON_TO_JETTON" || e.id === "volya" ? <RiskNote entry={e} /> : null}
+        {review.balanceError ? <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-sm text-pretty" data-testid="ton-trade-balance-error"><strong className="text-[#e0b86a]">Quote only.</strong> {review.balanceError}</p> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
-        <PrimaryButton className="mt-4" disabled={Boolean(busy)} onClick={() => void trade()}>{busy ?? (gramWords ? gramUsdtCopy(review.direction).confirm : review.direction === "TON_TO_JETTON" ? "Confirm buy" : "Confirm sell")}</PrimaryButton>
+        <PrimaryButton className="mt-4" disabled={Boolean(busy) || Boolean(review.balanceError)} onClick={() => void trade()}>{busy ?? (gramWords ? gramUsdtCopy(review.direction).confirm : review.direction === "TON_TO_JETTON" ? "Confirm buy" : "Confirm sell")}</PrimaryButton>
         <GhostButton className="mt-2" disabled={Boolean(busy)} onClick={() => setReview(null)}>Back</GhostButton>
       </div>
     );

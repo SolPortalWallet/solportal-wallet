@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import * as ton from "@ton/core";
 import { STONFI_FEE_ADDRESS, dedustJetton, stonfiJetton, tradableJetton } from "./mainnet-core.ts";
 import { derivePinnedJettonWallet } from "./ton-usdt-wallet.ts";
-import { evaluateStonfiQuote, parseStonfiQuoteRequest, stonfiMath, stonfiSimulateAgrees } from "./stonfi-quote.ts";
+import { evaluateStonfiQuote, evaluateStonfiQuoteResult, parseStonfiQuoteRequest, stonfiMath, stonfiSimulateAgrees } from "./stonfi-quote.ts";
+import { readFileSync } from "node:fs";
 import { parseDedustQuoteRequest } from "./dedust-quote.ts";
 import { checkSimulate, checkStonfiV21Identity, readStonfiQuote } from "./stonfi-quote.server.ts";
 import { signDedustTradeWithKey, signStonfiTradeWithKey, stonfiJettonBodyCell, stonfiPtonBodyCell, stonfiSwapBody, stonfiSwapPayloadCell } from "./mainnet-multichain.ts";
@@ -122,7 +123,7 @@ describe("quote server", () => {
   it("pinned quote; weighted/locked/fee-changed/wrong pool/lying simulate refuse", async () => {
     const f = fakeServer();
     const q = await readStonfiQuote(f.deps, f.req);
-    assert.ok(q && q !== "rate-limited" && q !== "thin"); assert.equal(q.amountOut, f.local.amountOut);
+    assert.ok(q && q !== "rate-limited" && q !== "thin" && q !== "sell-cap"); assert.equal(q.amountOut, f.local.amountOut);
     assert.ok(checkedTradeQuote(q, f.req, 1000));
     assert.throws(() => checkedTradeQuote({ ...q, amountOut: "1" }, f.req, 1000), /didn't check out/);
     for (const bad of [fakeServer({ type: "weighted_const_product" }), fakeServer({ locked: 1n }), fakeServer({ lp: 71 }),
@@ -156,7 +157,7 @@ describe("signer and confirmation", () => {
   it("unknown broadcasts once and never resends", async () => {
     const f = fakeServer();
     const quote = await readStonfiQuote(f.deps, f.req);
-    assert.ok(quote && quote !== "rate-limited" && quote !== "thin");
+    assert.ok(quote && quote !== "rate-limited" && quote !== "thin" && quote !== "sell-cap");
     let now = 1000; let broadcasts = 0;
     const deps = {
       api: async (body: Record<string, unknown>) => {
@@ -189,7 +190,21 @@ describe("VOLYA v2.1 noprovision", () => {
     assert.equal(parseStonfiQuoteRequest({jettonId:"volya",direction:"JETTON_TO_TON",amountUnits:(V.jettonCapUnits+1n).toString()}).ok,false);
     const reserves={reserveIn:136580308539319320n,reserveOut:2646313082652n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000};
     assert.ok(evaluateStonfiQuote({request:{jettonId:"volya",direction:"JETTON_TO_TON",amountIn:50000000000000n,slippageBps:50},...reserves}));
-    assert.equal(evaluateStonfiQuote({request:{jettonId:"volya",direction:"JETTON_TO_TON",amountIn:1200000000000000n,slippageBps:50},reserveIn:1000000000000000000n,reserveOut:100000000000000n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000}),null,"sell estimate over 25 GRAM");
+    const over={request:{jettonId:"volya" as const,direction:"JETTON_TO_TON" as const,amountIn:1200000000000000n,slippageBps:50},reserveIn:1000000000000000000n,reserveOut:100000000000000n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000};
+    assert.equal(evaluateStonfiQuoteResult(over),"sell-cap","v2.1 sell estimate over 25 GRAM is named, not a generic outage");
+    assert.equal(evaluateStonfiQuote(over),null,"client wrapper fails closed: a sell-cap answer is no quote");
+    // Only the v2.1 sell is capped this way: a v2.2 sell over 25 GRAM
+    // estimated receive still quotes (its unit cap is the gate), and a
+    // v2.1 buy is never sell-cap.
+    const v22=evaluateStonfiQuoteResult({request:{jettonId:"major",direction:"JETTON_TO_TON",amountIn:1000000000000n,slippageBps:50},reserveIn:1000000000000000n,reserveOut:100000000000000n,lpFeeBps:70,protocolFeeBps:30,quotedAtMs:1000,nowMs:1000});
+    assert.ok(v22 && v22!=="sell-cap" && BigInt(v22.amountOut)>25000000000n);
+    assert.notEqual(evaluateStonfiQuoteResult({request:{jettonId:"volya",direction:"TON_TO_JETTON",amountIn:1000000000n,slippageBps:50},reserveIn:2646313082652n,reserveOut:136580308539319320n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000}),"sell-cap");
+    // Server wiring (the real v2.1 code hashes cannot be faked here): the
+    // named result propagates as a 400 beta cap, before any simulate.
+    const server=readFileSync(new URL("./stonfi-quote.server.ts",import.meta.url),"utf8");
+    assert.match(server,/evaluateStonfiQuoteResult/);
+    assert.match(server,/if \(quote === "sell-cap"\) return "sell-cap"; \/\/ named beta cap; no simulate/);
+    assert.match(server,/quote === "sell-cap"\) return json\(\{ error: `Beta cap: up to \$\{DEDUST_TRADE_CAP_TON\} GRAM estimated receive per .* sell\. Try a smaller amount\. Nothing was sent\.` \}, 400\)/);
     assert.equal(stonfiMath({amountIn:1000000000n,reserveIn:2646313082652n,reserveOut:136580308539319320n,lpFeeBps:20,protocolFeeBps:10})!.amountOut,51179971225359n);
   });
   it("fresh identity exact; changed code/version/LP and simulate minor refuse", async () => {
