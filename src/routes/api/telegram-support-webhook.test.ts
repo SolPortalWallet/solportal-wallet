@@ -2,7 +2,7 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryRateStore } from "@/lib/rate-store";
-import { cannedAnswer, handleTelegramSupportWebhook, likelyScam, supportWebhookSecret, SUPPORT_WEBHOOK_URL } from "./telegram-support-webhook.ts";
+import { cannedAnswer, handleTelegramSupportWebhook, likelyScam, looksLikeSecret, supportWebhookSecret, SUPPORT_WEBHOOK_URL } from "./telegram-support-webhook.ts";
 
 const TOKEN = "123456:TEST-support";
 const ENV = { TELEGRAM_SUPPORT_BOT_TOKEN: TOKEN, TELEGRAM_SUPPORT_OWNER_ID: "99", TELEGRAM_SUPPORT_GROUP_ID: "-1001", TELEGRAM_SUPPORT_BOT_USERNAME: "SolPortalSupportBot", CRON_SECRET: "test-admin" };
@@ -72,6 +72,31 @@ describe("support bot", () => {
     assert.equal((await handleTelegramSupportWebhook(req({}, "", "?setup=1", "test-admin"), deps(c.f))).status, 200);
     assert.deepEqual(c.calls[0].body.allowed_updates, ["message"]);
     assert.ok(!JSON.stringify(c.calls[0].body).includes(TOKEN));
+  });
+  it("key-shaped secrets are refused before any alert, labelled or not", async () => {
+    const hex = "a1".repeat(32), b58 = "z".repeat(88), b64 = "Ab3+".repeat(10) + "Ab3=";
+    const shapes = [hex, `0x${hex}`, b58, b64, "A".repeat(43),
+      hex.match(/.{8}/g)!.join(" "), `[${Array.from({ length: 64 }, (_, i) => i).join(",")}]`,
+      `private key: ${"x9".repeat(8)}`, `https://evil.example/${hex}`,
+      `${"1".repeat(8)}:${"A".repeat(35)}`, "5" + "z".repeat(50)];
+    for (const s of shapes) assert.equal(looksLikeSecret(s), true, s.slice(0, 24));
+    // Exact TON contract and ordinary questions still pass.
+    assert.equal(looksLikeSecret(`list EQ${"A".repeat(46)}`), false);
+    assert.equal(looksLikeSecret("is my private key safe here?"), false);
+    assert.equal(looksLikeSecret("see https://app.solportalwallet.com/token-check"), false);
+    for (const s of [hex, b58, `list my coin ${b64}`, `connect your wallet ${hex}`]) {
+      const { calls, f } = recorder();
+      await handleTelegramSupportWebhook(req(upd(s)), deps(f));
+      assert.equal(calls.filter(c => c.body.chat_id === 99).length, 0);
+      assert.ok(!JSON.stringify(calls).includes(hex.slice(0, 32)));
+      assert.match(calls[0].body.text, /not stored or forwarded/);
+    }
+  });
+  it("global alert cap stops many-account floods", async () => {
+    const { calls, f } = recorder(); const d = deps(f);
+    for (let i = 0; i < 35; i++)
+      await handleTelegramSupportWebhook(req({ update_id: 5000 + i, message: { chat: { id: 1000 + i, type: "private" }, from: { id: 1000 + i }, text: "unknown thing?" } }), d);
+    assert.equal(calls.filter(c => c.body.chat_id === 99).length, 30);
   });
   it("rate limit stops a flood", async () => {
     const { calls, f } = recorder(); const d = deps(f);

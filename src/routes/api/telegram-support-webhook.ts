@@ -56,6 +56,39 @@ export function cannedAnswer(text: string): string | null {
   return null;
 }
 
+/**
+ * Key-shaped secrets, labelled or not. Fail closed: a 32-byte key in hex,
+ * base58 or base64 cannot be told from some public values, so long tokens in
+ * a secret alphabet are refused rather than forwarded. The one exception is
+ * an exact 48-character TON address, which listing questions need.
+ */
+export function looksLikeSecret(text: string): boolean {
+  if (/-----BEGIN [A-Z ]*PRIVATE KEY-----/.test(text)) return true;
+  if (/\b\d{6,}:[A-Za-z0-9_-]{30,}\b/.test(text)) return true; // bot-token shape
+  const bytes = text.match(/\[\s*\d{1,3}(?:\s*,\s*\d{1,3}){31,}\s*\]/);
+  if (bytes) return true; // raw key byte array
+  // Hex split into groups (spaces, dashes, colons) still counts as one key.
+  for (const run of text.match(/(?:0x)?[0-9a-fA-F]{2,}(?:[\s:-]+[0-9a-fA-F]{2,})+/g) ?? [])
+    if (run.replace(/^0x|[\s:-]/g, "").length >= 64) return true;
+  const candidates: string[] = [];
+  for (const raw of text.split(/\s+/)) {
+    const word = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9=]+$/g, "");
+    if (/^https?:\/\//i.test(raw)) {
+      // Host is public; path/query segments are checked like any token.
+      candidates.push(...raw.replace(/^https?:\/\/[^/?#]+/i, "").split(/[/?#&=]+/));
+    } else candidates.push(word);
+  }
+  const labelled = /\b(private|secret|signing|api|access|auth|session)[\s_-]?(key|token|secret)\b|\b(password|passwd|keypair|seed)\b/i.test(text);
+  for (const c of candidates) {
+    if (/^(EQ|UQ|kQ|0Q)[A-Za-z0-9_-]{46}$/.test(c)) continue; // exact TON address
+    if (/^(0x)?[0-9a-fA-F]{64,}$/.test(c)) return true; // hex key
+    if (/^[5KL][1-9A-HJ-NP-Za-km-z]{50,51}$/.test(c)) return true; // WIF
+    if (c.length >= 43 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(c)) return true; // base58/base64 key
+    if (labelled && c.length >= 6 && /^[A-Za-z0-9+/_-]+={0,2}$/.test(c) && /[0-9+/_=-]/.test(c)) return true;
+  }
+  return false;
+}
+
 export function likelyScam(text: string): boolean {
   const t = text.toLowerCase();
   return /\b(send|share|enter|type|give).{0,40}\b(seed|recovery phrase|private key|mnemonic)\b/.test(t)
@@ -135,8 +168,8 @@ export async function handleTelegramSupportWebhook(request: Request, deps: Deps 
     || (validName !== null && msg.reply_to_message?.from?.is_bot === true && String(msg.reply_to_message.from.username ?? "").toLowerCase() === validName);
 
   const send = (id: number, out: string) => tg(token, "sendMessage", { chat_id: id, text: out, disable_web_page_preview: true }, f);
-  if (looksLikePhrase(text)) {
-    if (addressed || isGroup) await send(chatId, "Stop — that looks like a recovery phrase. Never share it. I have not stored or forwarded it. If it was real, move funds to a new wallet you control.");
+  if (looksLikePhrase(text) || looksLikeSecret(text)) {
+    if (addressed || isGroup) await send(chatId, "Stop — that looks like a recovery phrase or private key. Never share it. I have not stored or forwarded it. If it was real, move funds to a new wallet you control.");
     return Response.json({ ok: true });
   }
   const scam = likelyScam(text);
@@ -144,6 +177,8 @@ export async function handleTelegramSupportWebhook(request: Request, deps: Deps 
 
   const alert = async (kind: string) => {
     if (userId === ownerId && isPrivate) return true;
+    // Global cap so many accounts cannot flood Joe's alerts.
+    if (!(await store.consume(now, [{ key: "tgsupport:alerts", limit: 30, windowMs: 3_600_000 }])).ok) return false;
     const who = typeof msg.from.username === "string" && /^[A-Za-z0-9_]{1,32}$/.test(msg.from.username) ? `@${msg.from.username}` : `user ${userId}`;
     return send(ownerId, `SolPortal support ${kind}\n${isGroup ? "Group" : "Private"} chat ${chatId}, ${who}\n${redactPhrases(text).slice(0, 700)}`);
   };
