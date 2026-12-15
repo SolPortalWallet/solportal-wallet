@@ -1,11 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ShieldAlert, Vault } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
 import { useVela, type WalletMode } from "@/lib/vela/store";
-import { GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { engravedGoldButton, engravedGoldCard, engravedGhostButton, engravedKicker, GhostButton, Mark, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { BackupPrompt } from "@/components/vela/backup";
 import { WatchAddressForm } from "@/components/vela/watch-address";
 import { PageBar } from "@/components/vela/more-ui";
@@ -103,71 +103,57 @@ export function Onboarding() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-5 pt-8 pb-8">
-      <div className="mb-8 flex items-center gap-3">
-        <Mark className="size-11" />
-        <div>
-          <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
-          <p className="font-mono text-xs text-muted">Non-custodial · {step === "intro" ? "Solana" : "demo"}</p>
+    <div className={`flex h-full flex-col overflow-y-auto px-5 pb-6 ${step === "intro" ? "pt-4" : "pt-8"}`}>
+      {step === "intro" ? null : (
+        <div className="mb-8 flex items-center gap-3">
+          <Mark className="size-11" />
+          <div>
+            <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
+            <p className="font-mono text-xs text-muted">Non-custodial · demo</p>
+          </div>
         </div>
-      </div>
+      )}
 
       {step === "intro" ? (
         <>
-          <p className="text-sm font-medium text-[#e0b86a]">Welcome 👋</p>
-          <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">
-            Your friendly Solana wallet.
-          </h1>
-          <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
-            Swap coins, follow the market, and turn dead tokens back into SOL. No sign-up, no email, and your keys never leave this phone.
-          </p>
-          <ul className="mt-5 flex flex-wrap gap-2" aria-label="What you can do">
-            {[
-              { icon: <ArrowLeftRight className="size-3.5" aria-hidden />, label: "Swap on Jupiter" },
-              { icon: <LineChart className="size-3.5" aria-hidden />, label: "Live market" },
-              { icon: <Flame className="size-3.5" aria-hidden />, label: "Burn junk for SOL" },
-            ].map((item) => (
-              <li
-                key={item.label}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#e0b86a]/30 bg-[#e0b86a]/8 px-3 py-1 text-xs font-medium text-fg"
-              >
-                <span className="text-[#e0b86a]">{item.icon}</span>
-                {item.label}
-              </li>
-            ))}
-          </ul>
-          <p className="mt-8 text-sm font-semibold">How do you want to start?</p>
-          <div className="mt-3 flex flex-col gap-3">
-            <ChoiceCard
-              testId="choose-mainnet"
-              gold
-              icon={<Vault className="size-5" aria-hidden />}
-              title="Create my wallet"
-              badge={
-                <span className="rounded-full bg-[#e0b86a] px-2 py-0.5 font-mono text-[10px] font-bold tracking-widest text-[#1a1408] uppercase">
-                  Recommended
-                </span>
-              }
-              detail="A real Solana wallet in under a minute. Create a new one or bring your own recovery phrase."
-              onClick={() => {
-                writePreference("mainnet");
-                setStep("mainnet");
-              }}
-            />
-            <ChoiceCard
-              testId="choose-playground"
-              icon={<FlaskConical className="size-5" aria-hidden />}
-              title="Practice mode"
-              badge={null}
-              detail="Look around with pretend SOL. Nothing real is sent."
+          <PortalHero
+            chain="Solana"
+            kicker="The wallet with the tools built in"
+            title="Open the portal."
+            body="Swap, check a coin before you touch it, and turn dead tokens back into SOL. No sign-up. Your keys stay on this device."
+            features={[
+              { icon: <ScanSearch className="size-4" aria-hidden />, label: "Wallet X-ray" },
+              { icon: <ShieldAlert className="size-4" aria-hidden />, label: "Token Check" },
+              { icon: <Flame className="size-4" aria-hidden />, label: "Incinerator" },
+            ]}
+          />
+          <button
+            type="button"
+            data-testid="choose-mainnet"
+            className={`mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl px-5 text-base ${engravedGoldButton}`}
+            onClick={() => {
+              writePreference("mainnet");
+              setStep("mainnet");
+            }}
+          >
+            <Vault className="size-5" aria-hidden /> Create my wallet <ChevronRight className="size-5" aria-hidden />
+          </button>
+          <p className="mt-2 text-center text-xs text-muted">New wallet or your own recovery phrase · under a minute</p>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              data-testid="choose-playground"
+              className={`flex min-h-12 items-center justify-center gap-2 rounded-2xl px-3 text-sm ${engravedGhostButton}`}
               onClick={() => setStep("playground")}
-            />
+            >
+              <FlaskConical className="size-4" aria-hidden /> Practice first
+            </button>
+            <a href="/xray" className={`flex min-h-12 items-center justify-center gap-2 rounded-2xl px-3 text-center text-sm ${engravedGhostButton}`}>
+              <ScanSearch className="size-4" aria-hidden /> X-ray a wallet
+            </a>
           </div>
-          <a href="/xray" className="mt-4 text-center text-sm font-medium text-[#e0b86a]">
-            Just curious? X-ray any wallet (beta) →
-          </a>
-          <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
-            You can add the other one later and switch any time.
+          <p className="mt-auto pt-4 text-center text-[11px] leading-relaxed text-pretty text-muted">
+            Open beta · not independently audited · start small
           </p>
         </>
       ) : null}
@@ -373,44 +359,99 @@ export function TelegramOnboarding() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-5 pt-8 pb-8">
-      <div className="mb-8 flex items-center gap-3">
-        <Mark className="size-11" />
-        <div>
-          <p className="text-sm font-semibold tracking-widest">SOLPORTAL</p>
-          <p className="font-mono text-xs text-muted">Non-custodial · TON</p>
-        </div>
-      </div>
-
-      <p className="text-sm font-medium text-[#e0b86a]">Welcome 👋</p>
-      <h1 className="mt-2 max-w-xs text-4xl font-semibold tracking-tight text-balance">Your TON wallet in Telegram.</h1>
-      <p className="mt-4 max-w-sm text-base leading-relaxed text-pretty text-muted">
-        A non-custodial TON wallet: send and receive GRAM and USDT, and see your balance and activity. No sign-up, no email, and your keys stay on this phone.
-      </p>
-      <div className="mt-6 flex gap-3 rounded-card border border-line bg-surface p-4">
-        <ShieldAlert className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
-        <p className="text-sm leading-relaxed text-pretty text-fg">
-          SolPortal is in beta and not independently audited yet, so start small. GRAM sends are capped at 75 GRAM and USDT sends at 50 USDT during beta.
+    <div className="flex h-full flex-col overflow-y-auto px-5 pt-4 pb-6">
+      <PortalHero
+        chain="GRAM · TON"
+        kicker="Your wallet, already in Telegram"
+        title="Open the portal."
+        body="Send GRAM and USDT, watch the live Market, and check a jetton before you touch it. No sign-up. Your keys stay on this phone."
+        features={[
+          { icon: <LineChart className="size-4" aria-hidden />, label: "Live Market" },
+          { icon: <ShieldAlert className="size-4" aria-hidden />, label: "Jetton Check" },
+          { icon: <ArrowLeftRight className="size-4" aria-hidden />, label: "GRAM + USDT" },
+        ]}
+      />
+      <button
+        type="button"
+        data-testid="choose-telegram-wallet"
+        className={`mt-4 flex min-h-14 w-full items-center justify-center gap-2 rounded-2xl px-5 text-base ${engravedGoldButton}`}
+        onClick={() => {
+          writePreference("mainnet");
+          setStarted(true);
+        }}
+      >
+        <Vault className="size-5" aria-hidden /> Create or import my wallet <ChevronRight className="size-5" aria-hidden />
+      </button>
+      <p className="mt-2 text-center text-xs text-muted">New wallet or your own recovery phrase · under a minute</p>
+      <div className="mt-4 flex gap-2.5 rounded-2xl border border-[#e0b86a]/25 bg-black/45 p-3.5">
+        <ShieldAlert className="mt-0.5 size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+        <p className="text-xs leading-relaxed text-pretty text-muted">
+          Open beta and not independently audited yet, so start small. Beta caps: 75 GRAM and 50 USDT per send.
         </p>
       </div>
-      <div className="mt-6 flex flex-col gap-3">
-        <ChoiceCard
-          testId="choose-telegram-wallet"
-          gold
-          icon={<Vault className="size-5" aria-hidden />}
-          title="Create or import my wallet"
-          badge={null}
-          detail="Make a new wallet in under a minute, or bring your own recovery phrase."
-          onClick={() => {
-            writePreference("mainnet");
-            setStarted(true);
-          }}
-        />
-      </div>
-      <p className="mt-auto pt-8 text-center text-xs text-pretty text-muted">
-        The same recovery phrase also opens your Solana wallet, under Assets.
+      <p className="mt-auto pt-4 text-center text-[11px] leading-relaxed text-pretty text-muted">
+        Solana is here too, under Assets. GRAM leads in Telegram.
       </p>
     </div>
+  );
+}
+
+/**
+ * The new-person front door, shared by web and Telegram. This component is
+ * presentation only: appGate decides who ever sees onboarding, so returning
+ * wallets, unlock, TON Connect and tool deep links never pass through it.
+ * Bundled original portal art, still logo, no prices or product statistics.
+ */
+function PortalHero({
+  chain,
+  kicker,
+  title,
+  body,
+  features,
+}: {
+  chain: string;
+  kicker: string;
+  title: string;
+  body: string;
+  features: Array<{ icon: ReactNode; label: string }>;
+}) {
+  return (
+    <section className={`first-screen-portal relative shrink-0 ${engravedGoldCard}`}>
+      <div className="relative h-[clamp(13rem,32dvh,18rem)] overflow-hidden">
+        <img
+          src="/skins/portal-dragon.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          className="first-screen-portal__art absolute inset-0 size-full object-cover object-[82%_48%]"
+        />
+        <div className="absolute inset-0 bg-[linear-gradient(90deg,rgba(5,5,6,.88)_0%,rgba(5,5,6,.55)_48%,transparent_78%),linear-gradient(180deg,rgba(5,5,6,.25),transparent_42%,#100e0a_100%)]" aria-hidden />
+        <div className="first-screen-portal__sheen" aria-hidden />
+        <div className="absolute inset-x-4 top-4 flex items-center gap-2.5">
+          <Mark className="size-10 ring-1 ring-[#e0b86a]/70" />
+          <div className="leading-tight">
+            <p className="text-sm font-black tracking-[0.18em] text-[#f7ecd2] [text-shadow:0_1px_8px_#000]">SOLPORTAL</p>
+            <p className="font-mono text-[10px] tracking-widest text-[#e0b86a] uppercase [text-shadow:0_1px_8px_#000]">Non-custodial · {chain}</p>
+          </div>
+        </div>
+        <p className={`absolute bottom-3 left-4 ${engravedKicker} [text-shadow:0_1px_8px_#000]`}>{kicker}</p>
+      </div>
+      <div className="relative px-4 pt-1 pb-4">
+        <h1 className="text-[40px] leading-[0.98] font-black tracking-tight text-balance text-[#f7ecd2]">{title}</h1>
+        <p className="mt-2.5 text-[15px] leading-relaxed text-pretty text-[#cbc1ad]">{body}</p>
+        <ul className="mt-4 grid grid-cols-3 gap-2" aria-label="Built in">
+          {features.map((item) => (
+            <li
+              key={item.label}
+              className="flex min-h-16 flex-col items-center justify-center gap-1.5 rounded-2xl border border-[#e0b86a]/25 bg-black/45 px-1.5 py-2 text-center shadow-[inset_0_1px_0_rgba(240,205,132,.14),inset_0_-8px_16px_rgba(0,0,0,.4)]"
+            >
+              <span className="text-[#e0b86a]">{item.icon}</span>
+              <span className="text-[11px] leading-tight font-bold text-[#f3e3bd]">{item.label}</span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
   );
 }
 

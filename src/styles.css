@@ -1020,3 +1020,32 @@
 .tc-type .text-muted {
   color: #cbc1ad;
 }
+
+/* New-person portal: one slow breath in the bundled art and a light pass
+   across the engraved frame. The logo itself never moves. */
+.first-screen-portal__art {
+  animation: first-screen-portal-breathe 14s ease-in-out infinite alternate;
+  transform-origin: 82% 48%;
+}
+.first-screen-portal__sheen {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(105deg, transparent 38%, rgb(240 205 132 / 0.13) 50%, transparent 62%);
+  background-size: 240% 100%;
+  animation: first-screen-portal-sheen 7s ease-in-out infinite;
+}
+@keyframes first-screen-portal-breathe {
+  from { transform: scale(1); }
+  to { transform: scale(1.045); }
+}
+@keyframes first-screen-portal-sheen {
+  0%, 55% { background-position: 130% 0; }
+  85%, 100% { background-position: -30% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .first-screen-portal__art,
+  .first-screen-portal__sheen {
+    animation: none !important;
+  }
+}
