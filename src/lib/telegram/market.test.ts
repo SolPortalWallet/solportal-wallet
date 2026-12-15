@@ -122,7 +122,7 @@ describe("telegram market", () => {
     assert.deepEqual([...ALL_NETWORK_PARTS], ["sol", "eth", "bsc", "base", "ton", "btc"]);
   });
 
-  it("Home market: GRAM + all twelve tradable, exactly twelve; search filters them only", () => {
+  it("Home market: GRAM + all twelve tradable, exactly thirteen rows; search filters them only", () => {
     const many = [
       ...mixed,
       ...Array.from({ length: 12 }, (_, i) => coin({ id: `ton:eq${i}`, address: `EQ${i}`, symbol: `T${i}`, name: `Token ${i}`, rank: i + 2 })),

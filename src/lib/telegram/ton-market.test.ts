@@ -299,10 +299,10 @@ describe("telegram TON market last-good", () => {
       natives: async () => [native], now: () => now, store: fake.store,
     };
     const served = await loadTelegramTonMarket("trending", deps);
-    assert.equal(served.coins.length, 13, "one complete snapshot, not two fresh coins and nine dashes");
+    assert.equal(served.coins.length, 13, "one complete snapshot, not two fresh coins and ten dashes");
     assert.equal(served.stale, true); assert.equal(served.updatedAt, T - 60 * 60_000);
     assert.equal(telegramTonMarketCacheControl(served), "no-store");
-    assert.equal(fake.sets.length, 0, "two coins cannot replace the stored eleven");
+    assert.equal(fake.sets.length, 0, "two coins cannot replace the stored twelve");
     // Recovery is a cooldown away, never the 120s TTL.
     mode = "ok"; now += TON_MARKET_FAILURE_COOLDOWN_MS;
     assert.equal((await loadTelegramTonMarket("trending", deps)).stale, false);
@@ -348,7 +348,7 @@ describe("telegram TON market last-good", () => {
     };
     for (const get of [
       async () => { throw new Error("redis down"); },
-      // Slower than the bounded read, holding the full eleven all along.
+      // Slower than the bounded read, holding the full twelve all along.
       () => new Promise((resolve) => { setTimeout(() => resolve({ at: T, jettons: pinnedTonJettons(multi()) }), 5_000).unref(); }),
     ]) {
       clearTelegramTonMarketCache(); now = T; mode = "partial";

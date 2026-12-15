@@ -262,7 +262,7 @@ export function tradableJettonIdForCoin(coin: Pick<MarketCoin, "network" | "addr
   const id = tonAddressIdentity(coin.address);
   return id ? TRADABLE_JETTONS.find((e) => tonAddressIdentity(e.master) === id)?.id ?? null : null;
 }
-/** Market display id, including display-only pins. Never a trading door. */
+/** Market pin id. Display lookup only; never a trading door. */
 export function marketJettonIdForCoin(coin: Pick<MarketCoin, "network" | "address"> & { native?: boolean }): MarketJettonId | null {
   if (coin.network !== "ton" || coin.native || coin.address === null) return null;
   const id = tonAddressIdentity(coin.address);

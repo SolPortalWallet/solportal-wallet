@@ -2,7 +2,7 @@
 /**
  * Telegram-only TON Market feed (see ton-market.ts for the validation rules).
  *
- * One budgeted GeckoTerminal pools/multi call for exactly the eleven pinned
+ * One budgeted GeckoTerminal pools/multi call for exactly the twelve pinned
  * pools in MARKET_JETTONS — no trending/discovery page, no user input
  * in the URL, fewer upstream calls than the two pages this replaced. Native
  * GRAM's price comes from the cached Instaswap catalog alone (the shared web
@@ -236,7 +236,7 @@ async function build(deps: TelegramTonMarketDeps, now: () => number): Promise<Ma
     // Nothing fuller is known: the partial is real and served fresh, and
     // becomes last-good. Shared, it only replaces a copy that was read
     // and is no fuller (or none usable); a read error or timeout skips
-    // the write, because the unseen copy may be the full eleven.
+    // the write, because the unseen copy may be the full twelve.
     // Residual: no compare-and-swap, so two instances racing inside the
     // same second could still land the thinner copy last; the next full
     // answer repairs it, and either copy is real and re-validated.
