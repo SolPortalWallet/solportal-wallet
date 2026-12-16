@@ -47,3 +47,8 @@ export function staleDataLabel(stale: boolean | undefined, at: number | null | u
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
   return minutes < 60 ? `Stale · ${minutes}m old` : `Stale · ${Math.round(minutes / 60)}h old`;
 }
+
+/** Exact-mint issuer truth for a card too narrow for Jupiter's full name. Never symbol-based. */
+export function exploreDisplayName(coin: { mint: string; name: string }): string {
+  return coin.mint === "ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe" ? "Anthropic — Backpack" : coin.name;
+}

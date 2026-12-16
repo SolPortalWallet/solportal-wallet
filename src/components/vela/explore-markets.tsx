@@ -12,7 +12,7 @@ import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-
 import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
-import { exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { exploreDisplayName, exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { solMarketBalanceLine, type SolMarketBalance } from "@/lib/telegram/market";
 import { engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 
@@ -92,7 +92,7 @@ function HotCard({ coin, change, livePrice, balance }: { coin: TrendingCoin; cha
           <CoinImage src={coin.image} symbol={coin.symbol} small />
           <span className="min-w-0">
             <span className="block truncate text-sm font-black">{coin.symbol}</span>
-            <span className="block truncate text-[11px] text-muted">{coin.name}</span>
+            <span className="block truncate text-[11px] text-muted">{exploreDisplayName(coin)}</span>
           </span>
         </span>
         <span className="mt-2 block text-base font-black tabular-nums">{formatTokenPrice(price)}</span>

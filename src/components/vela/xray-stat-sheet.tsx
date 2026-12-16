@@ -31,16 +31,16 @@ export function StatButton({
       onClick={onOpen}
       aria-label={`Details for ${label}`}
       aria-haspopup="dialog"
-      className="group min-w-0 rounded-2xl border border-white/[0.06] bg-black/20 p-3.5 text-left transition hover:border-accent/40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
+      className="xray-ledger-tile group min-w-0 rounded-2xl p-3.5 text-left transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent"
     >
-      <span className="flex items-center justify-between gap-1 text-xs text-muted">
+      <span className="flex items-center justify-between gap-1 text-[10px] font-bold tracking-[0.03em] text-[#c9a35f] uppercase">
         <span className="truncate">{label}</span>
         <ChevronRight
-          className="size-3.5 shrink-0 text-muted/70 transition group-hover:text-accent"
+          className="size-3.5 shrink-0 text-[#c9a35f] transition group-hover:text-accent"
           aria-hidden
         />
       </span>
-      <span className="mt-1 block truncate text-lg font-semibold tracking-tight tabular-nums">
+      <span className="mt-1 block truncate text-lg font-semibold tracking-tight text-[#f6ecd7] tabular-nums">
         {value}
       </span>
       <span className="mt-0.5 block truncate text-xs text-muted/80">{sub}</span>
