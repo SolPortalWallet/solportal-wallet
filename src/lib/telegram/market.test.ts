@@ -18,6 +18,8 @@ import {
   pinnedHoldingText,
   telegramCoinLogo,
   TON_USDT_LOGO,
+  TON_VOLYA_LOGO,
+  TON_NATIVE_LOGO,
   tradableJettonIdForCoin,
   unpinnedJettonCheckAddress,
 } from "./market.ts";
@@ -200,6 +202,19 @@ describe("telegram market", () => {
     assert.deepEqual([dogsRow.priceUsd, dogsRow.change24hPct, dogsRow.poolAddress, telegramCoinLogo(dogsRow)], [null, null, null, null]);
     assert.equal(telegramCoinLogo(rows[1]!), TON_USDT_LOGO);
     assert.equal(telegramCoinLogo(coin({ symbol: "USDT", address: copycat.address, image: null })), null);
+    // VOLYA's team-supplied mark is earned by exact pinned master only:
+    // a hostile or missing feed picture cannot replace it, a copycat or
+    // the same address on another network earns nothing, and a dash row
+    // still shows the mark with no invented price.
+    const volya = MARKET_JETTONS.find((e) => e.id === "volya")!;
+    assert.equal(TON_VOLYA_LOGO, "/tokens/volya.webp");
+    assert.equal(telegramCoinLogo(coin({ symbol: "FAKE", address: volya.master, image: "https://evil.example/wrong.png" })), TON_VOLYA_LOGO);
+    assert.equal(telegramCoinLogo(coin({ symbol: "VOLYA", address: volya.master, image: null })), TON_VOLYA_LOGO);
+    assert.equal(telegramCoinLogo(coin({ symbol: "VOLYA", address: copycat.address, image: null })), null);
+    assert.equal(telegramCoinLogo(coin({ network: "sol", symbol: "VOLYA", address: volya.master, image: null })), null);
+    assert.equal(telegramCoinLogo(coin({ symbol: "VOLYA", address: volya.master, native: true, image: null })), TON_NATIVE_LOGO);
+    const volyaDash = telegramMarketCoins([], "ton").find((c) => c.symbol === "VOLYA")!;
+    assert.deepEqual([volyaDash.priceUsd, volyaDash.image, telegramCoinLogo(volyaDash)], [null, null, TON_VOLYA_LOGO]);
     // The copycat is not a row at all and earns no Trade, holding or logo.
     assert.ok(!rows.some((c) => c.address === copycat.address));
     assert.equal(tradableJettonIdForCoin(copycat), null);
