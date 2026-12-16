@@ -105,7 +105,7 @@ export type Priority = "low" | "fast" | "protect";
 export type BrowserState = {
   dappId: string;
   url: string;
-  stage: "gate" | "site" | "live";
+  stage: "gate" | "site" | "live" | "self";
   /** May the Mainnet bridge mount for this page? Decided by browser-gate.ts before loading; a gate can only turn it off, never on. */
   bridge: boolean;
 };
@@ -668,7 +668,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       },
       acceptGate: () => {
         const browser = get().browser;
-        if (!browser) return;
+        // SolPortal itself has no sandbox preview either; its screen only goes back or routes in-app.
+        if (!browser || browser.stage === "self") return;
         set({ browser: { ...browser, stage: "site" } });
       },
 

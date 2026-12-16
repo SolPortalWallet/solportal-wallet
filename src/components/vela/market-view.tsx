@@ -17,6 +17,7 @@ import { WatchStar } from "@/components/vela/watch-star";
 import { marketMintQuery } from "@/lib/vela/market-search";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
+import { marketBalanceStatus } from "@/lib/vela/market-balance-status";
 import { solMarketBalanceForWallet, solMarketBalanceLine, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 
 export function MarketView() {
@@ -34,9 +35,16 @@ export function MarketView() {
   const solana = network === ALL_NETWORK || network === "sol";
   // A pasted mint gets only the explicit Check this mint tap in the board —
   // no remote search, quote or trade runs for it automatically.
+  const balanceStatus = marketBalanceStatus({ ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, solanaInView: solana, holdings });
   const remote = solana && query.trim() && !marketMintQuery(query, network);
   return (
     <div className="bg-[#0E0E10] pt-5 pb-8">
+      {balanceStatus ? (
+        <p className="mx-5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" role="status">
+          <span>{balanceStatus.text}</span>
+          {balanceStatus.retry ? <button type="button" className="min-h-11 font-semibold text-[#e0b86a]" onClick={() => void holdings.refresh()}>Retry</button> : null}
+        </p>
+      ) : null}
       <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} balanceTextFor={(coin) => solMarketBalanceLine(solBalance(coin))} />
       {remote ? (
         <div className="px-5">

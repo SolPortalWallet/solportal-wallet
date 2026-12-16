@@ -235,6 +235,10 @@ export function ExternalIncineratorView() {
               SolPortal only sees your public address. Your wallet asks you to approve every
               transaction.
             </p>
+            <a href="/xray" className="mt-4 flex min-h-11 w-full flex-col items-center justify-center rounded-control border border-[#e0b86a]/35 px-3 py-2 text-center">
+              <span className="font-semibold text-[#e0b86a]">Check rent first, read-only</span>
+              <span className="text-xs text-muted">Paste a public address in Wallet X-ray. No wallet connect.</span>
+            </a>
             {wallets && wallets.length ? (
               <ul className="mt-4 space-y-2">
                 {wallets.map((w) => (
@@ -684,6 +688,7 @@ function ReviewSheet({
         subline={`Reclaimed ${formatSol(p.reclaimLamports)} SOL · ${all.length} account${all.length === 1 ? "" : "s"} closed`}
         signatures={run.sigs}
         showChannel
+        dragonFire
         onClose={onFinished}
       />
     );

@@ -367,13 +367,25 @@ export function domainAllowsApproval(checked: boolean, risk: DomainRisk): boolea
  */
 export async function recheckDomainBeforeSigning(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
   const risk = await checkDomainRisk(origin, remote);
-  if (domainBlocksOnMainnet(risk)) {
-    if (isLocalDevHost(risk.host)) throw new Error(LOCAL_MAINNET_MESSAGE);
-    if (risk.level === "danger") throw new Error(`Blocked: ${risk.host} looks like a phishing site. Nothing was signed.`);
-    if (risk.insecure) throw new Error(`Blocked: ${risk.host} is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet. Nothing was signed.`);
-    throw new Error(`${BLOCKLIST_UNAVAILABLE_MESSAGE} Nothing was signed.`);
-  }
+  if (domainBlocksOnMainnet(risk)) throw new Error(domainBlockMessage(risk, "sign"));
   return risk;
+}
+
+/**
+ * The one wording for a mainnet domain block (item 14). Wording only: `domainBlocksOnMainnet`
+ * still decides, and the precedence here is the one `recheckDomainBeforeSigning` always used —
+ * local first, then danger, then plain http, then a blocklist that could not answer — so a
+ * danger site over http is still called phishing and a local http site is still Devnet-only.
+ * Only the trailing sentence is action-aware: a refused connect was never "signed" anything,
+ * and an unchecked or http site is never called a phishing site.
+ */
+export function domainBlockMessage(risk: DomainRisk, action: "connect" | "sign"): string {
+  const nothing = action === "connect" ? "Nothing was connected." : "Nothing was signed.";
+  if (isLocalDevHost(risk.host)) return `${LOCAL_MAINNET_MESSAGE} ${nothing}`;
+  if (risk.level === "danger") return `Blocked: ${risk.host} looks like a phishing site. ${nothing}`;
+  if (risk.insecure)
+    return `Blocked: ${risk.host} is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet. ${nothing}`;
+  return `${BLOCKLIST_UNAVAILABLE_MESSAGE} ${nothing}`;
 }
 
 /**

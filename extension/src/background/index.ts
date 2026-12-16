@@ -45,7 +45,7 @@ import { computeBudgetOf, decodeTx, summarizeTx, type TxSummary } from "../share
 import { signMessage, signTx } from "../shared/sign.ts";
 import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
-import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, isLocalDevHost, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
+import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
 import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, ApprovalClaims, approvalExpired } from "../shared/approval-lifecycle.ts";
 import {
@@ -440,12 +440,10 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   }
   if (p.network === "mainnet") {
     const risk = await domainRiskOf(p);
+    // Same decision, same place (before limits and signing); only the wording is shared now,
+    // so an http or unchecked site is not called phishing and a connect is not "signed".
     if (domainBlocksOnMainnet(risk))
-      throw new Error(
-        isLocalDevHost(risk.host)
-          ? `Blocked: local sites (${p.origin}) only work on Devnet. Nothing was signed.`
-          : `Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`,
-      );
+      throw new Error(domainBlockMessage(risk, p.params.method === "standard:connect" ? "connect" : "sign"));
   }
   await enforceMainnetLimits(p, ackSimFailure, ackUnknownPrograms);
   const connection = connectionFor(p.network);

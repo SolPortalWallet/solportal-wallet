@@ -15,6 +15,7 @@ import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 import { biometricLabel } from "@/lib/telegram/biometric";
 import { canOfferTelegramFaceIdSetup, shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
+import { PasswordField } from "@/components/vela/password-field";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -419,9 +420,8 @@ export function MainnetUnlock({
         <form onSubmit={(e) => void submit(e)} className="mt-3">
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
-            <input
+            <PasswordField
               ref={passwordRef}
-              type="password"
               autoComplete="current-password"
               aria-label={label}
               value={password}

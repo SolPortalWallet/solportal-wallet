@@ -10,6 +10,7 @@ import { approvalAddresses } from "../shared/approval-addresses.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
+import { PasswordField } from "./password-field.tsx";
 
 document.body.classList.add("window");
 
@@ -306,7 +307,7 @@ function App() {
       {!data.unlocked ? (
         <form className="card" onSubmit={unlock}>
           <p className="engraved">Unlock to continue</p>
-          <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+          <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
           <button style={{ marginTop: 8, width: "100%" }} disabled={!pw || unlocking}>{unlocking ? "Unlocking…" : "Unlock"}</button>
         </form>
       ) : null}

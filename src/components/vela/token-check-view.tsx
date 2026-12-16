@@ -136,7 +136,7 @@ function ScannerBar({ slim = false, input, loading, onInput, onSubmit, onPaste }
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
-          className={`w-full min-w-0 rounded-2xl border border-transparent bg-black/40 pl-12 font-mono text-[15px] placeholder:font-sans placeholder:text-muted/80 focus:border-accent/60 focus:outline-none ${
+          className={`w-full min-w-0 rounded-2xl border border-transparent bg-black/40 pl-12 font-mono text-base placeholder:font-sans placeholder:text-muted/80 focus:border-accent/60 focus:outline-none ${
             slim ? "h-12 pr-12" : "h-14 pr-24"
           }`}
         />

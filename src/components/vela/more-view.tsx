@@ -469,7 +469,7 @@ function MoreRoot() {
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
             {telegram
               ? "A non-custodial TON wallet in Telegram, in beta. Send and receive GRAM (75 GRAM beta cap) and USDT (50 USDT beta cap), and see your balance and activity. Your keys stay on this phone, and the same recovery phrase opens your Solana wallet under Tools for Solana. SolPortal is not independently audited yet, so start small: Solana sends are capped at 1 SOL and swaps at 2 SOL during beta."
-              : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while an independent security review is underway. The Playground (Demo) lets you practice with test SOL anytime."}
+              : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while SolPortal is not independently audited yet. The Playground (Demo) lets you practice with test SOL anytime."}
           </p>
           <p className="mt-4 flex gap-4 text-xs">
             <a href="/terms.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Terms of Service</a>

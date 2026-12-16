@@ -13,18 +13,24 @@ a{color:#e0b86a}
 .draft{border:1px solid #e0b86a;border-radius:8px;padding:12px 16px;color:#e0b86a}
 </style></head><body><main>
 <h1>Terms of Service — SolPortal</h1>
-<p><strong>Last updated: December 11, 2026</strong></p>
+<p><strong>Last updated: December 16, 2026</strong></p>
 <h2>1. The short version</h2>
-<p>SolPortal is a free, non-custodial Solana wallet. You hold your own keys, you sign your own transactions, and only you can move your funds. SolPortal is in open beta on Solana mainnet and has <strong>not</strong> been independently audited yet, so use small amounts and understand the risks before you rely on it. Nothing in SolPortal is financial advice. If you lose your recovery phrase and password, nobody — including us — can recover your wallet.</p>
+<p>SolPortal is a non-custodial, Solana-first wallet; only inside the Telegram Mini App is it GRAM/TON-first. <strong>SolPortal is for people 18 or older only.</strong> You hold your own keys, you sign your own transactions, and only you can move your funds. SolPortal is in open beta and has <strong>not</strong> been independently audited yet, so use small amounts and understand the risks before you rely on it. Nothing in SolPortal is financial advice. If you lose your recovery phrase and password, nobody — including us — can recover your wallet.</p>
 <h2>2. Who provides SolPortal and acceptance of these terms</h2>
 <p>SolPortal is provided by Joe Smith, an individual (not a corporation), referred to below as "we" or "us." It is available as a web app at app.solportalwallet.com, as a Chrome extension, and as a Telegram Mini App.</p>
-<p>By using SolPortal, you agree to these Terms of Service. If you do not agree, do not use SolPortal. There are no accounts and no sign-up; using the app is your acceptance.</p>
+<p>By using SolPortal, you agree to these Terms of Service. If you do not agree, do not use SolPortal. <strong>You must be 18 or older to use SolPortal; there is no parent-or-guardian exception.</strong> Using the app is your acceptance.</p>
+<p>SolPortal is <strong>proprietary software</strong>. Its source is made visible for transparency and security review only; it is not open source, and no license is granted to copy, modify, distribute, host, or create derivative works from it without prior written permission. Third-party components remain under their own licenses.</p>
 <h2>3. What SolPortal is — and is not</h2>
-<p>SolPortal is software that lets you hold SOL and Solana tokens, swap tokens, stake SOL, reclaim rent from empty accounts with the Incinerator, and use free read-only tools (Wallet X-ray, Token Check, and Wrapped) that report on public blockchain data.</p>
+<p>SolPortal is software that lets you hold SOL and Solana tokens, swap tokens, stake SOL, and reclaim rent from empty accounts with the Incinerator. Inside the Telegram Mini App it is GRAM/TON-first, with GRAM and USDT sends, a Market, TON Connect approvals, and GRAM staking where those features are offered; Solana is secondary there. It also offers free read-only tools (Wallet X-ray, Token Check, Survival Radar, Wrapped, Jetton Check, and Gift Check) that report on public blockchain data, and beta cross-chain swaps routed through a third party (see section 8).</p>
 <p>SolPortal is <strong>not</strong> a bank, exchange, broker, custodian, or money transmitter. We never hold, control, or have access to your funds, keys, recovery phrase, or password. We cannot move your funds, reverse transactions, freeze your wallet, or recover it for you.</p>
 <h2>4. Beta software, no warranty</h2>
-<p>SolPortal is in <strong>open beta</strong> on Solana mainnet. It has had an internal security pass, and an independent security review is still pending — it is <strong>not independently audited</strong>. Features may change, break, or be removed, and the app may be unavailable at times.</p>
-<p>During beta, sends are capped at <strong>1 SOL</strong> and swaps at <strong>2 SOL</strong> per transaction. These caps may change. The caps are a safety measure, not a guarantee that amounts under them are safe.</p>
+<p>SolPortal is in <strong>open beta</strong>. It has had internal security passes, which are not an independent audit — it is <strong>not independently audited</strong>. Features may change, break, or be removed, and the app may be unavailable at times.</p>
+<p>During beta, these caps apply:</p>
+<ul>
+<li><strong>Solana:</strong> 1 SOL per send, 2 SOL per swap, 1 SOL per cross-chain swap, 0.5 SOL per stake or unstake, and 0.5 SOL of value per dApp or site approval.</li>
+<li><strong>Telegram / TON:</strong> 75 GRAM per send and 75 GRAM in total per TON Connect transaction, 50 USDT per send, a 25 GRAM cap per Market trade on buys with fixed per-coin caps on sells (shown in the app; a fixed unit cap can drift in value as prices move), 25 GRAM per GRAM stake, and 25 GRAM of value per GRAM unstake. A cross-chain swap starting from GRAM is capped at 75 GRAM.</li>
+</ul>
+<p>Network and gas fees can be on top of a capped amount. These caps may change. The caps are a safety measure, not a guarantee that amounts under them are safe, and a cap is not a promise that a feature, route, or pool will be available or will fill.</p>
 <p>SolPortal is provided "as is" and "as available," without warranties of any kind, express or implied, including fitness for a particular purpose. Use it at your own risk, start small, and do not keep funds in SolPortal that you cannot afford to lose.</p>
 <h2>5. Self-custody: your keys, your responsibility</h2>
 <p>Your Mainnet private keys and recovery phrase are encrypted with your SolPortal password, stored only on your device, and never sent to us. There is one app-wide password: every Mainnet wallet in the app is encrypted under it, and creating a new Mainnet wallet does not set a new password. Practice modes are different and hold no Mainnet keys: the devnet wallet's key is in memory only, is never stored, and is gone on reload, and the sandbox demo phrase is sealed on your device where your browser supports it (plain local storage only if that sealing is unavailable).</p>
@@ -37,41 +43,41 @@ a{color:#e0b86a}
 </ul>
 <p>Blockchain transactions are generally irreversible. If you send funds to the wrong address, sign a malicious transaction, lose your recovery phrase and password, or your device is compromised, your funds may be permanently lost and we cannot help recover them.</p>
 <h2>6. Not financial advice</h2>
-<p>Nothing in SolPortal — including Wallet X-ray scores, Token Check verdicts, Wrapped reports, prices, market data, or any content we publish — is financial, investment, tax, or legal advice, or a recommendation to buy, sell, or hold any asset. Safety checks are automated reports on public data; a "Looks OK" verdict is not a guarantee that a token is safe or legitimate, and a warning is not proof of fraud. Do your own research. Cryptocurrency is volatile and risky, and you may lose some or all of what you put in.</p>
+<p>Nothing in SolPortal — including Wallet X-ray scores, Token Check, Jetton Check and Gift Check verdicts, Survival Radar and Wrapped reports, Market listings, prices, market data, or any content we publish — is financial, investment, tax, or legal advice, or a recommendation to buy, sell, or hold any asset. Safety checks are automated reports on public data; a "Looks OK" verdict is not a guarantee that a token is safe or legitimate, and a warning is not proof of fraud. Do your own research. Cryptocurrency is volatile and risky, and you may lose some or all of what you put in.</p>
 <h2>7. Fees</h2>
-<p>Using SolPortal is free, with these fees, shown in the app before you confirm:</p>
+<p>These are SolPortal's fees where a feature charges one. The amount shown in the app before you confirm is the amount that applies to that transaction:</p>
 <ul>
-<li><strong>Swaps:</strong> a platform fee, typically <strong>0.85%</strong>, on swaps that involve SOL, USDC, or USDT. Cross-chain swaps routed through third parties may carry their own fees, shown in the quote.</li>
+<li><strong>Solana swaps:</strong> a platform fee, typically <strong>0.85%</strong>, on regular swaps that involve SOL, USDC, or USDT.</li>
+<li><strong>Telegram Market:</strong> on pinned STON.fi trades, a <strong>0.5%</strong> SolPortal fee taken from the output and shown in the quote; DeDust trades pay SolPortal nothing. Pool and network fees still apply either way.</li>
+<li><strong>Staking:</strong> no SolPortal fee on SOL liquid staking or on GRAM staking through Tonstakers. The staking protocols take their own share of rewards, which can change, and no yield is promised.</li>
+<li><strong>Cross-chain:</strong> third-party and network fees shown in the quote.</li>
 <li><strong>Incinerator:</strong> <strong>2%</strong> of the SOL reclaimed when you burn dead tokens, dust, or spam NFTs and close empty accounts, taken in the same transaction.</li>
-<li><strong>Network fees:</strong> Solana (and any other network involved) charges its own transaction fees, which we do not control or keep.</li>
+<li><strong>Network fees:</strong> Solana, TON, and any other network involved charge their own transaction and gas fees, which we do not control or keep. Unused attached gas is not promised back in any particular amount.</li>
 </ul>
 <p>Fees may change; the amount shown in the app at confirmation is the amount that applies. Quotes can move between display and execution, and the executed price may differ from the quote shown.</p>
 <h2>8. Third-party services</h2>
-<p>SolPortal relies on third-party services to function, including Solana RPC providers (including Helius), Jupiter for same-chain swap routes, Instaswap for cross-chain swaps, Jito and Marinade for liquid staking, CoinGecko for prices and market data, Coinbase and Vercel for infrastructure, and Telegram and the Chrome Web Store as distribution platforms.</p>
+<p>SolPortal relies on third-party services to function, including Solana RPC providers (including Helius), Jupiter for same-chain swap routes, Instaswap for cross-chain swaps, Jito and Marinade for SOL liquid staking, Toncenter for TON data, STON.fi and DeDust pools for Telegram Market trades, Tonstakers for GRAM staking, CoinGecko for prices and market data, Vercel for hosting, and Telegram and the Chrome Web Store as distribution platforms. This is not a complete list of every data provider; see the Privacy Policy for data handling.</p>
+<p><strong>Cross-chain swaps are beta.</strong> They are routed and delivered by a third party, not by us. A quote is not a guarantee of delivery, price, or timing, routes can be unavailable, and a cross-chain transfer can be delayed or fail after you send. Start small, and check the destination address and network carefully before you confirm.</p>
 <p>We do not control these services and are not responsible for their availability, accuracy, fees, or conduct. When you use a feature powered by one of them, their terms and privacy policies apply to that feature. A swap, stake, or other transaction executed through a third party is between you and that service (or the blockchain itself), not with us.</p>
 <h2>9. Read-only tools</h2>
-<p>Wallet X-ray, Token Check, and Wrapped read public blockchain data for any address you enter. They do not require connecting a wallet and cannot move funds. Reports are generated from third-party data that may be incomplete, delayed, or wrong. Do not rely on them as your only check before sending funds or buying a token.</p>
-<h2>10. Claim links and referral links</h2>
-<p><strong>Claim links are a devnet test only.</strong> They work only on Solana devnet, with test tokens that have no value. They cannot be made or claimed on mainnet.</p>
-<p>A claim link lets you send test SOL or USDC to someone as a link. Your device creates a one-time wallet, you fund it, and the link carries that wallet's key in the part after the "#", which browsers do not send to our servers. We never hold the funds or see the link. Anyone who has the link can claim it. Until it is claimed, you can take it back from "My claim links" on the device where you made it. Your copy of each link stays on your device; if you lose it, we cannot recover it.</p>
-<p><strong>Referral links are not available yet.</strong></p>
-<h2>11. Prohibited use</h2>
+<p>Wallet X-ray, Token Check, Survival Radar, Wrapped, Jetton Check, and Gift Check read public blockchain data. They cannot move funds. Survival Radar figures come from a sample, not a census of every token, and a listed gift price is a seller's ask, not a valuation. Reports are generated from third-party data that may be incomplete, delayed, or wrong. Do not rely on them as your only check before sending funds or buying a token.</p>
+<h2>10. Prohibited use</h2>
 <p>You agree not to use SolPortal to:</p>
 <ul>
 <li>break any law or regulation that applies to you, including sanctions and anti-money-laundering laws;</li>
 <li>launder money, finance wrongdoing, or move funds you do not have the right to move;</li>
 <li>defraud, scam, or deceive anyone, or impersonate another person or project;</li>
 <li>attack, disrupt, overload, or attempt to gain unauthorized access to SolPortal, its infrastructure, or other users' wallets or devices;</li>
-<li>use SolPortal if you are under 18, except with a parent or guardian.</li>
+<li>use SolPortal if you are under 18. SolPortal is 18+ only, with no parent-or-guardian exception.</li>
 </ul>
 <p>You are responsible for determining whether using SolPortal is lawful where you live, and for your own tax obligations arising from your transactions.</p>
-<h2>12. Limitation of liability</h2>
+<h2>11. Limitation of liability</h2>
 <p>To the fullest extent allowed by law, we are not liable for any indirect, incidental, special, consequential, or punitive damages, or for lost funds, lost profits, or lost data, arising from your use of SolPortal, third-party services, blockchain networks, or your own loss or disclosure of keys, recovery phrase, or password. Our total liability for any claim relating to SolPortal will not exceed the amount of fees you paid to us in the twelve months before the claim arose, or US $100, whichever is greater.</p>
 <p>Nothing in these terms limits liability that cannot be limited under applicable law.</p>
-<h2>13. Changes to SolPortal and these terms</h2>
+<h2>12. Changes to SolPortal and these terms</h2>
 <p>We may change, suspend, or discontinue SolPortal or any feature at any time, including during beta. We may update these terms when the app or the law changes; when we do, we will update the "Last updated" date above. Continuing to use SolPortal after a change takes effect means you accept the updated terms. Because your keys stay on your device and your funds stay on-chain, discontinuing SolPortal does not take your funds — you can restore your wallet elsewhere with your recovery phrase.</p>
-<h2>14. Governing law</h2>
+<h2>13. Governing law</h2>
 <p>These terms are governed by the laws of the State of New Jersey, without regard to conflict-of-law rules, and disputes will be resolved in the courts located in New Jersey.</p>
-<h2>15. Contact</h2>
+<h2>14. Contact</h2>
 <p>If you have questions about these terms, contact us at <a href="mailto:hello@solportalwallet.com">hello@solportalwallet.com</a>.</p>
 </main></body></html>
