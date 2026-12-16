@@ -158,7 +158,7 @@ export function parseInfo(body: unknown) {
     // from the RPC mint account is the only source (see parseMintCheck).
     // CoinGecko's schema: boolean or "unknown" (docs, 2026-12-16). A boolean
     // answer must not be discarded; legacy yes/no strings still read, garbage is missing.
-    isHoneypot: (a.is_honeypot === true ? "yes" : a.is_honeypot === false ? "no" : ["yes", "no", "unknown"].includes(String(a.is_honeypot)) ? a.is_honeypot : null) as TokenCheckData["isHoneypot"],
+    isHoneypot: (a.is_honeypot === true ? "yes" : a.is_honeypot === false ? "no" : typeof a.is_honeypot === "string" && ["yes", "no", "unknown"].includes(a.is_honeypot) ? a.is_honeypot : null) as TokenCheckData["isHoneypot"],
     holderCount: num(holders.count),
     top10Pct: num(dist.top_10),
   };

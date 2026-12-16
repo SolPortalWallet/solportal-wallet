@@ -280,7 +280,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const loading = state.kind === "loading";
 
   return (
-    <div className="app-frame min-h-dvh overflow-x-hidden text-fg">
+    <div className="app-frame min-h-dvh overflow-x-clip text-fg">
       <div className="app-atmosphere" aria-hidden="true">
         <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
         <div className="app-atmosphere__orb app-atmosphere__orb--amber" />

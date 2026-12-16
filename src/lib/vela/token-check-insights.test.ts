@@ -308,3 +308,29 @@ test("honeypot unknown shows the RPC authority facts, still unknown never green"
   // Unread authorities never borrow the fact line.
   assert.equal(controls({ mintAuthority: null, isHoneypot: "unknown" }).headline, "Controls incomplete");
 });
+
+test("reported sells are display-only beside an unknown honeypot, never a clean verdict", () => {
+  const controls = (over: Partial<TokenCheckData>) => trapMap(data(over), NOW).find((d) => d.key === "controls")!;
+  const sample = { source: "pool" as const, poolAddress: A(1), count: 300, buys: 160, sells: 140, buyUsd: 10_000, sellUsd: 9_000, fromMs: NOW - 3_600_000, toMs: NOW };
+  const unknown = data({ isHoneypot: "unknown", trades: sample });
+  assert.equal(controls(unknown).status, "unknown");
+  assert.match(controls(unknown).detail, /CoinGecko reports 140 sells in the latest 300 trades in the top credited pool\. Past sells don't guarantee yours\.$/);
+  assert.equal(buildVerdict(unknown, NOW).level, "careful");
+  assert.deepEqual(tokenCheckCoverage(unknown).missing, ["honeypot check"]);
+  // Zero is reported honestly; no threshold turns any count into safety.
+  assert.match(controls({ isHoneypot: "unknown", trades: { ...sample, buys: 300, sells: 0 } }).detail, /reports 0 sells/);
+  // Token-wide, other-pool, unbound and malformed samples get no line.
+  for (const trades of [
+    { ...sample, source: "token" as const },
+    { ...sample, poolAddress: A(96) },
+    { ...sample, poolAddress: undefined },
+    { ...sample, sells: 301 },
+    { ...sample, sells: 140.5, buys: 159.5 },
+    { ...sample, count: 0, buys: 0, sells: 0 },
+    { ...sample, sells: Number.NaN },
+  ]) assert.doesNotMatch(controls({ isHoneypot: "unknown", trades }).detail, /CoinGecko reports/);
+  assert.doesNotMatch(controls({ isHoneypot: "unknown" }).detail, /CoinGecko reports/);
+  // Answered honeypot surfaces are unchanged by the sample.
+  assert.equal(controls({ isHoneypot: "yes", trades: sample }).status, "danger");
+  assert.doesNotMatch(controls({ isHoneypot: "no", trades: sample }).detail, /CoinGecko reports/);
+});
