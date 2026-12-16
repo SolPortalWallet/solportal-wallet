@@ -13,10 +13,11 @@ import {
   shareUrl,
   summaryToParams,
   xrayCanonicalLinks,
+  XRAY_PAGE_OG_PATH,
   type XrayShareSummary,
 } from "./xray-share.ts";
 import { signShareSummary, signedShareParams, verifyShareParams } from "./xray-share.server.ts";
-import { OG_CACHE_FALLBACK, OG_CACHE_SIGNED, renderXrayOg } from "./xray-og.server.ts";
+import { fallbackCardElement, OG_CACHE_FALLBACK, OG_CACHE_SIGNED, renderCardPng, renderXrayOg } from "./xray-og.server.ts";
 import { handleXrayOg } from "../../routes/api/xray_.og.ts";
 import { readFileSync } from "node:fs";
 
@@ -189,5 +190,15 @@ describe("crawler head", () => {
     assert.match(route, /property: "og:url", content: url/);
     assert.ok(!/noindex/.test(route), "no blind noindex before unfurler behaviour is proved");
     assert.equal(SHARE_CARD_VERSION, "3");
+  });
+  it("bare page points at the static dragon card, byte-identical to the og fallback", async () => {
+    assert.equal(XRAY_PAGE_OG_PATH, "/og/xray.png?v=3");
+    const route = readFileSync(new URL("../../routes/xray.tsx", import.meta.url), "utf8");
+    assert.match(route, /const OG_IMAGE = `\$\{SITE\}\$\{XRAY_PAGE_OG_PATH\}`/);
+    // The bare link has no wallet: the static image must be the "?" dragon, never a stale grade medal.
+    // Byte equality also fails CI if the PNG is missing, stale or regenerated from different art.
+    const onDisk = readFileSync(new URL("../../../public/og/xray.png", import.meta.url));
+    assert.deepEqual(pngSize(new Uint8Array(onDisk)), { width: 1200, height: 630 });
+    assert.equal(Buffer.compare(onDisk, Buffer.from(await renderCardPng(fallbackCardElement()))), 0);
   });
 });
