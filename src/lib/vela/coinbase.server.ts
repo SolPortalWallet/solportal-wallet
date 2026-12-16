@@ -72,7 +72,8 @@ export type CoinbaseDeps = {
   now?: () => number;
   env?: NodeJS.Dict<string>;
   redis?: RedisLike | null;
-  rateStore?: RateStore;
+  rateStore?: RateStore | null;
+  logStatusReason?: (reason: CoinbaseStatusReason) => void;
   randomBytes?: (n: number) => Uint8Array;
 };
 
@@ -97,23 +98,64 @@ function ed25519Secret(secret: string): { seed: Uint8Array; publicKey: Uint8Arra
   return Buffer.from(ed25519.getPublicKey(seed)).equals(Buffer.from(publicKey)) ? { seed, publicKey } : null;
 }
 
-export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
-  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return null;
+/**
+ * Why staging status is off, for the private server log only. Coarse gate names, never a value,
+ * length, hash, address or exception, and never part of any response: strangers get the same
+ * enabled true/false as before, Joe gets one log line naming the loose wire.
+ */
+export type CoinbaseStatusReason =
+  | "staging-off"
+  | "fail-open"
+  | "env-not-preview"
+  | "id-missing"
+  | "secret-missing"
+  | "secret-shape"
+  | "allowlist"
+  | "redis-missing"
+  | "rate-store-missing"
+  | "ok";
+
+type ConfigCheck = { config: CoinbaseConfig; reason: null } | { config: null; reason: CoinbaseStatusReason };
+
+function checkCoinbaseConfig(env: NodeJS.Dict<string> = process.env): ConfigCheck {
+  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return { config: null, reason: "staging-off" };
   // This route never memory-falls-back its limits, so the shared store's fail-open flag disables it outright.
-  if (env.RATE_STORE_FAIL_OPEN === "1") return null;
+  if (env.RATE_STORE_FAIL_OPEN === "1") return { config: null, reason: "fail-open" };
   // Preview (or a local dev server) only. Production is a separate explicit enable after
   // Coinbase approval, reviewed in its own diff.
   const vercel = env.VERCEL_ENV?.trim();
-  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return null;
+  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return { config: null, reason: "env-not-preview" };
   const apiKeyId = env.CDP_API_KEY_ID?.trim();
+  if (!apiKeyId) return { config: null, reason: "id-missing" };
   const apiKeySecret = env.CDP_API_KEY_SECRET?.trim();
-  if (!apiKeyId || !apiKeySecret || !ed25519Secret(apiKeySecret)) return null;
+  if (!apiKeySecret) return { config: null, reason: "secret-missing" };
+  if (!ed25519Secret(apiKeySecret)) return { config: null, reason: "secret-shape" };
   const raw = (env.COINBASE_ONRAMP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (raw.length === 0 || raw.length > 10) return null;
+  if (raw.length === 0 || raw.length > 10) return { config: null, reason: "allowlist" };
   const allowlist = raw.map(canonicalSolanaAddress);
-  if (allowlist.some((a) => a === null)) return null;
-  return { apiKeyId, apiKeySecret, allowlist: allowlist as string[] };
+  if (allowlist.some((a) => a === null)) return { config: null, reason: "allowlist" };
+  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[] }, reason: null };
 }
+
+export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
+  return checkCoinbaseConfig(env).config;
+}
+
+/**
+ * One line per reason per server instance: the first Preview status read always logs, a public
+ * endpoint hammered in a loop cannot flood the log, and a changed gate logs again under its new
+ * name. Exported for tests.
+ */
+export function coinbaseStatusLogger(write: (line: string) => void = (line) => console.warn(line)): (reason: CoinbaseStatusReason) => void {
+  const seen = new Set<CoinbaseStatusReason>();
+  return (reason) => {
+    if (seen.has(reason)) return;
+    seen.add(reason);
+    write(`[coinbase] staging status reason=${reason}`);
+  };
+}
+
+const logStatusReason = coinbaseStatusLogger();
 
 let redisCached: RedisLike | null = null;
 
@@ -128,7 +170,7 @@ function redisFor(deps: CoinbaseDeps): RedisLike | null {
 }
 
 function rateStoreFor(deps: CoinbaseDeps): RateStore | null {
-  if (deps.rateStore) return deps.rateStore;
+  if (deps.rateStore !== undefined) return deps.rateStore;
   const store = getRateStore();
   // The shared store falls back to per-instance memory without Redis; this route never does.
   return store.backend === "redis" ? store : null;
@@ -239,9 +281,16 @@ export function buildCdpJwt(cfg: CoinbaseConfig, nowMs: number, random: (n: numb
   return `${unsigned}.${b64url(nodeSign(null, Buffer.from(unsigned), privateKey))}`;
 }
 
-/** GET: whether staging Buy is configured. Says nothing about keys or the allowlist. */
+/**
+ * GET: whether staging Buy is configured. The response says nothing about keys or the
+ * allowlist, exactly as before; the coarse gate name goes to the private server log only.
+ * Gate order is unchanged, so a refused config still never constructs Redis.
+ */
 export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
-  return json({ enabled: Boolean(coinbaseConfig(deps.env) && redisFor(deps) && rateStoreFor(deps)), mode: "staging" });
+  const check = checkCoinbaseConfig(deps.env);
+  const reason: CoinbaseStatusReason = check.reason ?? (!redisFor(deps) ? "redis-missing" : !rateStoreFor(deps) ? "rate-store-missing" : "ok");
+  (deps.logStatusReason ?? logStatusReason)(reason);
+  return json({ enabled: reason === "ok", mode: "staging" });
 }
 
 type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
