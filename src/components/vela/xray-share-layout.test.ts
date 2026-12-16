@@ -1,25 +1,22 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MEDAL_CX } from "@/components/vela/xray-medal";
 import {
-  CARD_CTA,
   CARD_DISCLAIMER,
   CARD_H,
   CARD_W,
   COPY_BOTTOM,
-  COPY_TOP,
   COPY_W,
   COPY_X,
-  DISCLAIMER_CY,
-  GRADE_ART_Y,
-  MEDAL_BOX,
+  DRAGON_COPY_X,
+  DRAGON_MEDAL,
+  DRAGON_PANEL_TOP,
+  DRAGON_RING_R,
+  DRAGON_SCORE_DY,
   MIN_TEXT_PX,
   SAFE_MAX_Y,
-  SCORE_ART_Y,
   cardModel,
   findingsLine,
-  medalToCard,
   titleFontSize,
 } from "@/components/vela/xray-share-layout";
 import { fallbackCardElement, gradeCardElement } from "@/lib/vela/xray-og.server";
@@ -103,16 +100,6 @@ describe("x-ray share card layout", () => {
     assert.equal(SAFE_MAX_Y, 560);
     assert.ok(COPY_BOTTOM <= SAFE_MAX_Y);
     assert.ok(COPY_X + COPY_W <= CARD_W - 64);
-    assert.ok(
-      medalToCard(MEDAL_CX, SCORE_ART_Y).y + 22 < SAFE_MAX_Y,
-      "score line clears the overlay",
-    );
-    assert.ok(medalToCard(MEDAL_CX, GRADE_ART_Y).y > MEDAL_BOX.top);
-    assert.ok(MEDAL_BOX.left + MEDAL_BOX.width < COPY_X, "medal never runs under the copy column");
-    assert.ok(
-      COPY_TOP >= DISCLAIMER_CY + MIN_TEXT_PX * 0.75,
-      "copy starts below the disclaimer line",
-    );
     for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
       for (const box of textBoxes(el))
         assert.ok(
@@ -135,7 +122,8 @@ describe("x-ray share card layout", () => {
       "100/100",
       "Spotless",
       "All 3 safety checks clear",
-      CARD_CTA,
+      "0 delegates · 0 spam · 0 empty",
+      "BETA",
       XRAY_SITE_URL,
       CARD_DISCLAIMER,
       truncateAddress(ADDR),
@@ -147,7 +135,7 @@ describe("x-ray share card layout", () => {
 
   it("low card: F 48/100 with two checks flagged", () => {
     const all = texts(gradeCardElement(LOW)).map((t) => t.text);
-    for (const want of ["F", "48/100", GRADE_TITLES.F, "2 of 3 checks need a look"])
+    for (const want of ["F", "48/100", GRADE_TITLES.F, "2 of 3 checks need a look", "3 delegates · 0 spam · 7 empty"])
       assert.ok(all.includes(want), `missing "${want}"`);
     const m = cardModel(LOW);
     assert.deepEqual(
@@ -167,15 +155,31 @@ describe("x-ray share card layout", () => {
     }
   });
 
-  it("draws the flame medal artwork as PNG (satori can't read WebP)", () => {
+  it("draws the peak-fire dragon frame as JPEG", () => {
     const srcs: string[] = [];
     walk(gradeCardElement(CLEAN), (n) => {
       if (n.type === "img" && typeof n.props.src === "string") srcs.push(n.props.src);
     });
     assert.ok(
-      srcs.some((s) => s.startsWith("data:image/png;base64,") && s.length > 50_000),
-      "medal PNG not on the card",
+      srcs.some((s) => s.startsWith("data:image/jpeg;base64,") && s.length > 50_000),
+      "dragon frame not on the card",
     );
+  });
+
+  it("dragon geometry: medal inside the panel and safe line, copy clear, score inside the ring", () => {
+    const m = DRAGON_MEDAL;
+    assert.ok(m.cy - m.r >= DRAGON_PANEL_TOP, "medal stays on the solid panel");
+    assert.ok(m.cy + m.r <= SAFE_MAX_Y, "medal clears the X title strip");
+    assert.ok(m.cx + m.r < DRAGON_COPY_X, "medal never runs under the copy");
+    assert.ok(DRAGON_COPY_X + 860 <= CARD_W, "copy column fits the card");
+    // "100/100" at 23px bold is about 94px wide; its lower corners must stay inside the ring's inner edge.
+    const corner = Math.hypot(47, DRAGON_SCORE_DY + 8);
+    assert.ok(corner < DRAGON_RING_R - 3.5, `score corner ${corner.toFixed(1)} touches the check ring`);
+    // Longest real title and huge counts still render as card text (visual proof in the PR).
+    const b = texts(gradeCardElement({ address: ADDR, grade: "B", score: 82, delegates: 1, spam: 1, empty: 1, rentLamports: 2_039_280 })).map((t) => t.text);
+    assert.ok(b.includes(GRADE_TITLES.B));
+    const huge = texts(gradeCardElement({ address: ADDR, grade: "F", score: 25, delegates: 128, spam: 2048, empty: 999, rentLamports: 2_037_240_720 })).map((t) => t.text);
+    assert.ok(huge.includes("128 delegates · 2048 spam · 999 empty"));
   });
 
   it("model: grade follows today's rules, copy reads naturally", () => {

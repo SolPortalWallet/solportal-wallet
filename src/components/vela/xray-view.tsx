@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
-import { shareQuery, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
+import { XRAY_SHARE_ORIGIN, shareQuery, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
 import { SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
@@ -963,6 +963,11 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const [cardUrl, setCardUrl] = useState<string | null>(null);
   const [drawing, setDrawing] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  // Draw the card when the result lands, not on tap: iOS can drop the tap's share permission
+  // while a canvas render is awaited, and a pre-drawn card makes Share grade feel instant.
+  const cardBlob = useRef<Promise<Blob> | null>(null);
+  useEffect(() => { const drawn = renderShareCard(report); cardBlob.current = drawn; void drawn.catch(() => { if (cardBlob.current === drawn) cardBlob.current = null; }); }, [report]);
   const fileName = `solportal-xray-${truncateAddress(report.address).replace("…", "-")}.png`;
   const shareText = `This wallet scored ${score.grade} (${score.score}/100) on SolPortal Wallet X-ray: ${score.title}. X-ray yours 👇`;
   const onLanded = useCallback(() => setLanded(true), []);
@@ -979,26 +984,35 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
     [cardUrl],
   );
 
-  const shareLink = async () => {
+  const shareGrade = async () => {
+    if (sharing) return;
+    setSharing(true);
+    try { await shareGradeInner(); } finally { setSharing(false); }
+  };
+  const shareGradeInner = async () => {
     const url = shareLinkFor(report);
     const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-    const touch = window.matchMedia?.("(pointer: coarse)").matches;
-    if (touch && typeof nav.share === "function") {
+    if (typeof nav.share === "function") {
       try {
-        await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, url });
-        return;
+        const blob = await (cardBlob.current ?? renderShareCard(report));
+        const file = new File([blob], fileName, { type: "image/png" });
+        if (nav.canShare?.({ files: [file] })) {
+          await nav.share({ title: "Wallet X-ray · SolPortal", text: `${shareText}\n${XRAY_SHARE_ORIGIN}/xray`, files: [file] });
+          return;
+        }
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        // Share sheet unavailable: fall through to copy.
+      }
+      if (window.matchMedia?.("(pointer: coarse)").matches) {
+        try { await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, url }); return; }
+        catch (error) { if (error instanceof DOMException && error.name === "AbortError") return; }
       }
     }
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt("Copy this link", url);
-    }
+    } catch { window.prompt("Copy this link", url); }
   };
 
   const postOnX = () => {
@@ -1069,11 +1083,12 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
           <div className={`grid ${show.outboundLinks ? "grid-cols-2" : "grid-cols-1"} gap-3`}>
             <button
               type="button"
-              onClick={() => void shareLink()}
-              className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-4 text-[15px] font-semibold text-fg transition hover:border-accent/50"
+              onClick={() => void shareGrade()}
+              disabled={sharing}
+              className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-4 text-[15px] font-semibold text-fg transition hover:border-accent/50 disabled:opacity-60"
             >
               {copied ? <Check className="size-[18px] text-[#14f195]" aria-hidden /> : <Link2 className="size-[18px]" aria-hidden />}
-              {copied ? "Link copied" : "Share link"}
+              {copied ? "Link copied" : sharing ? "Preparing…" : "Share grade"}
             </button>
             {show.outboundLinks ? (
             <button
@@ -1086,6 +1101,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             </button>
             ) : null}
           </div>
+          <p className="text-center text-xs text-muted">The share link includes the wallet address. The card image shows it shortened.</p>
           <span className="sr-only" aria-live="polite">
             {copied ? "Share link copied" : ""}
           </span>

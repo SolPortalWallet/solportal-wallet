@@ -10,6 +10,7 @@ import {
   shareOgDescription,
   shareOgTitle,
   shareQuery,
+  xrayCanonicalLinks,
   type XrayShareParams,
   type XrayShareSummary,
 } from "@/lib/vela/xray-share";
@@ -83,7 +84,7 @@ export const Route = createFileRoute("/xray")({
   loader: ({ deps }) => (deps.sig && deps.address ? getShareMeta({ data: deps }) : Promise.resolve(null)),
   head: ({ loaderData }) => ({
     meta: meta(loaderData ?? null),
-    links: [{ rel: "canonical", href: `${SITE}/xray` }],
+    links: xrayCanonicalLinks(Boolean(loaderData)),
   }),
   component: XrayPage,
 });
