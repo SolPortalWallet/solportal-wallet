@@ -1,0 +1,52 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Browser half of Coinbase staging Buy. The server sends a nonce and an expiry only; this
+ * builds the canonical message itself (coinbase.ts) and refuses a response carrying any
+ * other text, so the wallet never signs arbitrary server-supplied bytes. The caller passes
+ * the guarded signMessage, which still refuses transaction-shaped bytes.
+ */
+import { COINBASE_CHALLENGE_TTL_MS, COINBASE_NONCE_RE, coinbaseAuthMessage, isCoinbaseOnrampUrl } from "@/lib/vela/coinbase";
+
+export type CoinbaseClientDeps = {
+  fetch?: typeof fetch;
+  now?: () => number;
+  sign: (message: Uint8Array) => Promise<Uint8Array> | Uint8Array;
+};
+
+const b64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
+
+async function post(doFetch: typeof fetch, body: unknown): Promise<{ ok: boolean; status: number; body: Record<string, unknown> }> {
+  const res = await doFetch("/api/coinbase-session", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    cache: "no-store",
+    body: JSON.stringify(body),
+  });
+  return { ok: res.ok, status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+}
+
+/** One challenge, one signature, one single-use Coinbase URL. Throws plain words only. */
+export async function startCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
+  const doFetch = deps.fetch ?? globalThis.fetch;
+  const now = (deps.now ?? Date.now)();
+  const challenge = await post(doFetch, { action: "challenge", address: input.address });
+  if (!challenge.ok) throw new Error(challenge.status === 429 ? "Too many tries. Wait a few minutes." : "Coinbase Buy isn't available right now.");
+  const { nonce, expiresAt, message: serverMessage } = challenge.body;
+  if (
+    typeof nonce !== "string" ||
+    !COINBASE_NONCE_RE.test(nonce) ||
+    typeof expiresAt !== "number" ||
+    expiresAt <= now ||
+    expiresAt > now + COINBASE_CHALLENGE_TTL_MS + 60_000
+  ) {
+    throw new Error("Coinbase Buy isn't available right now.");
+  }
+  const message = coinbaseAuthMessage({ host: input.host, address: input.address, nonce, expiresAt });
+  if (serverMessage !== undefined && serverMessage !== message) throw new Error("Coinbase Buy isn't available right now.");
+  const signature = await deps.sign(new TextEncoder().encode(message));
+  const session = await post(doFetch, { action: "session", address: input.address, nonce, signature: b64(signature) });
+  if (!session.ok || !isCoinbaseOnrampUrl(session.body.url)) {
+    throw new Error(session.status === 429 ? "Too many tries. Wait a few minutes." : "Coinbase Buy isn't available right now.");
+  }
+  return session.body.url;
+}
