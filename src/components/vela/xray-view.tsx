@@ -60,6 +60,7 @@ import {
   type MedalCheck,
 } from "@/components/vela/xray-medal";
 import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { xrayScrollBehavior, xrayScrollTarget, xrayScrollTop } from "@/lib/vela/xray-scroll";
 import { DragonFireCanvas } from "@/components/vela/dragon-fire";
 import { DragonVideo } from "@/components/vela/dragon-video";
 
@@ -204,6 +205,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const [state, setState] = useState<State>({ kind: "idle" });
   const [addressFocused, setAddressFocused] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const scan = useCallback(async (raw: string) => {
@@ -237,12 +239,44 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
     if (initialAddress && isSolanaAddress(initialAddress)) void scan(initialAddress);
   }, [initialAddress, scan]);
 
+  // The old same-frame scrollIntoView failed on iPhone (Joe's video, 2026-12-15):
+  // the Explainer swaps for the shorter Scanning card in the same commit, and a
+  // focused input/keyboard can cancel the scroll. Wait two frames for layout to
+  // settle, then scroll the window to the measured anchor. A touch or wheel in
+  // the meantime cancels it, so we never fight a finger already moving.
   useEffect(() => {
-    if (state.kind === "loading" || state.kind === "done") resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-  }, [state.kind]);
+    const target = xrayScrollTarget(state);
+    if (!target) return;
+    let raf = 0;
+    let cancelled = false;
+    const cancel = () => {
+      cancelled = true;
+    };
+    window.addEventListener("touchstart", cancel, { passive: true, once: true });
+    window.addEventListener("wheel", cancel, { passive: true, once: true });
+    raf = window.requestAnimationFrame(() => {
+      raf = window.requestAnimationFrame(() => {
+        if (cancelled) return;
+        const anchor = target === "results" ? resultsRef.current : formRef.current;
+        if (!anchor) return;
+        window.scrollTo({
+          top: xrayScrollTop(anchor.getBoundingClientRect().top, window.scrollY),
+          behavior: xrayScrollBehavior(prefersReducedMotion()),
+        });
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.removeEventListener("touchstart", cancel);
+      window.removeEventListener("wheel", cancel);
+    };
+  }, [state]);
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault();
+    // Valid submit drops the keyboard before the page scrolls to the scan;
+    // an invalid address keeps focus and does not jump.
+    if (isSolanaAddress(input.trim())) inputRef.current?.blur();
     void scan(input);
   };
 
@@ -259,11 +293,11 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
     setState({ kind: "idle" });
     setInput("");
     window.history.replaceState(window.history.state, "", window.location.pathname);
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    window.scrollTo({ top: 0, behavior: xrayScrollBehavior(prefersReducedMotion()) });
   };
 
   const focusInput = () => {
-    window.scrollTo({ top: 0, behavior: prefersReducedMotion() ? "auto" : "smooth" });
+    window.scrollTo({ top: 0, behavior: xrayScrollBehavior(prefersReducedMotion()) });
     inputRef.current?.focus({ preventScroll: true });
   };
 
@@ -301,7 +335,7 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
               Spot risky delegates, spam tokens and wasted rent in seconds. Read-only. No wallet connect.
             </p>
 
-            <form onSubmit={onSubmit} className="xray-glass xray-form-card mx-auto mt-8 rounded-[1.75rem] p-3 text-left sm:p-4">
+            <form ref={formRef} onSubmit={onSubmit} className="xray-glass xray-form-card mx-auto mt-8 rounded-[1.75rem] p-3 text-left sm:p-4">
               <label htmlFor="xray-address" className="block px-1.5 pt-0.5 pb-2.5 text-[15px] font-medium text-fg/85">
                 Solana wallet address
               </label>
