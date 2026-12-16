@@ -12,6 +12,7 @@ import { WatchStar } from "@/components/vela/watch-star";
 import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { marketBalanceTone, type MarketRowBalance } from "@/lib/vela/market-balance-status";
+import { duplicateMintLabel, duplicateSolanaTickers, marketPercentText } from "@/lib/vela/market-display";
 
 type BoardTab = MarketTab | "watchlist";
 
@@ -162,6 +163,7 @@ export function MarketBoard({
   );
   // Local filter over the loaded rows only; the pill itself never fetches.
   const rows = useMemo(() => filterMarketCoins(sorted, query, network), [sorted, query, network]);
+  const duplicateTickers = useMemo(() => duplicateSolanaTickers(rows), [rows]);
   const searching = query.trim().length > 0;
   const mintCheck = marketMintCheckHref(query, network);
 
@@ -212,44 +214,50 @@ export function MarketBoard({
 
   return (
     <section aria-label="Markets" className="px-3 sm:px-5">
-      {/* Compact header plate: network medallion, eyebrow, bronze rule.
-          No "live" claim — the feed's freshness is not proven here. */}
-      <div className="relative overflow-hidden rounded-[22px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_88%_-40%,rgba(224,184,106,0.22),transparent_46%),linear-gradient(180deg,#211a10_0%,#14100a_62%,#0f0d09_100%)] px-4 py-3.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.28),inset_0_-1px_0_rgba(0,0,0,0.6)]">
-        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-[repeating-linear-gradient(115deg,rgba(224,184,106,0.07)_0_1px,transparent_1px_7px)] [mask-image:linear-gradient(90deg,transparent,black)]" />
-        <p className="relative truncate font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase">
-          {current.name} · Market
-        </p>
-        <div className="relative mt-2 flex items-center gap-3">
-          <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#8a6a33] bg-[radial-gradient(circle_at_35%_30%,#3a2c16,#171208_72%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.45),inset_0_-3px_6px_rgba(0,0,0,0.6)]">
-            <NetIcon id={current.id} icon={current.icon} name={current.name} className="size-6" />
-          </span>
-          <h1 className="min-w-0 flex-1 text-2xl leading-tight font-semibold tracking-tight">Market</h1>
-          <button
-            type="button"
-            onClick={() => setPicker(true)}
-            aria-haspopup="dialog"
-            aria-expanded={picker}
-            className="flex h-11 max-w-[42%] min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 text-sm font-medium transition-colors duration-150 active:bg-black/70"
-          >
-            <span className="truncate">{current.name}</span>
-            <ChevronDown className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
-          </button>
-        </div>
-        <span aria-hidden className="relative mt-3 block h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.55)_18%,rgba(224,184,106,0.55)_82%,transparent)]" />
-        {balanceStatus ? (
-          <p className="relative mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-xl border border-[#e0b86a]/18 bg-black/40 px-3 py-1 text-xs text-muted shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]" role="status">
-            <span className="py-1.5">{balanceStatus.text}</span>
-            {balanceStatus.retry ? (
-              <button type="button" className="min-h-11 font-semibold text-[#e0b86a]" onClick={onRetryBalances}>
-                Retry
-              </button>
-            ) : null}
-          </p>
-        ) : null}
+      {/* Finished Vault Ledger masthead: 76px, network named once in the
+          selector, no eyebrow or third-party logo. Status is its own strip
+          below, so a Retry tap never stretches the masthead. */}
+      <div className="relative flex h-[76px] items-center gap-3 overflow-hidden rounded-[22px] border border-[#e0b86a]/32 bg-[radial-gradient(circle_at_92%_-55%,rgba(224,184,106,0.16),transparent_42%),linear-gradient(180deg,#17130d_0%,#100e0a_58%,#0b0a08_100%)] px-3.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.22),inset_0_-1px_0_rgba(0,0,0,0.65)] sm:px-4">
+        <svg aria-hidden viewBox="0 0 120 76" className="pointer-events-none absolute inset-y-0 right-0 h-full w-[120px] text-[#e0b86a]/13">
+          <circle cx="118" cy="38" r="58" fill="none" stroke="currentColor" />
+          <circle cx="118" cy="38" r="44" fill="none" stroke="currentColor" />
+          <circle cx="118" cy="38" r="30" fill="none" stroke="currentColor" />
+        </svg>
+        <span aria-hidden className="relative grid size-10 shrink-0 place-items-center rounded-full border border-[#8a6a33] bg-[radial-gradient(circle_at_35%_28%,#332612,#120e08_74%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.45),inset_0_-3px_7px_rgba(0,0,0,0.65)]">
+          <svg viewBox="0 0 40 40" className="size-7 text-[#e0b86a]">
+            <circle cx="20" cy="20" r="15.5" fill="none" stroke="currentColor" strokeOpacity="0.45" />
+            <path d="M12 30V19.5a8 8 0 0 1 16 0V30" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+            <path d="M16 30V20.5a4 4 0 0 1 8 0V30M9.5 30.5h21" fill="none" stroke="currentColor" strokeOpacity="0.72" strokeLinecap="round" />
+            <circle cx="20" cy="8.5" r="1.4" fill="currentColor" />
+          </svg>
+        </span>
+        <h1 className="relative shrink-0 text-[28px] leading-none font-semibold tracking-tight">Market</h1>
+        <button
+          type="button"
+          onClick={() => setPicker(true)}
+          aria-haspopup="dialog"
+          aria-expanded={picker}
+          className="relative ml-auto flex h-11 max-w-[44%] min-w-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/35 bg-black/50 px-3 text-sm font-medium shadow-[inset_0_1px_0_rgba(240,205,132,0.12)] transition-colors duration-150 active:bg-black/75"
+        >
+          <span className="truncate">{current.name}</span>
+          <ChevronDown className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+        </button>
+        <span aria-hidden className="absolute right-4 bottom-[5px] left-4 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.5)_16%,rgba(224,184,106,0.5)_84%,transparent)]" />
+        <span aria-hidden className="absolute right-4 bottom-[2px] left-4 h-px bg-[linear-gradient(90deg,transparent,rgba(138,106,51,0.42)_16%,rgba(138,106,51,0.42)_84%,transparent)]" />
       </div>
+      {balanceStatus ? (
+        <p className="mt-2 flex items-center gap-3 rounded-2xl border border-[#e0b86a]/18 bg-black/45 px-3 py-1 text-xs text-muted shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]" role="status">
+          <span className="min-w-0 flex-1 py-1.5">{balanceStatus.text}</span>
+          {balanceStatus.retry ? (
+            <button type="button" className="min-h-11 shrink-0 px-1 font-semibold text-[#e0b86a]" onClick={onRetryBalances}>
+              Retry
+            </button>
+          ) : null}
+        </p>
+      ) : null}
 
-      <div className="mt-3">
-        <label className="flex h-[52px] items-center gap-2.5 rounded-2xl border border-[#e0b86a]/30 bg-black/50 px-4 shadow-[inset_0_2px_10px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,205,132,0.08)] transition-colors duration-150 focus-within:border-[#e0b86a]/80">
+      <div className="mt-2.5">
+        <label className="flex h-[50px] items-center gap-2.5 rounded-2xl border border-[#e0b86a]/30 bg-black/50 px-4 shadow-[inset_0_2px_10px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,205,132,0.08)] transition-colors duration-150 focus-within:border-[#e0b86a]/80">
           <Search className="size-4.5 shrink-0 text-[#e0b86a]" aria-hidden />
           <input
             type="search"
@@ -284,7 +292,7 @@ export function MarketBoard({
       </div>
 
       {/* One segmented rail: only the selected tab is solid gold. */}
-      <div role="tablist" aria-label="Market list" className="mt-3 grid grid-cols-4 gap-1 rounded-2xl border border-[#e0b86a]/22 bg-black/50 p-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55)]">
+      <div role="tablist" aria-label="Market list" className="mt-2.5 grid grid-cols-4 gap-1 rounded-2xl border border-[#e0b86a]/22 bg-black/50 p-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55)]">
         {TABS.map((item) => {
           const on = tab === item.id;
           return (
@@ -306,7 +314,7 @@ export function MarketBoard({
         })}
       </div>
 
-      <div className="mt-2 flex items-center gap-1 overflow-x-auto sm:gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Market window and sort">
+      <div className="mt-2 flex items-center gap-0.5 overflow-x-auto rounded-2xl border border-[#e0b86a]/18 bg-black/50 px-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.5)] sm:gap-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Market window and sort">
         {WINDOWS.map((item) => (
           <Chip key={item.id} on={range === item.id} label={item.label} onClick={() => setRange(item.id)} />
         ))}
@@ -359,6 +367,7 @@ export function MarketBoard({
               range={range}
               networks={networks}
               showChain={network === ALL_NETWORK}
+              mintLabel={duplicateMintLabel(coin, duplicateTickers)}
               balance={balanceFor?.(coin) ?? null}
               onOpen={() => open(coin)}
             />
@@ -384,8 +393,8 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`h-11 shrink-0 rounded-full border px-2 text-xs sm:px-3 sm:text-[13px] font-medium transition-colors duration-150 ${
-        on ? "border-[#8a6a33]/90 bg-[#e0b86a]/12 text-[#f3e3bd]" : "border-transparent text-muted active:text-fg"
+      className={`h-11 shrink-0 rounded-xl border px-2 text-xs sm:px-3 sm:text-[13px] font-medium transition-colors duration-150 ${
+        on ? "border-[#8a6a33]/80 bg-[#e0b86a]/12 text-[#f3e3bd] shadow-[inset_0_1px_0_rgba(240,205,132,0.18)]" : "border-transparent text-muted active:text-fg"
       }`}
     >
       {label}
@@ -398,6 +407,7 @@ function CoinRow({
   range,
   networks,
   showChain,
+  mintLabel,
   balance,
   onOpen,
 }: {
@@ -406,6 +416,8 @@ function CoinRow({
   networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
   /** Chain badge only on All/mixed lists — on one network it just repeats. */
   showChain: boolean;
+  /** Validated short mint only when this Solana ticker duplicates in the visible list. */
+  mintLabel: string | null;
   balance: MarketRowBalance | null;
   onOpen: () => void;
 }) {
@@ -433,8 +445,11 @@ function CoinRow({
         </span>
         <span className="min-w-0 flex-1">
           <span className="block truncate font-semibold">{coin.symbol}</span>
-          <span className="block truncate text-[10px] text-muted min-[360px]:text-[11px] tabular-nums sm:text-xs">
-            MC {money(coin.marketCapUsd)} · Vol {money(volume)}
+          <span className="flex min-w-0 items-baseline gap-1.5 text-[10px] text-muted min-[360px]:text-[11px] tabular-nums sm:text-xs">
+            <span className="min-w-0 truncate">
+              MC {money(coin.marketCapUsd)} · Vol {money(volume)}
+            </span>
+            {mintLabel ? <span className="shrink-0 font-mono text-[10px] text-[#d8c49a]">{mintLabel}</span> : null}
           </span>
           {balance ? (
             <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
@@ -448,10 +463,7 @@ function CoinRow({
           {change === null || !Number.isFinite(change) ? (
             <span className="block text-xs text-muted">—</span>
           ) : (
-            <span className={`block truncate text-xs font-medium tabular-nums ${up ? "text-emerald-400" : "text-danger"}`}>
-              {up ? "+" : ""}
-              {change.toFixed(2)}%
-            </span>
+            <span className={`block truncate text-xs font-medium tabular-nums ${up ? "text-[#82b99b]" : "text-[#e2947e]"}`}>{marketPercentText(change)}</span>
           )}
         </span>
       </button>
