@@ -5,6 +5,8 @@ import { getRateStore, type RateConsume, type RateStore } from "../rate-store.ts
 import { base58Encode } from "./crypto.ts";
 import {
   CHART_CANDLE_RETENTION_MS,
+  CHART_FUTURE_ALLOWANCE_MS,
+  CREDITED_SNAPSHOT_TTL_MS,
   CHART_SELECTION_TTL_MS,
   confirmCreditedPools,
   creditedSnapshotOf,
@@ -182,7 +184,7 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     assert.deepEqual(warm.ops, [], "warm/in-flight is free");
     // The Token Check route itself still charges per-IP on every request.
     const route = recordingStore();
-    await guardTokenCheckBudget({ ip: IP, mint: BONK, now: NOW, plan: "demo", ipLimits: "always", store: route.store, warm: true });
+    await guardTokenCheckBudget({ ip: IP, mint: BONK, now: () => NOW, plan: "demo", ipLimits: "always", store: route.store, warm: () => true });
     assert.deepEqual(route.ops.map((o) => o.key), [`tc:${IP}`, `tc:hour:${IP}`]);
 
     clearSolanaCoinChartCache();
@@ -378,5 +380,127 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
 
     await getRateStore().consume(NOW, [{ key: "ip:solana-coin-chart:203.0.113.99", limit: 60, windowMs: 60_000, n: 60 }]);
     assert.equal((await handleSolanaCoinChart(req(`mint=${BONK}&tf=15m`, "203.0.113.99"), h.deps)).status, 429);
+  });
+
+  it("guard re-reads warmth after the per-IP await: a failure or expiry mid-consume still pays cold (#326)", async () => {
+    // A recording store whose first consume mutates the world mid-await.
+    const interleaving = (mutate: () => void, denyFirst = false, denyCold = false) => {
+      const ops: RateConsume[] = [];
+      let calls = 0;
+      const store: RateStore = {
+        backend: "memory",
+        consume: async (_now, given) => {
+          calls += 1;
+          if (calls === 1) mutate();
+          if (calls === 1 && denyFirst) return { ok: false, remaining: 0, retryAfterSec: 17 };
+          if (calls === 2 && denyCold) return { ok: false, remaining: 0, retryAfterSec: 23 };
+          ops.push(...given);
+          return { ok: true, remaining: 1, retryAfterSec: 0 };
+        },
+        peek: async () => ({ ok: true, remaining: 1, retryAfterSec: 0 }),
+        reset: () => {},
+      };
+      return { ops, store };
+    };
+    const coldKeys = ["tc:cold", "upstream:hour:coingecko", "upstream:day:coingecko"];
+
+    // The reviewed bug by name: in-flight at entry, failed and evicted
+    // during the per-IP consume, clock advanced — cold ops exactly once.
+    let warmNow = true;
+    let t = NOW;
+    const failed = interleaving(() => { warmNow = false; t += 250; });
+    const out = await guardTokenCheckBudget({ ip: IP, mint: BONK, now: () => t, plan: "demo", ipLimits: "always", store: failed.store, warm: () => warmNow });
+    assert.deepEqual(out, { ok: true, cold: true });
+    assert.deepEqual(failed.ops.map((o) => o.key), [`tc:${IP}`, `tc:hour:${IP}`, ...coldKeys]);
+
+    // Cache expires during the consume: warmth is a function of the clock,
+    // so this fails if anyone re-freezes `now`.
+    t = NOW;
+    const expired = interleaving(() => { t = NOW + 120_000; });
+    const out2 = await guardTokenCheckBudget({
+      ip: IP, mint: BONK, now: () => t, plan: "demo", ipLimits: "always", store: expired.store,
+      warm: (_mint, at) => at < NOW + 120_000,
+    });
+    assert.deepEqual(out2, { ok: true, cold: true });
+    assert.deepEqual(expired.ops.map((o) => o.key).slice(2), coldKeys);
+
+    // Cold-only: an in-flight that starts during the consume is joined free
+    // of the cold budget; warm at entry spends zero; always-warm per-IP only.
+    warmNow = false;
+    const started = interleaving(() => { warmNow = true; });
+    assert.deepEqual(
+      await guardTokenCheckBudget({ ip: IP, mint: BONK, now: () => NOW, plan: "demo", ipLimits: "cold-only", store: started.store, warm: () => warmNow }),
+      { ok: true, cold: false },
+    );
+    assert.deepEqual(started.ops.map((o) => o.key), [`tc:${IP}`, `tc:hour:${IP}`], "per-IP spent, no cold ops");
+    const warmEntry = interleaving(() => { throw new Error("must not consume"); });
+    assert.deepEqual(
+      await guardTokenCheckBudget({ ip: IP, mint: BONK, now: () => NOW, plan: "demo", ipLimits: "cold-only", store: warmEntry.store, warm: () => true }),
+      { ok: true, cold: false },
+    );
+    assert.deepEqual(warmEntry.ops, []);
+
+    // Per-IP denial: rate_limited, warmth and plan never read.
+    let reads = 0;
+    const denied = interleaving(() => {}, true);
+    assert.deepEqual(
+      await guardTokenCheckBudget({
+        ip: IP, mint: BONK, now: () => NOW, ipLimits: "always", store: denied.store,
+        plan: () => { reads += 1; return "demo"; }, warm: () => { reads += 1; return false; },
+      }),
+      { ok: false, kind: "rate_limited", retryAfterSec: 17 },
+    );
+    assert.equal(reads, 0);
+
+    // Cold denial after re-evaluation: busy, denial noted once.
+    const warns: unknown[][] = [];
+    const realWarn = console.warn;
+    console.warn = (...args: unknown[]) => { warns.push(args); };
+    try {
+      warmNow = true;
+      const busy = interleaving(() => { warmNow = false; }, false, true);
+      assert.deepEqual(
+        await guardTokenCheckBudget({ ip: IP, mint: BONK, now: () => NOW + 86_400_000, plan: "demo", ipLimits: "always", store: busy.store, warm: () => warmNow }),
+        { ok: false, kind: "busy", retryAfterSec: 23 },
+      );
+    } finally {
+      console.warn = realWarn;
+    }
+    assert.equal(warns.length, 1, "one coarse denial note");
+  });
+
+  it("cache header never outlives pool credit: capped, no SWR, sane generatedAt only (#326 Low 2)", async () => {
+    let n = 0;
+    const ask = async (generatedAt: number | null, pools = [pool(A(1))]) => {
+      clearSolanaCoinChartCache();
+      const h = harness(serving([gRow(A(1), BONK, SOL)]), { loadCheck: async () => checkOf(pools, generatedAt as number) });
+      n += 1;
+      const res = await handleSolanaCoinChart(
+        new Request(`https://app.test/api/solana-coin-chart?mint=${BONK}&tf=15m`, { headers: { "x-forwarded-for": `203.0.113.${150 + n}` } }),
+        h.deps,
+      );
+      return res.headers.get("cache-control");
+    };
+    assert.equal(await ask(NOW), "public, max-age=60, s-maxage=300", "fresh keeps the caps, whole header, no SWR hiding in it");
+    assert.equal(await ask(NOW - CREDITED_SNAPSHOT_TTL_MS + 1_000), "public, max-age=1, s-maxage=1", "14m59s old gets one second, never 300/900");
+    assert.equal(await ask(NOW - CREDITED_SNAPSHOT_TTL_MS), "no-store", "exactly expired");
+    assert.equal(await ask(null), "no-store", "missing generatedAt");
+    assert.equal(await ask(NOW + CHART_FUTURE_ALLOWANCE_MS + 1), "no-store", "future beyond allowance");
+    assert.equal(await ask(NOW, []), "no-store", "blank stays no-store");
+
+    // Stale last-good stays no-store even inside the credit window.
+    clearSolanaCoinChartCache();
+    let t = NOW;
+    let fail = false;
+    const h = harness(async (url) => {
+      if (url.includes("/pools/multi/")) return { status: 200, body: multi([gRow(A(1), BONK, SOL)]) };
+      return fail ? { status: 500, body: null } : { status: 200, body: ohlcv(realRows) };
+    }, { now: () => t, loadCheck: async () => checkOf([pool(A(1))], t) });
+    const req = () => new Request(`https://app.test/api/solana-coin-chart?mint=${BONK}&tf=15m`, { headers: { "x-forwarded-for": "203.0.113.180" } });
+    assert.equal((await handleSolanaCoinChart(req(), h.deps)).headers.get("cache-control"), "public, max-age=60, s-maxage=300");
+    t += 20 * 60_000; fail = true;
+    const staleRes = await handleSolanaCoinChart(req(), h.deps);
+    assert.equal(((await staleRes.clone().json()) as { stale: boolean }).stale, true);
+    assert.equal(staleRes.headers.get("cache-control"), "no-store", "stale is never CDN-cached");
   });
 });

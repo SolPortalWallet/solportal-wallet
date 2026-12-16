@@ -36,10 +36,13 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import {
   MAINNET_MAX_SLIPPAGE_BPS,
   normalizeAmountInput,
+  preparedReviewMatches,
   solInputOverCap,
   SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS,
   swapSolBudget,
   swapSolBudgetMessage,
+  swapReviewIdentity,
+  type SwapReviewIdentity,
   WSOL_MINT,
 } from "@/lib/vela/mainnet-swap";
 import { MAINNET_SWAP_CAP_SOL, OVER_SWAP_CAP_MESSAGE, RENT_EXEMPT_MIN_LAMPORTS, SWAP_CAP_LAMPORTS } from "@/lib/vela/mainnet-core";
@@ -88,7 +91,15 @@ export function SwapView() {
   const net = useWalletNetwork();
   const onMainnet = net.network === "mainnet";
   const mainnetHoldings = useMainnetHoldings(onMainnet ? net.mainnetAddress : null);
-  const [prepared, setPrepared] = useState<PreparedSwap | null>(null);
+  // The prepared review carries the exact identity and side labels it was
+  // prepared for (#326): never a bare transaction the current screen labels.
+  const [prepared, setPrepared] = useState<{
+    swap: PreparedSwap;
+    identity: SwapReviewIdentity;
+    input: { symbol: string; mint: string; decimals: number };
+    output: { symbol: string; mint: string; decimals: number };
+  } | null>(null);
+  const latestReviewRef = useRef<SwapReviewIdentity | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [mainnetError, setMainnetError] = useState<string | null>(null);
   const [accountState, setAccountState] = useState<SwapAccountState | null>(null);
@@ -217,6 +228,27 @@ export function SwapView() {
   const outSide: SwapSide = { symbol: outTok.symbol, mint: outTok.mint, decimals: outTok.decimals, priceUsd: outLive.priceUsd };
   const amountIn = Number(amount);
 
+  const rawIn = uiToRaw(amount, inTok.decimals);
+  const currentReview = onMainnet
+    ? swapReviewIdentity({
+        user: net.keypair?.publicKey.toBase58() ?? null,
+        inputMint: inTok.mint,
+        inputDecimals: inTok.decimals,
+        outputMint: outTok.mint,
+        outputDecimals: outTok.decimals,
+        amountRaw: rawIn,
+        slippageBps,
+      })
+    : null;
+  latestReviewRef.current = currentReview;
+  // Render gate first: a prepared review for any other pair/amount/slippage/
+  // wallet is never signable, whatever order state and promises interleaved in.
+  const shownPrepared = prepared && preparedReviewMatches(prepared.identity, currentReview) ? prepared : null;
+  useEffect(() => {
+    // And it cannot lurk: once the screen leaves its identity it is dropped,
+    // so re-entering the same pair later never revives an old review.
+    if (prepared && !preparedReviewMatches(prepared.identity, currentReview)) setPrepared(null);
+  }, [prepared, currentReview]);
   const mintError = onMainnet && mintCheck?.key === pairKey ? mintCheck.error : null;
   const mintProven = !onMainnet || (mintCheck?.key === pairKey && !mintCheck.error);
   const { quote, status, error, secondsLeft, refresh, pending } = useSwapQuote({
@@ -226,7 +258,7 @@ export function SwapView() {
     slippageBps,
     // The confirm sheet has its own prepared quote; refreshing this one underneath it only
     // re-renders the screen while the user swipes.
-    paused: Boolean(prepared),
+    paused: Boolean(shownPrepared),
     fallback: () => {
       if (!(amountIn > 0) || !(inLive.priceUsd > 0) || !(outLive.priceUsd > 0)) return null;
       const demo = quoteDemo(inLive, outLive, amountIn, wallet?.address ?? "Sandbox", { prioritization: priority, slippageBps });
@@ -251,7 +283,6 @@ export function SwapView() {
   const tooMuch = amountIn > balance + 1e-8;
   // Dust output (a few base units or < $0.001): "Amount too small to swap"; price impact is meaningless there.
   const dust = Boolean(shown) && amountIn > 0 && !tooMuch && isDustOutput(shown?.outUi ?? 0, outTok.decimals, outLive.priceUsd);
-  const rawIn = uiToRaw(amount, inTok.decimals);
   const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
   const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
   const inIsSol = inTok.mint === WSOL_MINT;
@@ -289,29 +320,35 @@ export function SwapView() {
   const outUsd = shown ? shown.outUi * outPrice : 0;
 
   async function reviewMainnet() {
-    if (!net.keypair || !rawIn || preparing) return;
+    if (!currentReview || preparing) return;
+    // Captured before the first await: everything below is built from these
+    // values, and the result is dropped if the screen has moved on by then.
+    const identity = currentReview;
+    const input = { symbol: inTok.symbol, mint: inTok.mint, decimals: inTok.decimals };
+    const output = { symbol: outTok.symbol, mint: outTok.mint, decimals: outTok.decimals };
     setPreparing(true);
     setMainnetError(null);
     try {
       const { prepareMainnetSwap, verifySwapMintDecimals } = await importFresh(() => import("@/lib/vela/mainnet-swap-client"));
       // Fresh mint read at review time too, not only the pair check that gated the quote.
-      await verifySwapMintDecimals([
-        { mint: inTok.mint, symbol: inTok.symbol, decimals: inTok.decimals },
-        { mint: outTok.mint, symbol: outTok.symbol, decimals: outTok.decimals },
-      ]);
+      await verifySwapMintDecimals([input, output]);
       // Audit M5: the beta cap is only checked against a live SOL price, never the built-in table.
       const solPrice = capSolPriceUsd(market);
-      const p = await prepareMainnetSwap({
-        inputMint: inTok.mint,
-        outputMint: outTok.mint,
-        amountRaw: rawIn,
-        slippageBps,
-        user: net.keypair.publicKey.toBase58(),
+      const swap = await prepareMainnetSwap({
+        inputMint: identity.inputMint,
+        outputMint: identity.outputMint,
+        amountRaw: identity.amountRaw,
+        slippageBps: identity.slippageBps,
+        user: identity.user,
         solPriceUsd: solPrice,
       });
-      setPrepared(p);
+      // Late result for a pair the user already left: discarded silently.
+      // The render gate above is the backstop for any interleaving the ref
+      // has not seen yet.
+      if (preparedReviewMatches(identity, latestReviewRef.current)) setPrepared({ swap, identity, input, output });
     } catch (e) {
-      setMainnetError(chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't prepare the swap."));
+      if (preparedReviewMatches(identity, latestReviewRef.current))
+        setMainnetError(chunkErrorText(e) ?? (e instanceof Error ? e.message : "Couldn't prepare the swap."));
     } finally {
       setPreparing(false);
     }
@@ -710,11 +747,11 @@ export function SwapView() {
         </PrimaryButton>
       </div>
 
-      {prepared ? (
+      {shownPrepared ? (
         <MainnetSwapConfirm
-          prepared={prepared}
-          input={{ symbol: inTok.symbol, mint: inTok.mint, decimals: inTok.decimals }}
-          output={{ symbol: outTok.symbol, mint: outTok.mint, decimals: outTok.decimals }}
+          prepared={shownPrepared.swap}
+          input={shownPrepared.input}
+          output={shownPrepared.output}
           onClose={() => setPrepared(null)}
           onRefresh={() => {
             setPrepared(null);

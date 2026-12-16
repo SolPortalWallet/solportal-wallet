@@ -34,6 +34,53 @@ export const MAINNET_MAX_SLIPPAGE_BPS = 1_000;
 
 export type FeeSide = { mint: string; side: "input" | "output" };
 
+/**
+ * Identity of one mainnet swap review (#326 review, 2026-12-16). Preparing
+ * a review awaits imports, mint reads and a build; the pair, amount,
+ * slippage or wallet on screen can all change meanwhile (coin-sheet Sell,
+ * picker, flip, edits). A prepared transaction may therefore only ever be
+ * shown while the screen still names exactly the review it was prepared
+ * for. Decimals ride along because they are what rescale the confirm
+ * sheet's amounts: same mints with wrong decimals would still mislabel.
+ */
+export type SwapReviewIdentity = {
+  user: string;
+  inputMint: string;
+  inputDecimals: number;
+  outputMint: string;
+  outputDecimals: number;
+  amountRaw: string;
+  slippageBps: number;
+};
+
+/** Null when no review identity can be formed (no unlocked wallet, no readable amount). */
+export function swapReviewIdentity(args: {
+  user: string | null;
+  inputMint: string;
+  inputDecimals: number;
+  outputMint: string;
+  outputDecimals: number;
+  amountRaw: string | null;
+  slippageBps: number;
+}): SwapReviewIdentity | null {
+  if (!args.user || !args.amountRaw || !/^\d+$/.test(args.amountRaw)) return null;
+  return { ...args, user: args.user, amountRaw: args.amountRaw };
+}
+
+/** Exact equality on every field; an unformable current identity never matches. */
+export function preparedReviewMatches(captured: SwapReviewIdentity, current: SwapReviewIdentity | null): boolean {
+  return (
+    current !== null &&
+    captured.user === current.user &&
+    captured.inputMint === current.inputMint &&
+    captured.inputDecimals === current.inputDecimals &&
+    captured.outputMint === current.outputMint &&
+    captured.outputDecimals === current.outputDecimals &&
+    captured.amountRaw === current.amountRaw &&
+    captured.slippageBps === current.slippageBps
+  );
+}
+
 export function pickFeeMint(inputMint: string, outputMint: string): FeeSide | null {
   for (const mint of TREASURY_MINTS) {
     if (mint === inputMint) return { mint, side: "input" };

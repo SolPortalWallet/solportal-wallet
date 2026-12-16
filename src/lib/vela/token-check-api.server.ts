@@ -77,34 +77,42 @@ export type TokenCheckGuardResult = { ok: true; cold: boolean } | { ok: false; k
 export async function guardTokenCheckBudget(args: {
   ip: string;
   mint: string;
-  now: number;
-  /** Read only on a cold check, as before the extraction. */
+  /** A clock, not a frozen time: warmth is re-read after the per-IP await. */
+  now: () => number;
+  /** Read only on a finally-cold check, as before the extraction. */
   plan: string | (() => string);
   ipLimits: "always" | "cold-only";
   store?: RateStore;
   /** Injectable warm/in-flight answer for tests; omitted = the real loader cache. */
-  warm?: boolean;
+  warm?: (mint: string, now: number) => boolean;
 }): Promise<TokenCheckGuardResult> {
   const store = args.store ?? getRateStore();
-  const cold = !(args.warm ?? isTokenCheckWarm(args.mint, args.now));
-  if (args.ipLimits === "always" || cold) {
-    const perIp = await store.consume(args.now, [
-      { key: `tc:${args.ip}`, limit: TOKEN_CHECK_IP_PER_MIN, windowMs: TOKEN_CHECK_WINDOW_MS },
-      { key: `tc:hour:${args.ip}`, limit: TOKEN_CHECK_IP_PER_HOUR, windowMs: TOKEN_CHECK_HOUR_MS },
-    ]);
-    if (!perIp.ok) return { ok: false, kind: "rate_limited", retryAfterSec: perIp.retryAfterSec };
+  const warm = args.warm ?? isTokenCheckWarm;
+  // Cold-only and warm at entry spends nothing. Otherwise the per-IP limits
+  // are consumed first and warmth is re-evaluated afterwards with a fresh
+  // clock (#326 review): an in-flight check that failed, or a cache entry
+  // that expired, during that Redis round trip must not let the real cold
+  // check that follows skip `tc:cold` and the CoinGecko ops. An in-flight
+  // that merely started during the consume is joined free of the cold
+  // budget (the per-IP spend is bounded and named). Guard-then-load is
+  // still not atomic across instances; the await window is what closes.
+  if (args.ipLimits === "cold-only" && warm(args.mint, args.now())) return { ok: true, cold: false };
+  const perIp = await store.consume(args.now(), [
+    { key: `tc:${args.ip}`, limit: TOKEN_CHECK_IP_PER_MIN, windowMs: TOKEN_CHECK_WINDOW_MS },
+    { key: `tc:hour:${args.ip}`, limit: TOKEN_CHECK_IP_PER_HOUR, windowMs: TOKEN_CHECK_HOUR_MS },
+  ]);
+  if (!perIp.ok) return { ok: false, kind: "rate_limited", retryAfterSec: perIp.retryAfterSec };
+  const fresh = args.now();
+  if (warm(args.mint, fresh)) return { ok: true, cold: false };
+  const plan = typeof args.plan === "function" ? args.plan() : args.plan;
+  const pro = plan === "pro";
+  const limit = pro ? TOKEN_CHECK_COLD_PER_MIN_PRO : TOKEN_CHECK_COLD_PER_MIN_DEMO;
+  const spent = await store.consume(fresh, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }, ...coingeckoBudgetOps(pro ? 4 : 3, plan)]);
+  if (!spent.ok) {
+    noteBudgetDenial("coingecko", fresh);
+    return { ok: false, kind: "busy", retryAfterSec: spent.retryAfterSec };
   }
-  if (cold) {
-    const plan = typeof args.plan === "function" ? args.plan() : args.plan;
-    const pro = plan === "pro";
-    const limit = pro ? TOKEN_CHECK_COLD_PER_MIN_PRO : TOKEN_CHECK_COLD_PER_MIN_DEMO;
-    const spent = await store.consume(args.now, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }, ...coingeckoBudgetOps(pro ? 4 : 3, plan)]);
-    if (!spent.ok) {
-      noteBudgetDenial("coingecko", args.now);
-      return { ok: false, kind: "busy", retryAfterSec: spent.retryAfterSec };
-    }
-  }
-  return { ok: true, cold };
+  return { ok: true, cold: true };
 }
 
 export async function handleTokenCheckRequest(request: Request, deps?: TokenCheckDeps): Promise<Response> {
@@ -117,7 +125,7 @@ export async function handleTokenCheckRequest(request: Request, deps?: TokenChec
   const guard = await guardTokenCheckBudget({
     ip: clientIp(request),
     mint,
-    now: Date.now(),
+    now: Date.now,
     plan: () => (deps?.config ?? coingeckoConfig()).plan,
     ipLimits: "always",
   });

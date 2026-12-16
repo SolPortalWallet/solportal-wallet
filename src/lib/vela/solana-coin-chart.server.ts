@@ -31,8 +31,10 @@ import { isSolanaAddress } from "@/lib/vela/address";
 import { sharedChartKv, type ChartKv } from "@/lib/vela/chart-store.server";
 import {
   CHART_CANDLE_RETENTION_MS,
+  CHART_FUTURE_ALLOWANCE_MS,
   CHART_EMPTY_TTL_MS,
   CHART_SELECTION_TTL_MS,
+  CREDITED_SNAPSHOT_TTL_MS,
   confirmCreditedPools,
   parseSolanaCoinCandles,
   parseStoredCandles,
@@ -134,11 +136,11 @@ async function loadCredited(mint: string, deps: SolanaCoinChartDeps, kv: ChartKv
   const guard = await guardTokenCheckBudget({
     ip,
     mint,
-    now: now(),
+    now,
     plan: () => (deps.tokenCheck?.config ?? coingeckoConfig()).plan,
     ipLimits: "cold-only",
     store: deps.rateStore,
-    warm: warm(mint, now()),
+    warm,
   });
   if (!guard.ok) return { ok: false, retryMs: Math.max(1_000, guard.retryAfterSec * 1000) };
   return fromCheck();
@@ -267,8 +269,20 @@ export async function handleSolanaCoinChart(request: Request, deps: SolanaCoinCh
   const limited = await limitPerIp(request, "solana-coin-chart", 60, 900, (deps.now ?? Date.now)());
   if (limited) return limited;
   const out = await loadSolanaCoinChart(mint, tf, deps, clientIp(request)).catch(() => blank(mint, tf, { retryMs: 5_000 }));
-  const cacheable = out.candles.length > 0 && out.retryMs === 0 && !out.stale;
+  // Cache lifetime is bound to evidence lifetime (#326 Low 2): a chart is
+  // only as credited as the Token Check answer behind it, so the header
+  // never authorizes service past that window — no stale-while-revalidate,
+  // and a missing, expired or future-beyond-allowance generatedAt is
+  // no-store. This bounds the header emitted, not CDN behaviour in proof.
+  const at = (deps.now ?? Date.now)();
+  const remainingSec =
+    out.generatedAt !== null && Number.isFinite(out.generatedAt) && out.generatedAt <= at + CHART_FUTURE_ALLOWANCE_MS
+      ? Math.floor((out.generatedAt + CREDITED_SNAPSHOT_TTL_MS - at) / 1000)
+      : 0;
+  const cacheable = out.candles.length > 0 && out.retryMs === 0 && !out.stale && remainingSec > 0;
   return Response.json(out, {
-    headers: { "cache-control": cacheable ? "public, max-age=60, s-maxage=300, stale-while-revalidate=900" : "no-store" },
+    headers: {
+      "cache-control": cacheable ? `public, max-age=${Math.min(60, remainingSec)}, s-maxage=${Math.min(300, remainingSec)}` : "no-store",
+    },
   });
 }
