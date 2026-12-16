@@ -193,6 +193,39 @@ export function SwapView() {
       clearSwapPrefill();
       return;
     }
+    if (prefill.sell) {
+      // Sell from the Market coin sheet: the exact mint on screen pays.
+      // The token must prove its mint and decimals, resolve to that same
+      // mint and decimals (a same-symbol known token is never substituted),
+      // and the receive side must be #326's pinned SOL/USDC for that mint.
+      // Any failure blocks with a toast — never a substitute pair, never
+      // the generic branch's sandbox-holdings flip.
+      const meta = prefill.token;
+      const coin = meta ? resolve(meta.symbol) : null;
+      const pair = meta && validSolanaMint(meta.mint) ? coinSheetSellPair(meta.mint) : null;
+      const receive = pair ? defaultToken(pair.receiveSymbol) : null;
+      if (
+        !meta ||
+        !coin ||
+        !pair ||
+        !receive ||
+        validCoinDecimals(meta.decimals) === null ||
+        coin.mint !== meta.mint ||
+        coin.decimals !== meta.decimals ||
+        pair.payMint !== meta.mint ||
+        receive.mint !== pair.receiveMint ||
+        prefill.output !== pair.receiveSymbol
+      ) {
+        useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
+      } else {
+        setInTok(coin);
+        setOutTok(receive);
+        setAmount("");
+        setFocusTick((tick) => tick + 1);
+      }
+      clearSwapPrefill();
+      return;
+    }
     const first = resolve(prefill.input);
     const wanted = resolve(prefill.output);
     // A tapped coin that fails mint/decimals proof is never silently swapped for USDC.

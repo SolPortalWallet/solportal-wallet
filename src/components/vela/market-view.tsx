@@ -2,7 +2,7 @@
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ExternalLink } from "lucide-react";
-import { formatUsd, formatWhen } from "@/lib/vela/format";
+import { formatWhen } from "@/lib/vela/format";
 import type { PickerToken } from "@/lib/vela/token-picker";
 import { useVela } from "@/lib/vela/store";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
@@ -19,13 +19,23 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
 import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
-import { duplicateMintLabel, duplicateSolanaTickers } from "@/lib/vela/market-display";
+import { duplicateMintLabel, duplicateSolanaTickers, marketPriceText } from "@/lib/vela/market-display";
+import { marketCreditedDoorAllowed, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, type MarketDoorToken } from "@/lib/vela/market-coin-door";
+import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
+import { useTokenMeta } from "@/lib/vela/use-token-meta";
+import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
+import { useTokenCheck } from "@/components/vela/token-check-ui";
 
 export function MarketView() {
   const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
   const [query, setQuery] = useState("");
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;
+  const openSwap = useVela((state) => state.openSwap);
+  const [door, setDoor] = useState<MarketDoorToken | null>(null);
+  // One gate for both doors: ready mainnet web, not watching, locked
+  // included. Playground, watching and every other row keep today's tap.
+  const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching });
   // The one holdings read behind every balance line on this screen — board
   // tabs, watchlist, local search and remote search alike. Unlocked mainnet
   // only, once per mount, no polling and never a read per row; locked,
@@ -48,14 +58,86 @@ export function MarketView() {
         balanceFor={(coin) => solBalance(coin)}
         balanceStatus={balanceStatus}
         onRetryBalances={() => void holdings.refresh()}
+        onOpenSolanaCoin={
+          credited
+            ? (coin) => {
+                const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
+                if (token) setDoor(token);
+              }
+            : undefined
+        }
       />
       {remote ? (
         <div className="px-3 sm:px-5">
-          <MarketSearchResults query={query} balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })} />
+          <MarketSearchResults
+            query={query}
+            balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })}
+            onOpenCredited={credited ? setDoor : undefined}
+          />
         </div>
       ) : null}
       <NewsTicker />
+      {door && credited ? (
+        <MarketCoinDoor
+          key={door.mint}
+          token={door}
+          unlocked={net.unlocked}
+          address={net.mainnetAddress}
+          holdings={holdings}
+          onClose={() => setDoor(null)}
+          onBuy={() => {
+            setDoor(null);
+            openSwap(marketDoorBuyPlan(door));
+          }}
+          onSell={() => {
+            setDoor(null);
+            openSwap(marketDoorSellPlan(door));
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * The credited sheet while it is open, and only then: Token Check and
+ * Jupiter metadata for the exact mint, balances from the screen's one
+ * existing holdings read (never a second read). Unverified until
+ * Jupiter's metadata for that mint says otherwise — the feed's symbol or
+ * verified flag alone never settles it. Keyed by mint in the parent, so
+ * a previous coin's check or chart can never wear this coin's name.
+ */
+function MarketCoinDoor({
+  token,
+  unlocked,
+  address,
+  holdings,
+  onClose,
+  onBuy,
+  onSell,
+}: {
+  token: MarketDoorToken;
+  unlocked: boolean;
+  address: string | null;
+  holdings: CoinSheetHoldings;
+  onClose: () => void;
+  onBuy: () => void;
+  onSell: () => void;
+}) {
+  const tokenCheck = useTokenCheck(token.mint);
+  const meta = useTokenMeta([token.mint]);
+  return (
+    <SolanaCoinSheet
+      token={{ symbol: token.symbol, name: token.name, mint: token.mint }}
+      icon={token.image ?? meta[token.mint]?.icon ?? null}
+      unverified={meta[token.mint]?.verified !== true}
+      tokenCheck={tokenCheck}
+      onRetryCheck={tokenCheck.retry}
+      balances={provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })}
+      onClose={onClose}
+      onBuy={onBuy}
+      onSell={onSell}
+    />
   );
 }
 
@@ -64,13 +146,22 @@ export function MarketView() {
 const SEARCH_PREVIEW = 6;
 
 /** Existing debounced Solana token search, shown under the locally filtered list. Same endpoint and budget as before. */
-function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor: (token: PickerToken) => SolMarketBalance | null }) {
+function MarketSearchResults({ query, balanceFor, onOpenCredited }: { query: string; balanceFor: (token: PickerToken) => SolMarketBalance | null; onOpenCredited?: (token: MarketDoorToken) => void }) {
   const [showAll, setShowAll] = useState(false);
   const { results, searching, error } = useTokenSearch(query);
   const setSheet = useVela((state) => state.setSheet);
   const q = query.trim();
   useEffect(() => setShowAll(false), [q]);
   const open = (token: PickerToken) => {
+    // Mainnet web: the same credited sheet as a board row, exact mint
+    // only. An unproven mint or decimals keeps today's asset sheet below.
+    if (onOpenCredited) {
+      const door = marketDoorToken({ network: "sol", address: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon });
+      if (door) {
+        onOpenCredited(door);
+        return;
+      }
+    }
     // The same one holdings read as the row: exact digits, or unknown —
     // never the old hardcoded 0. No balance line (sandbox, watch) keeps
     // the legacy amount exactly as before.
@@ -147,23 +238,15 @@ function SearchRow({ token, mintLabel, balance, onOpen }: { token: PickerToken; 
           </span>
           {balance ? (
             <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
-              {balance.amountText ?? "—"} {balance.symbol}
+              {balance.amountText ?? "—"}
             </span>
           ) : null}
         </span>
-        <span className="w-20 shrink-0 truncate text-right text-sm tabular-nums sm:w-24">{token.priceUsd !== null ? priceText(token.priceUsd) : "—"}</span>
+        <span className="w-20 shrink-0 truncate text-right text-sm tabular-nums sm:w-24">{marketPriceText(token.priceUsd)}</span>
       </button>
       <WatchStar size="md" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
     </li>
   );
-}
-
-function priceText(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  if (value >= 0.01) return formatUsd(value);
-  if (value === 0) return "$0.00";
-  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
-  return `$${value.toFixed(Math.min(12, zeros + 3))}`;
 }
 
 // ---------- News ticker ----------
