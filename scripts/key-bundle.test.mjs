@@ -79,6 +79,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/ton-usdt-wallet.ts",
   // Import-free SIMD-0437 rent fallback constants used by mainnet-core.ts.
   "src/lib/vela/rent.ts",
+  // Security doors: the shared Terms ack (version import only), used by mainnet-core.ts.
+  "src/lib/vela/terms-ack.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];
@@ -296,4 +298,18 @@ test("round-3 startup modules (sandbox phrase seal, password upgrade) stay free 
     .filter((m) => files.has(m))
     .map((m) => files.get(m).join(" -> "));
   assert.deepEqual(leaks, [], leaks.join("\n"));
+});
+
+test("security doors: /burn and X-ray owner actions gate Terms without static mainnet or keystore code", () => {
+  const { files } = staticClosure([
+    "src/routes/burn.tsx",
+    "src/routes/xray.tsx",
+    "src/components/vela/xray-owner-actions.tsx",
+  ]);
+  assert.ok(files.has("src/lib/vela/terms-ack.ts"), "the lightweight ack module is the one the pages use");
+  assert.ok(files.has("src/components/vela/external-terms-gate.tsx"));
+  const leaks = [...KEY_MODULES, SESSION_MODULE]
+    .filter((m) => files.has(m))
+    .map((m) => files.get(m).join(" -> "));
+  assert.deepEqual(leaks, [], `public pages statically reach key code through:\n${leaks.join("\n")}`);
 });

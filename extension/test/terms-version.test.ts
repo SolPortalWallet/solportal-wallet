@@ -15,7 +15,7 @@ test("Terms bump: existing mainnet and new users prompt, accepted current does n
 });
 
 test("Terms gates compare exact version and 18+ copy is in both checkboxes", () => {
-  const web = read("src/lib/vela/mainnet.ts");
+  const web = read("src/lib/vela/terms-ack.ts");
   const bg = read("extension/src/background/index.ts");
   const page = read("src/components/vela/mainnet-page.tsx");
   const popup = read("extension/src/ui/popup.tsx");

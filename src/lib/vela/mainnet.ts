@@ -15,10 +15,10 @@ import {
   VersionedTransaction,
   type Keypair,
 } from "@solana/web3.js";
-import { friendlyRpcError, TERMS_VERSION } from "../../../extension/src/shared/networks.ts";
+import { friendlyRpcError } from "../../../extension/src/shared/networks.ts";
+import { hasCurrentTermsAck, saveCurrentTermsAck } from "@/lib/vela/terms-ack";
 import {
   DEFAULT_FEE_LAMPORTS,
-  MAINNET_TERMS_KEY,
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_SEND_CAP_MESSAGE,
@@ -616,23 +616,15 @@ export function removeWalletFromDevice(id: string): void {
 
 /** True once the user agreed to the current Terms version on the Mainnet warning. */
 export function hasAcked(): boolean {
-  try {
-    const raw = localStorage.getItem(MAINNET_TERMS_KEY);
-    return !!raw && (JSON.parse(raw) as { terms?: string }).terms === TERMS_VERSION;
-  } catch {
-    return false;
-  }
+  return hasCurrentTermsAck();
 }
 /** Material Terms/18+ clickwrap: every internal mainnet key door fails closed on an old, missing or corrupt ack. */
 function assertCurrentTerms(): void {
   if (!hasAcked()) throw new Error("Open your mainnet wallet and accept the current Terms of Service first. Mainnet stays locked.");
 }
 export function setAcked(): void {
-  try {
-    localStorage.setItem(MAINNET_TERMS_KEY, JSON.stringify({ terms: TERMS_VERSION, at: new Date().toISOString() }));
-  } catch {
-    /* warning just shows again */
-  }
+  // A refused save just means the warning shows again; gates verify with hasAcked().
+  saveCurrentTermsAck();
 }
 
 export function faceIdOfferDismissed(): boolean {

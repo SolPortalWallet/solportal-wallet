@@ -30,8 +30,8 @@ export { MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, OVER_
 export const MAINNET_VAULT_KEY = "solportal.mainnet.vault.v1";
 /** Old risk-only ack (no Terms). No longer counts: users agree to the Terms once more. */
 export const MAINNET_ACK_KEY = "solportal.mainnet.ack.v1";
-/** Set once the user agrees to the Terms (clickwrap) on the Mainnet warning: {"terms": version, "at": ISO time}. Safe to lose. */
-export const MAINNET_TERMS_KEY = "solportal.mainnet.terms.v1";
+/** The Terms ack record lives in terms-ack.ts, shared with outside-wallet doors. */
+export { MAINNET_TERMS_KEY } from "@/lib/vela/terms-ack";
 
 /** Minimum for any NEW password (create, change). Audit M4: 12+ resists offline guessing of a stolen vault. */
 export const MIN_PASSWORD = 12;

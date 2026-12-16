@@ -1,13 +1,66 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlockMessage, domainBlocksOnMainnet, editDistance, hostOf, isLocalDevHost, parseBlocklistYaml, pickBlocklist, registrableDomain } from "../src/shared/domain-risk.ts";
+import { BRANDS, assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlockMessage, domainBlocksOnMainnet, editDistance, hostOf, isLocalDevHost, parseBlocklistYaml, pickBlocklist, registrableDomain } from "../src/shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../src/shared/blocklist-snapshot.ts";
 
-test("H5: official dApp domains are trusted, subdomains included", () => {
-  for (const o of ["https://jup.ag", "https://station.jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://www.solportalwallet.com", "https://app.solportalwallet.com", "https://solportal-wallet.vercel.app", "https://app.drift.trade"]) {
+test("Security doors: trusted is an exact listed HTTPS origin, never a whole domain", () => {
+  for (const o of ["https://jup.ag", "https://raydium.io", "https://magiceden.io", "https://solportalwallet.com", "https://app.solportalwallet.com", "https://app.drift.trade", "https://app.kamino.finance", "https://app.meteora.ag", "https://play.staratlas.com", "https://www.tensor.trade", "https://jup.ag:443/swap", "jup.ag"]) {
     assert.equal(assessDomain(o).level, "trusted", o);
   }
+  // On the real domain but not listed: warning, never trusted and never phishing.
+  for (const o of ["https://station.jup.ag", "https://www.solportalwallet.com", "https://claim.jup.ag", "https://xn--pp-2na.jup.ag", "https://jup.ag:8443", "jup.ag:8443", "https://jup.ag./", "https://app.solportalwallet.com:8443/", "https://solportalwallet.com./"]) {
+    assert.equal(assessDomain(o).level, "warning", o);
+  }
+  // The shared-hosting alias is not home any more.
+  assert.equal(assessDomain("https://solportal-wallet.vercel.app").level, "danger");
+});
+
+test("Security doors table: every brand, every domain, every state", () => {
+  for (const b of BRANDS) {
+    assert.ok(b.origins.length, b.name);
+    for (const origin of b.origins) {
+      const url = new URL(origin);
+      assert.equal(url.protocol, "https:", origin);
+      assert.equal(url.port, "", origin);
+      assert.ok(b.domains.some((d) => url.hostname === d || url.hostname.endsWith(`.${d}`)), `${origin} is on a ${b.name} domain`);
+      assert.equal(assessDomain(origin).level, "trusted", origin);
+      assert.equal(assessDomain(`${origin}/some/path?x=1`).level, "trusted", `${origin} any path`);
+      assert.equal(assessDomain(origin.replace("https:", "http:")).level, "warning", `${origin} over http`);
+      assert.equal(assessDomain(origin.replace("https://", "https://user@")).level, "danger", `${origin} with credentials`);
+    }
+    for (const d of b.domains) {
+      assert.equal(assessDomain(`https://elsewhere.${d}`).level, "warning", `unlisted subdomain of ${d}`);
+      assert.equal(assessDomain(`https://${d}:8443`).level, "warning", `port on ${d}`);
+      assert.equal(assessDomain(`https://${d}./`).level, "warning", `trailing dot on ${d}`);
+      assert.equal(assessDomain(`https://xn--xample-9ta.${d}`).level, "warning", `punycode subdomain of ${d}`);
+      // Blocklist wins over trusted and over an official-domain warning.
+      assert.equal(assessDomain(`https://${d}`, [d]).level, "danger", `blocklisted ${d}`);
+      assert.equal(assessDomain(`https://elsewhere.${d}`, [d]).level, "danger", `blocklisted subdomain of ${d}`);
+      // The complete official domain as labels on somebody else's domain is danger,
+      // on an ordinary registrable domain, a shared suffix and a two-part TLD.
+      for (const host of [`${d}.evil.example`, `app.${d}.evil.example`, `${d}.vercel.app`, `${d}.netlify.app`, `${d}.co.uk`]) {
+        const r = assessDomain(`https://${host}`);
+        assert.equal(r.level, "danger", host);
+        assert.equal(r.lookalikeOf, b.name, host);
+      }
+    }
+  }
+});
+
+test("Security doors: generic words warn alone, specific domain labels and bait are danger", () => {
+  for (const o of ["https://drift.example", "https://orca.example", "https://phoenix.gov", "https://driftwood.com", "https://tensorflow.org", "https://backpack.example"]) {
+    assert.equal(assessDomain(o).level, "warning", o);
+  }
+  for (const o of ["https://example.com", "https://orcahealth.com", "https://flash.com", "https://mywallet.example"]) {
+    assert.notEqual(assessDomain(o).level, "danger", o);
+  }
+  for (const o of ["https://drift-airdrop.com", "https://orca-claim.example", "https://solportalwallet.co", "https://solportalwallet.evil.example", "https://bonkcoin.evil.example", "https://solanabeach.evil.example", "https://raydium.vercel.app"]) {
+    assert.equal(assessDomain(o).level, "danger", o);
+  }
+  // A path or query naming a brand claims nothing.
+  assert.equal(assessDomain("https://example.com/jup.ag").level, "unknown");
+  assert.equal(assessDomain("https://example.com/?next=https://jup.ag").level, "unknown");
 });
 
 test("H5: known phishing domains on the blocklist are danger", () => {
@@ -195,4 +248,12 @@ test("Item 14 wiring (source guard): background blocks mainnet only, before limi
   assert.ok(approve.indexOf("domainBlocksOnMainnet(risk)") < approve.indexOf("enforceMainnetLimits"), "blocked connect/sign refuse before limits");
   assert.ok(approve.indexOf("domainBlocksOnMainnet(risk)") < approve.indexOf("signTx("), "and before signing");
   assert.doesNotMatch(bg, /looks like a phishing site\. Nothing was signed/, "no second wording copy");
+});
+
+test("Security doors: the bare-host blocklist check can neither downgrade nor upgrade the origin verdict", async () => {
+  const list = localBlocklistRisk(async () => ["some-scam.example"]);
+  assert.equal((await checkDomainRisk("https://jup.ag", list)).level, "trusted");
+  assert.equal((await checkDomainRisk("https://jup.ag:8443", list)).level, "warning", "bare host looks trusted; the port warning must win");
+  assert.equal((await checkDomainRisk("https://station.jup.ag", list)).level, "warning");
+  assert.equal((await checkDomainRisk("https://jup.ag.evil.example", list)).level, "danger");
 });
