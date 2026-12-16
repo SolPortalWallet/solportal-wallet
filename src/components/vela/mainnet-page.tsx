@@ -385,7 +385,7 @@ function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void;
             <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Terms of Service</a>{" "}
             and{" "}
             <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>. I
-            understand that I'm responsible for my recovery phrase and that transactions are final.
+            am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my recovery phrase and that transactions are final.
           </span>
         </label>
         <div className="mt-5">

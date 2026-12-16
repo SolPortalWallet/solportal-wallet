@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
+import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, mainnetTermsPrompt, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
@@ -152,7 +152,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       <label className="check">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         I agree to the <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I understand that I'm responsible for my
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my
         recovery phrase and that transactions are final.
       </label>
       <div className="row" style={{ marginTop: 10 }}>
@@ -194,8 +194,8 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 
   async function switchTo(next: Network, acceptMainnetRisk = false) {
     setNetErr("");
-    if (next === network) return;
-    if (next === "mainnet" && !state.mainnetAck && !acceptMainnetRisk) return setWarn(true);
+    if (next === network && !acceptMainnetRisk) return;
+    if (mainnetTermsPrompt(next, state.mainnetAck) && !acceptMainnetRisk) return setWarn(true);
     try {
       await api({ type: "ui:setNetwork", network: next, acceptMainnetRisk });
       setWarn(false);
@@ -223,6 +223,16 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       setBusy(false);
     }
   }
+
+  // A Terms bump re-prompts a wallet already left on mainnet too. Declining goes to devnet;
+  // accepting records the current version in the background, so refresh cannot loop.
+  if (mainnetTermsPrompt(network, state.mainnetAck))
+    return (
+      <Shell network={network}>
+        {netErr && <p className="err">{netErr}</p>}
+        <MainnetWarning onConfirm={() => void switchTo("mainnet", true)} onCancel={() => void switchTo("devnet")} />
+      </Shell>
+    );
 
   return (
     <Shell

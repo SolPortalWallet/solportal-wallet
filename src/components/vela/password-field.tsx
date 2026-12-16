@@ -55,7 +55,7 @@ export const PasswordField = forwardRef<HTMLInputElement, Props>(function Passwo
         if (!e.currentTarget.contains(e.relatedTarget)) setVisible(false);
       }}
     >
-      <input {...props} ref={ref} disabled={disabled} type={visible ? "text" : "password"} className={`${className ?? ""} pr-12`} />
+      <input {...props} ref={ref} disabled={disabled} autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} className={`${className ?? ""} pr-12`} />
       <button
         type="button"
         aria-label={visible ? "Hide password" : "Show password"}

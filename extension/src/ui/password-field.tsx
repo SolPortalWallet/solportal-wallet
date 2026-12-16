@@ -46,7 +46,7 @@ export function PasswordField({ style, disabled, ...props }: Props) {
         if (!e.currentTarget.contains(e.relatedTarget)) setVisible(false);
       }}
     >
-      <input {...props} disabled={disabled} type={visible ? "text" : "password"} />
+      <input {...props} disabled={disabled} autoCapitalize="none" autoCorrect="off" spellCheck={false} type={visible ? "text" : "password"} />
       <button
         type="button"
         aria-label={visible ? "Hide password" : "Show password"}
