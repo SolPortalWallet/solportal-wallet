@@ -20,6 +20,7 @@ import { parseJettonMaster } from "./jetton-check.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 import { readFileSync } from "node:fs";
 import { TONCENTER_COST, toncenterBudgetOps } from "../upstream-budget.server.ts";
+import { TON_CODE_BOC_BY_ADDRESS } from "./ton-code-hash-fixtures.ts";
 
 const NOT = dedustJetton("not")!;
 const DOGS = dedustJetton("dogs")!;
@@ -213,7 +214,10 @@ function fakeQuote(over: { pool?: string; assets?: unknown[]; estimateOut?: bigi
   const nativeSlice = assetCell(ton, "native", USDT).toBoc().toString("base64");
   const fetchFn = (async (url: string, init?: { body?: string }) => {
     const json = (v: unknown) => ({ status: 200, json: async () => v });
-    if (String(url).includes("getAddressInformation")) return json({ ok: true, result: { state: "active", balance: "0" } });
+    if (String(url).includes("getAddressInformation")) {
+      calls.push("getAddressInformation");
+      return json({ ok: true, result: { state: "active", balance: "0", code: TON_CODE_BOC_BY_ADDRESS[new URL(String(url)).searchParams.get("address") ?? ""] } });
+    }
     const b = JSON.parse(init?.body ?? "{}") as { method: string; address: string; stack: { value?: string }[] };
     calls.push(b.method);
     const entry = DEDUST_ENTRIES.find((e) => e.pool === b.address || e.jettonVault === b.address)
@@ -243,7 +247,7 @@ describe("quote server, per entry", () => {
   it("NOT and DOGS quote from real reserves, pinned pool/vault/caps", async () => {
     for (const e of [NOT, DOGS]) {
       const q = await readDedustQuote(fakeQuote().deps, buy(e.id));
-      assert.ok(q && q !== "rate-limited" && q !== "sell-cap", e.id);
+      assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed", e.id);
       assert.equal(q.jettonId, e.id); assert.equal(q.pool, e.pool); assert.equal(q.vault, DEDUST_NATIVE_VAULT);
       assert.equal(q.amountOut, REAL[e.id as keyof typeof REAL].out.toString());
       assert.deepEqual(q.caps, { ton: 25, jettonUnits: e.jettonCapUnits.toString() });
@@ -255,7 +259,7 @@ describe("quote server, per entry", () => {
   });
   it("NOT sell uses the jetton vault and reversed reserves", async () => {
     const q = await readDedustQuote(fakeQuote().deps, { jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed");
     assert.equal(q.vault, NOT.jettonVault);
     assert.equal(q.reserveIn, REAL.not.reserves[1].toString());
     assert.equal(q.amountOut, "909092080");
@@ -263,7 +267,7 @@ describe("quote server, per entry", () => {
   it("the five quote from real reserves both ways; FISH reserve over 2^64 stays exact", async () => {
     for (const e of NEW) {
       const q = await readDedustQuote(fakeQuote().deps, buy(e.id));
-      assert.ok(q && q !== "rate-limited" && q !== "sell-cap", e.id);
+      assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed", e.id);
       assert.equal(q.pool, e.pool); assert.equal(q.vault, DEDUST_NATIVE_VAULT);
       assert.equal(q.amountOut, REAL[e.id as keyof typeof REAL].out.toString());
       assert.equal(q.reserveOut, REAL[e.id as keyof typeof REAL].reserves[1].toString());
@@ -271,7 +275,7 @@ describe("quote server, per entry", () => {
       assert.throws(() => checkedTradeQuote({ ...q, pool: NOT.pool }, buy(e.id), 1_700_000_000_000), /didn't check out/);
       const sellIn = e.jettonCapUnits / 10n;
       const sq = await readDedustQuote(fakeQuote().deps, { jettonId: e.id, direction: "JETTON_TO_TON", amountIn: sellIn, slippageBps: 50 });
-      assert.ok(sq && sq !== "rate-limited" && sq !== "sell-cap", `${e.id} sell`);
+      assert.ok(sq && sq !== "rate-limited" && sq !== "sell-cap" && sq !== "code-changed", `${e.id} sell`);
       assert.equal(sq.vault, e.jettonVault); assert.equal(sq.reserveIn, REAL[e.id as keyof typeof REAL].reserves[1].toString());
     }
     // A lying factory naming NOT's pool for FISH is no quote at all.
@@ -286,8 +290,9 @@ describe("quote server, per entry", () => {
   it("identity cache is per entry: warm USDT does not warm NOT", async () => {
     const { calls, deps } = fakeQuote();
     await readDedustQuote(deps, buy("usdt"));
-    assert.equal(dedustQuoteCost(deps, 1_700_000_000_000, "usdt"), 6);
-    assert.equal(dedustQuoteCost(deps, 1_700_000_000_000, "not"), 11);
+    assert.equal(dedustQuoteCost(deps, 1_700_000_000_000, "usdt"), 7);
+    assert.equal(dedustQuoteCost(deps, 1_700_000_000_000, "not"), 12);
+    assert.equal(calls.length, 12, "the cold USDT quote spent exactly its charged 12");
     await readDedustQuote(deps, buy("not"));
     assert.equal(calls.filter((c) => c === "get_pool_address").length, 2);
   });
@@ -403,7 +408,7 @@ describe("client, balance action, market", () => {
     assert.equal(calls, 0);
     // Undeployed (proven zero) sell: the real quote comes back quote-only.
     const q = await readDedustQuote(fakeQuote().deps, { jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed");
     const review = await prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 },
       { ...deps, quoteApi: async () => q, nowMs: () => 1_700_000_000_000 });
     assert.equal(review.quote.amountOut, "909092080");
@@ -477,9 +482,9 @@ describe("client, balance action, market", () => {
     const perIp = toncenterBudgetOps("send", 1, {}, "203.0.113.7")
       .find((o) => o.key === "upstream:toncenter:ip:203.0.113.7" && o.windowMs === 60_000)!;
     assert.equal(home, 13); // balance 3 + history 3 + USDT 3 + jettons 4; graph 14 removed
-    assert.equal(prepare, 16);
-    assert.equal(execute, 13);
-    assert.equal(home + prepare + execute + c.retry, 43);
+    assert.equal(prepare, 17); // state 2 + jetton 3 + cold quote 12 (master code, 2026-12-16)
+    assert.equal(execute, 14); // state 2 + jetton 3 + warm quote 7 + fee + broadcast
+    assert.equal(home + prepare + execute + c.retry, 45);
     assert.ok(4 * home <= perIp.limit, "four uncached cold Homes fit one per-IP minute");
     assert.ok(home + prepare + execute + c.retry < perIp.limit,
       `${home}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
@@ -490,7 +495,7 @@ describe("client, balance action, market", () => {
     const market = c.chainBalance + c.jettonWallet /* USDT */ +
       (c.jettonsBase + JETTON_HISTORY_IDS.length);
     assert.equal(market, 10); // balance 3 + USDT 3 + jettons 4
-    assert.equal(market + prepare + execute + c.retry, 40);
+    assert.equal(market + prepare + execute + c.retry, 42);
     assert.ok(market + prepare + execute + c.retry < perIp.limit,
       `${market}+${prepare}+${execute}+${c.retry} must stay under ${perIp.limit}/min`);
     // Twelve pins (VOLYA included), same cold Home: history stays three coins and holdings
@@ -498,9 +503,10 @@ describe("client, balance action, market", () => {
     assert.equal(PINNED_JETTONS.length, 12);
     assert.deepEqual([...JETTON_HISTORY_IDS], ["usdt", "not", "dogs"]);
     // TON X-ray and collectibles now fit that same minute too.
-    assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 45);
+    assert.equal(home + c.tonXrayCore + prepare + execute + c.retry, 47);
     assert.ok(home + c.tonXrayCore + c.tonXrayActivity + c.nfts + prepare + execute + c.retry <= perIp.limit);
-    // Restoring the graph would put cold Home back to 27 and the trade minute to 57.
+    assert.equal(home + c.tonXrayCore + c.tonXrayActivity + c.nfts + prepare + execute + c.retry, 50);
+    // Restoring the graph would put cold Home back to 27 and the trade minute to 59.
     assert.equal(home + c.balanceGraphDay, 27);
     for (const [file, names] of [
       ["./chain-balance.server.ts", ["chainBalance"]],
