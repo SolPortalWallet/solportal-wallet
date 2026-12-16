@@ -236,6 +236,7 @@ async function openActiveWithMk(): Promise<UnlockOutcome> {
  * Throws WrongPasswordError when nothing opens, PasswordLockedError while paused.
  */
 export async function unlockWithPassword(password: string): Promise<UnlockOutcome> {
+  assertCurrentTerms();
   return withPasswordGuard(localStorage, () => unlockWithPasswordInner(password));
 }
 
@@ -278,6 +279,7 @@ async function unlockWithPasswordInner(password: string): Promise<UnlockOutcome>
 
 /** Face ID: unwraps the master key with the passkey's PRF output, then opens the active wallet. */
 export async function unlockWithFaceIdNow(auth: PrfAuthenticator = webAuthnPrf()): Promise<UnlockOutcome> {
+  assertCurrentTerms(); // synchronous, before WebAuthn: an unaccepted update never prompts Face ID
   const mk = await unlockWithFaceId(localStorage, auth);
   setMasterKey(mk);
   return openActiveWithMk();
@@ -285,6 +287,7 @@ export async function unlockWithFaceIdNow(auth: PrfAuthenticator = webAuthnPrf()
 
 /** "Needs its old password once": moves the active wallet under the SolPortal password and unlocks it. */
 export async function migrateActiveWallet(oldPassword: string): Promise<void> {
+  assertCurrentTerms();
   const mk = getMasterKey();
   if (!mk) throw new Error("Unlock SolPortal to continue.");
   const active = activeWallet(localStorage);
@@ -296,6 +299,7 @@ export async function migrateActiveWallet(oldPassword: string): Promise<void> {
 /** New device / first wallet: sets the SolPortal password and seals the wallet under it. */
 export async function createFirstWallet(secret: StoredSecret, password: string): Promise<MainnetWallet> {
   assertCreationAllowed(); // never trap a new wallet on the old address (domain-migration.ts)
+  assertCurrentTerms();
   const store = localStorage;
   if (listWallets(store).length > 0) throw new Error("A mainnet wallet already exists on this device.");
   let mk = getMasterKey();
@@ -327,6 +331,7 @@ export async function createFirstWallet(secret: StoredSecret, password: string):
  */
 export async function addMainnetWallet(name: string, secret: StoredSecret, password?: string): Promise<MainnetWallet> {
   assertCreationAllowed(); // existing wallets keep working here; new ones go to the canonical host
+  assertCurrentTerms();
   const store = localStorage;
   if (!hasKeyring(store)) throw new Error("Unlock your wallet first to set your SolPortal password.");
   let mk = getMasterKey();
@@ -367,6 +372,7 @@ export async function switchWallet(id: string): Promise<void> {
 
 /** Changes the password and revokes the old one's legacy backups (audit M12), under the guard. */
 export async function changeAppPassword(current: string, next: string): Promise<void> {
+  assertCurrentTerms();
   const tgWasOn = Boolean(readKeyring(localStorage)?.tgFaceId);
   await withPasswordGuard(localStorage, () =>
     changeKeyringPassword(localStorage, current, next, undefined, { wallets: listWallets(localStorage), ops: legacyVaultOps(localStorage) }),
@@ -424,6 +430,7 @@ export type RecoveryDone = { kept: number; removed: number; faceIdOff: boolean }
  * there are any (see recoverKeyringWithSecret). Unlocks the active wallet on success.
  */
 export async function recoverWithSecret(secret: StoredSecret, mode: ImportMode, newPassword: string, confirm: string): Promise<RecoveryDone> {
+  assertCurrentTerms();
   const store = localStorage;
   const active = activeWallet(store);
   if (!active) throw new Error("No mainnet wallet on this device.");
@@ -451,6 +458,7 @@ export async function recoverWithSecret(secret: StoredSecret, mode: ImportMode, 
  * re-wrapped under the new password, so every wallet and Face ID itself stay as they are.
  */
 export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, newPassword: string, auth: PrfAuthenticator = webAuthnPrf()): Promise<RecoveryDone> {
+  if (!hasAcked()) return Promise.reject(new Error("Open your mainnet wallet and accept the current Terms of Service first. Mainnet stays locked."));
   const store = localStorage;
   const active = activeWallet(store);
   if (!active) return Promise.reject(new Error("No mainnet wallet on this device."));
@@ -478,6 +486,7 @@ export function recoverWithFaceIdNow(secret: StoredSecret, mode: ImportMode, new
  * is returned to the caller only: never kept here, stored, logged or sent anywhere.
  */
 export async function revealActiveSecret(password: string): Promise<RevealedSecret> {
+  assertCurrentTerms();
   const active = activeWallet(localStorage);
   if (!active) throw new Error("No mainnet wallet on this device.");
   const revealed = await withPasswordGuard(localStorage, () => revealWalletSecret(localStorage, active, password));
@@ -554,6 +563,7 @@ export async function turnOnTelegramFaceId(): Promise<void> {
 
 /** Telegram Face ID: the native prompt releases the device secret, the wrap gives back the master key. */
 export async function unlockWithTelegramFaceIdNow(): Promise<UnlockOutcome> {
+  assertCurrentTerms(); // before the native biometric prompt
   const auth = await resolveTelegramBiometric();
   const mk = await unlockWithTelegramFaceId(localStorage, auth);
   setMasterKey(mk);
@@ -612,6 +622,10 @@ export function hasAcked(): boolean {
   } catch {
     return false;
   }
+}
+/** Material Terms/18+ clickwrap: every internal mainnet key door fails closed on an old, missing or corrupt ack. */
+function assertCurrentTerms(): void {
+  if (!hasAcked()) throw new Error("Open your mainnet wallet and accept the current Terms of Service first. Mainnet stays locked.");
 }
 export function setAcked(): void {
   try {
@@ -675,12 +689,13 @@ function setMasterKey(mk: Uint8Array, fromPassword = false): void {
 }
 
 function getMasterKey(): Uint8Array | null {
-  if ((session || masterKey) && Date.now() - lastActive > IDLE_LOCK_MS) lock();
+  // A Terms bump (or corrupt ack) locks an already-unlocked session too: no signer can reach keys.
+  if ((session || masterKey) && (!hasAcked() || Date.now() - lastActive > IDLE_LOCK_MS)) lock();
   return masterKey;
 }
 
 export function getSession(): Keypair | null {
-  if ((session || masterKey) && Date.now() - lastActive > IDLE_LOCK_MS) lock();
+  if ((session || masterKey) && (!hasAcked() || Date.now() - lastActive > IDLE_LOCK_MS)) lock();
   return session;
 }
 let watching = false;
@@ -696,6 +711,7 @@ function watchIdle(): void {
 
 /** Unlocks one wallet with a key already in hand (legacy path and tests). */
 export function setSession(kp: Keypair): void {
+  assertCurrentTerms();
   setSessionKey(kp);
 }
 export function touch(): void {

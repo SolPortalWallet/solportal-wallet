@@ -28,6 +28,7 @@ test("sealed phrase wallet -> public addresses only; private-key wallet -> null"
 
 test("session: derived lazily after unlock, kept in memory only, gone on lock", async () => {
   assert.deepEqual(await m.getMultichainAddresses(), { kind: "locked" });
+  m.setAcked();
   const before = new Map(mem);
   await m.createFirstWallet({ kind: "mnemonic", phrase: ABANDON }, "correct horse battery staple 42");
   const writes = [...mem.entries()].filter(([k, v]) => before.get(k) !== v);

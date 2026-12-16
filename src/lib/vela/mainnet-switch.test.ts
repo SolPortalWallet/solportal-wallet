@@ -18,6 +18,7 @@ const store = {
 (globalThis as { localStorage?: unknown }).localStorage = store;
 
 const m = await import("@/lib/vela/mainnet");
+m.setAcked();
 
 /** Throwaway keys only, never funded. */
 async function legacy(pw: string) {

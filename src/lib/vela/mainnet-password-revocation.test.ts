@@ -32,7 +32,7 @@ import {
   writeSealed,
   type PrfAuthenticator,
 } from "@/lib/vela/mainnet-keyring";
-import { lock, unlockWithPassword } from "@/lib/vela/mainnet";
+import { lock, setAcked, unlockWithPassword } from "@/lib/vela/mainnet";
 
 const FAST = 1000;
 const NEW_PW = "brand-new-password-123";
@@ -216,6 +216,7 @@ test("forgot by private key: the phrase backup is never destroyed (kind mismatch
 function useStore(store: FakeStore) {
   lock();
   (globalThis as { localStorage?: unknown }).localStorage = store;
+  setAcked();
 }
 
 test("unlock: a sealed wallet has no legacy fallback; a waiting wallet still opens with its old password", async () => {

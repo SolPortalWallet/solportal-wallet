@@ -86,6 +86,7 @@ test("mainnet: a legacy short password unlocks, flags the upgrade, and a change 
   (globalThis as { localStorage?: unknown }).localStorage = local;
   (globalThis as { sessionStorage?: unknown }).sessionStorage = session;
   const m = await import("@/lib/vela/mainnet");
+  m.setAcked();
 
   // A pre-round-2 vault with a 10-character password (throwaway key, never funded).
   const secret = parseImportAs(base58Encode(Keypair.generate().secretKey), "key");

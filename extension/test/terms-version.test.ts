@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { TERMS_VERSION, mainnetTermsPrompt } from "../src/shared/networks.ts";
+import { MAINNET_TERMS_REFUSAL, TERMS_VERSION, mainnetTermsPrompt, mainnetTermsRefusal } from "../src/shared/networks.ts";
 
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
@@ -55,4 +55,33 @@ test("README judge door is at top and local key limits are honest", () => {
 test("revealed password text is not capitalized, corrected or spellchecked", () => {
   for (const p of ["src/components/vela/password-field.tsx", "extension/src/ui/password-field.tsx"])
     assert.match(read(p), /autoCapitalize="none" autoCorrect="off" spellCheck=\{false\}/);
+});
+
+test("background Terms refusal: exact current only on mainnet, devnet always free", () => {
+  for (const ack of [undefined, null, true, "2026-12-01", 20261216, { terms: TERMS_VERSION }, `${TERMS_VERSION} `]) {
+    assert.equal(mainnetTermsRefusal("mainnet", ack), MAINNET_TERMS_REFUSAL, JSON.stringify(ack));
+    assert.equal(mainnetTermsRefusal("devnet", ack), null, "devnet still works");
+  }
+  assert.equal(mainnetTermsRefusal("mainnet", TERMS_VERSION), null);
+  assert.match(MAINNET_TERMS_REFUSAL, /Open SolPortal and accept the current Terms/);
+});
+
+test("background refuses every approve method and ui:send before domain, limits or signing", () => {
+  const bg = read("extension/src/background/index.ts");
+  const approve = bg.slice(bg.indexOf("async function approve"), bg.indexOf("// ---------- popup"));
+  const gate = approve.indexOf("mainnetTermsRefusal(p.network");
+  assert.ok(gate > approve.indexOf("sessionKeypair()"), "already-unlocked wallet is still checked");
+  for (const later of ["domainRiskOf(p)", "enforceMainnetLimits(p", "switch (params.method)", "signMessage(message", "signTx(fromB64"])
+    assert.ok(gate < approve.indexOf(later), later);
+  for (const method of ["standard:connect", "solana:signMessage", "solana:signTransaction", "solana:signAllTransactions", "solana:signAndSendTransaction"])
+    assert.ok(approve.indexOf(`case "${method}"`) > gate, method);
+  const send = bg.slice(bg.indexOf('case "ui:send"'), bg.indexOf('case "ui:revoke"'));
+  assert.ok(send.indexOf("mainnetTermsRefusal(network") < send.indexOf("connectionFor(network)"));
+  assert.ok(send.indexOf("mainnetTermsRefusal(network") < send.indexOf("tx.sign(kp)"));
+  assert.match(bg, /connected\.includes\(origin\)\) \{\s*const refusal = mainnetTermsRefusal/, "silent existing connect cannot bypass");
+  assert.match(bg, /params\.method === "standard:disconnect"/, "disconnect stays free");
+  const ui = read("extension/src/ui/approve.tsx");
+  assert.match(ui, /data-testid="terms-blocked"/);
+  assert.match(ui, /busy \|\| termsBlocked \|\| !data\.unlocked/);
+  assert.match(ui, /!data\.unlocked && !termsBlocked/, "approval window does not offer unlock before Terms");
 });
