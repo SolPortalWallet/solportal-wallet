@@ -109,7 +109,13 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
     // RPC authorities did read (the unread branch is above): show that fact
     // beside the missing honeypot answer, still unknown, never green.
     const facts = d.mintAuthority === "no" && d.freezeAuthority === "no" ? "Mint + freeze off" : d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on, freeze off" : "Mint off, freeze on";
-    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. CoinGecko did not answer the honeypot check.`);
+    // Display only: CoinGecko-reported aggregates from the exact top credited
+    // pool can include wash trades, so sells never change status or verdict.
+    const sample = topCreditedPoolTrades(d);
+    const sells = sample && Number.isSafeInteger(sample.count) && Number.isSafeInteger(sample.buys) && Number.isSafeInteger(sample.sells) && sample.count > 0 && sample.buys >= 0 && sample.sells >= 0 && sample.buys + sample.sells === sample.count
+      ? ` CoinGecko reports ${sample.sells} sells in the latest ${sample.count} trades in the top credited pool. Past sells don't guarantee yours.`
+      : "";
+    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. CoinGecko did not answer the honeypot check.${sells}`);
   }
   else if (!d.mintCheck || d.mintCheck.unchecked.length)
     controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");

@@ -56,3 +56,14 @@ test("back / Wallet / close controls are at least 44px tap targets", () => {
   assert.match(read(V + "more-ui.tsx"), /aria-label="Back"[\s\S]{0,120}size-11/);
   for (const m of read(V + "browser-view.tsx").match(/aria-label="Close browser" className="[^"]*"/g)) assert.match(m, /size-11/);
 });
+
+test("sticky tool headers are not trapped by an overflow scroll container", () => {
+  // overflow-x:hidden makes the other axis compute to auto, so a sticky
+  // header sticks to that non-scrolling wrapper and scrolls away (Joe's
+  // 2026-12-16 iPhone Token Check). Clip contains x without that container.
+  for (const f of ["token-check-view.tsx", "xray-view.tsx", "wrapped-view.tsx", "survival-radar-view.tsx", "external-incinerator-view.tsx"]) {
+    const src = read(V + f);
+    assert.match(src, /app-frame[^"]*\boverflow-x-clip\b/, f);
+    assert.doesNotMatch(src, /\boverflow-x-hidden\b/, f);
+  }
+});

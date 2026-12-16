@@ -385,7 +385,7 @@ test("CoinGecko honeypot boolean answers are read, not discarded (BONK 2026-12-1
   assert.equal(info("unknown"), "unknown");
   assert.equal(info("no"), "no");
   assert.equal(info("yes"), "yes");
-  for (const junk of [null, undefined, 0, 1, "false", "FALSE", {}, [], ""]) assert.equal(info(junk), null, String(junk));
+  for (const junk of [null, undefined, 0, 1, "false", "FALSE", {}, { value: "no" }, [], ["no"], ["yes"], ["unknown"], ""]) assert.equal(info(junk), null, String(junk));
   // BONK shape: a real boolean false can earn Looks OK; unknown still blocks it, no relaxation.
   assert.equal(buildVerdict(data({ isHoneypot: info(false) }), NOW).level, "ok");
   assert.equal(buildVerdict(data({ isHoneypot: info("unknown") }), NOW).level, "careful");
