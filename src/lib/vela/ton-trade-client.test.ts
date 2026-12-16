@@ -220,6 +220,23 @@ describe("executeDedustTrade", () => {
     assert.equal(fee.count("broadcast"), 0);
   });
 
+  it("code changed between review and re-quote: the server's 409 words, no sign, no broadcast", async () => {
+    // Clean review quote, then the fresh per-quote contract-code check
+    // refuses the re-quote (ton-code-hashes.test.ts proves the 409 itself;
+    // quoteApiFor throws the server's error words for any non-2xx).
+    const h = harness({ quotes: (n) => {
+      if (n === 1) return quote();
+      throw new Error("Contracts changed since SolPortal verified them. Nothing was sent.");
+    } });
+    const prepared = await prepareDedustTrade(input, h.deps);
+    await assert.rejects(executeDedustTrade(prepared, h.deps),
+      { message: "Contracts changed since SolPortal verified them. Nothing was sent." });
+    assert.equal(h.quotes(), 2, "the re-quote ran and refused");
+    assert.equal(h.signed.length, 0);
+    assert.equal(h.count("broadcast"), 0);
+    assert.equal(h.count("fee"), 0);
+  });
+
   it("unknown broadcast polls, never resends; caps refuse, short balances quote only", async () => {
     const h = harness({
       api: {

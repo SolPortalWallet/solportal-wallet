@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import * as tonCore from "@ton/core";
 import { Address, beginCell } from "@ton/core";
 import { FakeRateStore, setRateStore } from "../rate-store.ts";
-import { USDT_MASTER, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
+import { USDT_MASTER, USDT_WALLET_CODE_HEX, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { handleTonSend } from "./ton-send.server.ts";
 import { TON_BROADCAST_NOT_SENT } from "./ton-send.ts";
 
@@ -36,7 +36,7 @@ function fake(over: { busy?: number; state?: string; named?: string; data?: unkn
     if (method === "getWalletInformation") return json({ ok: true, result: { wallet: true, wallet_id: 698983191, wallet_type: "v4 r2", seqno: 3 } });
     if (method === "getAddressInformation") {
       const jetton = u.includes(encodeURIComponent(JW));
-      return json({ ok: true, result: { state: jetton ? (over.state ?? "uninitialized") : "active", balance: jetton ? "0" : "2000000000", last_transaction_id: { lt: "10" }, sync_utime: 1_700_000_000 } });
+      return json({ ok: true, result: { state: jetton ? (over.state ?? "uninitialized") : "active", balance: jetton ? "0" : "2000000000", last_transaction_id: { lt: "10" }, sync_utime: 1_700_000_000, code: Buffer.from(USDT_WALLET_CODE_HEX, "hex").toString("base64") } });
     }
     if (method === "get_wallet_address") return json({ exit_code: 0, stack: [addrCell(over.named ?? JW)] });
     if (method === "get_wallet_data") return json({ exit_code: 0, stack: over.data ?? [{ type: "num", value: "0x0" }, addrCell(OWNER), addrCell(USDT_MASTER)] });

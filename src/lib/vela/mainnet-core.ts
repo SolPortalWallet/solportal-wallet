@@ -426,6 +426,31 @@ export function quizWrongMessage(position: number): string {
  */
 export const DEDUST_FACTORY = "EQBfBWT7X2BHg9tXAxzhz2aKiNTU1tpt5NsiK0uSDW_YAJ67";
 export const DEDUST_NATIVE_VAULT = "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_";
+/**
+ * Deployed contract code hashes (audit B-M1, narrowed not closed): 35 new
+ * pins captured read-only 2026-12-16 — every DeDust pool, jetton vault,
+ * the native vault and every coin master, plus the STON.fi v2.2 routers,
+ * pools and masters and VOLYA's master — each hashed LOCALLY from the code
+ * cell two independent transports returned (Toncenter v2
+ * getAddressInformation and TonAPI raw account state, 49/49 active and
+ * agreeing including VOLYA's older router/pool pins and one deployed
+ * jetton wallet per coin; no indexer hash string was copied). First-use
+ * trust, named as such: this is the code seen on 2026-12-16, never proved
+ * official, safe or audited, and no source/verifier corroboration was
+ * done. A pin proves only that the deployed code cell did not change
+ * since capture; data inside the same code (admins, mintable flags, fees,
+ * locked/halted, reserves) still moves, masters' data is not read, and
+ * pTON, router/vault jetton wallets, the STON.fi referral Vault and the
+ * DeDust factory stay unhashed (factory deliberately: derivation must
+ * already equal these pins, so a changed factory can only deny quotes,
+ * not redirect them). Library-reference cells are pinned as the exotic
+ * cell Toncenter actually returns, exactly as VOLYA's pool already was.
+ * DOGS' DeDust pool code differs from the other seven pools, so pools are
+ * pinned per coin and never collapsed to one constant. Quote servers
+ * re-check these fresh on every quote (no cache) and fail closed; a
+ * legitimate upgrade takes that coin down until a reviewed PR re-pins.
+ */
+export const DEDUST_NATIVE_VAULT_CODE_HASH = "875fac5e08e5062f0f7c5c9f4c989607108e35a9ad88dc563e3e4fc7a3d3e75c";
 
 export type DedustDirection = "TON_TO_JETTON" | "JETTON_TO_TON";
 export type TradableJettonId = "usdt" | "not" | "dogs" | "fish" | "utya" | "durev" | "mittens" | "yoda" | "major" | "storm" | "px" | "volya";
@@ -445,6 +470,10 @@ type TradableJettonBase = {
   capReviewDate: string;
   walletCodeHex: string;
   walletCodeHash: string;
+  /** Deployed jetton-master code cell hash; first-use trust, see above. */
+  masterCodeHash: string;
+  /** ISO date this entry's code hashes were captured/rechecked. */
+  codeHashReviewDate: string;
   /** Proven initial-data layout, from this table only (ton-usdt-wallet.ts). */
   walletLayout: JettonWalletLayout;
   /** Thin/volatile non-stable pool: the panel warns before any buy. */
@@ -452,9 +481,17 @@ type TradableJettonBase = {
 };
 /** Venue is part of the pin: a STON.fi entry has no jettonVault to fake, and
  *  a DeDust entry has no router. Doors below narrow; cross-venue ids refuse. */
-export type DedustJetton = TradableJettonBase & { venue: "dedust"; jettonVault: string };
+export type DedustJetton = TradableJettonBase & {
+  venue: "dedust";
+  jettonVault: string;
+  /** Deployed pool / jetton-vault code cell hashes, per coin (DOGS differs). */
+  poolCodeHash: string;
+  jettonVaultCodeHash: string;
+};
+/** Both versions carry deployed router + pool code hashes: a hash check is
+ *  not a v2.1-only extra. VOLYA's predate 2026-12-16 and matched on it. */
 export type StonfiRouterPin =
-  | { version: "2.2"; major: 2; minor: 2 }
+  | { version: "2.2"; major: 2; minor: 2; routerCodeHash: string; poolCodeHash: string }
   | { version: "2.1-noprovision"; major: 2; minor: 1; routerCodeHash: string; poolCodeHash: string };
 export type StonfiJetton = TradableJettonBase & {
   venue: "stonfi";
@@ -525,6 +562,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonCapUnits: 25_000_000n, jettonCapText: "25", capReviewDate: "2026-12-12",
     walletCodeHex: "b5ee9c72010101010023000842028f452d7a4dfd74066b682365177259ed05734435be76b5fd4bd5d8af2b7c3d68",
     walletCodeHash: "89468f02c78e570802e39979c8516fc38df07ea76a48357e0536f2ba7b3ee37b",
+    masterCodeHash: "18d5b6e780ff0bb451254c2c760d09d6e485638cd1407abb97078752c3c1c9ee", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "status4", thin: false,
   },
   {
@@ -535,6 +574,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQAJxbmwhwJw-FomFlt1RYukdeTltiCmWlsurQsQMRJhZfdB",
     jettonCapUnits: 80_000_000_000_000n, jettonCapText: "80,000", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    masterCodeHash: "f83d05490af7c9cc58019488c7b253c9492d49c25d12d09383e52e81537e343a", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "status4", thin: true,
   },
   {
@@ -545,6 +586,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQDK7GXQoAL5so_kUhe-pjl7GqXM2S_-rJcnEOPXIvjRu5Ii",
     jettonCapUnits: 900_000_000_000_000n, jettonCapText: "900,000", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    masterCodeHash: "def1128ca896a0fe3aaa0c4900ae2dcf364b39c198574d91607210591ecbb7f3", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "c0f9d14fbc8e14f0d72cba2214165eee35836ab174130912baf9dbfa43ead562", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "status4", thin: true,
   },
   {
@@ -555,6 +598,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQA7_udkPzrx4FwrrEwlZ9jk5OrQBMJZO1MOGxHJxJGsIaLZ",
     jettonCapUnits: 8000000000000000000n, jettonCapText: "8,000,000,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    masterCodeHash: "9a0f98dd6fbf225eef8165e4e64417ee931f7eea000653439e7b5dcdc0644cd6", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "standard-code-ref", thin: true,
   },
   {
@@ -565,6 +610,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQCnCOnsb2G_I_2Wsmsi1XnGDVH7Y12XjpIdCnT7WSlqNj3u",
     jettonCapUnits: 1000000000000n, jettonCapText: "1,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    masterCodeHash: "9a0f98dd6fbf225eef8165e4e64417ee931f7eea000653439e7b5dcdc0644cd6", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "standard-code-ref", thin: true,
   },
   {
@@ -575,6 +622,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQB_0ZmfV8bFhm_J_2tcNvdTuOCGT2i_t4FrTArZhXyxizoW",
     jettonCapUnits: 7000000000000n, jettonCapText: "7,000", capReviewDate: "2026-12-13",
     walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
+    masterCodeHash: "0571976c63ec1b7550230a2609dbedb36e1b64ef8d022a16b34ea57063185b2f", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "standard-code-ref", thin: true,
   },
   {
@@ -585,6 +634,8 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQBUeOcBJgpm4sbtvaVt6-030UlgloHRuM27Qnbrn6dVpzgg",
     jettonCapUnits: 200000000000000n, jettonCapText: "200,000", capReviewDate: "2026-12-13",
     walletCodeHex: BEB068_WALLET_CODE.hex, walletCodeHash: BEB068_WALLET_CODE.hash,
+    masterCodeHash: "9a0f98dd6fbf225eef8165e4e64417ee931f7eea000653439e7b5dcdc0644cd6", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "standard-code-ref", thin: true,
   },
   {
@@ -595,42 +646,47 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     jettonVault: "EQCTRA6xPsdt447xfLgJEs12SQ7KOlb9oZ4R1pH0R-4qx6SN",
     jettonCapUnits: 45000000000000n, jettonCapText: "45,000", capReviewDate: "2026-12-13",
     walletCodeHex: A760_WALLET_CODE.hex, walletCodeHash: A760_WALLET_CODE.hash,
+    masterCodeHash: "0571976c63ec1b7550230a2609dbedb36e1b64ef8d022a16b34ea57063185b2f", codeHashReviewDate: "2026-12-16",
+    poolCodeHash: "1275095b6da3911292406f4f4386f9e780099b854c6dee9ee2895ddce70927c1", jettonVaultCodeHash: "a30f0486b813dfe55f549fa986272349a96335e1e44e7276d4878c870083306f",
     walletLayout: "standard-code-ref", thin: true,
   },
   {
     id: "major", symbol: "MAJOR", name: "Major",
     master: "EQCuPm01HldiduQ55xaBF_1kaW_WAUy5DHey8suqzU_MAJOR", decimals: 9,
     pool: "EQCItmol3T2MxI476jbvQa01EDqmBRIZ3xP_FtGdQewuWVUk",
-    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQCDT9dCT52pdfsLNW0e6qP5T3cgq7M4Ug72zkGYgP17tsWD",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2, routerCodeHash: "a7e2f92c4bccbdbaaa0c083aa1da9762b52023134234adeb3b7bc8e72dbd1182", poolCodeHash: "ec614ea4aaea3f7768606f1c1632b3374d3de096a1e7c4ba43c8009c487fee9d" }, router: "EQCDT9dCT52pdfsLNW0e6qP5T3cgq7M4Ug72zkGYgP17tsWD",
     routerPtonWallet: "EQCCgTcJEugMCmQjJDJLTFlu56od9fJDfkTSNv4QEGpHihJx",
     routerJettonWallet: "EQCd3HcOX3HiBEAyn71uylPYoRLX-qRF5AQD6Pk8jIYDcGG8",
     lpFeeBps: 70, protocolFeeBps: 30,
     jettonCapUnits: 1100000000000n, jettonCapText: "1,100", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    masterCodeHash: "f83d05490af7c9cc58019488c7b253c9492d49c25d12d09383e52e81537e343a", codeHashReviewDate: "2026-12-16",
     walletLayout: "status4", thin: true,
   },
   {
     id: "storm", symbol: "STORM", name: "STORM",
     master: "EQBsosmcZrD6FHijA7qWGLw5wo_aH8UN435hi935jJ_STORM", decimals: 9,
     pool: "EQB95X5u5B7pfri4rtiB4yDkiMh2fssW_2iEOEFKfLmAeqVo",
-    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQByADL5Ra2dldrMSBctgfSm2X2W1P61NVW2RYDb8eJNJGx6",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2, routerCodeHash: "a7e2f92c4bccbdbaaa0c083aa1da9762b52023134234adeb3b7bc8e72dbd1182", poolCodeHash: "ec614ea4aaea3f7768606f1c1632b3374d3de096a1e7c4ba43c8009c487fee9d" }, router: "EQByADL5Ra2dldrMSBctgfSm2X2W1P61NVW2RYDb8eJNJGx6",
     routerPtonWallet: "EQBzIe_KYGrezmSS3ua9buM0P8vzEnMFDrsv1prFnwP43hFk",
     routerJettonWallet: "EQBhsmeKXUwtseJDgth1QpZiVg0p0ZiOoxFHzN2g-ywlO0u1",
     lpFeeBps: 20, protocolFeeBps: 10,
     jettonCapUnits: 9700000000000n, jettonCapText: "9,700", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    masterCodeHash: "def1128ca896a0fe3aaa0c4900ae2dcf364b39c198574d91607210591ecbb7f3", codeHashReviewDate: "2026-12-16",
     walletLayout: "status4", thin: true,
   },
   {
     id: "px", symbol: "PX", name: "Not Pixel",
     master: "EQB420yQsZobGcy0VYDfSKHpG2QQlw-j1f_tPu1J488I__PX", decimals: 9,
     pool: "EQAOkcLROvIMcaXNnp4mE7x9u1eEOJoTrebPBK-UHPTlZbCe",
-    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2 }, router: "EQADEFMTMnC-gu5v2U0ZY8AYaGhAOk9TcECg1TOquAW3r-IE",
+    venue: "stonfi", stonfiRouter: { version: "2.2", major: 2, minor: 2, routerCodeHash: "a7e2f92c4bccbdbaaa0c083aa1da9762b52023134234adeb3b7bc8e72dbd1182", poolCodeHash: "ec614ea4aaea3f7768606f1c1632b3374d3de096a1e7c4ba43c8009c487fee9d" }, router: "EQADEFMTMnC-gu5v2U0ZY8AYaGhAOk9TcECg1TOquAW3r-IE",
     routerPtonWallet: "EQACuz151snlY46PKdUOkyiCf0zzcxMsN6XmKQkSKZjkvyFH",
     routerJettonWallet: "EQCD9h3nwvP4vZYL0nx2bhlEnRaxRCjaOwKMiDwymBpZWSKi",
     lpFeeBps: 70, protocolFeeBps: 30,
     jettonCapUnits: 3300000000000n, jettonCapText: "3,300", capReviewDate: "2026-12-13",
     walletCodeHex: NOT_DOGS_WALLET_CODE.hex, walletCodeHash: NOT_DOGS_WALLET_CODE.hash,
+    masterCodeHash: "f83d05490af7c9cc58019488c7b253c9492d49c25d12d09383e52e81537e343a", codeHashReviewDate: "2026-12-16",
     walletLayout: "status4", thin: true,
   },
   {
@@ -644,6 +700,7 @@ export const TRADABLE_JETTONS: readonly TradableJetton[] = [
     lpFeeBps: 20, protocolFeeBps: 10,
     jettonCapUnits: 1200000000000000n, jettonCapText: "1,200,000", capReviewDate: "2026-12-15",
     walletCodeHex: VOLYA_WALLET_CODE.hex, walletCodeHash: VOLYA_WALLET_CODE.hash,
+    masterCodeHash: "03ddca0fffb09c2933451cb62dc612f8cfe5ff3e6e3d578ae98be838b4207b31", codeHashReviewDate: "2026-12-16",
     walletLayout: "coins-owner-master-bit0", thin: true,
   },
 ];

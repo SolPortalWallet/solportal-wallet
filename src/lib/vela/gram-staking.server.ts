@@ -150,6 +150,26 @@ export function codeHashOf(ton: Ton, codeB64: string | null): string | null {
   } catch { return null; }
 }
 
+/**
+ * The locally hashed deployed code cell of one Toncenter v2
+ * getAddressInformation answer, or null. Pure, so every quote server judges
+ * the same shape the same way: 2xx only, ok true, state exactly active, and
+ * a code string of 1..131072 characters that is one parseable cell (the
+ * bound the staking read above already used). Frozen, uninitialized,
+ * missing, oversize, junk, multi-root, non-2xx and a network null are all
+ * null — unavailable, never a named code change. Only a VALID hash that
+ * differs from a pin is "code-changed", and callers make that call; a 429
+ * never reaches here because each transport hard-stops it first. The hash
+ * is computed here from the cell, never copied from an indexer string.
+ */
+export function activeAccountCodeHash(ton: Ton, r: { status: number; json: unknown } | null): string | null {
+  if (!r || r.status < 200 || r.status >= 300) return null;
+  const j = r.json as { ok?: unknown; result?: { state?: unknown; code?: unknown } } | null;
+  if (j?.ok !== true || j.result?.state !== "active") return null;
+  const code = j.result.code;
+  return typeof code === "string" && code.length > 0 && code.length <= 131_072 ? codeHashOf(ton, code) : null;
+}
+
 /** One fresh staking read, or null / "rate-limited". Never guesses a balance or rate. */
 export async function readGramStaking(deps: StakingDeps, owner: string): Promise<GramStakingRead | null | "rate-limited"> {
   const startedAt = deps.now ?? Date.now(); // conservative: the pool read is never fresher than this

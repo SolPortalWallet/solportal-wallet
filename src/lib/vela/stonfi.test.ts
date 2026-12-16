@@ -9,7 +9,8 @@ import { derivePinnedJettonWallet } from "./ton-usdt-wallet.ts";
 import { evaluateStonfiQuote, evaluateStonfiQuoteResult, parseStonfiQuoteRequest, stonfiMath, stonfiSimulateAgrees } from "./stonfi-quote.ts";
 import { readFileSync } from "node:fs";
 import { parseDedustQuoteRequest } from "./dedust-quote.ts";
-import { checkSimulate, checkStonfiV21Identity, readStonfiQuote } from "./stonfi-quote.server.ts";
+import { checkSimulate, checkStonfiIdentity, readStonfiQuote } from "./stonfi-quote.server.ts";
+import { TON_CODE_BOC_BY_ADDRESS } from "./ton-code-hash-fixtures.ts";
 import { signDedustTradeWithKey, signStonfiTradeWithKey, stonfiJettonBodyCell, stonfiPtonBodyCell, stonfiSwapBody, stonfiSwapPayloadCell } from "./mainnet-multichain.ts";
 import { checkedTradeQuote, executeDedustTrade, prepareDedustTrade, stonfiTonPayout } from "./ton-trade-client.ts";
 import { TONCENTER_COST } from "../upstream-budget.server.ts";
@@ -100,9 +101,14 @@ const num = (n: bigint | number) => ({ type: "num", value: `0x${BigInt(n).toStri
 function fakeServer(over: { type?: string; locked?: bigint; lp?: number; sim?: Record<string, unknown>; ask?: string } = {}) {
   const req = { jettonId: "major" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
   const local = evaluateStonfiQuote({ request: req, reserveIn: RES.major[1], reserveOut: RES.major[0], lpFeeBps: 70, protocolFeeBps: 30, quotedAtMs: 1000, nowMs: 1000 })!;
+  const calls: string[] = [];
   const fetchFn = (async (url: string, init?: { body?: string }) => {
     const json = (v: unknown) => ({ status: 200, ok: true, json: async () => v });
-    if (String(url).includes("api.ston.fi")) return json({
+    if (String(url).includes("getAddressInformation")) {
+      calls.push("getAddressInformation");
+      return json({ ok: true, result: { state: "active", code: TON_CODE_BOC_BY_ADDRESS[new URL(String(url)).searchParams.get("address") ?? ""] } });
+    }
+    if (String(url).includes("api.ston.fi")) { calls.push("simulate"); return json({
       offer_address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", ask_address: MAJOR.master,
       offer_jetton_wallet: MAJOR.routerPtonWallet, ask_jetton_wallet: MAJOR.routerJettonWallet,
       router_address: MAJOR.router, pool_address: MAJOR.pool, offer_units: "1000000000",
@@ -110,27 +116,29 @@ function fakeServer(over: { type?: string; locked?: bigint; lp?: number; sim?: R
       router: { address: MAJOR.router, major_version: 2, minor_version: 2, router_type: "ConstantProduct", is_locked: false,
         pton_master_address: "EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S", pton_wallet_address: MAJOR.routerPtonWallet },
       ...over.sim,
-    });
+    }); }
     const b = JSON.parse(init?.body ?? "{}") as { method: string };
+    calls.push(b.method);
     if (b.method === "get_pool_type") return json({ exit_code: 0, stack: [cell(ton.beginCell().storeStringTail(over.type ?? "constant_product").endCell())] });
     return json({ exit_code: 0, stack: [num(over.locked ?? 0n), addr(MAJOR.router), num(1n), num(RES.major[0]), num(RES.major[1]),
       addr(MAJOR.routerJettonWallet), addr(MAJOR.routerPtonWallet), num(over.lp ?? 70), num(30), addr(MAJOR.router), num(0n), num(0n)] });
   }) as unknown as typeof fetch;
-  return { req, local, deps: { fetch: fetchFn, now: 1000, env: {} } };
+  return { req, local, calls, deps: { fetch: fetchFn, now: 1000, env: {} } };
 }
 
 describe("quote server", () => {
   it("pinned quote; weighted/locked/fee-changed/wrong pool/lying simulate refuse", async () => {
     const f = fakeServer();
     const q = await readStonfiQuote(f.deps, f.req);
-    assert.ok(q && q !== "rate-limited" && q !== "thin" && q !== "sell-cap"); assert.equal(q.amountOut, f.local.amountOut);
+    assert.ok(q && q !== "rate-limited" && q !== "thin" && q !== "sell-cap" && q !== "code-changed"); assert.equal(q.amountOut, f.local.amountOut);
+    assert.deepEqual(f.calls, ["getAddressInformation", "getAddressInformation", "getAddressInformation", "get_pool_type", "get_pool_data", "simulate"], "v2.2: router/pool/master code first, 5 Toncenter + simulate");
     assert.ok(checkedTradeQuote(q, f.req, 1000));
     assert.throws(() => checkedTradeQuote({ ...q, amountOut: "1" }, f.req, 1000), /didn't check out/);
     for (const bad of [fakeServer({ type: "weighted_const_product" }), fakeServer({ locked: 1n }), fakeServer({ lp: 71 }),
       fakeServer({ sim: { pool_address: MAJOR.router } }), fakeServer({ sim: { router_address: MAJOR.pool } }),
       fakeServer({ ask: "1000" })])
       assert.equal(await readStonfiQuote(bad.deps, bad.req), null);
-    assert.equal(TONCENTER_COST.stonfiQuote, 2); assert.equal(TONCENTER_COST.stonfiQuoteV21, 6);
+    assert.equal(TONCENTER_COST.stonfiQuote, 5); assert.equal(TONCENTER_COST.stonfiQuoteV21, 7);
   });
 });
 
@@ -157,7 +165,7 @@ describe("signer and confirmation", () => {
   it("unknown broadcasts once and never resends", async () => {
     const f = fakeServer();
     const quote = await readStonfiQuote(f.deps, f.req);
-    assert.ok(quote && quote !== "rate-limited" && quote !== "thin" && quote !== "sell-cap");
+    assert.ok(quote && quote !== "rate-limited" && quote !== "thin" && quote !== "sell-cap" && quote !== "code-changed");
     let now = 1000; let broadcasts = 0;
     const deps = {
       api: async (body: Record<string, unknown>) => {
@@ -206,26 +214,30 @@ describe("VOLYA v2.1 noprovision", () => {
     assert.equal(stonfiMath({amountIn:1000000000n,reserveIn:2646313082652n,reserveOut:136580308539319320n,lpFeeBps:20,protocolFeeBps:10})!.amountOut,51179971225359n);
   });
   it("fresh identity exact; changed code/version/LP and simulate minor refuse", async () => {
-    const rc=ton.beginCell().storeUint(1,8).endCell(), pc=ton.beginCell().storeUint(2,8).endCell();
-    const entry={...V,stonfiRouter:{version:"2.1-noprovision" as const,major:2 as const,minor:1 as const,routerCodeHash:rc.hash().toString("hex"),poolCodeHash:pc.hash().toString("hex")}};
+    const rc=ton.beginCell().storeUint(1,8).endCell(), pc=ton.beginCell().storeUint(2,8).endCell(), mc=ton.beginCell().storeUint(3,8).endCell();
+    const entry={...V,masterCodeHash:mc.hash().toString("hex"),stonfiRouter:{version:"2.1-noprovision" as const,major:2 as const,minor:1 as const,routerCodeHash:rc.hash().toString("hex"),poolCodeHash:pc.hash().toString("hex")}};
     const fake=(over:Record<string,unknown>={})=>({env:{},fetch:(async(url:string,init?:{body?:string})=>{
       const json=(v:unknown)=>({status:200,ok:true,json:async()=>v});
-      if(String(url).includes("getAddressInformation")){const a=decodeURIComponent(String(url));return json({ok:true,result:{state:over.state??"active",code:(a.includes(V.router)?(over.routerCode??rc):(over.poolCode??pc)) instanceof Object?((a.includes(V.router)?(over.routerCode??rc):(over.poolCode??pc)) as {toBoc():Buffer}).toBoc().toString("base64"):undefined}})}
+      if(String(url).includes("getAddressInformation")){const a=new URL(String(url)).searchParams.get("address");const c=a===V.router?(over.routerCode??rc):a===V.pool?(over.poolCode??pc):a===V.master?(over.masterCode??mc):undefined;return json({ok:true,result:{state:over.state??"active",code:c instanceof Object?(c as {toBoc():Buffer}).toBoc().toString("base64"):undefined}})}
       const b=JSON.parse(init?.body??"{}");
       if(b.method==="get_router_version")return json({exit_code:0,stack:over.version??[num(2n),num(1n),cell(ton.beginCell().storeStringTail("noprovision").endCell())]});
       if(b.method==="get_liquidity_provision_disabled")return json({exit_code:0,stack:over.lp??[{type:"num",value:"-0x1"}]});
       throw new Error("unknown call "+b.method);
     }) as unknown as typeof fetch});
-    assert.ok(await checkStonfiV21Identity(fake(),ton,entry));
-    for(const bad of [{routerCode:pc},{poolCode:rc},{state:"frozen"},{version:[num(2n),num(2n),cell(ton.beginCell().storeStringTail("release").endCell())]},{lp:[num(0n)]},{lp:[]}])
-      assert.equal(await checkStonfiV21Identity(fake(bad),ton,entry),false);
+    assert.equal(await checkStonfiIdentity(fake(),ton,entry),true);
+    // A valid different cell at any of the three positions is the named change.
+    for(const bad of [{routerCode:pc},{poolCode:rc},{masterCode:rc}])
+      assert.equal(await checkStonfiIdentity(fake(bad),ton,entry),"code-changed");
+    // Frozen, or a changed getter under unchanged code, is unavailable.
+    for(const bad of [{state:"frozen"},{version:[num(2n),num(2n),cell(ton.beginCell().storeStringTail("release").endCell())]},{lp:[num(0n)]},{lp:[]}])
+      assert.equal(await checkStonfiIdentity(fake(bad),ton,entry),null);
     const req={jettonId:"volya" as const,direction:"TON_TO_JETTON" as const,amountIn:1000000000n,slippageBps:50};
     const sim={offer_address:"EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c",ask_address:V.master,offer_jetton_wallet:V.routerPtonWallet,ask_jetton_wallet:V.routerJettonWallet,router_address:V.router,pool_address:V.pool,offer_units:"1000000000",ask_units:"51179971225360",router:{address:V.router,major_version:2,minor_version:1,router_type:"ConstantProduct",is_locked:false,pton_master_address:"EQBnGWMCf3-FZZq1W4IWcWiGAc3PHuZ0_H-7sad2oY00o83S",pton_wallet_address:V.routerPtonWallet,pton_version:"2.1",pool_creation_enabled:false,liquidity_provision_disabled:true}};
     assert.ok(checkSimulate(sim,V,req,51179971225359n));
     assert.equal(checkSimulate({...sim,router:{...sim.router,minor_version:2}},V,req,51179971225359n),false);
     assert.equal(checkSimulate({...sim,router:{...sim.router,liquidity_provision_disabled:false}},V,req,51179971225359n),false);
     let calls=0; const wrong={env:{},now:1000,fetch:(async()=>{calls++;return {status:200,ok:true,json:async()=>({ok:true,result:{state:"active",code:rc.toBoc().toString("base64")}})}}) as unknown as typeof fetch};
-    assert.equal(await readStonfiQuote(wrong,req),null); assert.equal(calls,1,"no simulate after changed code");
+    assert.equal(await readStonfiQuote(wrong,req),"code-changed"); assert.equal(calls,1,"no simulate after changed code");
   });
   it("signer sell output cap exact/+1", async () => {
     const key=new Uint8Array(32).fill(9), now=Math.floor(Date.now()/1000);

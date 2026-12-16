@@ -111,8 +111,9 @@ export function noteBudgetDenial(name: string, now = Date.now()): void {
  * of the minute (60 of 180, audit 2026-12-12: two IPs could spend the old
  * half-share minute; review 2026-12-13: an uncached cold Home is 13 units since the wallet graph (14) was removed from Home,
  * with pinned display balances riding the jettons read and history capped at three coins, and cold Home + trade prepare +
- * execute + one charged retry is 43 of 60, tested against TONCENTER_COST — one
- * person fits with room) and a sixth of the day (10,000 of 60,000).
+ * execute + one charged retry is 45 of 60 since the 2026-12-16 contract-code
+ * calls (prepare 17, execute 14), tested against TONCENTER_COST — one
+ * person fits with room, and no ceiling was raised for them) and a sixth of the day (10,000 of 60,000).
  * The day was a twentieth (3,000; lowered 2026-12-12 from #187's 6,000 so
  * sustained burn needed twenty IPs) until production proved it locks a real
  * wallet out (2026-12-13: budget-ip-day on balance/history/jettons after a
@@ -163,11 +164,11 @@ export const TONCENTER_COST = {
   fee: 1,
   broadcast: 1,
   confirm: 3, // account + transactions + seqno
-  jettonWallet: 3, // derive wallet + account + wallet data
-  dedustQuoteWarm: 6,
-  dedustQuoteCold: 11, // warm + 5 identity calls
-  stonfiQuote: 2, // get_pool_type + get_pool_data (STON.fi simulate is route-limited, not Toncenter)
-  stonfiQuoteV21: 6, // v2.2 reads + router/pool accounts + version + LP-disabled
+  jettonWallet: 3, // derive wallet + account (its code rides this answer) + wallet data
+  dedustQuoteWarm: 7, // pool/native-vault/jetton-vault/master code + is_ready + reserves + estimate
+  dedustQuoteCold: 12, // warm + 5 identity calls
+  stonfiQuote: 5, // router/pool/master code + get_pool_type + get_pool_data (simulate is route-limited, not Toncenter)
+  stonfiQuoteV21: 7, // v2.2 reads + router version + LP-disabled
   retry: 1,
   jettonCheck: 2,
   nfts: 2, // one items page + at most one batch sale-contract read; no retries
