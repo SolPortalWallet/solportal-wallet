@@ -120,6 +120,15 @@ export const SHARE_CARD_VERSION = "3";
  */
 export const XRAY_PAGE_OG_PATH = "/og/xray.png?v=2";
 
+/**
+ * Verified signed links get NO canonical: a bare one tells unfurlers to scrape the unsigned page and
+ * lose the grade card, and a signed one would publish the full address, counts and signature as the
+ * indexable URL. The signed og:url still names the card. The bare page keeps its own canonical.
+ */
+export function xrayCanonicalLinks(hasVerifiedShare: boolean): Array<{ rel: string; href: string }> {
+  return hasVerifiedShare ? [] : [{ rel: "canonical", href: `${XRAY_SHARE_ORIGIN}/xray` }];
+}
+
 export function shareUrl(params: XrayShareParams): string {
   const query = shareQuery(params);
   return `${XRAY_SHARE_ORIGIN}/xray${query ? `?${query}&v=${SHARE_CARD_VERSION}` : ""}`;

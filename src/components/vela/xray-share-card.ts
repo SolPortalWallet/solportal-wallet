@@ -3,7 +3,7 @@
 import { XRAY_SITE_URL, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import {
   CARD_DISCLAIMER, CARD_FG, CARD_GOLD, CARD_H, CARD_MUTED, CARD_W,
-  DRAGON_COPY_X, DRAGON_MEDAL, DRAGON_PANEL_TOP, cardModel, countsLine, dragonMedalSvg,
+  DRAGON_COPY_X, DRAGON_MEDAL, DRAGON_PANEL_TOP, DRAGON_SCORE_DY, cardModel, countsLine, dragonMedalSvg,
 } from "@/components/vela/xray-share-layout";
 
 const SANS = '"Outfit", ui-sans-serif, system-ui, sans-serif';
@@ -41,7 +41,7 @@ export async function renderShareCard(report: XrayReport & { score: XrayScore })
   const d = DRAGON_MEDAL;
   if (medal) ctx.drawImage(medal, d.cx - d.r, d.cy - d.r, d.r * 2, d.r * 2);
   draw(m.grade, d.cx, d.cy - 14, m.grade.length > 1 ? 62 : 72, 700, "#f6e7c4", SANS, "center");
-  draw(`${m.score}/100`, d.cx, d.cy + 42, 23, 700, CARD_GOLD, SANS, "center");
+  draw(`${m.score}/100`, d.cx, d.cy + DRAGON_SCORE_DY, 23, 700, CARD_GOLD, SANS, "center");
   const titleSize = m.title.length <= 14 ? 58 : m.title.length <= 22 ? 48 : 42;
   draw(m.title, DRAGON_COPY_X, 422, titleSize, 700, "#f6e7c4");
   draw(m.findings, DRAGON_COPY_X, 474, 32, 600, m.findingsColor);

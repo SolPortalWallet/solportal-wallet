@@ -10,6 +10,7 @@ import {
   shareOgDescription,
   shareOgTitle,
   shareQuery,
+  xrayCanonicalLinks,
   type XrayShareParams,
   type XrayShareSummary,
 } from "@/lib/vela/xray-share";
@@ -83,8 +84,7 @@ export const Route = createFileRoute("/xray")({
   loader: ({ deps }) => (deps.sig && deps.address ? getShareMeta({ data: deps }) : Promise.resolve(null)),
   head: ({ loaderData }) => ({
     meta: meta(loaderData ?? null),
-    // A bare canonical on a signed link tells unfurlers to scrape the unsigned page and lose the grade card.
-    links: [{ rel: "canonical", href: loaderData ? `${SITE}/xray?${loaderData.query}&v=${SHARE_CARD_VERSION}` : `${SITE}/xray` }],
+    links: xrayCanonicalLinks(Boolean(loaderData)),
   }),
   component: XrayPage,
 });

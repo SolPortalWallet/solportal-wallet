@@ -30,7 +30,7 @@ export const MIN_TEXT_PX = 22;
 export const CARD_DISCLAIMER = "A guide, not a security guarantee";
 /** Centre line of the disclaimer, right-aligned under the address chip. */
 export const DISCLAIMER_CY = 124;
-export const CARD_CTA = "What's your wallet's grade?";
+// Dragon card deliberately drops the old "What's your wallet's grade?" CTA: creature, grade and site URL carry it.
 export const CARD_GOLD = "#e0b86a";
 export const CARD_FG = "#f4efe6";
 export const CARD_MUTED = "#c9c0b0";
@@ -125,6 +125,9 @@ export function cardModel(counts: CardCounts): CardModel {
 export const DRAGON_PANEL_TOP = 372;
 export const DRAGON_MEDAL = { cx: 150, cy: 466, r: 88 } as const;
 export const DRAGON_COPY_X = 278;
+export const DRAGON_RING_R = 68;
+/** Score centre below medal centre; 34 keeps "100/100" corners inside the check ring (42 touched it). */
+export const DRAGON_SCORE_DY = 34;
 
 export function countsLine(c: CardCounts): string {
   return `${c.delegates} delegates · ${c.spam} spam · ${c.empty} empty`;
@@ -134,7 +137,7 @@ export function countsLine(c: CardCounts): string {
 export function dragonMedalSvg(checks: MedalCheck[]): string {
   const r = DRAGON_MEDAL.r;
   const c = r;
-  const ring = 68;
+  const ring = DRAGON_RING_R;
   const circumference = 2 * Math.PI * ring;
   const arcs = checks.map((check, i) => {
     const len = circumference / 3 - 14;

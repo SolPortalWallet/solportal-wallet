@@ -5,7 +5,7 @@ import type { Resvg as ResvgClass } from "@resvg/resvg-js";
 import type satoriFn from "satori";
 import {
   CARD_DISCLAIMER, CARD_FG, CARD_GOLD, CARD_H, CARD_MUTED, CARD_W,
-  DRAGON_COPY_X, DRAGON_MEDAL, DRAGON_PANEL_TOP, cardModel, countsLine, dragonMedalSvg,
+  DRAGON_COPY_X, DRAGON_MEDAL, DRAGON_PANEL_TOP, DRAGON_SCORE_DY, cardModel, countsLine, dragonMedalSvg,
 } from "@/components/vela/xray-share-layout";
 import { XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
 import { OG_DRAGON_DATA_URL, OG_FONTS_B64 } from "@/lib/vela/xray-og-assets";
@@ -44,7 +44,7 @@ function card(o: { address: string | null; mark: string; under: string | null; t
     o.address ? text(truncateAddress(o.address), { right: 46, cy: 48, size: 26, weight: 500, color: CARD_FG, font: MONO }) : null,
     h("img", { src: svgUri(dragonMedalSvg(o.checks)), width: m.r * 2, height: m.r * 2, style: { position: "absolute", left: m.cx - m.r, top: m.cy - m.r } }),
     text(o.mark, { x: m.cx - 75, cy: m.cy - 14, size: o.mark.length > 1 ? 62 : 72, weight: 700, color: "#f6e7c4", width: 150, center: true }),
-    o.under ? text(o.under, { x: m.cx - 60, cy: m.cy + 42, size: 23, weight: 700, color: CARD_GOLD, width: 120, center: true }) : null,
+    o.under ? text(o.under, { x: m.cx - 60, cy: m.cy + DRAGON_SCORE_DY, size: 23, weight: 700, color: CARD_GOLD, width: 120, center: true }) : null,
     text(o.title, { x: DRAGON_COPY_X, cy: 422, size: titleSize, weight: 700, color: "#f6e7c4", width: 860 }),
     text(o.findings, { x: DRAGON_COPY_X, cy: 474, size: 32, weight: 600, color: o.findingsColor, width: 860 }),
     text(o.counts, { x: DRAGON_COPY_X, cy: 510, size: 25, weight: 500, color: CARD_MUTED, width: 860 }),

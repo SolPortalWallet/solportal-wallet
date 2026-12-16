@@ -12,6 +12,7 @@ import {
   SHARE_CARD_VERSION,
   shareUrl,
   summaryToParams,
+  xrayCanonicalLinks,
   type XrayShareSummary,
 } from "./xray-share.ts";
 import { signShareSummary, signedShareParams, verifyShareParams } from "./xray-share.server.ts";
@@ -180,9 +181,13 @@ describe("og image", () => {
 });
 
 describe("crawler head", () => {
-  it("signed links keep a signed canonical and the dragon cache version", () => {
+  it("verified signed links carry no canonical; bare page keeps its own", () => {
+    assert.deepEqual(xrayCanonicalLinks(true), []);
+    assert.deepEqual(xrayCanonicalLinks(false), [{ rel: "canonical", href: "https://app.solportalwallet.com/xray" }]);
     const route = readFileSync(new URL("../../routes/xray.tsx", import.meta.url), "utf8");
-    assert.match(route, /loaderData \? `\$\{SITE\}\/xray\?\$\{loaderData\.query\}/);
+    assert.match(route, /links: xrayCanonicalLinks\(Boolean\(loaderData\)\)/);
+    assert.match(route, /property: "og:url", content: url/);
+    assert.ok(!/noindex/.test(route), "no blind noindex before unfurler behaviour is proved");
     assert.equal(SHARE_CARD_VERSION, "3");
   });
 });

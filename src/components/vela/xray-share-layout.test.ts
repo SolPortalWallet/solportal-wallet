@@ -8,6 +8,11 @@ import {
   COPY_BOTTOM,
   COPY_W,
   COPY_X,
+  DRAGON_COPY_X,
+  DRAGON_MEDAL,
+  DRAGON_PANEL_TOP,
+  DRAGON_RING_R,
+  DRAGON_SCORE_DY,
   MIN_TEXT_PX,
   SAFE_MAX_Y,
   cardModel,
@@ -159,6 +164,22 @@ describe("x-ray share card layout", () => {
       srcs.some((s) => s.startsWith("data:image/jpeg;base64,") && s.length > 50_000),
       "dragon frame not on the card",
     );
+  });
+
+  it("dragon geometry: medal inside the panel and safe line, copy clear, score inside the ring", () => {
+    const m = DRAGON_MEDAL;
+    assert.ok(m.cy - m.r >= DRAGON_PANEL_TOP, "medal stays on the solid panel");
+    assert.ok(m.cy + m.r <= SAFE_MAX_Y, "medal clears the X title strip");
+    assert.ok(m.cx + m.r < DRAGON_COPY_X, "medal never runs under the copy");
+    assert.ok(DRAGON_COPY_X + 860 <= CARD_W, "copy column fits the card");
+    // "100/100" at 23px bold is about 94px wide; its lower corners must stay inside the ring's inner edge.
+    const corner = Math.hypot(47, DRAGON_SCORE_DY + 8);
+    assert.ok(corner < DRAGON_RING_R - 3.5, `score corner ${corner.toFixed(1)} touches the check ring`);
+    // Longest real title and huge counts still render as card text (visual proof in the PR).
+    const b = texts(gradeCardElement({ address: ADDR, grade: "B", score: 82, delegates: 1, spam: 1, empty: 1, rentLamports: 2_039_280 })).map((t) => t.text);
+    assert.ok(b.includes(GRADE_TITLES.B));
+    const huge = texts(gradeCardElement({ address: ADDR, grade: "F", score: 25, delegates: 128, spam: 2048, empty: 999, rentLamports: 2_037_240_720 })).map((t) => t.text);
+    assert.ok(huge.includes("128 delegates · 2048 spam · 999 empty"));
   });
 
   it("model: grade follows today's rules, copy reads naturally", () => {
