@@ -61,7 +61,6 @@ import {
 } from "@/components/vela/xray-medal";
 import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 import { xrayScrollBehavior, xrayScrollTarget, xrayScrollTop } from "@/lib/vela/xray-scroll";
-import { DragonFireCanvas } from "@/components/vela/dragon-fire";
 import { DragonVideo } from "@/components/vela/dragon-video";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
@@ -169,29 +168,6 @@ function Footer() {
   );
 }
 
-/**
- * The rounded-square dragon hero icon itself (Joe, 2026-12-15). While the address
- * field is focused it breathes a small living ember from its snout — measured on
- * the art at 6%/50% of the icon (the eye is at 14%/32%; #306 pinned between them
- * and read as an eye laser). Decorative canvas only, no timer near the request.
- */
-function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember"; className?: string; iconClassName?: string }) {
-  return (
-    <span className={`xray-icon-dragon block ${className ?? ""}`} data-fire={fire}>
-      <img
-        src="/more-art/xray-dragon.svg"
-        alt=""
-        width={192}
-        height={192}
-        className={`relative size-full bg-[#070504] object-cover ${iconClassName ?? ""}`}
-      />
-      {fire === "ember" ? (
-        <DragonFireCanvas mode="ember" originX={0.547} originY={0.5} reach={0.72} className="top-[8%] -left-[95%] h-[84%] w-[185%]" />
-      ) : null}
-    </span>
-  );
-}
-
 /** Result dragon: same realistic video as the website, natural aspect so
  * wings and vault are not cropped. Loading keeps its still and sprites. */
 function ResultDragon() {
@@ -203,7 +179,6 @@ function ResultDragon() {
 export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const [input, setInput] = useState(initialAddress ?? "");
   const [state, setState] = useState<State>({ kind: "idle" });
-  const [addressFocused, setAddressFocused] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -318,16 +293,9 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
         <section className="relative">
           <div className="xray-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[560px]" aria-hidden />
           <div className="xray-hero-glow pointer-events-none absolute inset-x-0 top-0 h-[420px]" aria-hidden />
-          <div className="relative mx-auto w-full max-w-2xl px-5 pt-10 text-center sm:pt-20">
-            <div className="relative mx-auto size-[104px] sm:size-28">
-              <span className="xray-halo absolute -inset-10 rounded-full" aria-hidden />
-              <DragonIcon
-                fire={addressFocused ? "ember" : "idle"}
-                className="relative size-full"
-                iconClassName="rounded-[1.75rem] shadow-[0_18px_50px_-12px_rgba(232,190,110,0.6)] ring-1 ring-accent/40"
-              />
-            </div>
-            <p className="mt-7 text-[13px] font-semibold tracking-[0.2em] text-accent uppercase">Free wallet health check</p>
+          <div className="relative mx-auto w-full max-w-2xl px-5 pt-5 text-center sm:pt-12">
+            <DragonVideo variant="landing" />
+            <p className="mt-4 text-[13px] font-semibold tracking-[0.2em] text-accent uppercase">Free wallet health check</p>
             <h1 className="mt-3 text-[44px] leading-[1.02] font-semibold tracking-[-0.035em] text-balance sm:text-6xl">
               <span className="xray-gold-text">X-ray</span> any Solana wallet
             </h1>
@@ -347,8 +315,6 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
                     id="xray-address"
                     value={input}
                     onChange={(event) => setInput(event.target.value)}
-                    onFocus={() => setAddressFocused(true)}
-                    onBlur={() => setAddressFocused(false)}
                     placeholder="Paste a Solana address"
                     autoComplete="off"
                     autoCapitalize="off"

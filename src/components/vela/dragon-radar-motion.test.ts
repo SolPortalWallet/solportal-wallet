@@ -48,18 +48,21 @@ describe("dragon X-ray and Radar motion", () => {
     assert.match(reduced, /animation: none/);
   });
 
-  it("the hero icon itself embers on focus, with no delay near the request", () => {
-    assert.match(xray, /function DragonIcon/);
-    assert.match(xray, /fire=\{addressFocused \? "ember" : "idle"\}/);
-    assert.match(xray, /onFocus=\{\(\) => setAddressFocused\(true\)\}/);
-    assert.match(xray, /onBlur=\{\(\) => setAddressFocused\(false\)\}/);
+  it("the landing dragon replaces the square icon, with no delay near the request", () => {
+    assert.equal(xray.split('<DragonVideo variant="landing" />').length - 1, 1);
+    assert.doesNotMatch(xray, /function DragonIcon|addressFocused|DragonFireCanvas/);
+    // Spacing offsets keep Run X-ray on the first phone screen (measured in harness).
+    assert.match(xray, /px-5 pt-5 text-center sm:pt-12/);
+    assert.match(video, /max-w-\[340px\]/);
+    // Landing keeps its reserved frame on poster failure; only result may vanish.
+    assert.match(video, /posterFailed && variant === "result"/);
     // Fast or slow, the scan path itself has no timer, minimum loading or sleep.
     const scan = xray.slice(xray.indexOf("const scan = useCallback"), xray.indexOf("useEffect(() => {\n    if (initialAddress"));
     assert.doesNotMatch(scan, /setTimeout|setInterval|sleep|REVEAL_MS/);
     assert.match(scan, /setState\(\{ kind: "done", report: body \}\)/);
   });
 
-  it("realistic video only on a graded result, never errors or no-grade", () => {
+  it("realistic video on landing and graded result, never errors or no-grade reports", () => {
     assert.equal(xray.split("<DragonVideo />").length - 1, 1);
     assert.equal(xray.split('mode="burst"').length - 1, 0);
     const report = xray.slice(xray.indexOf("function Report("));
@@ -76,7 +79,7 @@ describe("dragon X-ray and Radar motion", () => {
     assert.match(video, /pointer-events-none/);
     assert.doesNotMatch(video, /controls=|autoPlay/);
     // Loading unchanged: still plus sprites, no MP4 during a scan.
-    const loading = xray.slice(xray.indexOf("function DragonFire"), xray.indexOf("function DragonIcon"));
+    const loading = xray.slice(xray.indexOf("function DragonFire"), xray.indexOf("function ScanningState"));
     assert.doesNotMatch(loading, /dragon-hero|DragonVideo/);
   });
 
@@ -93,9 +96,8 @@ describe("dragon X-ray and Radar motion", () => {
   });
 
   it("fire is living particles from the measured snout, not a scaled sprite", () => {
-    // Snout measured on the art: icon 6%/50%, banner 505/1000 x 292/558.
-    // #306 pinned 16%/34%, between eye and snout, and read as an eye laser.
-    assert.match(xray, /mode="ember"/);
+    // Hero ember canvas retired with the icon; loading keeps its own sprites.
+    assert.doesNotMatch(xray, /mode="ember"/);
     assert.doesNotMatch(xray, /xray-icon-dragon__flame/);
     assert.doesNotMatch(styles, /xray-icon-burst|xray-icon-ember/);
     assert.match(fire, /requestAnimationFrame/);
