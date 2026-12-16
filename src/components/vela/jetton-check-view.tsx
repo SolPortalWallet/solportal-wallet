@@ -1,14 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useCallback, useEffect, useState } from "react";
 import { ArrowLeft, ShieldCheck } from "lucide-react";
-import { formatJettonSupply, type JettonCheck } from "@/lib/vela/jetton-check";
+import { formatJettonSupply, JETTON_NO_FLAGS_SUBTITLE, JETTON_VERDICT_LABEL, type JettonCheck } from "@/lib/vela/jetton-check";
 import { copyTextNow } from "@/lib/vela/copy-text";
 import { CopyAddressButton, PasteAddressButton, PublicAddress } from "@/components/vela/address-actions";
 import { engravedGoldButton } from "@/components/vela/ui";
 
 const card="rounded-[1.375rem] border-2 border-[#e0b86a]/55 bg-[#120e08]/95 p-5 shadow-[0_0_0_1px_rgba(0,0,0,.8),inset_0_1px_0_rgba(246,222,162,.18)]";
 const usd=(n:number|null|undefined)=>n===null||n===undefined?"Unknown":new Intl.NumberFormat("en-US",{style:"currency",currency:"USD",maximumFractionDigits:0}).format(n);
-const label={"looks-ok":"Looks OK",risky:"Risky","high-risk":"High risk",unknown:"Not enough data"} as const;
 function Section({art,title,children}:{art:string;title:string;children:React.ReactNode}){
  return <section className={card}><div className="flex items-center gap-3"><img src={`/token-check-art/${art}.svg`} alt="" className="size-14 rounded-xl border-2 border-[#e0b86a]/60 object-cover"/><h2 className="text-xl font-extrabold tracking-tight">{title}</h2></div><div className="mt-4 space-y-2 text-[15px] leading-relaxed">{children}</div></section>}
 const Row=({k,v}:{k:string;v:React.ReactNode})=><div className="flex justify-between gap-4 border-t border-[#e0b86a]/15 py-2"><span className="text-muted">{k}</span><strong className="min-w-0 text-right break-all">{v}</strong></div>;
@@ -40,11 +39,11 @@ export function JettonCheckView(){
    {error?<p role="alert" className="mt-3 font-semibold text-red-300">{error}</p>:null}
   </form>
   {result?<div className="mt-6 space-y-5">
-   <section className={`${card} text-center`}><img src="/solportal-mark.jpg" alt="" className="mx-auto size-16 rounded-2xl border-2 border-[#e0b86a] object-cover"/>
+   <section className={`${card} text-center`} aria-label={`Jetton Check verdict: ${JETTON_VERDICT_LABEL[result.verdict]}${result.verdict==="no-indexer-flags"?`. ${JETTON_NO_FLAGS_SUBTITLE}`:""}`}><img src="/solportal-mark.jpg" alt="" className="mx-auto size-16 rounded-2xl border-2 border-[#e0b86a] object-cover"/>
     <p className="mt-3 text-sm font-black tracking-[.2em] text-accent uppercase">{result.symbol??"Unnamed jetton"}</p>
-    <h2 className="mt-1 text-4xl font-black">{label[result.verdict]}</h2>
+    <h2 className="mt-1 text-4xl font-black">{JETTON_VERDICT_LABEL[result.verdict]}</h2>
     <p className="mt-2 font-semibold text-muted">{result.name??"Name unknown"}</p><PublicAddress address={result.master} label="jetton contract" className="mt-2 text-left"/>
-    <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p>{result.verdict==="looks-ok"?<p className="mt-2 text-sm font-semibold text-amber-200">Indexer data only — contract code unchecked. Looks OK means the Toncenter and GeckoTerminal rows raised no flag.</p>:null}</section>
+    <p className="mt-3 text-sm text-muted">No made-up safety score. This is not financial advice or a guarantee.</p>{result.verdict==="no-indexer-flags"?<p className="mt-2 text-sm font-semibold text-amber-200">{JETTON_NO_FLAGS_SUBTITLE}</p>:null}</section>
    <Section art="check-controls" title="Controls">
     <Row k="Official pinned USDT" v={result.officialPinned?"Yes":"No"}/><Row k="Mintable" v={result.mintable===null?"Unknown":result.mintable?"Yes":"No"}/>
     <Row k="Admin" v={!result.adminKnown?"Unknown":result.admin?<span className="inline-flex flex-wrap items-center justify-end gap-2"><span className="font-mono text-xs break-all">{result.admin}</span><button type="button" className="min-h-9 shrink-0 rounded-lg border border-[#e0b86a]/60 px-2.5 text-xs font-black text-accent" onClick={()=>{const a=result.admin!;void copyTextNow(a).then(setAdminCopied)}}>{adminCopied?"Copied":"Copy"}</button></span>:"None returned"}/><Row k="Decimals" v={result.decimals??"Unknown"}/>

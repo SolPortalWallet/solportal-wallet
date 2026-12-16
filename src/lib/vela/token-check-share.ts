@@ -3,7 +3,7 @@
  * "Post on X" for Token Check, following the Wallet X-ray pattern: an X intent the user
  * reviews and posts themselves. Pure and testable; no auto-post, no wallet data.
  */
-import { crediblePoolSelection, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
+import { creditedPools, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
 
 /** Always the public app link (never a preview host), opening this exact token's report. */
 export function tokenCheckUrl(address: string): string {
@@ -19,9 +19,9 @@ const clip = (text: string, max: number) => (text.length <= max ? text : `${text
 export function tokenCheckXText(result: TokenCheckResponse): string {
   const d = result.data;
   const name = clip((d.symbol ?? d.name ?? "This Solana token").trim() || "This Solana token", 40);
-  const liq = totalLiquidity(crediblePoolSelection(d.pools).credible);
+  const liq = totalLiquidity(creditedPools(d.pools));
   const numbers = [
-    `Retained liquidity ${liq === null ? "unknown" : usdShort(liq)}`,
+    `Credited liquidity ${liq === null ? "unknown" : usdShort(liq)}`,
     `Top 10 holders ${d.top10Pct === null ? "unknown" : pctText(d.top10Pct)}`,
   ].join(" · ");
   const warning = result.verdict.reasons.find((r) => r.severity === "danger" || r.severity === "warn");

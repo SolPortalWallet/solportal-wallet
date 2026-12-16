@@ -11,6 +11,7 @@ import {
   shareQuery,
   SHARE_CARD_VERSION,
   shareUrl,
+  summaryFromReport,
   summaryToParams,
   xrayCanonicalLinks,
   XRAY_PAGE_OG_PATH,
@@ -22,7 +23,8 @@ import { handleXrayOg } from "../../routes/api/xray_.og.ts";
 import { readFileSync } from "node:fs";
 
 const ADDR = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
-const MESSY: XrayShareSummary = { address: ADDR, grade: "F", score: 47, delegates: 2, spam: 7, empty: 9, rentLamports: 18_316_080 };
+const TS = Date.UTC(2026, 11, 16, 12);
+const MESSY: XrayShareSummary = { address: ADDR, grade: "F", score: 47, delegates: 2, spam: 7, empty: 9, rentLamports: 18_316_080, permanentDelegates: 0, partial: false, generatedAt: TS };
 
 const saved = { secret: process.env.XRAY_SHARE_SECRET, helius: process.env.HELIUS_API_KEY };
 function restore(key: "XRAY_SHARE_SECRET" | "HELIUS_API_KEY", value: string | undefined) {
@@ -56,13 +58,73 @@ describe("share params", () => {
     assert.equal(parseShareParams({ ...summaryToParams(MESSY), sc: "99" }), null);
   });
 
-  it("keeps verifying pre-fix Spotless links but shows today's grade", () => {
-    const old = { address: ADDR, grade: "A+" as const, score: 98, delegates: 0, spam: 1, empty: 0, rentLamports: 0 };
-    assert.deepEqual(parseShareParams(summaryToParams(old)), old);
-    const params = signedShareParams(old);
-    if (params) assert.equal(verifyShareParams(params)?.grade, "A");
+  it("carries permanent delegates, partial and the scan date, and refuses a clean grade over them", () => {
+    const issuer: XrayShareSummary = { address: ADDR, grade: "A", score: 100, delegates: 0, spam: 0, empty: 0, rentLamports: 0, permanentDelegates: 1, partial: false, generatedAt: TS };
+    const partial: XrayShareSummary = { ...issuer, permanentDelegates: 0, partial: true };
+    for (const summary of [issuer, partial, { ...issuer, partial: true }]) {
+      assert.deepEqual(parseShareParams(summaryToParams(summary)), summary);
+      assert.deepEqual(verifyShareParams(signedShareParams(summary)!), summary);
+    }
+    // Even correctly signed, A+ over an issuer control or an unfinished check is an impossible card.
+    assert.equal(parseShareParams({ ...summaryToParams(issuer), g: "A+" }), null);
+    assert.equal(parseShareParams({ ...summaryToParams(partial), g: "A+" }), null);
+    // Dropping or rewriting any carried fact breaks the parse or the signature.
+    const signed = signedShareParams({ ...issuer, partial: true })!;
+    assert.equal(verifyShareParams({ ...signed, pd: "0", pt: "0", g: "A+" }), null);
+    assert.equal(verifyShareParams({ ...signed, ts: String(TS + 86_400_000) }), null);
+    assert.equal(parseShareParams({ ...signed, ts: undefined }), null, "mixed old/new params");
+    assert.equal(parseShareParams({ ...signed, pt: "2" }), null);
+    assert.equal(parseShareParams({ ...signed, ts: "0" }), null);
+    assert.match(shareOgDescription(issuer), /issuer control on 1 token.*Scanned 2026-12-16/);
+    assert.match(shareOgDescription(partial), /Partly checked — some token details could not be read, so this is not an all-clear\. Scanned 2026-12-16/);
+    assert.match(shareOgTitle(partial), /A \(partly checked\)/);
+    assert.match(shareOgTitle(issuer), /A \(issuer control found\)/);
+  });
+
+  it("old-format links verify but are never laundered clean", () => {
+    const legacy = (grade: "A+" | "F", score: number, spam: number): XrayShareSummary => ({
+      address: ADDR, grade, score, delegates: grade === "F" ? 2 : 0, spam, empty: grade === "F" ? 9 : 0,
+      rentLamports: 0, permanentDelegates: 0, partial: true, generatedAt: 0, legacy: true,
+    });
+    // A once-clean A+ carried no permanent-delegate, completeness or date fact: unknown, capped, dated honestly.
+    const clean = verifyShareParams(signedShareParams(legacy("A+", 100, 0))!)!;
+    assert.equal(clean.grade, "A");
+    assert.equal(clean.partial, true);
+    assert.equal(clean.generatedAt, 0);
+    assert.match(shareOgDescription(clean), /not an all-clear\. Older scan · date not recorded/);
+    // Pre-Spotless-cap links (A+ with spam) and messy links still verify, under today's grade.
+    assert.equal(verifyShareParams(signedShareParams(legacy("A+", 98, 1))!)?.grade, "A");
+    assert.equal(verifyShareParams(signedShareParams(legacy("F", 47, 7))!)?.grade, "F");
+    // Adding new facts to an old signature does not upgrade it.
+    const old = signedShareParams(legacy("A+", 100, 0))!;
+    assert.equal(verifyShareParams({ ...old, pd: "0", pt: "0", ts: String(TS) }), null);
     // A+ that no rules ever produced is still rejected.
-    assert.equal(parseShareParams({ ...summaryToParams(old), sc: "90", s: "5" }), null);
+    assert.equal(parseShareParams({ ...summaryToParams(legacy("A+", 98, 1)), sc: "90", s: "5" }), null);
+  });
+
+  it("pre-fix and malformed reports or summaries are partly checked in share copy", () => {
+    const report = {
+      address: ADDR, generatedAt: TS, kind: "wallet", score: { score: 100, grade: "A+", title: "Spotless", deductions: { delegates: 0, spam: 0, empty: 0 } },
+      partial: false, notes: [], tokenAccounts: 0, delegates: [], spam: [], empty: [], emptyRentSol: 0,
+      stats: {}, disclaimer: "",
+    };
+    const current = { ...report, safetyUnchecked: { spam: false, issuerControl: false }, permanentDelegates: [] };
+    assert.equal(summaryFromReport(current as never)?.grade, "A+", "valid current clean stays clean");
+    for (const bad of [
+      report,
+      { ...current, safetyUnchecked: { spam: 0, issuerControl: false } },
+      { ...current, permanentDelegates: [null] },
+      { ...current, partial: "false" },
+    ]) {
+      const summary = summaryFromReport(bad as never)!;
+      assert.equal(summary.partial, true);
+      assert.equal(summary.grade, "A");
+      assert.doesNotMatch(shareOgDescription(summary), /Spotless/);
+    }
+    assert.match(shareOgTitle({ grade: "A+", score: 100 }), /A \(partly checked\)/);
+    assert.match(shareOgTitle({ grade: "A+", score: 100, partial: 0, permanentDelegates: 0 } as never), /partly checked/);
+    const clean = { ...MESSY, grade: "A+" as const, score: 100, delegates: 0, spam: 0, empty: 0, rentLamports: 0 };
+    assert.doesNotMatch(shareOgDescription({ ...clean, spam: "0" } as never), /Spotless|no spam/);
   });
 
   it("rejects malformed values", () => {
@@ -72,17 +134,17 @@ describe("share params", () => {
   });
 
   it("picks share keys from router search, stringifying parsed numbers", () => {
-    const picked = pickShareParams({ address: ADDR, g: "F", sc: 47, d: 2, s: 7, e: 9, r: 18316080, sig: "x", other: "y" });
+    const picked = pickShareParams({ address: ADDR, g: "F", sc: 47, d: 2, s: 7, e: 9, r: 18316080, pd: 0, pt: 0, ts: TS, sig: "x", other: "y" });
     assert.deepEqual(picked, { ...summaryToParams(MESSY), sig: "x" });
   });
 
   it("builds a stable query and OG copy", () => {
-    assert.equal(shareQuery(summaryToParams(MESSY)), `address=${ADDR}&g=F&sc=47&d=2&s=7&e=9&r=18316080`);
+    assert.equal(shareQuery(summaryToParams(MESSY)), `address=${ADDR}&g=F&sc=47&d=2&s=7&e=9&r=18316080&pd=0&pt=0&ts=${TS}`);
     assert.equal(shareOgTitle(MESSY), "This wallet scored F (47/100) on SolPortal X-ray. Would yours pass?");
-    assert.equal(shareOgTitle({ grade: "A+", score: 100 }), "This wallet scored A+ on SolPortal X-ray. What's yours?");
-    assert.equal(shareOgTitle({ grade: "B", score: 84 }), "This wallet scored B (84/100) on SolPortal X-ray. What's yours?");
+    assert.equal(shareOgTitle({ grade: "A+", score: 100, partial: false, permanentDelegates: 0 }), "This wallet scored A+ on SolPortal X-ray. What's yours?");
+    assert.equal(shareOgTitle({ grade: "B", score: 84, partial: false, permanentDelegates: 0 }), "This wallet scored B (84/100) on SolPortal X-ray. What's yours?");
     assert.match(shareOgDescription(MESSY), /^Haunted Wallet: 2 risky delegates, 7 spam tokens, 9 empty accounts\./);
-    assert.equal(canonicalShareString(MESSY), `xray1|${ADDR}|F|47|2|7|9|18316080`);
+    assert.equal(canonicalShareString(MESSY), `xray2|${ADDR}|F|47|2|7|9|18316080|0|0|${TS}`);
   });
 
   it("share links point at app.solportalwallet.com/xray with the same query, sig included", () => {
@@ -189,7 +251,7 @@ describe("crawler head", () => {
     assert.match(route, /links: xrayCanonicalLinks\(Boolean\(loaderData\)\)/);
     assert.match(route, /property: "og:url", content: url/);
     assert.ok(!/noindex/.test(route), "no blind noindex before unfurler behaviour is proved");
-    assert.equal(SHARE_CARD_VERSION, "3");
+    assert.equal(SHARE_CARD_VERSION, "4");
   });
   it("bare page points at the static dragon card, byte-identical to the og fallback", async () => {
     assert.equal(XRAY_PAGE_OG_PATH, "/og/xray.png?v=3");

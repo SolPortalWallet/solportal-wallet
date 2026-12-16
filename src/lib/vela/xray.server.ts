@@ -17,7 +17,7 @@
  * grade inputs that matter most (delegates, empty accounts) always come from the full token-account list.
  */
 import { fetchJupiterPricesStrict, heliusApiKey, heliusRpc } from "@/lib/vela/helius.server";
-import { asArray, asNumber, asRecord, asString, type JupiterPriceQuote } from "@/lib/vela/helius-parse";
+import { asArray, asRecord, asString, type JupiterPriceQuote } from "@/lib/vela/helius-parse";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { tokenByMint } from "@/lib/vela/tokens";
 import {
@@ -40,6 +40,7 @@ import {
   parseMarinadeTickets,
   parsePermanentDelegates,
   parseStakeProgramAccounts,
+  permanentDelegateCount,
   permanentDelegateRows,
   withdrawableStakeSol,
   type XrayPermanentDelegate,
@@ -204,7 +205,9 @@ async function tokenAccounts(address: string, programId: string, program: "token
     try {
       const rpc = await budget.call(TOKEN_LIST_TIMEOUT_MS, (ms) => deps.rpc("getTokenAccountsByOwner", params, ms));
       if (rpcError(rpc)) throw new Error("rpc error");
-      return parseXrayTokenAccounts(rpc, program);
+      const rows = parseXrayTokenAccounts(rpc, program);
+      if (!rows) throw new Error("malformed token accounts");
+      return rows;
     } catch (error) {
       if (error instanceof BudgetError) break;
     }
@@ -285,23 +288,56 @@ function baseMintInfo(mint: string): MintInfo {
   return { symbol: known?.symbol ?? null, name: known?.name ?? null, hasMetadata: Boolean(known), priced: false, known: Boolean(known) };
 }
 
-function applyAssets(rpc: unknown, map: Map<string, MintInfo>): void {
-  for (const raw of asArray(asRecord(rpc)?.result)) {
+/** An optional DAS object: absent/null is null, any other non-object is malformed. */
+function optionalRecord(value: unknown): Record<string, unknown> | null | undefined {
+  return value === undefined || value === null ? null : (asRecord(value) ?? undefined);
+}
+function optionalText(value: unknown): string | null | undefined {
+  return value === undefined || value === null ? null : typeof value === "string" ? asString(value) : undefined;
+}
+
+/**
+ * Applies one getAssetBatch answer and returns how many requested mints it did not cover. Throws on a
+ * successful-looking answer that is not an array of identifiable, well-formed rows, so the caller marks
+ * the chunk unchecked. A null row or an omitted mint is a coverage gap: also unchecked, never clean,
+ * while the existing no-metadata/price heuristic still gets to flag it.
+ */
+function applyAssets(rpc: unknown, ids: string[], map: Map<string, MintInfo>): number {
+  const result = asRecord(rpc)?.result;
+  if (!Array.isArray(result)) throw new Error("malformed asset batch");
+  const requested = new Set(ids);
+  const covered = new Set<string>();
+  for (const raw of result) {
+    if (raw === null) continue;
     const asset = asRecord(raw);
     const id = asString(asset?.id);
-    const row = id ? map.get(id) : undefined;
-    if (!asset || !row) continue;
-    const meta = asRecord(asRecord(asset.content)?.metadata);
-    const tokenInfo = asRecord(asset.token_info);
-    const name = asString(meta?.name);
-    const symbol = asString(meta?.symbol) ?? asString(tokenInfo?.symbol);
+    if (!asset || !id) throw new Error("malformed asset row");
+    if (!requested.has(id)) continue; // an extra row proves nothing about the mints asked for
+    if (covered.has(id)) throw new Error("duplicate asset row");
+    const row = map.get(id);
+    if (!row) throw new Error("unknown asset row");
+    const content = optionalRecord(asset.content);
+    const meta = content === undefined ? undefined : optionalRecord(content?.metadata);
+    const tokenInfo = optionalRecord(asset.token_info);
+    const priceInfo = tokenInfo === undefined ? undefined : optionalRecord(tokenInfo?.price_info);
+    const name = meta === undefined ? undefined : optionalText(meta?.name);
+    const metaSymbol = meta === undefined ? undefined : optionalText(meta?.symbol);
+    const tokenSymbol = tokenInfo === undefined ? undefined : optionalText(tokenInfo?.symbol);
+    const price = priceInfo === undefined ? undefined : priceInfo?.price_per_token;
+    if (
+      (!content && !tokenInfo) || content === undefined || meta === undefined || tokenInfo === undefined || priceInfo === undefined ||
+      name === undefined || metaSymbol === undefined || tokenSymbol === undefined ||
+      (price !== undefined && price !== null && (typeof price !== "number" || !Number.isFinite(price) || price < 0))
+    ) throw new Error("malformed asset details");
+    covered.add(id);
+    const symbol = metaSymbol ?? tokenSymbol;
     row.name = row.name ?? name;
     row.symbol = row.symbol ?? symbol;
     if (!row.known && name) row.name = name;
     row.hasMetadata = row.hasMetadata || Boolean(name || symbol);
-    const price = asNumber(asRecord(tokenInfo?.price_info)?.price_per_token);
-    if (price && price > 0) row.priced = true;
+    if (typeof price === "number" && price > 0) row.priced = true;
   }
+  return ids.filter((id) => !covered.has(id)).length;
 }
 
 /**
@@ -314,7 +350,7 @@ async function mintInfo(
   tradedMints: string[],
   deps: XrayDeps,
   budget: Budget,
-): Promise<{ map: Map<string, MintInfo>; notes: string[] }> {
+): Promise<{ map: Map<string, MintInfo>; notes: string[]; unchecked: boolean }> {
   const notes: string[] = [];
   const nonEmpty = [...new Set(accounts.filter((a) => a.rawAmount !== "0").map((a) => a.mint))];
   // Traded mints first (at most ~100 txs' worth, for the most-traded symbol), then held (spam checks), then empty.
@@ -332,12 +368,15 @@ async function mintInfo(
 
   const priceCandidates = nonEmpty.filter((mint) => analyzedSet.has(mint));
   let metaCut = false;
+  let metaFailed = 0;
+  let metaMissing = 0;
   let priceCut = false;
   let priceFailed = 0;
 
   const priceLookup = async (mints: string[]): Promise<Set<string>> => {
     const priced = new Set<string>();
     await mapPool(chunks(mints, PRICE_CHUNK), PRICE_CONCURRENCY, async (part) => {
+      let cut = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const quotes = await budget.call(PRICE_TIMEOUT_MS, (ms) => deps.prices(part, ms));
@@ -346,6 +385,7 @@ async function mintInfo(
         } catch (error) {
           if (error instanceof BudgetError) {
             priceCut = true;
+            cut = true;
             break;
           }
           if (attempt === 0 && budget.left() > PRICE_RETRY_DELAY_MS + 1_000) await sleep(PRICE_RETRY_DELAY_MS);
@@ -353,7 +393,7 @@ async function mintInfo(
         }
       }
       // Price lookups failing must not flag tokens as spam: count them as priced and say so in the notes.
-      priceFailed += part.length;
+      if (!cut) priceFailed += part.length;
       for (const mint of part) priced.add(mint);
     });
     return priced;
@@ -365,10 +405,11 @@ async function mintInfo(
         deps.rpc("getAssetBatch", { ids, displayOptions: { showFungible: true } }, ms),
       );
       if (rpcError(rpc)) throw new Error("rpc error");
-      applyAssets(rpc, map);
+      metaMissing += applyAssets(rpc, ids, map);
     } catch (error) {
       if (error instanceof BudgetError) metaCut = true;
-      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default.
+      else metaFailed += ids.length;
+      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default, and never clean.
       for (const id of ids) {
         const row = map.get(id);
         if (row && !row.known) row.hasMetadata = true;
@@ -389,8 +430,11 @@ async function mintInfo(
     if (row) row.priced = true;
   }
   if (metaCut || priceCut) notes.push("Ran out of time looking up some token metadata or prices, so those tokens weren't checked for spam.");
-  else if (priceFailed) notes.push(`Couldn't reach the price service, so ${priceFailed.toLocaleString("en-US")} unlisted token${priceFailed === 1 ? " wasn't" : "s weren't"} checked for spam.`);
-  return { map, notes };
+  if (metaFailed) notes.push(`Couldn't read metadata for ${metaFailed.toLocaleString("en-US")} token mint${metaFailed === 1 ? "" : "s"}, so those tokens weren't checked for spam.`);
+  if (metaMissing) notes.push(`Token details weren't returned for ${metaMissing.toLocaleString("en-US")} token mint${metaMissing === 1 ? "" : "s"}, so spam was only partly checked.`);
+  if (priceFailed) notes.push(`Couldn't reach the price service, so ${priceFailed.toLocaleString("en-US")} unlisted token${priceFailed === 1 ? " wasn't" : "s weren't"} checked for spam.`);
+  // Cap, budget/time, service errors, malformed answers and coverage gaps are one verdict fact: not fully checked.
+  return { map, notes, unchecked: skipped.length > 0 || metaCut || priceCut || metaFailed > 0 || metaMissing > 0 || priceFailed > 0 };
 }
 
 /** The Clock sysvar (epoch, unix time, epoch start time) in one getAccountInfo. Null on failure. */
@@ -481,7 +525,10 @@ async function permanentDelegateScan(accounts: XrayTokenAccount[], deps: XrayDep
         deps.rpc("getMultipleAccounts", [part, { encoding: "jsonParsed", commitment: "confirmed" }], ms),
       );
       if (rpcError(rpc)) throw new Error("rpc error");
-      for (const [mint, delegate] of parsePermanentDelegates(rpc, part)) map.set(mint, delegate);
+      // A short, unparsed or malformed-extension answer is unchecked, not "no issuer control".
+      const delegates = parsePermanentDelegates(rpc, part);
+      if (!delegates) throw new Error("mint accounts unread");
+      for (const [mint, delegate] of delegates) map.set(mint, delegate);
     } catch {
       cut = true;
     }
@@ -561,7 +608,7 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   }
 
   const tradedMints = txs.flatMap((tx) => tx?.mintsTouched ?? []);
-  const [{ map: mints, notes: mintNotes }, permanent, stake, tickets] = await Promise.all([
+  const [{ map: mints, notes: mintNotes, unchecked: spamUnchecked }, permanent, stake, tickets] = await Promise.all([
     mintInfo(accounts, tradedMints, deps, budget),
     permanentDelegateScan(accounts, deps, budget),
     stakeP,
@@ -580,7 +627,14 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   const stakeAccounts = stake?.rows ?? [];
   const unstakeTickets = tickets?.rows ?? [];
   const stats = computeStats({ address, signatures: sigs, signatureLimit: XRAY_SIGNATURE_LIMIT, txs, symbols });
-  const score = gradeWallet({ delegates: delegates.length, spam: spam.length, empty: empty.length });
+  const safetyUnchecked = { spam: spamUnchecked, issuerControl: permanent.cut };
+  const score = gradeWallet({
+    delegates: delegates.length,
+    spam: spam.length,
+    empty: empty.length,
+    permanentDelegates: permanentDelegateCount(permanentDelegates),
+    partial: safetyUnchecked.spam || safetyUnchecked.issuerControl,
+  });
 
   return {
     kind: "report",
@@ -589,13 +643,14 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
       kind: "wallet",
       score,
       partial: notes.length > 0,
+      safetyUnchecked,
       notes,
       tokenAccounts: accounts.length,
       delegates,
       spam,
       empty,
       emptyRentSol: empty.reduce((sum, row) => sum + row.rentSol, 0),
-      // Found money and issuer powers are shown, never graded: the score above is unchanged by them.
+      // Found money is never graded. Issuer powers are: a permanent delegate caps the grade above.
       stakeAccounts,
       withdrawableStakeSol: withdrawableStakeSol(stakeAccounts),
       unstakeTickets,

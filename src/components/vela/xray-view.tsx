@@ -24,8 +24,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
-import { XRAY_SHARE_ORIGIN, shareQuery, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, XRAY_PARTIAL_COPY, displayScore, permanentDelegateCount, permanentDelegateFinding, truncateAddress, validPermanentDelegateRows, xraySafetyPartial, xraySafetyUnchecked, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { XRAY_SHARE_ORIGIN, shareQuery, shareScanDate, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
 import { SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
@@ -953,8 +953,12 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const { stats } = report;
   const summaries = checkSummaries(report);
   const issues = summaries.filter((s) => s.severity !== "ok").length;
-  // Never "Spotless" next to "N of 3 checks need a look", even for a report cached before the grading fix.
-  const score = displayScore(report.score, issues);
+  const unchecked = xraySafetyUnchecked(report);
+  const safetyPartial = xraySafetyPartial(report);
+  const issuerCount = permanentDelegateCount(report.permanentDelegates);
+  const issuerFinding = permanentDelegateFinding(issuerCount);
+  // Never "Spotless" next to a finding or an unfinished check, even for a report cached before the fix.
+  const score = displayScore(report.score, issues, safetyPartial, issuerCount);
   const color = medalGradeColor(score.grade);
   const medalChecks = useMemo(
     () => checkSummaries(report).map((s) => ({ label: s.label, ok: s.severity === "ok", color: SEVERITY_COLOR[s.severity] })),
@@ -970,7 +974,8 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const cardBlob = useRef<Promise<Blob> | null>(null);
   useEffect(() => { const drawn = renderShareCard(report); cardBlob.current = drawn; void drawn.catch(() => { if (cardBlob.current === drawn) cardBlob.current = null; }); }, [report]);
   const fileName = `solportal-xray-${truncateAddress(report.address).replace("…", "-")}.png`;
-  const shareText = `This wallet scored ${score.grade} (${score.score}/100) on SolPortal Wallet X-ray: ${score.title}. X-ray yours 👇`;
+  const shareLimits = [safetyPartial ? XRAY_PARTIAL_COPY : null, issuerFinding].filter(Boolean).join(" ");
+  const shareText = `This wallet scored ${score.grade} (${score.score}/100) on SolPortal Wallet X-ray: ${score.title}.${shareLimits ? ` ${shareLimits}` : ""} ${shareScanDate(report)}. X-ray yours 👇`;
   const onLanded = useCallback(() => setLanded(true), []);
   const [statOpen, setStatOpen] = useState<StatKind | null>(null);
   const closeStat = useCallback(() => setStatOpen(null), []);
@@ -1049,7 +1054,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   };
   const stakeRows = report.stakeAccounts ?? [];
   const tickets = report.unstakeTickets ?? [];
-  const permanent = report.permanentDelegates ?? [];
+  const permanent = validPermanentDelegateRows(report.permanentDelegates) ?? []; // malformed rows already read partly checked above
   const foundSol = (report.withdrawableStakeSol ?? 0) + (report.claimableTicketSol ?? 0);
   const actionable = report.delegates.length > 0 || stakeRows.some((r) => r.withdrawable) || tickets.some((t) => t.claimable);
 
@@ -1068,9 +1073,11 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
               <ScoreMedal score={score.score} color={color} grade={score.grade} checks={medalChecks} onLanded={onLanded} />
             </div>
             <h2 className="xray-after-reveal mt-5 text-2xl font-semibold tracking-tight text-balance">{score.title}</h2>
-            <p className="xray-after-reveal mt-1 text-sm text-muted" style={{ ["--reveal-delay" as string]: "380ms" }}>
-              {issues === 0 ? "All 3 safety checks are clear" : `${issues} of 3 checks need a look`}
+            <p className="xray-after-reveal mt-1 text-sm text-pretty text-muted" style={{ ["--reveal-delay" as string]: "380ms" }}>
+              {safetyPartial ? XRAY_PARTIAL_COPY : issues === 0 ? "All 3 safety checks are clear" : `${issues} of 3 checks need a look`}
             </p>
+            {issuerFinding ? <p className="xray-after-reveal mt-2 text-sm font-medium text-pretty text-fg/85" style={{ ["--reveal-delay" as string]: "430ms" }}>{issuerFinding}</p> : null}
+            <p className="xray-after-reveal mt-2 text-xs text-muted" style={{ ["--reveal-delay" as string]: "460ms" }}>{shareScanDate(report)}</p>
             <div className="xray-after-reveal mt-4" style={{ ["--reveal-delay" as string]: "480ms" }}>
               <CopyAddress address={report.address} />
             </div>
@@ -1145,9 +1152,23 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             icon={KeyRound}
             title="Token delegates"
             severity={summaries[0]!.severity}
-            status={summaries[0]!.count ? `${summaries[0]!.count} active · −${score.deductions.delegates}` : "Clear"}
-            summary={report.delegates.length ? "Another address can move these tokens." : "No other address can move your tokens."}
-            detail="Revoke approvals you don't recognise. A delegate can spend the approved amount without asking again."
+            status={
+              report.delegates.length
+                ? `${report.delegates.length} active · −${score.deductions.delegates}${issuerCount ? ` · ${issuerCount} issuer` : ""}`
+                : issuerCount
+                  ? `${issuerCount} issuer control`
+                  : unchecked.issuerControl
+                    ? "Partly checked"
+                    : "Clear"
+            }
+            summary={
+              report.delegates.length && issuerFinding
+                ? `Another address can move some tokens. ${issuerFinding}`
+                : report.delegates.length
+                  ? "Another address can move these tokens."
+                  : (issuerFinding ?? (unchecked.issuerControl ? "Issuer controls could not be fully checked, so this is not an all-clear." : "No other address can move your tokens."))
+            }
+            detail="Revoke approvals you don't recognise. A delegate can spend the approved amount without asking again. A holder can't revoke an issuer's permanent delegate."
             rows={[
               ...report.delegates.map((row) => {
                 const action = revokeActionFor(row, report, connected);
@@ -1208,8 +1229,8 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             icon={BadgeAlert}
             title="Likely spam tokens"
             severity={summaries[1]!.severity}
-            status={summaries[1]!.count ? `${summaries[1]!.count} found · −${score.deductions.spam}` : "Clear"}
-            summary={report.spam.length ? "Unknown or bait tokens in this wallet." : "No spam or phishing lures found."}
+            status={summaries[1]!.count ? `${summaries[1]!.count} found · −${score.deductions.spam}` : unchecked.spam ? "Partly checked" : "Clear"}
+            summary={report.spam.length ? "Unknown or bait tokens in this wallet." : unchecked.spam ? XRAY_PARTIAL_COPY : "No spam or phishing lures found."}
             detail="Don't visit links in token names or try to sell them. Burning them is safe."
             rows={report.spam.map((row) => ({ key: row.account, left: row.name ?? row.symbol ?? truncateAddress(row.mint), right: row.reason }))}
           />
@@ -1401,8 +1422,8 @@ function CheckCard({
           <Icon className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center justify-between gap-3">
-            <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+            <h3 className="min-w-0 text-base font-semibold tracking-tight">{title}</h3>
             <span
               className="inline-flex shrink-0 items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold"
               style={{ color, background: `${color}18`, boxShadow: `inset 0 0 0 1px ${color}40` }}
@@ -1418,11 +1439,11 @@ function CheckCard({
       {shown.length ? (
         <ul className="mt-4 divide-y divide-white/[0.06] xray-ledger-tile rounded-xl">
           {shown.map((row) => (
-            <li key={row.key} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
+            <li key={row.key} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-3.5 py-2.5 text-sm">
               {/* Plain text only: spam names can carry phishing links, so they are never rendered as links. */}
-              <span className="min-w-0 truncate font-medium text-fg/90">{row.left}</span>
-              <span className="flex shrink-0 items-center gap-2">
-                <span className="font-mono text-xs text-muted">{row.right}</span>
+              <span className="max-w-full min-w-0 truncate font-medium text-fg/90">{row.left}</span>
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="font-mono text-xs [overflow-wrap:anywhere] text-muted">{row.right}</span>
                 {row.action ?? null}
               </span>
             </li>

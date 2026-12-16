@@ -113,6 +113,21 @@ function num(v: unknown): number {
   return typeof v === "number" && Number.isFinite(v) ? v : 0;
 }
 
+/** Small allowance for clock skew between the instance that ran a scan and the one reading it. */
+export const CHECKUP_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * A scan time that may be trusted for dating a snapshot or deferring the weekly rescan, else 0 (no
+ * usable date, so the wallet is due). Undated (0/absent, e.g. a legacy share link), malformed and
+ * implausibly future times are not usable: re-dating them to today would show an old scan as fresh
+ * and skip the weekly scan, and a far-future time would skip it indefinitely.
+ */
+function usableScanAt(at: unknown, now: number): number {
+  return typeof at === "number" && Number.isSafeInteger(at) && at > 0 && at <= now + CHECKUP_CLOCK_SKEW_MS
+    ? at
+    : 0;
+}
+
 export function parseSnapshot(raw: unknown): CheckupSnapshot | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
@@ -121,16 +136,36 @@ export function parseSnapshot(raw: unknown): CheckupSnapshot | null {
     typeof r.grade === "string" && ["A+", "A", "B", "C", "D", "F"].includes(r.grade)
       ? (r.grade as CheckupSnapshot["grade"])
       : null;
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const delegates = count(r.delegates);
+  const spam = count(r.spam);
+  const empty = count(r.empty);
+  const score = r.score === null || r.score === undefined ? null : count(r.score);
+  // Malformed counts/score/rent are not a clean zero: the snapshot is dropped, never shown verified.
+  if (delegates === null || spam === null || empty === null) return null;
+  if (r.score !== null && r.score !== undefined && (score === null || score > 100)) return null;
+  if (typeof r.emptyRentSol !== "number" || !Number.isFinite(r.emptyRentSol) || r.emptyRentSol < 0) return null;
+  const u = r.safetyUnchecked;
+  const unchecked =
+    u && typeof u === "object" && typeof (u as Record<string, unknown>).spam === "boolean" && typeof (u as Record<string, unknown>).issuerControl === "boolean"
+      ? { spam: (u as Record<string, unknown>).spam as boolean, issuerControl: (u as Record<string, unknown>).issuerControl as boolean }
+      : null;
   return {
     kind: r.kind,
     grade,
-    score: typeof r.score === "number" ? r.score : null,
-    delegates: num(r.delegates),
-    spam: num(r.spam),
-    empty: num(r.empty),
-    emptyRentSol: num(r.emptyRentSol),
+    score,
+    delegates,
+    spam,
+    empty,
+    emptyRentSol: r.emptyRentSol,
     ...(typeof r.spamRentSol === "number" && Number.isFinite(r.spamRentSol) && r.spamRentSol >= 0 ? { spamRentSol: r.spamRentSol } : {}),
-    at: num(r.at),
+    // Only a well-formed count/flags are kept; absent or malformed stays absent, and checkup.ts reads it unknown.
+    ...(typeof r.permanentDelegates === "number" && Number.isSafeInteger(r.permanentDelegates) && r.permanentDelegates >= 0
+      ? { permanentDelegates: r.permanentDelegates }
+      : {}),
+    ...(unchecked ? { safetyUnchecked: unchecked } : {}),
+    // 0 when no well-formed scan time was recorded; never backfilled with the read time.
+    at: typeof r.at === "number" && Number.isSafeInteger(r.at) && r.at > 0 ? r.at : 0,
   };
 }
 
@@ -232,7 +267,10 @@ export function newCheckupToken(): string {
 
 /**
  * Issues a 15-minute, single-use opt-in token for one PUBLIC address. When the page passes the scan's signed
- * share summary for the same address, its grade and counts become the baseline for "what changed".
+ * share summary for the same address, its grade and counts become the baseline for "what changed", dated by
+ * the signed scan time — never by the opt-in. A stale signed scan therefore stays due for the next weekly
+ * run (the same one scan a due wallet would get; nothing is scanned here), and an undated legacy link
+ * (generatedAt 0) or an implausibly future time yields no baseline at all rather than a fresh-looking one.
  */
 export async function issueCheckupToken(
   address: string,
@@ -242,7 +280,8 @@ export async function issueCheckupToken(
 ): Promise<string> {
   let baseline: CheckupSnapshot | null = null;
   const summary = share ? verifyShareParams(share) : null;
-  if (summary && summary.address === address) {
+  const scannedAt = summary && !summary.legacy ? usableScanAt(summary.generatedAt, now) : 0;
+  if (summary && summary.address === address && scannedAt) {
     baseline = {
       kind: "wallet",
       grade: summary.grade,
@@ -251,7 +290,12 @@ export async function issueCheckupToken(
       spam: summary.spam,
       empty: summary.empty,
       emptyRentSol: summary.rentLamports / 1e9,
-      at: now,
+      // A current link carries the issuer count and one aggregated unfinished flag, not which check was
+      // unfinished: a set flag therefore leaves the per-check flags unrecorded (unknown) rather than
+      // claiming both unchecked.
+      permanentDelegates: summary.permanentDelegates,
+      ...(summary.partial ? {} : { safetyUnchecked: { spam: false, issuerControl: false } }),
+      at: scannedAt,
     };
   }
   const token = newCheckupToken();
@@ -332,12 +376,15 @@ export async function startCheckup(
     const wallets = await store.getWallets(chatId);
     if (wallets.some((w) => w.address === data.address)) return CHECKUP_TEXT.already(data.address);
     if (wallets.length >= CHECKUP_MAX_WALLETS_PER_CHAT) return CHECKUP_TEXT.full;
+    // The baseline counts as scanned when the signed scan ran, not when the link was tapped, so a
+    // fresh X-ray counts as this week's and a stale one is already due. A stored baseline with no
+    // usable date (undated or implausibly future) is dropped, never dated today.
+    const baselineAt = data.baseline ? usableScanAt(data.baseline.at, now) : 0;
     wallets.push({
       address: data.address,
       addedAt: now,
-      // The opt-in came straight from a fresh X-ray, so that scan counts as this week's.
-      lastScanAt: data.baseline ? now : 0,
-      last: data.baseline,
+      lastScanAt: baselineAt,
+      last: baselineAt ? data.baseline : null,
     });
     await store.putWallets(chatId, wallets);
     return CHECKUP_TEXT.on(data.address);
@@ -382,8 +429,11 @@ export async function checkupNow(
         button,
       };
     const msg = checkupMessage(w.address, null, w.last, { heading: "Latest checkup" });
-    const when = new Date(w.last.at).toISOString().slice(0, 10);
-    return { text: `${msg.text}\n\nScanned ${when}.`, button };
+    const when =
+      Number.isSafeInteger(w.last.at) && w.last.at > 0
+        ? `Scanned ${new Date(w.last.at).toISOString().slice(0, 10)}.`
+        : "Scan date not recorded.";
+    return { text: `${msg.text}\n\n${when}`, button };
   });
 }
 
@@ -497,11 +547,14 @@ export async function runWeeklyCheckup(deps: CheckupRunDeps): Promise<CheckupRun
       }
       subs.set(chatId, wallets);
       for (const w of wallets) {
-        if (started - w.lastScanAt < CHECKUP_MIN_RESCAN_MS) {
+        // Only a usable scan time can defer a wallet: undated or implausibly future storage is due
+        // now (and orders oldest), never skipped as recent.
+        const lastScanAt = usableScanAt(w.lastScanAt, started);
+        if (lastScanAt && started - lastScanAt < CHECKUP_MIN_RESCAN_MS) {
           result.skippedRecent += 1;
           continue;
         }
-        due.set(w.address, Math.min(due.get(w.address) ?? Number.POSITIVE_INFINITY, w.lastScanAt));
+        due.set(w.address, Math.min(due.get(w.address) ?? Number.POSITIVE_INFINITY, lastScanAt));
       }
     }
     const queue = [...due.entries()].sort((a, b) => a[1] - b[1]).map(([address]) => address);

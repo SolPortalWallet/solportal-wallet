@@ -11,7 +11,7 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { MainnetBadge } from "@/components/vela/mainnet-ui";
 import { MainnetBridgeHost } from "@/components/vela/mainnet-bridge";
 import { originOf } from "@/lib/vela/bridge";
-import { liveLoadAllowed, selfSiteForUrl, webBlocklist } from "@/lib/vela/browser-gate";
+import { FRAMED_PAGE_WARNING, liveLoadAllowed, openedHostLabel, selfSiteForUrl, webBlocklist } from "@/lib/vela/browser-gate";
 import { assessDomain, BLOCKLIST_UNAVAILABLE_MESSAGE, checkDomainRisk, localBlocklistRisk, type DomainRisk } from "../../../extension/src/shared/domain-risk.ts";
 
 export function BrowserView() {
@@ -55,7 +55,8 @@ export function BrowserView() {
         </button>
         <div className="min-w-0 flex-1 rounded-full border border-line bg-surface px-3 py-2">
           <p className="flex items-center gap-1 font-mono text-xs">
-            {dapp?.verified ? <Lock className="size-3 text-accent" /> : <ShieldAlert className="size-3 text-danger" />}
+            {/* No lock for an external site, listed or not: listing is not a safety promise. */}
+            {dapp?.verified ? null : <ShieldAlert className="size-3 shrink-0 text-danger" />}
             <span className="truncate">{dapp?.host ?? browser.url.replace(/^https?:\/\//, "")}</span>
           </p>
         </div>
@@ -495,11 +496,8 @@ function LiveBrowser({ url, dapp, bridge }: { url: string; dapp: Dapp | null; br
         <span className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-surface-2 text-xs font-semibold">
           {(accountName || "SP").slice(0, 2).toUpperCase()}
         </span>
-        <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full border border-line bg-surface px-3 py-2">
-          {url.startsWith("https://") ? <Lock className="size-3 shrink-0 text-accent" /> : <ShieldAlert className="size-3 shrink-0 text-danger" />}
-          <span className="truncate font-mono text-xs">{host}</span>
-        </div>
         {onMainnet ? <MainnetBadge label="Mainnet" /> : null}
+        <span className="flex-1" />
         <button aria-label="Reload" className="grid size-9 place-items-center text-muted" onClick={() => { setLoaded(false); setReloadKey((k) => k + 1); }}>
           <RotateCw className="size-4" />
         </button>
@@ -510,6 +508,18 @@ function LiveBrowser({ url, dapp, bridge }: { url: string; dapp: Dapp | null; br
           <X className="size-5" />
         </button>
       </header>
+      {/* Audit A-M1: no lock and no current-host claim for framed content. Cross-origin
+          code cannot prove where the page went after loading, so this names only what
+          SolPortal opened, and load ticks never refresh it as current. Its own full-width
+          strip, not a header pill: at 320px with the Mainnet badge a pill truncates the
+          host to almost nothing, and a host you cannot read is no warning at all. */}
+      <div className="border-b border-line px-3 py-1.5">
+        <p className="flex items-start gap-1 font-mono text-xs break-all">
+          {url.startsWith("https://") ? null : <ShieldAlert className="mt-0.5 size-3 shrink-0 text-danger" />}
+          <span className="min-w-0">{openedHostLabel(url)}</span>
+        </p>
+        <p className="mt-0.5 text-[11px] leading-snug text-muted">{FRAMED_PAGE_WARNING}</p>
+      </div>
 
       {frame === "blocked" ? (
         <div className="flex flex-1 flex-col px-5 pt-10">

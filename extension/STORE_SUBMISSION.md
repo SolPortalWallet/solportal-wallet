@@ -1,6 +1,6 @@
 # SolPortal browser extension: Chrome Web Store submission notes (Mainnet beta + Devnet build)
 
-Package: `solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root), version 0.2.1 (Mainnet RPC now goes through SolPortal's own `/api/rpc` proxy). The earlier devnet-only package (`solportal-extension-devnet.zip`, v0.1.0) is kept unchanged.
+Package: no zip is committed to the repo (a committed build goes stale against source, and CI refuses one). Build it fresh from current source with `npm run package:ext`, which writes a local, gitignored `extension/solportal-extension.zip` (Manifest V3, `manifest.json` at the zip root). `extension/manifest.json` is the version of record. A locally built zip is not claimed to be identical to any build already in the store.
 Source: `extension/` in the solportal-wallet repo. Build with `npm run build:ext`, check and zip with `npm run package:ext`.
 
 > This build supports **Solana Mainnet (beta) and Devnet**. Devnet is the default for new installs; Mainnet needs a one-time warning to be accepted and has beta limits (at most 1 SOL per popup Send and 0.5 SOL out per site approval; transactions that can't be simulated are refused unless they are plain SOL transfers). It has **not been audited**. Nothing here has been submitted or paid for. A Chrome Web Store developer account costs a one-time US$5 fee, and the submission itself is yours to do.
@@ -84,13 +84,13 @@ Use these answers on the "Privacy practices" tab:
 
 ## 7. Manual test checklist for Joe
 
-Load it: open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`, or unzip `solportal-extension.zip` and load that folder. Use a **throwaway** wallet and never a real seed phrase. For the Mainnet checks, fund it with only a few dollars of SOL.
+Load it: run `npm run build:ext` first, open `chrome://extensions`, turn on Developer mode, click **Load unpacked** and pick `extension/dist`. Do not load an old zip you find lying around; build from current source. Use a **throwaway** wallet and never a real seed phrase. For the Mainnet checks, fund it with only a few dollars of SOL.
 
 ### A. MV3 compliance
 - [ ] `chrome://extensions` shows no errors or warnings for SolPortal after loading.
 - [ ] Details → Permissions lists only "Read and change your data on all https sites" (needed for the content script) plus storage. No unexpected permissions.
 - [ ] Open the service worker's DevTools from "Inspect views: service worker" and confirm there are no CSP violations in the console while you use the popup and approve requests.
-- [ ] Upload the zip to the Web Store dashboard as a **draft** (don't submit) and confirm it accepts the package with no manifest errors. Creating the developer account costs US$5, so only do this when you decide to.
+- [ ] Upload a freshly built zip (`npm run package:ext`) to the Web Store dashboard as a **draft** (don't submit) and confirm it accepts the package with no manifest errors. Creating the developer account costs US$5, so only do this when you decide to.
 
 ### B. Service worker lifecycle
 - [ ] Unlock the wallet. In `chrome://serviceworker-internals` (or the Inspect view), click **Stop** on the SolPortal worker, then open the popup. It should still be unlocked and show your address and balance.

@@ -9,7 +9,7 @@ import {
 } from "@/components/vela/xray-share-layout";
 import { XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
 import { OG_DRAGON_DATA_URL, OG_FONTS_B64 } from "@/lib/vela/xray-og-assets";
-import type { XrayShareSummary } from "@/lib/vela/xray-share";
+import { shareScanDate, type XrayShareSummary } from "@/lib/vela/xray-share";
 
 export const OG_W = CARD_W;
 export const OG_H = CARD_H;
@@ -31,7 +31,7 @@ function text(value: string, o: { x?: number; right?: number; cy: number; size: 
 }
 const svgUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 
-function card(o: { address: string | null; mark: string; under: string | null; title: string; findings: string; findingsColor: string; counts: string; checks: ReturnType<typeof cardModel>["checks"] }): El {
+function card(o: { address: string | null; date?: string | null; mark: string; under: string | null; title: string; findings: string; findingsColor: string; counts: string; checks: ReturnType<typeof cardModel>["checks"] }): El {
   const m = DRAGON_MEDAL;
   const titleSize = o.title.length <= 14 ? 58 : o.title.length <= 22 ? 48 : 42;
   return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705" } },
@@ -42,6 +42,7 @@ function card(o: { address: string | null; mark: string; under: string | null; t
     text("WALLET X-RAY", { x: 48, cy: 92, size: 24, weight: 700, color: CARD_GOLD, letterSpacing: 3 }),
     h("div", { style: { position: "absolute", left: 318, top: 28, height: 40, padding: "0 16px", display: "flex", alignItems: "center", borderRadius: 20, background: "rgba(10,7,4,0.9)", border: `2px solid ${CARD_GOLD}`, color: CARD_GOLD, fontFamily: SANS, fontSize: 22, fontWeight: 700 } }, "BETA"),
     o.address ? text(truncateAddress(o.address), { right: 46, cy: 48, size: 26, weight: 500, color: CARD_FG, font: MONO }) : null,
+    o.date ? text(o.date, { right: 46, cy: 92, size: 22, weight: 500, color: CARD_MUTED }) : null,
     h("img", { src: svgUri(dragonMedalSvg(o.checks)), width: m.r * 2, height: m.r * 2, style: { position: "absolute", left: m.cx - m.r, top: m.cy - m.r } }),
     text(o.mark, { x: m.cx - 75, cy: m.cy - 14, size: o.mark.length > 1 ? 62 : 72, weight: 700, color: "#f6e7c4", width: 150, center: true }),
     o.under ? text(o.under, { x: m.cx - 60, cy: m.cy + DRAGON_SCORE_DY, size: 23, weight: 700, color: CARD_GOLD, width: 120, center: true }) : null,
@@ -54,9 +55,9 @@ function card(o: { address: string | null; mark: string; under: string | null; t
 }
 
 export function gradeCardElement(s: XrayShareSummary): El {
-  const counts = { delegates: s.delegates, spam: s.spam, empty: s.empty, rentLamports: s.rentLamports };
+  const counts = { delegates: s.delegates, spam: s.spam, empty: s.empty, rentLamports: s.rentLamports, permanentDelegates: s.permanentDelegates, partial: s.partial };
   const m = cardModel(counts);
-  return card({ address: s.address, mark: m.grade, under: `${m.score}/100`, title: m.title,
+  return card({ address: s.address, date: shareScanDate(s), mark: m.grade, under: `${m.score}/100`, title: m.title,
     findings: m.findings, findingsColor: m.findingsColor, counts: countsLine(counts), checks: m.checks });
 }
 export function fallbackCardElement(): El {
