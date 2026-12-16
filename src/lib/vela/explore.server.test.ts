@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { MemoryRateStore, setRateStore } from "@/lib/rate-store";
 
 const originalFetch = globalThis.fetch;
 
@@ -18,6 +19,7 @@ describe("explore.server", () => {
 
   afterEach(() => {
     globalThis.fetch = originalFetch;
+    setRateStore(null);
   });
 
   it("falls back to the curated list when remote APIs fail", async () => {
@@ -122,5 +124,55 @@ describe("explore.server", () => {
     const second = await loadExploreSnapshot();
     assert.equal(second.updatedAt, first.updatedAt);
     assert.equal(fetches, afterFirst);
+  });
+
+  it("a parallel burst on a cold instance runs one fan-out, not one per caller", async () => {
+    setRateStore(new MemoryRateStore());
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const counts = new Map<string, number>();
+    globalThis.fetch = async (input: string | URL | Request) => {
+      const url = String(input);
+      counts.set(url, (counts.get(url) ?? 0) + 1);
+      await gate;
+      return jsonResponse({});
+    };
+    const { loadExploreSnapshot, clearExploreCaches } = await import("./explore.server.ts");
+    clearExploreCaches();
+    const pending = Array.from({ length: 10 }, () => loadExploreSnapshot());
+    // Let the one rebuild reach its (gated) upstream calls while all ten callers wait on it.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    release();
+    const snapshots = await Promise.all(pending);
+    for (const snapshot of snapshots) assert.equal(snapshot, snapshots[0]);
+    // Every upstream URL in the fan-out was called exactly once, paid ones included.
+    assert.ok(counts.size > 5);
+    for (const [url, count] of counts) assert.equal(count, 1, url);
+    // And the finished rebuild is the cache: a later caller spends nothing more.
+    const after = new Map(counts);
+    await loadExploreSnapshot();
+    assert.deepEqual(counts, after);
+  });
+
+  it("an upstream failure clears the in-flight slot, so the next rebuild really retries", async () => {
+    setRateStore(new MemoryRateStore());
+    globalThis.fetch = async () => {
+      throw new Error("offline");
+    };
+    const { loadExploreSnapshot, clearExploreCaches } = await import("./explore.server.ts");
+    clearExploreCaches();
+    const failed = await loadExploreSnapshot();
+    assert.equal(failed.live, false);
+    clearExploreCaches(); // cache only — if the flight were stuck, the next call would replay it
+    let fetches = 0;
+    globalThis.fetch = async () => {
+      fetches += 1;
+      return jsonResponse({});
+    };
+    const retried = await loadExploreSnapshot();
+    assert.ok(fetches > 5);
+    assert.equal(retried.live, true);
   });
 });

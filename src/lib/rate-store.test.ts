@@ -384,8 +384,16 @@ describe("routes use the shared store", () => {
     assert.ok(peeked, "faucet should peek the cooldown before sending");
     assert.ok((peeked?.ops ?? []).some((op) => op.key.includes("7.7.7.7")));
     assert.ok((peeked?.ops ?? []).some((op) => op.windowMs === FAUCET_COOLDOWN_MS));
+    const consumedKeys = fake.calls
+      .filter((c) => c.method === "consume")
+      .flatMap((c) => (c.ops ?? []).map((op) => op.key));
+    assert.ok(
+      consumedKeys.some((key) => key.startsWith("faucet:attempt:")) &&
+        consumedKeys.some((key) => key.startsWith("faucet:reserve:")),
+      "a faucet attempt should consume its attempt and reservation limits",
+    );
     assert.equal(
-      fake.calls.some((c) => c.method === "consume"),
+      consumedKeys.some((key) => key.startsWith("faucet:addr:") || key.startsWith("faucet:ip:")),
       false,
       "a failed faucet send must not start the cooldown",
     );

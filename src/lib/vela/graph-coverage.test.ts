@@ -1,9 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it, beforeEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { clearSolSparkCache, loadSparklinesDetailed, type SolSparkDeps } from "./sparklines.server.ts";
 import { createHoldingsCache, HOLDINGS_CACHE_MS } from "./holdings-cache.ts";
 import { createSparkStore } from "./spark-store.ts";
+import { getRateStore } from "../rate-store.ts";
 
 const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 const JUP = "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN";
@@ -68,6 +70,57 @@ describe("solana graph delivery", () => {
     clearSolSparkCache();
     const denied = await loadSparklinesDetailed([JUP], deps(async () => ({ status: 200, body: poolsBody([JUP]) }), { reserve: async () => 12_000 }));
     assert.equal(denied.retryMs, 12_000);
+  });
+
+  it("per-IP misses: one IP cannot take the shared minute, hits free, other IP keeps headroom", async () => {
+    // Real rate store (no reserve double): 1 pool lookup + OHLCV per mint.
+    let calls = 0;
+    const mints = Array.from({ length: 20 }, (_, i) => `Mint${i}`);
+    const d: SolSparkDeps = {
+      get: async (url) => { calls += 1; return { status: 200, body: url.includes("tokens/multi") ? poolsBody(decodeURIComponent(url.split("tokens/multi/")[1]!.split("?")[0]!).split(",")) : candles() }; },
+      now: () => NOW, store: null, sleep: async () => {},
+    };
+    const first = await loadSparklinesDetailed(mints, d, "203.0.113.7");
+    assert.equal(calls, 18); // TON's exact per-IP minute, pool lookup included
+    assert.equal(Object.keys(first.sparks).length, 17);
+    assert.ok(first.retryMs > 0); // the rest are paced, not blanked for good
+    const blocked = await loadSparklinesDetailed(["Mint99"], d, "203.0.113.7");
+    assert.equal(calls, 18); assert.deepEqual(blocked.sparks, {}); assert.ok(blocked.retryMs > 0);
+    const warm = await loadSparklinesDetailed([Object.keys(first.sparks)[0]!], d, "203.0.113.7");
+    assert.equal(calls, 18); assert.equal(Object.keys(warm.sparks).length, 1); assert.equal(warm.retryMs, 0); // hit free at the cap
+    const other = await loadSparklinesDetailed(["Mint99"], d, "203.0.113.8");
+    assert.equal(Object.keys(other.sparks).length, 1); // shared 24/minute still had headroom
+    assert.equal(calls, 20);
+  });
+
+  it("shared keys: TON-spent per-IP, per-IP day and shared minute all block Solana misses", async () => {
+    let calls = 0;
+    const d: SolSparkDeps = {
+      get: async (url) => { calls += 1; return { status: 200, body: url.includes("tokens/multi") ? poolsBody([USDT]) : candles() }; },
+      now: () => NOW, store: null, sleep: async () => {},
+    };
+    // Exactly what a TON minute of misses leaves behind: no second allowance here.
+    await getRateStore().consume(NOW, [{ key: "gecko:ton-spark:ip:203.0.113.7", limit: 18, windowMs: 60_000, n: 18 }]);
+    assert.ok((await loadSparklinesDetailed([USDT], d, "203.0.113.7")).retryMs > 0);
+    assert.equal(calls, 0);
+    clearSolSparkCache();
+    await getRateStore().consume(NOW, [{ key: "gecko:ton-spark:day:ip:203.0.113.7", limit: 600, windowMs: 24 * 60 * 60_000, n: 600 }]);
+    assert.ok((await loadSparklinesDetailed([USDT], d, "203.0.113.7")).retryMs > 0); // fresh minute, day still spent
+    assert.equal(calls, 0);
+    // A shared-store hit is free even with the day spent.
+    const pts = [{ t: NOW - H, p: 1 }, { t: NOW, p: 2 }];
+    const store = { get: async () => ({ [USDT]: pts }), set: async () => {} };
+    assert.deepEqual((await loadSparklinesDetailed([USDT], { ...d, store }, "203.0.113.7")).sparks[USDT], pts);
+    assert.equal(calls, 0);
+    clearSolSparkCache();
+    await getRateStore().consume(NOW, [{ key: "gecko:ton-spark", limit: 24, windowMs: 60_000, n: 24 }]);
+    assert.ok((await loadSparklinesDetailed([USDT], d, "203.0.113.9")).retryMs > 0); // shared ceiling binds a fresh IP
+    assert.equal(calls, 0);
+  });
+
+  it("route passes the normalized client IP, not a caller-supplied one", () => {
+    const route = readFileSync(new URL("../../routes/api/sparklines.ts", import.meta.url), "utf8");
+    assert.match(route, /loadSparklinesDetailed\(mints, undefined, clientIp\(request\)\)/);
   });
 
   it("client re-asks only transient blanks, then draws them", async () => {

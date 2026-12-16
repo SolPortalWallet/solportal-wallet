@@ -12,6 +12,7 @@ import {
   RPC_MAX_BATCH,
   RPC_RATE_LIMIT,
   RPC_SEND_LIMIT,
+  RPC_UPSTREAM_TIMEOUT_MS,
   paramProblem,
   takeRateBudget,
 } from "./rpc-proxy.server.ts";
@@ -113,6 +114,54 @@ describe("rpc-proxy.server", () => {
     assert.equal(limited.status, 429);
     assert.equal((await limited.json()).error.code, -32005);
     assert.equal(always.calls.length, 3, "gives up after three upstream attempts");
+  });
+
+  it("upstream timeout: a hung Helius answers generic 502 once, never resends, never leaks", async () => {
+    assert.equal(RPC_UPSTREAM_TIMEOUT_MS, 8_000);
+    let calls = 0;
+    let seen: AbortSignal | undefined;
+    // Real fetch contract: pending until the signal aborts, then it rejects.
+    const hung = (async (_input: string | URL | Request, init?: RequestInit) => {
+      calls += 1;
+      seen = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      });
+    }) as typeof fetch;
+    const res = await handleRpcProxy(req(call("sendTransaction", 1, ["A".repeat(200), { encoding: "base64" }])), { fetch: hung, timeoutMs: 20, sleep: async () => {} });
+    assert.equal(res.status, 502);
+    const text = await res.text();
+    assert.equal(JSON.parse(text).error.message, "Upstream RPC unavailable");
+    assert.ok(!text.includes(KEY));
+    assert.equal(calls, 1, "a timeout throws, so the 429 retry never resends an ambiguous send");
+    assert.ok(seen instanceof AbortSignal && seen.aborted);
+  });
+
+  it("upstream timeout covers a slow body and is one deadline across 429 retries", async () => {
+    // Headers arrive, body never does: the signal aborts the read, and that
+    // is a 502, not an unhandled throw out of the route.
+    const slowBody = (async (_input: string | URL | Request, init?: RequestInit) => ({
+      status: 200,
+      ok: true,
+      text: () => new Promise<string>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason), { once: true });
+      }),
+    })) as unknown as typeof fetch;
+    const res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: slowBody, timeoutMs: 20 });
+    assert.equal(res.status, 502);
+    assert.equal((await res.json()).error.message, "Upstream RPC unavailable");
+
+    const signals: Array<AbortSignal | undefined> = [];
+    let attempts = 0;
+    const flaky = (async (_input: string | URL | Request, init?: RequestInit) => {
+      attempts += 1;
+      signals.push(init?.signal ?? undefined);
+      return attempts < 3 ? new Response("Too many requests", { status: 429 }) : echo(JSON.parse(String(init?.body)));
+    }) as typeof fetch;
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: flaky, sleep: async () => {} })).status, 200);
+    assert.equal(attempts, 3);
+    assert.ok(signals[0] instanceof AbortSignal);
+    assert.ok(signals.every((x) => x === signals[0]), "one whole-exchange deadline, not 8s per attempt");
   });
 
   it("rejects a method not on the allowlist with a JSON-RPC error and never calls upstream", async () => {

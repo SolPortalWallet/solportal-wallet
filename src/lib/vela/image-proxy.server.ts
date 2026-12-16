@@ -14,12 +14,58 @@
  * cache miss — never the user's IP. URLs are never logged here.
  */
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
-import { clientIp, getRateStore } from "@/lib/rate-store";
+import { clientIp, getRateStore, type RateConsume } from "@/lib/rate-store";
 import { hostIsSafe, type Resolver } from "@/lib/vela/frame-check.server";
 
 export const IMAGE_MAX_REDIRECTS = 3;
 export const IMAGE_TIMEOUT_MS = 6_000;
 export const IMAGE_MAX_BYTES = 3 * 1024 * 1024;
+/**
+ * Miss ceilings (quota, 2026-12-16). Only requests that reach this function
+ * count: a CDN hit (s-maxage 7 days) or browser hit (1 day) never runs it, so
+ * shared coin icons are charged about once a week, not once per user. The
+ * 3 MiB cap stays (real NFT art); the counts are what bound the bill.
+ *
+ * Screen shape: a Market board is 80 coins (market-feed.server.ts), a TON
+ * NFT page 24 (ton-nfts.server.ts), headlines 12, trending 40, and failed
+ * Telegram art retries up to twice with a cache-busting query
+ * (image-retry.ts). 300/min per IP stays, so a cold Market + NFT page + news
+ * in one minute fits. A heavy cold hour — several Market tabs, ten NFT pages,
+ * news and retries, counting every icon as a miss — is roughly 700-900
+ * misses, so the per-IP hour cuts 3,000 to 1,200 and still leaves headroom.
+ * Global 15,000/hour is about 187 all-miss cold Market screens (or 12 IPs at
+ * their full hour) and 60,000/day is four such hours; beta traffic is far
+ * under that because shared icons come from the CDN, not this function.
+ *
+ * Worst-case function egress at 3 MiB per miss, per fixed window:
+ * before, the 3,000/min global alone allowed 180,000 misses/hour
+ * (527 GiB/hour) and 4,320,000/day (12.4 TiB/day), 3,000/hour per IP
+ * (8.8 GiB/hour). After: 15,000/hour (43.9 GiB), 60,000/day (175.8 GiB),
+ * 1,200/hour per IP (3.5 GiB) — a 12x hour and 72x day cut. Real icons are
+ * kilobytes, so this is the attacker ceiling, not expected use. Residuals:
+ * fixed first-hit windows can burst across a reset (the minute cap bounds
+ * the speed), about 13 IPs can spend the global day in four hours (art then
+ * falls back below; CDN hits and the wallet are untouched), and without
+ * shared Redis every counter is per-instance (rate-store.ts).
+ */
+export const IMAGE_GLOBAL_PER_MIN = 3_000;
+export const IMAGE_GLOBAL_PER_HOUR = 15_000;
+export const IMAGE_GLOBAL_PER_DAY = 60_000;
+export const IMAGE_IP_PER_MIN = 300;
+export const IMAGE_IP_PER_HOUR = 1_200;
+export const IMAGE_HOUR_MS = 60 * 60_000;
+export const IMAGE_DAY_MS = 24 * IMAGE_HOUR_MS;
+
+/** Every miss ceiling for one caller, for one atomic rate-store consume: a denial charges nothing. */
+export function imageProxyRateOps(ip: string): RateConsume[] {
+  return [
+    { key: "imageproxy:global", limit: IMAGE_GLOBAL_PER_MIN, windowMs: 60_000 },
+    { key: "imageproxy:global:hour", limit: IMAGE_GLOBAL_PER_HOUR, windowMs: IMAGE_HOUR_MS },
+    { key: "imageproxy:global:day", limit: IMAGE_GLOBAL_PER_DAY, windowMs: IMAGE_DAY_MS },
+    { key: `imageproxy:${ip}`, limit: IMAGE_IP_PER_MIN, windowMs: 60_000 },
+    { key: `imageproxy:hour:${ip}`, limit: IMAGE_IP_PER_HOUR, windowMs: IMAGE_HOUR_MS },
+  ];
+}
 export type ImageProxyDeps = { fetch?: typeof fetch; resolve?: Resolver; now?: number };
 
 function imageUrl(v: string | null): URL | null {
@@ -77,16 +123,41 @@ export function sniffImageType(b: Uint8Array): string | null {
 
 const refuse = (status: number) => new Response(null, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
 
+/**
+ * Graceful art when a miss ceiling denies: a tiny dark/gold tile instead of
+ * the browser's broken-image mark (several art spots, e.g. Home
+ * Collectibles, have no onError fallback of their own). The status stays an
+ * honest 429: the HTML standard says an img must ignore whether the response
+ * status was ok when deciding if the body is a valid image, exactly so
+ * servers can return images with error responses and have them displayed
+ * (html.spec.whatwg.org/multipage/images.html; real-device rendering still
+ * unproven until Joe sees it). no-store, so the tile
+ * is never CDN/browser cached in place of the real art, and no upstream is
+ * fetched. The tile carries nothing from the requested URL.
+ */
+const FALLBACK_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" fill="#171108"/><rect x="34" y="34" width="28" height="28" rx="4" transform="rotate(45 48 48)" fill="none" stroke="#e0b86a" stroke-width="3"/></svg>';
+function rateLimitedArt(retryAfterSec: number): Response {
+  return new Response(FALLBACK_SVG, {
+    status: 429,
+    headers: {
+      "content-type": "image/svg+xml",
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "referrer-policy": "no-referrer",
+      "x-solportal-image-fallback": "rate-limited",
+      "retry-after": String(Math.max(1, retryAfterSec)),
+    },
+  });
+}
+
 export async function handleImageProxy(request: Request, deps: ImageProxyDeps = {}): Promise<Response> {
   if (!isFirstPartyBrowserRequest(request)) return refuse(403);
   let url = imageUrl(new URL(request.url).searchParams.get("u"));
   if (!url) return refuse(400);
-  const rate = await getRateStore().consume(deps.now ?? Date.now(), [
-    { key: "imageproxy:global", limit: 3_000, windowMs: 60_000 },
-    { key: `imageproxy:${clientIp(request)}`, limit: 300, windowMs: 60_000 },
-    { key: `imageproxy:hour:${clientIp(request)}`, limit: 3_000, windowMs: 60 * 60_000 },
-  ]);
-  if (!rate.ok) return refuse(429);
+  const rate = await getRateStore().consume(deps.now ?? Date.now(), imageProxyRateOps(clientIp(request)));
+  if (!rate.ok) return rateLimitedArt(rate.retryAfterSec);
   const doFetch = deps.fetch ?? globalThis.fetch;
   for (let hop = 0; ; hop++) {
     if (!(await hostIsSafe(url.hostname, deps.resolve))) return refuse(400);
