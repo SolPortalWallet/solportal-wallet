@@ -9,7 +9,6 @@ const read = (name: string) => readFileSync(url(name), "utf8");
 const xray = read("./xray-view.tsx");
 const radar = read("./survival-radar-view.tsx");
 const styles = read("../../styles.css");
-const fire = read("./dragon-fire.tsx");
 const video = read("./dragon-video.tsx");
 import { dragonVideoAllowed } from "./dragon-video-rules.ts";
 
@@ -95,18 +94,7 @@ describe("dragon X-ray and Radar motion", () => {
     assert.ok(statSync(url("../../../public/brand/dragon-hero-poster.svg")).size < 60_000);
   });
 
-  it("fire is living particles from the measured snout, not a scaled sprite", () => {
-    // Hero ember canvas retired with the icon; loading keeps its own sprites.
-    assert.doesNotMatch(xray, /mode="ember"/);
-    assert.doesNotMatch(xray, /xray-icon-dragon__flame/);
-    assert.doesNotMatch(styles, /xray-icon-burst|xray-icon-ember/);
-    assert.match(fire, /requestAnimationFrame/);
-    assert.match(fire, /particles\.push/);
-    assert.match(fire, /ember: boolean/);
-    assert.match(fire, /prefers-reduced-motion: reduce/);
-    // No timer drives the scan; the canvas only animates itself.
-    assert.doesNotMatch(fire, /setTimeout|setInterval|fetch/);
-  });
+  it("retired fire canvas stays retired", () => { assert.doesNotMatch(xray, /mode="ember"|DragonFireCanvas/); assert.doesNotMatch(styles, /xray-dragon-fire-canvas|xray-halo/); });
 
   it("gold coin medal keeps the live grade and score, hardcodes neither", () => {
     const medal = xray.slice(xray.indexOf("function ScoreMedal"), xray.indexOf("function CopyAddress"));
@@ -119,8 +107,4 @@ describe("dragon X-ray and Radar motion", () => {
     assert.match(medal, /check\.ok \? "#e0b86a" : check\.color/);
   });
 
-  it("reduced motion gets a still icon with no flame at all", () => {
-    const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce)"));
-    assert.match(reduced, /\.xray-dragon-fire-canvas \{\s*display: none;/);
-  });
 });

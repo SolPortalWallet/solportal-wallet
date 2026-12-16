@@ -162,6 +162,7 @@ function Footer() {
           <span className="size-1.5 rounded-full bg-accent" aria-hidden />
           Wallet X-ray is in beta
         </span>
+        <p className="text-sm text-muted">Data from Helius. The public address goes to SolPortal and Helius; never enter a recovery phrase.</p>
         <p className="text-sm text-muted">© {new Date().getFullYear()} SolPortal · Non-custodial Solana wallet</p>
       </div>
     </footer>
@@ -1226,9 +1227,9 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
 
           {report.empty.length || report.spam.length ? <BurnCta /> : null}
 
-          <div className="xray-glass rounded-card p-5 sm:p-6">
-            <div className="flex items-baseline justify-between gap-3">
-              <h3 className="text-base font-semibold tracking-tight">Wallet stats</h3>
+          <div className="xray-plaque rounded-card p-5 sm:p-6">
+            <div className="flex items-baseline justify-between gap-3 border-b border-[#e0b86a]/25 pb-3">
+              <h3 className="text-base font-bold tracking-tight text-[#f3e3bd]">Wallet stats</h3>
               <span className="font-mono text-[11px] text-muted/70">times in UTC</span>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -1390,13 +1391,13 @@ function CheckCard({
   footer?: ReactNode;
   showDetail?: boolean;
 }) {
-  const color = SEVERITY_COLOR[severity];
+  // Green is a muted status seal only; warnings keep their loud shared colours.
+  const color = severity === "ok" ? "#8fbf7f" : SEVERITY_COLOR[severity];
   const shown = rows.slice(0, 5);
   return (
-    <article className="xray-glass relative overflow-hidden rounded-card p-5 sm:p-6">
-      <span className="absolute inset-y-0 left-0 w-[3px]" style={{ background: color }} aria-hidden />
+    <article className="xray-plaque relative overflow-hidden rounded-card p-5 sm:p-6" style={severity === "ok" ? undefined : { boxShadow: `inset 3px 0 0 ${color}, inset 0 0 0 1px #080604, inset 0 0 0 2px rgb(224 184 106 / 0.18)` }}>
       <div className="flex items-start gap-4">
-        <span className="grid size-11 shrink-0 place-items-center rounded-xl border" style={{ color, borderColor: `${color}45`, background: `${color}14` }}>
+        <span className="xray-medallion grid size-11 shrink-0 place-items-center">
           <Icon className="size-5" aria-hidden />
         </span>
         <div className="min-w-0 flex-1">
@@ -1415,7 +1416,7 @@ function CheckCard({
         </div>
       </div>
       {shown.length ? (
-        <ul className="mt-4 divide-y divide-white/[0.06] rounded-xl border border-white/[0.06] bg-black/20">
+        <ul className="mt-4 divide-y divide-white/[0.06] xray-ledger-tile rounded-xl">
           {shown.map((row) => (
             <li key={row.key} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
               {/* Plain text only: spam names can carry phishing links, so they are never rendered as links. */}

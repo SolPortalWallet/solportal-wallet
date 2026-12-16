@@ -47,3 +47,15 @@ export function staleDataLabel(stale: boolean | undefined, at: number | null | u
   const minutes = Math.max(1, Math.round((now - at) / 60_000));
   return minutes < 60 ? `Stale · ${minutes}m old` : `Stale · ${Math.round(minutes / 60)}h old`;
 }
+
+/** Exact-mint issuer, never symbol-based. Compact Markets keeps this whole and lets market cap yield. */
+export function exploreIssuerLabel(mint: string): string | null {
+  return mint === "ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe" ? "Backpack" : null;
+}
+
+/** Compact cards show only the issuer so it cannot truncate away; search has room for both. */
+export function exploreDisplayName(coin: { mint: string; name: string }, mode: "compact" | "full" = "compact"): string {
+  const issuer = exploreIssuerLabel(coin.mint);
+  if (!issuer) return coin.name;
+  return mode === "full" ? `${issuer} · Anthropic` : issuer;
+}

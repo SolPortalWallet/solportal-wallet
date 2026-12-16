@@ -20,7 +20,7 @@ import { CoinImage, SectionHeader } from "@/components/vela/explore-ui";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { solMarketBalanceForWallet } from "@/lib/telegram/market";
-import { shortMint } from "@/lib/vela/explore-presentation";
+import { exploreDisplayName, shortMint } from "@/lib/vela/explore-presentation";
 import { engravedKicker } from "@/components/vela/ui";
 
 export function ExploreView() {
@@ -179,7 +179,7 @@ function SearchResults({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold">{token.symbol}</span>
                     <span className="block truncate text-xs text-muted">
-                      {token.name}
+                      {exploreDisplayName(token, "full")}
                       {token.marketCapUsd ? ` · ${formatCompactUsd(token.marketCapUsd)} MC` : ""}
                     </span>
                     <span className="block font-mono text-[10px] text-muted">{shortMint(token.mint)}</span>
