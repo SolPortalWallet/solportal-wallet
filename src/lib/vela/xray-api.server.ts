@@ -174,16 +174,21 @@ export async function handleXrayRequest(request: Request, deps?: XrayDeps): Prom
   if (!ipScan.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipScan.retryAfterSec);
 
   const warm = isXrayWarm(address);
-  if (!warm && active >= XRAY_MAX_CONCURRENT) {
-    return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
+  // Reserve the instance slot synchronously, before any await: checking the cap and only
+  // incrementing after the cold-budget consume let a concurrent burst all pass the cap.
+  // The finally below owns the slot, so every refusal or throw releases it exactly once.
+  if (!warm) {
+    if (active >= XRAY_MAX_CONCURRENT) {
+      return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
+    }
+    active += 1;
   }
-  if (!warm && !(await takeColdScan(Date.now(), { ip, firstParty: isXrayFirstParty(request) }))) {
-    const ipCold = await getRateStore().peek(Date.now(), ipColdOps(ip));
-    if (!ipCold.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipCold.retryAfterSec);
-    return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
-  }
-  if (!warm) active += 1;
   try {
+    if (!warm && !(await takeColdScan(Date.now(), { ip, firstParty: isXrayFirstParty(request) }))) {
+      const ipCold = await getRateStore().peek(Date.now(), ipColdOps(ip));
+      if (!ipCold.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipCold.retryAfterSec);
+      return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
+    }
     const report = await loadXray(address, deps);
     // Signed summary for the share link's preview card. Null with no grade, or when no signing key is configured.
     const summary = summaryFromReport(report);

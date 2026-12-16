@@ -1,7 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createRootRoute, HeadContent, Outlet, Scripts } from "@tanstack/react-router";
 import { AuthProvider } from "@/lib/auth/provider";
-import { PreviewHostBridge } from "@/components/preview-host-bridge";
 import { useEffect } from "react";
 import { startTelegramMiniApp } from "@/lib/telegram/mini-app";
 import { capturePartnerRef } from "@/lib/vela/partner-ref";
@@ -97,7 +96,6 @@ function RootDocument() {
         <HeadContent />
       </head>
       <body>
-        <PreviewHostBridge />
         <DomainMigrationBanner />
         <CrashReporter />
         <ServiceWorker />

@@ -660,6 +660,21 @@ describe("handleXrayRequest", () => {
     assert.equal(after.status, 200);
   });
 
+  it("a concurrent cold burst never admits more than the instance cap", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const deps = mockDeps(walletHandlers({ getAccountInfo: async () => { await gate; return info({ owner: SYSTEM_PROGRAM_ID, executable: false, space: 0 }); } }));
+    // All launched in one tick, no settling sleep: the slot must be reserved before any await.
+    const burst = Array.from({ length: XRAY_MAX_CONCURRENT + 4 }, (_, i) => handleXrayRequest(get(address(700 + i, true), `10.1.0.${i}`), deps));
+    await sleep(20);
+    release();
+    const done = await Promise.all(burst);
+    assert.equal(done.filter((r) => r.status === 200).length, XRAY_MAX_CONCURRENT);
+    assert.equal(done.filter((r) => r.status === 429).length, 4);
+    // Every slot released exactly once: a fresh scan runs, and the cap has not silently grown.
+    assert.equal((await handleXrayRequest(get(address(800, true), "10.1.9.9"), deps)).status, 200);
+  });
+
   it("keeps the per-IP limit with a 429 rate_limited and Retry-After", async () => {
     const deps = mockDeps(walletHandlers());
     let last: Response | null = null;

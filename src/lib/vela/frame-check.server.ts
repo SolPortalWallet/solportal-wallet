@@ -4,6 +4,10 @@
  * framed. Hardened against SSRF (audit M1): redirects are followed by hand (max 3) and every hop's
  * host is re-checked; hostnames that resolve to private, loopback, link-local or other reserved
  * addresses are refused; bodies are never read; results and per-IP counts are bounded in memory.
+ * HTTPS on the default port only, first URL and every redirect hop (the wallet browser only
+ * loads HTTPS anyway), so this can never be pointed at plain-http or odd-port services.
+ * Residual: DNS is checked, then fetch resolves again, so a hostile name could rebind between
+ * the two; TLS bounds that to a host holding a valid certificate for the name.
  */
 import { lookup } from "node:dns/promises";
 import { clientIp, getRateStore } from "@/lib/rate-store";
@@ -60,6 +64,15 @@ export async function hostIsSafe(hostname: string, resolve: Resolver = dnsResolv
   }
 }
 
+/** A frame-check target: safe http(s) shape, narrowed to https with no explicit non-default port. */
+export function frameCheckUrl(input: string): string | null {
+  const safe = safeHttpUrl(input);
+  if (!safe) return null;
+  const url = new URL(safe);
+  // URL normalizes an explicit :443 away, so any port left here is non-default.
+  return url.protocol === "https:" && !url.port ? url.toString() : null;
+}
+
 const cache = new Map<string, { at: number; embeddable: boolean }>();
 
 export function resetFrameCheck(): void {
@@ -81,7 +94,7 @@ export async function handleFrameCheck(request: Request, deps: FrameCheckDeps = 
   const resolve = deps.resolve ?? dnsResolve;
   const now = (deps.now ?? Date.now)();
   const self = new URL(request.url);
-  const target = safeHttpUrl(self.searchParams.get("url") ?? "");
+  const target = frameCheckUrl(self.searchParams.get("url") ?? "");
   if (!target) return Response.json({ embeddable: false, error: "invalid url" }, { status: 400 });
   let url = new URL(target);
   if (!isPublicHost(url.hostname)) return Response.json({ embeddable: false, error: "host not allowed" }, { status: 400 });
@@ -103,7 +116,7 @@ export async function handleFrameCheck(request: Request, deps: FrameCheckDeps = 
       const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
       if (location) {
         if (hop >= FRAME_MAX_REDIRECTS) return Response.json({ embeddable: true, uncertain: true });
-        const next = safeHttpUrl(new URL(location, url).toString());
+        const next = frameCheckUrl(new URL(location, url).toString());
         if (!next) return Response.json({ embeddable: false, error: "host not allowed" }, { status: 400 });
         url = new URL(next);
         continue;
