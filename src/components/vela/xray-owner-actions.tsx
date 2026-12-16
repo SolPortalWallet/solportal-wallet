@@ -20,6 +20,8 @@ import { actionsFoundLamports, REVOKE_LIMIT_NOTE, type XrayAction } from "@/lib/
 import type { PreparedActions } from "@/lib/vela/xray-actions-client";
 import { truncateAddress } from "@/lib/vela/xray";
 import { SwipeToConfirm } from "@/components/vela/mainnet-ui";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
 
 function sol(lamports: number): string {
   const v = lamports / 1e9;
@@ -41,6 +43,7 @@ export function XrayOwnerConnect({
   const [wallets, setWallets] = useState<DetectedWallet[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const terms = useExternalTerms();
 
   useEffect(() => watchWallets(setWallets), []);
 
@@ -89,7 +92,11 @@ export function XrayOwnerConnect({
     <div className="xray-glass rounded-card p-4" aria-label="Connect this wallet">
       <p className="text-[15px] font-semibold">Connect this wallet to act on it</p>
       <p className="mt-0.5 text-sm text-muted">Revoke approvals, withdraw found stake or claim tickets. Your wallet asks you to approve every transaction.</p>
-      {wallets && wallets.length ? (
+      {terms.acked === null ? (
+        <p className="mt-3 text-xs text-muted">Looking for wallets…</p>
+      ) : terms.acked === false ? (
+        <ExternalTermsGate onAccept={terms.accept} />
+      ) : wallets && wallets.length ? (
         <ul className="mt-3 grid gap-2">
           {wallets.map((w) => (
             <li key={w.name}>

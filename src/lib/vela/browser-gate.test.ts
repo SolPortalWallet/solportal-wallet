@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DAPPS } from "./dapps.ts";
 import { DISCOVER_APPS } from "./discover.ts";
-import { bridgeAllowedForUrl, bridgeMessageFromFrame, isListedBrowserOrigin, liveLoadAllowed, loadWebBlocklist, planExternalOpen, selfSiteForUrl } from "./browser-gate.ts";
-import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk } from "../../../extension/src/shared/domain-risk.ts";
+import { bridgeAllowedForUrl, bridgeMessageFromFrame, isListedBrowserOrigin, LISTED_BROWSER_ORIGINS, liveLoadAllowed, loadWebBlocklist, planExternalOpen, selfSiteForUrl } from "./browser-gate.ts";
+import { EXPLORE_DAPPS, PERP_VENUES } from "./explore-dapps.ts";
+import { BRANDS, assessDomain, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk, registrableDomain } from "../../../extension/src/shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../../../extension/src/shared/blocklist-snapshot.ts";
 
 const memory = new Map<string, string>();
@@ -68,8 +69,8 @@ describe("browser gate: listed origins are exact, everything else stops first", 
     assert.equal(unknown.risk.level, "unknown");
     assert.deepEqual([unknown.canLoad, unknown.bridge], [true, true]);
 
-    const trusted = planExternalOpen("https://station.jup.ag");
-    assert.equal(trusted.kind === "gate" && trusted.risk.level, "trusted", "official is not the same as listed");
+    const unlisted = planExternalOpen("https://station.jup.ag");
+    assert.equal(unlisted.kind === "gate" && unlisted.risk.level, "warning", "on the official domain is not the same as a listed trusted origin");
 
     const puny = planExternalOpen("https://xn--jupter-6va.ag");
     assert.equal(puny.kind === "gate" && puny.risk.level, "warning");
@@ -296,7 +297,7 @@ describe("browser gate: SolPortal itself is self, never an iframe or a bridge (2
     assert.equal(planExternalOpen("https://user@app.solportalwallet.com/").kind, "reject");
     assert.equal(selfSiteForUrl("https://user@app.solportalwallet.com/"), null);
     const co = planExternalOpen("https://solportalwallet.co");
-    assert.equal(co.kind === "gate" && co.risk.level, "warning", "lookalike keeps its warning");
+    assert.equal(co.kind === "gate" && co.risk.level, "danger", "the exact domain label on another TLD is danger");
   });
 
   it("internal route only for a validated same-origin app path", () => {
@@ -331,5 +332,32 @@ describe("browser gate: SolPortal itself is self, never an iframe or a bridge (2
     assert.match(self, /openSafeHttpUrl\(self\.url\)/, "marketing opens top-level");
     assert.doesNotMatch(view, /listed addresses/);
     assert.match(view, /a listed dApp in SolPortal/);
+  });
+});
+
+describe("security doors: the shared trusted list covers every listed brand origin", () => {
+  it("every listed browser origin is not danger; every brand origin in any catalog is explicitly trusted", () => {
+    for (const origin of LISTED_BROWSER_ORIGINS) {
+      assert.notEqual(assessDomain(origin).level, "danger", origin);
+    }
+    const catalog = [
+      ...LISTED_BROWSER_ORIGINS,
+      ...EXPLORE_DAPPS.map((d) => new URL(d.url).origin),
+      ...PERP_VENUES.map((d) => new URL(d.url).origin),
+    ];
+    let checked = 0;
+    for (const origin of new Set(catalog)) {
+      const reg = registrableDomain(new URL(origin).hostname);
+      const brand = BRANDS.find((b) => b.domains.includes(reg));
+      if (!brand) continue;
+      checked++;
+      assert.ok(brand.origins.includes(origin), `${origin} must be on the shared ${brand.name} list`);
+      assert.equal(assessDomain(origin).level, "trusted", origin);
+    }
+    assert.ok(checked >= 15, `only ${checked} brand origins checked`);
+    // The real listed subdomains a naive subdomain ban would have broken.
+    for (const o of ["https://app.drift.trade", "https://app.kamino.finance", "https://app.meteora.ag", "https://play.staratlas.com", "https://www.tensor.trade", "https://app.marginfi.com", "https://app.sanctum.so", "https://stake.solblaze.org"]) {
+      assert.equal(assessDomain(o).level, "trusted", o);
+    }
   });
 });
