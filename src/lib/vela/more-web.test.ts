@@ -92,7 +92,7 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.match(card, /size-\[4\.5rem\]/); // 128/192px emblems at emblem size
     assert.match(card, /image\.failed/);
     assert.match(card, /col-span-2/); // long Incinerator title gets the wide card
-    for (const art of ["xray.webp", "tokencheck.webp", "survival-radar.svg", "wrapped.webp", "incinerator.webp"])
+    for (const art of ["xray-dragon.svg", "tokencheck.webp", "survival-radar.svg", "wrapped.webp", "incinerator.webp"])
       assert.ok(readFileSync(new URL(`../../../public/more-art/${art}`, import.meta.url)).length > 0, art);
   });
 

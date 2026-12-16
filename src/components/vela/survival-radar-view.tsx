@@ -5,7 +5,7 @@
  * Separate from Token Check: this page never grades one token and has no buy or swap action.
  * Original CSS/SVG only, dark engraved gold, reduced motion respected.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Copy, Download, Radar, Share2 } from "lucide-react";
 import { CoinGeckoAttribution } from "@/components/vela/token-check-ui";
 import {
@@ -42,12 +42,22 @@ const COHORT_ART: Record<SurvivalCohortId, string> = {
   month: "/token-check-art/pools.svg",
 };
 
-/** Original engraved art already in the repo. Decorative and fail-soft: data never depends on it. */
-function ArtBanner({ src, tall = false }: { src: string; tall?: boolean }) {
+/** Original engraved art already in the repo. Decorative and fail-soft: data never depends on it.
+ * The Radar hero adds a slow CSS sweep, pulse rings and blips over the dial; it is decoration,
+ * not a live-data claim, pauses offscreen, and stops for reduced motion (styles.css). */
+function ArtBanner({ src, tall = false, radar = false }: { src: string; tall?: boolean; radar?: boolean }) {
   const [failed, setFailed] = useState(false);
+  const [visible, setVisible] = useState(true);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!radar || !ref.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { threshold: 0.05 });
+    observer.observe(ref.current);
+    return () => observer.disconnect();
+  }, [radar]);
   if (failed) return null;
   return (
-    <div className="relative -mx-5 -mt-5 mb-5 overflow-hidden sm:-mx-6 sm:-mt-6" aria-hidden>
+    <div ref={ref} className="relative -mx-5 -mt-5 mb-5 overflow-hidden sm:-mx-6 sm:-mt-6" aria-hidden>
       <img
         src={src}
         alt=""
@@ -58,6 +68,18 @@ function ArtBanner({ src, tall = false }: { src: string; tall?: boolean }) {
         onError={() => setFailed(true)}
         className={`w-full object-cover object-center ${tall ? "aspect-[16/10] max-h-96" : "aspect-[16/7] max-h-56"}`}
       />
+      {radar ? (
+        <span className={`radar-motion ${visible ? "" : "radar-motion--paused"}`}>
+          <span className="radar-motion__dial">
+            <span className="radar-motion__sweep" />
+            <span className="radar-motion__ring" />
+            <span className="radar-motion__ring radar-motion__ring--2" />
+            <span className="radar-motion__blip" style={{ left: "68%", top: "30%" }} />
+            <span className="radar-motion__blip radar-motion__blip--2" style={{ left: "31%", top: "62%" }} />
+            <span className="radar-motion__blip radar-motion__blip--3" style={{ left: "61%", top: "74%" }} />
+          </span>
+        </span>
+      ) : null}
       <span className="absolute inset-0 bg-[linear-gradient(180deg,rgb(7_5_4/0.05),transparent_35%,rgb(10_8_6/0.78)_84%,rgb(10_8_6)_100%)]" />
       <span className="absolute inset-x-0 bottom-0 h-0.5 bg-accent/70" />
     </div>
@@ -418,7 +440,7 @@ export function SurvivalRadarView() {
 
       <main className="relative z-10 mx-auto w-full max-w-xl px-5 pb-16">
         <section className="tc-instrument mt-6 border-2 border-accent/70 p-5 text-center sm:mt-8 sm:p-6">
-          <ArtBanner src="/more-art/survival-radar.svg" tall />
+          <ArtBanner src="/more-art/survival-radar.svg" tall radar />
           <Logo className="mx-auto -mt-12 size-20 shadow-[0_0_36px_rgb(224_184_106/0.35)]" />
           <span className="inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/[0.07] px-3 py-1 text-xs font-medium text-accent">
             <Radar className="size-3.5" aria-hidden /> Solana launch survival · a labeled sample

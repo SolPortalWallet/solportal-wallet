@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Wallet X-ray flame medal: artwork geometry and the per-check ring layout (pure, unit-tested). */
 
-/** Medal artwork geometry, in the image's own pixels (public/brand/xray-medal.webp is 640x576). */
+/** Medal geometry in its own 640x576 box (the coin is drawn in xray-view; the share card keeps the webp). */
 export const MEDAL_W = 640;
 export const MEDAL_H = 576;
 export const MEDAL_CX = 320;
@@ -40,4 +40,26 @@ export function arcPath(start: number, end: number): string {
   const p1 = ringPoint(end);
   const large = end - start > 180 ? 1 : 0;
   return `M ${p0.x.toFixed(2)} ${p0.y.toFixed(2)} A ${CHECK_RING_R} ${CHECK_RING_R} 0 ${large} 1 ${p1.x.toFixed(2)} ${p1.y.toFixed(2)}`;
+}
+
+/**
+ * Engraved-gold coin tone per grade (Joe, 2026-12-15: the website gold medal, not teal-green).
+ * Gold never softens a bad grade: C/D/F stay warm warning colours and the letter stays exact.
+ */
+const MEDAL_GRADE_COLOR: Record<string, string> = {
+  "A+": "#f6dea2",
+  A: "#e8c37c",
+  B: "#e0b86a",
+  C: "#f0a34e",
+  D: "#ff8a4a",
+  F: "#ff6b4a",
+};
+
+export function medalGradeColor(grade: string): string {
+  return MEDAL_GRADE_COLOR[grade] ?? "#e0b86a";
+}
+
+/** The exact real score the medal counts to, rounded and kept inside the printed 0-100. */
+export function medalTarget(score: number): number {
+  return Number.isFinite(score) ? Math.max(0, Math.min(100, Math.round(score))) : 0;
 }
