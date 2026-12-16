@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { buildVerdict, crediblePoolSelection, creditedPools, estimatedPriceMovePct, firstPoolAt, tokenCheckCoverage, totalLiquidity, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
-import { coingeckoConfig, loadTokenCheck, parseMintCheck, parsePools, parseTime, parseTrades, resetTokenCheckCache, CoinGeckoError } from "@/lib/vela/token-check.server";
+import { coingeckoConfig, loadTokenCheck, parseInfo, parseMintCheck, parsePools, parseTime, parseTrades, resetTokenCheckCache, CoinGeckoError } from "@/lib/vela/token-check.server";
 import { handleTokenCheckRequest, resetTokenCheckLimits } from "@/lib/vela/token-check-api.server";
 
 import { base58Encode } from "@/lib/vela/crypto";
@@ -376,6 +376,20 @@ test("excluded and duplicate pools cannot supply price, FDV or market cap", () =
   assert.equal(out.marketCapUsd, 2_000_000);
   const none = parsePools({ data: [row(A(60), "5900000000", "100", "999", "999000000000")] }, MINT);
   assert.deepEqual([none.priceUsd, none.fdvUsd, none.marketCapUsd], [null, null, null]);
+});
+
+test("CoinGecko honeypot boolean answers are read, not discarded (BONK 2026-12-16)", () => {
+  const info = (v: unknown) => parseInfo({ data: { attributes: { is_honeypot: v } } }).isHoneypot;
+  assert.equal(info(false), "no");
+  assert.equal(info(true), "yes");
+  assert.equal(info("unknown"), "unknown");
+  assert.equal(info("no"), "no");
+  assert.equal(info("yes"), "yes");
+  for (const junk of [null, undefined, 0, 1, "false", "FALSE", {}, [], ""]) assert.equal(info(junk), null, String(junk));
+  // BONK shape: a real boolean false can earn Looks OK; unknown still blocks it, no relaxation.
+  assert.equal(buildVerdict(data({ isHoneypot: info(false) }), NOW).level, "ok");
+  assert.equal(buildVerdict(data({ isHoneypot: info("unknown") }), NOW).level, "careful");
+  assert.equal(buildVerdict(data({ isHoneypot: info(true) }), NOW).level, "high");
 });
 
 test("honeypot unknown and an unread mint each block unqualified Looks OK", () => {

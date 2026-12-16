@@ -105,7 +105,12 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   else if (!exactKnown && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
     controls = dim("controls", "Controls", "danger", d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on" : "Freeze on", "Someone still holds a powerful control.");
   else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint and freeze controls could not be read from Solana.");
-  else if (d.isHoneypot !== "no" && !officialUsdcHoneypotGap(d)) controls = dim("controls", "Controls", "unknown", "Honeypot unknown", "CoinGecko did not answer the honeypot check.");
+  else if (d.isHoneypot !== "no" && !officialUsdcHoneypotGap(d)) {
+    // RPC authorities did read (the unread branch is above): show that fact
+    // beside the missing honeypot answer, still unknown, never green.
+    const facts = d.mintAuthority === "no" && d.freezeAuthority === "no" ? "Mint + freeze off" : d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on, freeze off" : "Mint off, freeze on";
+    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. CoinGecko did not answer the honeypot check.`);
+  }
   else if (!d.mintCheck || d.mintCheck.unchecked.length)
     controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");
   else if (extensionWarn) controls = dim("controls", "Controls", "caution", extensionWarn.title, extensionWarn.detail);

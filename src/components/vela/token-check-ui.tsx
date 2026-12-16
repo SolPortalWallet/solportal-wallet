@@ -30,6 +30,7 @@ import { ShareVerdict, TokenCheckVisuals, TrapMapInstrument } from "@/components
 import { biggestPool } from "@/lib/vela/token-check";
 import { geckoPoolUrl, solscanAccountUrl, solscanTokenUrl } from "@/lib/vela/token-check-links";
 import { TC_LINK, TcChip, TcCopy, TcExt, tcScrollTo } from "@/components/vela/token-check-link";
+import { formatPriceUsd } from "@/lib/vela/format";
 
 // ---------- data hook ----------
 
@@ -285,12 +286,6 @@ function shortAddr(a: string): string {
   return a.length > 12 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a;
 }
 
-function priceText(p: number): string {
-  if (p >= 1) return `$${p.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
-  if (p >= 0.0001) return `$${p.toPrecision(4)}`;
-  return `$${p.toExponential(2)}`;
-}
-
 export function TokenCheckReport({ result, now = Date.now(), compact = false }: { result: TokenCheckResponse; now?: number; compact?: boolean }) {
   const { data, verdict } = result;
   const style = LEVEL_STYLE[verdict.level];
@@ -329,7 +324,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                 {data.symbol ? <TcExt href={tokenUrl} className={`max-w-full truncate font-semibold ${TC_LINK}`}>{data.symbol}</TcExt> : null}
                 <TcExt href={tokenUrl} className={TC_LINK} label="Mint address on Solscan">{shortAddr(data.address)}</TcExt>
                 <TcCopy value={data.address} label="mint address" />
-                {data.priceUsd !== null ? <TcExt href={tokenUrl} className={`tabular-nums ${TC_LINK}`} label="Price on Solscan">{priceText(data.priceUsd)}</TcExt> : null}
+                {data.priceUsd !== null ? <TcExt href={tokenUrl} className={`tabular-nums ${TC_LINK}`} label="Price on Solscan">{formatPriceUsd(data.priceUsd)}</TcExt> : null}
               </p>
             </div>
           </div>
