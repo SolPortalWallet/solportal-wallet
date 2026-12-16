@@ -9,6 +9,7 @@ const read = (name: string) => readFileSync(url(name), "utf8");
 const xray = read("./xray-view.tsx");
 const radar = read("./survival-radar-view.tsx");
 const styles = read("../../styles.css");
+const fire = read("./dragon-fire.tsx");
 
 describe("dragon X-ray and Radar motion", () => {
   it("uses one optimized dragon scene with fail-soft art and no invented progress", () => {
@@ -56,19 +57,33 @@ describe("dragon X-ray and Radar motion", () => {
     assert.match(scan, /setState\(\{ kind: "done", report: body \}\)/);
   });
 
-  it("one non-blocking burst only on a graded result, never errors or no-grade", () => {
-    assert.equal(xray.split('fire="burst"').length - 1, 1);
+  it("repeating breath only on a graded result, never errors or no-grade", () => {
+    assert.equal(xray.split('mode="burst"').length - 1, 1);
     const report = xray.slice(xray.indexOf("function Report("));
-    assert.match(report, /fire="burst"/);
+    assert.match(report, /<ResultDragon \/>/);
     const noGrade = xray.slice(xray.indexOf("function NoGradeReport"), xray.indexOf("function Report("));
-    assert.doesNotMatch(noGrade, /burst/);
-    // Absolute + pointer-events none: no layout shift, no tap stealing. Both = ends gone,
-    // so re-renders and scroll cannot replay it; only a remount (a new scan) can.
-    assert.match(xray, /className="absolute top-4 right-4 z-10 size-14"/);
-    assert.match(styles, /\.xray-icon-dragon__flame \{[^}]*position: absolute;[^}]*pointer-events: none;/s);
-    assert.match(styles, /animation: xray-icon-burst 1500ms[^;]*both;/);
-    assert.match(styles, /@keyframes xray-icon-burst \{[\s\S]*?100% \{[^}]*opacity: 0;/);
-    assert.doesNotMatch(styles, /xray-icon-burst[^;]*infinite/);
+    assert.doesNotMatch(noGrade, /ResultDragon|burst/);
+    // Joe: "it only does it once can it be repeating" — a breath cycle with a
+    // quiet pause, paused offscreen/hidden, never a constant flamethrower.
+    assert.match(fire, /BREATH_CYCLE_MS = 4200/);
+    assert.match(fire, /elapsed % BREATH_CYCLE_MS/);
+    assert.match(fire, /IntersectionObserver/);
+    assert.match(fire, /document\.hidden/);
+    assert.match(styles, /\.xray-dragon-fire-canvas \{[^}]*position: absolute;[^}]*pointer-events: none;/s);
+  });
+
+  it("fire is living particles from the measured snout, not a scaled sprite", () => {
+    // Snout measured on the art: icon 6%/50%, banner 505/1000 x 292/558.
+    // #306 pinned 16%/34%, between eye and snout, and read as an eye laser.
+    assert.match(xray, /originX=\{0\.505\} originY=\{0\.56\}/);
+    assert.doesNotMatch(xray, /xray-icon-dragon__flame/);
+    assert.doesNotMatch(styles, /xray-icon-burst|xray-icon-ember/);
+    assert.match(fire, /requestAnimationFrame/);
+    assert.match(fire, /particles\.push/);
+    assert.match(fire, /ember: boolean/);
+    assert.match(fire, /prefers-reduced-motion: reduce/);
+    // No timer drives the scan; the canvas only animates itself.
+    assert.doesNotMatch(fire, /setTimeout|setInterval|fetch/);
   });
 
   it("gold coin medal keeps the live grade and score, hardcodes neither", () => {
@@ -84,6 +99,6 @@ describe("dragon X-ray and Radar motion", () => {
 
   it("reduced motion gets a still icon with no flame at all", () => {
     const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce)"));
-    assert.match(reduced, /\.xray-icon-dragon__flame \{\s*display: none;/);
+    assert.match(reduced, /\.xray-dragon-fire-canvas \{\s*display: none;/);
   });
 });

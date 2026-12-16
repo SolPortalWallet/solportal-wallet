@@ -60,6 +60,7 @@ import {
   type MedalCheck,
 } from "@/components/vela/xray-medal";
 import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { DragonFireCanvas } from "@/components/vela/dragon-fire";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
 // A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
@@ -167,14 +168,12 @@ function Footer() {
 }
 
 /**
- * The rounded-square dragon icon itself, breathing the same fire sprite as loading (Joe, 2026-12-15).
- * "ember" is the small flame while the address field is focused; "burst" is one big, non-blocking
- * breath on mount of a graded result, then it is gone (animation forwards to opacity 0, so a
- * re-render or scroll never replays it; a new scan remounts the result and earns a new one).
- * Decorative only: absolute, pointer-events none, no timer anywhere near the request.
+ * The rounded-square dragon hero icon itself (Joe, 2026-12-15). While the address
+ * field is focused it breathes a small living ember from its snout — measured on
+ * the art at 6%/50% of the icon (the eye is at 14%/32%; #306 pinned between them
+ * and read as an eye laser). Decorative canvas only, no timer near the request.
  */
-function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember" | "burst"; className?: string; iconClassName?: string }) {
-  const [fireFailed, setFireFailed] = useState(false);
+function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember"; className?: string; iconClassName?: string }) {
   return (
     <span className={`xray-icon-dragon block ${className ?? ""}`} data-fire={fire}>
       <img
@@ -184,19 +183,37 @@ function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember"
         height={192}
         className={`relative size-full bg-[#070504] object-cover ${iconClassName ?? ""}`}
       />
-      {!fireFailed ? (
-        <img
-          src="/brand/xray-dragon-fire.svg"
-          alt=""
-          width={760}
-          height={281}
-          decoding="async"
-          onError={() => setFireFailed(true)}
-          className="xray-icon-dragon__flame"
-          aria-hidden
-        />
+      {fire === "ember" ? (
+        <DragonFireCanvas mode="ember" originX={0.547} originY={0.5} reach={0.72} className="top-[8%] -left-[95%] h-[84%] w-[185%]" />
       ) : null}
     </span>
+  );
+}
+
+/**
+ * Result dragon: the wide banner art, not a tiny corner icon, so the head is
+ * readable at phone width and the breath has the art's own dark left side to
+ * burn into — nothing crosses the medal, grade or wording. Snout measured at
+ * 505/1000 x 292/558 of the art; with this crop that lands at 50.5%/56% of the
+ * strip at every width. Breathes on a cycle with a pause between breaths.
+ */
+function ResultDragon() {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+  return (
+    <div className="relative -mx-6 -mt-6 mb-5 aspect-[5/2] overflow-hidden bg-[#070504]" aria-hidden>
+      <img
+        src="/banners/xray-dragon.svg"
+        alt=""
+        width={1000}
+        height={558}
+        decoding="async"
+        onError={() => setFailed(true)}
+        className="absolute inset-x-0 top-0 w-full -translate-y-[12%]"
+      />
+      <DragonFireCanvas mode="burst" originX={0.505} originY={0.56} reach={0.66} className="inset-0 size-full" />
+      <span className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0e0d0c] to-transparent" />
+    </div>
   );
 }
 
@@ -1048,14 +1065,10 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
         <div className="space-y-4 lg:sticky lg:top-20">
           <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center" data-landed={landed ? "true" : "false"}>
             <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg, transparent, ${color}aa, transparent)` }} aria-hidden />
+            {/* The hero is scrolled away by now, so the dragon guards the grade here and
+                breathes fire on a cycle, with a pause between breaths. */}
+            <ResultDragon />
             <p className="font-mono text-[13px] font-bold tracking-[0.2em] text-accent uppercase">Safety report card</p>
-            {/* The hero is scrolled away by now, so the same dragon icon lives here and breathes
-                one big burst as this graded result lands. Absolute: no layout shift, no taps. */}
-            <DragonIcon
-              fire="burst"
-              className="absolute top-4 right-4 z-10 size-14"
-              iconClassName="rounded-2xl shadow-[0_10px_28px_-8px_rgba(232,190,110,0.55)] ring-1 ring-accent/40"
-            />
             <div className="mt-4">
               <ScoreMedal score={score.score} color={color} grade={score.grade} checks={medalChecks} onLanded={onLanded} />
             </div>
