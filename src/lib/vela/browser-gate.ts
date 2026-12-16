@@ -198,3 +198,19 @@ export function webBlocklist(): Promise<string[]> {
   })();
   return webBlocklistLoad;
 }
+
+/**
+ * Framed-page chrome (audit A-M1): cross-origin code cannot read where an iframe went after
+ * it loaded, so SolPortal never claims a current host and never shows a lock for framed
+ * content. The chrome names only what SolPortal itself opened, and says pages can move.
+ * Display only — bridge eligibility stays the exact-origin checks above.
+ */
+export const FRAMED_PAGE_WARNING = "Pages can move after opening. Never type your recovery phrase here.";
+
+export function openedHostLabel(url: string): string {
+  try {
+    return `Opened: ${new URL(url).host}`;
+  } catch {
+    return `Opened: ${url}`;
+  }
+}

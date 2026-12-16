@@ -1,16 +1,20 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { buildVerdict, crediblePoolSelection, estimatedPriceMovePct, firstPoolAt, tokenCheckCoverage, totalLiquidity, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
+import { buildVerdict, crediblePoolSelection, creditedPools, estimatedPriceMovePct, firstPoolAt, tokenCheckCoverage, totalLiquidity, type TokenCheckData, type TokenCheckPool } from "@/lib/vela/token-check";
 import { coingeckoConfig, loadTokenCheck, parseMintCheck, parsePools, parseTime, parseTrades, resetTokenCheckCache, CoinGeckoError } from "@/lib/vela/token-check.server";
 import { handleTokenCheckRequest, resetTokenCheckLimits } from "@/lib/vela/token-check-api.server";
 
+import { base58Encode } from "@/lib/vela/crypto";
+const A = (n: number) => base58Encode(new Uint8Array(32).fill(n));
+const SOL = "So11111111111111111111111111111111111111112";
+const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const DAY = 86_400_000;
 
 function pool(over: Partial<TokenCheckPool> = {}): TokenCheckPool {
   return {
-    address: "Pool1111111111111111111111111111111111111111",
+    address: A(1),
     name: "TOK / SOL",
     dex: "Raydium",
     liquidityUsd: 2_000_000,
@@ -19,7 +23,7 @@ function pool(over: Partial<TokenCheckPool> = {}): TokenCheckPool {
     buys24h: 1000,
     sells24h: 900,
     priceChange24hPct: 2,
-    poolKind: "simple",
+    poolKind: "simple", namesCheckedMint: true, counterpartyMint: SOL,
     ...over,
   };
 }
@@ -73,10 +77,13 @@ test("fresh, thin, concentrated token with mint authority is high risk", () => {
   assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /\$500 buy could move the price/);
 });
 
-test("listed stablecoin with issuer controls is not flagged as danger", () => {
-  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", mintAuthority: "yes", freezeAuthority: "yes" }), NOW);
-  assert.equal(v.level, "ok");
-  assert.ok(v.reasons.some((r) => r.key === "mint" && r.severity === "info"));
+test("a CoinGecko coin id alone never downgrades controls; exact known mint does", () => {
+  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes" }), NOW);
+  assert.equal(v.level, "high", "coin id + symbol are not identity");
+  assert.ok(v.reasons.some((r) => r.key === "mint" && r.severity === "danger"));
+  assert.ok(v.reasons.some((r) => r.key === "freeze" && r.severity === "danger"));
+  const exact = buildVerdict(data({ address: USDC, coingeckoCoinId: null, mintAuthority: "yes", freezeAuthority: "yes" }), NOW);
+  assert.ok(exact.reasons.some((r) => r.key === "mint" && r.severity === "info"));
 });
 
 test("sell pressure and thin liquidity make it Be careful", () => {
@@ -110,7 +117,7 @@ test("parsePools flips buys/sells when the token is the quote side", () => {
     data: [
       {
         attributes: {
-          address: "P1",
+          address: A(11),
           name: "SOL / TOK",
           reserve_in_usd: "1000",
           pool_created_at: "2026-12-01T00:00:00Z",
@@ -119,7 +126,7 @@ test("parsePools flips buys/sells when the token is the quote side", () => {
           quote_token_price_usd: "0.5",
           base_token_price_usd: "200",
         },
-        relationships: { base_token: { data: { id: "solana_So11111111111111111111111111111111111111112" } }, dex: { data: { id: "raydium" } } },
+        relationships: { base_token: { data: { id: `solana_${SOL}` } }, quote_token: { data: { id: `solana_${MINT}` } }, dex: { data: { id: "raydium" } } },
       },
     ],
     included: [{ id: "raydium", type: "dex", attributes: { name: "Raydium" } }],
@@ -138,7 +145,7 @@ test("parsePools reads concentrated venue and both-token identity, never symbols
     relationships: { base_token: { data: { id: `solana_${other}` } }, quote_token: { data: { id: `solana_${usdc}` } }, dex: { data: { id: dex } } },
   });
   const out = parsePools({
-    data: [row("nbr", "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR", "raydium-clmm"), row("bonk", MINT, "orca"), row("plain", MINT, "raydium")],
+    data: [row(A(12), "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR", "raydium-clmm"), row(A(13), MINT, "orca"), row(A(14), MINT, "raydium")],
     included: [
       { id: "raydium-clmm", type: "dex", attributes: { name: "Raydium (CLMM)" } },
       { id: "orca", type: "dex", attributes: { name: "Orca" } },
@@ -150,9 +157,9 @@ test("parsePools reads concentrated venue and both-token identity, never symbols
   }, usdc);
   assert.deepEqual(out.pools.map((x) => [x.poolKind, x.bothTokensCoinGeckoListed]), [["concentrated", false], ["concentrated", true], ["simple", true]]);
   for (const dex of ["meteora", "byreal", "pancakeswap-v3-solana", "defituna", "meteora-dlmm-pro", "saros-dlmm"])
-    assert.equal(parsePools({ data: [row(dex, MINT, dex)] }, usdc).pools[0].poolKind, "concentrated", dex);
+    assert.equal(parsePools({ data: [row(A(15), MINT, dex)] }, usdc).pools[0].poolKind, "concentrated", dex);
   for (const dex of ["meteora-dbc", "manifest", "pump-fun", "brand-new-dex"])
-    assert.equal(parsePools({ data: [row(dex, MINT, dex)] }, usdc).pools[0].poolKind, "unknown", dex);
+    assert.equal(parsePools({ data: [row(A(15), MINT, dex)] }, usdc).pools[0].poolKind, "unknown", dex);
   assert.equal(out.pools[0].counterpartyMint, "GT4DBVswLM6HsmjrUqTq6CkMJyVN2SNPjdDU1VgXyNBR");
 });
 
@@ -217,12 +224,12 @@ test("loader degrades when plan-gated endpoints refuse, and demo skips paid endp
     fetchJson: async (url) => {
       asked.push(url);
       if (url.endsWith("/info")) return { data: { attributes: { symbol: "TOK", mint_authority: "no", freeze_authority: "no", holders: { count: 10, distribution_percentage: { top_10: "90" } } } } };
-      if (url.includes("/pools?")) return { data: [{ attributes: { address: "P1", name: "TOK / SOL", reserve_in_usd: "3000", pool_created_at: "2026-12-02T12:00:00Z", transactions: { h24: { buys: 1, sells: 1 } }, volume_usd: { h24: "100" } } }] };
+      if (url.includes("/pools?")) return { data: [{ attributes: { address: A(16), name: "TOK / SOL", reserve_in_usd: "3000", pool_created_at: "2026-12-02T12:00:00Z", transactions: { h24: { buys: 1, sells: 1 } }, volume_usd: { h24: "100" } }, relationships: { base_token: { data: { id: `solana_${MINT}` } }, quote_token: { data: { id: `solana_${SOL}` } } } }] };
       throw new CoinGeckoError(401, "nope");
     },
   });
   assert.ok(!asked.some((u) => u.includes("top_holders") || u.includes("/tokens/" + MINT + "/trades")));
-  assert.ok(asked.some((u) => u.includes("/pools/P1/trades")));
+  assert.ok(asked.some((u) => u.includes(`/pools/${A(16)}/trades`)));
   assert.equal(result.verdict.level, "high");
   assert.equal(result.sources.trades, false);
   assert.equal(result.attribution.text, "Data provided by CoinGecko");
@@ -260,16 +267,17 @@ test("parsePools keeps the whole page, so an older pool past the busiest few set
       volume_usd: { h24: "500000" },
       transactions: { h24: { buys: 1000, sells: 900 } },
     },
+    relationships: { base_token: { data: { id: `solana_${USDC}` } }, quote_token: { data: { id: `solana_${SOL}` } } },
   });
   const body = {
     data: [
-      ...Array.from({ length: 5 }, (_, i) => item(`New${i}`, "2026-11-27T12:00:00Z", "2000000")),
-      item("Old", "2023-12-03T12:00:00Z", "50000000"),
+      ...Array.from({ length: 5 }, (_, i) => item(A(20 + i), "2026-11-27T12:00:00Z", "2000000")),
+      item(A(30), "2023-12-03T12:00:00Z", "50000000"),
     ],
   };
-  const out = parsePools(body, MINT);
+  const out = parsePools(body, USDC);
   assert.equal(out.pools.length, 6);
-  const v = buildVerdict(data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: out.pools }), NOW);
+  const v = buildVerdict(data({ address: USDC, coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: out.pools }), NOW);
   assert.equal(v.level, "ok");
   const age = v.reasons.find((r) => r.key === "age")!;
   assert.equal(age.severity, "good");
@@ -278,7 +286,7 @@ test("parsePools keeps the whole page, so an older pool past the busiest few set
 
 test("deep listed token whose top pools are all recent is explained, not warned", () => {
   const v = buildVerdict(
-    data({ coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: [pool({ liquidityUsd: 5e8, volume24hUsd: 10_000_000, createdAt: NOW - 6 * DAY })] }),
+    data({ address: USDC, coingeckoCoinId: "usd-coin", symbol: "USDC", mintAuthority: "yes", freezeAuthority: "yes", pools: [pool({ liquidityUsd: 5e8, volume24hUsd: 10_000_000, createdAt: NOW - 6 * DAY })] }),
     NOW,
   );
   assert.equal(v.level, "ok");
@@ -318,17 +326,17 @@ function mintAccount(owner: string, extensions?: unknown) {
 }
 
 test("duplicate pool rows never add depth, and null-reserve pools supply no age or activity", () => {
-  const real = pool({ address: "P-real", liquidityUsd: 90_000, volume24hUsd: 5_000, createdAt: NOW - 10 * DAY });
+  const real = pool({ address: A(31), liquidityUsd: 90_000, volume24hUsd: 5_000, createdAt: NOW - 10 * DAY });
   const pools = [
     real,
     { ...real },
     { ...real, liquidityUsd: 5_000_000, volume24hUsd: 5_000_000 },
-    pool({ address: "P-empty-old", liquidityUsd: null, volume24hUsd: 9_000_000, buys24h: 99_000, sells24h: 0, createdAt: NOW - 3_650 * DAY }),
-    pool({ address: "P-zero", liquidityUsd: 0, volume24hUsd: 9_000_000, createdAt: NOW - 3_650 * DAY }),
+    pool({ address: A(32), liquidityUsd: null, volume24hUsd: 9_000_000, buys24h: 99_000, sells24h: 0, createdAt: NOW - 3_650 * DAY }),
+    pool({ address: A(33), liquidityUsd: 0, volume24hUsd: 9_000_000, createdAt: NOW - 3_650 * DAY }),
     pool({ address: "", liquidityUsd: 5_000_000, volume24hUsd: 5_000_000 }),
   ];
   const selection = crediblePoolSelection(pools);
-  assert.deepEqual(selection.credible.map((x) => x.address), ["P-real"]);
+  assert.deepEqual(selection.credible.map((x) => x.address), [A(31)]);
   assert.equal(selection.duplicates, 2);
   assert.equal(totalLiquidity(pools), 90_000);
   assert.equal(firstPoolAt(pools), NOW - 10 * DAY, "an old empty pool cannot make a young token old");
@@ -344,7 +352,7 @@ test("missing 24h activity in every reserve band is excluded, not Looks OK", () 
     assert.notEqual(buildVerdict(data({ pools }), NOW).level, "ok", String(liquidityUsd));
   }
   // Many sub-$100K activity-less rows cannot add up to deep liquidity either.
-  const many = Array.from({ length: 20 }, (_, i) => pool({ address: `P${i}`, liquidityUsd: 99_000, volume24hUsd: null, buys24h: null, sells24h: null }));
+  const many = Array.from({ length: 20 }, (_, i) => pool({ address: A(40 + i), liquidityUsd: 99_000, volume24hUsd: null, buys24h: null, sells24h: null }));
   assert.equal(totalLiquidity(many), null);
 });
 
@@ -355,18 +363,18 @@ test("excluded and duplicate pools cannot supply price, FDV or market cap", () =
       volume_usd: { h24: volume }, transactions: { h24: { buys: 100, sells: 90 } },
       base_token_price_usd: price, fdv_usd: fdv, market_cap_usd: fdv,
     },
-    relationships: { base_token: { data: { id: `solana_${MINT}` } } },
+    relationships: { base_token: { data: { id: `solana_${MINT}` } }, quote_token: { data: { id: `solana_${SOL}` } } },
   });
   const out = parsePools({ data: [
-    row("fake", "5900000000", "100", "999", "999000000000"),
-    row("empty", "", "9000000", "888", "888000000000"),
-    row("real", "200000", "20000", "1.25", "2000000"),
-    row("real", "200000", "20000", "777", "777000000000"),
+    row(A(60), "5900000000", "100", "999", "999000000000"),
+    row(A(61), "", "9000000", "888", "888000000000"),
+    row(A(62), "200000", "20000", "1.25", "2000000"),
+    row(A(62), "200000", "20000", "777", "777000000000"),
   ] }, MINT);
   assert.equal(out.priceUsd, 1.25);
   assert.equal(out.fdvUsd, 2_000_000);
   assert.equal(out.marketCapUsd, 2_000_000);
-  const none = parsePools({ data: [row("fake", "5900000000", "100", "999", "999000000000")] }, MINT);
+  const none = parsePools({ data: [row(A(60), "5900000000", "100", "999", "999000000000")] }, MINT);
   assert.deepEqual([none.priceUsd, none.fdvUsd, none.marketCapUsd], [null, null, null]);
 });
 
@@ -381,7 +389,7 @@ test("honeypot unknown and an unread mint each block unqualified Looks OK", () =
 });
 
 test("mint check: ordinary SPL passes, Token-2022 controls score, unknown extensions gate", () => {
-  assert.deepEqual(parseMintCheck(mintAccount(SPL)), { program: "spl-token", extensions: [], risks: [], unchecked: [] });
+  assert.deepEqual(parseMintCheck(mintAccount(SPL)), { program: "spl-token", extensions: [], risks: [], unchecked: [], mintAuthority: "no", freezeAuthority: "no" });
   assert.equal(buildVerdict(data({ mintCheck: parseMintCheck(mintAccount(SPL)) }), NOW).level, "ok", "ordinary SPL (JUP/USDC shape) is not broken");
   assert.equal(parseMintCheck(mintAccount("11111111111111111111111111111111")), null);
   assert.equal(parseMintCheck({ result: { value: null } }), null);
@@ -426,7 +434,7 @@ test("official USDC: exact mint only, missing honeypot field alone is not Be car
   // Fake USDC by symbol/name/CoinGecko id, and a case-changed mint, get nothing.
   for (const address of ["DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", "epjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"]) {
     const v = buildVerdict(usdc({ address }), NOW);
-    assert.equal(v.level, "careful", address);
+    assert.equal(v.level, "high", address, "coin id does not downgrade mint/freeze danger");
     assert.ok(v.reasons.some((r) => r.key === "coverage" && /honeypot check/.test(r.title)));
     assert.ok(!v.reasons.some((r) => r.key === "official-usdc"));
   }
@@ -442,4 +450,91 @@ test("official USDC: exact mint only, missing honeypot field alone is not Be car
   assert.equal(buildVerdict(usdc({ top10Pct: 80 }), NOW).level, "high");
   // Exact mint keeps issuer controls as info even if CoinGecko drops the coin id.
   assert.ok(!buildVerdict(usdc({ coingeckoCoinId: null }), NOW).reasons.some((r) => (r.key === "mint" || r.key === "freeze") && r.severity === "danger"));
+});
+
+// ---------- 2026-12-16 verdict honesty: credited depth + RPC controls ----------
+
+test("audit fixture: $500K paper pool and many sub-$100K unknown rows never carry Looks OK", () => {
+  for (const poolKind of ["simple", "unknown"] as const) {
+    const paper = pool({ poolKind, name: "TOK / USDC", counterpartyMint: A(70), counterpartyCoinGeckoListed: false,
+      liquidityUsd: 500_000, volume24hUsd: 1_001, buys24h: 20, sells24h: 18, createdAt: NOW - 30 * DAY });
+    const v = buildVerdict(data({ pools: [paper] }), NOW);
+    assert.notEqual(v.level, "ok", poolKind);
+    assert.equal(creditedPools([paper]).length, 0, "a USDC symbol in the pool name is not identity");
+    assert.ok(v.reasons.some((r) => r.key === "liquidity" && /not a known or listed coin, so we do not count it as proved depth/.test(r.detail)));
+    assert.ok(tokenCheckCoverage(data({ pools: [paper] })).missing.includes("pool liquidity"));
+  }
+  const many = Array.from({ length: 20 }, (_, i) => pool({ address: A(100 + i), counterpartyMint: A(70), liquidityUsd: 99_000, volume24hUsd: 5_000 }));
+  assert.equal(creditedPools(many).length, 0);
+  assert.notEqual(buildVerdict(data({ pools: many }), NOW).level, "ok", "unknown rows cannot sum around the gate");
+  // Unknown depth cannot dilute credited concentration or supply age/activity either.
+  const mixed = [pool({ liquidityUsd: 150_000, volume24hUsd: 5_000 }), pool({ address: A(121), counterpartyMint: A(70), liquidityUsd: 400_000, volume24hUsd: 50_000 })];
+  const mv = buildVerdict(data({ pools: mixed }), NOW);
+  assert.notEqual(mv.level, "ok");
+  assert.ok(mv.reasons.some((r) => r.key === "one-pool"));
+  const young = [pool({ liquidityUsd: 600_000, volume24hUsd: 5_000, createdAt: NOW - 2 * DAY }), pool({ address: A(122), counterpartyMint: A(70), liquidityUsd: 50_000, volume24hUsd: 50_000, createdAt: NOW - 400 * DAY })];
+  assert.ok(buildVerdict(data({ pools: young }), NOW).reasons.some((r) => r.key === "age" && r.severity === "danger"));
+});
+
+test("legitimate known and properly listed counterparties still pass", () => {
+  assert.equal(buildVerdict(data(), NOW).level, "ok", "exact SOL counterparty");
+  const listed = pool({ counterpartyMint: A(71), counterpartyCoinGeckoListed: true, liquidityUsd: 600_000, volume24hUsd: 5_000 });
+  assert.equal(buildVerdict(data({ pools: [listed] }), NOW).level, "ok", "exact listed counterparty mint");
+});
+
+test("pool relationships must name the exact mint; invalid pool address and spoofed listing excluded", () => {
+  const rel = (b?: string, q?: string) => ({ ...(b ? { base_token: { data: { id: `solana_${b}` } } } : {}), ...(q ? { quote_token: { data: { id: `solana_${q}` } } } : {}) });
+  const row = (address: string, relationships: unknown) => ({ attributes: { address, name: "TOK / USDC", reserve_in_usd: "500000", pool_created_at: "2025-01-01T00:00:00Z", volume_usd: { h24: "5000" }, transactions: { h24: { buys: 50, sells: 40 } }, base_token_price_usd: "9" }, relationships });
+  const cases: [string, unknown][] = [
+    ["missing both", {}], ["missing base", rel(undefined, SOL)], ["missing quote", rel(MINT)],
+    ["wrong mint", rel(A(72), SOL)], ["same both sides", rel(MINT, MINT)], ["suffix only", { base_token: { data: { id: `x_${MINT}` } }, quote_token: { data: { id: `solana_${SOL}` } } }],
+  ];
+  for (const [name, r] of cases) {
+    const out = parsePools({ data: [row(A(73), r)] }, MINT);
+    assert.equal(out.pools[0].namesCheckedMint, false, name);
+    assert.equal(crediblePoolSelection(out.pools).credible.length, 0, name);
+    assert.equal(out.priceUsd, null, name);
+  }
+  for (const bad of ["P1", "not-an-address", "0".repeat(44), ""]) {
+    const out = parsePools({ data: [row(bad, rel(MINT, SOL))] }, MINT);
+    assert.equal(crediblePoolSelection(out.pools).credible.length, 0, bad || "empty");
+  }
+  // Listed means the exact counterparty mint in a matching included row.
+  const other = A(74);
+  const good = parsePools({ data: [row(A(75), rel(MINT, other))], included: [{ id: `solana_${other}`, type: "token", attributes: { address: other, symbol: "WHATEVER", coingecko_coin_id: "some-coin" } }] }, MINT);
+  assert.equal(creditedPools(good.pools).length, 1);
+  for (const included of [
+    [{ id: `solana_${other}`, type: "token", attributes: { address: A(76), symbol: "USDC", coingecko_coin_id: "usd-coin" } }],
+    [{ id: `solana_${other}`, type: "token", attributes: { address: other, symbol: "USDC", coingecko_coin_id: null } }],
+    [],
+  ]) {
+    const out = parsePools({ data: [row(A(75), rel(MINT, other))], included }, MINT);
+    assert.equal(creditedPools(out.pools).length, 0, JSON.stringify(included));
+  }
+});
+
+test("RPC mint/freeze wins over CoinGecko; unread or malformed controls block the top verdict", async () => {
+  const withAuth = (mintAuthority: unknown, freezeAuthority: unknown) => ({ result: { value: { owner: SPL, data: { parsed: { type: "mint", info: { mintAuthority, freezeAuthority } } } } } });
+  assert.deepEqual([parseMintCheck(withAuth(A(80), A(81)))!.mintAuthority, parseMintCheck(withAuth(A(80), A(81)))!.freezeAuthority], ["yes", "yes"]);
+  for (const bad of [undefined, "yes", "no", 1, true, "not-an-address"]) {
+    assert.equal(parseMintCheck(withAuth(bad, null))!.mintAuthority, null, String(bad));
+  }
+  const load = async (mintRpc: () => Promise<unknown>) => {
+    resetTokenCheckCache();
+    return loadTokenCheck(MINT, { now: () => NOW, config: { plan: "demo", baseUrl: "https://cg.test/api/v3", headers: {} }, mintRpc,
+      fetchJson: async (url) => {
+        if (url.endsWith("/info")) return { data: { attributes: { symbol: "TOK", coingecko_coin_id: "tok", mint_authority: "no", freeze_authority: "no", is_honeypot: "no", gt_score: 75, holders: { count: 50000, distribution_percentage: { top_10: "25" } } } } };
+        if (url.includes("/pools?")) return { data: [{ attributes: { address: A(82), name: "TOK / SOL", reserve_in_usd: "2000000", pool_created_at: "2025-01-01T00:00:00Z", transactions: { h24: { buys: 1000, sells: 900 } }, volume_usd: { h24: "500000" } }, relationships: { base_token: { data: { id: `solana_${MINT}` } }, quote_token: { data: { id: `solana_${SOL}` } }, dex: { data: { id: "raydium" } } } }] };
+        throw new CoinGeckoError(401, "no trades");
+      } });
+  };
+  const chain = await load(async () => withAuth(A(80), A(81)));
+  assert.deepEqual([chain.data.mintAuthority, chain.data.freezeAuthority, chain.verdict.level], ["yes", "yes", "high"], "CoinGecko said off; chain wins");
+  const malformed = await load(async () => withAuth("no", null));
+  assert.equal(malformed.data.mintAuthority, null);
+  assert.notEqual(malformed.verdict.level, "ok");
+  assert.ok(malformed.verdict.reasons.some((r) => r.key === "controls-unread" && /could not be read from Solana/.test(r.title)));
+  const down = await load(async () => { throw new Error("rpc down"); });
+  assert.deepEqual([down.data.mintAuthority, down.data.freezeAuthority], [null, null], "no CoinGecko stand-in");
+  assert.notEqual(down.verdict.level, "ok");
 });

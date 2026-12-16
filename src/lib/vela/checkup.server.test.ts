@@ -14,6 +14,7 @@ import {
   handleCheckupToken,
   issueCheckupToken,
   newCheckupToken,
+  parseSnapshot,
   runWeeklyCheckup,
   setCheckupStore,
   startCheckup,
@@ -45,12 +46,14 @@ function report(address: string, over: Partial<XrayReport> = {}): XrayReport {
       deductions: { delegates: 0, spam: 0, empty: 0 },
     },
     partial: false,
+    safetyUnchecked: { spam: false, issuerControl: false },
     notes: [],
     tokenAccounts: 0,
     delegates: [],
     spam: [],
     empty: [],
     emptyRentSol: 0,
+    permanentDelegates: [],
     stats: {
       scannedTxs: 0,
       feeTxs: 0,
@@ -232,6 +235,8 @@ describe("weekly run", () => {
           spam: 0,
           empty: 0,
           emptyRentSol: 0,
+          permanentDelegates: 0,
+          safetyUnchecked: { spam: false, issuerControl: false },
           at: 0,
         },
       },
@@ -313,6 +318,8 @@ describe("weekly run", () => {
           spam: 0,
           empty: 0,
           emptyRentSol: 0,
+          permanentDelegates: 0,
+          safetyUnchecked: { spam: false, issuerControl: false },
           at: 0,
         },
       },
@@ -539,5 +546,58 @@ describe("Telegram /start chk_, /checkup, /stop", () => {
       .find((c) => c.url.endsWith("/setMyCommands"))!
       .body.commands.map((c: { command: string }) => c.command);
     assert.ok(cmds.includes("checkup") && cmds.includes("stop") && cmds.includes("start"));
+  });
+});
+
+describe("stored snapshot honesty", () => {
+  const raw = { kind: "wallet", grade: "A+", score: 100, delegates: 0, spam: 0, empty: 0, emptyRentSol: 0, at: 0 };
+
+  it("parseSnapshot keeps only well-formed issuer / unchecked facts", () => {
+    const good = parseSnapshot({ ...raw, grade: "A", permanentDelegates: 2, safetyUnchecked: { spam: true, issuerControl: false } })!;
+    assert.equal(good.permanentDelegates, 2);
+    assert.deepEqual(good.safetyUnchecked, { spam: true, issuerControl: false });
+    for (const bad of [
+      raw, // saved before the fields existed
+      { ...raw, permanentDelegates: -1, safetyUnchecked: { spam: false, issuerControl: false } },
+      { ...raw, permanentDelegates: 0.5, safetyUnchecked: { spam: "no", issuerControl: false } },
+      { ...raw, permanentDelegates: "0", safetyUnchecked: { spam: false } },
+    ]) {
+      const parsed = parseSnapshot(bad)!;
+      assert.ok(parsed.permanentDelegates === undefined || parsed.safetyUnchecked === undefined, JSON.stringify(bad));
+    }
+    assert.equal(parseSnapshot(raw)!.permanentDelegates, undefined);
+    assert.equal(parseSnapshot(raw)!.safetyUnchecked, undefined);
+    // Malformed counts/score/rent drop the snapshot instead of reading as a clean zero.
+    for (const bad of [
+      { ...raw, delegates: -1 },
+      { ...raw, spam: 0.5 },
+      { ...raw, empty: "0" },
+      { ...raw, delegates: undefined },
+      { ...raw, score: 101 },
+      { ...raw, score: Number.NaN },
+      { ...raw, emptyRentSol: -1 },
+    ]) assert.equal(parseSnapshot(bad), null, JSON.stringify(bad));
+  });
+
+  it("/checkup never shows an old saved snapshot as an all-clear", async () => {
+    await store.putWallets(42, [{ address: A1, addedAt: 0, lastScanAt: 0, last: parseSnapshot(raw) }]);
+    const [out] = await checkupNow(42, store);
+    assert.match(out!.text, /Grade A \(Partly Checked\)/);
+    assert.match(out!.text, /couldn't be fully verified, so this is not an all-clear\./);
+    assert.doesNotMatch(out!.text, /All clear|checks are clear|Clean Machine|Spotless|A\+/);
+  });
+
+  it("a weekly scan with issuer control is sent and saved as a finding, not clean", async () => {
+    await store.putWallets(42, [{ address: A1, addedAt: 0, lastScanAt: 0, last: null }]);
+    const { sent, send } = sender();
+    const issuer = report(A1, {
+      score: { score: 100, grade: "A", title: "Issuer Control Found", deductions: { delegates: 0, spam: 0, empty: 0 } },
+      safetyUnchecked: { spam: false, issuerControl: false },
+      permanentDelegates: [{ account: "a", mint: "m", symbol: null, delegate: "d" }],
+    });
+    await runWeeklyCheckup({ store, send, now: () => T0, scan: async () => issuer });
+    assert.match(sent[0]!.text, /Grade A \(Issuer Control Found\)[\s\S]*Issuer control found/);
+    assert.doesNotMatch(sent[0]!.text, /All clear|Clean Machine|Spotless/);
+    assert.equal((await store.getWallets(42))[0]!.last?.permanentDelegates, 1);
   });
 });

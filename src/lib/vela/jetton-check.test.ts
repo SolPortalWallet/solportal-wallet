@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe,it } from "node:test"; import assert from "node:assert/strict";
 import { Address } from "@ton/core";
-import { formatJettonSupply,jettonVerdict,parseJettonHolders,parseJettonMaster,parseJettonPools } from "./jetton-check.ts";
+import { formatJettonSupply,JETTON_NO_FLAGS_SUBTITLE,JETTON_VERDICT_LABEL,jettonVerdict,parseJettonHolders,parseJettonMaster,parseJettonPools } from "./jetton-check.ts";
 import { USDT_MASTER } from "./ton-jetton.ts"; import { tonAddressIdentity } from "./ton-parse.ts";
 const addr=(n:number)=>new Address(0,Buffer.alloc(32,n)).toString(); const M=addr(7),id=tonAddressIdentity(M)!;
 // One GeckoTerminal pool row with proven identity by default: this master as base,
@@ -24,7 +24,7 @@ describe("Jetton Check",()=>{
   const rows=[600,100].map((b,i)=>({jetton:id,owner:addr(i+1),balance:String(b)}));
   assert.equal(parseJettonHolders({jetton_wallets:rows},M,"1000")?.top10Pct,70);
   assert.equal(parseJettonHolders({jetton_wallets:[...rows].reverse()},M,"1000")?.top10Pct,null);});
- it("fake pools excluded and missing data never looks ok",()=>{
+ it("fake pools excluded and missing data never reaches the top label",()=>{
   const p=parseJettonPools({data:[poolRow(),poolRow({address:addr(21),reserve_in_usd:"5000000000",volume_usd:{h24:"1"}})]},M)!;
   assert.equal(p.pools.length,1);assert.equal(p.excluded,1);
   const v=jettonVerdict({master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:null,pools:p.pools,excludedPools:1,...tokenPools,at:Date.parse("2026-12-11")});
@@ -33,7 +33,7 @@ describe("Jetton Check",()=>{
   const pool={address:"p",name:"USDT / TON",dex:"Ston.fi",liquidityUsd:11995255,volume24hUsd:1269561,createdAt:Date.parse("2024-04-19")};
   const usdt={master:USDT_MASTER,name:"Tether USD",symbol:"USDT",decimals:6,totalSupplyUnits:"14299760025100000",mintable:true,admin:addr(8),adminKnown:true,indexerScam:false,officialPinned:true,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:81.42},pools:[pool],excludedPools:0,...tokenPools,at:Date.parse("2026-12-11")};
   const ok=jettonVerdict(usdt);
-  assert.equal(ok.verdict,"looks-ok");
+  assert.equal(ok.verdict,"no-indexer-flags");
   assert.ok(ok.reasons.some(r=>r.includes("81.42%")&&r.includes("context, not scored by itself")));
   assert.equal(jettonVerdict({...usdt,indexerScam:true}).verdict,"high-risk");
   assert.equal(jettonVerdict({...usdt,holders:null}).verdict,"unknown");
@@ -82,11 +82,11 @@ describe("Jetton Check",()=>{
   assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"500000",volume_usd:{h24:"50"},transactions:{h24:{buys:1,sells:0}}})]},M)!.pools.length,0);
   assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"0"})]},M)!.pools.length,0);
   assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"12000000",volume_usd:{h24:"1200000"}})]},M)!.pools.length,1,"deep active pool stays");});
- it("admin present scores, and Looks OK always carries the indexer-only label (M-A2)",()=>{
+ it("admin present scores, and No indexer flags always carries the indexer-only label (M-A2)",()=>{
   const pools=parseJettonPools({data:[poolRow({reserve_in_usd:"500000",volume_usd:{h24:"50000"}})]},M)!.pools;
   const base={master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:20},pools,excludedPools:0,...tokenPools,at:Date.parse("2026-12-11")};
   const ok=jettonVerdict(base);
-  assert.equal(ok.verdict,"looks-ok");
+  assert.equal(ok.verdict,"no-indexer-flags");
   assert.ok(ok.reasons.some(r=>r.includes("Indexer data only")&&r.includes("contract code unchecked")));
   const admin=jettonVerdict({...base,admin:addr(8)});
   assert.equal(admin.verdict,"risky","admin + non-mintable is not nothing");
@@ -97,18 +97,18 @@ describe("Jetton Check",()=>{
   assert.equal(zero.verdict,"risky");
   assert.ok(zero.reasons.some(r=>r.includes("zero address as admin (not addr_none)")));
   assert.ok(!zero.reasons.some(r=>r.includes("An admin can mint")));});
- it("official USDT phone case still Looks OK through the real pool parser, fake identity does not",()=>{
+ it("official USDT phone case still No indexer flags through the real pool parser, fake identity does not",()=>{
   const row=poolRow({name:"USDT / TON",reserve_in_usd:"11995255",volume_usd:{h24:"1269561"},pool_created_at:"2024-04-19T00:00:00Z"},undefined,USDT_MASTER);
   const parsed=parseJettonPools({data:[row]},USDT_MASTER)!;
   assert.equal(parsed.pools.length,1);
   const usdt={master:USDT_MASTER,name:"Tether USD",symbol:"USDT",decimals:6,totalSupplyUnits:"14299760025100000",mintable:true,admin:addr(8),adminKnown:true,indexerScam:false,officialPinned:true,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:81.42},pools:parsed.pools,excludedPools:parsed.excluded,...tokenPools,at:Date.parse("2026-12-11")};
   const ok=jettonVerdict(usdt);
-  assert.equal(ok.verdict,"looks-ok");
+  assert.equal(ok.verdict,"no-indexer-flags");
   assert.ok(ok.reasons.some(r=>r.includes("Indexer data only")));
   // No USDT exemption for pool identity or reserve floors.
   assert.equal(parseJettonPools({data:[poolRow({}, {}, USDT_MASTER)]},USDT_MASTER)!.pools.length,0);
   assert.equal(parseJettonPools({data:[poolRow({reserve_in_usd:"900000000",volume_usd:{h24:"101"}},undefined,USDT_MASTER)]},USDT_MASTER)!.pools.length,0);});
- it("pinned-pool-only: other pools and age unknown, never Looks OK, thin and stale said plainly",()=>{
+ it("pinned-pool-only: other pools and age unknown, never No indexer flags, thin and stale said plainly",()=>{
   const pool={address:addr(20),name:"X / GRAM",dex:"STON.fi",liquidityUsd:500000,volume24hUsd:50000,createdAt:null};
   const base={master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:20},pools:[pool],excludedPools:0,poolScope:"pinned-pool-only" as const,poolDataAt:Date.parse("2026-12-11T12:00:00Z"),poolDataStale:false,at:Date.parse("2026-12-11T13:00:00Z")};
   // Deep and active, but one pin is not the pool list.
@@ -122,6 +122,20 @@ describe("Jetton Check",()=>{
   assert.equal(jettonVerdict({...base,pools:[{...pool,liquidityUsd:500,volume24hUsd:1310}]}).verdict,"high-risk");
   const stale=jettonVerdict({...base,poolDataStale:true});
   assert.ok(stale.reasons.some(r=>r.includes("stale last-good data from 2026-12-11T12:00:00.000Z")&&r.includes("not a live reading")));
-  // The same deep pool through the token-pool list, age known, can look ok.
-  assert.equal(jettonVerdict({...base,...tokenPools,pools:[{...pool,createdAt:Date.parse("2025-01-01")}]}).verdict,"looks-ok");});
+  // The same deep pool through the token-pool list, age known, can reach the top label.
+  assert.equal(jettonVerdict({...base,...tokenPools,pools:[{...pool,createdAt:Date.parse("2025-01-01")}]}).verdict,"no-indexer-flags");});
+ it("audit fixture is at most No indexer flags, with the contract-unchecked subtitle everywhere in the result",()=>{
+  const at=Date.parse("2026-12-11T12:00:00Z");
+  const v=jettonVerdict({master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,
+   holders:{sampled:100,atLeast:true,top10Pct:49},pools:[{address:addr(20),name:"X / TON",dex:null,liquidityUsd:10000,volume24hUsd:100,createdAt:at-7*86400000}],excludedPools:0,...tokenPools,at});
+  assert.equal(v.verdict,"no-indexer-flags");
+  assert.equal(v.verdictLabel,"No indexer flags");
+  assert.equal(v.verdictSubtitle,JETTON_NO_FLAGS_SUBTITLE);
+  assert.equal(JETTON_NO_FLAGS_SUBTITLE,"Pool and holder data only. SolPortal has not read this jetton's contract code.");
+  assert.ok(!JSON.stringify(v).includes("Looks OK")&&!Object.values(JETTON_VERDICT_LABEL).includes("Looks OK"));
+  assert.ok(v.reasons.some(r=>r.includes("has not read this jetton's contract code")));
+  // Copycat / mintable keep their honest states and carry no top subtitle.
+  const base={master:M,name:"X",symbol:"X",decimals:9,totalSupplyUnits:"1000",mintable:false,admin:null,adminKnown:true,indexerScam:false,officialPinned:false,copycatWarning:false,holders:{sampled:100,atLeast:true,top10Pct:20},pools:[{address:addr(20),name:"X",dex:null,liquidityUsd:500000,volume24hUsd:50000,createdAt:Date.parse("2025-01-01")}],excludedPools:0,...tokenPools,at};
+  assert.deepEqual([jettonVerdict({...base,copycatWarning:true}).verdict,jettonVerdict({...base,copycatWarning:true}).verdictSubtitle],["high-risk",null]);
+  assert.equal(jettonVerdict({...base,mintable:true,admin:addr(8)}).verdict,"risky");});
 });

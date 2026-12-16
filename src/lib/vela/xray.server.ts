@@ -40,6 +40,7 @@ import {
   parseMarinadeTickets,
   parsePermanentDelegates,
   parseStakeProgramAccounts,
+  permanentDelegateCount,
   permanentDelegateRows,
   withdrawableStakeSol,
   type XrayPermanentDelegate,
@@ -314,7 +315,7 @@ async function mintInfo(
   tradedMints: string[],
   deps: XrayDeps,
   budget: Budget,
-): Promise<{ map: Map<string, MintInfo>; notes: string[] }> {
+): Promise<{ map: Map<string, MintInfo>; notes: string[]; unchecked: boolean }> {
   const notes: string[] = [];
   const nonEmpty = [...new Set(accounts.filter((a) => a.rawAmount !== "0").map((a) => a.mint))];
   // Traded mints first (at most ~100 txs' worth, for the most-traded symbol), then held (spam checks), then empty.
@@ -332,12 +333,14 @@ async function mintInfo(
 
   const priceCandidates = nonEmpty.filter((mint) => analyzedSet.has(mint));
   let metaCut = false;
+  let metaFailed = 0;
   let priceCut = false;
   let priceFailed = 0;
 
   const priceLookup = async (mints: string[]): Promise<Set<string>> => {
     const priced = new Set<string>();
     await mapPool(chunks(mints, PRICE_CHUNK), PRICE_CONCURRENCY, async (part) => {
+      let cut = false;
       for (let attempt = 0; attempt < 2; attempt += 1) {
         try {
           const quotes = await budget.call(PRICE_TIMEOUT_MS, (ms) => deps.prices(part, ms));
@@ -346,6 +349,7 @@ async function mintInfo(
         } catch (error) {
           if (error instanceof BudgetError) {
             priceCut = true;
+            cut = true;
             break;
           }
           if (attempt === 0 && budget.left() > PRICE_RETRY_DELAY_MS + 1_000) await sleep(PRICE_RETRY_DELAY_MS);
@@ -353,7 +357,7 @@ async function mintInfo(
         }
       }
       // Price lookups failing must not flag tokens as spam: count them as priced and say so in the notes.
-      priceFailed += part.length;
+      if (!cut) priceFailed += part.length;
       for (const mint of part) priced.add(mint);
     });
     return priced;
@@ -368,7 +372,8 @@ async function mintInfo(
       applyAssets(rpc, map);
     } catch (error) {
       if (error instanceof BudgetError) metaCut = true;
-      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default.
+      else metaFailed += ids.length;
+      // Without metadata we stay conservative: unknown stays unknown, not spam-by-default, and never clean.
       for (const id of ids) {
         const row = map.get(id);
         if (row && !row.known) row.hasMetadata = true;
@@ -389,8 +394,10 @@ async function mintInfo(
     if (row) row.priced = true;
   }
   if (metaCut || priceCut) notes.push("Ran out of time looking up some token metadata or prices, so those tokens weren't checked for spam.");
-  else if (priceFailed) notes.push(`Couldn't reach the price service, so ${priceFailed.toLocaleString("en-US")} unlisted token${priceFailed === 1 ? " wasn't" : "s weren't"} checked for spam.`);
-  return { map, notes };
+  if (metaFailed) notes.push(`Couldn't read metadata for ${metaFailed.toLocaleString("en-US")} token mint${metaFailed === 1 ? "" : "s"}, so those tokens weren't checked for spam.`);
+  if (priceFailed) notes.push(`Couldn't reach the price service, so ${priceFailed.toLocaleString("en-US")} unlisted token${priceFailed === 1 ? " wasn't" : "s weren't"} checked for spam.`);
+  // Cap, budget/time and service errors are all the same verdict fact: spam was not fully checked.
+  return { map, notes, unchecked: skipped.length > 0 || metaCut || priceCut || metaFailed > 0 || priceFailed > 0 };
 }
 
 /** The Clock sysvar (epoch, unix time, epoch start time) in one getAccountInfo. Null on failure. */
@@ -481,6 +488,11 @@ async function permanentDelegateScan(accounts: XrayTokenAccount[], deps: XrayDep
         deps.rpc("getMultipleAccounts", [part, { encoding: "jsonParsed", commitment: "confirmed" }], ms),
       );
       if (rpcError(rpc)) throw new Error("rpc error");
+      // A short or unparsed answer is unchecked, not "no issuer control".
+      const values = asArray(asRecord(asRecord(rpc)?.result)?.value);
+      if (values.length !== part.length || values.some((item) => !asRecord(asRecord(asRecord(asRecord(item)?.data)?.parsed)?.info))) {
+        throw new Error("mint accounts unread");
+      }
       for (const [mint, delegate] of parsePermanentDelegates(rpc, part)) map.set(mint, delegate);
     } catch {
       cut = true;
@@ -561,7 +573,7 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   }
 
   const tradedMints = txs.flatMap((tx) => tx?.mintsTouched ?? []);
-  const [{ map: mints, notes: mintNotes }, permanent, stake, tickets] = await Promise.all([
+  const [{ map: mints, notes: mintNotes, unchecked: spamUnchecked }, permanent, stake, tickets] = await Promise.all([
     mintInfo(accounts, tradedMints, deps, budget),
     permanentDelegateScan(accounts, deps, budget),
     stakeP,
@@ -580,7 +592,14 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
   const stakeAccounts = stake?.rows ?? [];
   const unstakeTickets = tickets?.rows ?? [];
   const stats = computeStats({ address, signatures: sigs, signatureLimit: XRAY_SIGNATURE_LIMIT, txs, symbols });
-  const score = gradeWallet({ delegates: delegates.length, spam: spam.length, empty: empty.length });
+  const safetyUnchecked = { spam: spamUnchecked, issuerControl: permanent.cut };
+  const score = gradeWallet({
+    delegates: delegates.length,
+    spam: spam.length,
+    empty: empty.length,
+    permanentDelegates: permanentDelegateCount(permanentDelegates),
+    partial: safetyUnchecked.spam || safetyUnchecked.issuerControl,
+  });
 
   return {
     kind: "report",
@@ -589,13 +608,14 @@ export async function buildXray(address: string, deps: XrayDeps = defaultDeps, o
       kind: "wallet",
       score,
       partial: notes.length > 0,
+      safetyUnchecked,
       notes,
       tokenAccounts: accounts.length,
       delegates,
       spam,
       empty,
       emptyRentSol: empty.reduce((sum, row) => sum + row.rentSol, 0),
-      // Found money and issuer powers are shown, never graded: the score above is unchanged by them.
+      // Found money is never graded. Issuer powers are: a permanent delegate caps the grade above.
       stakeAccounts,
       withdrawableStakeSol: withdrawableStakeSol(stakeAccounts),
       unstakeTickets,

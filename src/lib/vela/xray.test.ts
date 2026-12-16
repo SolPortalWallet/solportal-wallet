@@ -14,6 +14,9 @@ import {
   displayScore,
   gradeFor,
   gradeWallet,
+  permanentDelegateCount,
+  permanentDelegateFinding,
+  xraySafetyPartial,
   parseTransaction,
   parseXrayTokenAccounts,
   spamNameReason,
@@ -69,6 +72,38 @@ describe("gradeWallet", () => {
     assert.equal(displayScore(stale, 1).score, 98);
     const clean = gradeWallet({ delegates: 0, spam: 0, empty: 0 });
     assert.equal(displayScore(clean, 0), clean);
+  });
+  it("a permanent delegate with otherwise zero counts is graded: never A+ or Spotless", () => {
+    const r = gradeWallet({ delegates: 0, spam: 0, empty: 0, permanentDelegates: 1 });
+    assert.equal(r.score, 100, "no invented deduction");
+    assert.equal(r.grade, "A");
+    assert.equal(r.title, "Issuer Control Found");
+    assert.equal(
+      permanentDelegateFinding(1),
+      "Issuer control found — one token lets its issuer move or burn that balance. This does not give them your whole wallet.",
+    );
+    assert.match(permanentDelegateFinding(3) ?? "", /3 tokens let their issuers/);
+    assert.equal(permanentDelegateFinding(0), null);
+    assert.equal(
+      permanentDelegateCount([
+        { account: "a", mint: "m", symbol: null, delegate: "d" },
+        { account: "b", mint: "m", symbol: null, delegate: "d" },
+        { account: "c", mint: "n", symbol: null, delegate: "d" },
+      ]),
+      2,
+      "duplicate accounts for one mint are one token",
+    );
+  });
+  it("an unfinished safety check blocks A+; a complete clean wallet still earns it", () => {
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, partial: true }).grade, "A");
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, partial: true }).title, "Partly Checked");
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, permanentDelegates: 1, partial: true }).grade, "A");
+    assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, permanentDelegates: 0, partial: false }).grade, "A+");
+    assert.equal(displayScore(gradeWallet({ delegates: 0, spam: 0, empty: 0 }), 0, true).grade, "A");
+    // Stake/history cuts are not safety checks; a pre-field cached report fails closed from `partial`.
+    assert.equal(xraySafetyPartial({ partial: true, safetyUnchecked: { spam: false, issuerControl: false } }), false);
+    assert.equal(xraySafetyPartial({ partial: true }), true);
+    assert.equal(xraySafetyPartial({ partial: false }), false);
   });
   it("ignores bad counts", () => {
     assert.equal(gradeWallet({ delegates: -2, spam: Number.NaN, empty: 0 }).score, 100);

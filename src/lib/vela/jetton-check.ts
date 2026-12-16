@@ -9,7 +9,7 @@ export type JettonPool = { address: string; name: string | null; dex: string | n
 /** "token-pools" is GeckoTerminal's usable token-pool list (empty included);
  *  "pinned-pool-only" is the exact local Market pin standing in when that list
  *  was unusable — other pools and pool age stay unknown, so it can never
- *  read Looks OK. Null when no pool data survived at all. */
+ *  reach the top indexer label. Null when no pool data survived at all. */
 export type JettonPoolScope = "token-pools" | "pinned-pool-only" | null;
 export type JettonCheck = {
   master: string; name: string | null; symbol: string | null; decimals: number | null;
@@ -18,7 +18,15 @@ export type JettonCheck = {
   holders: { sampled: number; atLeast: boolean; top10Pct: number | null } | null;
   pools: JettonPool[] | null; excludedPools: number;
   poolScope: JettonPoolScope; poolDataAt: number | null; poolDataStale: boolean;
-  verdict: "looks-ok" | "risky" | "high-risk" | "unknown"; reasons: string[]; unknowns: string[]; at: number;
+  verdict: "no-indexer-flags" | "risky" | "high-risk" | "unknown";
+  /** Label and (for the top result) contract-unchecked subtitle travel in the
+   *  API itself, so no rendered, share or aria consumer can revive a stronger claim. */
+  verdictLabel: string; verdictSubtitle: string | null;
+  reasons: string[]; unknowns: string[]; at: number;
+};
+export const JETTON_NO_FLAGS_SUBTITLE = "Pool and holder data only. SolPortal has not read this jetton's contract code.";
+export const JETTON_VERDICT_LABEL: Record<JettonCheck["verdict"], string> = {
+  "no-indexer-flags": "No indexer flags", risky: "Risky", "high-risk": "High risk", unknown: "Not enough data",
 };
 const rec=(v:unknown)=>v&&typeof v==="object"?v as Record<string,unknown>:null;
 const num=(v:unknown)=>{const n=typeof v==="string"||typeof v==="number"?Number(v):NaN;return Number.isFinite(n)?n:null};
@@ -111,7 +119,7 @@ export function formatJettonSupply(units:string|null,decimals:number|null):strin
   return frac?`${whole}.${frac}`:whole;
 }
 
-export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">){
+export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"verdictLabel"|"verdictSubtitle"|"reasons"|"unknowns">){
   const reasons:string[]=[],unknowns:string[]=[]; let level=0;
   const risk=(n:number,s:string)=>{level=Math.max(level,n);reasons.push(s)};
   if(x.indexerScam)risk(2,"Toncenter's indexer flags this master as scam.");
@@ -133,7 +141,7 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
   if(!x.holders||x.holders.top10Pct===null)unknowns.push("Top-holder share");
   // Pinned official USDT only: issuer/exchange/pool concentration is expected,
   // so it is context, never a risk level by itself. Scam flag, missing core
-  // data and pool/liquidity/volume/age checks below still gate "Looks OK".
+  // data and pool/liquidity/volume/age checks below still gate the top indexer label.
   else if(x.officialPinned&&x.holders.top10Pct>=50)reasons.push(`Top 10 wallets hold ${x.holders.top10Pct}% of supply. For pinned official USDT that is shown as context, not scored by itself: pools, exchanges and the issuer can be among them.`);
   else if(x.holders.top10Pct>=80)risk(2,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
   else if(x.holders.top10Pct>=50)risk(1,`Top 10 wallets hold ${x.holders.top10Pct}% of supply. Pools and exchanges can be among them.`);
@@ -156,6 +164,7 @@ export function jettonVerdict(x:Omit<JettonCheck,"verdict"|"reasons"|"unknowns">
       if(!Number.isFinite(oldest))unknowns.push("Pool age"); else if(x.at-oldest<7*86400000)risk(1,"The oldest pool retained after the reserve filter is under 7 days old.");}}
   if(x.excludedPools)reasons.push(`${x.excludedPools} pool row(s) were excluded by the identity or reserve filter.`);
   // Wherever the verdict travels, its limit travels with it (M-A2).
-  reasons.push("Indexer data only: Toncenter and GeckoTerminal rows, with the contract code unchecked (no code hash, upgrade, blacklist or custom-logic check). Looks OK means those rows raised no flag, not that the contract behaves like a standard jetton.");
-  return {verdict:(level===2?"high-risk":level===1?"risky":unknowns.length?"unknown":"looks-ok") as JettonCheck["verdict"],reasons,unknowns};
+  reasons.push("Indexer data only: Toncenter and GeckoTerminal rows, with the contract code unchecked (no code hash, upgrade, blacklist or custom-logic check). SolPortal has not read this jetton's contract code, so no result here says the contract behaves like a standard jetton.");
+  const verdict=(level===2?"high-risk":level===1?"risky":unknowns.length?"unknown":"no-indexer-flags") as JettonCheck["verdict"];
+  return {verdict,verdictLabel:JETTON_VERDICT_LABEL[verdict],verdictSubtitle:verdict==="no-indexer-flags"?JETTON_NO_FLAGS_SUBTITLE:null,reasons,unknowns};
 }

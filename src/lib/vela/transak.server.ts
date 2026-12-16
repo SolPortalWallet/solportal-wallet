@@ -15,6 +15,7 @@
 import { PublicKey } from "@solana/web3.js";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { clientIp, getRateStore, rawClientIp } from "@/lib/rate-store";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 export const TRANSAK_STAGING = {
   tokenUrl: "https://api-stg.transak.com/partners/api/v2/refresh-token",
@@ -27,6 +28,8 @@ export const TRANSAK_MIN_USD = 1;
 export const TRANSAK_MAX_USD = 30_000;
 export const TRANSAK_RATE_LIMIT = 10;
 export const TRANSAK_RATE_WINDOW_MS = 60_000;
+/** The client sends one address and a USD amount: under 100 bytes of JSON. */
+export const TRANSAK_MAX_BODY_BYTES = 1024;
 /** Refresh the partner token this long before Transak says it expires. */
 const TOKEN_MARGIN_MS = 10 * 60_000;
 const TIMEOUT_MS = 8_000;
@@ -86,10 +89,12 @@ export async function handleTransakSession(request: Request, deps: TransakDeps =
   const doFetch = deps.fetch ?? globalThis.fetch;
   const now = (deps.now ?? Date.now)();
 
+  const read = await readBoundedBody(request, TRANSAK_MAX_BODY_BYTES);
+  if (!read.ok && read.reason === "too-large") return json({ error: "too-large" }, 413);
   let address: string;
   let usd: number;
   try {
-    const body = (await request.json()) as { address?: unknown; usd?: unknown };
+    const body = JSON.parse(read.ok ? read.text : "") as { address?: unknown; usd?: unknown };
     address = new PublicKey(String(body.address ?? "")).toBase58();
     usd = Number(body.usd);
   } catch {

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Canvas twin of the server dragon OG card. Truncated address only. */
-import { XRAY_SITE_URL, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { XRAY_SITE_URL, permanentDelegateCount, truncateAddress, xraySafetyPartial, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { shareScanDate } from "@/lib/vela/xray-share";
 import {
   CARD_DISCLAIMER, CARD_FG, CARD_GOLD, CARD_H, CARD_MUTED, CARD_W,
   DRAGON_COPY_X, DRAGON_MEDAL, DRAGON_PANEL_TOP, DRAGON_SCORE_DY, cardModel, countsLine, dragonMedalSvg,
@@ -13,7 +14,8 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
 }
 export async function renderShareCard(report: XrayReport & { score: XrayScore }): Promise<Blob> {
   const counts = { delegates: report.delegates.length, spam: report.spam.length, empty: report.empty.length,
-    rentLamports: Math.max(0, Math.round(report.emptyRentSol * 1e9)) };
+    rentLamports: Math.max(0, Math.round(report.emptyRentSol * 1e9)),
+    permanentDelegates: permanentDelegateCount(report.permanentDelegates), partial: xraySafetyPartial(report) };
   const m = cardModel(counts);
   const [dragon, medal] = await Promise.all([
     loadImage("/brand/dragon-share-frame.svg"),
@@ -38,6 +40,7 @@ export async function renderShareCard(report: XrayReport & { score: XrayScore })
   ctx.strokeStyle = CARD_GOLD; ctx.lineWidth = 2; ctx.beginPath(); ctx.roundRect(318, 28, 92, 40, 20); ctx.stroke();
   draw("BETA", 364, 48, 22, 700, CARD_GOLD, SANS, "center");
   draw(truncateAddress(report.address), CARD_W - 46, 48, 26, 500, CARD_FG, MONO, "right");
+  draw(shareScanDate(report), CARD_W - 46, 92, 22, 500, CARD_MUTED, SANS, "right");
   const d = DRAGON_MEDAL;
   if (medal) ctx.drawImage(medal, d.cx - d.r, d.cy - d.r, d.r * 2, d.r * 2);
   draw(m.grade, d.cx, d.cy - 14, m.grade.length > 1 ? 62 : 72, 700, "#f6e7c4", SANS, "center");

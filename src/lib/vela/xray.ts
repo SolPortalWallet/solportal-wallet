@@ -135,6 +135,12 @@ export type XrayReport = {
   score: XrayScore | null;
   /** True when a time budget or cap cut part of the scan short; `notes` says what was skipped. */
   partial: boolean;
+  /**
+   * Grade-relevant checks that could not be finished (spam metadata/prices, Token-2022 issuer control).
+   * Either one blocks A+/"Spotless"/all-clear. Optional only for reports cached before this field; readers
+   * fail closed from `partial` for those. Stake/history cuts stay in `partial`/`notes` and are not safety checks.
+   */
+  safetyUnchecked?: { spam: boolean; issuerControl: boolean };
   notes: string[];
   tokenAccounts: number;
   delegates: XrayDelegate[];
@@ -179,29 +185,84 @@ export function gradeFor(score: number): XrayGrade {
 }
 
 /**
- * "A+" (Spotless) only when all three checks are clear. A wallet that scores 95+ but still has a spam token or an
- * empty account is an "A": the page would otherwise say "Spotless" next to "1 of 3 checks need a look".
+ * "A+" (Spotless) only when every safety check was finished and clear. A wallet that scores 95+ but still has
+ * a spam token, an empty account, a Token-2022 permanent delegate, or an unchecked safety check is at most
+ * an "A": the page would otherwise say "Spotless" next to a named finding or an unknown.
  */
 export function capSpotless(grade: XrayGrade, issues: number): XrayGrade {
   return grade === "A+" && issues > 0 ? "A" : grade;
 }
 
-/** Start at 100; −15 per active delegate (max −45), −2 per likely-spam token (max −20), −1 per empty account (max −10). Fees never deduct. */
-export function gradeWallet(counts: { delegates: number; spam: number; empty: number }): XrayScore {
+/**
+ * The title shown for a grade. An "A" held below Spotless by an issuer control or an unfinished check
+ * says so, instead of "Clean Machine" next to the finding. Lower grades keep their title; the named
+ * finding and partial copy still ride beside it.
+ */
+export function xrayTitle(grade: XrayGrade, limits: { partial?: boolean; permanentDelegates?: number } = {}): string {
+  if (grade === "A" && limits.partial) return "Partly Checked";
+  if (grade === "A" && (limits.permanentDelegates ?? 0) > 0) return "Issuer Control Found";
+  return GRADE_TITLES[grade];
+}
+
+export const XRAY_PARTIAL_COPY = "Partly checked — some token details could not be read, so this is not an all-clear.";
+
+/** Plain, non-scary named finding for held Token-2022 permanent delegates; null when none were found. */
+export function permanentDelegateFinding(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const n = Math.floor(count);
+  return n === 1
+    ? "Issuer control found — one token lets its issuer move or burn that balance. This does not give them your whole wallet."
+    : `Issuer control found — ${n} tokens let their issuers move or burn those balances. This does not give them your whole wallet.`;
+}
+
+/** Distinct mints with a permanent delegate (duplicate accounts for one mint are one token). */
+export function permanentDelegateCount(rows: XrayPermanentDelegate[] | undefined): number {
+  return new Set((rows ?? []).map((row) => row.mint)).size;
+}
+
+/**
+ * Whether a grade-relevant safety check is unfinished. A report cached before `safetyUnchecked` existed
+ * fails closed from its overall `partial` flag, so an old clean-looking report is never shown as all-clear.
+ */
+export function xraySafetyUnchecked(report: Pick<XrayReport, "partial" | "safetyUnchecked">): { spam: boolean; issuerControl: boolean } {
+  return report.safetyUnchecked ?? { spam: report.partial, issuerControl: report.partial };
+}
+
+export function xraySafetyPartial(report: Pick<XrayReport, "partial" | "safetyUnchecked">): boolean {
+  const unchecked = xraySafetyUnchecked(report);
+  return unchecked.spam || unchecked.issuerControl;
+}
+
+/**
+ * Start at 100; −15 per active delegate (max −45), −2 per likely-spam token (max −20), −1 per empty account
+ * (max −10). Fees never deduct. A permanent delegate or an unfinished safety check invents no deduction,
+ * but both are graded: either caps the result below A+/"Spotless", however clean the known counts are.
+ */
+export function gradeWallet(counts: {
+  delegates: number;
+  spam: number;
+  empty: number;
+  permanentDelegates?: number;
+  /** A grade-relevant safety check could not be finished; unknown stays unknown, never clean. */
+  partial?: boolean;
+}): XrayScore {
   const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
   const delegates = Math.min(45, n(counts.delegates) * 15);
   const spam = Math.min(20, n(counts.spam) * 2);
   const empty = Math.min(10, n(counts.empty) * 1);
   const score = 100 - delegates - spam - empty;
-  const issues = [counts.delegates, counts.spam, counts.empty].filter((v) => n(v) > 0).length;
+  const issues =
+    [counts.delegates, counts.spam, counts.empty, counts.permanentDelegates ?? 0].filter((v) => n(v) > 0).length +
+    (counts.partial ? 1 : 0);
   const grade = capSpotless(gradeFor(score), issues);
-  return { score, grade, title: GRADE_TITLES[grade], deductions: { delegates, spam, empty } };
+  return { score, grade, title: xrayTitle(grade, counts), deductions: { delegates, spam, empty } };
 }
 
-/** Grade and title as shown next to "N of 3 checks need a look": never "Spotless" while any check is open. */
-export function displayScore(score: XrayScore, issues: number): XrayScore {
-  const grade = capSpotless(score.grade, issues);
-  return grade === score.grade ? score : { ...score, grade, title: GRADE_TITLES[grade] };
+/** Grade and title as shown next to the checks: never "Spotless" while any check is open or unfinished. */
+export function displayScore(score: XrayScore, issues: number, partial = false, permanentDelegates = 0): XrayScore {
+  const grade = capSpotless(score.grade, issues + (partial ? 1 : 0) + (permanentDelegates > 0 ? 1 : 0));
+  const title = xrayTitle(grade, { partial, permanentDelegates });
+  return grade === score.grade && title === score.title ? score : { ...score, grade, title };
 }
 
 // ---------- parsing ----------

@@ -18,7 +18,7 @@ import {
   MEDAL_W,
   type MedalCheck,
 } from "@/components/vela/xray-medal";
-import { GRADE_TITLES, gradeWallet, type XrayGrade } from "@/lib/vela/xray";
+import { gradeWallet, xrayTitle, type XrayGrade } from "@/lib/vela/xray";
 
 export const CARD_W = 1200;
 export const CARD_H = 630;
@@ -60,7 +60,15 @@ export const COPY_W = CARD_W - COPY_RIGHT - COPY_X;
 export const COPY_TOP = 142;
 export const COPY_BOTTOM = SAFE_MAX_Y - 8;
 
-export type CardCounts = { delegates: number; spam: number; empty: number; rentLamports: number };
+export type CardCounts = {
+  delegates: number;
+  spam: number;
+  empty: number;
+  rentLamports: number;
+  permanentDelegates: number;
+  /** A grade-relevant safety check was unfinished (legacy links always read true). */
+  partial: boolean;
+};
 
 export type CardModel = {
   grade: XrayGrade;
@@ -93,25 +101,37 @@ export function findingsLine(issues: number, total = 3): string {
 
 /**
  * Everything the card shows for one scan, from bare counts. Grade and score follow today's rules (never "Spotless"
- * while a check is open), the same as the report page; a signed link's counts always reproduce its score.
+ * while a check is open or unfinished), the same as the report page; a signed link's counts always reproduce its score.
  */
 export function cardModel(counts: CardCounts): CardModel {
   const { grade, score } = gradeWallet(counts);
   const summaries = checkSummariesFromCounts({
     ...counts,
     emptyRentSol: counts.rentLamports / 1e9,
+    // The signed summary carries one unfinished-safety flag, so the card warns on the token-detail
+    // check rather than drawing a full gold ring; the page keeps the per-check detail.
+    spamUnchecked: counts.partial,
   });
   const issues = summaries.filter((s) => s.severity !== "ok");
   const worst = issues[0]?.severity;
-  const title = GRADE_TITLES[grade];
+  const title = xrayTitle(grade, counts);
+  const pd = counts.permanentDelegates;
+  const findings =
+    pd && counts.partial
+      ? "Issuer control found · partly checked"
+      : pd
+        ? `Issuer control found · ${pd} token${pd === 1 ? "" : "s"}`
+        : counts.partial
+          ? "Partly checked — not an all-clear"
+          : findingsLine(issues.length, summaries.length);
   return {
     grade,
     score,
     color: GRADE_COLOR[grade] ?? CARD_GOLD,
     title,
     titleSize: titleFontSize(title),
-    findings: findingsLine(issues.length, summaries.length),
-    findingsColor: worst ? SEVERITY_COLOR[worst] : SEVERITY_COLOR.ok,
+    findings,
+    findingsColor: worst ? SEVERITY_COLOR[worst] : counts.partial ? SEVERITY_COLOR.warn : SEVERITY_COLOR.ok,
     checks: summaries.map((s) => ({
       label: s.label,
       ok: s.severity === "ok",
@@ -130,7 +150,8 @@ export const DRAGON_RING_R = 68;
 export const DRAGON_SCORE_DY = 34;
 
 export function countsLine(c: CardCounts): string {
-  return `${c.delegates} delegates · ${c.spam} spam · ${c.empty} empty`;
+  const issuer = c.permanentDelegates ? ` · ${c.permanentDelegates} issuer control` : "";
+  return `${c.delegates} delegates · ${c.spam} spam · ${c.empty} empty${issuer}`;
 }
 
 /** Shared engraved coin (shapes only; each renderer draws grade/score in its real fonts). */

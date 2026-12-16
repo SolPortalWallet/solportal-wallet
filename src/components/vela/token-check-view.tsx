@@ -23,7 +23,7 @@ const CHECKS = [
   { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and a rough estimate of what a $50–$5,000 holding might get back before fees." },
   { icon: Users, title: "Holders", art: "/token-check-art/check-holders.svg", body: "How much of the supply the 10 biggest wallets own." },
   { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority, CoinGecko's reported honeypot field (missing stays unknown), and the mint account itself — including Token-2022 extensions." },
-  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest pool retained after the reserve filter is." },
+  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest credited pool is — a known or listed coin on the other side." },
   { icon: Activity, title: "Trading", art: "/token-check-art/check-trading.svg", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
 ];
 

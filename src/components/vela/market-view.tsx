@@ -195,8 +195,15 @@ function NewsTicker() {
   return (
     <section className="mt-4" aria-label="Solana news">
       <p className="px-3 font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase sm:px-5">Solana news</p>
-      <div className="ticker-viewport mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="ticker-track flex w-max pl-3 sm:pl-5" style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s` }}>
+      {/* Inset on the viewport, not the track: padding inside the track made the
+          -50% loop land half the padding short, so the seam jumped. The scroll
+          also holds a few seconds first, so the newest card is seen whole
+          instead of already clipped at the left edge (Joe, 2026-12-16). */}
+      <div className="ticker-viewport mt-2 overflow-x-auto pl-3 [scrollbar-width:none] sm:pl-5 [&::-webkit-scrollbar]:hidden">
+        <div
+          className="ticker-track flex w-max"
+          style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s`, animationDelay: "3s" }}
+        >
           {cards(0)}
           {cards(1)}
         </div>

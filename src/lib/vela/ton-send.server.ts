@@ -12,6 +12,7 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
@@ -25,6 +26,15 @@ import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete, type TonA
 const TIMEOUT_MS = 8_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** The route's long-standing character cap, unchanged: it decides what is accepted. */
+export const TON_SEND_MAX_BODY_CHARS = 16_384;
+/**
+ * Streamed byte bound in front of it. UTF-8 takes at most 3 bytes per UTF-16
+ * code unit, so 3x the character cap can never refuse a body the character
+ * cap would have accepted — signing payloads included — while an oversized
+ * request is cancelled mid-stream instead of buffered whole first.
+ */
+export const TON_SEND_MAX_BODY_BYTES = TON_SEND_MAX_BODY_CHARS * 3;
 export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; sleep?: (ms: number) => Promise<void> };
 
 async function toncenter(deps: Deps, path: string, body?: unknown, version = "v2"): Promise<{ status: number; json: unknown } | null> {
@@ -216,8 +226,10 @@ export async function readUsdtWallet(deps: Deps, owner: string): Promise<UsdtWal
 export async function handleTonSend(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const text = await request.text().catch(() => "");
-  if (text.length > 16_384) return json({ error: "Too large." }, 413);
+  const read = await readBoundedBody(request, TON_SEND_MAX_BODY_BYTES);
+  if (!read.ok && read.reason === "too-large") return json({ error: "Too large." }, 413);
+  const text = read.ok ? read.text : "";
+  if (text.length > TON_SEND_MAX_BODY_CHARS) return json({ error: "Too large." }, 413);
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return json({ error: "Bad request." }, 400); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Bad request." }, 400);

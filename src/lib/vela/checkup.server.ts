@@ -121,15 +121,34 @@ export function parseSnapshot(raw: unknown): CheckupSnapshot | null {
     typeof r.grade === "string" && ["A+", "A", "B", "C", "D", "F"].includes(r.grade)
       ? (r.grade as CheckupSnapshot["grade"])
       : null;
+  const count = (v: unknown) => (typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null);
+  const delegates = count(r.delegates);
+  const spam = count(r.spam);
+  const empty = count(r.empty);
+  const score = r.score === null || r.score === undefined ? null : count(r.score);
+  // Malformed counts/score/rent are not a clean zero: the snapshot is dropped, never shown verified.
+  if (delegates === null || spam === null || empty === null) return null;
+  if (r.score !== null && r.score !== undefined && (score === null || score > 100)) return null;
+  if (typeof r.emptyRentSol !== "number" || !Number.isFinite(r.emptyRentSol) || r.emptyRentSol < 0) return null;
+  const u = r.safetyUnchecked;
+  const unchecked =
+    u && typeof u === "object" && typeof (u as Record<string, unknown>).spam === "boolean" && typeof (u as Record<string, unknown>).issuerControl === "boolean"
+      ? { spam: (u as Record<string, unknown>).spam as boolean, issuerControl: (u as Record<string, unknown>).issuerControl as boolean }
+      : null;
   return {
     kind: r.kind,
     grade,
-    score: typeof r.score === "number" ? r.score : null,
-    delegates: num(r.delegates),
-    spam: num(r.spam),
-    empty: num(r.empty),
-    emptyRentSol: num(r.emptyRentSol),
+    score,
+    delegates,
+    spam,
+    empty,
+    emptyRentSol: r.emptyRentSol,
     ...(typeof r.spamRentSol === "number" && Number.isFinite(r.spamRentSol) && r.spamRentSol >= 0 ? { spamRentSol: r.spamRentSol } : {}),
+    // Only a well-formed count/flags are kept; absent or malformed stays absent, and checkup.ts reads it unknown.
+    ...(typeof r.permanentDelegates === "number" && Number.isSafeInteger(r.permanentDelegates) && r.permanentDelegates >= 0
+      ? { permanentDelegates: r.permanentDelegates }
+      : {}),
+    ...(unchecked ? { safetyUnchecked: unchecked } : {}),
     at: num(r.at),
   };
 }
@@ -251,6 +270,15 @@ export async function issueCheckupToken(
       spam: summary.spam,
       empty: summary.empty,
       emptyRentSol: summary.rentLamports / 1e9,
+      // A legacy link recorded neither fact, so its baseline stays unknown. A current one carries the
+      // issuer count and one aggregated unfinished flag, not which check was unfinished: a set flag
+      // therefore leaves the per-check flags unrecorded (unknown) rather than claiming both unchecked.
+      ...(summary.legacy
+        ? {}
+        : {
+            permanentDelegates: summary.permanentDelegates,
+            ...(summary.partial ? {} : { safetyUnchecked: { spam: false, issuerControl: false } }),
+          }),
       at: now,
     };
   }

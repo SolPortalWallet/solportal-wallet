@@ -65,7 +65,8 @@ export function verifyShareParams(params: XrayShareParams): XrayShareSummary | n
     if (a.length === b.length && timingSafeEqual(a, b)) ok = true;
   }
   if (!ok) return null;
-  // The signature covers the grade as signed; show the grade today's rules give (never "Spotless" with open checks).
+  // The signature covers the grade as signed; show the grade today's rules give. A legacy link has unknown
+  // permanent delegates / completeness, so it is capped as partly checked and can never read clean.
   const grade = gradeWallet(summary).grade;
   return grade === summary.grade ? summary : { ...summary, grade };
 }

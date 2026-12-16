@@ -2,6 +2,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { Connection, Keypair, LAMPORTS_PER_SOL, PublicKey, SystemProgram, Transaction } from "@solana/web3.js";
 import { clientIp, getRateStore } from "@/lib/rate-store";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 
 /**
  * Optional in-app devnet faucet. Solana closed the public RPC faucet, so this drips a little
@@ -11,6 +12,8 @@ import { clientIp, getRateStore } from "@/lib/rate-store";
  */
 const DRIP_SOL = 0.5;
 export const FAUCET_COOLDOWN_MS = 60 * 60_000;
+/** The client sends one address and nothing else: 58 bytes of JSON at most. */
+export const FAUCET_MAX_BODY_BYTES = 1024;
 
 function faucetKey(): Keypair | null {
   const raw = process.env.DEVNET_FAUCET_SECRET?.trim();
@@ -52,9 +55,11 @@ async function defaultSend(to: PublicKey, faucet: Keypair): Promise<string> {
 export async function handleDevnetFaucet(request: Request, deps: FaucetDeps = {}): Promise<Response> {
   const faucet = faucetKey();
   if (!faucet) return Response.json({ error: "faucet-off" }, { status: 503 });
+  const read = await readBoundedBody(request, FAUCET_MAX_BODY_BYTES);
+  if (!read.ok && read.reason === "too-large") return Response.json({ error: "too-large" }, { status: 413 });
   let to: PublicKey;
   try {
-    const body = (await request.json()) as { address?: string };
+    const body = JSON.parse(read.ok ? read.text : "") as { address?: string };
     to = new PublicKey(String(body.address ?? ""));
   } catch {
     return Response.json({ error: "bad-address" }, { status: 400 });

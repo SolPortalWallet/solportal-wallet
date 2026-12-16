@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Wallet Wrapped: a year-in-review built from a Wallet X-ray report. Pure helpers, shared by the page and the card. */
-import { truncateAddress, type XrayReport } from "@/lib/vela/xray";
+import { gradeWallet, permanentDelegateCount, truncateAddress, xraySafetyUnchecked, type XrayReport } from "@/lib/vela/xray";
 
 export type WrappedTile = { key: string; label: string; value: string; sub: string };
 
@@ -45,6 +45,27 @@ export function buildWrapped(report: XrayReport, now = Date.now()): Wrapped {
   const y = report.stats.year ?? { year, txs: 0, activeDays: 0, busiestMonth: null, capped: false };
   const plus = y.capped ? "+" : "";
   const most = report.stats.mostTraded;
+  const recorded = report.safetyUnchecked;
+  const unchecked = {
+    ...(recorded && typeof recorded.spam === "boolean" && typeof recorded.issuerControl === "boolean"
+      ? recorded
+      : recorded
+        ? { spam: true, issuerControl: true } // malformed flags fail closed
+        : xraySafetyUnchecked(report)),
+    // No permanent-delegate rows recorded at all is an unrecorded issuer check, not a proven zero.
+    ...(Array.isArray(report.permanentDelegates) ? {} : { issuerControl: true }),
+  };
+  // Re-graded from the report's own rows, so a report graded before the caps (or inconsistently)
+  // can't read Spotless here either. No score on the report still means no grade.
+  const shown = report.score
+    ? gradeWallet({
+        delegates: report.delegates.length,
+        spam: report.spam.length,
+        empty: report.empty.length,
+        permanentDelegates: permanentDelegateCount(report.permanentDelegates),
+        partial: unchecked.spam || unchecked.issuerControl,
+      })
+    : null;
   const tiles: WrappedTile[] = [
     {
       key: "txs",
@@ -66,7 +87,13 @@ export function buildWrapped(report: XrayReport, now = Date.now()): Wrapped {
       sub: most ? `${most.count} recent transactions` : "No token trades",
     },
     { key: "tokens", label: "Tokens touched", value: String(report.tokenAccounts), sub: "Token accounts in the wallet" },
-    { key: "spam", label: "Spam airdrops", value: String(report.spam.length), sub: report.spam.length ? "Bait tokens sent to you" : "None found" },
+    {
+      key: "spam",
+      label: "Spam airdrops",
+      // Unchecked is a dash, never 0/"None found"; a partial count says so instead of reading final.
+      value: report.spam.length || !unchecked.spam ? String(report.spam.length) : "—",
+      sub: unchecked.spam ? (report.spam.length ? "Found so far · partly checked" : "Spam partly checked") : report.spam.length ? "Bait tokens sent to you" : "None found",
+    },
     {
       key: "dust",
       label: "SOL stuck in dust",
@@ -78,9 +105,9 @@ export function buildWrapped(report: XrayReport, now = Date.now()): Wrapped {
   return {
     year,
     address: report.address,
-    grade: report.score?.grade ?? null,
-    gradeTitle: report.score?.title ?? null,
-    score: report.score?.score ?? null,
+    grade: shown?.grade ?? null,
+    gradeTitle: shown?.title ?? null,
+    score: shown?.score ?? null,
     headline: wrappedHeadline(y.txs, y.activeDays, y.capped),
     tiles,
     dustSol: report.emptyRentSol,

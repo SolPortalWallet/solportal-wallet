@@ -9,6 +9,7 @@ import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
 import { PasswordField } from "./password-field.tsx";
+import { RESET_CONFIRMATION, resetConfirmed } from "../shared/vault-guard.ts";
 
 type State = {
   hasVault: boolean;
@@ -101,12 +102,16 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
   );
 }
 
-function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () => void; network: Network }) {
+function Unlock({ onDone, onReset, network, address }: { onDone: () => void; onReset: (confirmation: string) => Promise<void>; network: Network; address: string | null }) {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   /** Synchronous in-flight flag: state alone can be stale across a double submit. The background guard serializes too. */
   const unlockingRef = useRef(false);
+  const [removing, setRemoving] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (unlockingRef.current) return;
@@ -133,7 +138,53 @@ function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () 
         {error && <p className="err">{error}</p>}
         <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !pw}>{busy ? "Unlocking…" : "Unlock"}</button>
       </form>
-      <button className="danger" onClick={onReset}>Forgot password? Remove wallet</button>
+      {removing ? (
+        <div className="card warn" role="dialog" aria-label="Remove this wallet">
+          <p className="engraved">Remove this wallet?</p>
+          {address ? (
+            <>
+              <p className="muted">The wallet being removed:</p>
+              <p className="mono">{address}</p>
+            </>
+          ) : (
+            <p className="muted">Its address could not be read from storage.</p>
+          )}
+          <p className="muted">
+            You can only restore it with its recovery phrase or private key. No password is needed. Type {RESET_CONFIRMATION} exactly to confirm.
+          </p>
+          <input
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={`Type ${RESET_CONFIRMATION} to confirm`}
+            placeholder={RESET_CONFIRMATION}
+            value={confirmation}
+            onChange={(e) => setConfirmation(e.target.value)}
+          />
+          {resetError && <p className="err">{resetError}</p>}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="ghost" disabled={resetBusy} onClick={() => { setRemoving(false); setConfirmation(""); setResetError(""); }}>Cancel</button>
+            <button
+              className="danger"
+              disabled={resetBusy || !resetConfirmed(confirmation)}
+              onClick={async () => {
+                setResetBusy(true);
+                setResetError("");
+                try {
+                  await onReset(confirmation);
+                } catch (err) {
+                  setResetError((err as Error).message);
+                  setResetBusy(false);
+                }
+              }}
+            >
+              {resetBusy ? "Removing…" : "Remove wallet"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button className="danger" onClick={() => setRemoving(true)}>Forgot password? Remove wallet</button>
+      )}
     </Shell>
   );
 }
@@ -336,12 +387,11 @@ function App() {
     return (
       <Unlock
         network={state.network}
+        address={state.address}
         onDone={refresh}
-        onReset={async () => {
-          if (confirm("Remove this wallet from the extension? You can only restore it with its recovery phrase or private key.")) {
-            await api({ type: "ui:reset" });
-            refresh();
-          }
+        onReset={async (confirmation) => {
+          await api({ type: "ui:reset", confirmation });
+          refresh();
         }}
       />
     );

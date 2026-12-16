@@ -11,6 +11,8 @@ import {
   COINGECKO_ATTRIBUTION,
   ageText,
   crediblePoolSelection,
+  creditedPools,
+  isCreditedTokenCheckPool,
   firstPoolAt,
   pctText,
   totalLiquidity,
@@ -292,13 +294,16 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const { data, verdict } = result;
   const style = LEVEL_STYLE[verdict.level];
   const { credible: pools, excluded: excludedPools } = crediblePoolSelection(data.pools);
-  const liq = totalLiquidity(pools);
-  const first = firstPoolAt(pools);
-  const buys = pools.length && pools.every((p) => p.buys24h !== null) ? pools.reduce((s, p) => s + p.buys24h!, 0) : null;
-  const sells = pools.length && pools.every((p) => p.sells24h !== null) ? pools.reduce((s, p) => s + p.sells24h!, 0) : null;
-  const vol = pools.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
-  const biggest = biggestPool(pools);
-  const oldest = pools.filter((x) => x.createdAt !== null).sort((a, b) => a.createdAt! - b.createdAt!)[0] ?? null;
+  // Headline numbers are credited depth only; retained unverified pools stay
+  // in the pool list below, labelled, and never sum into these stats.
+  const credited = creditedPools(data.pools);
+  const liq = totalLiquidity(credited);
+  const first = firstPoolAt(credited);
+  const buys = credited.length && credited.every((p) => p.buys24h !== null) ? credited.reduce((s, p) => s + p.buys24h!, 0) : null;
+  const sells = credited.length && credited.every((p) => p.sells24h !== null) ? credited.reduce((s, p) => s + p.sells24h!, 0) : null;
+  const vol = credited.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
+  const biggest = biggestPool(credited);
+  const oldest = credited.filter((x) => x.createdAt !== null).sort((a, b) => a.createdAt! - b.createdAt!)[0] ?? null;
   const tokenUrl = solscanTokenUrl(data.address);
   return (
     <div className={`tc-type ${compact ? "space-y-4" : "space-y-5 sm:space-y-6"}`}>
@@ -388,9 +393,9 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
           <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-accent/70" />
         </div>
         <div className={`grid grid-cols-2 gap-2.5 ${compact ? "" : "sm:gap-3 lg:grid-cols-3"}`}>
-          <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Liquidity (retained pools)" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} reserve${excludedPools.length === 1 ? "" : "s"} failed the filter` : "Retained after the reserve filter"} />
-          <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Oldest pool retained after the reserve filter" : undefined} />
-          <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="Retained pools 24h buys / sells" value={buys !== null && sells !== null ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={pools.length ? `${usdShort(vol)} retained-pool volume` : undefined} />
+          <Stat scrollTo={compact ? "tc-exit" : "tc-pool-map"} label="Credited liquidity" value={liq !== null ? usdShort(liq) : "—"} sub={excludedPools.length ? `${excludedPools.length} reserve${excludedPools.length === 1 ? "" : "s"} failed the filter` : "Known or listed coin on the other side"} />
+          <Stat href={oldest ? geckoPoolUrl(oldest.address) : null} scrollTo={compact ? undefined : "tc-pool-map"} label="Pool age" value={first !== null ? ageText(Math.max(0, now - first)) : "—"} sub={first !== null ? "Oldest credited pool" : undefined} />
+          <Stat scrollTo={compact ? undefined : "tc-flow"} href={compact && biggest ? geckoPoolUrl(biggest.address) : null} label="Credited pools 24h buys / sells" value={buys !== null && sells !== null ? `${buys.toLocaleString("en-US")} / ${sells.toLocaleString("en-US")}` : "—"} sub={credited.length ? `${usdShort(vol)} credited-pool volume` : undefined} />
           <Stat
             scrollTo={compact ? undefined : "tc-whale"}
             href={compact ? tokenUrl : null}
@@ -403,7 +408,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         </div>
         {data.trades ? (
           <p className="tc-panel mt-2.5 px-4 py-3 text-xs leading-relaxed text-pretty text-muted sm:mt-3">
-            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top retained pool" : " across all pools"} (recent sample, not 24h): {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
+            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top credited pool" : " across all pools"} (recent sample, not 24h): {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
             {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).{" "}
             {data.trades.source === "pool" && biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
           </p>
@@ -433,7 +438,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                     <TcCopy value={p.address} label="pool address" />
                     <span className="shrink-0 text-right tabular-nums">
                       <TcExt href={solscanAccountUrl(p.address)} className={`block font-bold ${TC_LINK}`} label={`${p.name} pool on Solscan`}>{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</TcExt>
-                      <span className="block text-[11px] text-muted">liquidity</span>
+                      <span className="block text-[11px] text-muted">{isCreditedTokenCheckPool(p) ? "liquidity" : "unverified"}</span>
                     </span>
                   </li>
                 ))}

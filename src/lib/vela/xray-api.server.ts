@@ -11,17 +11,18 @@
  *     kind: "wallet" | "inactive" | "incomplete",   // inactive = never-used address, shown as "No activity"
  *     score: { score, grade, title, deductions } | null,   // null unless kind === "wallet"
  *     partial: boolean, notes: string[],             // partial = a time budget or cap cut the scan short
+ *     safetyUnchecked: { spam, issuerControl },      // unfinished grade-relevant checks; either blocks A+
  *     tokenAccounts, delegates[], spam[], empty[], emptyRentSol,
  *     stakeAccounts[] { address, state, lamports, voter?, epochReadyAt?, lockup, withdrawable, ... }, withdrawableStakeSol,
  *     unstakeTickets[] { address, protocol, lamports, createdEpoch, readyEpoch, claimable }, claimableTicketSol,
- *     permanentDelegates[] { account, mint, symbol, delegate },   // found money / issuer powers: never graded
+ *     permanentDelegates[] { account, mint, symbol, delegate },   // issuer powers; any one caps the grade below A+
  *     stats: { scannedTxs, feeTxs, paidTxs, feesSol, oldestTxAt, oldestIsFirst, busiestDay, mostTraded,
  *              busiestDayTxs[], paidTxList[], mostTradedTxs[], earliestTx },
  *       // the *Txs / *List arrays and earliestTx are { signature, blockTime, feeLamports? } (blockTime in Unix
  *       // seconds; feeLamports on paidTxList only), each capped at 25 rows (XRAY_STAT_LIST_CAP). Additive; older
  *       // cached reports may omit them.
  *     disclaimer,
- *     share: { address, g, sc, d, s, e, r, sig } | null   // signed share-link params; null without a grade
+ *     share: { address, g, sc, d, s, e, r, pd, pt, ts, sig } | null   // signed share-link params; null without a grade
  *   }
  * CORS (audit M2): `*` with no credentials, GET only; preflights asking for any other method get 405.
  * Retry-After is exposed to browser callers. Deterministic 400s (bad or repeated `address`) are

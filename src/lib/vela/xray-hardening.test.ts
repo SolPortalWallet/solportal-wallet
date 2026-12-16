@@ -372,6 +372,151 @@ describe("buildXray", () => {
     const report = outcome.kind === "report" ? outcome.value : null;
     assert.equal(report?.spam.length, 0);
     assert.equal(report?.partial, true);
+    assert.equal(report?.safetyUnchecked?.spam, true);
+    assert.equal(report?.score?.grade, "A", "a failed price check is not an all-clear");
+  });
+});
+
+describe("verdict honesty (D-N1)", () => {
+  /** One held token with metadata, nothing empty: the only shape that can earn A+. */
+  function cleanHandlers(overrides: Partial<Record<string, Handler>> = {}): Partial<Record<string, Handler>> {
+    return walletHandlers({
+      getTokenAccountsByOwner: (params) =>
+        (params as [string, { programId: string }])[1].programId === TOKEN_PROGRAM_ID
+          ? tokenList([{ pubkey: address(20, true), mint: MINT_A, amount: "5000000" }])
+          : tokenList([]),
+      ...overrides,
+    });
+  }
+  function t22Handlers(mintAccounts: Handler, overrides: Partial<Record<string, Handler>> = {}): Partial<Record<string, Handler>> {
+    return cleanHandlers({
+      getTokenAccountsByOwner: (params) =>
+        (params as [string, { programId: string }])[1].programId === TOKEN_2022_PROGRAM_ID
+          ? tokenList([{ pubkey: address(22, true), mint: MINT_A, amount: "5000000" }])
+          : tokenList([]),
+      getMultipleAccounts: mintAccounts,
+      ...overrides,
+    });
+  }
+  const parsedMint = (extensions: unknown[] = []) => ({ data: { parsed: { info: { extensions } } } });
+  async function reportOf(deps: XrayDeps, budgetMs?: number) {
+    const outcome = await buildXray(WALLET, deps, budgetMs ? { budgetMs } : {});
+    assert.equal(outcome.kind, "report");
+    return outcome.kind === "report" ? outcome.value : (() => { throw new Error("not a report"); })();
+  }
+
+  it("a complete clean scan still earns A+ Spotless", async () => {
+    const report = await reportOf(mockDeps(cleanHandlers()));
+    assert.equal(report.score?.grade, "A+");
+    assert.equal(report.score?.title, "Spotless");
+    assert.deepEqual(report.safetyUnchecked, { spam: false, issuerControl: false });
+    assert.equal(report.partial, false);
+  });
+
+  it("a permanent delegate with zero other counts caps the grade and rides the signed summary", async () => {
+    const report = await reportOf(mockDeps(t22Handlers(() => ({
+      result: { value: [parsedMint([{ extension: "permanentDelegate", state: { delegate: address(40, true) } }])] },
+    }))));
+    assert.equal(report.permanentDelegates?.length, 1);
+    assert.equal(report.score?.score, 100);
+    assert.equal(report.score?.grade, "A");
+    assert.notEqual(report.score?.title, "Spotless");
+    assert.equal(report.partial, false);
+    const summary = summaryFromReport(report)!;
+    assert.equal(summary.permanentDelegates, 1);
+    assert.equal(summary.partial, false);
+    assert.equal(summary.grade, "A");
+    assert.equal(summary.generatedAt, report.generatedAt);
+  });
+
+  it("metadata RPC errors and thrown failures are explicit partial, never clean", async () => {
+    for (const getAssetBatch of [() => ({ error: { code: -32010, message: "busy" } }), () => { throw new Error("network down"); }]) {
+      const report = await reportOf(mockDeps(cleanHandlers({ getAssetBatch })));
+      assert.equal(report.partial, true);
+      assert.equal(report.safetyUnchecked?.spam, true);
+      assert.equal(report.spam.length, 0, "unknown is not spam-by-default either");
+      assert.equal(report.score?.grade, "A");
+      assert.ok(report.notes.some((n) => /Couldn't read metadata/.test(n)), report.notes.join(" | "));
+      assert.equal(summaryFromReport(report)?.partial, true);
+    }
+  });
+
+  it("a metadata time cut blocks A+", async () => {
+    const report = await reportOf(mockDeps(cleanHandlers({
+      getAssetBatch: async () => { await sleep(5_000); return { result: [] }; },
+    })), 500);
+    assert.equal(report.safetyUnchecked?.spam, true);
+    assert.equal(report.score?.grade, "A");
+    assert.ok(report.notes.some((n) => /Ran out of time/.test(n)));
+  });
+
+  it("a budget already spent before metadata starts blocks A+ without the call", async () => {
+    let fake = 1_000_000;
+    const base = cleanHandlers();
+    const deps = mockDeps(cleanHandlers({
+      getTransactionsForAddress: (params) => { fake += 9_000; return base.getTransactionsForAddress!(params); },
+    }));
+    deps.now = () => fake;
+    const report = await reportOf(deps);
+    assert.ok(!deps.calls.includes("getAssetBatch"), deps.calls.join(","));
+    assert.equal(report.safetyUnchecked?.spam, true);
+    assert.equal(report.score?.grade, "A");
+    assert.ok(report.notes.some((n) => /Ran out of time/.test(n)), report.notes.join(" | "));
+  });
+
+  it("the metadata mint cap blocks A+", async () => {
+    const mints = Array.from({ length: 2_001 }, (_, i) => `mint-${i}`);
+    const report = await reportOf(mockDeps(cleanHandlers({
+      getTokenAccountsByOwner: (params) =>
+        (params as [string, { programId: string }])[1].programId === TOKEN_PROGRAM_ID
+          ? tokenList(mints.map((mint, i) => ({ pubkey: `acc-${i}`, mint, amount: "1" })))
+          : tokenList([]),
+      getAssetBatch: (params) => ({
+        result: (params as { ids: string[] }).ids.map((id) => ({ id, content: { metadata: { name: "Fine", symbol: "OK" } } })),
+      }),
+    })));
+    assert.equal(report.safetyUnchecked?.spam, true);
+    assert.equal(report.score?.grade, "A");
+    assert.ok(report.notes.some((n) => /Very large wallet: checked metadata for 2,000 of 2,001/.test(n)), report.notes.join(" | "));
+  });
+
+  it("an unread or short issuer-control answer blocks A+", async () => {
+    for (const mintAccounts of [
+      () => ({ error: { code: -32010, message: "busy" } }),
+      () => ({ result: { value: [] } }),
+      () => ({ result: { value: [null] } }),
+    ]) {
+      const report = await reportOf(mockDeps(t22Handlers(mintAccounts)));
+      assert.equal(report.safetyUnchecked?.issuerControl, true);
+      assert.equal(report.score?.grade, "A");
+      assert.ok(report.notes.some((n) => /issuer delegate powers/.test(n)));
+    }
+  });
+
+  it("the permanent-delegate mint cap blocks A+", async () => {
+    const mints = Array.from({ length: 301 }, (_, i) => `t22-${i}`);
+    const report = await reportOf(mockDeps(cleanHandlers({
+      getTokenAccountsByOwner: (params) =>
+        (params as [string, { programId: string }])[1].programId === TOKEN_2022_PROGRAM_ID
+          ? tokenList(mints.map((mint, i) => ({ pubkey: `t22acc-${i}`, mint, amount: "1" })))
+          : tokenList([]),
+      getAssetBatch: (params) => ({
+        result: (params as { ids: string[] }).ids.map((id) => ({ id, content: { metadata: { name: "Fine", symbol: "OK" } } })),
+      }),
+      getMultipleAccounts: (params) => ({ result: { value: (params as [string[]])[0].map(() => parsedMint()) } }),
+    })));
+    assert.equal(report.safetyUnchecked?.issuerControl, true);
+    assert.equal(report.score?.grade, "A");
+  });
+
+  it("a stake-only failure stays partial in the notes but is not a safety check", async () => {
+    const report = await reportOf(mockDeps(cleanHandlers({
+      getProgramAccounts: () => ({ error: { code: -32010, message: "busy" } }),
+    })));
+    assert.equal(report.partial, true);
+    assert.deepEqual(report.safetyUnchecked, { spam: false, issuerControl: false });
+    assert.equal(report.score?.grade, "A+");
+    assert.equal(summaryFromReport(report)?.partial, false);
   });
 });
 

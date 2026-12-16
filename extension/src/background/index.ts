@@ -32,6 +32,7 @@ import {
   type VaultBlob,
 } from "../shared/vault.ts";
 import { newPasswordProblem } from "../shared/password-strength.ts";
+import { RESET_NOT_CONFIRMED_MESSAGE, resetConfirmed, vaultOverwriteRefusal, vaultSlotState } from "../shared/vault-guard.ts";
 import { createPasswordAttemptQueue, parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage } from "../shared/password-guard.ts";
 import {
   isValidMnemonic,
@@ -181,16 +182,32 @@ async function unlockInner(password: string): Promise<{ address: string }> {
   return { address: kp.publicKey.toBase58() };
 }
 
+/**
+ * One vault mutation at a time. Encrypting takes long enough (PBKDF2 600k) that two
+ * create/import requests started together would both read an empty slot and the later
+ * write would silently destroy the first wallet; a reset racing a create is the same
+ * shape. The slot is re-read inside the queue, never before it.
+ */
+const queueVaultMutation = createPasswordAttemptQueue();
+
 async function createVault(secret: StoredSecret, password: string): Promise<{ address: string }> {
-  // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
-  const weak = newPasswordProblem(password);
-  if (weak) throw new Error(weak);
-  const kp = keypairFromStored(secret);
-  const vault = await encryptVault(JSON.stringify(secret), password);
-  await chrome.storage.session.clear();
-  await chrome.storage.local.set({ vault, address: kp.publicKey.toBase58(), connected: [] });
-  await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
-  return { address: kp.publicKey.toBase58() };
+  return queueVaultMutation(async () => {
+    // Background refusal, not popup hiding: an existing or unreadable vault is never
+    // overwritten by ui:create / ui:import (vault-guard.ts). Raw storage, so a damaged
+    // blob cannot be typed away as absent.
+    const stored = (await chrome.storage.local.get(["vault", "address"])) as { vault?: unknown; address?: unknown };
+    const refusal = vaultOverwriteRefusal(stored);
+    if (refusal) throw new Error(refusal);
+    // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
+    const weak = newPasswordProblem(password);
+    if (weak) throw new Error(weak);
+    const kp = keypairFromStored(secret);
+    const vault = await encryptVault(JSON.stringify(secret), password);
+    await chrome.storage.session.clear();
+    await chrome.storage.local.set({ vault, address: kp.publicKey.toBase58(), connected: [] });
+    await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
+    return { address: kp.publicKey.toBase58() };
+  });
 }
 
 // ---------- auto-lock ----------
@@ -494,7 +511,7 @@ type UiMsg =
   | { type: "ui:setNetwork"; network: Network; acceptMainnetRisk?: boolean }
   | { type: "ui:send"; to: string; sol: number }
   | { type: "ui:revoke"; origin: string }
-  | { type: "ui:reset" }
+  | { type: "ui:reset"; confirmation?: string }
   | { type: "approval:get"; id: string }
   | { type: "approval:summary"; id: string }
   | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean; ackUnknownPrograms?: boolean };
@@ -506,7 +523,9 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const kp = await sessionKeypair();
       if (kp) await touch();
       return {
-        hasVault: !!s.vault,
+        // Unreadable/partial storage counts as a wallet here too, so the popup offers the
+        // typed reset instead of an onboarding screen the background would refuse.
+        hasVault: vaultSlotState(s) !== "none",
         unlocked: !!kp,
         address: s.address ?? null,
         connected: s.connected ?? [],
@@ -605,9 +624,14 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       return { ok: true };
     }
     case "ui:reset":
-      await lock();
-      await chrome.storage.local.clear();
-      return { ok: true };
+      // Password-free (forgot-password recovery), but the exact typed confirmation is
+      // checked here too, not only by a disabled popup button. Wrong/missing: no change.
+      if (!resetConfirmed(msg.confirmation)) throw new Error(RESET_NOT_CONFIRMED_MESSAGE);
+      return queueVaultMutation(async () => {
+        await lock();
+        await chrome.storage.local.clear();
+        return { ok: true };
+      });
     case "approval:get": {
       const p = await livePending(msg.id);
       if (!p) return { missing: true };
