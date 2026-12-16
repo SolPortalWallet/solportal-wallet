@@ -307,7 +307,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
         dial, the five checks, and share — each its own engraved card with real space between.
       */}
       <section className={`tc-instrument overflow-hidden ${compact ? "p-4" : "p-5 sm:p-7 lg:p-8"}`} aria-label="Token and verdict">
-        <div className={compact ? "" : "grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-10"}>
+        <div className={compact ? "" : "grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] lg:items-center lg:gap-10"}>
           <div className="flex min-w-0 items-start gap-4 sm:gap-5">
             <TcExt href={tokenUrl} className="shrink-0" label="Token on Solscan"><TokenImg symbol={data.symbol ?? "?"} src={data.imageUrl} compact={compact} /></TcExt>
             <div className="min-w-0">
@@ -324,7 +324,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
             </div>
           </div>
 
-          <div className={compact ? "mt-5" : "lg:border-l lg:border-accent/15 lg:pl-10"}>
+          <div className={compact ? "mt-5 min-w-0" : "min-w-0 lg:border-l lg:border-accent/15 lg:pl-10"}>
             <div className="flex items-start gap-4">
               <span className={`tc-seal grid shrink-0 place-items-center ${compact ? "size-12" : "size-14 sm:size-16"}`} style={toneStyle(style.tone)} aria-hidden="true">
                 <LevelIcon level={verdict.level} className={compact ? "size-6" : "size-7"} />
@@ -411,7 +411,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
       </section>
 
       {pools.length || data.topHolders?.length ? (
-        <div className={`grid items-start gap-5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-6 lg:grid-cols-2" : ""}`}>
+        <div className={`grid grid-cols-[minmax(0,1fr)] items-start gap-5 ${!compact && pools.length && data.topHolders?.length ? "sm:gap-6 lg:grid-cols-2" : ""}`}>
           {pools.length ? (
             <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Pools retained after the reserve filter">
               <h3 className="tc-eyebrow">Retained top pools</h3>

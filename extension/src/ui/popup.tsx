@@ -4,10 +4,11 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
+import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, mainnetTermsPrompt, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
+import { PasswordField } from "./password-field.tsx";
 
 type State = {
   hasVault: boolean;
@@ -82,14 +83,14 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       )}
       <div className="card">
         <p className="engraved">Password</p>
-        <input type="password" placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
         {pw && (
           <p className="muted" data-testid="password-strength">
             Strength: {passwordStrength(pw).label}
             {passwordStrength(pw).hint ? ` · ${passwordStrength(pw).hint}` : ""}
           </p>
         )}
-        <input type="password" placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
+        <PasswordField placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
         <p className="muted">Encrypts the wallet on this device (AES-GCM, PBKDF2 600k).</p>
       </div>
       {error && <div className="err">{error}</div>}
@@ -128,7 +129,7 @@ function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () 
     <Shell network={network}>
       <form className="card" onSubmit={submit}>
         <p className="engraved">Locked</p>
-        <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
         {error && <p className="err">{error}</p>}
         <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !pw}>{busy ? "Unlocking…" : "Unlock"}</button>
       </form>
@@ -151,7 +152,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       <label className="check">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         I agree to the <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I understand that I'm responsible for my
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my
         recovery phrase and that transactions are final.
       </label>
       <div className="row" style={{ marginTop: 10 }}>
@@ -193,8 +194,8 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 
   async function switchTo(next: Network, acceptMainnetRisk = false) {
     setNetErr("");
-    if (next === network) return;
-    if (next === "mainnet" && !state.mainnetAck && !acceptMainnetRisk) return setWarn(true);
+    if (next === network && !acceptMainnetRisk) return;
+    if (mainnetTermsPrompt(next, state.mainnetAck) && !acceptMainnetRisk) return setWarn(true);
     try {
       await api({ type: "ui:setNetwork", network: next, acceptMainnetRisk });
       setWarn(false);
@@ -222,6 +223,16 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       setBusy(false);
     }
   }
+
+  // A Terms bump re-prompts a wallet already left on mainnet too. Declining goes to devnet;
+  // accepting records the current version in the background, so refresh cannot loop.
+  if (mainnetTermsPrompt(network, state.mainnetAck))
+    return (
+      <Shell network={network}>
+        {netErr && <p className="err">{netErr}</p>}
+        <MainnetWarning onConfirm={() => void switchTo("mainnet", true)} onCancel={() => void switchTo("devnet")} />
+      </Shell>
+    );
 
   return (
     <Shell

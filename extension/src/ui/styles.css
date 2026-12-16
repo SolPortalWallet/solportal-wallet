@@ -74,3 +74,6 @@ a.promo::after { content: ""; position: absolute; inset: 0; background: linear-g
 .promo-body { font-size: 12px; line-height: 1.35; color: #e9e2d2; }
 .promo-cta { margin-top: 4px; font-size: 12px; font-weight: 700; color: var(--gold); }
 @media (prefers-reduced-motion: reduce) { a.promo { transition: none; } a.promo:hover { transform: none; } }
+.password-field { position: relative; display: block; }
+.password-field input { padding-right: 40px; }
+.password-field button { position: absolute; top: 50%; right: 2px; transform: translateY(-50%); display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border: 0; background: transparent; color: var(--muted); }

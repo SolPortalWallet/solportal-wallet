@@ -63,7 +63,7 @@ function ArtBanner({ src, children }: { src: string; children?: ReactNode }) {
 
 function Section({ title, sub, art, artChip, id, children }: { title: string; sub?: string; art?: string; artChip?: ReactNode; id?: string; children: ReactNode }) {
   return (
-    <section id={id} className="tc-panel scroll-mt-24 p-5 sm:p-6">
+    <section id={id} className="tc-panel min-w-0 scroll-mt-24 p-5 sm:p-6">
       {art ? <ArtBanner src={art}>{artChip}</ArtBanner> : null}
       <div className="flex items-center gap-3">
         <h3 className="shrink-0 text-lg font-bold tracking-tight sm:text-xl">{title}</h3>
@@ -87,7 +87,7 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
   const id = (name: string) => `tc-${uid}-${name}`;
 
   return (
-    <div className={`tc-rise grid items-stretch ${compact ? "gap-4" : "gap-5 sm:gap-6 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]"}`}>
+    <div className={`tc-rise grid grid-cols-[minmax(0,1fr)] items-stretch ${compact ? "gap-4" : "gap-5 sm:gap-6 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]"}`}>
       <section className={`tc-instrument min-w-0 ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="Trap Map">
       <div className="flex items-center gap-3">
         <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-transparent to-accent/45" />
@@ -371,7 +371,7 @@ export function TokenCheckVisuals({
         ) : <p className="text-sm text-muted">Token Check cannot estimate an exit without a usable pool. That is not a green light.</p>}
       </Section>
 
-      {!compact ? <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
+      {!compact ? <div className="grid grid-cols-[minmax(0,1fr)] gap-5 sm:grid-cols-2 sm:gap-6">
         <Section id="tc-flow" title="Buyers vs sellers" art="/token-check-art/flow.svg" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
           {flow && flowTotal > 0 ? (
             <>

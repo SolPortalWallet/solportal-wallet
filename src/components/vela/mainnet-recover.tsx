@@ -8,6 +8,7 @@ import { chunkErrorText } from "@/lib/vela/chunk-reload";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import { PasswordMeter } from "@/components/vela/password-meter";
 import { RECOVER_UNAVAILABLE_TEXT, recoverStep1Text, type RecoverContext } from "@/components/vela/mainnet-recover-text";
+import { PasswordField } from "@/components/vela/password-field";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 type Mode = "phrase" | "key";
@@ -239,12 +240,12 @@ export function ForgotPassword({
           <p className="mt-1 text-xs text-pretty text-[#7cc49a]">Matches {info.name} ({shortAddr(info.address)}). Choose a new password.</p>
           <label className="mt-3 block">
             <span className="mb-1 block text-xs font-medium text-muted">New SolPortal password (at least {MIN_PASSWORD} characters)</span>
-            <input type="password" autoComplete="new-password" aria-label="New SolPortal password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
+            <PasswordField autoComplete="new-password" aria-label="New SolPortal password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
           </label>
           <PasswordMeter password={next} />
           <label className="mt-3 block">
             <span className="mb-1 block text-xs font-medium text-muted">Confirm new password</span>
-            <input type="password" autoComplete="new-password" aria-label="Confirm new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+            <PasswordField autoComplete="new-password" aria-label="Confirm new password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
           </label>
 
           {faceMode ? (

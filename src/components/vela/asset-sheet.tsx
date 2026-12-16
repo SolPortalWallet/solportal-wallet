@@ -1,9 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, MessageCircle, Send as SendIcon, Wallet } from "lucide-react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Globe, MessageCircle, Send as SendIcon, ShieldCheck, Wallet } from "lucide-react";
 import type { TokenLinks } from "@/lib/vela/social";
 import { Area, AreaChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { exactAmountDisplay, formatAmt, formatChangePct, formatUsd } from "@/lib/vela/format";
+import { exploreTokenCheckHref } from "@/lib/vela/explore-presentation";
 import { buyCoin } from "@/lib/vela/open-coin";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
@@ -45,6 +46,8 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
   const net = useWalletNetwork();
+  // Plain anchor only: zero Token Check requests until the tap; invalid mint renders no row.
+  const tokenCheckHref = exploreTokenCheckHref(token.mint);
   // On Mainnet, Send / Receive open the Mainnet Wallet (real SOL), never the simulated sheets.
   function sendOrReceive(kind: "send" | "receive") {
     if (!viewOnly && net.network === "mainnet" && net.mainnetAddress) {
@@ -265,6 +268,15 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
         </div>
       ) : null}
       {viewOnly ? <p className="mt-2 text-center text-xs text-muted">Watch only · actions use your sandbox wallet</p> : null}
+
+      {tokenCheckHref ? (
+        <a href={tokenCheckHref} aria-label={`Check this coin, exact mint ${token.mint}`} className="mt-4 flex h-12 w-full items-center gap-3 rounded-card border border-[#e0b86a]/35 bg-surface-2 px-3">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 text-[#e0b86a]"><ShieldCheck className="size-4" aria-hidden /></span>
+          <span className="min-w-0 flex-1 truncate font-semibold">Check this coin</span>
+          <span className="shrink-0 text-xs text-muted">Exact mint</span>
+          <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+        </a>
+      ) : null}
 
       <div className="mt-5 grid grid-cols-4 gap-2">
         <Action icon={<Wallet className="size-5" />} label="Buy" primary onClick={() => buyCoin({ ...token, priceUsd: price })} />

@@ -24,6 +24,7 @@ test("old address: a first wallet refuses and writes nothing", async () => {
 
 test("old address: an existing wallet unlocks, but adding one and new Face ID refuse", async () => {
   location.hostname = "app.solportalwallet.com";
+  m.setAcked();
   const wallet = await m.createFirstWallet(secret, PASSWORD);
   m.lock();
   location.hostname = "solportal-wallet.vercel.app";

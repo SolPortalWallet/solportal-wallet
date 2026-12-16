@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlocksOnMainnet, editDistance, hostOf, isLocalDevHost, parseBlocklistYaml, pickBlocklist, registrableDomain } from "../src/shared/domain-risk.ts";
+import { assessDomain, blocklistDownloader, checkDomainRisk, localBlocklistRisk, domainBlockMessage, domainBlocksOnMainnet, editDistance, hostOf, isLocalDevHost, parseBlocklistYaml, pickBlocklist, registrableDomain } from "../src/shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../src/shared/blocklist-snapshot.ts";
 
 test("H5: official dApp domains are trusted, subdomains included", () => {
@@ -154,4 +154,45 @@ test("Fail closed: the shipped snapshot stays in force when the blocklist server
 test("Manifest asks only for the hosts the extension calls", () => {
   const m = JSON.parse(readFileSync(new URL("../manifest.json", import.meta.url), "utf8"));
   assert.deepEqual([...m.host_permissions].sort(), ["https://api.devnet.solana.com/*", "https://app.solportalwallet.com/*"]);
+});
+
+test("Item 14: block wording says what really happened, per action; decision unchanged", async () => {
+  const danger = assessDomain("https://sol-rewards.gift");
+  assert.match(domainBlockMessage(danger, "sign"), /looks like a phishing site\. Nothing was signed\./);
+  assert.match(domainBlockMessage(danger, "connect"), /looks like a phishing site\. Nothing was connected\./);
+
+  const unavailable = await checkDomainRisk("https://example.com", async () => null);
+  assert.equal(unavailable.blocklistUnavailable, true);
+  for (const a of ["connect", "sign"] as const) {
+    assert.match(domainBlockMessage(unavailable, a), /couldn't check/);
+    assert.doesNotMatch(domainBlockMessage(unavailable, a), /phishing site\. Nothing/, "unchecked is not phishing");
+  }
+
+  const http = assessDomain("http://jup.ag");
+  assert.match(domainBlockMessage(http, "connect"), /is not HTTPS.*Nothing was connected\./);
+  assert.doesNotMatch(domainBlockMessage(http, "sign"), /phishing/);
+
+  const local = assessDomain("http://localhost:3000");
+  assert.match(domainBlockMessage(local, "sign"), /only works with local sites on Devnet.*Nothing was signed\./);
+
+  // Precedence pinned, exactly as recheckDomainBeforeSigning always had it.
+  const dangerHttp = assessDomain("http://sol-rewards.gift");
+  assert.deepEqual([dangerHttp.level, dangerHttp.insecure], ["danger", true]);
+  assert.match(domainBlockMessage(dangerHttp, "sign"), /phishing/, "danger beats http");
+  assert.doesNotMatch(domainBlockMessage(local, "sign"), /is not HTTPS/, "local beats http");
+
+  // Trusted/unknown with a usable list still pass; the block itself did not move.
+  for (const o of ["https://jup.ag", "https://example.com"]) {
+    assert.equal(domainBlocksOnMainnet(await checkDomainRisk(o, localBlocklistRisk(async () => ["some-scam.example"]))), false, o);
+  }
+});
+
+test("Item 14 wiring (source guard): background blocks mainnet only, before limits and signing", () => {
+  const bg = readFileSync(new URL("../src/background/index.ts", import.meta.url), "utf8");
+  const approve = bg.slice(bg.indexOf("async function approve("));
+  assert.match(approve, /if \(p\.network === "mainnet"\) \{/, "Devnet keeps its old behavior");
+  assert.match(approve, /domainBlockMessage\(risk, p\.params\.method === "standard:connect" \? "connect" : "sign"\)/);
+  assert.ok(approve.indexOf("domainBlocksOnMainnet(risk)") < approve.indexOf("enforceMainnetLimits"), "blocked connect/sign refuse before limits");
+  assert.ok(approve.indexOf("domainBlocksOnMainnet(risk)") < approve.indexOf("signTx("), "and before signing");
+  assert.doesNotMatch(bg, /looks like a phishing site\. Nothing was signed/, "no second wording copy");
 });

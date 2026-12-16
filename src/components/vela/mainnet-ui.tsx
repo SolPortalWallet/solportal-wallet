@@ -15,6 +15,8 @@ import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 import { biometricLabel } from "@/lib/telegram/biometric";
 import { canOfferTelegramFaceIdSetup, shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
+import { PasswordField } from "@/components/vela/password-field";
+import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
 
@@ -177,6 +179,7 @@ type UnlockInfo = {
   name: string;
   address: string;
   otherWallets: number;
+  acked: boolean;
 };
 
 const unlockInputCls =
@@ -185,6 +188,61 @@ const unlockInputCls =
 function unlockErr(err: unknown, wrong: string): string {
   if (err instanceof WrongPasswordError) return wrong;
   return chunkErrorText(err) ?? (err instanceof Error ? err.message : "Couldn't unlock.");
+}
+
+/**
+ * Material Terms/18+ clickwrap for an existing vault, inside the one shared unlock so Swap,
+ * Explore, Incinerator, staking, claim links, Telegram TON and TON Connect cannot bypass the
+ * Mainnet page. Declining only keeps mainnet locked here; read-only tools and practice stay open,
+ * and Review Terms is the way back. mainnet.ts also refuses every key door without the exact ack.
+ */
+function MainnetTermsGate({ page, onAccept }: { page: boolean; onAccept: () => boolean }) {
+  const [checked, setChecked] = useState(false);
+  const [declined, setDeclined] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (declined)
+    return (
+      <Engraved className={page ? "mt-3" : "mt-4"}>
+        <div data-testid="mainnet-terms-declined">
+          <MainnetBadge />
+          <p className="mt-3 font-semibold">Mainnet stays locked</p>
+          <p className="mt-1 text-xs text-pretty text-muted">Read-only tools and practice still work. Review the current Terms whenever you are ready.</p>
+          <button type="button" onClick={() => setDeclined(false)} className="mt-3 flex h-12 w-full items-center justify-center rounded-control border border-[#e0b86a]/70 px-4 text-base font-semibold text-[#e0b86a]">
+            Review Terms
+          </button>
+        </div>
+      </Engraved>
+    );
+  return (
+    <Engraved className={page ? "mt-3" : "mt-4"}>
+      <div data-testid="mainnet-terms-gate">
+        <MainnetBadge />
+        <p className={`mt-3 font-semibold ${page ? "text-lg" : ""}`}>Before you unlock Mainnet</p>
+        <p className="mt-1 text-xs text-pretty text-muted">SolPortal asks once for the current Terms before any mainnet wallet unlocks or signs.</p>
+        <label className="mt-3 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
+          <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} className="mt-0.5 size-5 shrink-0 accent-[#e0b86a]" />
+          <span>
+            I agree to the{" "}
+            <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Terms of Service</a>{" "}
+            and{" "}
+            <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>. I am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my recovery phrase and that transactions are final.
+          </span>
+        </label>
+        {error ? <p className="mt-2 text-sm text-danger" role="alert">{error}</p> : null}
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          <button type="button" onClick={() => setDeclined(true)} className="h-12 rounded-control border border-line px-3 text-base font-semibold">Not now</button>
+          <button
+            type="button"
+            disabled={!checked}
+            onClick={() => { if (!onAccept()) setError("SolPortal couldn't save that on this device. Mainnet stays locked."); }}
+            className="h-12 rounded-control bg-[#e0b86a] px-3 text-base font-bold text-[#15130f] disabled:opacity-40"
+          >
+            Agree
+          </button>
+        </div>
+      </div>
+    </Engraved>
+  );
 }
 
 /**
@@ -236,6 +294,7 @@ export function MainnetUnlock({
           name: active.name,
           address: active.address,
           otherWallets: m.readWallets().length - 1,
+          acked: m.hasAcked(),
         });
       };
       sync();
@@ -259,6 +318,20 @@ export function MainnetUnlock({
   }, [faceOn]);
 
   if (!info) return null;
+  if (!info.acked)
+    return (
+      <MainnetTermsGate
+        page={variant === "page"}
+        onAccept={() => {
+          const m = mainnetRef.current;
+          if (!m) return false;
+          m.setAcked();
+          if (!m.hasAcked()) return false;
+          setInfo({ ...info, acked: true });
+          return true;
+        }}
+      />
+    );
   const stage: "set" | "old" | "unlock" = !info.keyring ? "set" : info.appUnlocked && info.activeWaiting ? "old" : "unlock";
 
   async function submit(e: FormEvent) {
@@ -419,9 +492,8 @@ export function MainnetUnlock({
         <form onSubmit={(e) => void submit(e)} className="mt-3">
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
-            <input
+            <PasswordField
               ref={passwordRef}
-              type="password"
               autoComplete="current-password"
               aria-label={label}
               value={password}

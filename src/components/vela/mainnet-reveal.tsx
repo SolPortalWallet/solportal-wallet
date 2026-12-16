@@ -21,6 +21,7 @@ import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import { useVela } from "@/lib/vela/store";
 import { PasswordMeter } from "@/components/vela/password-meter";
 import { GhostButton, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
+import { PasswordField } from "@/components/vela/password-field";
 
 export type RevealWhat = "key" | "phrase";
 
@@ -210,8 +211,7 @@ function RevealFlow({ what, onClose, onBackedUp }: { what: RevealWhat; onClose: 
           <p className="mt-1 text-sm text-pretty text-muted">Needed every time, even while SolPortal is unlocked. Face ID can&apos;t be used to show your {label}.</p>
           <label className="mt-3 block text-sm">
             <span className="text-muted">Password</span>
-            <input
-              type="password"
+            <PasswordField
               autoComplete="current-password"
               autoFocus
               value={password}
@@ -387,16 +387,16 @@ export function ChangePasswordCard({ keyring }: { keyring: boolean }) {
       <p className="font-semibold">Change SolPortal password</p>
       <label className="mt-3 block text-sm">
         <span className="text-muted">Current password</span>
-        <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} />
+        <PasswordField autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} />
       </label>
       <label className="mt-3 block text-sm">
         <span className="text-muted">New password (at least {MIN_PASSWORD} characters)</span>
-        <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
+        <PasswordField autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
       </label>
       <PasswordMeter password={next} />
       <label className="mt-3 block text-sm">
         <span className="text-muted">Confirm new password</span>
-        <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+        <PasswordField autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
       </label>
       {error ? (
         <p className="mt-2 text-sm text-danger" role="alert">

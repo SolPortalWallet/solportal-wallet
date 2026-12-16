@@ -10,6 +10,7 @@ import {
 } from "@/lib/vela/address-book";
 import { shortAddr } from "@/lib/vela/format";
 import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { DragonVideo } from "@/components/vela/dragon-video";
 import { OutLink } from "@/components/vela/out-link";
 import { useVisibility } from "@/lib/telegram/mode";
 
@@ -30,6 +31,7 @@ export function MainnetSuccessSheet({
   signatures,
   saveAddress,
   showChannel,
+  dragonFire = false,
   onClose,
 }: {
   /** e.g. "0.002915478 SOL" */
@@ -44,6 +46,8 @@ export function MainnetSuccessSheet({
   saveAddress?: string;
   /** Incinerator only: invite the user to the SolPortal Telegram channel. */
   showChannel?: boolean;
+  /** Incinerator done only: earned fire, mounted only on success. Default off (Send/Swap unchanged). */
+  dragonFire?: boolean;
   onClose: () => void;
 }) {
   const sig = signatures[0] ?? "";
@@ -80,12 +84,15 @@ export function MainnetSuccessSheet({
 
   return (
     <div
-      className="safe-header absolute inset-0 z-50 flex flex-col bg-black/85 backdrop-blur-sm"
+      className="safe-header absolute inset-0 z-50 flex flex-col overflow-y-auto bg-black/85 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
       aria-label="Transaction succeeded"
     >
-      <div className="flex flex-1 flex-col items-center justify-end px-6 pb-6 text-center">
+      <div className="flex flex-1 flex-col items-center justify-end px-6 pt-4 pb-6 text-center">
+        {dragonFire ? (
+          <div className="mb-4 w-[min(240px,64vw,26dvh)] shrink-0"><DragonVideo variant="landing" /></div>
+        ) : null}
         <p className="max-w-full text-[34px] leading-tight font-semibold tracking-tight break-all tabular-nums">
           {amount}
         </p>

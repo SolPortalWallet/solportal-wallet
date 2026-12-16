@@ -78,6 +78,7 @@ import {
   type MainnetTokenAccount,
   type Prepared,
 } from "@/lib/vela/mainnet";
+import { PasswordField } from "@/components/vela/password-field";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useVela, xchainReturnNavigation, type XchainReturn } from "@/lib/vela/store";
@@ -384,7 +385,7 @@ function Warning({ onAccept, onBack, tonFirst = false }: { onAccept: () => void;
             <a href={TERMS_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Terms of Service</a>{" "}
             and{" "}
             <a href={PRIVACY_URL} target="_blank" rel="noreferrer" className="font-semibold text-[#e0b86a] underline">Privacy Policy</a>. I
-            understand that I'm responsible for my recovery phrase and that transactions are final.
+            am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my recovery phrase and that transactions are final.
           </span>
         </label>
         <div className="mt-5">
@@ -618,11 +619,11 @@ function Setup({
     passwordMode === "new" ? (
       <>
         <Field label={`SolPortal password (at least ${MIN_PASSWORD} characters)`} premium={premium}>
-          <input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
+          <PasswordField autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
         <PasswordMeter password={password} variant={premium ? "engraved" : "default"} />
         <Field label="Confirm password" premium={premium}>
-          <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={premium ? importInputCls : inputCls} />
+          <PasswordField autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
         {premium ? (
           <div className="mt-4 flex items-start gap-3 rounded-[14px] border border-[#e0b86a]/18 bg-[#e0b86a]/[0.045] px-3.5 py-3 shadow-[inset_0_1px_0_rgba(255,230,170,.06)]">
@@ -643,7 +644,7 @@ function Setup({
     ) : passwordMode === "existing" ? (
       <>
         <Field label="SolPortal password" premium={premium}>
-          <input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
+          <PasswordField autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} className={premium ? importInputCls : inputCls} />
         </Field>
         <p className={premium ? "mt-2 text-xs leading-5 text-muted" : "mt-2 text-xs text-muted"}>The password you already use to unlock SolPortal. Not a new one.</p>
         {adding ? (
@@ -1773,14 +1774,14 @@ function SecuritySection({ sec, wallets }: { sec: SecurityState; wallets: Mainne
             <div>
               <p className="text-sm font-medium">Change SolPortal password</p>
               <Field label="Current password">
-                <input type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} />
+                <PasswordField autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} className={inputCls} />
               </Field>
               <Field label={`New password (at least ${MIN_PASSWORD} characters)`}>
-                <input type="password" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
+                <PasswordField autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} className={inputCls} />
               </Field>
               <PasswordMeter password={next} />
               <Field label="Confirm new password">
-                <input type="password" autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
+                <PasswordField autoComplete="new-password" value={confirm} onChange={(e) => setConfirm(e.target.value)} className={inputCls} />
               </Field>
               {pwError ? (
                 <p className="mt-2 text-sm text-danger" role="alert">
