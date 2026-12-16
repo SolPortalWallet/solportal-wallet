@@ -20,7 +20,7 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
 import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 import { duplicateMintLabel, duplicateSolanaTickers, marketPriceText } from "@/lib/vela/market-display";
-import { marketCreditedDoorAllowed, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, type MarketDoorToken } from "@/lib/vela/market-coin-door";
+import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, type MarketDoorToken } from "@/lib/vela/market-coin-door";
 import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
@@ -36,6 +36,11 @@ export function MarketView() {
   // One gate for both doors: ready mainnet web, not watching, locked
   // included. Playground, watching and every other row keep today's tap.
   const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching });
+  const setToast = useVela((state) => state.setToast);
+  // Gate loss clears state, not just the render: no sheet reopens without a tap.
+  useEffect(() => {
+    setDoor((current) => marketDoorAfterGate(current, credited));
+  }, [credited]);
   // The one holdings read behind every balance line on this screen — board
   // tabs, watchlist, local search and remote search alike. Unlocked mainnet
   // only, once per mount, no polling and never a read per row; locked,
@@ -62,7 +67,10 @@ export function MarketView() {
           credited
             ? (coin) => {
                 const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
+                // Board already proved mint/decimals; a blank-symbol row
+                // gets plain words, never a silent no-op or invented ticker.
                 if (token) setDoor(token);
+                else setToast("This coin has no symbol in the feed, so its sheet can't open. Check its mint instead.");
               }
             : undefined
         }
@@ -129,7 +137,7 @@ function MarketCoinDoor({
   return (
     <SolanaCoinSheet
       token={{ symbol: token.symbol, name: token.name, mint: token.mint }}
-      icon={token.image ?? meta[token.mint]?.icon ?? null}
+      icon={meta[token.mint]?.icon ?? token.image ?? null}
       unverified={meta[token.mint]?.verified !== true}
       tokenCheck={tokenCheck}
       onRetryCheck={tokenCheck.retry}

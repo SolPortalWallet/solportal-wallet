@@ -183,7 +183,10 @@ export function SwapView() {
     if (prefill.buy) {
       // Buy from a coin sheet: pay with the chosen SOL/USDC, receive the coin, type an amount.
       const coin = resolve(prefill.output);
-      if (!coin && prefill.token) useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
+      if (!coin && prefill.token) {
+        setAmount(""); // blocked never leaves the default 1 under the toast
+        useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
+      }
       if (coin) {
         setOutTok(coin);
         setInTok(defaultToken(prefill.input));
@@ -216,6 +219,7 @@ export function SwapView() {
         receive.mint !== pair.receiveMint ||
         prefill.output !== pair.receiveSymbol
       ) {
+        setAmount(""); // blocked never leaves the default 1 under the toast
         useVela.getState().setToast("That coin's mint or decimals couldn't be proven, so Swap is blocked.");
       } else {
         setInTok(coin);
@@ -808,7 +812,7 @@ export function SwapView() {
       {chartMint !== null && chartMint === outTok.mint && !telegram && onMainnet ? (
         <SolanaCoinSheet
           token={outTok}
-          icon={outTok.image ?? meta[outTok.mint]?.icon ?? null}
+          icon={meta[outTok.mint]?.icon ?? outTok.image ?? null}
           unverified={outUnverified}
           tokenCheck={tokenCheck}
           onRetryCheck={tokenCheck.retry}

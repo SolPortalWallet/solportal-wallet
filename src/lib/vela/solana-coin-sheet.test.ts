@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   coinSheetAxisPriceTexts,
+  coinSheetCandleAgeNote,
+  coinSheetChangeText,
+  coinSheetChartPriceText,
   coinSheetLineSegments,
   coinSheetPriceText,
   coinSheetSellPair,
@@ -196,5 +199,35 @@ describe("Solana coin sheet balances and Sell", () => {
     assert.deepEqual(coinSheetSellPair(USDC), { payMint: USDC, receiveMint: SOL, receiveSymbol: "SOL" });
     // A look-alike is just another coin: it sells into real SOL, never as SOL.
     assert.deepEqual(coinSheetSellPair(COPYCAT), { payMint: COPYCAT, receiveMint: SOL, receiveSymbol: "SOL" });
+  });
+});
+
+describe("Solana coin sheet honesty batch", () => {
+  it("refused candles keep no pool, stats or source identity; future time is bounded", () => {
+    for (const over of [{ side: null }, { candles: [] }, { stale: true, asOf: null }, { candles: [{ t: T0, o: -1, h: 1, l: 1, c: 1, v: null }] }]) {
+      const parsed = parseSolanaCoinChart(answer(over), BONK, "15m", T0)!;
+      assert.deepEqual([parsed.pool, parsed.side, parsed.liquidityUsd, parsed.volume24hUsd], [null, null, null, null], JSON.stringify(over));
+    }
+    assert.equal(parseSolanaCoinChart(answer({ generatedAt: T0 + 5 * 60_000 }), BONK, "15m", T0)?.generatedAt, T0 + 5 * 60_000, "clock skew allowed");
+    assert.equal(parseSolanaCoinChart(answer({ generatedAt: T0 + 5 * 60_000 + 1 }), BONK, "15m", T0)?.generatedAt, null, "further future refused");
+  });
+
+  it("sub-1e-12 ticks stay distinct in zero-count form and the pill fits it", () => {
+    const values = [5.4e-13, 5.2e-13, 5.0e-13, 4.8e-13, 4.6e-13];
+    const texts = coinSheetAxisPriceTexts(values);
+    assert.equal(new Set(texts).size, values.length, texts.join(" "));
+    for (const text of texts) { assert.doesNotMatch(text, /e/i); assert.ok(text.length <= 12, text); }
+    assert.equal(coinSheetChartPriceText(5e-13), "$0.0₁₂5000");
+    assert.ok(coinSheetChartPriceText(1.234e-15).length <= 12);
+  });
+
+  it("ancient candles keep their data and carry exact date, age and sparse count", () => {
+    const ancient = [candle(Date.UTC(2020, 0, 1)), candle(Date.UTC(2020, 0, 2))];
+    assert.match(coinSheetCandleAgeNote(ancient, T0)!, /^Last real candle 2020-01-02 UTC, \d{4} days ago\.$/);
+    assert.match(coinSheetSparseNote(ancient, "15m")!, /Only 2 real 15m candles/);
+    assert.equal(coinSheetCandleAgeNote([candle(T0 - 90_000)], T0), "Last real candle 2026-12-16 UTC, 1 minute ago.");
+    assert.equal(coinSheetCandleAgeNote([], T0), null);
+    assert.equal(coinSheetChangeText(-0.001), "0.00% 24h");
+    assert.equal(coinSheetChangeText(0.68), "↗ +0.68% 24h");
   });
 });

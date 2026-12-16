@@ -21,6 +21,7 @@ import {
 import { isSolanaAddress } from "@/lib/vela/address";
 import { formatPriceUsd } from "@/lib/vela/format";
 import { USDC_MINT, WSOL_MINT } from "@/lib/vela/mainnet-swap";
+import { CHART_FUTURE_ALLOWANCE_MS } from "@/lib/vela/solana-coin-chart";
 import { sparkMinSpanFraction } from "@/lib/vela/sparklines";
 
 export type SolanaCoinChartAnswer = {
@@ -59,7 +60,7 @@ const timestamp = (v: unknown): number | null => {
  * only beside that pool. A stale series must carry its time or it is
  * refused, so an old chart can never pass as live.
  */
-export function parseSolanaCoinChart(body: unknown, mint: string, tf: CoinTimeframe): SolanaCoinChartAnswer | null {
+export function parseSolanaCoinChart(body: unknown, mint: string, tf: CoinTimeframe, now: number = Date.now()): SolanaCoinChartAnswer | null {
   const root = rec(body);
   if (!root || root.mint !== mint || root.tf !== tf) return null;
   const pool = typeof root.pool === "string" && isSolanaAddress(root.pool) ? root.pool : null;
@@ -67,16 +68,22 @@ export function parseSolanaCoinChart(body: unknown, mint: string, tf: CoinTimefr
   const stale = root.stale === true;
   const asOf = timestamp(root.asOf);
   const candles = pool && side && !(stale && asOf === null) ? cleanCoinCandles(root.candles) : [];
+  // Pool, side and reported numbers survive only beside candles that
+  // actually draw: a refused or empty series never keeps a pool stats
+  // card or a "one credited pool" source line.
+  const provenPool = candles.length ? pool : null;
+  const generated = timestamp(root.generatedAt);
   const retry = finite(root.retryMs);
   return {
     mint,
     tf,
     candles,
-    pool,
-    side,
-    liquidityUsd: pool ? nonNegative(root.liquidityUsd) : null,
-    volume24hUsd: pool ? nonNegative(root.volume24hUsd) : null,
-    generatedAt: timestamp(root.generatedAt),
+    pool: provenPool,
+    side: provenPool ? side : null,
+    liquidityUsd: provenPool ? nonNegative(root.liquidityUsd) : null,
+    volume24hUsd: provenPool ? nonNegative(root.volume24hUsd) : null,
+    // Clock skew only, same allowance as the server; further future is broken.
+    generatedAt: generated !== null && generated <= now + CHART_FUTURE_ALLOWANCE_MS ? generated : null,
     stale: stale && candles.length > 0,
     asOf: stale && candles.length > 0 ? asOf : null,
     retryMs: retry !== null && retry >= 0 ? retry : 5_000,
@@ -154,18 +161,44 @@ export function solanaChartGeometry(
   };
 }
 
+/** 24h change without a signed zero: a move rounding to 0.00% carries no arrow sign. */
+export function coinSheetChangeText(change: number | null): string {
+  if (change === null || !Number.isFinite(change)) return "— 24h";
+  if (Number(change.toFixed(2)) === 0) return "0.00% 24h";
+  return `${change > 0 ? "↗ +" : "↘ "}${change.toFixed(2)}% 24h`;
+}
+
 /** Big sheet price: plain decimals, never scientific notation, dash when missing. */
 export function coinSheetPriceText(value: number | null | undefined): string {
   return formatPriceUsd(value);
 }
 
+const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
+
 function plainPrice(value: number, significant: number): string {
   if (!Number.isFinite(value) || value <= 0) return "—";
+  // Below a billionth, spelled-out zeros cannot fit an axis or pill and a
+  // decimal cap collapses distinct ticks. Use the Market rail's zero-count
+  // form ($0.0₁₂5000 is $0.0000000000005000 — the subscript counts every
+  // zero after the decimal point), at the asked precision, so ticks stay
+  // distinct as precision rises instead of repeating one capped label.
+  if (value < 1e-9) {
+    const [mantissa, exponent] = value.toExponential(significant - 1).split("e");
+    const zeros = -Number(exponent) - 1;
+    const digits = mantissa!.replace(".", "");
+    const count = [...String(zeros)].map((digit) => SUBSCRIPT[Number(digit)]).join("");
+    return `$0.0${count}${digits}`;
+  }
   const exponent = Math.floor(Math.log10(value));
-  const decimals = Math.min(12, Math.max(0, significant - 1 - exponent));
+  const decimals = Math.max(0, significant - 1 - exponent);
   const text = value.toFixed(decimals);
   const [whole, frac] = text.split(".");
   return `$${Number(whole).toLocaleString("en-US")}${frac ? `.${frac}` : ""}`;
+}
+
+/** Last-price pill text: same tiny-price form as the axis, so it fits its pill. */
+export function coinSheetChartPriceText(value: number): string {
+  return plainPrice(value, 4);
 }
 
 /**
@@ -191,6 +224,25 @@ export function coinSheetAxisPriceTexts(values: readonly number[]): string[] {
 export function coinSheetSparseNote(candles: readonly CoinCandle[], tf: CoinTimeframe): string | null {
   if (!candles.length || candles.length >= COIN_TIMEFRAME_QUERY[tf].limit) return null;
   return `Only ${candles.length} real ${tf} candle${candles.length === 1 ? "" : "s"} in this window. Gaps mean no trades, not a flat price.`;
+}
+
+/**
+ * Exact last-candle date and age, always: real thin history is never
+ * blanked by a guessed cutoff, and ancient candles can never pass as a
+ * fresh chart. Date is UTC so the words match the candle stamp itself.
+ */
+export function coinSheetCandleAgeNote(candles: readonly CoinCandle[], now: number): string | null {
+  const last = candles.at(-1);
+  if (!last || !Number.isFinite(now)) return null;
+  const date = new Date(last.t).toISOString().slice(0, 10);
+  const ageMs = Math.max(0, now - last.t);
+  const minutes = Math.floor(ageMs / 60_000);
+  const age =
+    minutes < 1 ? "under a minute ago"
+    : minutes < 60 ? `${minutes} minute${minutes === 1 ? "" : "s"} ago`
+    : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} hour${Math.floor(minutes / 60) === 1 ? "" : "s"} ago`
+    : `${Math.floor(minutes / (24 * 60))} day${Math.floor(minutes / (24 * 60)) === 1 ? "" : "s"} ago`;
+  return `Last real candle ${date} UTC, ${age}.`;
 }
 
 /**

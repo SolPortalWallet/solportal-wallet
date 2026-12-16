@@ -33,6 +33,7 @@ import {
   CHART_CANDLE_RETENTION_MS,
   CHART_FUTURE_ALLOWANCE_MS,
   CHART_EMPTY_TTL_MS,
+  CHART_REFUSAL_TTL_MS,
   CHART_SELECTION_TTL_MS,
   CREDITED_SNAPSHOT_TTL_MS,
   confirmCreditedPools,
@@ -74,12 +75,21 @@ const MAX_MEMORY = 500;
 const selectionCache = new Map<string, StoredSelection>();
 const candleCache = new Map<string, { at: number; candles: CoinCandle[] }>();
 const emptyCache = new Map<string, number>();
+// Confirmed-none and definitive upstream refusals are remembered separately
+// from a genuine empty 200 and from each other: an empty may try the next
+// confirmed pool once, a refusal never cascades. Memory only, short TTL,
+// exact credited address/counterparty set in every key, so a coin that
+// gains or loses credit is always re-asked. Transient/429/5xx never land here.
+const confirmedNoneCache = new Map<string, number>();
+const refusalCache = new Map<string, number>();
 const inflight = new Map<string, Promise<SolanaCoinChart>>();
 
 export function clearSolanaCoinChartCache(): void {
   selectionCache.clear();
   candleCache.clear();
   emptyCache.clear();
+  confirmedNoneCache.clear();
+  refusalCache.clear();
   inflight.clear();
 }
 
@@ -87,6 +97,17 @@ function setBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
   map.delete(key);
   if (map.size >= MAX_MEMORY) map.delete(map.keys().next().value as K);
   map.set(key, value);
+}
+
+/** Exact credit identity: mint plus every credited address with its exact counterparty, order-free. */
+const creditIdentity = (mint: string, credited: readonly TokenCheckPool[]): string =>
+  `${mint}|${credited.map((p) => `${p.address}:${p.counterpartyMint}`).sort().join("|")}`;
+function remembered(map: Map<string, number>, key: string, at: number): boolean {
+  const seen = map.get(key);
+  if (seen === undefined) return false;
+  if (at - seen < CHART_REFUSAL_TTL_MS) return true;
+  map.delete(key);
+  return false;
 }
 
 const blank = (mint: string, tf: CoinTimeframe, patch: Partial<SolanaCoinChart> = {}): SolanaCoinChart => ({
@@ -167,15 +188,25 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
       setBounded(selectionCache, mint, stored);
     }
   }
+  const credit = creditIdentity(mint, credited.credited);
   if (!confirmed) {
+    if (remembered(confirmedNoneCache, credit, now()) || remembered(refusalCache, `${credit}|multi`, now()))
+      return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
     // Exactly the credited addresses, at most 20 by construction. No top
     // pool and no token listing a page could truncate the credited pool out of.
     const asked = credited.credited.map((p) => encodeURIComponent(p.address)).join(",");
     const res = await gecko(`${SOLANA_GECKO_BASE}/pools/multi/${asked}?include=base_token,quote_token`);
-    if (!res.ok) return res.transient ? blank(mint, tf, { generatedAt, retryMs: Math.max(1_000, res.waitMs) }) : blank(mint, tf, { generatedAt, unavailable: "no-candles" });
+    if (!res.ok) {
+      if (res.transient) return blank(mint, tf, { generatedAt, retryMs: Math.max(1_000, res.waitMs) });
+      setBounded(refusalCache, `${credit}|multi`, now());
+      return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
+    }
     confirmed = confirmCreditedPools(res.body, mint, credited.credited);
     if (!confirmed) return blank(mint, tf, { generatedAt, retryMs: 5_000 }); // not an answer shape: transient, not no-pool
-    if (!confirmed.length) return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
+    if (!confirmed.length) {
+      setBounded(confirmedNoneCache, credit, now());
+      return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
+    }
     stored = selectionOf(now(), credited.credited, confirmed);
     setBounded(selectionCache, mint, stored);
     // Redis only once real candles exist below: arbitrary mints must not mint keys on a blank.
@@ -202,6 +233,12 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
       if (entry) staleFallback ??= { c: candidate, ...entry };
       continue; // remembered genuine empty: the next confirmed pool, once
     }
+    const refusalKey = `${credit}|ohlcv:${candidate.pool.address}:${candidate.side}:${tf}`;
+    if (remembered(refusalCache, refusalKey, now())) {
+      // Same answer as the refusal itself: same-pool stale if held, no cascade.
+      if (entry) return stale({ c: candidate, ...entry }, 0);
+      return staleFallback ? stale(staleFallback, 0) : blank(mint, tf, { ...ofPool(candidate), generatedAt, unavailable: "no-candles" });
+    }
     const res = await gecko(
       `${SOLANA_GECKO_BASE}/pools/${encodeURIComponent(candidate.pool.address)}/ohlcv/${q.timeframe}?aggregate=${q.aggregate}&limit=${q.limit}&currency=usd&token=${candidate.side}`,
     );
@@ -212,6 +249,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     }
     if (!res.ok) {
       // A definitive upstream refusal is not a genuine empty 200: no cascade.
+      setBounded(refusalCache, refusalKey, now());
       if (entry) return stale({ c: candidate, ...entry }, 0);
       return staleFallback ? stale(staleFallback, 0) : blank(mint, tf, { ...ofPool(candidate), generatedAt, unavailable: "no-candles" });
     }

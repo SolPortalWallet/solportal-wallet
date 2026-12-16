@@ -9,8 +9,10 @@ const SOL = "So11111111111111111111111111111111111111112";
 
 describe("web Market display", () => {
   it("calms percent precision at every boundary without capping the move", () => {
-    assert.equal(marketPercentText(0), "+0.00%");
-    assert.equal(marketPercentText(-0), "+0.00%");
+    assert.equal(marketPercentText(0), "0.00%");
+    assert.equal(marketPercentText(-0), "0.00%");
+    assert.equal(marketPercentText(-0.001), "0.00%", "rounds to zero, no sign");
+    assert.equal(marketPercentText(0.001), "0.00%");
     assert.equal(marketPercentText(0.68), "+0.68%");
     assert.equal(marketPercentText(-12.345), "-12.35%");
     assert.equal(marketPercentText(99.994), "+99.99%");
