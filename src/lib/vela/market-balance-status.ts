@@ -35,3 +35,11 @@ export function marketBalanceStatus(wallet: {
     return { kind: "incomplete", text: "Token balances couldn't be proven from this read. — means unread, not 0.", retry: false };
   return null;
 }
+
+/** One holdings-read balance: exact digits, or null for unread (never a fake 0). */
+export type MarketRowBalance = { amountText: string | null; symbol: string };
+
+/** Gold only on coins actually held; a true 0 and an unread dash stay muted. */
+export function marketBalanceTone(balance: MarketRowBalance): string {
+  return balance.amountText !== null && balance.amountText !== "0" ? "font-semibold text-[#e0b86a]" : "text-muted";
+}

@@ -17,8 +17,8 @@ import { WatchStar } from "@/components/vela/watch-star";
 import { marketMintQuery } from "@/lib/vela/market-search";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
-import { marketBalanceStatus } from "@/lib/vela/market-balance-status";
-import { solMarketBalanceForWallet, solMarketBalanceLine, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
+import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
+import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 
 export function MarketView() {
   const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
@@ -38,16 +38,18 @@ export function MarketView() {
   const balanceStatus = marketBalanceStatus({ ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, solanaInView: solana, holdings });
   const remote = solana && query.trim() && !marketMintQuery(query, network);
   return (
-    <div className="bg-[#0E0E10] pt-5 pb-8">
-      {balanceStatus ? (
-        <p className="mx-5 mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted" role="status">
-          <span>{balanceStatus.text}</span>
-          {balanceStatus.retry ? <button type="button" className="min-h-11 font-semibold text-[#e0b86a]" onClick={() => void holdings.refresh()}>Retry</button> : null}
-        </p>
-      ) : null}
-      <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} balanceTextFor={(coin) => solMarketBalanceLine(solBalance(coin))} />
+    <div className="bg-[#0E0E10] pt-4 pb-8">
+      <MarketBoard
+        network={network}
+        onNetwork={setNetwork}
+        query={query}
+        onQuery={setQuery}
+        balanceFor={(coin) => solBalance(coin)}
+        balanceStatus={balanceStatus}
+        onRetryBalances={() => void holdings.refresh()}
+      />
       {remote ? (
-        <div className="px-5">
+        <div className="px-3 sm:px-5">
           <MarketSearchResults query={query} balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })} />
         </div>
       ) : null}
@@ -93,7 +95,7 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
       {q ? (
         <div className="mt-2" aria-live="polite">
           {searching && !results.length ? (
-            <ul className="divide-y divide-line rounded-card border border-line bg-surface" aria-label="Searching">
+            <ul className="divide-y divide-[#e0b86a]/12 overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)]" aria-label="Searching">
               {[0, 1, 2].map((key) => (
                 <li key={key} className="flex items-center gap-3 px-4 py-3">
                   <span className="size-10 shrink-0 animate-pulse rounded-full bg-surface-2" />
@@ -102,18 +104,18 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
               ))}
             </ul>
           ) : error && !results.length ? (
-            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">Search is unavailable right now. Try again in a moment.</p>
+            <p className="rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] px-4 py-5 text-center text-sm text-muted">Search is unavailable right now. Try again in a moment.</p>
           ) : !results.length ? (
-            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">No tokens match "{q}".</p>
+            <p className="rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] px-4 py-5 text-center text-sm text-muted">No tokens match "{q}".</p>
           ) : (
             <>
-              <ul className={`divide-y divide-line rounded-card border border-line bg-surface ${searching ? "opacity-60" : ""}`} aria-label="Search results">
+              <ul className={`divide-y divide-[#e0b86a]/12 overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] ${searching ? "opacity-60" : ""}`} aria-label="Search results">
                 {rows.map((token) => (
-                  <SearchRow key={token.mint} token={token} balance={solMarketBalanceLine(balanceFor(token))} onOpen={() => open(token)} />
+                  <SearchRow key={token.mint} token={token} balance={balanceFor(token)} onOpen={() => open(token)} />
                 ))}
               </ul>
               {results.length > SEARCH_PREVIEW ? (
-                <button type="button" className="mt-1 w-full py-2 text-sm text-accent" onClick={() => setShowAll((value) => !value)}>
+                <button type="button" className="mt-1 min-h-11 w-full text-sm font-semibold text-[#e0b86a]" onClick={() => setShowAll((value) => !value)}>
                   {showAll ? "Show less" : `Show ${results.length - SEARCH_PREVIEW} more`}
                 </button>
               ) : null}
@@ -125,22 +127,28 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
   );
 }
 
-function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: string | null; onOpen: () => void }) {
+function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: SolMarketBalance | null; onOpen: () => void }) {
   return (
-    <li className="flex items-center gap-1 pr-2">
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left" onClick={onOpen}>
-        <TokenMark symbol={token.symbol} src={token.icon} />
+    <li className="flex items-center">
+      <button type="button" className="flex min-h-[78px] min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-3 text-left transition-colors duration-150 active:bg-[#e0b86a]/6" onClick={onOpen}>
+        <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#8a6a33]/75 bg-[radial-gradient(circle_at_35%_30%,#2c2112,#14100a_74%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.3)]">
+          <TokenMark symbol={token.symbol} src={token.icon} />
+        </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             <span className="truncate font-medium">{token.symbol}</span>
             {token.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
           </span>
           <span className="block truncate text-xs text-muted">{token.name}</span>
-          {balance ? <span className="block text-xs font-semibold text-[#e0b86a] tabular-nums [overflow-wrap:anywhere]">{balance}</span> : null}
+          {balance ? (
+            <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
+              {balance.amountText ?? "—"} {balance.symbol}
+            </span>
+          ) : null}
         </span>
-        {token.priceUsd !== null ? <span className="shrink-0 text-right text-sm tabular-nums">{priceText(token.priceUsd)}</span> : null}
+        <span className="w-20 shrink-0 truncate text-right text-sm tabular-nums sm:w-24">{token.priceUsd !== null ? priceText(token.priceUsd) : "—"}</span>
       </button>
-      <WatchStar size="sm" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
+      <WatchStar size="md" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
     </li>
   );
 }
@@ -172,7 +180,7 @@ function NewsTicker() {
         tabIndex={copy === 0 ? 0 : -1}
         aria-hidden={copy === 0 ? undefined : true}
         onClick={() => setOpen(item)}
-        className="mr-3 flex h-[76px] w-[272px] shrink-0 items-center gap-3 rounded-card border border-line bg-surface p-2 text-left"
+        className="mr-3 flex h-[80px] w-[272px] shrink-0 items-center gap-3 rounded-[18px] border border-[#e0b86a]/28 bg-[linear-gradient(180deg,#1c1710,#100e0a)] p-2 text-left shadow-[inset_0_1px_0_rgba(240,205,132,0.14)] transition-colors duration-150 active:border-[#e0b86a]/55"
       >
         <NewsPicture item={item} className="size-[60px] rounded-lg" />
         <span className="min-w-0 flex-1">
@@ -186,9 +194,9 @@ function NewsTicker() {
     ));
   return (
     <section className="mt-4" aria-label="Solana news">
-      <p className="px-5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Solana news</p>
+      <p className="px-3 font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase sm:px-5">Solana news</p>
       <div className="ticker-viewport mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="ticker-track flex w-max pl-5" style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s` }}>
+        <div className="ticker-track flex w-max pl-3 sm:pl-5" style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s` }}>
           {cards(0)}
           {cards(1)}
         </div>

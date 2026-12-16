@@ -46,8 +46,10 @@ describe("reviewer UI lane", () => {
   });
   it("Market: status line with existing refresh only on retry", () => {
     const s = read("./market-view.tsx");
+    const board = read("./market-board.tsx");
     assert.match(s, /marketBalanceStatus\(/);
-    assert.match(s, /balanceStatus\.retry \?/);
+    assert.match(s, /balanceStatus=\{balanceStatus\}/);
+    assert.match(board, /balanceStatus\.retry \?/);
     assert.match(s, /holdings\.refresh\(\)/);
   });
 });

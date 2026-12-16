@@ -27,3 +27,12 @@ describe("Market balance status", () => {
     assert.equal(marketBalanceStatus({ ...withH({ error: "x" }), unlocked: false })?.kind, "locked");
   });
 });
+
+describe("marketBalanceTone", () => {
+  it("gold only on a held coin; true zero and unread stay muted", async () => {
+    const { marketBalanceTone } = await import("./market-balance-status.ts");
+    assert.match(marketBalanceTone({ amountText: "1.5", symbol: "SOL" }), /#e0b86a/);
+    assert.equal(marketBalanceTone({ amountText: "0", symbol: "SOL" }), "text-muted");
+    assert.equal(marketBalanceTone({ amountText: null, symbol: "SOL" }), "text-muted");
+  });
+});
