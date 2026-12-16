@@ -7,7 +7,7 @@ import { PublicKey } from "@solana/web3.js";
 import { MemoryRateStore } from "@/lib/rate-store";
 import { coinbaseAuthMessage, coinbaseGate } from "@/lib/vela/coinbase";
 import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
-import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, type CoinbaseDeps } from "@/lib/vela/coinbase.server";
+import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, coinbaseStatusLogger, type CoinbaseDeps, type CoinbaseStatusReason } from "@/lib/vela/coinbase.server";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 
 const HOST = "solportal-wallet-git-coinbase.example.vercel.app";
@@ -103,6 +103,44 @@ test("status says disabled without env or Redis", async () => {
   const h = harness();
   assert.deepEqual(await handleCoinbaseStatus({ ...h.deps, redis: null }).json(), { enabled: false, mode: "staging" });
   assert.deepEqual(await handleCoinbaseStatus(h.deps).json(), { enabled: true, mode: "staging" });
+});
+
+test("status log names one coarse gate privately, public body never changes", async () => {
+  const canary = "canary-not-a-real-key";
+  const cases: { reason: CoinbaseStatusReason; deps: Partial<CoinbaseDeps> }[] = [
+    { reason: "staging-off", deps: { env: env({ COINBASE_ONRAMP_STAGING: undefined }) } },
+    { reason: "fail-open", deps: { env: env({ RATE_STORE_FAIL_OPEN: "1" }) } },
+    { reason: "env-not-preview", deps: { env: env({ VERCEL_ENV: "production" }) } },
+    { reason: "env-not-preview", deps: { env: env({ VERCEL_ENV: undefined, NODE_ENV: "production" }) } },
+    { reason: "id-missing", deps: { env: env({ CDP_API_KEY_ID: "  " }) } },
+    { reason: "secret-missing", deps: { env: env({ CDP_API_KEY_SECRET: "" }) } },
+    { reason: "secret-shape", deps: { env: env({ CDP_API_KEY_SECRET: canary }) } },
+    { reason: "allowlist", deps: { env: env({ COINBASE_ONRAMP_ALLOWLIST: "not-an-address" }) } },
+    { reason: "redis-missing", deps: { redis: null } },
+    { reason: "rate-store-missing", deps: { rateStore: null } },
+    { reason: "ok", deps: {} },
+  ];
+  for (const { reason, deps } of cases) {
+    const h = harness();
+    const lines: string[] = [];
+    const res = handleCoinbaseStatus({ ...h.deps, ...deps, logStatusReason: coinbaseStatusLogger((line) => lines.push(line)) });
+    const body = await res.text();
+    assert.equal(body, JSON.stringify({ enabled: reason === "ok", mode: "staging" }), reason);
+    assert.deepEqual(lines, [`[coinbase] staging status reason=${reason}`], reason);
+    for (const leaked of [canary, "test-key-id", cdpSecret, ME]) {
+      assert.ok(!body.includes(leaked) && !lines.join("").includes(leaked), `${reason} leaks nothing`);
+    }
+  }
+});
+
+test("status log dedupes per reason without hiding the first read or a changed gate", async () => {
+  const h = harness();
+  const lines: string[] = [];
+  const logStatusReason = coinbaseStatusLogger((line) => lines.push(line));
+  for (let i = 0; i < 5; i++) handleCoinbaseStatus({ ...h.deps, redis: null, logStatusReason });
+  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing"], "first read logs, a loop cannot flood");
+  handleCoinbaseStatus({ ...h.deps, logStatusReason });
+  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing", "[coinbase] staging status reason=ok"], "a changed gate logs again");
 });
 
 test("exact origin only: other sites, extensions and bare scripts are refused", async () => {
@@ -256,8 +294,11 @@ test("upstream 4xx/429/5xx/timeout and wrong host are one generic error", async 
   }
 });
 
-test("no logging in the Coinbase server or client", () => {
-  for (const file of ["src/lib/vela/coinbase.server.ts", "src/lib/vela/coinbase-client.ts", "src/components/vela/coinbase-buy.tsx"]) {
+test("only logging anywhere is the one coarse status-reason line", () => {
+  const server = readFileSync("src/lib/vela/coinbase.server.ts", "utf8");
+  assert.equal(server.match(/console\./g)?.length, 1, "exactly one console call in the server");
+  assert.ok(server.includes("console.warn(line)"), "and it is the deduped reason logger");
+  for (const file of ["src/lib/vela/coinbase-client.ts", "src/components/vela/coinbase-buy.tsx"]) {
     assert.ok(!/console\./.test(readFileSync(file, "utf8")), file);
   }
 });
