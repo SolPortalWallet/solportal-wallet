@@ -1,0 +1,359 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Coinbase hosted Onramp, STAGING ONLY (2026-12-16). SOL on Solana, top-level redirect to
+ * Coinbase's own checkout; card and KYC stay at Coinbase. No Offramp, headless flow, iframe,
+ * third-party script, webhooks, status polling, partnerUserRef or tracking.
+ *
+ * Official shape, proved 2026-12-16 from Coinbase's own SDK (coinbase/cdp-sdk), not guessed:
+ * generated onramp client POSTs /v2/onramp/sessions on base https://api.cdp.coinbase.com/platform;
+ * withAuth.ts signs url.pathname, so the JWT uri is
+ * "POST api.cdp.coinbase.com/platform/v2/onramp/sessions"; jwt.ts header {alg,kid,typ,nonce},
+ * claims {sub, iss:"cdp", uris, iat, nbf, exp:+120s}; an Ed25519 secret is base64 64 bytes
+ * (32-byte seed + 32-byte public key). The Solana slug "solana" is from Coinbase's official
+ * onramp-v2-mobile-demo. Only an Ed25519 CDP key is accepted here; Node crypto signs it, so
+ * this adds no dependency.
+ *
+ * Auth (Coinbase's security page asks for it, and the integrator is liable for misuse):
+ * exact-origin only, then a wallet signature over a canonical message (coinbase.ts) with a
+ * one-use hashed Redis nonce bound to address/host/purpose/SOL/Solana, consumed atomically
+ * before Coinbase is called. A signature proves control of the destination, not identity and
+ * not scarcity of people, so layered rate limits and a small global breaker carry the volume
+ * fight, and staging adds a server-side address allowlist checked after the proof. Redis
+ * missing or down refuses; there is no memory fallback for this route. Nothing here logs an
+ * address, nonce, signature, session URL, JWT or secret.
+ *
+ * Env (server-only, Vercel Preview, never VITE_): COINBASE_ONRAMP_STAGING=1, CDP_API_KEY_ID,
+ * CDP_API_KEY_SECRET (Ed25519), COINBASE_ONRAMP_ALLOWLIST (comma-separated public addresses).
+ * Production refuses even with every value set; a missing allowlist never means open.
+ * clientIp is not sent to Coinbase: the trusted Vercel header is proved for rate limits, but
+ * the reader falls back to caller-influencable headers, and v1 shares no IP it does not need.
+ */
+import { createHash, createPrivateKey, randomBytes as nodeRandomBytes, sign as nodeSign } from "node:crypto";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { PublicKey } from "@solana/web3.js";
+import { Redis } from "@upstash/redis";
+import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import {
+  COINBASE_ASSET,
+  COINBASE_CHALLENGE_TTL_MS,
+  COINBASE_NETWORK,
+  COINBASE_NONCE_RE,
+  COINBASE_PURPOSE,
+  coinbaseAuthMessage,
+  isCoinbaseOnrampUrl,
+} from "@/lib/vela/coinbase";
+
+export const COINBASE_SESSION_URL = "https://api.cdp.coinbase.com/platform/v2/onramp/sessions";
+export const COINBASE_JWT_URI = "POST api.cdp.coinbase.com/platform/v2/onramp/sessions";
+const TIMEOUT_MS = 8_000;
+const REDIS_TIMEOUT_MS = 3_000;
+const MAX_BODY_BYTES = 4_096;
+const MAX_UPSTREAM_BYTES = 16_384;
+const NONCE_PREFIX = "coinbase:nonce:";
+
+/** Starting limits (auth assessment 2026-12-15); tune with evidence, never silently. */
+export const COINBASE_LIMITS = {
+  challengePerIp: 10,
+  /** Per IP+address pair, never address alone: an unauthenticated caller must not exhaust a wallet they do not control. */
+  challengePerIpAddress: 5,
+  challengeWindowMs: 10 * 60_000,
+  sessionPerAddress: 5,
+  sessionPerIp: 10,
+  sessionWindowMs: 60 * 60_000,
+  /** Staging circuit breaker. An attacker who passes auth can exhaust it; accepted at staging scale, named, not hidden. */
+  globalPerDay: 20,
+  dayMs: 24 * 60 * 60_000,
+} as const;
+
+export type CoinbaseConfig = { apiKeyId: string; apiKeySecret: string; allowlist: string[] };
+type RedisLike = Pick<Redis, "set" | "getdel">;
+export type CoinbaseDeps = {
+  fetch?: typeof fetch;
+  now?: () => number;
+  env?: NodeJS.Dict<string>;
+  redis?: RedisLike | null;
+  rateStore?: RateStore;
+  randomBytes?: (n: number) => Uint8Array;
+};
+
+/** Canonical 32-byte base58 only: no trim, no EVM/TON/short lookalikes, re-encoding must match. */
+export function canonicalSolanaAddress(value: unknown): string | null {
+  if (typeof value !== "string" || value.length < 32 || value.length > 44) return null;
+  try {
+    const key = new PublicKey(value);
+    return key.toBytes().length === 32 && key.toBase58() === value ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+function ed25519Secret(secret: string): { seed: Uint8Array; publicKey: Uint8Array } | null {
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(secret)) return null;
+  const decoded = Buffer.from(secret, "base64");
+  if (decoded.length !== 64 || decoded.toString("base64") !== secret) return null;
+  const seed = new Uint8Array(decoded.subarray(0, 32));
+  const publicKey = new Uint8Array(decoded.subarray(32));
+  // The public half must be the seed's own key, not a pasted-together pair.
+  return Buffer.from(ed25519.getPublicKey(seed)).equals(Buffer.from(publicKey)) ? { seed, publicKey } : null;
+}
+
+export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
+  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return null;
+  // This route never memory-falls-back its limits, so the shared store's fail-open flag disables it outright.
+  if (env.RATE_STORE_FAIL_OPEN === "1") return null;
+  // Preview (or a local dev server) only. Production is a separate explicit enable after
+  // Coinbase approval, reviewed in its own diff.
+  const vercel = env.VERCEL_ENV?.trim();
+  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return null;
+  const apiKeyId = env.CDP_API_KEY_ID?.trim();
+  const apiKeySecret = env.CDP_API_KEY_SECRET?.trim();
+  if (!apiKeyId || !apiKeySecret || !ed25519Secret(apiKeySecret)) return null;
+  const raw = (env.COINBASE_ONRAMP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  if (raw.length === 0 || raw.length > 10) return null;
+  const allowlist = raw.map(canonicalSolanaAddress);
+  if (allowlist.some((a) => a === null)) return null;
+  return { apiKeyId, apiKeySecret, allowlist: allowlist as string[] };
+}
+
+let redisCached: RedisLike | null = null;
+
+function redisFor(deps: CoinbaseDeps): RedisLike | null {
+  if (deps.redis !== undefined) return deps.redis;
+  if (!redisCached) {
+    const creds = redisCredentials(deps.env ?? process.env);
+    if (!creds) return null;
+    redisCached = new Redis({ url: creds.url, token: creds.token });
+  }
+  return redisCached;
+}
+
+function rateStoreFor(deps: CoinbaseDeps): RateStore | null {
+  if (deps.rateStore) return deps.rateStore;
+  const store = getRateStore();
+  // The shared store falls back to per-instance memory without Redis; this route never does.
+  return store.backend === "redis" ? store : null;
+}
+
+function json(body: unknown, status = 200, origin?: string): Response {
+  const headers: Record<string, string> = { "cache-control": "no-store", vary: "Origin" };
+  if (origin) headers["access-control-allow-origin"] = origin;
+  return Response.json(body, { status, headers });
+}
+
+const unavailable = (origin?: string) => json({ error: "coinbase-unavailable" }, 503, origin);
+const refused = (origin: string) => json({ error: "coinbase-refused" }, 401, origin);
+
+/**
+ * Exact app origin only: the Origin header must be this request's own origin. Extensions, other
+ * sites and bare scripts land outside. Named limit (review Low 6): this is own-host
+ * self-reference, so any Preview alias of this deployment, or a non-browser caller setting
+ * Origin, passes this gate alone. The wallet signature and staging allowlist carry security,
+ * and Coinbase may ignore a redirectUrl alias its own allowlist lacks. Not widened here.
+ */
+function exactOrigin(request: Request): { origin: string; host: string } | null {
+  try {
+    const url = new URL(request.url);
+    const local = url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    if (url.protocol !== "https:" && !local) return null;
+    return request.headers.get("origin") === url.origin ? { origin: url.origin, host: url.host } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read at most max bytes off a stream, cancelling the moment it goes over. A declared length is a hint, never the bound. */
+async function boundedText(body: ReadableStream<Uint8Array> | null, max: number): Promise<string | null> {
+  if (!body) return null;
+  const reader = body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      chunks.push(value);
+    }
+  } catch {
+    return null;
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+
+/** The one body read for this route: bounded before any JSON parse, so no peek can buffer an unbounded request. */
+async function boundedBody(request: Request): Promise<Record<string, unknown> | null> {
+  const declared = Number(request.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) return null;
+  const text = await boundedText(request.body, MAX_BODY_BYTES);
+  if (!text) return null;
+  try {
+    const body = JSON.parse(text) as unknown;
+    return body && typeof body === "object" && !Array.isArray(body) ? (body as Record<string, unknown>) : null;
+  } catch {
+    return null;
+  }
+}
+
+function strictBody(body: Record<string, unknown> | null, keys: string[]): Record<string, unknown> | null {
+  if (!body) return null;
+  const got = Object.keys(body).sort();
+  // Extra assets, networks, amounts or tracking fields are refused, not ignored.
+  return JSON.stringify(got) === JSON.stringify([...keys].sort()) ? body : null;
+}
+
+const hash = (value: string) => createHash("sha256").update(value).digest("hex");
+
+async function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      work,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => reject(new Error("timeout")), ms);
+      }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+    void work.catch(() => {});
+  }
+}
+
+const b64url = (value: string | Uint8Array) => Buffer.from(value).toString("base64url");
+
+/** CDP JWT exactly as coinbase/cdp-sdk jwt.ts builds it for an Ed25519 key. Exported for tests. */
+export function buildCdpJwt(cfg: CoinbaseConfig, nowMs: number, random: (n: number) => Uint8Array = nodeRandomBytes): string {
+  const key = ed25519Secret(cfg.apiKeySecret);
+  if (!key) throw new Error("bad key");
+  const now = Math.floor(nowMs / 1000);
+  const header = { alg: "EdDSA", kid: cfg.apiKeyId, typ: "JWT", nonce: Buffer.from(random(16)).toString("hex") };
+  const claims = { sub: cfg.apiKeyId, iss: "cdp", uris: [COINBASE_JWT_URI], iat: now, nbf: now, exp: now + 120 };
+  const unsigned = `${b64url(JSON.stringify(header))}.${b64url(JSON.stringify(claims))}`;
+  const privateKey = createPrivateKey({
+    key: { kty: "OKP", crv: "Ed25519", d: b64url(key.seed), x: b64url(key.publicKey) },
+    format: "jwk",
+  });
+  return `${unsigned}.${b64url(nodeSign(null, Buffer.from(unsigned), privateKey))}`;
+}
+
+/** GET: whether staging Buy is configured. Says nothing about keys or the allowlist. */
+export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
+  return json({ enabled: Boolean(coinbaseConfig(deps.env) && redisFor(deps) && rateStoreFor(deps)), mode: "staging" });
+}
+
+type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
+
+async function challenge(request: Request, raw: Record<string, unknown> | null, deps: CoinbaseDeps, at: { origin: string; host: string }): Promise<Response> {
+  const cfg = coinbaseConfig(deps.env);
+  const redis = redisFor(deps);
+  const store = rateStoreFor(deps);
+  if (!cfg || !redis || !store) return unavailable(at.origin);
+  const body = strictBody(raw, ["action", "address"]);
+  const address = canonicalSolanaAddress(body?.address);
+  if (!body || !address) return json({ error: "bad-request" }, 400, at.origin);
+  const now = (deps.now ?? Date.now)();
+  try {
+    const limited = await store.consume(now, [
+      { key: `coinbase:ch:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.challengePerIp, windowMs: COINBASE_LIMITS.challengeWindowMs },
+      { key: `coinbase:ch:pair:${hash(`${clientIp(request)}\n${address}`)}`, limit: COINBASE_LIMITS.challengePerIpAddress, windowMs: COINBASE_LIMITS.challengeWindowMs },
+    ]);
+    if (!limited.ok) return json({ error: "slow-down" }, 429, at.origin);
+    const nonce = Buffer.from((deps.randomBytes ?? nodeRandomBytes)(32)).toString("hex");
+    const exp = now + COINBASE_CHALLENGE_TTL_MS;
+    const binding: Binding = { address, host: at.host, purpose: COINBASE_PURPOSE, asset: COINBASE_ASSET, network: COINBASE_NETWORK, exp };
+    const ok = await withTimeout(redis.set(NONCE_PREFIX + hash(nonce), JSON.stringify(binding), { nx: true, px: COINBASE_CHALLENGE_TTL_MS }), REDIS_TIMEOUT_MS);
+    if (ok !== "OK") return unavailable(at.origin);
+    // Nonce and expiry only. Never text to sign.
+    return json({ nonce, expiresAt: exp }, 200, at.origin);
+  } catch {
+    return unavailable(at.origin);
+  }
+}
+
+async function session(request: Request, raw: Record<string, unknown> | null, deps: CoinbaseDeps, at: { origin: string; host: string }): Promise<Response> {
+  const cfg = coinbaseConfig(deps.env);
+  const redis = redisFor(deps);
+  const store = rateStoreFor(deps);
+  if (!cfg || !redis || !store) return unavailable(at.origin);
+  const body = strictBody(raw, ["action", "address", "nonce", "signature"]);
+  const address = canonicalSolanaAddress(body?.address);
+  const nonce = typeof body?.nonce === "string" && COINBASE_NONCE_RE.test(body.nonce) ? body.nonce : null;
+  const signature = typeof body?.signature === "string" ? Buffer.from(body.signature, "base64") : null;
+  if (!body || !address || !nonce || !signature || signature.length !== 64 || signature.toString("base64") !== body.signature) {
+    return json({ error: "bad-request" }, 400, at.origin);
+  }
+  const now = (deps.now ?? Date.now)();
+  let binding: Binding | null;
+  try {
+    // One use, atomically, before anything else: a parallel replay gets nothing, and an
+    // upstream failure just means a fresh challenge.
+    const raw = await withTimeout(redis.getdel(NONCE_PREFIX + hash(nonce)), REDIS_TIMEOUT_MS);
+    binding = (typeof raw === "string" ? JSON.parse(raw) : raw) as Binding | null;
+  } catch {
+    return unavailable(at.origin);
+  }
+  if (
+    !binding ||
+    binding.address !== address ||
+    binding.host !== at.host ||
+    binding.purpose !== COINBASE_PURPOSE ||
+    binding.asset !== COINBASE_ASSET ||
+    binding.network !== COINBASE_NETWORK ||
+    typeof binding.exp !== "number" ||
+    binding.exp <= now
+  ) {
+    return refused(at.origin);
+  }
+  const message = new TextEncoder().encode(coinbaseAuthMessage({ host: at.host, address, nonce, expiresAt: binding.exp }));
+  let verified = false;
+  try {
+    verified = ed25519.verify(new Uint8Array(signature), message, new PublicKey(address).toBytes());
+  } catch {
+    verified = false;
+  }
+  if (!verified) return refused(at.origin);
+  // Staging seatbelt, after the proof: only allowlisted wallets mint in Preview.
+  if (!cfg.allowlist.includes(address)) return refused(at.origin);
+  try {
+    const limited = await store.consume(now, [
+      { key: `coinbase:se:addr:${hash(address)}`, limit: COINBASE_LIMITS.sessionPerAddress, windowMs: COINBASE_LIMITS.sessionWindowMs },
+      { key: `coinbase:se:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.sessionPerIp, windowMs: COINBASE_LIMITS.sessionWindowMs },
+      { key: "coinbase:se:global", limit: COINBASE_LIMITS.globalPerDay, windowMs: COINBASE_LIMITS.dayMs },
+    ]);
+    if (!limited.ok) return json({ error: "slow-down" }, 429, at.origin);
+    const res = await (deps.fetch ?? globalThis.fetch)(COINBASE_SESSION_URL, {
+      method: "POST",
+      headers: { authorization: `Bearer ${buildCdpJwt(cfg, now, deps.randomBytes)}`, "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({
+        destinationAddress: address,
+        purchaseCurrency: COINBASE_ASSET,
+        destinationNetwork: COINBASE_NETWORK,
+        // This exact staging origin; Coinbase silently ignores a redirect its allowlist lacks.
+        redirectUrl: `${at.origin}/`,
+      }),
+      // A followed POST redirect must never carry the JWT to another host.
+      redirect: "error",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!res.ok) return json({ error: "coinbase-error" }, 502, at.origin);
+    const text = await boundedText(res.body, MAX_UPSTREAM_BYTES);
+    const out = (text ? (JSON.parse(text) as unknown) : null) as { session?: { onrampUrl?: unknown } } | null;
+    const url = out?.session?.onrampUrl;
+    return isCoinbaseOnrampUrl(url) ? json({ url }, 200, at.origin) : json({ error: "coinbase-error" }, 502, at.origin);
+  } catch {
+    return json({ error: "coinbase-error" }, 502, at.origin);
+  }
+}
+
+/** POST {action:"challenge"|"session", ...}. One route, strict shapes, generic errors. */
+export async function handleCoinbase(request: Request, deps: CoinbaseDeps = {}): Promise<Response> {
+  const at = exactOrigin(request);
+  if (!at) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
+  const body = await boundedBody(request);
+  if (body?.action === "challenge") return challenge(request, body, deps, at);
+  if (body?.action === "session") return session(request, body, deps, at);
+  return json({ error: "bad-request" }, 400, at.origin);
+}

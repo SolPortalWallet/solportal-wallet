@@ -1,0 +1,318 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { PublicKey } from "@solana/web3.js";
+import { MemoryRateStore } from "@/lib/rate-store";
+import { coinbaseAuthMessage, coinbaseGate } from "@/lib/vela/coinbase";
+import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
+import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, type CoinbaseDeps } from "@/lib/vela/coinbase.server";
+import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
+
+const HOST = "solportal-wallet-git-coinbase.example.vercel.app";
+const ORIGIN = `https://${HOST}`;
+const seed = (n: number) => new Uint8Array(32).fill(n);
+const addressOf = (n: number) => new PublicKey(ed25519.getPublicKey(seed(n))).toBase58();
+const ME = addressOf(7);
+const cdpSeed = seed(9);
+const cdpSecret = Buffer.concat([Buffer.from(cdpSeed), Buffer.from(ed25519.getPublicKey(cdpSeed))]).toString("base64");
+
+function env(over: Record<string, string | undefined> = {}) {
+  return {
+    COINBASE_ONRAMP_STAGING: "1",
+    VERCEL_ENV: "preview",
+    CDP_API_KEY_ID: "test-key-id",
+    CDP_API_KEY_SECRET: cdpSecret,
+    COINBASE_ONRAMP_ALLOWLIST: ME,
+    ...over,
+  };
+}
+
+class FakeRedis {
+  map = new Map<string, string>();
+  down = false;
+  async set(key: string, value: string, opts?: { nx?: boolean }) {
+    if (this.down) throw new Error("down");
+    if (opts?.nx && this.map.has(key)) return null;
+    this.map.set(key, value);
+    return "OK" as const;
+  }
+  async getdel(key: string) {
+    if (this.down) throw new Error("down");
+    const value = this.map.get(key) ?? null;
+    this.map.delete(key);
+    return value;
+  }
+}
+
+function harness(over: Partial<CoinbaseDeps> = {}, upstream?: () => Promise<Response>) {
+  const redis = new FakeRedis();
+  const store = new MemoryRateStore();
+  const calls: { url: string; init: RequestInit }[] = [];
+  let now = 1_800_000_000_000;
+  let counter = 0;
+  const deps: CoinbaseDeps = {
+    env: env(),
+    redis: redis as never,
+    rateStore: store,
+    now: () => now,
+    randomBytes: (n) => new Uint8Array(n).fill(++counter),
+    fetch: (async (url: string | URL, init?: RequestInit) => {
+      calls.push({ url: String(url), init: init ?? {} });
+      return upstream ? upstream() : Response.json({ session: { onrampUrl: "https://pay.coinbase.com/buy?sessionToken=one-use" } });
+    }) as typeof fetch,
+    ...over,
+  };
+  return { deps, redis, store, calls, advance: (ms: number) => (now += ms), now: () => now };
+}
+
+function req(body: unknown, origin = ORIGIN, ip = "203.0.113.9") {
+  return new Request(`${ORIGIN}/api/coinbase-session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin, "x-vercel-forwarded-for": ip },
+    body: JSON.stringify(body),
+  });
+}
+
+async function challenge(h: ReturnType<typeof harness>, address = ME, ip?: string) {
+  const res = await handleCoinbase(req({ action: "challenge", address }, ORIGIN, ip), h.deps);
+  return { res, body: (await res.json()) as { nonce: string; expiresAt: number } };
+}
+
+function signedBody(nonce: string, expiresAt: number, over: { address?: string; key?: number; host?: string; expiry?: number } = {}) {
+  const address = over.address ?? ME;
+  const message = coinbaseAuthMessage({ host: over.host ?? HOST, address, nonce, expiresAt: over.expiry ?? expiresAt });
+  const signature = Buffer.from(ed25519.sign(new TextEncoder().encode(message), seed(over.key ?? 7))).toString("base64");
+  return { action: "session", address, nonce, signature };
+}
+
+test("config: staging Preview only, allowlist required, Ed25519 key only", () => {
+  assert.ok(coinbaseConfig(env()));
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING: undefined })), null);
+  assert.equal(coinbaseConfig(env({ VERCEL_ENV: "production" })), null, "production refuses even fully set");
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_ALLOWLIST: "" })), null, "missing allowlist never means open");
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_ALLOWLIST: "not-an-address" })), null);
+  assert.equal(coinbaseConfig(env({ CDP_API_KEY_SECRET: Buffer.alloc(64, 1).toString("base64") })), null, "public half must match the seed");
+  assert.equal(coinbaseConfig(env({ CDP_API_KEY_ID: "" })), null);
+  assert.equal(coinbaseConfig(env({ RATE_STORE_FAIL_OPEN: "1" })), null, "fail-open memory fallback disables Coinbase");
+});
+
+test("status says disabled without env or Redis", async () => {
+  assert.deepEqual(await handleCoinbaseStatus({ env: {}, redis: null }).json(), { enabled: false, mode: "staging" });
+  const h = harness();
+  assert.deepEqual(await handleCoinbaseStatus({ ...h.deps, redis: null }).json(), { enabled: false, mode: "staging" });
+  assert.deepEqual(await handleCoinbaseStatus(h.deps).json(), { enabled: true, mode: "staging" });
+});
+
+test("exact origin only: other sites, extensions and bare scripts are refused", async () => {
+  const h = harness();
+  for (const origin of ["https://evil.example", "chrome-extension://abc", "https://app.solportalwallet.com"]) {
+    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }, origin), h.deps)).status, 403, origin);
+  }
+  const bare = new Request(`${ORIGIN}/api/coinbase-session`, { method: "POST", body: JSON.stringify({ action: "challenge", address: ME }) });
+  assert.equal((await handleCoinbase(bare, h.deps)).status, 403);
+});
+
+test("bad addresses and extra fields are refused, not ignored", async () => {
+  const h = harness();
+  for (const address of ["", "short", "0x1234567890abcdef1234567890abcdef12345678", "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", ` ${ME}`, 42]) {
+    assert.equal((await handleCoinbase(req({ action: "challenge", address }), h.deps)).status, 400, String(address));
+  }
+  for (const extra of [{ asset: "ETH" }, { destinationNetwork: "base" }, { partnerUserRef: "x" }, { paymentAmount: "1000" }]) {
+    assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, ...extra }), h.deps)).status, 400, JSON.stringify(extra));
+  }
+});
+
+test("happy path: real signature, exact Coinbase body and JWT, pinned redirect host", async () => {
+  const h = harness();
+  const { res, body } = await challenge(h);
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(body).sort(), ["expiresAt", "nonce"], "nonce and expiry only, never text to sign");
+  assert.ok(![...h.redis.map.keys()].some((k) => k.includes(body.nonce)), "nonce stored hashed");
+  const out = await handleCoinbase(req(signedBody(body.nonce, body.expiresAt)), h.deps);
+  assert.equal(out.status, 200);
+  assert.deepEqual(await out.json(), { url: "https://pay.coinbase.com/buy?sessionToken=one-use" });
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0]!.url, COINBASE_SESSION_URL);
+  assert.equal(h.calls[0]!.init.redirect, "error", "JWT never follows a redirect");
+  assert.deepEqual(JSON.parse(String(h.calls[0]!.init.body)), {
+    destinationAddress: ME,
+    purchaseCurrency: "SOL",
+    destinationNetwork: "solana",
+    redirectUrl: `${ORIGIN}/`,
+  });
+  const jwt = String((h.calls[0]!.init.headers as Record<string, string>).authorization).replace("Bearer ", "");
+  const [head, claims, signature] = jwt.split(".");
+  assert.deepEqual(JSON.parse(Buffer.from(head!, "base64url").toString()), {
+    alg: "EdDSA",
+    kid: "test-key-id",
+    typ: "JWT",
+    nonce: JSON.parse(Buffer.from(head!, "base64url").toString()).nonce,
+  });
+  assert.match(JSON.parse(Buffer.from(head!, "base64url").toString()).nonce, /^[0-9a-f]{32}$/);
+  const c = JSON.parse(Buffer.from(claims!, "base64url").toString());
+  assert.equal(c.sub, "test-key-id");
+  assert.equal(c.iss, "cdp");
+  assert.deepEqual(c.uris, ["POST api.cdp.coinbase.com/platform/v2/onramp/sessions"]);
+  assert.equal(c.exp - c.iat, 120);
+  assert.ok(ed25519.verify(new Uint8Array(Buffer.from(signature!, "base64url")), new TextEncoder().encode(`${head}.${claims}`), ed25519.getPublicKey(cdpSeed)));
+});
+
+test("nonce is one use: replay and parallel double-spend die", async () => {
+  const h = harness();
+  const a = await challenge(h);
+  const body = signedBody(a.body.nonce, a.body.expiresAt);
+  const [one, two] = await Promise.all([handleCoinbase(req(body), h.deps), handleCoinbase(req(body), h.deps)]);
+  assert.deepEqual([one.status, two.status].sort(), [200, 401]);
+  assert.equal((await handleCoinbase(req(body), h.deps)).status, 401, "replay");
+  assert.equal(h.calls.length, 1);
+});
+
+test("expired, wrong address, wrong host, tampered field, wrong key, malformed signature", async () => {
+  const expired = harness();
+  const a = await challenge(expired);
+  expired.advance(4 * 60_000);
+  assert.equal((await handleCoinbase(req(signedBody(a.body.nonce, a.body.expiresAt)), expired.deps)).status, 401);
+
+  for (const make of [
+    (n: string, e: number) => signedBody(n, e, { address: addressOf(8), key: 8 }),
+    (n: string, e: number) => signedBody(n, e, { host: "evil.example" }),
+    (n: string, e: number) => signedBody(n, e, { expiry: e + 1000 }),
+    (n: string, e: number) => signedBody(n, e, { key: 8 }),
+  ]) {
+    const h = harness();
+    const c = await challenge(h);
+    assert.equal((await handleCoinbase(req(make(c.body.nonce, c.body.expiresAt)), h.deps)).status, 401);
+    assert.equal(h.calls.length, 0);
+  }
+  const h = harness();
+  const c = await challenge(h);
+  const bad = { ...signedBody(c.body.nonce, c.body.expiresAt), signature: Buffer.alloc(63).toString("base64") };
+  assert.equal((await handleCoinbase(req(bad), h.deps)).status, 400);
+});
+
+test("a challenge for another host cannot be spent here", async () => {
+  const h = harness();
+  const other = "https://other.example.vercel.app";
+  const res = await handleCoinbase(
+    new Request(`${other}/api/coinbase-session`, { method: "POST", headers: { origin: other }, body: JSON.stringify({ action: "challenge", address: ME }) }),
+    h.deps,
+  );
+  const body = (await res.json()) as { nonce: string; expiresAt: number };
+  assert.equal((await handleCoinbase(req(signedBody(body.nonce, body.expiresAt)), h.deps)).status, 401);
+});
+
+test("Redis missing or down refuses; valid non-allowlisted signature refuses", async () => {
+  const h = harness();
+  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), { ...h.deps, redis: null })).status, 503);
+  h.redis.down = true;
+  assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), h.deps)).status, 503);
+
+  const g = harness();
+  const c = await challenge(g, addressOf(8));
+  assert.equal((await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { address: addressOf(8), key: 8 })), g.deps)).status, 401);
+  assert.equal(g.calls.length, 0);
+});
+
+test("challenge, session and global limits trip", async () => {
+  const h = harness();
+  for (let i = 0; i < 5; i++) assert.equal((await challenge(h)).res.status, 200);
+  assert.equal((await challenge(h)).res.status, 429, "5 challenges per IP+address per 10 minutes");
+
+  const s = harness();
+  await s.store.consume(s.now(), [{ key: "coinbase:se:global", limit: 20, windowMs: 24 * 60 * 60_000, n: 20 }]);
+  const c = await challenge(s);
+  assert.equal((await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt)), s.deps)).status, 429, "global breaker");
+  assert.equal(s.calls.length, 0);
+});
+
+test("session limit: five an hour per address", async () => {
+  const h = harness();
+  // Pre-spend the address session budget the way the handler keys it, then a real signed try.
+  const { createHash } = await import("node:crypto");
+  const key = `coinbase:se:addr:${createHash("sha256").update(ME).digest("hex")}`;
+  await h.store.consume(h.now(), [{ key, limit: 5, windowMs: 60 * 60_000, n: 5 }]);
+  const c = await challenge(h);
+  assert.equal((await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt)), h.deps)).status, 429);
+});
+
+test("upstream 4xx/429/5xx/timeout and wrong host are one generic error", async () => {
+  for (const upstream of [
+    async () => new Response("secret detail", { status: 400 }),
+    async () => new Response("", { status: 429 }),
+    async () => new Response("", { status: 500 }),
+    async () => { throw new Error("timeout"); },
+    async () => Response.json({ session: { onrampUrl: "https://pay.coinbase.com.evil.example/buy" } }),
+    async () => Response.json({ session: { onrampUrl: "http://pay.coinbase.com/buy" } }),
+    async () => Response.json({ session: { onrampUrl: "https://pay.coinbase.com:8443/buy" } }),
+    async () => new Response(JSON.stringify({ session: { onrampUrl: "https://pay.coinbase.com/buy" }, pad: "x".repeat(20_000) })),
+  ]) {
+    const h = harness({}, upstream);
+    const c = await challenge(h);
+    const res = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt)), h.deps);
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: "coinbase-error" });
+  }
+});
+
+test("no logging in the Coinbase server or client", () => {
+  for (const file of ["src/lib/vela/coinbase.server.ts", "src/lib/vela/coinbase-client.ts", "src/components/vela/coinbase-buy.tsx"]) {
+    assert.ok(!/console\./.test(readFileSync(file, "utf8")), file);
+  }
+});
+
+test("canonical message is readable, bound, and not transaction-shaped", () => {
+  const message = coinbaseAuthMessage({ host: HOST, address: ME, nonce: "a".repeat(64), expiresAt: 1_800_000_000_000 });
+  assert.match(message, /not a transaction and cannot move funds/);
+  assert.ok(message.includes(HOST) && message.includes(ME) && message.includes("Solana mainnet") && message.includes("SOL"));
+  const check = checkMessageToSign(new TextEncoder().encode(message));
+  assert.equal(check.ok, true);
+});
+
+test("client builds its own message and refuses a server message that differs", async () => {
+  const nonce = "b".repeat(64);
+  const expiresAt = 1_800_000_060_000;
+  let signed: Uint8Array | null = null;
+  const fake = (extra: Record<string, unknown>) =>
+    (async (_url: string, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body));
+      return body.action === "challenge"
+        ? Response.json({ nonce, expiresAt, ...extra })
+        : Response.json({ url: "https://pay.coinbase.com/buy?x=1" });
+    }) as typeof fetch;
+  const deps = { now: () => 1_800_000_000_000, sign: (m: Uint8Array) => ((signed = m), ed25519.sign(m, seed(7))) };
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, { ...deps, fetch: fake({}) }), "https://pay.coinbase.com/buy?x=1");
+  assert.equal(new TextDecoder().decode(signed!), coinbaseAuthMessage({ host: HOST, address: ME, nonce, expiresAt }));
+  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST }, { ...deps, fetch: fake({ message: "sign this instead" }) }));
+});
+
+test("gate: web Mainnet only, no Telegram, practice or watch-only", () => {
+  const ok = { network: "mainnet" as const, telegram: false, address: ME, unlocked: true, watchOnly: false };
+  assert.equal(coinbaseGate(ok), "ok");
+  assert.equal(coinbaseGate({ ...ok, unlocked: false }), "locked");
+  assert.equal(coinbaseGate({ ...ok, telegram: true }), "hidden");
+  assert.equal(coinbaseGate({ ...ok, network: "sandbox" }), "hidden");
+  assert.equal(coinbaseGate({ ...ok, watchOnly: true }), "hidden");
+  assert.equal(coinbaseGate({ ...ok, address: null }), "hidden");
+});
+
+test("challenge griefing: one caller cannot exhaust a wallet for another IP", async () => {
+  const h = harness();
+  for (let i = 0; i < 5; i++) assert.equal((await challenge(h, ME, "198.51.100.1")).res.status, 200);
+  assert.equal((await challenge(h, ME, "198.51.100.1")).res.status, 429);
+  assert.equal((await challenge(h, ME, "203.0.113.9")).res.status, 200, "the wallet owner elsewhere still gets a challenge");
+});
+
+test("oversized request body is refused before parsing, declared or streamed", async () => {
+  const h = harness();
+  const huge = req({ action: "challenge", address: ME, pad: "x".repeat(8_000) });
+  assert.equal((await handleCoinbase(huge, h.deps)).status, 400);
+  const declared = new Request(`${ORIGIN}/api/coinbase-session`, {
+    method: "POST",
+    headers: { origin: ORIGIN, "content-length": "999999" },
+    body: JSON.stringify({ action: "challenge", address: ME }),
+  });
+  assert.equal((await handleCoinbase(declared, h.deps)).status, 400);
+  assert.equal(h.redis.map.size, 0);
+});

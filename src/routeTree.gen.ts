@@ -23,6 +23,7 @@ import { Route as WrappedRouteImport } from './routes/wrapped'
 import { Route as XrayRouteImport } from './routes/xray'
 import { Route as ApiChainBalanceRouteImport } from './routes/api/chain-balance'
 import { Route as ApiClientErrorRouteImport } from './routes/api/client-error'
+import { Route as ApiCoinbaseSessionRouteImport } from './routes/api/coinbase-session'
 import { Route as ApiDedustQuoteRouteImport } from './routes/api/dedust-quote'
 import { Route as ApiDevnetRouteImport } from './routes/api/devnet'
 import { Route as ApiDevnetFaucetRouteImport } from './routes/api/devnet-faucet'
@@ -154,6 +155,11 @@ const ApiChainBalanceRoute = ApiChainBalanceRouteImport.update({
 const ApiClientErrorRoute = ApiClientErrorRouteImport.update({
   id: '/api/client-error',
   path: '/api/client-error',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiCoinbaseSessionRoute = ApiCoinbaseSessionRouteImport.update({
+  id: '/api/coinbase-session',
+  path: '/api/coinbase-session',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiDedustQuoteRoute = ApiDedustQuoteRouteImport.update({
@@ -484,6 +490,7 @@ export interface FileRoutesByFullPath {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -562,6 +569,7 @@ export interface FileRoutesByTo {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -641,6 +649,7 @@ export interface FileRoutesById {
   '/xray': typeof XrayRoute
   '/api/chain-balance': typeof ApiChainBalanceRoute
   '/api/client-error': typeof ApiClientErrorRoute
+  '/api/coinbase-session': typeof ApiCoinbaseSessionRoute
   '/api/dedust-quote': typeof ApiDedustQuoteRoute
   '/api/devnet': typeof ApiDevnetRoute
   '/api/devnet-faucet': typeof ApiDevnetFaucetRoute
@@ -721,6 +730,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/coinbase-session'
     | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -799,6 +809,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/coinbase-session'
     | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -877,6 +888,7 @@ export interface FileRouteTypes {
     | '/xray'
     | '/api/chain-balance'
     | '/api/client-error'
+    | '/api/coinbase-session'
     | '/api/dedust-quote'
     | '/api/devnet'
     | '/api/devnet-faucet'
@@ -956,6 +968,7 @@ export interface RootRouteChildren {
   XrayRoute: typeof XrayRoute
   ApiChainBalanceRoute: typeof ApiChainBalanceRoute
   ApiClientErrorRoute: typeof ApiClientErrorRoute
+  ApiCoinbaseSessionRoute: typeof ApiCoinbaseSessionRoute
   ApiDedustQuoteRoute: typeof ApiDedustQuoteRoute
   ApiDevnetRoute: typeof ApiDevnetRoute
   ApiDevnetFaucetRoute: typeof ApiDevnetFaucetRoute
@@ -1118,6 +1131,13 @@ declare module '@tanstack/react-router' {
       path: '/api/client-error'
       fullPath: '/api/client-error'
       preLoaderRoute: typeof ApiClientErrorRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/coinbase-session': {
+      id: '/api/coinbase-session'
+      path: '/api/coinbase-session'
+      fullPath: '/api/coinbase-session'
+      preLoaderRoute: typeof ApiCoinbaseSessionRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/dedust-quote': {
@@ -1572,6 +1592,7 @@ const rootRouteChildren: RootRouteChildren = {
   XrayRoute: XrayRoute,
   ApiChainBalanceRoute: ApiChainBalanceRoute,
   ApiClientErrorRoute: ApiClientErrorRoute,
+  ApiCoinbaseSessionRoute: ApiCoinbaseSessionRoute,
   ApiDedustQuoteRoute: ApiDedustQuoteRoute,
   ApiDevnetRoute: ApiDevnetRoute,
   ApiDevnetFaucetRoute: ApiDevnetFaucetRoute,

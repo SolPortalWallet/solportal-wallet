@@ -73,6 +73,7 @@ import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMod
 import { incineratorBackRoute, moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
+import { CoinbaseBuyPage } from "@/components/vela/coinbase-buy";
 
 
 type IconType = ComponentType<{ className?: string; "aria-hidden"?: boolean }>;
@@ -1110,10 +1111,29 @@ async function openTransak(usd: number): Promise<string | null> {
   }
 }
 
+/** Whether the server has Coinbase staging configured. False while checking and on any error. */
+function useCoinbaseStaging(): boolean {
+  const [enabled, setEnabled] = useState(false);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/coinbase-session", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { enabled: false }))
+      .then((body: { enabled?: boolean }) => live && setEnabled(body.enabled === true))
+      .catch(() => live && setEnabled(false));
+    return () => {
+      live = false;
+    };
+  }, []);
+  return enabled;
+}
+
 function BuyPage() {
   const { ready, network } = useWalletNetwork();
   const transak = useTransakTest();
+  const coinbase = useCoinbaseStaging();
   if (!ready) return <SubPage title="Buy">{null}</SubPage>;
+  // Coinbase staging only: the server says enabled in Preview with its env set, never in production.
+  if (network === "mainnet" && coinbase) return <CoinbaseBuyPage />;
   const mode = buyMode(network, MOONPAY_KEY, transak === true);
   if (mode === "coming-soon") return <BuyComingSoon />;
   return <DevnetBuyPage mode={mode} />;
