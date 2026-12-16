@@ -95,6 +95,7 @@ test("config: staging Preview only, allowlist required, Ed25519 key only", () =>
   assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_ALLOWLIST: "not-an-address" })), null);
   assert.equal(coinbaseConfig(env({ CDP_API_KEY_SECRET: Buffer.alloc(64, 1).toString("base64") })), null, "public half must match the seed");
   assert.equal(coinbaseConfig(env({ CDP_API_KEY_ID: "" })), null);
+  assert.equal(coinbaseConfig(env({ RATE_STORE_FAIL_OPEN: "1" })), null, "fail-open memory fallback disables Coinbase");
 });
 
 test("status says disabled without env or Redis", async () => {
@@ -134,6 +135,7 @@ test("happy path: real signature, exact Coinbase body and JWT, pinned redirect h
   assert.deepEqual(await out.json(), { url: "https://pay.coinbase.com/buy?sessionToken=one-use" });
   assert.equal(h.calls.length, 1);
   assert.equal(h.calls[0]!.url, COINBASE_SESSION_URL);
+  assert.equal(h.calls[0]!.init.redirect, "error", "JWT never follows a redirect");
   assert.deepEqual(JSON.parse(String(h.calls[0]!.init.body)), {
     destinationAddress: ME,
     purchaseCurrency: "SOL",
@@ -216,7 +218,7 @@ test("Redis missing or down refuses; valid non-allowlisted signature refuses", a
 test("challenge, session and global limits trip", async () => {
   const h = harness();
   for (let i = 0; i < 5; i++) assert.equal((await challenge(h)).res.status, 200);
-  assert.equal((await challenge(h)).res.status, 429, "5 challenges per address per 10 minutes");
+  assert.equal((await challenge(h)).res.status, 429, "5 challenges per IP+address per 10 minutes");
 
   const s = harness();
   await s.store.consume(s.now(), [{ key: "coinbase:se:global", limit: 20, windowMs: 24 * 60 * 60_000, n: 20 }]);
@@ -243,6 +245,8 @@ test("upstream 4xx/429/5xx/timeout and wrong host are one generic error", async 
     async () => { throw new Error("timeout"); },
     async () => Response.json({ session: { onrampUrl: "https://pay.coinbase.com.evil.example/buy" } }),
     async () => Response.json({ session: { onrampUrl: "http://pay.coinbase.com/buy" } }),
+    async () => Response.json({ session: { onrampUrl: "https://pay.coinbase.com:8443/buy" } }),
+    async () => new Response(JSON.stringify({ session: { onrampUrl: "https://pay.coinbase.com/buy" }, pad: "x".repeat(20_000) })),
   ]) {
     const h = harness({}, upstream);
     const c = await challenge(h);
@@ -291,4 +295,24 @@ test("gate: web Mainnet only, no Telegram, practice or watch-only", () => {
   assert.equal(coinbaseGate({ ...ok, network: "sandbox" }), "hidden");
   assert.equal(coinbaseGate({ ...ok, watchOnly: true }), "hidden");
   assert.equal(coinbaseGate({ ...ok, address: null }), "hidden");
+});
+
+test("challenge griefing: one caller cannot exhaust a wallet for another IP", async () => {
+  const h = harness();
+  for (let i = 0; i < 5; i++) assert.equal((await challenge(h, ME, "198.51.100.1")).res.status, 200);
+  assert.equal((await challenge(h, ME, "198.51.100.1")).res.status, 429);
+  assert.equal((await challenge(h, ME, "203.0.113.9")).res.status, 200, "the wallet owner elsewhere still gets a challenge");
+});
+
+test("oversized request body is refused before parsing, declared or streamed", async () => {
+  const h = harness();
+  const huge = req({ action: "challenge", address: ME, pad: "x".repeat(8_000) });
+  assert.equal((await handleCoinbase(huge, h.deps)).status, 400);
+  const declared = new Request(`${ORIGIN}/api/coinbase-session`, {
+    method: "POST",
+    headers: { origin: ORIGIN, "content-length": "999999" },
+    body: JSON.stringify({ action: "challenge", address: ME }),
+  });
+  assert.equal((await handleCoinbase(declared, h.deps)).status, 400);
+  assert.equal(h.redis.map.size, 0);
 });

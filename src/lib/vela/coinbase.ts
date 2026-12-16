@@ -32,12 +32,12 @@ export function coinbaseAuthMessage(input: { host: string; address: string; nonc
   ].join("\n");
 }
 
-/** Only ever leave for Coinbase's own hosted checkout host, over https. */
+/** Only ever leave for Coinbase's own hosted checkout host, over https on the default port. */
 export function isCoinbaseOnrampUrl(url: unknown): url is string {
   if (typeof url !== "string") return false;
   try {
     const parsed = new URL(url);
-    return parsed.protocol === "https:" && parsed.hostname === "pay.coinbase.com" && !parsed.username && !parsed.password;
+    return parsed.protocol === "https:" && parsed.hostname === "pay.coinbase.com" && !parsed.port && !parsed.username && !parsed.password;
   } catch {
     return false;
   }
