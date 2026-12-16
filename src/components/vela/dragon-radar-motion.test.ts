@@ -44,4 +44,46 @@ describe("dragon X-ray and Radar motion", () => {
     }
     assert.match(reduced, /animation: none/);
   });
+
+  it("the hero icon itself embers on focus, with no delay near the request", () => {
+    assert.match(xray, /function DragonIcon/);
+    assert.match(xray, /fire=\{addressFocused \? "ember" : "idle"\}/);
+    assert.match(xray, /onFocus=\{\(\) => setAddressFocused\(true\)\}/);
+    assert.match(xray, /onBlur=\{\(\) => setAddressFocused\(false\)\}/);
+    // Fast or slow, the scan path itself has no timer, minimum loading or sleep.
+    const scan = xray.slice(xray.indexOf("const scan = useCallback"), xray.indexOf("useEffect(() => {\n    if (initialAddress"));
+    assert.doesNotMatch(scan, /setTimeout|setInterval|sleep|REVEAL_MS/);
+    assert.match(scan, /setState\(\{ kind: "done", report: body \}\)/);
+  });
+
+  it("one non-blocking burst only on a graded result, never errors or no-grade", () => {
+    assert.equal(xray.split('fire="burst"').length - 1, 1);
+    const report = xray.slice(xray.indexOf("function Report("));
+    assert.match(report, /fire="burst"/);
+    const noGrade = xray.slice(xray.indexOf("function NoGradeReport"), xray.indexOf("function Report("));
+    assert.doesNotMatch(noGrade, /burst/);
+    // Absolute + pointer-events none: no layout shift, no tap stealing. Both = ends gone,
+    // so re-renders and scroll cannot replay it; only a remount (a new scan) can.
+    assert.match(xray, /className="absolute top-4 right-4 z-10 size-14"/);
+    assert.match(styles, /\.xray-icon-dragon__flame \{[^}]*position: absolute;[^}]*pointer-events: none;/s);
+    assert.match(styles, /animation: xray-icon-burst 1500ms[^;]*both;/);
+    assert.match(styles, /@keyframes xray-icon-burst \{[\s\S]*?100% \{[^}]*opacity: 0;/);
+    assert.doesNotMatch(styles, /xray-icon-burst[^;]*infinite/);
+  });
+
+  it("gold coin medal keeps the live grade and score, hardcodes neither", () => {
+    const medal = xray.slice(xray.indexOf("function ScoreMedal"), xray.indexOf("function CopyAddress"));
+    assert.match(medal, /xray-coin-rim/);
+    assert.match(medal, /\{grade\}/);
+    assert.match(medal, /medalTarget\(score\)/);
+    assert.doesNotMatch(medal, /A\+|100\/100|#14f195/);
+    assert.match(medal, /aria-label=\{`Grade \$\{grade\}, \$\{target\} out of 100/);
+    // Passed checks stay gold even on an F; only the failed segment warns.
+    assert.match(medal, /check\.ok \? "#e0b86a" : check\.color/);
+  });
+
+  it("reduced motion gets a still icon with no flame at all", () => {
+    const reduced = styles.slice(styles.indexOf("@media (prefers-reduced-motion: reduce)"));
+    assert.match(reduced, /\.xray-icon-dragon__flame \{\s*display: none;/);
+  });
 });

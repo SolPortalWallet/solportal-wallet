@@ -11,6 +11,7 @@ import {
   Copy,
   Download,
   Eye,
+  Flame,
   Gift,
   ImageDown,
   KeyRound,
@@ -25,7 +26,7 @@ import {
 import { isSolanaAddress } from "@/lib/vela/address";
 import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, displayScore, truncateAddress, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { shareQuery, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
-import { GRADE_COLOR, SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
+import { SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
 import { isMobileBrowser, walletBrowseLinks } from "@/lib/vela/wallet-browse";
 import { importFresh } from "@/lib/vela/chunk-reload";
@@ -53,6 +54,8 @@ import {
   MEDAL_W,
   arcPath,
   checkSegments,
+  medalGradeColor,
+  medalTarget,
   ringPoint,
   type MedalCheck,
 } from "@/components/vela/xray-medal";
@@ -163,11 +166,46 @@ function Footer() {
   );
 }
 
+/**
+ * The rounded-square dragon icon itself, breathing the same fire sprite as loading (Joe, 2026-12-15).
+ * "ember" is the small flame while the address field is focused; "burst" is one big, non-blocking
+ * breath on mount of a graded result, then it is gone (animation forwards to opacity 0, so a
+ * re-render or scroll never replays it; a new scan remounts the result and earns a new one).
+ * Decorative only: absolute, pointer-events none, no timer anywhere near the request.
+ */
+function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember" | "burst"; className?: string; iconClassName?: string }) {
+  const [fireFailed, setFireFailed] = useState(false);
+  return (
+    <span className={`xray-icon-dragon block ${className ?? ""}`} data-fire={fire}>
+      <img
+        src="/more-art/xray-dragon.svg"
+        alt=""
+        width={192}
+        height={192}
+        className={`relative size-full bg-[#070504] object-cover ${iconClassName ?? ""}`}
+      />
+      {!fireFailed ? (
+        <img
+          src="/brand/xray-dragon-fire.svg"
+          alt=""
+          width={760}
+          height={281}
+          decoding="async"
+          onError={() => setFireFailed(true)}
+          className="xray-icon-dragon__flame"
+          aria-hidden
+        />
+      ) : null}
+    </span>
+  );
+}
+
 // ---------- page ----------
 
 export function XrayView({ initialAddress }: { initialAddress?: string }) {
   const [input, setInput] = useState(initialAddress ?? "");
   const [state, setState] = useState<State>({ kind: "idle" });
+  const [addressFocused, setAddressFocused] = useState(false);
   const resultsRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -252,12 +290,10 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
           <div className="relative mx-auto w-full max-w-2xl px-5 pt-10 text-center sm:pt-20">
             <div className="relative mx-auto size-[104px] sm:size-28">
               <span className="xray-halo absolute -inset-10 rounded-full" aria-hidden />
-              <img
-                src="/more-art/xray-dragon.svg"
-                alt=""
-                width={192}
-                height={192}
-                className="relative size-full rounded-[1.75rem] shadow-[0_18px_50px_-12px_rgba(232,190,110,0.6)] ring-1 ring-accent/40"
+              <DragonIcon
+                fire={addressFocused ? "ember" : "idle"}
+                className="relative size-full"
+                iconClassName="rounded-[1.75rem] shadow-[0_18px_50px_-12px_rgba(232,190,110,0.6)] ring-1 ring-accent/40"
               />
             </div>
             <p className="mt-7 text-[13px] font-semibold tracking-[0.2em] text-accent uppercase">Free wallet health check</p>
@@ -280,6 +316,8 @@ export function XrayView({ initialAddress }: { initialAddress?: string }) {
                     id="xray-address"
                     value={input}
                     onChange={(event) => setInput(event.target.value)}
+                    onFocus={() => setAddressFocused(true)}
+                    onBlur={() => setAddressFocused(false)}
                     placeholder="Paste a Solana address"
                     autoComplete="off"
                     autoCapitalize="off"
@@ -561,7 +599,7 @@ function ScoreMedal({
   checks: MedalCheck[];
   onLanded: () => void;
 }) {
-  const target = Math.max(0, Math.min(100, Math.round(score)));
+  const target = medalTarget(score);
   const segments = checkSegments(checks.length);
   const passed = checks.filter((c) => c.ok).length;
   const bigRef = useRef<HTMLSpanElement>(null);
@@ -630,28 +668,35 @@ function ScoreMedal({
         }}
         aria-hidden
       />
-      <img
-        src="/brand/xray-medal.webp"
-        width={MEDAL_W}
-        height={MEDAL_H}
-        alt=""
-        decoding="async"
-        draggable={false}
-        className="relative block h-full w-full select-none"
-        aria-hidden
-      />
-      {/* Darken the flame's base a little so the grade reads at full contrast on top of the gold. */}
-      <div
-        className="absolute rounded-full"
-        style={{
-          left: pctX(MEDAL_CX - 120),
-          top: pctY(330),
-          width: pctX(240),
-          height: pctY(150),
-          background: "radial-gradient(closest-side, rgb(0 0 0 / 0.78), rgb(0 0 0 / 0.45) 60%, transparent)",
-        }}
-        aria-hidden
-      />
+      {/* Engraved-gold coin, website medal style (Joe, 2026-12-15): dark disc, double gold rim,
+          hanger and flame. Drawn, not artwork, so the live grade/score/check ring stay exact. */}
+      <svg viewBox={`0 0 ${MEDAL_W} ${MEDAL_H}`} className="relative block h-full w-full" aria-hidden>
+        <defs>
+          <linearGradient id="xray-coin-rim" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#f6dea2" />
+            <stop offset="35%" stopColor="#e0b86a" />
+            <stop offset="62%" stopColor="#a37f38" />
+            <stop offset="100%" stopColor="#e8c37c" />
+          </linearGradient>
+          <radialGradient id="xray-coin-face" cx="50%" cy="38%" r="72%">
+            <stop offset="0%" stopColor="#241a0d" />
+            <stop offset="55%" stopColor="#120d07" />
+            <stop offset="100%" stopColor="#070504" />
+          </radialGradient>
+        </defs>
+        <rect x={MEDAL_CX - 17} y={6} width={34} height={52} rx={7} fill="#171008" stroke="url(#xray-coin-rim)" strokeWidth={4} />
+        <circle cx={MEDAL_CX} cy={72} r={21} fill="none" stroke="url(#xray-coin-rim)" strokeWidth={8} />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={242} fill="#5d471c" />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={234} fill="url(#xray-coin-rim)" />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={216} fill="#171008" />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={208} fill="url(#xray-coin-face)" stroke="#c9a054" strokeWidth={3} />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={194} fill="none" stroke="rgb(224 184 106 / 0.55)" strokeWidth={4} strokeDasharray="0.1 13" strokeLinecap="round" />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={180} fill="none" stroke="rgb(224 184 106 / 0.22)" strokeWidth={2} />
+        <circle cx={MEDAL_CX} cy={MEDAL_CY} r={225} fill="none" stroke="rgb(23 16 8 / 0.55)" strokeWidth={9} strokeDasharray="3 11" />
+      </svg>
+      <span className="absolute inset-x-0 flex justify-center" style={{ top: pctY(238), transform: "translateY(-50%)" }} aria-hidden>
+        <Flame style={{ width: "13cqw", height: "13cqw" }} fill="#e0b86a" stroke="#f6dea2" strokeWidth={1.2} />
+      </span>
       <svg viewBox={`0 0 ${MEDAL_W} ${MEDAL_H}`} className="absolute inset-0 h-full w-full overflow-visible" aria-hidden>
         <g>
           {segments.map((s, i) => (
@@ -661,7 +706,8 @@ function ScoreMedal({
         <g ref={segRef}>
           {segments.map((s, i) => {
             const check = checks[i];
-            const segColor = check.ok ? color : check.color;
+            // A passed check stays gold even on an F coin; only the failed segment warns.
+            const segColor = check.ok ? "#e0b86a" : check.color;
             const m = ringPoint(s.mid);
             return (
               <g key={`s${i}`} data-seg="" data-ok={check.ok ? "true" : "false"} style={{ opacity: 0 }}>
@@ -693,7 +739,7 @@ function ScoreMedal({
           })}
         </g>
       </svg>
-      <div className="absolute inset-x-0 flex justify-center" style={{ top: pctY(364), transform: "translateY(-50%)" }} aria-hidden>
+      <div className="absolute inset-x-0 flex justify-center" style={{ top: pctY(372), transform: "translateY(-50%)" }} aria-hidden>
         <span className="relative grid place-items-center">
           <span
             ref={bigRef}
@@ -704,7 +750,7 @@ function ScoreMedal({
           </span>
           <span
             className="xray-grade col-start-1 row-start-1 leading-none font-black tracking-tight"
-            style={{ color, fontSize: "18cqw", ["--grade-glow" as string]: `${color}cc` }}
+            style={{ color, fontSize: "16.5cqw", ["--grade-glow" as string]: `${color}cc` }}
           >
             {grade}
           </span>
@@ -712,8 +758,8 @@ function ScoreMedal({
       </div>
       <span
         ref={smallRef}
-        className="absolute inset-x-0 text-center leading-none font-bold tracking-wide text-[#ffd77a] tabular-nums"
-        style={{ top: pctY(447), transform: "translateY(-50%)", fontSize: "5.4cqw", textShadow: "0 1px 6px rgb(0 0 0 / 0.95)" }}
+        className="absolute inset-x-0 text-center leading-none font-bold tracking-wide tabular-nums"
+        style={{ top: pctY(466), transform: "translateY(-50%)", fontSize: "5.4cqw", color, textShadow: "0 1px 6px rgb(0 0 0 / 0.95)" }}
         aria-hidden
       >
         0/100
@@ -911,7 +957,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   const issues = summaries.filter((s) => s.severity !== "ok").length;
   // Never "Spotless" next to "N of 3 checks need a look", even for a report cached before the grading fix.
   const score = displayScore(report.score, issues);
-  const color = GRADE_COLOR[score.grade] ?? "#e0b86a";
+  const color = medalGradeColor(score.grade);
   const medalChecks = useMemo(
     () => checkSummaries(report).map((s) => ({ label: s.label, ok: s.severity === "ok", color: SEVERITY_COLOR[s.severity] })),
     [report],
@@ -1003,6 +1049,13 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
           <div className="xray-glass relative overflow-hidden rounded-card p-6 text-center" data-landed={landed ? "true" : "false"}>
             <div className="absolute inset-x-0 top-0 h-px" style={{ background: `linear-gradient(90deg, transparent, ${color}aa, transparent)` }} aria-hidden />
             <p className="font-mono text-[13px] font-bold tracking-[0.2em] text-accent uppercase">Safety report card</p>
+            {/* The hero is scrolled away by now, so the same dragon icon lives here and breathes
+                one big burst as this graded result lands. Absolute: no layout shift, no taps. */}
+            <DragonIcon
+              fire="burst"
+              className="absolute top-4 right-4 z-10 size-14"
+              iconClassName="rounded-2xl shadow-[0_10px_28px_-8px_rgba(232,190,110,0.55)] ring-1 ring-accent/40"
+            />
             <div className="mt-4">
               <ScoreMedal score={score.score} color={color} grade={score.grade} checks={medalChecks} onLanded={onLanded} />
             </div>
