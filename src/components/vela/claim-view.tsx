@@ -10,8 +10,8 @@
  *
  * Destination: the receiver picks SolPortal, Phantom or Solflare (Wallet Standard, public address
  * only, never a signature; see claim-wallets.ts), pastes an address, or creates a SolPortal wallet.
- * On a phone without Phantom/Solflare, the wallet's browse deep link reopens this page inside it;
- * that link is built from the in-memory secret only when tapped.
+ * No wallet browse deep link (audit A-M2): the bearer secret never rides in a third-party URL
+ * path or query. An uninstalled wallet gets its official download page; pasting an address works.
  *
  * Devnet-only for now: a mainnet link (c1m…) is refused before any RPC call unless
  * VITE_CLAIM_LINKS_MAINNET=true (claim-flags.ts); claim-client.ts refuses it again in code.
@@ -21,17 +21,14 @@ import { PublicKey } from "@solana/web3.js";
 import type { Wallet } from "@wallet-standard/base";
 import { BrandBadge, GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, encodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
-import { isMobileBrowser } from "@/lib/vela/wallet-browse";
 import {
   WALLET_DOWNLOAD_URLS,
-  claimBrowseDeepLink,
   connectForAddress,
   devnetWalletHint,
   disconnectQuietly,
-  fullClaimUrl,
   shortAddress,
   watchClaimWallets,
   type ClaimWalletName,
@@ -75,7 +72,6 @@ export function ClaimView() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [connecting, setConnecting] = useState<ClaimWalletName | null>(null);
   const [showCreate, setShowCreate] = useState(false);
-  const [mobile, setMobile] = useState(false);
 
   async function readMine(net: ClaimNetwork) {
     try {
@@ -112,7 +108,6 @@ export function ClaimView() {
     void load(secret);
     const onStorage = () => void readMine(secret.network);
     window.addEventListener("storage", onStorage);
-    setMobile(isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints ?? 0));
     const stopWatching = watchClaimWallets(setWallets);
     return () => {
       window.removeEventListener("storage", onStorage);
@@ -146,16 +141,9 @@ export function ClaimView() {
       } else setShowCreate(true);
       return;
     }
-    if (!mobile) {
-      window.open(WALLET_DOWNLOAD_URLS[name], "_blank", "noopener,noreferrer");
-      return;
-    }
-    // Phone without the wallet's extension: reopen this claim page inside the wallet's in-app browser.
-    // The secret is rebuilt from memory right now, only for this navigation. Never logged or sent to us.
-    const secret = secretRef.current;
-    if (!secret) return;
-    const origin = window.location.origin;
-    window.location.assign(claimBrowseDeepLink(name, fullClaimUrl(origin, window.location.search, encodeClaimFragment(secret)), origin));
+    // Not installed here: official download page only. Never a browse deep link —
+    // that put the bearer secret in a third-party URL path (audit A-M2).
+    window.open(WALLET_DOWNLOAD_URLS[name], "_blank", "noopener,noreferrer");
   }
 
   function changeDest() {
@@ -260,9 +248,7 @@ export function ClaimView() {
                         : null
                     : installed
                       ? null
-                      : mobile
-                        ? `Opens in ${name}`
-                        : "Not installed · get it";
+                      : "Not installed · get it";
                 return (
                   <GhostButton key={name} type="button" className="mt-2 w-full justify-between" disabled={busy || connecting !== null} onClick={() => void connectTo(name)}>
                     <span>{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>

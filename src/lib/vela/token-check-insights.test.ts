@@ -293,3 +293,18 @@ test("trades evidence: exact top credited pool still warns, and a balanced one i
   assert.equal(buildVerdict(balanced, NOW).level, "ok", "valid credited token unchanged");
   assert.equal(buyersVsSellers(balanced)?.sourceLabel, "Latest 30 trades in the top credited pool (recent sample, not 24h)");
 });
+
+test("honeypot unknown shows the RPC authority facts, still unknown never green", () => {
+  const controls = (over: Partial<TokenCheckData>) => trapMap(data(over), NOW).find((d) => d.key === "controls")!;
+  const bonk = controls({ isHoneypot: "unknown" });
+  assert.equal(bonk.status, "unknown");
+  assert.equal(bonk.headline, "Honeypot unknown");
+  assert.equal(bonk.detail, "Mint + freeze off on Solana. CoinGecko did not answer the honeypot check.");
+  assert.equal(controls({ isHoneypot: null }).detail, bonk.detail);
+  // Exact known mint with issuer controls on: facts named, still unknown.
+  const usdt = controls({ address: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", mintAuthority: "yes", freezeAuthority: "yes", isHoneypot: "unknown" });
+  assert.equal(usdt.status, "unknown");
+  assert.match(usdt.detail, /^Mint \+ freeze on on Solana\./);
+  // Unread authorities never borrow the fact line.
+  assert.equal(controls({ mintAuthority: null, isHoneypot: "unknown" }).headline, "Controls incomplete");
+});
