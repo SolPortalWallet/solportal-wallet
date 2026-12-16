@@ -49,6 +49,8 @@ import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { chunkErrorText, importFresh } from "@/lib/vela/chunk-reload";
 import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { HighRiskConfirm, TokenCheckCard, TokenCheckSheet, useTokenCheck } from "@/components/vela/token-check-ui";
+import { coinSheetSellPair, provenCoinSheetBalances } from "@/lib/vela/solana-coin-sheet";
+import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -99,6 +101,8 @@ export function SwapView() {
   // Token Check (Long Tail hackathon): CoinGecko on-chain safety check of the token being received.
   const tokenCheck = useTokenCheck(outTok.mint);
   const [checkOpen, setCheckOpen] = useState(false);
+  // Coin sheet (2026-12-16): bound to the exact receive mint it opened for, or closed.
+  const [chartMint, setChartMint] = useState<string | null>(null);
   const [riskPrompt, setRiskPrompt] = useState(false);
   const [riskAckMint, setRiskAckMint] = useState<string | null>(null);
   const highRisk = tokenCheck.kind === "done" && tokenCheck.result.verdict.level === "high" ? tokenCheck.result : null;
@@ -416,6 +420,22 @@ export function SwapView() {
     );
   }
 
+  /**
+   * Sticky Sell in the coin sheet: the exact coin on screen becomes the pay
+   * side, SOL the receive side (USDC when selling SOL), amount cleared.
+   * Mint proof, quote, caps, fees and signer then run exactly as they do
+   * for a pair picked by hand. Buy just closes the sheet, Swap unchanged.
+   */
+  function sellFromSheet() {
+    const pair = coinSheetSellPair(outTok.mint);
+    const receive = defaultToken(pair.receiveSymbol);
+    if (pair.payMint !== outTok.mint || receive.mint !== pair.receiveMint) return;
+    setInTok(outTok);
+    setOutTok(receive);
+    setAmount("");
+    setChartMint(null);
+  }
+
   const statusLabel =
     status === "live" ? "Live" : status === "estimated" ? "Estimated" : status === "loading" || pending ? "Fetching quote…" : "Enter an amount";
 
@@ -550,6 +570,19 @@ export function SwapView() {
           hint={shown ? `Min ${formatAmt(shown.minOutUi, 6)} after slippage` : `Balance ${formatAmt(outBalance, 4)} ${outTok.symbol}`}
           usd={outUsd}
           onPick={() => setPicking("out")}
+          action={
+            telegram || !onMainnet ? null : (
+              <button
+                type="button"
+                data-testid="swap-coin-chart"
+                aria-label={`Chart for ${outTok.symbol}`}
+                onClick={() => setChartMint(outTok.mint)}
+                className="inline-flex h-9 shrink-0 items-center rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3.5 text-xs font-black text-[#e0b86a] active:bg-[#e0b86a]/20"
+              >
+                Chart
+              </button>
+            )
+          }
         />
       </div>
 
@@ -702,6 +735,25 @@ export function SwapView() {
         </Overlay>
       ) : null}
 
+      {chartMint !== null && chartMint === outTok.mint && !telegram && onMainnet ? (
+        <SolanaCoinSheet
+          token={outTok}
+          icon={outTok.image ?? meta[outTok.mint]?.icon ?? null}
+          unverified={outUnverified}
+          tokenCheck={tokenCheck}
+          onRetryCheck={tokenCheck.retry}
+          balances={provenCoinSheetBalances({
+            mint: outTok.mint,
+            mainnet: onMainnet,
+            unlocked: net.unlocked,
+            address: mainnetAddress,
+            holdings: mainnetHoldings,
+          })}
+          onClose={() => setChartMint(null)}
+          onBuy={() => setChartMint(null)}
+          onSell={sellFromSheet}
+        />
+      ) : null}
       {checkOpen && tokenCheck.kind === "done" ? <TokenCheckSheet result={tokenCheck.result} onClose={() => setCheckOpen(false)} /> : null}
       {riskPrompt && highRisk ? (
         <HighRiskConfirm
@@ -829,6 +881,7 @@ function TokenField({
   onPercent,
   readOnly,
   inputRef,
+  action,
 }: {
   inputRef?: React.Ref<HTMLInputElement>;
   label: string;
@@ -841,6 +894,8 @@ function TokenField({
   onPick: () => void;
   onPercent?: (pct: number) => void;
   readOnly?: boolean;
+  /** One small tap at the right of the label row (the receive side's Chart pill). */
+  action?: React.ReactNode;
 }) {
   return (
     <div className="rounded-card border border-line bg-surface p-4">
@@ -860,7 +915,9 @@ function TokenField({
               </button>
             ))}
           </div>
-        ) : null}
+        ) : (
+          (action ?? null)
+        )}
       </div>
       <div className="mt-2 flex items-center gap-3">
         <button

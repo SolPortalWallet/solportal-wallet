@@ -35,6 +35,8 @@ import { isProductionEnv } from "@/lib/rate-store";
 import { heliusRpc } from "@/lib/vela/helius.server";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID } from "@/lib/vela/pda";
 import { isSolanaAddress } from "@/lib/vela/address";
+import type { ChartKv } from "@/lib/vela/chart-store.server";
+import { writeCreditedSnapshot } from "@/lib/vela/token-check-snapshot.server";
 import {
   COINGECKO_ATTRIBUTION,
   TOKEN_CHECK_DISCLAIMER,
@@ -454,6 +456,8 @@ export type TokenCheckDeps = {
   now?: () => number;
   /** Solana RPC getAccountInfo for the mint; injectable so tests never call a live RPC. */
   mintRpc?: (mint: string) => Promise<unknown>;
+  /** Credited-snapshot store (see token-check-snapshot.server.ts); omitted = the shared Redis, null = none. */
+  snapshotKv?: ChartKv | null;
 };
 
 const cache = new Map<string, { at: number; value: TokenCheckResponse }>();
@@ -475,9 +479,12 @@ export async function loadTokenCheck(mint: string, deps: TokenCheckDeps = {}): P
   if (hit && now() - hit.at < TOKEN_CHECK_CACHE_MS) return hit.value;
   const running = inflight.get(mint);
   if (running) return running;
-  const job = fetchTokenCheck(mint, deps, now).then((value) => {
+  const job = fetchTokenCheck(mint, deps, now).then(async (value) => {
     if (cache.size >= TOKEN_CHECK_CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(mint, { at: now(), value });
+    // Only a real pools answer is snapshotted: a failed pools read must
+    // never be remembered as "no credited pool" by the coin chart.
+    if (value.sources.pools) await writeCreditedSnapshot(mint, value.generatedAt, value.data.pools, deps.snapshotKv);
     return value;
   });
   inflight.set(mint, job);
