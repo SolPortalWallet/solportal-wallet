@@ -243,7 +243,7 @@ describe("quote server, per entry", () => {
   it("NOT and DOGS quote from real reserves, pinned pool/vault/caps", async () => {
     for (const e of [NOT, DOGS]) {
       const q = await readDedustQuote(fakeQuote().deps, buy(e.id));
-      assert.ok(q && q !== "rate-limited", e.id);
+      assert.ok(q && q !== "rate-limited" && q !== "sell-cap", e.id);
       assert.equal(q.jettonId, e.id); assert.equal(q.pool, e.pool); assert.equal(q.vault, DEDUST_NATIVE_VAULT);
       assert.equal(q.amountOut, REAL[e.id as keyof typeof REAL].out.toString());
       assert.deepEqual(q.caps, { ton: 25, jettonUnits: e.jettonCapUnits.toString() });
@@ -255,7 +255,7 @@ describe("quote server, per entry", () => {
   });
   it("NOT sell uses the jetton vault and reversed reserves", async () => {
     const q = await readDedustQuote(fakeQuote().deps, { jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
     assert.equal(q.vault, NOT.jettonVault);
     assert.equal(q.reserveIn, REAL.not.reserves[1].toString());
     assert.equal(q.amountOut, "909092080");
@@ -263,7 +263,7 @@ describe("quote server, per entry", () => {
   it("the five quote from real reserves both ways; FISH reserve over 2^64 stays exact", async () => {
     for (const e of NEW) {
       const q = await readDedustQuote(fakeQuote().deps, buy(e.id));
-      assert.ok(q && q !== "rate-limited", e.id);
+      assert.ok(q && q !== "rate-limited" && q !== "sell-cap", e.id);
       assert.equal(q.pool, e.pool); assert.equal(q.vault, DEDUST_NATIVE_VAULT);
       assert.equal(q.amountOut, REAL[e.id as keyof typeof REAL].out.toString());
       assert.equal(q.reserveOut, REAL[e.id as keyof typeof REAL].reserves[1].toString());
@@ -271,7 +271,7 @@ describe("quote server, per entry", () => {
       assert.throws(() => checkedTradeQuote({ ...q, pool: NOT.pool }, buy(e.id), 1_700_000_000_000), /didn't check out/);
       const sellIn = e.jettonCapUnits / 10n;
       const sq = await readDedustQuote(fakeQuote().deps, { jettonId: e.id, direction: "JETTON_TO_TON", amountIn: sellIn, slippageBps: 50 });
-      assert.ok(sq && sq !== "rate-limited", `${e.id} sell`);
+      assert.ok(sq && sq !== "rate-limited" && sq !== "sell-cap", `${e.id} sell`);
       assert.equal(sq.vault, e.jettonVault); assert.equal(sq.reserveIn, REAL[e.id as keyof typeof REAL].reserves[1].toString());
     }
     // A lying factory naming NOT's pool for FISH is no quote at all.
@@ -403,7 +403,7 @@ describe("client, balance action, market", () => {
     assert.equal(calls, 0);
     // Undeployed (proven zero) sell: the real quote comes back quote-only.
     const q = await readDedustQuote(fakeQuote().deps, { jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
     const review = await prepareDedustTrade({ from: DUMMY, jettonId: "not", direction: "JETTON_TO_TON", amountIn: 3_000_000_000_000n, slippageBps: 50 },
       { ...deps, quoteApi: async () => q, nowMs: () => 1_700_000_000_000 });
     assert.equal(review.quote.amountOut, "909092080");

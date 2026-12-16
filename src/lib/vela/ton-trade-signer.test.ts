@@ -113,7 +113,7 @@ describe("DeDust trade signer", () => {
   it("caps exact in the signer, +1 refused both directions; gas stays inside send caps", async () => {
     assert.ok((await signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_000n })).boc);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 25_000_000_001n }), /25 GRAM/);
-    assert.ok((await signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 25_000_000n, estimatedOut: 30_000_000_000n })).boc);
+    await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 25_000_000n, estimatedOut: 30_000_000_000n }), /estimated receive/); // B-M2: unit cap alone no longer passes
     await assert.rejects(signDedustTradeWithKey(key, { ...base, direction: "JETTON_TO_TON", amountIn: 25_000_001n, estimatedOut: 30_000_000_000n }), /25 USDT/);
     await assert.rejects(signDedustTradeWithKey(key, { ...base, amountIn: 0n }), /above zero/);
   });

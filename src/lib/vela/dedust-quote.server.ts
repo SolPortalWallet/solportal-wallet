@@ -46,9 +46,10 @@ import { clientIp } from "@/lib/vela/xchain.server";
 import {
   DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL_TYPE_VOLATILE,
   checkPoolAssets, dedustJetton, directionAssets,
-  evaluateDedustQuote, parseDedustQuoteRequest,
+  evaluateDedustQuoteResult, parseDedustQuoteRequest,
   type DedustAsset, type DedustJetton, type DedustQuote, type DedustQuoteRequest,
 } from "@/lib/vela/dedust-quote";
+import { DEDUST_TRADE_CAP_TON } from "@/lib/vela/mainnet-core";
 
 const TIMEOUT_MS = 8_000;
 const IDENTITY_TTL_MS = 5 * 60_000;
@@ -175,7 +176,7 @@ export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; fac
  * is judged at the same instant the budget cost was, so a cache expiring
  * between the two can never make 11 upstream calls charged as 6.
  */
-export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
+export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited" | "sell-cap"> {
   try {
     const entry = dedustJetton(request.jettonId);
     if (!entry) return null;
@@ -207,13 +208,14 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
     // Quoted at the moment the estimate returned; evaluate re-checks freshness
     // against the same clock so a slow upstream cannot mint an old quote.
     const quotedAtMs = deps.now ?? Date.now();
-    const quote = evaluateDedustQuote({
+    const quote = evaluateDedustQuoteResult({
       request,
       reserveIn: assetIn === "native" ? nativeReserve : jettonReserve,
       reserveOut: assetIn === "native" ? jettonReserve : nativeReserve,
       assetOut: parseAssetCell(ton, estimate[0], entry),
       amountOut, tradeFee, quotedAtMs, nowMs: quotedAtMs,
     });
+    if (quote === "sell-cap") return "sell-cap";
     return quote ? { ...quote, pool: id.pool, vault, factory: DEDUST_FACTORY } : null;
   } catch (e) {
     if (e instanceof RateLimited) return "rate-limited";
@@ -261,6 +263,7 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
     }),
   };
   const quote = await readDedustQuote(live, parsed.request, now);
+  if (quote === "sell-cap") return json({ error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM estimated receive per ${dedustJetton(parsed.request.jettonId)?.symbol ?? "coin"} sell. Try a smaller amount. Nothing was sent.` }, 400);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
   if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Nothing was sent." }, 502);
   return json(quote);

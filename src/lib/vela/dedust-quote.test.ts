@@ -143,7 +143,7 @@ describe("readDedustQuote", () => {
   it("TON -> USDT from captured stacks: derived pool/vault, integer quote", async () => {
     const { deps } = fakeToncenter();
     const q = await readDedustQuote(deps, { jettonId: "usdt", direction: "TON_TO_JETTON", amountIn: 1_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
     assert.equal(q.pool, "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r");
     assert.equal(q.vault, "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_");
     assert.equal(q.amountOut, String(0xbd8f3));
@@ -153,7 +153,7 @@ describe("readDedustQuote", () => {
   it("USDT -> TON uses the USDT vault and reversed reserves", async () => {
     const { deps } = fakeToncenter();
     const q = await readDedustQuote(deps, { jettonId: "usdt", direction: "JETTON_TO_TON", amountIn: 10_000_000n, slippageBps: 100 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap");
     assert.equal(q.vault, "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO");
     assert.equal(q.amountOut, String(0x2fe182cf1));
     assert.equal(q.reserveIn, String(0x2e85195a22));
