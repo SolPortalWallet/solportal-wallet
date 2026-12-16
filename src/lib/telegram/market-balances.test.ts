@@ -219,13 +219,15 @@ describe("web Solana Market balances", () => {
     assert.match(view, /net\.ready && net\.network === "mainnet" && net\.unlocked && !watching \? net\.mainnetAddress : null/);
     assert.doesNotMatch(view, /setInterval|getHoldings/);
     assert.doesNotMatch(board, /useMainnetHoldings|getHoldings|setInterval/, "no per-row or polling read in the board");
-    assert.match(view, /balanceTextFor=\{\(coin\) => solMarketBalanceLine\(solBalance\(coin\)\)\}/);
+    assert.match(view, /balanceFor=\{\(coin\) => solBalance\(coin\)\}/);
     assert.match(view, /balanceFor=\{\(token\) => solBalance\(\{ network: "sol", address: token\.mint, symbol: token\.symbol \}\)\}/);
     assert.match(view, /amountText: balance \? balance\.amountText : undefined/, "search detail carries exact or unknown, never a hardcoded zero");
-    // Gold, tabular, wrapping lines; the right price column stays fixed.
+    // Tone from the structured balance (gold held only), tabular, wrapping;
+    // unread is a dash and the right price column stays fixed.
     for (const ui of [view, board]) {
-      assert.match(ui, /text-\[#e0b86a\] tabular-nums \[overflow-wrap:anywhere\]/);
-      assert.match(ui, /shrink-0 text-right/);
+      assert.match(ui, /tabular-nums \[overflow-wrap:anywhere\] \$\{marketBalanceTone\(balance\)\}/);
+      assert.match(ui, /balance\.amountText \?\? "—"/);
+      assert.match(ui, /shrink-0 text-right|shrink-0 truncate text-right/);
     }
     assert.match(read("../../components/vela/sheets.tsx"), /amountText=\{sheet\.amountText\}/);
     assert.match(read("../../components/vela/asset-sheet.tsx"), /exactAmountDisplay\(amountText, price\)/);

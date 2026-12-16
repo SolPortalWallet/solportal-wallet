@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
-import { BadgeCheck, ChevronDown, Search, ShieldCheck, X } from "lucide-react";
+import { ChevronDown, Search, ShieldCheck, X } from "lucide-react";
 import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
 import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, marketFeedMatches, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
@@ -11,8 +11,22 @@ import { TokenMark } from "@/components/vela/ui";
 import { WatchStar } from "@/components/vela/watch-star";
 import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
+import { marketBalanceTone, type MarketRowBalance } from "@/lib/vela/market-balance-status";
 
 type BoardTab = MarketTab | "watchlist";
+
+/**
+ * Vault Ledger skin (web Market only): the coins sit in one engraved frame
+ * like Assets, instead of floating on flat black. Local to this board on
+ * purpose — Telegram's GRAM-first Market and every shared component keep
+ * their own look. No data, tap, signer, cap, fee or request changes here.
+ * The 80-coin payload carries no validated price series, so there is no
+ * sparkline column: never a per-row fetch, never a line drawn from a %.
+ */
+const LEDGER =
+  "overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710_0%,#14110c_18%,#100e0a_100%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.16),inset_0_0_0_1px_rgba(0,0,0,0.55)]";
+const HAIRLINE = "divide-y divide-[#e0b86a]/12";
+
 
 const TABS: Array<{ id: BoardTab; label: string }> = [
   { id: "watchlist", label: "Watchlist" },
@@ -70,14 +84,19 @@ export function MarketBoard({
   onNetwork,
   query,
   onQuery,
-  balanceTextFor,
+  balanceFor,
+  balanceStatus,
+  onRetryBalances,
 }: {
   network: string;
   onNetwork: (id: string) => void;
   query: string;
   onQuery: (value: string) => void;
-  /** Gold balance line from the screen's one holdings read, or null for no line. */
-  balanceTextFor?: (coin: MarketCoin) => string | null;
+  /** Balance from the screen's one holdings read, or null for no line. */
+  balanceFor?: (coin: MarketCoin) => MarketRowBalance | null;
+  /** Why Solana balances dash (locked / error / incomplete), shown as a slim strip under the header. */
+  balanceStatus?: { text: string; retry: boolean } | null;
+  onRetryBalances?: () => void;
 }) {
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
@@ -192,24 +211,45 @@ export function MarketBoard({
   const empty = watching ? rows.length === 0 : currentFeed !== null && !loading && rows.length === 0;
 
   return (
-    <section aria-label="Markets">
-      <div className="flex items-center justify-between gap-3 px-5">
-        <h1 className="text-3xl font-semibold tracking-tight">Market</h1>
-        <button
-          type="button"
-          onClick={() => setPicker(true)}
-          aria-haspopup="dialog"
-          aria-expanded={picker}
-          className="flex h-11 max-w-[60%] min-w-0 items-center gap-2 rounded-full bg-[#18181B] px-3 text-sm font-medium"
-        >
-          <NetIcon id={current.id} icon={current.icon} name={current.name} />
-          <span className="truncate">{current.name}</span>
-          <ChevronDown className="size-4 shrink-0 text-muted" aria-hidden />
-        </button>
+    <section aria-label="Markets" className="px-3 sm:px-5">
+      {/* Compact header plate: network medallion, eyebrow, bronze rule.
+          No "live" claim — the feed's freshness is not proven here. */}
+      <div className="relative overflow-hidden rounded-[22px] border border-[#e0b86a]/35 bg-[radial-gradient(circle_at_88%_-40%,rgba(224,184,106,0.22),transparent_46%),linear-gradient(180deg,#211a10_0%,#14100a_62%,#0f0d09_100%)] px-4 py-3.5 shadow-[inset_0_1px_0_rgba(240,205,132,0.28),inset_0_-1px_0_rgba(0,0,0,0.6)]">
+        <span aria-hidden className="pointer-events-none absolute inset-y-0 right-0 w-24 bg-[repeating-linear-gradient(115deg,rgba(224,184,106,0.07)_0_1px,transparent_1px_7px)] [mask-image:linear-gradient(90deg,transparent,black)]" />
+        <p className="relative truncate font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase">
+          {current.name} · Market
+        </p>
+        <div className="relative mt-2 flex items-center gap-3">
+          <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#8a6a33] bg-[radial-gradient(circle_at_35%_30%,#3a2c16,#171208_72%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.45),inset_0_-3px_6px_rgba(0,0,0,0.6)]">
+            <NetIcon id={current.id} icon={current.icon} name={current.name} className="size-6" />
+          </span>
+          <h1 className="min-w-0 flex-1 text-2xl leading-tight font-semibold tracking-tight">Market</h1>
+          <button
+            type="button"
+            onClick={() => setPicker(true)}
+            aria-haspopup="dialog"
+            aria-expanded={picker}
+            className="flex h-11 max-w-[42%] min-w-0 shrink-0 items-center gap-1.5 rounded-full border border-[#e0b86a]/35 bg-black/45 px-3 text-sm font-medium transition-colors duration-150 active:bg-black/70"
+          >
+            <span className="truncate">{current.name}</span>
+            <ChevronDown className="size-4 shrink-0 text-[#e0b86a]" aria-hidden />
+          </button>
+        </div>
+        <span aria-hidden className="relative mt-3 block h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.55)_18%,rgba(224,184,106,0.55)_82%,transparent)]" />
+        {balanceStatus ? (
+          <p className="relative mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 rounded-xl border border-[#e0b86a]/18 bg-black/40 px-3 py-1 text-xs text-muted shadow-[inset_0_2px_8px_rgba(0,0,0,0.5)]" role="status">
+            <span className="py-1.5">{balanceStatus.text}</span>
+            {balanceStatus.retry ? (
+              <button type="button" className="min-h-11 font-semibold text-[#e0b86a]" onClick={onRetryBalances}>
+                Retry
+              </button>
+            ) : null}
+          </p>
+        ) : null}
       </div>
 
-      <div className="mt-4 px-5">
-        <label className="flex h-12 items-center gap-2.5 rounded-full border border-[#e0b86a]/45 bg-[#18181B] px-4 shadow-[inset_0_1px_0_rgba(224,184,106,0.18)] focus-within:border-[#e0b86a]">
+      <div className="mt-3">
+        <label className="flex h-[52px] items-center gap-2.5 rounded-2xl border border-[#e0b86a]/30 bg-black/50 px-4 shadow-[inset_0_2px_10px_rgba(0,0,0,0.6),inset_0_1px_0_rgba(240,205,132,0.08)] transition-colors duration-150 focus-within:border-[#e0b86a]/80">
           <Search className="size-4.5 shrink-0 text-[#e0b86a]" aria-hidden />
           <input
             type="search"
@@ -223,19 +263,28 @@ export function MarketBoard({
             className="min-w-0 flex-1 bg-transparent text-base outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:hidden"
           />
           {query ? (
-            <button type="button" aria-label="Clear search" className="-mr-1.5 grid size-8 shrink-0 place-items-center text-muted" onClick={() => onQuery("")}>
+            <button type="button" aria-label="Clear search" className="-mr-2 grid size-11 shrink-0 place-items-center text-muted" onClick={() => onQuery("")}>
               <X className="size-4" />
             </button>
           ) : null}
         </label>
         {mintCheck ? (
-          <a href={mintCheck} className="mt-2 flex h-11 items-center justify-center gap-2 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 text-sm font-semibold text-[#e0b86a]">
-            <ShieldCheck className="size-4" aria-hidden /> Check this mint
+          /* Explicit plaque, tap-only: a pasted mint never gets an automatic verdict. */
+          <a
+            href={mintCheck}
+            className="mt-2 flex min-h-12 items-center gap-3 rounded-2xl border border-[#8a6a33]/80 bg-[linear-gradient(180deg,#241b0f,#14100a)] px-4 py-2 shadow-[inset_0_1px_0_rgba(240,205,132,0.25)] transition-colors duration-150 active:bg-[#1c150c]"
+          >
+            <ShieldCheck className="size-5 shrink-0 text-[#e0b86a]" aria-hidden />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-[#f3e3bd]">Check this mint</span>
+              <span className="block truncate text-xs text-muted">Exact mint · Token Check</span>
+            </span>
           </a>
         ) : null}
       </div>
 
-      <div role="tablist" aria-label="Market list" className="mt-4 grid grid-cols-4 gap-2 px-5">
+      {/* One segmented rail: only the selected tab is solid gold. */}
+      <div role="tablist" aria-label="Market list" className="mt-3 grid grid-cols-4 gap-1 rounded-2xl border border-[#e0b86a]/22 bg-black/50 p-1 shadow-[inset_0_2px_10px_rgba(0,0,0,0.55)]">
         {TABS.map((item) => {
           const on = tab === item.id;
           return (
@@ -245,7 +294,11 @@ export function MarketBoard({
               role="tab"
               aria-selected={on}
               onClick={() => chooseTab(item.id)}
-              className={`h-11 min-w-0 truncate rounded-full px-1 text-sm font-semibold ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
+              className={`h-11 min-w-0 truncate rounded-xl px-0.5 text-[13px] font-semibold transition-colors duration-150 ${
+                on
+                  ? "border border-[#5a3f16] bg-[linear-gradient(180deg,#f6dc9f_0%,#e9c67c_38%,#d9ae5c_62%,#b98736_100%)] text-black shadow-[inset_0_1px_0_rgba(255,248,220,0.9),inset_0_-2px_0_rgba(90,63,22,0.5)]"
+                  : "border border-transparent text-muted active:text-fg"
+              }`}
             >
               {item.label}
             </button>
@@ -253,24 +306,31 @@ export function MarketBoard({
         })}
       </div>
 
-      <div className="[scrollbar-width:none] mt-3 flex gap-2 overflow-x-auto px-5 [&::-webkit-scrollbar]:hidden">
+      <div className="mt-2 flex items-center gap-1 overflow-x-auto sm:gap-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" aria-label="Market window and sort">
         {WINDOWS.map((item) => (
           <Chip key={item.id} on={range === item.id} label={item.label} onClick={() => setRange(item.id)} />
         ))}
-        <span className="mx-1 w-px shrink-0 self-stretch bg-white/10" aria-hidden />
+        <span className="mx-0.5 h-6 w-px shrink-0 bg-[#e0b86a]/20" aria-hidden />
         {SORTS.map((item) => (
           <Chip key={item.id} on={sort === item.id} label={item.label} onClick={() => setSort(item.id)} />
         ))}
       </div>
 
       {!watching && (loading || currentFeed === null) && !currentFeed?.coins.length ? (
-        <ul className="mt-3 px-5" aria-label="Loading markets">
+        <ul className={`mt-2 ${LEDGER} ${HAIRLINE}`} aria-label="Loading markets">
           {[0, 1, 2, 3].map((key) => (
-            <li key={key} className="mt-2 h-14 animate-pulse rounded-2xl bg-[#18181B]" />
+            <li key={key} className="flex h-[78px] items-center gap-3 px-3">
+              <span className="size-11 shrink-0 animate-pulse rounded-full border border-[#e0b86a]/15 bg-white/5" />
+              <span className="min-w-0 flex-1">
+                <span className="block h-3.5 w-20 animate-pulse rounded bg-white/8" />
+                <span className="mt-2 block h-3 w-32 animate-pulse rounded bg-white/5" />
+              </span>
+              <span className="h-3.5 w-14 shrink-0 animate-pulse rounded bg-white/8" />
+            </li>
           ))}
         </ul>
       ) : empty ? (
-        <div className="mx-5 mt-3 rounded-2xl bg-[#18181B] px-4 py-6 text-center">
+        <div className={`mt-2 ${LEDGER} px-5 py-7 text-center`}>
           <p className="text-sm text-pretty text-fg">
             {searching
               ? "No loaded coins match that search."
@@ -285,15 +345,23 @@ export function MarketBoard({
                 : `No coins Instaswap can swap to on ${current.name} yet.`}
           </p>
           {!searching && !watching && currentFeed?.unavailable ? (
-            <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-3 h-11 px-4 text-sm font-semibold text-accent">
+            <button type="button" onClick={() => setAttempt((value) => value + 1)} className="mt-2 h-11 px-4 text-sm font-semibold text-[#e0b86a]">
               Try again
             </button>
           ) : null}
         </div>
       ) : (
-        <ul className="mt-2">
+        <ul className={`mt-2 ${LEDGER} ${HAIRLINE}`}>
           {rows.map((coin) => (
-            <CoinRow key={coin.id} coin={coin} range={range} networks={networks} balance={balanceTextFor?.(coin) ?? null} onOpen={() => open(coin)} />
+            <CoinRow
+              key={coin.id}
+              coin={coin}
+              range={range}
+              networks={networks}
+              showChain={network === ALL_NETWORK}
+              balance={balanceFor?.(coin) ?? null}
+              onOpen={() => open(coin)}
+            />
           ))}
         </ul>
       )}
@@ -316,7 +384,9 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
       type="button"
       aria-pressed={on}
       onClick={onClick}
-      className={`h-11 shrink-0 rounded-full px-3.5 text-sm font-medium ${on ? "bg-accent text-on-accent" : "bg-[#18181B] text-fg"}`}
+      className={`h-11 shrink-0 rounded-full border px-2 text-xs sm:px-3 sm:text-[13px] font-medium transition-colors duration-150 ${
+        on ? "border-[#8a6a33]/90 bg-[#e0b86a]/12 text-[#f3e3bd]" : "border-transparent text-muted active:text-fg"
+      }`}
     >
       {label}
     </button>
@@ -327,13 +397,16 @@ function CoinRow({
   coin,
   range,
   networks,
+  showChain,
   balance,
   onOpen,
 }: {
   coin: MarketCoin;
   range: MarketWindow;
   networks: Array<Pick<MarketNetworkInfo, "id" | "name" | "icon">>;
-  balance: string | null;
+  /** Chain badge only on All/mixed lists — on one network it just repeats. */
+  showChain: boolean;
+  balance: MarketRowBalance | null;
   onOpen: () => void;
 }) {
   const change = range === "1h" ? coin.change1hPct : coin.change24hPct;
@@ -342,40 +415,47 @@ function CoinRow({
   const net = networks.find((item) => item.id === coin.network);
   const image = coin.image ?? (coin.xchainTarget ? LOCAL_COIN[coin.xchainTarget] ?? null : null);
   return (
-    <li className="flex items-center pr-2">
-      <button type="button" onClick={onOpen} className="flex min-h-14 min-w-0 flex-1 items-center gap-3 py-2 pr-1 pl-5 text-left">
+    <li className="flex items-center">
+      <button type="button" onClick={onOpen} className="flex min-h-[78px] min-w-0 flex-1 items-center gap-2 py-2 pr-0.5 pl-2.5 sm:gap-2.5 sm:pl-3 text-left transition-colors duration-150 active:bg-[#e0b86a]/6">
         <span className="relative shrink-0">
-          <TokenMark symbol={coin.symbol} src={image} />
-          <NetIcon
-            id={coin.network}
-            icon={net?.icon ?? networkIcon(coin.network)}
-            name={net?.name ?? coin.network}
-            className="absolute -right-0.5 -bottom-0.5 size-[18px] rounded-full ring-2 ring-[#0E0E10]"
-          />
+          {/* One bronze ring around every third-party icon, missing art included. */}
+          <span className="grid size-11 place-items-center rounded-full border border-[#8a6a33]/75 bg-[radial-gradient(circle_at_35%_30%,#2c2112,#14100a_74%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.3)]">
+            <TokenMark symbol={coin.symbol} src={image} />
+          </span>
+          {showChain ? (
+            <NetIcon
+              id={coin.network}
+              icon={net?.icon ?? networkIcon(coin.network)}
+              name={net?.name ?? coin.network}
+              className="absolute -right-0.5 -bottom-0.5 size-[18px] rounded-full ring-2 ring-[#14110c]"
+            />
+          ) : null}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex items-center gap-1">
-            <span className="truncate font-semibold">{coin.symbol}</span>
-            {coin.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
+          <span className="block truncate font-semibold">{coin.symbol}</span>
+          <span className="block truncate text-[10px] text-muted min-[360px]:text-[11px] tabular-nums sm:text-xs">
+            MC {money(coin.marketCapUsd)} · Vol {money(volume)}
           </span>
-          <span className="block truncate text-xs text-muted">
-            MC {money(coin.marketCapUsd)} • Vol {money(volume)}
-          </span>
-          {balance ? <span className="block text-xs font-semibold text-[#e0b86a] tabular-nums [overflow-wrap:anywhere]">{balance}</span> : null}
+          {balance ? (
+            <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
+              {balance.amountText ?? "—"} {balance.symbol}
+            </span>
+          ) : null}
         </span>
-        <span className="shrink-0 text-right">
-          <span className="block text-sm font-medium tabular-nums">{priceText(coin.priceUsd)}</span>
+        {/* Fixed price/change rail, so digits line up down the ledger. */}
+        <span className="w-[78px] shrink-0 text-right sm:w-24">
+          <span className="block truncate text-[13px] font-medium tabular-nums sm:text-sm">{priceText(coin.priceUsd)}</span>
           {change === null || !Number.isFinite(change) ? (
-            <span className="text-xs text-muted">—</span>
+            <span className="block text-xs text-muted">—</span>
           ) : (
-            <span className={`text-xs font-medium tabular-nums ${up ? "text-emerald-400" : "text-danger"}`}>
+            <span className={`block truncate text-xs font-medium tabular-nums ${up ? "text-emerald-400" : "text-danger"}`}>
               {up ? "+" : ""}
               {change.toFixed(2)}%
             </span>
           )}
         </span>
       </button>
-      {/* Every coin gets a star, on every network, so the rows line up and any coin can go on the watchlist. */}
+      {/* Every coin gets a 44px star, on every network, so the rows line up and any coin can go on the watchlist. */}
       <WatchStar size="md" item={watchItemForCoin(coin, image)} />
     </li>
   );
