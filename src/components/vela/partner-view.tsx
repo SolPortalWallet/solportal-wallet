@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { openedInTelegram, telegramWebApp } from "@/lib/telegram/mini-app";
 import { PARTNER_LOGIN_KEY, loginFromLocation, telegramLoginUrl, type LoginPayload } from "@/lib/vela/partner-login";
@@ -17,15 +17,6 @@ type View =
   | { kind: "error"; message: string };
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-
-function readStoredLogin(): LoginPayload | null {
-  try {
-    const raw = sessionStorage.getItem(PARTNER_LOGIN_KEY);
-    return raw ? (JSON.parse(raw) as LoginPayload) : null;
-  } catch {
-    return null;
-  }
-}
 
 async function waitForInitData(ms = 3_000): Promise<string | null> {
   const end = Date.now() + ms;
@@ -51,12 +42,20 @@ async function signInUrl(): Promise<string | null> {
 export function PartnerView() {
   const [view, setView] = useState<View>({ kind: "loading" });
   const [nonce, setNonce] = useState(0);
+  // Signed Telegram login, page memory only: Refresh reuses it, a reload signs in again
+  // (inside Telegram initData is read fresh each load). Never web storage.
+  const loginRef = useRef<LoginPayload | null>(null);
 
   useEffect(() => {
     let live = true;
     (async () => {
       setView({ kind: "loading" });
       let auth: Auth | null = null;
+      try {
+        sessionStorage.removeItem(PARTNER_LOGIN_KEY); // scrub payloads stored by older builds
+      } catch {
+        /* storage blocked: nothing stored to scrub */
+      }
       if (openedInTelegram()) {
         const initData = await waitForInitData();
         if (initData) auth = { initData };
@@ -64,14 +63,10 @@ export function PartnerView() {
       if (!auth) {
         const fromUrl = loginFromLocation({ search: window.location.search, hash: window.location.hash });
         if (fromUrl) {
-          try {
-            sessionStorage.setItem(PARTNER_LOGIN_KEY, JSON.stringify(fromUrl));
-          } catch {
-            /* session storage blocked: works for this load only */
-          }
+          loginRef.current = fromUrl;
           window.history.replaceState(null, "", "/partner");
         }
-        const login = fromUrl ?? readStoredLogin();
+        const login = loginRef.current;
         if (login) auth = { login };
       }
       if (!auth) {
@@ -84,7 +79,7 @@ export function PartnerView() {
         const body = (await res.json().catch(() => ({}))) as { partner?: boolean; stats?: PartnerStats; error?: string };
         if (!live) return;
         if (res.status === 401) {
-          sessionStorage.removeItem(PARTNER_LOGIN_KEY);
+          loginRef.current = null;
           setView({ kind: "signin", url: await signInUrl() });
         } else if (!res.ok) setView({ kind: "error", message: body.error ?? "Couldn't load your stats." });
         else if (body.partner && body.stats) setView({ kind: "stats", stats: body.stats });

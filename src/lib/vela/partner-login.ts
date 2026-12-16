@@ -3,8 +3,10 @@
  * Client helpers for the /partner page's Telegram sign-in. Inside the Mini App the page uses
  * Telegram.WebApp.initData; on the web it uses Telegram's login redirect, which comes back either as
  * #tgAuthResult=<base64 JSON> or as Login Widget query fields (id, first_name, …, auth_date, hash).
- * The signed payload is kept in sessionStorage only and is checked by the server on every request.
+ * The signed payload is kept in page memory only (never web storage, so a copied payload cannot
+ * be lifted from storage and replayed) and is checked by the server on every request.
  */
+/** Legacy sessionStorage key, scrubbed on load; the payload is memory-only now. */
 export const PARTNER_LOGIN_KEY = "solportal.partner-login.v1";
 
 export type LoginPayload = Record<string, string | number>;
