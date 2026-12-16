@@ -89,8 +89,8 @@ export function tonMarketRetryDelayMs(network: TelegramMarketNetwork, feed: { un
  * change, volume and the exact pool its graph is drawn from; no feed row (or
  * a broken price) leaves price and graph blank, never a made-up number and
  * never the pinned DeDust pool dressed up as a market price. The picture is
- * likewise that row's own (USDT's local logo is added by telegramCoinLogo,
- * by identity); with no feed row the tile falls back to initials.
+ * likewise that row's own (USDT's and VOLYA's local marks are added by
+ * telegramCoinLogo, by identity); with no feed row other tiles fall back to initials.
  */
 function pinnedTonMarketRow(entry: MarketJetton, feed: MarketCoin | undefined): MarketCoin {
   // Defence in depth behind the server validation: only the exact pinned
@@ -739,18 +739,27 @@ export const TON_NATIVE_LOGO = "/tokens/ton.svg";
 export const SOL_HOME_LOGO = "/networks/sol.svg";
 /** The in-repo Tether logo, earned only by the pinned USDT master. */
 export const TON_USDT_LOGO = "/tokens/usdt.webp";
+/**
+ * VOLYA coin mark, earned only by the pinned VOLYA master. Team-supplied by
+ * Brett Pitt on 2026-12-15 for the VOLYA Market listing, coin-mark use only,
+ * never SolPortal marketing and not a Telegram endorsement; removable here.
+ * The feed's picture for this coin was wrong on Joe's phone, and identity
+ * validation never validates a third-party image_url.
+ */
+export const TON_VOLYA_LOGO = "/tokens/volya.webp";
 
 /**
  * Picture for one Telegram Market row. The native TON logo is earned by native
- * identity on the TON network only, and the local Tether logo only by the
- * pinned USDT master, so a jetton calling itself TON, GRAM or USDT keeps its
- * own feed picture (or initials) and can never inherit a real logo. Pinned
- * jettons use their own feed row's picture; no feed row means initials, never a
- * symbol lookup.
+ * identity on the TON network only, and the local Tether and VOLYA marks only
+ * by their pinned masters, so a jetton calling itself TON, GRAM, USDT or
+ * VOLYA keeps its own feed picture (or initials) and can never inherit a real
+ * logo. Other pinned jettons use their own feed row's picture; no feed row
+ * means initials, never a symbol lookup.
  */
 export function telegramCoinLogo(coin: Pick<MarketCoin, "network" | "native" | "image"> & { address?: string | null }): string | null {
   if (coin.network === "ton" && coin.native) return TON_NATIVE_LOGO;
   if (tradableJettonIdForCoin({ ...coin, address: coin.address ?? null }) === "usdt") return TON_USDT_LOGO;
+  if (marketJettonIdForCoin({ ...coin, address: coin.address ?? null }) === "volya") return TON_VOLYA_LOGO;
   return coin.image;
 }
 
