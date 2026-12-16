@@ -33,7 +33,7 @@ import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWall
 import {
   DEDUST_JETTON_ATTACH_NANO, DEDUST_JETTON_FORWARD_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
   STONFI_BUY_GAS_NANO, STONFI_FEE_ADDRESS, STONFI_JETTON_ATTACH_NANO, STONFI_JETTON_FORWARD_NANO, STONFI_REF_FEE_BPS,
-  assertDedustTradeCap, dedustJetton, dedustMinimumOut, stonfiJetton, type DedustDirection, type DedustJetton, type StonfiJetton, type TradableJettonId,
+  assertDedustTradeCap, assertMarketSellCap, dedustJetton, dedustMinimumOut, stonfiJetton, type DedustDirection, type DedustJetton, type StonfiJetton, type TradableJettonId,
   GRAM_STAKE_RESERVE_NANO, GRAM_UNSTAKE_ATTACH_NANO, TONSTAKERS_POOL, assertGramStakeCap, assertGramUnstakeCap,
 } from "./mainnet-core.ts";
 
@@ -470,6 +470,7 @@ export async function signDedustTradeWithKey(privateKey: Uint8Array, args: Dedus
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
   if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
+  assertMarketSellCap(entry, args.direction, args.estimatedOut, minimumOut);
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   // Deadline near device time whatever an RPC claimed: at/after the wallet
@@ -575,7 +576,7 @@ export async function signStonfiTradeWithKey(privateKey: Uint8Array, args: Dedus
   if (args.estimatedOut <= 0n || args.estimatedOut >= 2n ** 64n) throw new Error("Bad quote. Nothing was sent.");
   const minimumOut = dedustMinimumOut(args.estimatedOut, args.slippageBps);
   if (minimumOut === null) throw new Error("Bad quote or slippage. Nothing was sent.");
-  if (entry.stonfiRouter.version === "2.1-noprovision" && args.direction === "JETTON_TO_TON" && (args.estimatedOut > 25_000_000_000n || minimumOut > 25_000_000_000n)) throw new Error("Beta cap: up to 25 GRAM estimated receive per VOLYA sell. Nothing was sent.");
+  assertMarketSellCap(entry, args.direction, args.estimatedOut, minimumOut);
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   const now = Math.floor(Date.now() / 1000);

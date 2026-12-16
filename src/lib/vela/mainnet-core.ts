@@ -731,6 +731,17 @@ export function assertDedustTradeCap(entry: TradableJetton, direction: DedustDir
     throw new Error(`Beta cap: up to ${entry.jettonCapText} ${entry.symbol} per trade.`);
 }
 
+/** Estimated-receive sell cap (audit B-M2): every Market sell, quote AND
+ * signer. Not a hard value wall — DEX params carry a minimum, no maximum,
+ * so price can rise before settlement; fixed unit caps stay backstop. */
+export function marketSellOverCap(direction: DedustDirection, estimatedOut: bigint): boolean {
+  return direction === "JETTON_TO_TON" && estimatedOut > DEDUST_TRADE_CAP_NANO;
+}
+export function assertMarketSellCap(entry: TradableJetton, direction: DedustDirection, estimatedOut: bigint, minimumOut: bigint): void {
+  if (marketSellOverCap(direction, estimatedOut) || marketSellOverCap(direction, minimumOut))
+    throw new Error(`Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM estimated receive per ${entry.symbol} sell. Try a smaller amount. Nothing was sent.`);
+}
+
 /**
  * The on-chain minimum-output limit: floor(estimated * (10000-bps)/10000).
  * The signer recomputes this from the estimate and slippage it was given —

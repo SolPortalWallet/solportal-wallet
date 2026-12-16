@@ -16,7 +16,7 @@
  */
 import {
   DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_SLIPPAGE_MAX_BPS, DEDUST_TRADE_CAP_NANO, DEDUST_TRADE_CAP_TON,
-  dedustJetton, dedustMinimumOut, type DedustDirection, type TradableJettonId,
+  dedustJetton, dedustMinimumOut, marketSellOverCap, type DedustDirection, type TradableJettonId,
 } from "./mainnet-core.ts";
 
 export { DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL, DEDUST_USDT_VAULT, dedustJetton, tradableJetton, type DedustDirection, type DedustJetton, type TradableJetton, type TradableJettonId } from "./mainnet-core.ts";
@@ -157,7 +157,7 @@ export function dedustQuoteSanity(args: {
  * wrong output asset, reserve/fee/impact numbers that do not hang together
  * (dedustQuoteSanity), stale/future quote, or a zero slippage limit.
  */
-export function evaluateDedustQuote(args: {
+export function evaluateDedustQuoteResult(args: {
   request: DedustQuoteRequest;
   reserveIn: bigint;
   reserveOut: bigint;
@@ -166,7 +166,7 @@ export function evaluateDedustQuote(args: {
   tradeFee: bigint;
   quotedAtMs: number;
   nowMs: number;
-}): DedustQuote | null {
+}): DedustQuote | "sell-cap" | null {
   const { request, reserveIn, reserveOut, amountOut, tradeFee } = args;
   const entry = dedustJetton(request.jettonId);
   if (!entry) return null;
@@ -175,6 +175,7 @@ export function evaluateDedustQuote(args: {
   if (args.assetOut !== directionAssets(request.direction).assetOut) return null;
   const sanity = dedustQuoteSanity({ amountIn: request.amountIn, amountOut, tradeFee, reserveIn, reserveOut });
   if (!sanity) return null;
+  if (marketSellOverCap(request.direction, amountOut)) return "sell-cap";
   if (!isQuoteFresh(args.quotedAtMs, args.nowMs)) return null;
   const minimumOut = slippageLimit(amountOut, request.slippageBps);
   if (minimumOut === null) return null;
@@ -196,4 +197,10 @@ export function evaluateDedustQuote(args: {
     quotedAtMs: args.quotedAtMs,
     expiresAtMs: args.quotedAtMs + QUOTE_FRESH_MS,
   };
+}
+
+/** Client wrapper: sell-cap is no quote; only server names it. */
+export function evaluateDedustQuote(args: Parameters<typeof evaluateDedustQuoteResult>[0]): DedustQuote | null {
+  const r = evaluateDedustQuoteResult(args);
+  return r === "sell-cap" ? null : r;
 }

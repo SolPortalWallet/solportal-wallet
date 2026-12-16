@@ -14,7 +14,7 @@
  */
 import {
   DEDUST_SLIPPAGE_DEFAULT_BPS, DEDUST_SLIPPAGE_MAX_BPS, DEDUST_TRADE_CAP_NANO,
-  DEDUST_TRADE_CAP_TON, STONFI_REF_FEE_BPS, dedustMinimumOut, stonfiJetton,
+  DEDUST_TRADE_CAP_TON, STONFI_REF_FEE_BPS, dedustMinimumOut, marketSellOverCap, stonfiJetton,
   type DedustDirection, type StonfiJetton, type TradableJettonId,
 } from "./mainnet-core.ts";
 import { QUOTE_FRESH_MS, isQuoteFresh } from "./dedust-quote.ts";
@@ -73,7 +73,7 @@ export type StonfiQuote = {
 
 /** Sanity shared server/client: exact pinned fees, input <=1% of input
  *  reserve, curve impact (lp fee excluded) <=200 bps, math recomputed.
- *  "sell-cap" is the one refusal worth naming to the user (v2.1 sell whose
+ *  "sell-cap" is the one refusal worth naming to the user (a sell whose
  *  estimated receive is over the GRAM beta cap); every other bad shape is
  *  a plain null, never a repaired quote. */
 export function evaluateStonfiQuoteResult(args: {
@@ -90,7 +90,7 @@ export function evaluateStonfiQuoteResult(args: {
   if (spot <= 0n) return null;
   const off = spot > m.baseOut ? spot - m.baseOut : 0n;
   if (off * 10_000n > spot * 200n) return null;
-  if (entry.stonfiRouter.version === "2.1-noprovision" && args.request.direction === "JETTON_TO_TON" && m.amountOut > DEDUST_TRADE_CAP_NANO) return "sell-cap";
+  if (marketSellOverCap(args.request.direction, m.amountOut)) return "sell-cap";
   const minimumOut = dedustMinimumOut(m.amountOut, args.request.slippageBps);
   if (minimumOut === null) return null;
   return {

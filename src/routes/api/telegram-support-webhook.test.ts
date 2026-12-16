@@ -37,7 +37,7 @@ describe("support bot", () => {
   });
   it("canned claims are exact and advice is refused", () => {
     assert.match(cannedAnswer("is SolPortal audited?")!, /not independently audited/);
-    assert.match(cannedAnswer("what are caps?")!, /25 GRAM cap per Market trade/);
+    assert.match(cannedAnswer("what are caps?")!, /sells up to 25 GRAM estimated receive/);
     assert.doesNotMatch(cannedAnswer("caps")!, /25 GRAM Market cap/);
     assert.match(cannedAnswer("should I buy?")!, /can't give financial advice/);
     assert.match(cannedAnswer("fees")!, /typically 0\.85%/);

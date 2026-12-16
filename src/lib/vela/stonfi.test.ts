@@ -193,11 +193,9 @@ describe("VOLYA v2.1 noprovision", () => {
     const over={request:{jettonId:"volya" as const,direction:"JETTON_TO_TON" as const,amountIn:1200000000000000n,slippageBps:50},reserveIn:1000000000000000000n,reserveOut:100000000000000n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000};
     assert.equal(evaluateStonfiQuoteResult(over),"sell-cap","v2.1 sell estimate over 25 GRAM is named, not a generic outage");
     assert.equal(evaluateStonfiQuote(over),null,"client wrapper fails closed: a sell-cap answer is no quote");
-    // Only the v2.1 sell is capped this way: a v2.2 sell over 25 GRAM
-    // estimated receive still quotes (its unit cap is the gate), and a
-    // v2.1 buy is never sell-cap.
+    // B-M2: v2.2 sells are capped too; buys never sell-cap.
     const v22=evaluateStonfiQuoteResult({request:{jettonId:"major",direction:"JETTON_TO_TON",amountIn:1000000000000n,slippageBps:50},reserveIn:1000000000000000n,reserveOut:100000000000000n,lpFeeBps:70,protocolFeeBps:30,quotedAtMs:1000,nowMs:1000});
-    assert.ok(v22 && v22!=="sell-cap" && BigInt(v22.amountOut)>25000000000n);
+    assert.equal(v22,"sell-cap");
     assert.notEqual(evaluateStonfiQuoteResult({request:{jettonId:"volya",direction:"TON_TO_JETTON",amountIn:1000000000n,slippageBps:50},reserveIn:2646313082652n,reserveOut:136580308539319320n,lpFeeBps:20,protocolFeeBps:10,quotedAtMs:1000,nowMs:1000}),"sell-cap");
     // Server wiring (the real v2.1 code hashes cannot be faked here): the
     // named result propagates as a 400 beta cap, before any simulate.

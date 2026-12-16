@@ -71,7 +71,7 @@ describe("VOLYA v2.1 Market pin", () => {
   });
 
   it("coin screen: chart, Jetton Check, v2.1 warning, Buy/Sell door", () => {
-    assert.match(jettonSheetCopy(row()), /older STON\.fi v2\.1 pool.*liquidity provision disabled.*25 GRAM cap per Market trade.*not a safe or audited token/);
+    assert.match(jettonSheetCopy(row()), /older STON\.fi v2\.1 pool.*liquidity provision disabled.*no SolPortal fill yet.*25 GRAM estimated receive.*not a safe or audited token/);
     const ui = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
     assert.match(ui, /marketId \? <TonCoinChart coinId=\{marketId\}/);
     assert.match(ui, /coin\.address\?\.length === 48[\s\S]*?Jetton Check/);
