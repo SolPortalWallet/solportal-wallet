@@ -120,3 +120,31 @@ export function cardModel(counts: CardCounts): CardModel {
     gradeSize: gradeFontSize(grade),
   };
 }
+
+/** Dragon card: peak-fire scene above, solid grade panel below; all words still clear SAFE_MAX_Y. */
+export const DRAGON_PANEL_TOP = 372;
+export const DRAGON_MEDAL = { cx: 150, cy: 466, r: 88 } as const;
+export const DRAGON_COPY_X = 278;
+
+export function countsLine(c: CardCounts): string {
+  return `${c.delegates} delegates · ${c.spam} spam · ${c.empty} empty`;
+}
+
+/** Shared engraved coin (shapes only; each renderer draws grade/score in its real fonts). */
+export function dragonMedalSvg(checks: MedalCheck[]): string {
+  const r = DRAGON_MEDAL.r;
+  const c = r;
+  const ring = 68;
+  const circumference = 2 * Math.PI * ring;
+  const arcs = checks.map((check, i) => {
+    const len = circumference / 3 - 14;
+    return `<circle cx="${c}" cy="${c}" r="${ring}" fill="none" stroke="${check.color}" stroke-width="7" stroke-linecap="round" stroke-dasharray="${len} ${circumference - len}" transform="rotate(${-90 + i * 120 + 6} ${c} ${c})"/>`;
+  }).join("");
+  const ticks = Array.from({ length: 60 }, (_, i) => {
+    const a = (i * Math.PI) / 30;
+    const x1 = c + Math.cos(a) * 78, y1 = c + Math.sin(a) * 78;
+    const x2 = c + Math.cos(a) * 83, y2 = c + Math.sin(a) * 83;
+    return `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="#aa803e" stroke-width="2"/>`;
+  }).join("");
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${r * 2}" height="${r * 2}" viewBox="0 0 ${r * 2} ${r * 2}"><defs><radialGradient id="coin"><stop offset="0" stop-color="#6b4d20"/><stop offset="0.62" stop-color="#3a2a12"/><stop offset="1" stop-color="#171008"/></radialGradient></defs><circle cx="${c}" cy="${c + 4}" r="${r - 3}" fill="#000" opacity="0.75"/><circle cx="${c}" cy="${c}" r="${r - 3}" fill="url(#coin)" stroke="#785623" stroke-width="4"/><circle cx="${c}" cy="${c}" r="${r - 10}" fill="none" stroke="${CARD_GOLD}" stroke-width="2.5"/>${ticks}${arcs}</svg>`;
+}

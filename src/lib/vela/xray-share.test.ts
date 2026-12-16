@@ -17,6 +17,7 @@ import {
 import { signShareSummary, signedShareParams, verifyShareParams } from "./xray-share.server.ts";
 import { OG_CACHE_FALLBACK, OG_CACHE_SIGNED, renderXrayOg } from "./xray-og.server.ts";
 import { handleXrayOg } from "../../routes/api/xray_.og.ts";
+import { readFileSync } from "node:fs";
 
 const ADDR = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const MESSY: XrayShareSummary = { address: ADDR, grade: "F", score: 47, delegates: 2, spam: 7, empty: 9, rentLamports: 18_316_080 };
@@ -175,5 +176,13 @@ describe("og image", () => {
 
     const bare = await handleXrayOg(new Request("https://example.test/api/xray/og"));
     assert.equal(bare.headers.get("cache-control"), OG_CACHE_FALLBACK);
+  });
+});
+
+describe("crawler head", () => {
+  it("signed links keep a signed canonical and the dragon cache version", () => {
+    const route = readFileSync(new URL("../../routes/xray.tsx", import.meta.url), "utf8");
+    assert.match(route, /loaderData \? `\$\{SITE\}\/xray\?\$\{loaderData\.query\}/);
+    assert.equal(SHARE_CARD_VERSION, "3");
   });
 });

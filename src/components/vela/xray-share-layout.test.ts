@@ -1,25 +1,17 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { MEDAL_CX } from "@/components/vela/xray-medal";
 import {
-  CARD_CTA,
   CARD_DISCLAIMER,
   CARD_H,
   CARD_W,
   COPY_BOTTOM,
-  COPY_TOP,
   COPY_W,
   COPY_X,
-  DISCLAIMER_CY,
-  GRADE_ART_Y,
-  MEDAL_BOX,
   MIN_TEXT_PX,
   SAFE_MAX_Y,
-  SCORE_ART_Y,
   cardModel,
   findingsLine,
-  medalToCard,
   titleFontSize,
 } from "@/components/vela/xray-share-layout";
 import { fallbackCardElement, gradeCardElement } from "@/lib/vela/xray-og.server";
@@ -103,16 +95,6 @@ describe("x-ray share card layout", () => {
     assert.equal(SAFE_MAX_Y, 560);
     assert.ok(COPY_BOTTOM <= SAFE_MAX_Y);
     assert.ok(COPY_X + COPY_W <= CARD_W - 64);
-    assert.ok(
-      medalToCard(MEDAL_CX, SCORE_ART_Y).y + 22 < SAFE_MAX_Y,
-      "score line clears the overlay",
-    );
-    assert.ok(medalToCard(MEDAL_CX, GRADE_ART_Y).y > MEDAL_BOX.top);
-    assert.ok(MEDAL_BOX.left + MEDAL_BOX.width < COPY_X, "medal never runs under the copy column");
-    assert.ok(
-      COPY_TOP >= DISCLAIMER_CY + MIN_TEXT_PX * 0.75,
-      "copy starts below the disclaimer line",
-    );
     for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
       for (const box of textBoxes(el))
         assert.ok(
@@ -135,7 +117,8 @@ describe("x-ray share card layout", () => {
       "100/100",
       "Spotless",
       "All 3 safety checks clear",
-      CARD_CTA,
+      "0 delegates · 0 spam · 0 empty",
+      "BETA",
       XRAY_SITE_URL,
       CARD_DISCLAIMER,
       truncateAddress(ADDR),
@@ -147,7 +130,7 @@ describe("x-ray share card layout", () => {
 
   it("low card: F 48/100 with two checks flagged", () => {
     const all = texts(gradeCardElement(LOW)).map((t) => t.text);
-    for (const want of ["F", "48/100", GRADE_TITLES.F, "2 of 3 checks need a look"])
+    for (const want of ["F", "48/100", GRADE_TITLES.F, "2 of 3 checks need a look", "3 delegates · 0 spam · 7 empty"])
       assert.ok(all.includes(want), `missing "${want}"`);
     const m = cardModel(LOW);
     assert.deepEqual(
@@ -167,14 +150,14 @@ describe("x-ray share card layout", () => {
     }
   });
 
-  it("draws the flame medal artwork as PNG (satori can't read WebP)", () => {
+  it("draws the peak-fire dragon frame as JPEG", () => {
     const srcs: string[] = [];
     walk(gradeCardElement(CLEAN), (n) => {
       if (n.type === "img" && typeof n.props.src === "string") srcs.push(n.props.src);
     });
     assert.ok(
-      srcs.some((s) => s.startsWith("data:image/png;base64,") && s.length > 50_000),
-      "medal PNG not on the card",
+      srcs.some((s) => s.startsWith("data:image/jpeg;base64,") && s.length > 50_000),
+      "dragon frame not on the card",
     );
   });
 

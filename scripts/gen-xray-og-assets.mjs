@@ -15,6 +15,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const DIR = join(ROOT, "assets/xray-og");
 const b64 = (file) => readFileSync(join(DIR, file)).toString("base64");
+const dragonSvg = readFileSync(join(ROOT, "public/brand/dragon-share-frame.svg"), "utf8");
+const dragonDataUrl = dragonSvg.match(/data:image\/jpeg;base64,[A-Za-z0-9+/=]+/)?.[0];
+if (!dragonDataUrl) throw new Error("dragon share frame missing");
 
 const fonts = [
   ["Outfit", 400, "outfit-latin-400-normal.woff"],
@@ -30,6 +33,7 @@ ${fonts.map(([name, weight, file]) => `  { name: ${JSON.stringify(name)}, weight
 ];
 export const OG_LOGO_DATA_URL = "data:image/png;base64,${b64("logo-128.png")}";
 export const OG_MEDAL_DATA_URL = "data:image/png;base64,${readFileSync(join(ROOT, "public/brand/xray-medal.png")).toString("base64")}";
+export const OG_DRAGON_DATA_URL = "${dragonDataUrl}";
 `;
 writeFileSync(join(ROOT, "src/lib/vela/xray-og-assets.ts"), out);
 console.log("wrote src/lib/vela/xray-og-assets.ts", (out.length / 1024).toFixed(0), "KB");

@@ -979,26 +979,30 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
     [cardUrl],
   );
 
-  const shareLink = async () => {
+  const shareGrade = async () => {
     const url = shareLinkFor(report);
     const nav = navigator as Navigator & { canShare?: (data: ShareData) => boolean };
-    const touch = window.matchMedia?.("(pointer: coarse)").matches;
-    if (touch && typeof nav.share === "function") {
+    if (typeof nav.share === "function") {
       try {
-        await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, url });
-        return;
+        const blob = await renderShareCard(report);
+        const file = new File([blob], fileName, { type: "image/png" });
+        if (nav.canShare?.({ files: [file] })) {
+          await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, files: [file] });
+          return;
+        }
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
-        // Share sheet unavailable: fall through to copy.
+      }
+      if (window.matchMedia?.("(pointer: coarse)").matches) {
+        try { await nav.share({ title: "Wallet X-ray · SolPortal", text: shareText, url }); return; }
+        catch (error) { if (error instanceof DOMException && error.name === "AbortError") return; }
       }
     }
     try {
       await navigator.clipboard.writeText(url);
       setCopied(true);
       window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt("Copy this link", url);
-    }
+    } catch { window.prompt("Copy this link", url); }
   };
 
   const postOnX = () => {
@@ -1069,11 +1073,11 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
           <div className={`grid ${show.outboundLinks ? "grid-cols-2" : "grid-cols-1"} gap-3`}>
             <button
               type="button"
-              onClick={() => void shareLink()}
+              onClick={() => void shareGrade()}
               className="flex h-12 items-center justify-center gap-2 rounded-control border border-white/12 bg-white/[0.05] px-4 text-[15px] font-semibold text-fg transition hover:border-accent/50"
             >
               {copied ? <Check className="size-[18px] text-[#14f195]" aria-hidden /> : <Link2 className="size-[18px]" aria-hidden />}
-              {copied ? "Link copied" : "Share link"}
+              {copied ? "Link copied" : "Share grade"}
             </button>
             {show.outboundLinks ? (
             <button
@@ -1086,6 +1090,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             </button>
             ) : null}
           </div>
+          <p className="text-center text-xs text-muted">The share link includes the wallet address. The card image shows it shortened.</p>
           <span className="sr-only" aria-live="polite">
             {copied ? "Share link copied" : ""}
           </span>
