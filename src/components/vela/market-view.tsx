@@ -8,7 +8,7 @@ import { useVela } from "@/lib/vela/store";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
 import { useNews } from "@/lib/vela/use-news";
 import { hostOf } from "@/lib/vela/explore-search";
-import { ALL_NETWORK } from "@/lib/vela/market-networks";
+import { ALL_NETWORK, DEFAULT_MARKET_NETWORK } from "@/lib/vela/market-networks";
 import { safeHttpUrl } from "@/lib/vela/open-url";
 import type { Headline } from "@/lib/vela/social";
 import { TokenMark } from "@/components/vela/ui";
@@ -20,7 +20,7 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { solMarketBalanceForWallet, solMarketBalanceLine, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
 
 export function MarketView() {
-  const [network, setNetwork] = useState(ALL_NETWORK);
+  const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
   const [query, setQuery] = useState("");
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;

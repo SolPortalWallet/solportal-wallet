@@ -585,10 +585,6 @@
   }
 }
 
-.xray-progress {
-  animation: xray-progress 22s cubic-bezier(0.1, 0.6, 0.2, 1) forwards;
-}
-
 @keyframes xray-spin {
   to {
     transform: rotate(360deg);
@@ -623,20 +619,122 @@
   }
 }
 
-@keyframes xray-progress {
-  from {
-    width: 4%;
-  }
-  to {
-    width: 92%;
-  }
+
+/* Dragon-fire X-ray loading (Joe, 2026-12-15): one optimized banner image plus SVG
+   flame layers. Transform/opacity only, mouth pinned at 514,292 in the 1000x558 scene.
+   The scan request ends the state; nothing here measures or invents progress. */
+.xray-fire {
+  position: absolute;
+  left: -4.6%;
+  top: 31.5%;
+  width: 56%;
+  height: auto;
+  mix-blend-mode: screen;
+  transform-origin: 100% 55.5%;
+  will-change: transform, opacity;
+  pointer-events: none;
+}
+.xray-fire--outer { animation: xray-fire-breath 1.15s ease-in-out infinite alternate; }
+.xray-fire--core {
+  opacity: 0.55;
+  animation: xray-fire-flicker 340ms ease-in-out infinite alternate-reverse;
+}
+.xray-dragon-glow {
+  background: radial-gradient(38% 52% at 28% 56%, rgb(224 140 48 / 0.18), transparent 72%);
+  animation: xray-dragon-glow 1.15s ease-in-out infinite alternate;
+  pointer-events: none;
+}
+@keyframes xray-fire-breath {
+  from { transform: scale(0.86, 0.82); opacity: 0.78; }
+  to { transform: scale(1.03, 1.07); opacity: 1; }
+}
+@keyframes xray-fire-flicker {
+  from { transform: scale(0.94, 0.9) skewY(-0.7deg); opacity: 0.32; }
+  to { transform: scale(1.01, 1.05) skewY(0.8deg); opacity: 0.62; }
+}
+@keyframes xray-dragon-glow {
+  from { opacity: 0.45; }
+  to { opacity: 1; }
+}
+
+/* Dragon fire canvas (Joe, 2026-12-15): living particles from the snout, drawn
+   in dragon-fire.tsx. Decorative only — absolute, never takes a tap, and the
+   scan request is never delayed for it. */
+.xray-dragon-fire-canvas {
+  position: absolute;
+  pointer-events: none;
+}
+
+/* Survival Radar hero motion: slow sweep, expanding rings and three decorative blips
+   over the engraved dial. No data is encoded here; the dated sample below stays exact. */
+.radar-motion { position: absolute; inset: 0; overflow: hidden; pointer-events: none; }
+.radar-motion__dial {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: min(68%, 30rem);
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  border-radius: 999px;
+}
+.radar-motion__sweep {
+  position: absolute;
+  inset: 4%;
+  border-radius: 999px;
+  background: conic-gradient(from 0deg, transparent 0deg, transparent 292deg, rgb(224 184 106 / 0.08) 326deg, rgb(246 222 162 / 0.42) 358deg, rgb(255 240 189 / 0.75) 360deg);
+  -webkit-mask-image: radial-gradient(circle, transparent 0 4%, #000 8%, #000 92%, transparent 100%);
+  mask-image: radial-gradient(circle, transparent 0 4%, #000 8%, #000 92%, transparent 100%);
+  animation: xray-spin 7s linear infinite;
+}
+.radar-motion__ring {
+  position: absolute;
+  inset: 38%;
+  border: 1px solid rgb(246 222 162 / 0.65);
+  border-radius: 999px;
+  animation: radar-pulse 3.5s ease-out infinite;
+}
+.radar-motion__ring--2 { animation-delay: -1.75s; }
+.radar-motion__blip {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px;
+  border-radius: 999px;
+  background: #fff0bd;
+  box-shadow: 0 0 0 3px rgb(224 184 106 / 0.22), 0 0 14px rgb(246 222 162 / 0.9);
+  animation: radar-blip 7s ease-in-out infinite;
+}
+.radar-motion__blip--2 { animation-delay: -2.4s; }
+.radar-motion__blip--3 { animation-delay: -4.8s; }
+.radar-motion--paused .radar-motion__sweep,
+.radar-motion--paused .radar-motion__ring,
+.radar-motion--paused .radar-motion__blip { animation-play-state: paused; }
+@keyframes radar-pulse {
+  0% { transform: scale(0.35); opacity: 0.85; }
+  100% { transform: scale(3.7); opacity: 0; }
+}
+@keyframes radar-blip {
+  0%, 100% { opacity: 0.18; transform: scale(0.7); }
+  12% { opacity: 1; transform: scale(1.25); }
+  34% { opacity: 0.35; transform: scale(0.85); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .xray-radar-sweep,
   .xray-ping,
-  .xray-shimmer::after {
+  .xray-shimmer::after,
+  .xray-fire,
+  .xray-dragon-glow,
+  .radar-motion__sweep,
+  .radar-motion__ring,
+  .radar-motion__blip {
     animation: none;
+  }
+
+  /* Still dragon, no flame strobe; Radar keeps its engraved dial without the sweep. */
+  .radar-motion,
+  .xray-dragon-fire-canvas {
+    display: none;
   }
 
   [data-landed="true"] .xray-grade,

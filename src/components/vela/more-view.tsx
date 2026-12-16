@@ -293,7 +293,7 @@ function MoreRoot() {
           <section className="mt-6" aria-label="Solana tools">
             <h2 className="mb-2 px-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#e0b86a] uppercase">Solana tools</h2>
             <div className="grid grid-cols-2 gap-3">
-              {show.xray && !telegram ? <SolanaToolCard art="xray.webp" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} /> : null}
+              {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} /> : null}
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
               {show.solanaExtras ? <SolanaToolCard art="wrapped.webp" icon={Sparkles} title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} /> : null}
