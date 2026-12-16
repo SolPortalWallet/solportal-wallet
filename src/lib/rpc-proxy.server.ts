@@ -55,6 +55,8 @@ export const RPC_SEND_LIMIT = 40;
 /** All callers together, per window, per instance: a ceiling on what one instance forwards to Helius. */
 export const RPC_GLOBAL_LIMIT = 1_500;
 export const RPC_RATE_WINDOW_MS = 60_000;
+/** Whole upstream exchange (429 retries and body read included), matching the other Helius helpers: a hung upstream answers 502 instead of holding the function to the platform timeout. */
+export const RPC_UPSTREAM_TIMEOUT_MS = 8_000;
 
 /** Per-method parameter caps (the upstream maxima are higher, and cost credits). */
 export const RPC_MAX_SIGNATURES_PAGE = 100;
@@ -235,7 +237,7 @@ function check(item: unknown): { call: RpcCall } | { error: RpcError } {
   return { call };
 }
 
-export type RpcProxyDeps = { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void> };
+export type RpcProxyDeps = { fetch?: typeof fetch; now?: () => number; sleep?: (ms: number) => Promise<void>; timeoutMs?: number };
 
 /** POST /api/rpc */
 export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}): Promise<Response> {
@@ -295,7 +297,15 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   // to spare. Retry the upstream call with a short backoff; the per-IP and global budgets above
   // were already spent once for these calls and are not re-spent. Only after the retries are
   // exhausted does the client see 429 (and its own fetch retries it the same way).
+  // One signal for every attempt, not one per attempt: three near-timeout
+  // 429s must not add up past the serverless budget. A timeout throws, so
+  // with429Retry never resends it — a timed-out sendTransaction is ambiguous
+  // like any network error, and the client's landing loop owns what happens
+  // next. The body read is inside the same try: the signal aborts a slow
+  // body too, and that must answer 502, not escape as an unhandled throw.
+  const signal = AbortSignal.timeout(deps.timeoutMs ?? RPC_UPSTREAM_TIMEOUT_MS);
   let res: Response;
+  let text: string;
   try {
     res = await with429Retry(
       () =>
@@ -303,18 +313,18 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify(batch ? calls : calls[0]),
+          signal,
         }),
       deps.sleep ?? sleepMs,
     );
+    if (res.status === 429) return json(request, rpcError(null, -32005, "Upstream RPC rate limit, slow down"), 429);
+    text = await res.text();
   } catch {
     // Never surface the upstream error: it may contain the URL with the key.
     return json(request, rpcError(null, -32603, "Upstream RPC unavailable"), 502);
   }
 
-  if (res.status === 429) return json(request, rpcError(null, -32005, "Upstream RPC rate limit, slow down"), 429);
-
   const key = process.env.HELIUS_API_KEY?.trim();
-  let text = await res.text();
   if (key && text.includes(key)) text = text.split(key).join("[redacted]");
 
   if (!res.ok) {

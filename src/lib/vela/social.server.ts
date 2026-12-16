@@ -1,4 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { spendUpstream } from "@/lib/upstream-budget.server";
 import { jupHeaders, JUP_BASE } from "@/lib/vela/jupiter-api.server";
 import { combineNewsSnapshot, parseJupiterTrending, publisherLink, rssItemImage, type Headline, type NewsSnapshot, type TokenLinks, type TrendingCoin } from "@/lib/vela/social";
 
@@ -17,6 +18,14 @@ const SOLANA_WORDS =
   /\b(solana|sol|jupiter|phantom|bonk|pump\.fun|raydium|helius|firedancer|jito|marinade|backpack|meteora|orca|drift|kamino|wif|pyth|saga|seeker)\b/i;
 
 let newsCache: { at: number; value: NewsSnapshot } | null = null;
+/** The one news rebuild running on this instance, shared by every caller that arrives during it. */
+let newsInFlight: Promise<NewsSnapshot> | null = null;
+
+/** Test hook: drop the cached snapshot only. An in-flight rebuild keeps running and still owns its slot. */
+export function clearNewsCache() {
+  newsCache = null;
+}
+
 const linksCache = new Map<string, { at: number; value: TokenLinks }>();
 
 async function getText(url: string, timeoutMs = 8_000): Promise<string> {
@@ -83,10 +92,17 @@ async function loadFeed(feed: (typeof FEEDS)[number]): Promise<Headline[]> {
 }
 
 async function loadTrending(): Promise<TrendingCoin[]> {
+  const url = `${JUP_BASE}/tokens/v2/toptrending/1h?limit=40`;
+  // Same shared Jupiter budget as quotes/prices/explore (upstream-budget.server.ts): this
+  // optional trending strip must never be an uncharged way around that ceiling. Denied means
+  // no Jupiter call at all and the snapshot degrades to RSS-only (plus any last-good trending
+  // rows still inside their hard expiry, marked stale by combineNewsSnapshot) — headlines
+  // are free RSS and stay up. No route limit: a shared NAT/household IP is not abuse.
+  if (!(await spendUpstream(url))) return [];
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8_000);
   try {
-    const res = await fetch(`${JUP_BASE}/tokens/v2/toptrending/1h?limit=40`, { signal: controller.signal, headers: jupHeaders() });
+    const res = await fetch(url, { signal: controller.signal, headers: jupHeaders() });
     if (!res.ok) return [];
     return parseJupiterTrending(await res.json());
   } finally {
@@ -97,6 +113,20 @@ async function loadTrending(): Promise<TrendingCoin[]> {
 export async function loadNews(): Promise<NewsSnapshot> {
   const now = Date.now();
   if (newsCache && now - newsCache.at < NEWS_TTL_MS) return newsCache.value;
+  // Per-instance in-flight dedupe: a cold instance hit by a burst runs ONE set of RSS +
+  // Jupiter calls, not one set per caller. The slot is taken synchronously (no await above
+  // it), so parallel callers cannot slip between the check and the assignment, and it is
+  // cleared in finally — a failed rebuild never leaves a stuck promise behind. Instances
+  // still rebuild independently; the shared Jupiter budget is the cross-instance ceiling.
+  if (newsInFlight) return newsInFlight;
+  const flight: Promise<NewsSnapshot> = rebuildNews(now).finally(() => {
+    if (newsInFlight === flight) newsInFlight = null;
+  });
+  newsInFlight = flight;
+  return flight;
+}
+
+async function rebuildNews(now: number): Promise<NewsSnapshot> {
   const [feeds, trending] = await Promise.all([
     Promise.allSettled(FEEDS.map(loadFeed)),
     loadTrending().catch(() => [] as TrendingCoin[]),
