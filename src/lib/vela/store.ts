@@ -115,6 +115,8 @@ export type SwapPrefill = {
   output: string;
   /** Buy flow from a coin sheet: keep this input/output pair as given and focus the amount. */
   buy?: boolean;
+  /** Sell flow from the Market coin sheet: the exact token pays, pinned SOL/USDC receives, amount cleared. Its own branch — buy resolves only the output exactly. */
+  sell?: boolean;
   token?: {
     symbol: string;
     name: string;
@@ -927,7 +929,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         set({
           tab: "swap",
           more: "root",
-          swapPrefill: { input: from.input, output: from.output || preferSwapOutput(from.input), token: from.token, buy: from.buy },
+          swapPrefill: { input: from.input, output: from.output || preferSwapOutput(from.input), token: from.token, buy: from.buy, sell: from.sell },
         });
       },
       clearSwapPrefill: () => set({ swapPrefill: null }),

@@ -2,7 +2,7 @@
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown, Search, ShieldCheck, X } from "lucide-react";
-import { formatCompactUsd, formatUsd } from "@/lib/vela/format";
+import { formatCompactUsd } from "@/lib/vela/format";
 import { coinFromWatchItem, defaultSort, sortMarketCoins, watchItemForCoin, xchainDestinationForCoin, type MarketCoin, type MarketSortKey, type MarketTab, type MarketWindow } from "@/lib/vela/market-coins";
 import { ALL_NETWORK, PINNED_NETWORKS, marketFeedMatches, networkIcon, type MarketNetworkInfo } from "@/lib/vela/market-networks";
 import { useVela } from "@/lib/vela/store";
@@ -12,7 +12,7 @@ import { WatchStar } from "@/components/vela/watch-star";
 import { filterMarketCoins, marketMintCheckHref } from "@/lib/vela/market-search";
 import { validCoinDecimals, validSolanaMint } from "@/lib/vela/coin-data";
 import { marketBalanceTone, type MarketRowBalance } from "@/lib/vela/market-balance-status";
-import { duplicateMintLabel, duplicateSolanaTickers, marketPercentText } from "@/lib/vela/market-display";
+import { duplicateMintLabel, duplicateSolanaTickers, marketPercentText, marketPriceText } from "@/lib/vela/market-display";
 
 type BoardTab = MarketTab | "watchlist";
 
@@ -67,14 +67,6 @@ type Feed = {
   unavailable: boolean;
 };
 
-function priceText(value: number | null): string {
-  if (value === null || !Number.isFinite(value)) return "—";
-  if (value >= 0.01) return formatUsd(value);
-  if (value === 0) return "$0.00";
-  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
-  return `$${value.toFixed(Math.min(8, zeros + 3))}`;
-}
-
 function money(value: number | null): string {
   // A cap or volume of 0 means the source has none (native ETH, bridged BTCB), not a worthless coin.
   return value !== null && Number.isFinite(value) && value > 0 ? formatCompactUsd(value) : "—";
@@ -88,6 +80,7 @@ export function MarketBoard({
   balanceFor,
   balanceStatus,
   onRetryBalances,
+  onOpenSolanaCoin,
 }: {
   network: string;
   onNetwork: (id: string) => void;
@@ -98,6 +91,8 @@ export function MarketBoard({
   /** Why Solana balances dash (locked / error / incomplete), shown as a slim strip under the header. */
   balanceStatus?: { text: string; retry: boolean } | null;
   onRetryBalances?: () => void;
+  /** Mainnet web credited-sheet door, called only after the mint/decimals proof below. Absent keeps straight-to-Swap. */
+  onOpenSolanaCoin?: (coin: MarketCoin) => void;
 }) {
   const openSwap = useVela((state) => state.openSwap);
   const openXchain = useVela((state) => state.openXchain);
@@ -183,6 +178,10 @@ export function MarketBoard({
       const decimals = validCoinDecimals(coin.decimals);
       if (!validSolanaMint(coin.address) || decimals === null) {
         setToast("This coin's mint or decimals couldn't be proven, so Swap is blocked.");
+        return;
+      }
+      if (onOpenSolanaCoin) {
+        onOpenSolanaCoin(coin);
         return;
       }
       openSwap({
@@ -453,13 +452,13 @@ function CoinRow({
           </span>
           {balance ? (
             <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
-              {balance.amountText ?? "—"} {balance.symbol}
+              {balance.amountText ?? "—"}
             </span>
           ) : null}
         </span>
         {/* Fixed price/change rail, so digits line up down the ledger. */}
         <span className="w-[78px] shrink-0 text-right sm:w-24">
-          <span className="block truncate text-[13px] font-medium tabular-nums sm:text-sm">{priceText(coin.priceUsd)}</span>
+          <span className="block truncate text-[13px] font-medium tabular-nums sm:text-sm">{marketPriceText(coin.priceUsd)}</span>
           {change === null || !Number.isFinite(change) ? (
             <span className="block text-xs text-muted">—</span>
           ) : (

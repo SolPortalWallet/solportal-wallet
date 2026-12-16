@@ -6,6 +6,7 @@
  * short mint, which is an identifier only — not a safety or verified claim.
  */
 import { validSolanaMint } from "@/lib/vela/coin-data";
+import { formatUsd } from "@/lib/vela/format";
 
 export type MarketIdentityRow = {
   symbol: string;
@@ -58,4 +59,27 @@ export function marketPercentText(value: number | null | undefined): string {
     maximumFractionDigits: digits,
   }).format(magnitude);
   return `${value < 0 ? "-" : "+"}${text}%`;
+}
+
+const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";
+
+/**
+ * A Market rail price that fits without lying. Tiny coins use the common
+ * zero-count form ($0.0₅712 is $0.00000712 — the subscript counts every
+ * zero after the decimal point) instead of an ellipsis that hides the
+ * digits or a rounded $0.00000000. Display only; the coin sheet spells
+ * the full Jupiter price out. Missing, negative and non-finite dash.
+ */
+export function marketPriceText(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return "—";
+  if (value === 0) return "$0.00";
+  if (value >= 0.01) return formatUsd(value);
+  if (value >= 0.0001) return `$${value.toPrecision(3)}`;
+  // Three significant digits, with rounding promotion settled by
+  // toExponential before the zeros are counted.
+  const [mantissa, exponent] = value.toExponential(2).split("e");
+  const zeros = -Number(exponent) - 1;
+  const digits = mantissa!.replace(".", "");
+  const count = [...String(zeros)].map((digit) => SUBSCRIPT[Number(digit)]).join("");
+  return `$0.0${count}${digits}`;
 }
