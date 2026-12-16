@@ -15,6 +15,7 @@ import {
   betaCapLine,
   feeLine,
   parseSwapBuildBody,
+  preparedReviewMatches,
   pickFeeMint,
   platformFeeRaw,
   minOutAfterSlippage,
@@ -22,6 +23,7 @@ import {
   quotedPlatformFeeRaw,
   solInputOverCap,
   swapCapCheck,
+  swapReviewIdentity,
   type SwapCapInput,
 } from "@/lib/vela/mainnet-swap";
 
@@ -373,4 +375,29 @@ test("swap fee regression: screenshot shapes, directions and LST normal swap use
   assert.equal(quotedPlatformFeeRaw(85, "70725541"), 606320n);
   // Collected-fee math is unchanged: input wSOL account must still receive 85 bps of input.
   assert.equal(platformFeeRaw({ mint: WSOL_MINT, side: "input" }, 85, "500000", "1522833000"), 4250n);
+});
+
+test("prepared review identity: a late prepare never labels the pair now on screen (#326)", () => {
+  const user = "11111111111111111111111111111111";
+  const captured = swapReviewIdentity({
+    user, inputMint: WSOL_MINT, inputDecimals: 9, outputMint: BONK, outputDecimals: 5, amountRaw: "500000000", slippageBps: 50,
+  })!;
+  assert.equal(preparedReviewMatches(captured, { ...captured }), true, "the legitimate review still shows");
+  // The reviewed bug by name: Review SOL->coin, Chart while preparing, Sell
+  // flips to coin->SOL with the amount cleared, then the prepare resolves.
+  const afterSell = swapReviewIdentity({
+    user, inputMint: BONK, inputDecimals: 5, outputMint: WSOL_MINT, outputDecimals: 9, amountRaw: null, slippageBps: 50,
+  });
+  assert.equal(preparedReviewMatches(captured, afterSell), false, "prepare resolves after Sell pair change");
+  // Flip with a coincidentally equal raw amount still mismatches on mints.
+  assert.equal(preparedReviewMatches(captured, { ...captured, inputMint: BONK, inputDecimals: 5, outputMint: WSOL_MINT, outputDecimals: 9 }), false);
+  assert.equal(preparedReviewMatches(captured, { ...captured, amountRaw: "500000001" }), false, "amount edited during prepare");
+  assert.equal(preparedReviewMatches(captured, { ...captured, slippageBps: 100 }), false, "slippage changed");
+  assert.equal(preparedReviewMatches(captured, { ...captured, user: BONK }), false, "wallet changed");
+  assert.equal(preparedReviewMatches(captured, { ...captured, inputDecimals: 6 }), false, "same mint, wrong input decimals");
+  assert.equal(preparedReviewMatches(captured, { ...captured, outputDecimals: 9 }), false, "same mint, wrong output decimals");
+  assert.equal(swapReviewIdentity({ ...captured, amountRaw: null }), null, "no readable amount, no identity");
+  assert.equal(swapReviewIdentity({ ...captured, amountRaw: "" }), null);
+  assert.equal(swapReviewIdentity({ ...captured, user: null }), null, "no unlocked wallet, no identity");
+  assert.equal(preparedReviewMatches(captured, null), false, "an unformable current identity never matches");
 });

@@ -45,6 +45,7 @@ import { Route as ApiPriceRouteImport } from './routes/api/price'
 import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
 import { Route as ApiRpcRouteImport } from './routes/api/rpc'
+import { Route as ApiSolanaCoinChartRouteImport } from './routes/api/solana-coin-chart'
 import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
 import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
@@ -265,6 +266,11 @@ const ApiQuoteRoute = ApiQuoteRouteImport.update({
 const ApiRpcRoute = ApiRpcRouteImport.update({
   id: '/api/rpc',
   path: '/api/rpc',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiSolanaCoinChartRoute = ApiSolanaCoinChartRouteImport.update({
+  id: '/api/solana-coin-chart',
+  path: '/api/solana-coin-chart',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiSparklinesRoute = ApiSparklinesRouteImport.update({
@@ -512,6 +518,7 @@ export interface FileRoutesByFullPath {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -591,6 +598,7 @@ export interface FileRoutesByTo {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -671,6 +679,7 @@ export interface FileRoutesById {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -752,6 +761,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -831,6 +841,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -910,6 +921,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -990,6 +1002,7 @@ export interface RootRouteChildren {
   ApiPricesRoute: typeof ApiPricesRoute
   ApiQuoteRoute: typeof ApiQuoteRoute
   ApiRpcRoute: typeof ApiRpcRoute
+  ApiSolanaCoinChartRoute: typeof ApiSolanaCoinChartRoute
   ApiSparklinesRoute: typeof ApiSparklinesRoute
   ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
@@ -1285,6 +1298,13 @@ declare module '@tanstack/react-router' {
       path: '/api/rpc'
       fullPath: '/api/rpc'
       preLoaderRoute: typeof ApiRpcRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/solana-coin-chart': {
+      id: '/api/solana-coin-chart'
+      path: '/api/solana-coin-chart'
+      fullPath: '/api/solana-coin-chart'
+      preLoaderRoute: typeof ApiSolanaCoinChartRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/sparklines': {
@@ -1614,6 +1634,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPricesRoute: ApiPricesRoute,
   ApiQuoteRoute: ApiQuoteRoute,
   ApiRpcRoute: ApiRpcRoute,
+  ApiSolanaCoinChartRoute: ApiSolanaCoinChartRoute,
   ApiSparklinesRoute: ApiSparklinesRoute,
   ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,

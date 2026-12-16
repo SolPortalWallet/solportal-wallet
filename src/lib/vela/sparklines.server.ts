@@ -40,6 +40,7 @@ import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.serve
  */
 
 const GECKO = "https://api.geckoterminal.com/api/v2/networks/solana";
+export const SOLANA_GECKO_BASE = GECKO;
 export const SOL_SPARK_TTL_MS = 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
 const POOL_TTL_MS = 60 * 60_000;
@@ -190,6 +191,21 @@ async function getJson(url: string, deadline: number, deps: SolSparkDeps, ip?: s
     await sleep(pause);
   }
   return { ok: false, transient: true, waitMs: 5_000 };
+}
+
+export type SolanaGeckoDeps = Partial<Pick<SolSparkDeps, "get" | "now" | "reserve" | "sleep">>;
+export type SolanaGeckoResult = GetResult;
+
+/**
+ * The coin-sheet chart's door to GeckoTerminal (2026-12-16): the same
+ * getJson as the row sparklines, so confirmation and candle calls spend
+ * the one shared chart budget (24/minute, 12,000/day, general ops,
+ * per-IP misses), reserve per attempt, retry 5xx/network only, and a 429
+ * hard-stops into this instance's one cooldown — never a twin allowance
+ * or a second cooldown a surface switch could walk around.
+ */
+export function getSolanaGeckoJson(url: string, deadline: number, deps: SolanaGeckoDeps = {}, ip?: string): Promise<GetResult> {
+  return getJson(url, deadline, { ...defaultDeps, ...deps, store: null }, ip);
 }
 
 async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Promise<Map<string, MintResult>> {
