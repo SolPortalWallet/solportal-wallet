@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ExternalLink } from "lucide-react";
 import { formatUsd, formatWhen } from "@/lib/vela/format";
 import type { PickerToken } from "@/lib/vela/token-picker";
@@ -19,6 +19,7 @@ import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
 import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
+import { duplicateMintLabel, duplicateSolanaTickers } from "@/lib/vela/market-display";
 
 export function MarketView() {
   const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
@@ -89,6 +90,7 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
     });
   };
   const rows = showAll ? results : results.slice(0, SEARCH_PREVIEW);
+  const duplicateTickers = useMemo(() => duplicateSolanaTickers(rows.map((token) => ({ symbol: token.symbol, network: "sol", address: token.mint }))), [rows]);
   return (
     <div className="mt-3">
       <p className="font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">More on Solana</p>
@@ -111,7 +113,7 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
             <>
               <ul className={`divide-y divide-[#e0b86a]/12 overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] ${searching ? "opacity-60" : ""}`} aria-label="Search results">
                 {rows.map((token) => (
-                  <SearchRow key={token.mint} token={token} balance={balanceFor(token)} onOpen={() => open(token)} />
+                  <SearchRow key={token.mint} token={token} mintLabel={duplicateMintLabel({ symbol: token.symbol, network: "sol", address: token.mint }, duplicateTickers)} balance={balanceFor(token)} onOpen={() => open(token)} />
                 ))}
               </ul>
               {results.length > SEARCH_PREVIEW ? (
@@ -127,7 +129,7 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
   );
 }
 
-function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: SolMarketBalance | null; onOpen: () => void }) {
+function SearchRow({ token, mintLabel, balance, onOpen }: { token: PickerToken; mintLabel: string | null; balance: SolMarketBalance | null; onOpen: () => void }) {
   return (
     <li className="flex items-center">
       <button type="button" className="flex min-h-[78px] min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-3 text-left transition-colors duration-150 active:bg-[#e0b86a]/6" onClick={onOpen}>
@@ -139,7 +141,10 @@ function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: So
             <span className="truncate font-medium">{token.symbol}</span>
             {token.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
           </span>
-          <span className="block truncate text-xs text-muted">{token.name}</span>
+          <span className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted">
+            <span className="min-w-0 truncate">{token.name}</span>
+            {mintLabel ? <span className="shrink-0 font-mono text-[10px] text-[#d8c49a]">{mintLabel}</span> : null}
+          </span>
           {balance ? (
             <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
               {balance.amountText ?? "—"} {balance.symbol}
