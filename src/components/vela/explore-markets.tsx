@@ -12,7 +12,7 @@ import { ChangeText, CoinImage, SectionHeader } from "@/components/vela/explore-
 import { Sparkline } from "@/components/vela/sparkline";
 import { WatchStar } from "@/components/vela/watch-star";
 import type { XchainDestination } from "@/lib/vela/xchain-targets";
-import { exploreDisplayName, exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
+import { exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoins, shortMint, staleDataLabel } from "@/lib/vela/explore-presentation";
 import { solMarketBalanceLine, type SolMarketBalance } from "@/lib/telegram/market";
 import { engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 
@@ -225,6 +225,8 @@ export function ExploreMarkets({ feed, news, balanceFor }: { feed: MemeFeed | nu
               const quote = prices[row.mint];
               const price = quote?.priceUsd ?? row.priceUsd;
               const change = quote?.change24hPct ?? row.change24hPct;
+              const issuer = row.other ? null : exploreIssuerLabel(row.mint);
+              const cap = row.marketCapUsd !== null ? ` · ${formatCompactUsd(row.marketCapUsd)} ${row.capLabel}` : "";
               return (
                 <li key={row.mint} className="flex items-center pr-1.5">
                   <button
@@ -244,10 +246,17 @@ export function ExploreMarkets({ feed, news, balanceFor }: { feed: MemeFeed | nu
                     </span>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-black">{row.symbol}</span>
-                      <span className="block truncate text-xs text-muted">
-                        {row.name}
-                        {row.marketCapUsd !== null ? ` · ${formatCompactUsd(row.marketCapUsd)} ${row.capLabel}` : ""}
-                      </span>
+                      {issuer ? (
+                        <span className="flex min-w-0 text-xs text-muted">
+                          <span className="shrink-0">{issuer}</span>
+                          {cap ? <span className="min-w-0 truncate">{cap}</span> : null}
+                        </span>
+                      ) : (
+                        <span className="block truncate text-xs text-muted">
+                          {row.name}
+                          {cap}
+                        </span>
+                      )}
                       {!row.other ? <><BalanceLine balance={balanceFor(row.mint, row.symbol)} /><span className="block font-mono text-[10px] text-muted">{shortMint(row.mint)}</span></> : null}
                     </span>
                     {row.other ? null : <span className="hidden min-[390px]:block"><Sparkline mint={row.mint} width={48} height={24} change24hPct={change} /></span>}

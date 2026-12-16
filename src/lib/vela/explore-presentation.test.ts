@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { exploreDisplayName, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, shortMint, staleDataLabel } from "./explore-presentation.ts";
+import { exploreDisplayName, exploreIssuerLabel, exploreTokenCheckHref, headlineCoinAllowed, headlineCoins, shortMint, staleDataLabel } from "./explore-presentation.ts";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
@@ -26,8 +26,18 @@ describe("Explore presentation", () => {
     assert.equal(shortMint(USDC), "EPjF…Dt1v");
   });
   it("ANT issuer label is exact-mint only", () => {
-    assert.equal(exploreDisplayName({mint:"ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe",name:"Anthropic - Backpack Securities"}), "Anthropic — Backpack");
-    assert.equal(exploreDisplayName({mint:USDC,name:"Anthropic"}), "Anthropic");
+    const ant={mint:"ANTBTZQ1EUuTxUs3tfeampxdqTWPHmwyJmcWj4xoAyNe",name:"Anthropic - Backpack Securities"};
+    assert.equal(exploreDisplayName(ant), "Backpack");
+    assert.equal(exploreDisplayName(ant,"full"), "Backpack · Anthropic");
+    assert.equal(exploreIssuerLabel(ant.mint), "Backpack");
+    assert.equal(exploreIssuerLabel(USDC), null);
+    const markets = read("../../components/vela/explore-markets.tsx");
+    assert.match(markets, /<span className="shrink-0">\{issuer\}<\/span>/);
+    assert.match(markets, /<span className="min-w-0 truncate">\{cap\}<\/span>/);
+    for (const mode of ["compact","full"] as const) {
+      assert.equal(exploreDisplayName({mint:USDC,name:"Anthropic - Backpack Securities"},mode), "Anthropic - Backpack Securities");
+      assert.equal(exploreDisplayName({mint:USDC,name:"USD Coin"},mode), "USD Coin");
+    }
   });
   it("stale labels never invent freshness", () => {
     assert.equal(staleDataLabel(true, 0, 30*60_000), "Stale · 30m old");
