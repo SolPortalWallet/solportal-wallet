@@ -224,6 +224,30 @@ describe("checkup verdict honesty", () => {
     assert.equal(snapshotFromReport(noRows, 5).safetyUnchecked?.issuerControl, true);
     assert.equal(isAllClear(snapshotFromReport(noRows, 5)), false);
   });
+
+  it("snapshotFromReport uses the strict reader: malformed rows or partial never re-grade clean", () => {
+    // Clean flags beside broken issuer rows: the count reads 0, so only the strict reader stops A+/Spotless.
+    for (const r of [
+      report({ permanentDelegates: [null] as never }),
+      report({ permanentDelegates: [{ account: "a", mint: 7, symbol: null, delegate: "d" }] as never }),
+      report({ permanentDelegates: [{ account: "a", mint: "m1", symbol: null, delegate: "d" }, null] as never }),
+    ]) {
+      const s = snapshotFromReport(r, 5);
+      assert.equal(s.safetyUnchecked?.issuerControl, true, JSON.stringify(r.permanentDelegates));
+      assert.notEqual(s.grade, "A+");
+      assert.equal(isAllClear(s), false);
+      assert.doesNotMatch(checkupMessage(ADDR, null, s).text, /All clear|checks are clear|Spotless|Clean Machine|A\+/);
+    }
+    // A malformed overall partial is unknown even when both safety flags and the rows look clean.
+    for (const partial of ["no", 0, null]) {
+      const s = snapshotFromReport(report({ partial: partial as never }), 5);
+      assert.deepEqual(s.safetyUnchecked, { spam: true, issuerControl: true }, String(partial));
+      assert.notEqual(s.grade, "A+");
+      assert.equal(isAllClear(s), false);
+    }
+    // The valid clean report still earns its all-clear.
+    assert.equal(isAllClear(snapshotFromReport(report(), 5)), true);
+  });
 });
 
 describe("checkup malformed snapshots", () => {

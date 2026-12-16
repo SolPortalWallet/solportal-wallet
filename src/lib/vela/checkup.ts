@@ -148,13 +148,10 @@ function snapshotVerdict(s: CheckupSnapshot) {
 // field (and "what changed" rules) for withdrawableStakeSol + claimableTicketSol, so it is left out for now.
 export function snapshotFromReport(report: XrayReport, at: number): CheckupSnapshot {
   const permanentDelegates = permanentDelegateCount(report.permanentDelegates);
-  // A malformed flags object fails closed; an absent one (cached report) follows the overall partial flag.
-  const safetyUnchecked = {
-    ...(validUnchecked(report.safetyUnchecked) ??
-      (report.safetyUnchecked ? { spam: true, issuerControl: true } : xraySafetyUnchecked(report))),
-    // No permanent-delegate rows recorded at all is an unrecorded issuer check, not a proven zero.
-    ...(Array.isArray(report.permanentDelegates) ? {} : { issuerControl: true }),
-  };
+  // The one strict reader (same as page/card/Wrapped): a report from before safetyUnchecked, a malformed
+  // partial or flag, or absent/malformed permanent-delegate rows is unknown, never a proven zero. Reading
+  // the flags or the row list directly here let [null] rows beside clean flags re-grade A+/Spotless.
+  const safetyUnchecked = xraySafetyUnchecked(report);
   const counts = { delegates: report.delegates.length, spam: report.spam.length, empty: report.empty.length };
   // Re-graded from the report's own rows, so a report graded before the caps (or inconsistently) is
   // never stored clean. No score on the report (inactive / unfinished) still means no grade.
