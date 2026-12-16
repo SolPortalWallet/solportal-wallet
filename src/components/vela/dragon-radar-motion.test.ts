@@ -10,6 +10,8 @@ const xray = read("./xray-view.tsx");
 const radar = read("./survival-radar-view.tsx");
 const styles = read("../../styles.css");
 const fire = read("./dragon-fire.tsx");
+const video = read("./dragon-video.tsx");
+import { dragonVideoAllowed } from "./dragon-video-rules.ts";
 
 describe("dragon X-ray and Radar motion", () => {
   it("uses one optimized dragon scene with fail-soft art and no invented progress", () => {
@@ -57,25 +59,43 @@ describe("dragon X-ray and Radar motion", () => {
     assert.match(scan, /setState\(\{ kind: "done", report: body \}\)/);
   });
 
-  it("repeating breath only on a graded result, never errors or no-grade", () => {
-    assert.equal(xray.split('mode="burst"').length - 1, 1);
+  it("realistic video only on a graded result, never errors or no-grade", () => {
+    assert.equal(xray.split("<DragonVideo />").length - 1, 1);
+    assert.equal(xray.split('mode="burst"').length - 1, 0);
     const report = xray.slice(xray.indexOf("function Report("));
     assert.match(report, /<ResultDragon \/>/);
     const noGrade = xray.slice(xray.indexOf("function NoGradeReport"), xray.indexOf("function Report("));
-    assert.doesNotMatch(noGrade, /ResultDragon|burst/);
-    // Joe: "it only does it once can it be repeating" — a breath cycle with a
-    // quiet pause, paused offscreen/hidden, never a constant flamethrower.
-    assert.match(fire, /BREATH_CYCLE_MS = 4200/);
-    assert.match(fire, /elapsed % BREATH_CYCLE_MS/);
-    assert.match(fire, /IntersectionObserver/);
-    assert.match(fire, /document\.hidden/);
-    assert.match(styles, /\.xray-dragon-fire-canvas \{[^}]*position: absolute;[^}]*pointer-events: none;/s);
+    assert.doesNotMatch(noGrade, /ResultDragon|DragonVideo|dragon-hero/);
+    // Natural aspect, poster under, visible only once playing.
+    assert.match(video, /aspect-\[700\/368\]/);
+    assert.match(video, /dragon-hero-poster\.svg/);
+    assert.match(video, /playing \? "opacity-100" : "opacity-0"/);
+    assert.match(video, /preload="none"/);
+    assert.match(video, /IntersectionObserver/);
+    assert.match(video, /document\.hidden/);
+    assert.match(video, /pointer-events-none/);
+    assert.doesNotMatch(video, /controls=|autoPlay/);
+    // Loading unchanged: still plus sprites, no MP4 during a scan.
+    const loading = xray.slice(xray.indexOf("function DragonFire"), xray.indexOf("function DragonIcon"));
+    assert.doesNotMatch(loading, /dragon-hero|DragonVideo/);
+  });
+
+  it("reduced motion or Data Saver never fetches; rejection leaves poster", () => {
+    assert.equal(dragonVideoAllowed(false, false), true);
+    assert.equal(dragonVideoAllowed(true, false), false);
+    assert.equal(dragonVideoAllowed(false, true), false);
+    assert.equal(dragonVideoAllowed(true, true), false);
+    // Gate returns before any src is set; src exists only inside play().
+    assert.ok(video.indexOf("dragonVideoAllowed(reduced, saveData)") < video.indexOf('video.src = "/brand/dragon-hero.mp4"'));
+    assert.match(video, /video\.play\(\)\.catch/);
+    assert.match(video, /setPlaying\(false\)/);
+    assert.ok(statSync(url("../../../public/brand/dragon-hero-poster.svg")).size < 60_000);
   });
 
   it("fire is living particles from the measured snout, not a scaled sprite", () => {
     // Snout measured on the art: icon 6%/50%, banner 505/1000 x 292/558.
     // #306 pinned 16%/34%, between eye and snout, and read as an eye laser.
-    assert.match(xray, /originX=\{0\.505\} originY=\{0\.56\}/);
+    assert.match(xray, /mode="ember"/);
     assert.doesNotMatch(xray, /xray-icon-dragon__flame/);
     assert.doesNotMatch(styles, /xray-icon-burst|xray-icon-ember/);
     assert.match(fire, /requestAnimationFrame/);

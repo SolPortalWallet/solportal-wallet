@@ -61,6 +61,7 @@ import {
 } from "@/components/vela/xray-medal";
 import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
 import { DragonFireCanvas } from "@/components/vela/dragon-fire";
+import { DragonVideo } from "@/components/vela/dragon-video";
 
 // Wallet connect + transaction review load only when someone uses them; the scan page stays light.
 // A failed chunk load renders nothing (the report stays usable, read-only) instead of breaking the page.
@@ -190,31 +191,10 @@ function DragonIcon({ fire, className, iconClassName }: { fire: "idle" | "ember"
   );
 }
 
-/**
- * Result dragon: the wide banner art, not a tiny corner icon, so the head is
- * readable at phone width and the breath has the art's own dark left side to
- * burn into — nothing crosses the medal, grade or wording. Snout measured at
- * 505/1000 x 292/558 of the art; with this crop that lands at 50.5%/56% of the
- * strip at every width. Breathes on a cycle with a pause between breaths.
- */
+/** Result dragon: same realistic video as the website, natural aspect so
+ * wings and vault are not cropped. Loading keeps its still and sprites. */
 function ResultDragon() {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return (
-    <div className="relative -mx-6 -mt-6 mb-5 aspect-[5/2] overflow-hidden bg-[#070504]" aria-hidden>
-      <img
-        src="/banners/xray-dragon.svg"
-        alt=""
-        width={1000}
-        height={558}
-        decoding="async"
-        onError={() => setFailed(true)}
-        className="absolute inset-x-0 top-0 w-full -translate-y-[12%]"
-      />
-      <DragonFireCanvas mode="burst" originX={0.505} originY={0.56} reach={0.66} className="inset-0 size-full" />
-      <span className="absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-[#0e0d0c] to-transparent" />
-    </div>
-  );
+  return <DragonVideo />;
 }
 
 // ---------- page ----------
