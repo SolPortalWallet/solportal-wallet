@@ -44,6 +44,14 @@ export function marketCreditedDoorAllowed(input: {
   return input.ready && input.network === "mainnet" && !input.watching;
 }
 
+/**
+ * Gate loss clears the door, it does not merely hide it: watch, playground
+ * or a later gate change can never reopen a sheet without a fresh tap.
+ */
+export function marketDoorAfterGate(door: MarketDoorToken | null, allowed: boolean): MarketDoorToken | null {
+  return allowed ? door : null;
+}
+
 /** One validated door token, or null — no trimming, guessing or default decimals. */
 export function marketDoorToken(input: {
   network: string;

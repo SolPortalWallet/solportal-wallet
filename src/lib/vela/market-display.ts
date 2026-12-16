@@ -58,7 +58,8 @@ export function marketPercentText(value: number | null | undefined): string {
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(magnitude);
-  return `${value < 0 ? "-" : "+"}${text}%`;
+  // A move that rounds to zero carries no sign: never -0.00% or +0.00%.
+  return Number(text.replace(/,/g, "")) === 0 ? `${text}%` : `${value < 0 ? "-" : "+"}${text}%`;
 }
 
 const SUBSCRIPT = "₀₁₂₃₄₅₆₇₈₉";

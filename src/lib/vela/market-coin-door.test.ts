@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
-import { marketCreditedDoorAllowed, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken } from "./market-coin-door.ts";
+import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken } from "./market-coin-door.ts";
 import { marketPriceText } from "./market-display.ts";
 
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
@@ -87,5 +87,27 @@ describe("Market credited door", () => {
     assert.doesNotMatch(asset, /setLive|MAX_LIVE_POINTS|live ticks alone/);
     assert.match(asset, /Chart unavailable/);
     for (const src of [board, view]) assert.doesNotMatch(src, /amountText \?\? "—"\} \{balance\.symbol/, "balance line never repeats the ticker");
+  });
+
+  it("gate loss clears the door and a blank symbol gets words, never silence", () => {
+    const door = coin()!;
+    assert.equal(marketDoorAfterGate(door, true), door);
+    assert.equal(marketDoorAfterGate(door, false), null, "hidden is not enough: state is gone");
+    assert.equal(marketDoorAfterGate(null, true), null, "gate return reopens nothing without a tap");
+    assert.equal(coin({ symbol: "" }), null);
+    const view = read("../../components/vela/market-view.tsx");
+    assert.match(view, /marketDoorAfterGate\(current, credited\)/);
+    assert.match(view, /no symbol in the feed/);
+    assert.match(view, /meta\[token\.mint\]\?\.icon \?\? token\.image/, "exact-mint art preferred");
+  });
+
+  it("blocked Buy and Sell clear the amount before the toast", () => {
+    const swap = read("../../components/vela/swap-view.tsx");
+    const buy = swap.slice(swap.indexOf("if (prefill.buy)"), swap.indexOf("if (prefill.sell)"));
+    const sell = swap.slice(swap.indexOf("if (prefill.sell)"), swap.indexOf("const first = resolve"));
+    for (const branch of [buy, sell]) {
+      assert.ok(branch.indexOf('setAmount("")') < branch.indexOf("Swap is blocked"), "no default 1 under a blocked toast");
+    }
+    assert.match(swap, /meta\[outTok\.mint\]\?\.icon \?\? outTok\.image/, "sheet prefers exact-mint art");
   });
 });

@@ -6,6 +6,7 @@ import { base58Encode } from "./crypto.ts";
 import {
   CHART_CANDLE_RETENTION_MS,
   CHART_FUTURE_ALLOWANCE_MS,
+  CHART_REFUSAL_TTL_MS,
   CREDITED_SNAPSHOT_TTL_MS,
   CHART_SELECTION_TTL_MS,
   confirmCreditedPools,
@@ -354,7 +355,8 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
       realRows[0], // duplicate timestamp
     ];
     assert.equal(parseSolanaCoinCandles(ohlcv(rows), 96, NOW)?.length, 2);
-    assert.deepEqual(parseSolanaCoinCandles(ohlcv([[(NOW + 3_600_000) / 1000, 1, 2, 1, 2, 1]]), 96, NOW), []);
+    assert.equal(parseSolanaCoinCandles(ohlcv([[(NOW + 3_600_000) / 1000, 1, 2, 1, 2, 1]]), 96, NOW), null, "nonempty all-junk is transient");
+    assert.deepEqual(parseSolanaCoinCandles(ohlcv([]), 96, NOW), [], "a truly empty list stays genuine empty");
     assert.equal(parseSolanaCoinCandles({ data: {} }, 96, NOW), null);
   });
 
@@ -502,5 +504,61 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     const staleRes = await handleSolanaCoinChart(req(), h.deps);
     assert.equal(((await staleRes.clone().json()) as { stale: boolean }).stale, true);
     assert.equal(staleRes.headers.get("cache-control"), "no-store", "stale is never CDN-cached");
+  });
+
+  it("confirmed-none is remembered exact-credit only, expires, and mints no Redis key", async () => {
+    let t = NOW;
+    let pools = [pool(A(1))];
+    const { kv, sets } = fakeKv();
+    const h = harness(async () => ({ status: 200, body: multi([]) }), { kv, now: () => t, loadCheck: async () => checkOf(pools, t) });
+    for (let i = 0; i < 3; i++) assert.equal((await loadSolanaCoinChart(BONK, "15m", h.deps, IP)).unavailable, "no-candles");
+    assert.equal(h.calls.length, 1, "three asks, one multi");
+    assert.deepEqual(sets, [], "a blank mints no Redis key");
+    pools = [pool(A(1)), pool(A(2))];
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.equal(h.calls.length, 2, "changed credit set re-asks");
+    pools = [pool(A(1), { counterpartyMint: USDC }), pool(A(2))];
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.equal(h.calls.length, 3, "changed counterparty re-asks");
+    t += CHART_REFUSAL_TTL_MS;
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.equal(h.calls.length, 4, "expiry re-asks");
+  });
+
+  it("definitive OHLCV refusal never cascades or re-spends; tf and credit are in the identity", async () => {
+    let pools = [pool(A(1), { liquidityUsd: 90_000 }), pool(A(2), { liquidityUsd: 80_000 })];
+    const { kv, sets } = fakeKv();
+    const h = harness(async (url) =>
+      url.includes("/pools/multi/") ? { status: 200, body: multi(pools.map((x) => gRow(x.address, BONK, SOL))) } : { status: 404, body: null },
+    { kv, loadCheck: async () => checkOf(pools) });
+    const ohlcvCalls = () => h.calls.filter((u) => u.includes("/ohlcv/")).length;
+    assert.equal((await loadSolanaCoinChart(BONK, "15m", h.deps, IP)).unavailable, "no-candles");
+    assert.equal(ohlcvCalls(), 1, "refusal is not genuine empty: no second pool");
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.equal(ohlcvCalls(), 1, "remembered refusal spends nothing");
+    assert.deepEqual(sets, []);
+    await loadSolanaCoinChart(BONK, "1H", h.deps, IP);
+    assert.equal(ohlcvCalls(), 2, "another timeframe is another identity");
+    pools = [pool(A(1), { liquidityUsd: 90_000 })];
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.equal(ohlcvCalls(), 3, "changed credit re-asks the same pool and timeframe");
+  });
+
+  it("transient and all-junk answers are never remembered", async () => {
+    let mode = "500";
+    const h = harness(async (url) => {
+      if (url.includes("/pools/multi/")) return { status: 200, body: multi([gRow(A(1), BONK, SOL)]) };
+      return mode === "500" ? { status: 500, body: null } : { status: 200, body: ohlcv([["junk"], [(NOW + 3_600_000) / 1000, 1, 2, 1, 2, 1]]) };
+    }, { loadCheck: async () => checkOf([pool(A(1))]) });
+    assert.ok((await loadSolanaCoinChart(BONK, "15m", h.deps, IP)).retryMs > 0);
+    const after500 = h.calls.length;
+    assert.ok((await loadSolanaCoinChart(BONK, "15m", h.deps, IP)).retryMs > 0);
+    assert.ok(h.calls.length > after500, "5xx re-asked, never remembered");
+    mode = "junk";
+    const junk = await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.deepEqual([junk.unavailable, junk.retryMs > 0], [null, true], "all-junk is transient, not no-candles");
+    const afterJunk = h.calls.length;
+    await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
+    assert.ok(h.calls.length > afterJunk, "all-junk is not remembered genuine empty");
   });
 });

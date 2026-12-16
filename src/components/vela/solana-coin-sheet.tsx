@@ -30,6 +30,9 @@ import { formatAmt, formatCompactUsd } from "@/lib/vela/format";
 import { privateImageSrc } from "@/lib/vela/private-image";
 import {
   coinSheetAxisPriceTexts,
+  coinSheetCandleAgeNote,
+  coinSheetChangeText,
+  coinSheetChartPriceText,
   coinSheetLineSegments,
   coinSheetPriceText,
   coinSheetSparseNote,
@@ -39,7 +42,6 @@ import {
   solanaChartGeometry,
   type SolanaCoinChartAnswer,
 } from "@/lib/vela/solana-coin-sheet";
-import { shortMint } from "@/lib/vela/token-picker";
 import { CopyAddressButton } from "@/components/vela/address-actions";
 import { LEVEL_STYLE, LevelIcon, TokenCheckCard, TokenCheckSheet, type TokenCheckState } from "@/components/vela/token-check-ui";
 
@@ -240,8 +242,8 @@ export function SolanaCoinSheetView({
               <span className="max-w-[40%] shrink-0 truncate text-sm font-bold text-[#e0b86a]">{token.symbol}</span>
             </h2>
             <div className="mt-1 flex items-center gap-2">
-              <p className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted">
-                Mint {shortMint(token.mint)}
+              <p className="min-w-0 flex-1 font-mono text-[11px] break-all text-muted select-text" data-testid="solana-coin-mint">
+                Mint {token.mint}
               </p>
               <CopyAddressButton address={token.mint} label="mint" />
             </div>
@@ -264,7 +266,7 @@ export function SolanaCoinSheetView({
           {priceText}
         </p>
         <p className={`mt-2 text-base font-semibold tabular-nums ${change === null ? "text-muted" : change < 0 ? "text-danger" : "text-[#5fd4c4]"}`}>
-          {change === null ? "— 24h" : `${change >= 0 ? "↗ +" : "↘ "}${change.toFixed(2)}% 24h`}
+          {coinSheetChangeText(change)}
         </p>
         <VerdictChip check={check} onDetails={() => setDetailsOpen(true)} />
         <div className="mt-3">
@@ -321,7 +323,11 @@ export function SolanaCoinSheetView({
   );
 }
 
-/** Exact-mint art only: no symbol lookup, so a copycat never borrows a logo here. */
+/**
+ * Caller-supplied picture, display only. Callers prefer exact-mint Jupiter
+ * metadata and may fall back to a feed/row image; a picture never settles
+ * identity, which is why the full mint and unverified line sit beside it.
+ */
 function CoinIcon({ symbol, src }: { symbol: string; src: string | null }) {
   const [failed, setFailed] = useState(false);
   const image = privateImageSrc(src);
@@ -459,7 +465,7 @@ function SolanaCoinChartPanel({
           <g>
             <rect x={PLOT_W + 3} y={Math.max(0, g.y(last.c) - 8)} width={89} height={16} rx={8} fill="#e0b86a" />
             <text x={PLOT_W + 8} y={Math.max(0, g.y(last.c) - 8) + 11.5} fontSize={8.5} fontWeight={700} fill="#000">
-              {coinSheetPriceText(last.c)}
+              {coinSheetChartPriceText(last.c)}
             </text>
           </g>
           {chartTimeLabels(candles, tf).map(({ index, label }, i, labels) => (
@@ -498,12 +504,17 @@ function SolanaCoinChartPanel({
           busy right now.
         </p>
       ) : null}
+      {candles.length ? (
+        <p className="px-1 pb-1 text-[11px] text-muted" data-testid="solana-coin-chart-age">
+          {coinSheetCandleAgeNote(candles, Date.now())}
+        </p>
+      ) : null}
       {sparse ? (
         <p className="px-1 pb-1 text-[11px] text-muted" data-testid="solana-coin-chart-sparse">
           {sparse}
         </p>
       ) : null}
-      <div className="mt-1 flex items-center gap-1">
+      <div className="mt-1 flex flex-wrap items-center gap-1">
         <div className="flex flex-1 gap-1 rounded-control border border-line bg-surface p-1" role="group" aria-label="Chart timeframe">
           {COIN_TIMEFRAMES.map((t) => (
             <button key={t} type="button" aria-pressed={tf === t} data-testid={`solana-chart-tf-${t}`} onClick={() => onTf(t)} className={`${pill(tf === t)} flex-1`}>

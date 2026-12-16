@@ -46,6 +46,8 @@ export const CHART_SELECTION_TTL_MS = 60 * 60_000;
 /** Arbitrary mints, not TON's finite pins: last-good candles live at most a day. */
 export const CHART_CANDLE_RETENTION_MS = 24 * 60 * 60_000;
 export const CHART_EMPTY_TTL_MS = 10 * 60_000;
+/** Memory-only confirmed-none / definitive-refusal memory: short, exact-credit bound, never Redis. */
+export const CHART_REFUSAL_TTL_MS = 5 * 60_000;
 /** Clock skew only. A candle stamped further ahead is broken upstream data, dropped never drawn. */
 export const CHART_FUTURE_ALLOWANCE_MS = 5 * 60_000;
 
@@ -142,9 +144,12 @@ export function rankConfirmedPools(confirmed: readonly ConfirmedPool[]): Confirm
 export function parseSolanaCoinCandles(body: unknown, limit: number, now: number): CoinCandle[] | null {
   const list = rec(rec(rec(body)?.data)?.attributes)?.ohlcv_list;
   if (!Array.isArray(list)) return null;
-  return parseCoinCandles(body, 365)
+  const candles = parseCoinCandles(body, 365)
     .filter((c) => c.t <= now + CHART_FUTURE_ALLOWANCE_MS)
     .slice(-Math.max(1, limit));
+  // A nonempty list in which nothing survives is a broken answer, not a
+  // genuine empty 200: transient, so it is never remembered as no chart.
+  return list.length && !candles.length ? null : candles;
 }
 
 // ---------- credited snapshot (server-written, client can never write it) ----------
