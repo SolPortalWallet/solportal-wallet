@@ -9,7 +9,12 @@
  * out of any of those states is the typed, password-free reset below, never a silent
  * overwrite. Storage keys, vault format, session length, signer, caps and Terms gates
  * are untouched.
+ *
+ * The same corrupt storage must not crash the popup that offers that reset: the raw
+ * values decide the slot state above, but only the sanitized shapes below are ever
+ * handed to the UI.
  */
+import { PublicKey } from "@solana/web3.js";
 
 /** What the user types, exactly, to remove the wallet. No password: forgot-password must work. */
 export const RESET_CONFIRMATION = "REMOVE";
@@ -63,4 +68,43 @@ export function vaultOverwriteRefusal(stored: { vault?: unknown; address?: unkno
 /** Exact typed confirmation only — no trimming, no case folding, no password. */
 export function resetConfirmed(confirmation: unknown): boolean {
   return confirmation === RESET_CONFIRMATION;
+}
+
+/**
+ * The stored address as the UI may see it: a canonical Solana public key, or null.
+ * Anything else storage might hold (an object, a number, an invalid string) is
+ * "could not be read", never passed through — React throws on an object child, which
+ * would crash the very reset dialog that is the way out of corrupt storage. A real
+ * wallet address is always written as PublicKey.toBase58(), so it passes unchanged.
+ * This never decides whether a wallet exists; vaultSlotState reads the raw value.
+ */
+export function sanitizeAddress(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  try {
+    return new PublicKey(raw).toBase58() === raw ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The stored connected sites as the UI may see them: the http(s) origins the
+ * background actually writes, in order, without duplicates. A non-array is no
+ * sites at all (the popup maps over this), and malformed entries are dropped
+ * rather than rendered as connected sites.
+ */
+export function sanitizeConnected(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const origins: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string" || origins.includes(entry)) continue;
+    let url: URL;
+    try {
+      url = new URL(entry);
+    } catch {
+      continue;
+    }
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.origin === entry) origins.push(entry);
+  }
+  return origins;
 }

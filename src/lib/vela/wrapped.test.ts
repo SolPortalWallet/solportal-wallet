@@ -70,6 +70,10 @@ test("wrapped spam tile never says none found when spam was unchecked", () => {
   assert.equal(spamTile({ ...unchecked, spam: [spamRow] }).sub, "Found so far · partly checked");
   const { safetyUnchecked: _u, ...cached } = wrappedReport({ partial: true });
   assert.equal(spamTile(cached).value, "—");
+  const { safetyUnchecked: _old, ...preFix } = wrappedReport(); // old partial:false proved neither check
+  assert.equal(spamTile(preFix).value, "—");
+  assert.equal(buildWrapped(preFix, NOW).gradeTitle, "Partly Checked");
+  assert.equal(buildWrapped(preFix, NOW).partial, true);
 });
 
 test("wrapped spam tile keeps checked results exact", () => {

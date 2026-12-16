@@ -15,6 +15,7 @@ import {
   isCreditedTokenCheckPool,
   firstPoolAt,
   pctText,
+  topCreditedPoolTrades,
   totalLiquidity,
   usdShort,
   type ReasonSeverity,
@@ -303,6 +304,10 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
   const sells = credited.length && credited.every((p) => p.sells24h !== null) ? credited.reduce((s, p) => s + p.sells24h!, 0) : null;
   const vol = credited.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
   const biggest = biggestPool(credited);
+  // Exact top credited pool only; a token-wide sample is never shown as evidence.
+  const poolTrades = topCreditedPoolTrades(data);
+  // Credited first, so a large unverified paper pool never heads the pool list.
+  const listedPools = [...credited, ...pools.filter((p) => !isCreditedTokenCheckPool(p))];
   const oldest = credited.filter((x) => x.createdAt !== null).sort((a, b) => a.createdAt! - b.createdAt!)[0] ?? null;
   const tokenUrl = solscanTokenUrl(data.address);
   return (
@@ -406,11 +411,11 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
           <Stat href={tokenUrl} label="Mint authority" value={data.mintAuthority === "yes" ? "On" : data.mintAuthority === "no" ? "Off" : "—"} sub="Can more be created?" />
           <Stat href={tokenUrl} label="Freeze authority" value={data.freezeAuthority === "yes" ? "On" : data.freezeAuthority === "no" ? "Off" : "—"} sub="Can balances be frozen?" />
         </div>
-        {data.trades ? (
+        {poolTrades ? (
           <p className="tc-panel mt-2.5 px-4 py-3 text-xs leading-relaxed text-pretty text-muted sm:mt-3">
-            Latest {data.trades.count} trades{data.trades.source === "pool" ? " in the top credited pool" : " across all pools"} (recent sample, not 24h): {data.trades.buys} buys ({usdShort(data.trades.buyUsd)}) vs{" "}
-            {data.trades.sells} sells ({usdShort(data.trades.sellUsd)}).{" "}
-            {data.trades.source === "pool" && biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
+            Latest {poolTrades.count} trades in the top credited pool (recent sample, not 24h): {poolTrades.buys} buys ({usdShort(poolTrades.buyUsd)}) vs{" "}
+            {poolTrades.sells} sells ({usdShort(poolTrades.sellUsd)}).{" "}
+            {biggest ? <TcChip href={geckoPoolUrl(biggest.address)}>Pool trades</TcChip> : null}
           </p>
         ) : null}
       </section>
@@ -421,7 +426,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
             <section className={`tc-panel min-w-0 ${compact ? "p-4" : "p-5 sm:p-6"}`} aria-label="Pools retained after the reserve filter">
               <h3 className="tc-eyebrow">Retained top pools</h3>
               <ul className="mt-2 divide-y divide-accent/10">
-                {pools.slice(0, 3).map((p, i) => (
+                {listedPools.slice(0, 3).map((p, i) => (
                   <li key={p.address} className="flex items-center gap-3 py-3 text-sm last:pb-1">
                     <span className="shrink-0 font-mono text-[11px] tracking-[0.14em] text-accent/70" aria-hidden="true">
                       {String(i + 1).padStart(2, "0")}
@@ -438,7 +443,7 @@ export function TokenCheckReport({ result, now = Date.now(), compact = false }: 
                     <TcCopy value={p.address} label="pool address" />
                     <span className="shrink-0 text-right tabular-nums">
                       <TcExt href={solscanAccountUrl(p.address)} className={`block font-bold ${TC_LINK}`} label={`${p.name} pool on Solscan`}>{p.liquidityUsd !== null ? usdShort(p.liquidityUsd) : "—"}</TcExt>
-                      <span className="block text-[11px] text-muted">{isCreditedTokenCheckPool(p) ? "liquidity" : "unverified"}</span>
+                      <span className="block text-[11px] text-muted">{isCreditedTokenCheckPool(p) ? "credited liquidity" : "unverified · not counted"}</span>
                     </span>
                   </li>
                 ))}

@@ -9,7 +9,7 @@ import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
 import { PasswordField } from "./password-field.tsx";
-import { RESET_CONFIRMATION, resetConfirmed } from "../shared/vault-guard.ts";
+import { RESET_CONFIRMATION, resetConfirmed, sanitizeAddress, sanitizeConnected } from "../shared/vault-guard.ts";
 
 type State = {
   hasVault: boolean;
@@ -377,7 +377,11 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 function App() {
   const [state, setState] = useState<State | null>(null);
   const refresh = useCallback(() => {
-    void api<State>({ type: "ui:state" }).then(setState);
+    // The background sanitizes already; repeat it here so no reply shape can put an
+    // object where the address renders or a non-array where connected sites map.
+    void api<State>({ type: "ui:state" }).then((s) =>
+      setState({ ...s, address: sanitizeAddress(s.address), connected: sanitizeConnected(s.connected) }),
+    );
   }, []);
   useEffect(refresh, [refresh]);
 

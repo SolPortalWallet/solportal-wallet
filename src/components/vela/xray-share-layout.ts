@@ -18,7 +18,7 @@ import {
   MEDAL_W,
   type MedalCheck,
 } from "@/components/vela/xray-medal";
-import { gradeWallet, xrayTitle, type XrayGrade } from "@/lib/vela/xray";
+import { gradeWallet, isXrayCount, xrayTitle, type XrayGrade } from "@/lib/vela/xray";
 
 export const CARD_W = 1200;
 export const CARD_H = 630;
@@ -95,7 +95,8 @@ export function titleFontSize(title: string): number {
 }
 
 export function findingsLine(issues: number, total = 3): string {
-  if (issues <= 0) return `All ${total} safety checks clear`;
+  if (!isXrayCount(issues) || !isXrayCount(total) || total === 0 || issues > total) return "Partly checked — not an all-clear";
+  if (issues === 0) return `All ${total} safety checks clear`;
   return `${issues} of ${total} checks ${issues === 1 ? "needs" : "need"} a look`;
 }
 
@@ -103,7 +104,18 @@ export function findingsLine(issues: number, total = 3): string {
  * Everything the card shows for one scan, from bare counts. Grade and score follow today's rules (never "Spotless"
  * while a check is open or unfinished), the same as the report page; a signed link's counts always reproduce its score.
  */
-export function cardModel(counts: CardCounts): CardModel {
+export function cardModel(rawCounts: CardCounts): CardModel {
+  // Every card fact is required here: absent/malformed is partly checked, never a clean zero/false.
+  const raw = (rawCounts ?? {}) as CardCounts;
+  const unknown =
+    !isXrayCount(raw.delegates) || !isXrayCount(raw.spam) || !isXrayCount(raw.empty) ||
+    !isXrayCount(raw.rentLamports) || !isXrayCount(raw.permanentDelegates) || typeof raw.partial !== "boolean";
+  const count = (v: number) => (isXrayCount(v) ? v : 0);
+  const counts: CardCounts = {
+    delegates: count(raw.delegates), spam: count(raw.spam), empty: count(raw.empty),
+    rentLamports: count(raw.rentLamports), permanentDelegates: count(raw.permanentDelegates),
+    partial: unknown || raw.partial === true,
+  };
   const { grade, score } = gradeWallet(counts);
   const summaries = checkSummariesFromCounts({
     ...counts,
@@ -150,8 +162,9 @@ export const DRAGON_RING_R = 68;
 export const DRAGON_SCORE_DY = 34;
 
 export function countsLine(c: CardCounts): string {
-  const issuer = c.permanentDelegates ? ` · ${c.permanentDelegates} issuer control` : "";
-  return `${c.delegates} delegates · ${c.spam} spam · ${c.empty} empty${issuer}`;
+  const show = (v: number) => (isXrayCount(v) ? String(v) : "—");
+  const issuer = isXrayCount(c?.permanentDelegates) && c.permanentDelegates ? ` · ${c.permanentDelegates} issuer control` : "";
+  return `${show(c?.delegates)} delegates · ${show(c?.spam)} spam · ${show(c?.empty)} empty${issuer}`;
 }
 
 /** Shared engraved coin (shapes only; each renderer draws grade/score in its real fonts). */

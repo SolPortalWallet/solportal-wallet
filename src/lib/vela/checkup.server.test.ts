@@ -26,6 +26,8 @@ import {
   webhookSecret,
   WEBHOOK_URL,
 } from "../../routes/api/telegram-webhook.ts";
+import { signedShareParams } from "./xray-share.server.ts";
+import type { XrayShareSummary } from "./xray-share.ts";
 
 const A1 = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const A2 = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
@@ -584,7 +586,8 @@ describe("stored snapshot honesty", () => {
     const [out] = await checkupNow(42, store);
     assert.match(out!.text, /Grade A \(Partly Checked\)/);
     assert.match(out!.text, /couldn't be fully verified, so this is not an all-clear\./);
-    assert.doesNotMatch(out!.text, /All clear|checks are clear|Clean Machine|Spotless|A\+/);
+    assert.match(out!.text, /Scan date not recorded\./);
+    assert.doesNotMatch(out!.text, /All clear|checks are clear|Clean Machine|Spotless|A\+|1970/);
   });
 
   it("a weekly scan with issuer control is sent and saved as a finding, not clean", async () => {
@@ -599,5 +602,132 @@ describe("stored snapshot honesty", () => {
     assert.match(sent[0]!.text, /Grade A \(Issuer Control Found\)[\s\S]*Issuer control found/);
     assert.doesNotMatch(sent[0]!.text, /All clear|Clean Machine|Spotless/);
     assert.equal((await store.getWallets(42))[0]!.last?.permanentDelegates, 1);
+  });
+});
+
+describe("opt-in baseline dates", () => {
+  const savedSecret = process.env.XRAY_SHARE_SECRET;
+  beforeEach(() => {
+    process.env.XRAY_SHARE_SECRET = "checkup-baseline-test-secret";
+  });
+  afterEach(() => {
+    if (savedSecret === undefined) delete process.env.XRAY_SHARE_SECRET;
+    else process.env.XRAY_SHARE_SECRET = savedSecret;
+  });
+
+  const summary = (generatedAt: number, over: Partial<XrayShareSummary> = {}): XrayShareSummary => ({
+    address: A1,
+    grade: "A+",
+    score: 100,
+    delegates: 0,
+    spam: 0,
+    empty: 0,
+    rentLamports: 0,
+    permanentDelegates: 0,
+    partial: false,
+    generatedAt,
+    ...over,
+  });
+  const subscribe = async (chatId: number, share: XrayShareSummary, now = T0) =>
+    startCheckup(chatId, await issueCheckupToken(A1, signedShareParams(share), now, store), now, store);
+  const runAt = async (now: number) => {
+    const scanned: string[] = [];
+    const { sent, send } = sender();
+    const result = await runWeeklyCheckup({
+      store,
+      send,
+      now: () => now,
+      scan: async (a) => (scanned.push(a), report(a)),
+    });
+    return { scanned, sent, result };
+  };
+
+  it("a fresh signed scan is the baseline, dated by the scan, and counts as this week's", async () => {
+    const scannedAt = T0 - 2 * DAY;
+    const token = await issueCheckupToken(A1, signedShareParams(summary(scannedAt)), T0, store);
+    assert.equal(store.tokens.get(token)!.baseline?.at, scannedAt, "not re-dated to the opt-in");
+    assert.equal(await startCheckup(42, token, T0 + 60_000, store), CHECKUP_TEXT.on(A1));
+    const [wallet] = await store.getWallets(42);
+    assert.equal(wallet!.last?.at, scannedAt);
+    assert.equal(wallet!.lastScanAt, scannedAt);
+    // Inside 6 days of the signed scan the weekly run skips it; at 6 days from the scan
+    // (not 6 days from the opt-in) it is due again.
+    const recent = await runAt(T0);
+    assert.deepEqual(recent.scanned, []);
+    assert.equal(recent.result.skippedRecent, 1);
+    const due = await runAt(scannedAt + CHECKUP_MIN_RESCAN_MS);
+    assert.deepEqual(due.scanned, [A1]);
+  });
+
+  it("an old signed scan keeps its real date and is rescanned by the next weekly run", async () => {
+    const scannedAt = T0 - 30 * DAY;
+    assert.equal(await subscribe(42, summary(scannedAt)), CHECKUP_TEXT.on(A1));
+    const [wallet] = await store.getWallets(42);
+    assert.equal(wallet!.last?.at, scannedAt);
+    assert.equal(wallet!.lastScanAt, scannedAt);
+    const [out] = await checkupNow(42, store);
+    assert.ok(out!.text.includes(`Scanned ${new Date(scannedAt).toISOString().slice(0, 10)}.`), out!.text);
+    assert.ok(!out!.text.includes(new Date(T0).toISOString().slice(0, 10)), out!.text);
+    const { scanned, result } = await runAt(T0);
+    assert.deepEqual(scanned, [A1], "stale baseline is due, not skipped for 6 days");
+    assert.equal(result.skippedRecent, 0);
+    assert.equal((await store.getWallets(42))[0]!.lastScanAt, T0);
+  });
+
+  it("a legacy undated link becomes no baseline, never a fresh one", async () => {
+    const legacy = summary(0, { partial: true, legacy: true });
+    const token = await issueCheckupToken(A1, signedShareParams(legacy), T0, store);
+    assert.equal(store.tokens.get(token)!.baseline, null);
+    assert.equal(await startCheckup(42, token, T0, store), CHECKUP_TEXT.on(A1));
+    const [wallet] = await store.getWallets(42);
+    assert.equal(wallet!.last, null);
+    assert.equal(wallet!.lastScanAt, 0);
+    assert.match((await checkupNow(42, store))[0]!.text, /No weekly scan yet/);
+    assert.deepEqual((await runAt(T0)).scanned, [A1]);
+  });
+
+  it("an implausibly future signed time is rejected; small clock skew keeps the signed time", async () => {
+    const token = await issueCheckupToken(A1, signedShareParams(summary(T0 + 365 * DAY)), T0, store);
+    assert.equal(store.tokens.get(token)!.baseline, null, "a future scan cannot defer rescans");
+    assert.equal(await startCheckup(42, token, T0, store), CHECKUP_TEXT.on(A1));
+    assert.equal((await store.getWallets(42))[0]!.lastScanAt, 0);
+    assert.deepEqual((await runAt(T0)).scanned, [A1]);
+
+    const skewed = T0 + 60_000;
+    const fresh = await issueCheckupToken(A1, signedShareParams(summary(skewed)), T0, store);
+    assert.equal(store.tokens.get(fresh)!.baseline?.at, skewed, "signed time kept, not clamped");
+  });
+
+  it("undated or future stored state is dropped or due, never skipped as recent", async () => {
+    const snapshot = {
+      kind: "wallet" as const,
+      grade: "A+" as const,
+      score: 100,
+      delegates: 0,
+      spam: 0,
+      empty: 0,
+      emptyRentSol: 0,
+      permanentDelegates: 0,
+      safetyUnchecked: { spam: false, issuerControl: false },
+      at: 0,
+    };
+    // A token whose stored baseline lost its date (or predates dating) must not start fresh.
+    await store.putToken("a".repeat(CHECKUP_TOKEN_CHARS), {
+      address: A1,
+      baseline: snapshot,
+      exp: T0 + 60_000,
+    });
+    assert.equal(await startCheckup(42, "a".repeat(CHECKUP_TOKEN_CHARS), T0, store), CHECKUP_TEXT.on(A1));
+    assert.deepEqual(
+      (await store.getWallets(42)).map((w) => [w.lastScanAt, w.last]),
+      [[0, null]],
+    );
+    // Corrupted far-future lastScanAt is due now instead of skipped indefinitely.
+    await store.putWallets(7, [{ address: A2, addedAt: 0, lastScanAt: T0 + 365 * DAY, last: null }]);
+    const { scanned, result } = await runAt(T0);
+    assert.deepEqual([...scanned].sort(), [A1, A2].sort());
+    assert.equal(result.skippedRecent, 0);
+    assert.equal(parseSnapshot({ ...snapshot, at: -5 })!.at, 0);
+    assert.equal(parseSnapshot({ ...snapshot, at: "today" })!.at, 0);
   });
 });

@@ -11,6 +11,7 @@ import {
   shareQuery,
   SHARE_CARD_VERSION,
   shareUrl,
+  summaryFromReport,
   summaryToParams,
   xrayCanonicalLinks,
   XRAY_PAGE_OG_PATH,
@@ -101,6 +102,31 @@ describe("share params", () => {
     assert.equal(parseShareParams({ ...summaryToParams(legacy("A+", 98, 1)), sc: "90", s: "5" }), null);
   });
 
+  it("pre-fix and malformed reports or summaries are partly checked in share copy", () => {
+    const report = {
+      address: ADDR, generatedAt: TS, kind: "wallet", score: { score: 100, grade: "A+", title: "Spotless", deductions: { delegates: 0, spam: 0, empty: 0 } },
+      partial: false, notes: [], tokenAccounts: 0, delegates: [], spam: [], empty: [], emptyRentSol: 0,
+      stats: {}, disclaimer: "",
+    };
+    const current = { ...report, safetyUnchecked: { spam: false, issuerControl: false }, permanentDelegates: [] };
+    assert.equal(summaryFromReport(current as never)?.grade, "A+", "valid current clean stays clean");
+    for (const bad of [
+      report,
+      { ...current, safetyUnchecked: { spam: 0, issuerControl: false } },
+      { ...current, permanentDelegates: [null] },
+      { ...current, partial: "false" },
+    ]) {
+      const summary = summaryFromReport(bad as never)!;
+      assert.equal(summary.partial, true);
+      assert.equal(summary.grade, "A");
+      assert.doesNotMatch(shareOgDescription(summary), /Spotless/);
+    }
+    assert.match(shareOgTitle({ grade: "A+", score: 100 }), /A \(partly checked\)/);
+    assert.match(shareOgTitle({ grade: "A+", score: 100, partial: 0, permanentDelegates: 0 } as never), /partly checked/);
+    const clean = { ...MESSY, grade: "A+" as const, score: 100, delegates: 0, spam: 0, empty: 0, rentLamports: 0 };
+    assert.doesNotMatch(shareOgDescription({ ...clean, spam: "0" } as never), /Spotless|no spam/);
+  });
+
   it("rejects malformed values", () => {
     for (const bad of [{ address: "nope" }, { d: "-1" }, { s: "1.5" }, { e: "1e3" }, { r: "" }, { sc: "101" }, { g: "Z" }]) {
       assert.equal(parseShareParams({ ...summaryToParams(MESSY), ...bad }), null, JSON.stringify(bad));
@@ -115,8 +141,8 @@ describe("share params", () => {
   it("builds a stable query and OG copy", () => {
     assert.equal(shareQuery(summaryToParams(MESSY)), `address=${ADDR}&g=F&sc=47&d=2&s=7&e=9&r=18316080&pd=0&pt=0&ts=${TS}`);
     assert.equal(shareOgTitle(MESSY), "This wallet scored F (47/100) on SolPortal X-ray. Would yours pass?");
-    assert.equal(shareOgTitle({ grade: "A+", score: 100 }), "This wallet scored A+ on SolPortal X-ray. What's yours?");
-    assert.equal(shareOgTitle({ grade: "B", score: 84 }), "This wallet scored B (84/100) on SolPortal X-ray. What's yours?");
+    assert.equal(shareOgTitle({ grade: "A+", score: 100, partial: false, permanentDelegates: 0 }), "This wallet scored A+ on SolPortal X-ray. What's yours?");
+    assert.equal(shareOgTitle({ grade: "B", score: 84, partial: false, permanentDelegates: 0 }), "This wallet scored B (84/100) on SolPortal X-ray. What's yours?");
     assert.match(shareOgDescription(MESSY), /^Haunted Wallet: 2 risky delegates, 7 spam tokens, 9 empty accounts\./);
     assert.equal(canonicalShareString(MESSY), `xray2|${ADDR}|F|47|2|7|9|18316080|0|0|${TS}`);
   });

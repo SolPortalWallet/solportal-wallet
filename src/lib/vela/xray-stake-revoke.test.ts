@@ -305,7 +305,7 @@ describe("revoke builder", () => {
     const map = parsePermanentDelegates(
       { result: { value: [{ data: { parsed: { info: { extensions: [{ extension: "permanentDelegate", state: { delegate: issuer } }] } } } }] } },
       [mint],
-    );
+    )!;
     assert.equal(map.get(mint), issuer);
     const rows = permanentDelegateRows(
       [{ pubkey: account, mint, program: "token-2022", amount: 1, rawAmount: "1", decimals: 0, lamports: 0, delegate: null, delegatedAmount: 0, state: "initialized" }],

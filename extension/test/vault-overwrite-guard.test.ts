@@ -10,7 +10,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Keypair } from "@solana/web3.js";
 import { newMnemonic, secretKeyToBase58 } from "../src/shared/keys.ts";
-import { RESET_CONFIRMATION, resetConfirmed, vaultOverwriteRefusal, vaultSlotState } from "../src/shared/vault-guard.ts";
+import { RESET_CONFIRMATION, resetConfirmed, sanitizeAddress, sanitizeConnected, vaultOverwriteRefusal, vaultSlotState } from "../src/shared/vault-guard.ts";
 
 type Store = Map<string, unknown>;
 const localStore: Store = new Map();
@@ -86,6 +86,23 @@ describe("vault slot classification (pure)", () => {
       assert.equal(vaultSlotState(stored), "unknown", JSON.stringify(stored));
       assert.match(vaultOverwriteRefusal(stored) ?? "", /won't overwrite/);
     }
+  });
+
+  it("address/connected sanitizers: only shapes the popup can render survive", () => {
+    const address = Keypair.generate().publicKey.toBase58();
+    assert.equal(sanitizeAddress(address), address, "a real wallet address passes unchanged");
+    for (const bad of [{}, { toString: "x" }, [], [address], 123, true, null, undefined, "", "junk", "0OIl", `${address} `, ` ${address}`]) {
+      assert.equal(sanitizeAddress(bad), null, JSON.stringify(bad));
+    }
+    assert.deepEqual(sanitizeConnected(["https://example.com", "http://localhost:8080"]), ["https://example.com", "http://localhost:8080"]);
+    for (const bad of [{}, "https://example.com", 123, true, null, undefined]) {
+      assert.deepEqual(sanitizeConnected(bad), [], `non-array: ${JSON.stringify(bad)}`);
+    }
+    assert.deepEqual(
+      sanitizeConnected(["https://example.com", {}, 123, null, [], "", "not a url", "javascript:alert(1)", "https://example.com/path", "https://example.com"]),
+      ["https://example.com"],
+      "malformed, non-origin and duplicate entries dropped, the real origin kept",
+    );
   });
 
   it("reset confirmation is exact: no case folding, no trimming, no truthy stand-ins", () => {
@@ -170,6 +187,58 @@ describe("background: create/import never overwrite, reset is typed and password
     }
   });
 
+  it("corrupt address/connected: ui:state neither crashes nor leaks the shapes, refusal and typed reset intact", async () => {
+    // address:{} is the review case: truthy, so the old popup rendered it as a React
+    // child and crashed the reset dialog; a non-array connected crashed its .map.
+    for (const stored of [
+      { vault: "damaged", address: {}, connected: "https://example.com" },
+      { vault: { v: 1, kdf: "PBKDF2-SHA256", iterations: 600_000, salt: "damaged!", iv: "AAAAAAAAAAAAAAAA", ct: "AAAA" }, address: 123, connected: { origin: "https://example.com" } },
+      // No vault at all: the raw corrupt address still makes the slot unknown, so
+      // sanitizing the reply must not turn this into an empty, overwritable slot.
+      { address: {}, connected: 123 },
+    ]) {
+      localStore.clear();
+      sessionStore.clear();
+      for (const [k, v] of Object.entries(stored)) localStore.set(k, v);
+      const before = snapshot();
+
+      const state = await ui({ type: "ui:state" });
+      assert.equal(state.ok, true, state.error);
+      assert.equal(state.result?.hasVault, true, "popup reaches the reset, not a refused onboarding");
+      assert.equal(state.result?.unlocked, false);
+      assert.equal(state.result?.address, null, "malformed address reads as unreadable, never passed through");
+      assert.deepEqual(state.result?.connected, [], "non-array connected reads as no sites");
+      assert.deepEqual(snapshot(), before, "ui:state changed nothing in storage");
+
+      const refused = await ui({ type: "ui:create", phrase: newMnemonic(), password: PW });
+      assert.equal(refused.ok, false, "vault-exists/unknown refusal intact");
+      assert.match(refused.error ?? "", /won't overwrite/);
+      assert.deepEqual(snapshot(), before);
+
+      assert.equal((await ui({ type: "ui:reset", confirmation: "remove" })).ok, false);
+      assert.deepEqual(snapshot(), before, "wrong confirmation still changes nothing");
+      const done = await ui({ type: "ui:reset", confirmation: RESET_CONFIRMATION });
+      assert.equal(done.ok, true, "password-free typed REMOVE recovers corrupt storage");
+      assert.deepEqual(snapshot(), {});
+    }
+  });
+
+  it("valid address and sites still shown exactly, malformed connected entries dropped", async () => {
+    localStore.clear();
+    sessionStore.clear();
+    const address = Keypair.generate().publicKey.toBase58();
+    localStore.set("vault", "damaged");
+    localStore.set("address", address);
+    localStore.set("connected", ["https://example.com", {}, 123, null, "https://example.com"]);
+    const state = await ui({ type: "ui:state" });
+    assert.equal(state.ok, true, state.error);
+    assert.equal(state.result?.hasVault, true);
+    assert.equal(state.result?.address, address, "the reset dialog names the real wallet");
+    assert.deepEqual(state.result?.connected, ["https://example.com"]);
+    assert.equal((await ui({ type: "ui:reset", confirmation: RESET_CONFIRMATION })).ok, true);
+    assert.deepEqual(snapshot(), {});
+  });
+
   it("race: create and import started together — exactly one wallet survives, the other refuses", async () => {
     localStore.clear();
     sessionStore.clear();
@@ -193,5 +262,7 @@ describe("background: create/import never overwrite, reset is typed and password
     assert.match(popup, /No password is needed/);
     assert.doesNotMatch(popup, /\bconfirm\(/);
     assert.match(popup, /api\(\{ type: "ui:reset", confirmation \}\)/);
+    assert.match(popup, /address: sanitizeAddress\(s\.address\), connected: sanitizeConnected\(s\.connected\)/, "popup re-sanitizes the ui:state reply before rendering it");
+    assert.match(popup, /Its address could not be read from storage\./, "unreadable address is named, reset still offered");
   });
 });

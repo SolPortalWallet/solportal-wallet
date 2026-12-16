@@ -461,7 +461,7 @@ test("audit fixture: $500K paper pool and many sub-$100K unknown rows never carr
     const v = buildVerdict(data({ pools: [paper] }), NOW);
     assert.notEqual(v.level, "ok", poolKind);
     assert.equal(creditedPools([paper]).length, 0, "a USDC symbol in the pool name is not identity");
-    assert.ok(v.reasons.some((r) => r.key === "liquidity" && /not a known or listed coin, so we do not count it as proved depth/.test(r.detail)));
+    assert.ok(v.reasons.some((r) => r.key === "liquidity" && /not a known or listed coin, so we do not count it as credited depth/.test(r.detail)));
     assert.ok(tokenCheckCoverage(data({ pools: [paper] })).missing.includes("pool liquidity"));
   }
   const many = Array.from({ length: 20 }, (_, i) => pool({ address: A(100 + i), counterpartyMint: A(70), liquidityUsd: 99_000, volume24hUsd: 5_000 }));
@@ -537,4 +537,63 @@ test("RPC mint/freeze wins over CoinGecko; unread or malformed controls block th
   const down = await load(async () => { throw new Error("rpc down"); });
   assert.deepEqual([down.data.mintAuthority, down.data.freezeAuthority], [null, null], "no CoinGecko stand-in");
   assert.notEqual(down.verdict.level, "ok");
+});
+
+// ---------- 2026-12-16 review blocker 4: paid trades are credited-pool only ----------
+
+test("parseTrades refuses other-pool, wrong-mint and ambiguous rows; negative dollars never offset", () => {
+  const row = (attributes: Record<string, unknown>) => ({ attributes });
+  const t = parseTrades({ data: [
+    row({ to_token_address: MINT, from_token_address: SOL, volume_in_usd: "10", pool_address: A(130) }),
+    row({ to_token_address: SOL, from_token_address: MINT, volume_in_usd: "30" }),
+    row({ to_token_address: MINT, from_token_address: SOL, volume_in_usd: "9999", pool_address: A(131) }),
+    row({ to_token_address: SOL, from_token_address: A(132), volume_in_usd: "9999", kind: "buy" }),
+    row({ to_token_address: MINT, from_token_address: MINT, volume_in_usd: "9999" }),
+    row({ to_token_address: SOL, from_token_address: MINT, volume_in_usd: "-500" }),
+  ] }, MINT, "pool", A(130))!;
+  assert.deepEqual([t.count, t.buys, t.sells, t.buyUsd, t.sellUsd, t.poolAddress], [3, 1, 2, 10, 30, A(130)]);
+  assert.equal(parseTrades({ data: [row({ to_token_address: SOL, from_token_address: A(132), volume_in_usd: "9", kind: "sell" })] }, MINT, "pool", A(130)), null);
+});
+
+test("paid loader never asks the token-wide trades feed: wash buys cannot suppress Heavy selling", async () => {
+  resetTokenCheckCache();
+  const asked: string[] = [];
+  const credited = A(133);
+  const paper = A(134);
+  const poolRow = (address: string, other: string, reserve: string, volume: string) => ({
+    attributes: { address, name: "TOK / USDC", reserve_in_usd: reserve, pool_created_at: "2025-01-01T00:00:00Z",
+      volume_usd: { h24: volume }, transactions: { h24: { buys: 100, sells: 100 } } },
+    relationships: { base_token: { data: { id: `solana_${MINT}` } }, quote_token: { data: { id: `solana_${other}` } }, dex: { data: { id: "raydium" } } },
+  });
+  const trade = (buy: boolean, usd: string, extra: Record<string, unknown> = {}) => ({ attributes: {
+    to_token_address: buy ? MINT : SOL, from_token_address: buy ? SOL : MINT, volume_in_usd: usd,
+    block_timestamp: "2026-12-03T11:00:00Z", ...extra } });
+  const result = await loadTokenCheck(MINT, {
+    now: () => NOW,
+    config: { plan: "pro", baseUrl: "https://cg.test/api/v3", headers: {} },
+    mintRpc: async () => mintAccount(SPL),
+    fetchJson: async (url) => {
+      asked.push(url);
+      if (url.endsWith("/info")) return { data: { attributes: { symbol: "TOK", is_honeypot: "no", gt_score: 75, holders: { count: 50000, distribution_percentage: { top_10: "25" } } } } };
+      if (url.includes("/pools?")) return { data: [poolRow(paper, A(135), "900000", "5000"), poolRow(credited, SOL, "600000", "50000")] };
+      if (url.includes("top_holders")) return { data: { attributes: { holders: [] } } };
+      // If this feed were ever asked, $500K of unknown-pool wash buys would bury the selling.
+      if (url.includes(`/tokens/${MINT}/trades`)) return { data: Array.from({ length: 300 }, () => trade(true, "2000", { pool_address: paper })) };
+      if (url.includes(`/pools/${credited}/trades`)) return { data: [
+        ...Array.from({ length: 10 }, () => trade(true, "100")),
+        ...Array.from({ length: 20 }, () => trade(false, "500")),
+        trade(true, "500000", { pool_address: paper }),
+      ] };
+      throw new CoinGeckoError(404, "unexpected " + url);
+    },
+  });
+  assert.ok(!asked.some((u) => u.includes(`/tokens/${MINT}/trades`)), "token-wide feed not asked, even on a paid plan");
+  assert.ok(asked.some((u) => u.includes(`/pools/${credited}/trades`)), "exact top credited pool asked");
+  assert.ok(!asked.some((u) => u.includes(`/pools/${paper}/trades`)), "bigger paper pool never asked");
+  assert.deepEqual(
+    [result.data.trades?.source, result.data.trades?.poolAddress, result.data.trades?.count, result.data.trades?.buyUsd, result.data.trades?.sellUsd],
+    ["pool", credited, 30, 1_000, 10_000],
+  );
+  assert.equal(result.verdict.level, "careful");
+  assert.ok(result.verdict.reasons.some((r) => r.key === "pressure" && r.title === "Heavy selling in recent trades"));
 });

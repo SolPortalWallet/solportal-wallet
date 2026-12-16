@@ -32,7 +32,7 @@ import {
   type VaultBlob,
 } from "../shared/vault.ts";
 import { newPasswordProblem } from "../shared/password-strength.ts";
-import { RESET_NOT_CONFIRMED_MESSAGE, resetConfirmed, vaultOverwriteRefusal, vaultSlotState } from "../shared/vault-guard.ts";
+import { RESET_NOT_CONFIRMED_MESSAGE, resetConfirmed, sanitizeAddress, sanitizeConnected, vaultOverwriteRefusal, vaultSlotState } from "../shared/vault-guard.ts";
 import { createPasswordAttemptQueue, parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage } from "../shared/password-guard.ts";
 import {
   isValidMnemonic,
@@ -524,11 +524,13 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       if (kp) await touch();
       return {
         // Unreadable/partial storage counts as a wallet here too, so the popup offers the
-        // typed reset instead of an onboarding screen the background would refuse.
+        // typed reset instead of an onboarding screen the background would refuse. The slot
+        // is read raw; what the popup gets is sanitized, so a corrupt address ({}) or a
+        // non-array connected cannot crash the reset dialog it is meant to reach.
         hasVault: vaultSlotState(s) !== "none",
         unlocked: !!kp,
-        address: s.address ?? null,
-        connected: s.connected ?? [],
+        address: sanitizeAddress(s.address),
+        connected: sanitizeConnected(s.connected),
         network: parseNetwork(s.network),
         mainnetAck: s.mainnetAck === TERMS_VERSION,
       };

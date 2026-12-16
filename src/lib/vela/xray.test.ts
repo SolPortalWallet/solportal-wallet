@@ -17,6 +17,8 @@ import {
   permanentDelegateCount,
   permanentDelegateFinding,
   xraySafetyPartial,
+  xraySafetyUnchecked,
+  parsePermanentDelegates,
   parseTransaction,
   parseXrayTokenAccounts,
   spamNameReason,
@@ -100,13 +102,43 @@ describe("gradeWallet", () => {
     assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, permanentDelegates: 1, partial: true }).grade, "A");
     assert.equal(gradeWallet({ delegates: 0, spam: 0, empty: 0, permanentDelegates: 0, partial: false }).grade, "A+");
     assert.equal(displayScore(gradeWallet({ delegates: 0, spam: 0, empty: 0 }), 0, true).grade, "A");
-    // Stake/history cuts are not safety checks; a pre-field cached report fails closed from `partial`.
-    assert.equal(xraySafetyPartial({ partial: true, safetyUnchecked: { spam: false, issuerControl: false } }), false);
-    assert.equal(xraySafetyPartial({ partial: true }), true);
-    assert.equal(xraySafetyPartial({ partial: false }), false);
+    // Stake/history cuts are not safety checks on a valid current report.
+    assert.equal(xraySafetyPartial({ partial: true, safetyUnchecked: { spam: false, issuerControl: false }, permanentDelegates: [] }), false);
+    assert.equal(xraySafetyPartial({ partial: false, safetyUnchecked: { spam: false, issuerControl: false }, permanentDelegates: [] }), false);
   });
-  it("ignores bad counts", () => {
-    assert.equal(gradeWallet({ delegates: -2, spam: Number.NaN, empty: 0 }).score, 100);
+  it("absent or malformed safety facts are unknown, never a clean old report", () => {
+    const current = { partial: false, safetyUnchecked: { spam: false, issuerControl: false }, permanentDelegates: [] };
+    const bad: unknown[] = [
+      { partial: false, permanentDelegates: [] }, // pre-fix: old partial false proved neither check
+      { partial: false, safetyUnchecked: { spam: false, issuerControl: false } }, // issuer rows absent
+      { ...current, partial: 0 }, { ...current, partial: "false" },
+      { ...current, safetyUnchecked: null }, { ...current, safetyUnchecked: [] },
+      { ...current, safetyUnchecked: { spam: 0, issuerControl: false } },
+      { ...current, safetyUnchecked: { spam: false } },
+      { ...current, safetyUnchecked: { spam: false, issuerControl: "no" } },
+      { ...current, permanentDelegates: null }, { ...current, permanentDelegates: {} },
+      { ...current, permanentDelegates: [null] },
+      { ...current, permanentDelegates: [{ account: "a", mint: 1, symbol: null, delegate: "d" }] },
+      { ...current, permanentDelegates: [{ account: "a", mint: "m", symbol: 1, delegate: "d" }] },
+    ];
+    for (const report of bad) {
+      assert.equal(xraySafetyPartial(report as never), true, JSON.stringify(report));
+      assert.equal(displayScore(gradeWallet({ delegates: 0, spam: 0, empty: 0 }), 0, xraySafetyPartial(report as never)).title, "Partly Checked");
+    }
+    // Only the issuer check is unknown when spam flags are valid but its rows were never recorded.
+    assert.deepEqual(xraySafetyUnchecked({ partial: false, safetyUnchecked: { spam: false, issuerControl: false } }), { spam: false, issuerControl: true });
+    assert.equal(permanentDelegateCount([null] as never), 0);
+    for (const counts of [
+      { delegates: 0, spam: 0, empty: 0, permanentDelegates: "0", partial: false },
+      { delegates: 0, spam: 0, empty: 0, permanentDelegates: 0, partial: 0 },
+      { delegates: 0.5, spam: 0, empty: 0, permanentDelegates: 0, partial: false },
+    ]) assert.equal(gradeWallet(counts as never).title, "Partly Checked", JSON.stringify(counts));
+  });
+  it("bad counts invent no deduction, but never read clean", () => {
+    const r = gradeWallet({ delegates: -2, spam: Number.NaN, empty: 0 });
+    assert.equal(r.score, 100);
+    assert.equal(r.grade, "A");
+    assert.equal(r.title, "Partly Checked");
   });
   it("maps grade boundaries exactly", () => {
     assert.equal(gradeFor(95), "A+");
@@ -157,7 +189,7 @@ describe("parse + classify", () => {
       { pubkey: "acc5", mint: "mintUnknown", amount: "1000000" },
     ]),
     "token",
-  );
+  )!;
   const mints = new Map<string, MintInfo>([
     ["mintGood", { symbol: "GOOD", name: "Good", hasMetadata: true, priced: true, known: false }],
     ["mintGood2", { symbol: "OK", name: "Okay", hasMetadata: true, priced: false, known: false }],
@@ -178,6 +210,45 @@ describe("parse + classify", () => {
     assert.ok(spam.every((s) => Math.abs((s.rentSol ?? 0) - 0.00203928) < 1e-12));
     const unknown = classifyAccounts(accounts.map((a) => a.pubkey === "acc4" ? { ...a, lamports: 0 } : a), mints);
     assert.equal(unknown.spam.find((s) => s.account === "acc4")!.rentSol, undefined);
+  });
+});
+
+describe("malformed successful RPC shapes", () => {
+  it("token accounts: missing, non-array or malformed rows are unread, not dropped or zero", () => {
+    const valid = () => structuredClone(rpcAccounts([{ pubkey: "a", mint: "m", amount: "5000000", delegate: "d", delegated: "1000000" }])) as any;
+    assert.equal(parseXrayTokenAccounts(valid(), "token")?.[0]?.delegatedAmount, 1);
+    assert.deepEqual(parseXrayTokenAccounts({ result: { value: [] } }, "token"), []);
+    const bad: unknown[] = [null, {}, { result: [] }, { result: { value: {} } }, { result: { value: [null] } }];
+    const mutations = [
+      (r: any) => { delete r.result.value[0].account.data.parsed.info.tokenAmount; },
+      (r: any) => { r.result.value[0].account.data.parsed.info.tokenAmount.amount = 5; },
+      (r: any) => { r.result.value[0].account.data.parsed.info.tokenAmount.amount = "5.0"; },
+      (r: any) => { r.result.value[0].account.data.parsed.info.tokenAmount.uiAmount = 0; },
+      (r: any) => { r.result.value[0].account.data.parsed.info.delegate = 7; },
+      (r: any) => { delete r.result.value[0].account.data.parsed.info.delegatedAmount; },
+      (r: any) => { delete r.result.value[0].account.data.parsed.info.delegate; },
+      (r: any) => { r.result.value[0].account.lamports = "2039280"; },
+      (r: any) => { r.result.value.push(structuredClone(r.result.value[0])); },
+      (r: any) => { r.result.value.push({ pubkey: "hidden", account: {} }); },
+    ];
+    for (const mutate of mutations) { const r = valid(); mutate(r); bad.push(r); }
+    for (const rpc of bad) assert.equal(parseXrayTokenAccounts(rpc, "token"), null, JSON.stringify(rpc));
+  });
+  it("permanent delegates: coverage and extension shape must be exact", () => {
+    const mint = (extensions: unknown) => ({ result: { value: [{ data: { parsed: { type: "mint", info: { extensions } } } }] } });
+    assert.equal(parsePermanentDelegates(mint([{ extension: "permanentDelegate", state: { delegate: "issuer" } }]), ["m"])?.get("m"), "issuer");
+    assert.equal(parsePermanentDelegates(mint([]), ["m"])?.size, 0);
+    assert.equal(parsePermanentDelegates(mint([{ extension: "permanentDelegate", state: { delegate: null } }]), ["m"])?.size, 0);
+    const bad = [
+      {}, { result: { value: {} } }, { result: { value: [] } }, { result: { value: [null] } },
+      { result: { value: [{ data: { parsed: { info: {} } } }] } },
+      mint({}), mint([null]), mint([{ extension: 1 }]), mint([{ extension: "unparseableExtension" }]),
+      mint([{ extension: "permanentDelegate" }]),
+      mint([{ extension: "permanentDelegate", state: {} }]),
+      mint([{ extension: "permanentDelegate", state: { delegate: 0 } }]),
+      mint([{ extension: "permanentDelegate", state: { delegate: "x" } }, { extension: "permanentDelegate", state: { delegate: null } }]),
+    ];
+    for (const rpc of bad) assert.equal(parsePermanentDelegates(rpc, ["m"]), null, JSON.stringify(rpc));
   });
 });
 

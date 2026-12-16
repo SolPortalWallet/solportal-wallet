@@ -13,8 +13,8 @@ function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => { const img = new Image(); img.onload = () => resolve(img); img.onerror = () => resolve(null); img.src = src; });
 }
 export async function renderShareCard(report: XrayReport & { score: XrayScore }): Promise<Blob> {
-  const counts = { delegates: report.delegates.length, spam: report.spam.length, empty: report.empty.length,
-    rentLamports: Math.max(0, Math.round(report.emptyRentSol * 1e9)),
+  const counts = { delegates: Array.isArray(report.delegates) ? report.delegates.length : Number.NaN, spam: Array.isArray(report.spam) ? report.spam.length : Number.NaN, empty: Array.isArray(report.empty) ? report.empty.length : Number.NaN,
+    rentLamports: typeof report.emptyRentSol === "number" && Number.isFinite(report.emptyRentSol) && report.emptyRentSol >= 0 ? Math.round(report.emptyRentSol * 1e9) : Number.NaN,
     permanentDelegates: permanentDelegateCount(report.permanentDelegates), partial: xraySafetyPartial(report) };
   const m = cardModel(counts);
   const [dragon, medal] = await Promise.all([

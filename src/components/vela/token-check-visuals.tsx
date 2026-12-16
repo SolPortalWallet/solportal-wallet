@@ -412,7 +412,7 @@ export function TokenCheckVisuals({
                 </span>
               </div>
               <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.source === "recent-trades" && flow.volume24hUsd !== null ? ` Separate 24h scope: credited pools traded ${usdShort(flow.volume24hUsd)}${flow.buys24h !== null && flow.sells24h !== null ? ` (${flow.buys24h.toLocaleString("en-US")} buys / ${flow.sells24h.toLocaleString("en-US")} sells)` : ""}.` : ""}</p>
-              {flow.source !== "recent-trades" || result.data.trades?.source === "pool" ? (biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null) : null}
+              {biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null}
             </>
           ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
@@ -456,12 +456,14 @@ export function TokenCheckVisuals({
         </Section>
       </div> : null}
 
-      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No pool liquidity retained after the reserve filter." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of depth retained after the reserve filter across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? (pools.unverifiedItems.length ? "No credited pool depth. CoinGecko-reported unverified pools are shown separately below and never counted." : "No credited pool depth.") : `Biggest credited pool is ${pctText(pools.biggestSharePct)} of CoinGecko-reported credited depth across ${pools.creditedPoolCount} credited pool${pools.creditedPoolCount === 1 ? "" : "s"}. Reserves are CoinGecko-reported, not read on-chain by Token Check.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
-            {pools.items.map(({ pool, liquidityUsd, sharePct, credited }) => {
-              /* Sized against the biggest pool, not the absolute share, so a 60/30/10 split
-                 actually looks like one. The floor keeps the smallest coin readable. */
+            {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
+              /* Credited pools only, sized against the biggest credited pool, not the
+                 absolute share, so a 60/30/10 split actually looks like one. The floor
+                 keeps the smallest coin readable. Unverified pools get no coin, bar or
+                 share at all (separate list below). */
               const relative = biggestPoolUsd > 0 ? liquidityUsd / biggestPoolUsd : 0;
               const size = 38 + Math.sqrt(relative) * 44;
               const initials = (pool.dex ?? pool.name).split(/[^a-zA-Z0-9]+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "S";
@@ -477,16 +479,36 @@ export function TokenCheckVisuals({
                       <span className="block h-full rounded-full bg-gradient-to-r from-[#b8893a] to-[#f6dea2]" style={{ width: `${clampPct(relative * 100)}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">{pctText(sharePct)}{credited ? "" : " · unverified"}</span></span>
+                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">{pctText(sharePct)} of credited</span></span>
                 </li>
               );
             })}
           </ul>
-        ) : <p className="text-sm text-muted">Pool depth is unknown.</p>}
+        ) : <p className="text-sm text-muted">{pools.unverifiedItems.length ? "No credited pool depth, so there is no share or bar to draw." : "Pool depth is unknown."}</p>}
+        {pools.unverifiedItems.length ? (
+          <div className="mt-4 border-t border-accent/10 pt-3">
+            <h4 className="tc-eyebrow">Unverified reported pools — not counted</h4>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-pretty text-muted">
+              CoinGecko reports {pools.unverifiedUsd !== null ? usdShort(pools.unverifiedUsd) : "depth"} across {pools.unverifiedPoolCount} pool{pools.unverifiedPoolCount === 1 ? "" : "s"} whose other side is not a known or listed coin. No share, no bar, and none of it is in the verdict, the headline or the exit estimate.
+            </p>
+            <ul className="mt-1 grid gap-x-9 lg:grid-cols-2">
+              {pools.unverifiedItems.map(({ pool, liquidityUsd }) => (
+                <li key={pool.address} className="flex min-w-0 items-center gap-3 border-t border-accent/10 py-2.5 opacity-75">
+                  <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-muted/70" />
+                  <span className="min-w-0 flex-1">
+                    <TcExt href={geckoPoolUrl(pool.address)} className={`block truncate text-sm font-semibold ${TC_LINK}`} label={`${pool.name} pool on GeckoTerminal`}>{pool.dex ?? pool.name}</TcExt>
+                    <span className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[11px] text-muted">{pool.name}</span><TcCopy value={pool.address} label="pool address" /></span>
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">unverified · not counted</span></span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {pools.excludedPools ? (
           <p className="tc-stat mt-3 px-3.5 py-2.5 text-[11px] leading-snug text-pretty text-muted">
             <span aria-hidden className="mr-1.5 inline-block size-1.5 rotate-45 bg-accent/80 align-middle" />
-            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the identity or reserve filter (missing or wrong mint, invalid pool address, missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve). Unverified pools are shown but never counted as proved depth.
+            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the identity or reserve filter (missing or wrong mint, invalid pool address, missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve). Unverified pools are shown separately and never counted as credited depth.
           </p>
         ) : null}
       </Section> : null}

@@ -45,16 +45,7 @@ export function buildWrapped(report: XrayReport, now = Date.now()): Wrapped {
   const y = report.stats.year ?? { year, txs: 0, activeDays: 0, busiestMonth: null, capped: false };
   const plus = y.capped ? "+" : "";
   const most = report.stats.mostTraded;
-  const recorded = report.safetyUnchecked;
-  const unchecked = {
-    ...(recorded && typeof recorded.spam === "boolean" && typeof recorded.issuerControl === "boolean"
-      ? recorded
-      : recorded
-        ? { spam: true, issuerControl: true } // malformed flags fail closed
-        : xraySafetyUnchecked(report)),
-    // No permanent-delegate rows recorded at all is an unrecorded issuer check, not a proven zero.
-    ...(Array.isArray(report.permanentDelegates) ? {} : { issuerControl: true }),
-  };
+  const unchecked = xraySafetyUnchecked(report); // absent/malformed flags or issuer rows fail closed there
   // Re-graded from the report's own rows, so a report graded before the caps (or inconsistently)
   // can't read Spotless here either. No score on the report still means no grade.
   const shown = report.score
@@ -112,7 +103,7 @@ export function buildWrapped(report: XrayReport, now = Date.now()): Wrapped {
     tiles,
     dustSol: report.emptyRentSol,
     spam: report.spam.length,
-    partial: report.partial,
+    partial: report.partial === true || unchecked.spam || unchecked.issuerControl,
   };
 }
 

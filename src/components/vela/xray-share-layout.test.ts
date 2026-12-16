@@ -21,6 +21,7 @@ import {
 } from "@/components/vela/xray-share-layout";
 import { fallbackCardElement, gradeCardElement } from "@/lib/vela/xray-og.server";
 import { GRADE_TITLES, XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
+import { checkSummaries } from "@/components/vela/xray-shared";
 import type { XrayShareSummary } from "@/lib/vela/xray-share";
 
 const ADDR = "GD5zq8ZLjvPj8DmZ1tUz5MvAgqjWXFkKpRhZqVAbjJ2c";
@@ -226,5 +227,25 @@ describe("x-ray share card layout", () => {
     assert.equal(findingsLine(0), "All 3 safety checks clear");
     assert.equal(findingsLine(3), "3 of 3 checks need a look");
     assert.ok(titleFontSize("Spotless") > titleFontSize("Mostly Safe, Kinda Messy"));
+  });
+
+  it("absent or malformed page/card facts never draw an all-clear", () => {
+    const clean = { delegates: 0, spam: 0, empty: 0, rentLamports: 0, permanentDelegates: 0, partial: false };
+    assert.equal(cardModel(clean).findings, "All 3 safety checks clear");
+    const { permanentDelegates: _pd, ...noPd } = clean;
+    const { partial: _partial, ...noPartial } = clean;
+    for (const bad of [noPd, noPartial, { ...clean, partial: 0 }, { ...clean, permanentDelegates: "0" }, { ...clean, spam: null }, { ...clean, rentLamports: Number.NaN }]) {
+      const m = cardModel(bad as never);
+      assert.equal(m.grade, "A", JSON.stringify(bad));
+      assert.equal(m.title, "Partly Checked");
+      assert.equal(m.findings, "Partly checked — not an all-clear");
+      assert.ok(m.checks.some((c) => !c.ok));
+    }
+    const report = {
+      partial: false, delegates: [], spam: [], empty: [], emptyRentSol: 0,
+      safetyUnchecked: { spam: 0, issuerControl: false }, permanentDelegates: [],
+    };
+    assert.ok(checkSummaries(report as never).every((c) => c.key === "empty" || c.severity === "warn"));
+    assert.ok(!checkSummaries(report as never).some((c) => c.short === "None" && c.key !== "empty"));
   });
 });

@@ -24,7 +24,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
-import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, XRAY_PARTIAL_COPY, displayScore, permanentDelegateCount, permanentDelegateFinding, truncateAddress, xraySafetyPartial, xraySafetyUnchecked, type XrayReport, type XrayScore } from "@/lib/vela/xray";
+import { XRAY_DISCLAIMER, XRAY_FEE_TX_LIMIT, XRAY_PARTIAL_COPY, displayScore, permanentDelegateCount, permanentDelegateFinding, truncateAddress, validPermanentDelegateRows, xraySafetyPartial, xraySafetyUnchecked, type XrayReport, type XrayScore } from "@/lib/vela/xray";
 import { XRAY_SHARE_ORIGIN, shareQuery, shareScanDate, shareUrl, type XrayShareParams } from "@/lib/vela/xray-share";
 import { SEVERITY_COLOR, checkSummaries, fmtSol, type Severity } from "@/components/vela/xray-shared";
 import { renderShareCard } from "@/components/vela/xray-share-card";
@@ -1054,7 +1054,7 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
   };
   const stakeRows = report.stakeAccounts ?? [];
   const tickets = report.unstakeTickets ?? [];
-  const permanent = report.permanentDelegates ?? [];
+  const permanent = validPermanentDelegateRows(report.permanentDelegates) ?? []; // malformed rows already read partly checked above
   const foundSol = (report.withdrawableStakeSol ?? 0) + (report.claimableTicketSol ?? 0);
   const actionable = report.delegates.length > 0 || stakeRows.some((r) => r.withdrawable) || tickets.some((t) => t.claimable);
 

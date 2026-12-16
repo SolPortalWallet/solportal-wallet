@@ -39,7 +39,7 @@ test("Exit Check uses biggest pool and constant-product sell math", () => {
   assert.ok(Math.abs(exit.priceDropPct - 17.3554) < 0.001);
   assert.equal(estimatedExit(0, 500), null);
   const v = buildVerdict(data({ pools: [pool({ liquidityUsd: 90_000 }), pool({ address: A(4), liquidityUsd: 90_000 })] }), NOW);
-  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /biggest credited pool \(known or listed coin on the other side\) has \$90K/);
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.detail, /CoinGecko reports \$90K in the biggest credited pool \(known or listed coin on the other side\); pool reserves are not read on-chain/);
 });
 
 test("missing core data prevents unqualified Looks OK", () => {
@@ -62,7 +62,7 @@ test("FDV and one-pool warnings are careful, listed deep tokens are not silly fa
 });
 
 test("buyers vs sellers prefers named recent sample, then 24h counts", () => {
-  const recent = buyersVsSellers(data({ trades: { source: "pool", count: 30, buys: 10, sells: 20, buyUsd: 1000, sellUsd: 4000, fromMs: NOW - DAY, toMs: NOW } }))!;
+  const recent = buyersVsSellers(data({ trades: { source: "pool", poolAddress: A(1), count: 30, buys: 10, sells: 20, buyUsd: 1000, sellUsd: 4000, fromMs: NOW - DAY, toMs: NOW } }))!;
   assert.equal(recent.source, "recent-trades");
   assert.match(recent.sourceLabel, /Latest 30 trades in the top credited pool \(recent sample, not 24h\)/);
   assert.equal(recent.sellPressure, true);
@@ -72,11 +72,13 @@ test("buyers vs sellers prefers named recent sample, then 24h counts", () => {
   assert.equal(buyersVsSellers(data({ pools: [pool({ buys24h: null, sells24h: null })] })), null);
 });
 
-test("Pool Map sorts real depth and reports concentration", () => {
+test("Pool Map sorts credited depth and reports concentration", () => {
   const map = poolMap(data({ pools: [pool({ address: A(5), liquidityUsd: 10_000 }), pool({ address: A(6), liquidityUsd: 90_000 }), pool({ address: A(7), liquidityUsd: null })] }));
   assert.equal(map.items[0].pool.address, A(6));
   assert.equal(map.biggestSharePct, 90);
-  assert.equal(map.knownPools, 2);
+  assert.equal(map.creditedPoolCount, 2);
+  assert.equal(map.creditedUsd, 100_000);
+  assert.deepEqual(map.unverifiedItems, []);
 });
 
 test("Whale Dump withholds theatrical estimates", () => {
@@ -141,7 +143,7 @@ test("reserve filter keeps deep active and thin known-volume pools, but unsuppor
   assert.ok(tokenCheckCoverage(suspect).missing.includes("pool liquidity"));
   const v = buildVerdict(suspect, NOW);
   assert.notEqual(v.level, "ok");
-  assert.match(v.reasons.find((r) => r.key === "liquidity")!.title, /could not be verified/);
+  assert.match(v.reasons.find((r) => r.key === "liquidity")!.title, /No credited pool depth/);
   assert.equal(trapMap(suspect, NOW).find((x) => x.key === "liquidity")?.status, "unknown");
 });
 
@@ -191,9 +193,12 @@ test("2026-12-13 NBR shape: wash volume cannot vouch for an unlisted CLMM reserv
     trades: { source: "token", count: 300, buys: 187, sells: 113, buyUsd: 29_000, sellUsd: 16_000, fromMs: NOW - 3_600_000, toMs: NOW } });
   assert.match(buildVerdict(d, NOW).reasons.find((x) => x.key === "liquidity")!.detail, /exit is unknown/);
   const flow = buyersVsSellers(d)!;
-  assert.equal(flow.sourceLabel, "Latest 300 trades across all pools (recent sample, not 24h)");
+  // A token-wide sample is not evidence at all: flow falls back to credited 24h counts.
+  assert.equal(flow.source, "24h-pools");
+  assert.equal(flow.sourceLabel, "24h counts across credited pools");
+  assert.deepEqual([flow.buys, flow.sells], [22_000, 20_900]);
   assert.deepEqual([flow.buys24h, flow.sells24h, flow.volume24hUsd], [22_000, 20_900, 9_570_000], "24h scope is credited pools only");
-  assert.match(trapMap(d, NOW).find((x) => x.key === "trading")!.detail, /^24h across credited pools returned · sample: Latest 300 trades across all pools/);
+  assert.equal(trapMap(d, NOW).find((x) => x.key === "trading")!.detail, "24h across credited pools returned");
 });
 
 test("concentrated reserve rules: wash, one-sided, missing identity, real deep, thin", () => {
@@ -226,4 +231,65 @@ test("many thin concentrated spoofs cannot aggregate, unknown venues get no exit
   const excludedTrades = data({ pools: [pool({ poolKind: "concentrated", bothTokensCoinGeckoListed: false, liquidityUsd: 236_000_000, volume24hUsd: 3_000_000 })],
     trades: { source: "token", count: 300, buys: 150, sells: 150, buyUsd: 10_000, sellUsd: 10_000, fromMs: NOW - 3_600_000, toMs: NOW } });
   assert.equal(trapMap(excludedTrades, NOW).find((x) => x.key === "trading")?.status, "unknown");
+});
+
+// ---------- 2026-12-16 review blockers 3+4: Pool Map denominator + trades evidence ----------
+
+test("Pool Map: a $500K paper pool alone gets no share, bar item or headline", () => {
+  const paper = pool({ address: A(90), name: "TOK / USDC", counterpartyMint: A(91), counterpartyCoinGeckoListed: false,
+    liquidityUsd: 500_000, volume24hUsd: 1_001, buys24h: 20, sells24h: 18 });
+  const map = poolMap(data({ pools: [paper] }));
+  assert.deepEqual(map.items, [], "nothing for the view to draw a coin or bar from");
+  assert.equal(map.creditedUsd, null);
+  assert.equal(map.biggestSharePct, null, "never 100% of depth");
+  assert.equal(map.creditedPoolCount, 0);
+  assert.equal(map.unverifiedUsd, 500_000);
+  assert.deepEqual(map.unverifiedItems.map((x) => [x.pool.address, x.liquidityUsd, x.sharePct, x.credited]), [[A(90), 500_000, null, false]]);
+  const liquidity = trapMap(data({ pools: [paper] }), NOW).find((x) => x.key === "liquidity")!;
+  assert.equal(liquidity.headline, "No credited depth");
+  assert.match(liquidity.detail, /CoinGecko reports \$500K/);
+  assert.doesNotMatch(liquidity.detail, /proved depth/);
+});
+
+test("Pool Map: credited shares use a credited-only denominator, paper stays separate", () => {
+  const credited = [pool({ address: A(92), liquidityUsd: 90_000 }), pool({ address: A(93), liquidityUsd: 10_000 })];
+  const paper = pool({ address: A(94), name: "TOK / USDC", counterpartyMint: A(91), liquidityUsd: 500_000, volume24hUsd: 50_000 });
+  const clean = poolMap(data({ pools: credited }));
+  const mixed = poolMap(data({ pools: [paper, ...credited] }));
+  assert.deepEqual(mixed.items.map((x) => [x.pool.address, x.sharePct]), [[A(92), 90], [A(93), 10]], "the bigger paper pool neither heads the map nor shrinks a share");
+  assert.deepEqual([mixed.creditedUsd, mixed.biggestSharePct, mixed.creditedPoolCount], [clean.creditedUsd, clean.biggestSharePct, clean.creditedPoolCount], "valid credited pools unchanged");
+  assert.deepEqual([mixed.unverifiedUsd, mixed.unverifiedPoolCount, mixed.unverifiedItems[0].sharePct], [500_000, 1, null]);
+});
+
+test("trades evidence: token-wide wash buys cannot hide credited selling, or create a warning", () => {
+  const wash = { source: "token" as const, count: 300, buys: 290, sells: 10, buyUsd: 500_000, sellUsd: 1_000, fromMs: NOW - 3_600_000, toMs: NOW };
+  // Credited 24h selling stands; flow never shows the wash needle.
+  const selling = data({ pools: [pool({ buys24h: 40, sells24h: 80 })], trades: wash });
+  assert.ok(buildVerdict(selling, NOW).reasons.some((r) => r.key === "pressure" && /More sells than buys/.test(r.title)));
+  const flow = buyersVsSellers(selling)!;
+  assert.deepEqual([flow.source, flow.buys, flow.sells, flow.sellPressure], ["24h-pools", 40, 80, true]);
+  assert.equal(trapMap(selling, NOW).find((x) => x.key === "trading")?.status, "caution");
+  // The same unfiltered feed pointed the other way cannot invent Heavy selling either.
+  const fake = data({ trades: { ...wash, buys: 10, sells: 290, buyUsd: 1_000, sellUsd: 500_000 } });
+  assert.ok(!buildVerdict(fake, NOW).reasons.some((r) => r.key === "pressure"));
+  assert.equal(buyersVsSellers(fake)?.source, "24h-pools");
+  // Unbound, other-pool and unverified-pool samples are refused the same way.
+  const paper = pool({ address: A(95), counterpartyMint: A(91), liquidityUsd: 500_000, volume24hUsd: 50_000 });
+  const heavy = { source: "pool" as const, count: 30, buys: 10, sells: 20, buyUsd: 1_000, sellUsd: 10_000, fromMs: NOW - 3_600_000, toMs: NOW };
+  for (const trades of [heavy, { ...heavy, poolAddress: A(96) }, { ...heavy, poolAddress: A(95) }]) {
+    const d = data({ pools: [pool(), paper], trades });
+    assert.ok(!buildVerdict(d, NOW).reasons.some((r) => r.key === "pressure"), "poolAddress" in trades ? trades.poolAddress : "unbound");
+    assert.equal(buyersVsSellers(d)?.source, "24h-pools");
+  }
+});
+
+test("trades evidence: exact top credited pool still warns, and a balanced one is unchanged", () => {
+  const heavy = data({ trades: { source: "pool", poolAddress: A(1), count: 30, buys: 10, sells: 20, buyUsd: 1_000, sellUsd: 10_000, fromMs: NOW - 3_600_000, toMs: NOW } });
+  const v = buildVerdict(heavy, NOW);
+  assert.equal(v.level, "careful");
+  assert.ok(v.reasons.some((r) => r.key === "pressure" && r.title === "Heavy selling in recent trades" && /top credited pool/.test(r.detail)));
+  assert.deepEqual([buyersVsSellers(heavy)?.source, buyersVsSellers(heavy)?.sellPressure], ["recent-trades", true]);
+  const balanced = data({ trades: { source: "pool", poolAddress: A(1), count: 30, buys: 16, sells: 14, buyUsd: 5_000, sellUsd: 4_500, fromMs: NOW - 3_600_000, toMs: NOW } });
+  assert.equal(buildVerdict(balanced, NOW).level, "ok", "valid credited token unchanged");
+  assert.equal(buyersVsSellers(balanced)?.sourceLabel, "Latest 30 trades in the top credited pool (recent sample, not 24h)");
 });

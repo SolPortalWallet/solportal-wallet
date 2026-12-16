@@ -60,8 +60,14 @@ export type TokenCheckMintCheck = {
 };
 
 export type TokenCheckTrades = {
-  /** "token" = trades across all pools (paid plans); "pool" = trades in the token's top pool. */
+  /**
+   * "pool" = trades fetched from one exact pool (see `poolAddress`). "token" is the
+   * legacy token-wide shape only: unknown pools can be in it, so it is never verdict
+   * or flow evidence and the loader no longer fetches it.
+   */
   source: "token" | "pool";
+  /** Exact pool the trades were fetched from. Missing is never credited evidence. */
+  poolAddress?: string;
   count: number;
   buys: number;
   sells: number;
@@ -348,6 +354,20 @@ export function creditedPools(pools: TokenCheckPool[]): TokenCheckPool[] {
   return crediblePoolSelection(pools).credible.filter(isCreditedTokenCheckPool);
 }
 
+/**
+ * The only recent-trades sample that may drive a verdict, Trap Map or flow display:
+ * trades fetched from the exact top credited pool. A token-wide sample is refused
+ * outright — even filtering its `pool_address` rows could not fix it, because that
+ * feed is one capped page across every pool, so wash trades in an unknown pool can
+ * dilute the dollars or crowd the credited pool's sells out of the page entirely.
+ * An unbound or other-pool sample is refused the same way.
+ */
+export function topCreditedPoolTrades(d: TokenCheckData): TokenCheckTrades | null {
+  const trades = d.trades;
+  if (!trades || trades.source !== "pool" || !trades.poolAddress) return null;
+  return biggestPool(creditedPools(d.pools))?.address === trades.poolAddress ? trades : null;
+}
+
 export function totalLiquidity(pools: TokenCheckPool[]): number | null {
   const values = crediblePoolSelection(pools).credible.map((p) => p.liquidityUsd).filter((v): v is number => v !== null && Number.isFinite(v) && v > 0);
   return values.length ? values.reduce((a, b) => a + b, 0) : null;
@@ -493,7 +513,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
   const pools = retained.filter(isCreditedTokenCheckPool);
   const unverified = retained.filter((x) => !isCreditedTokenCheckPool(x));
   const unverifiedUsd = totalLiquidity(unverified);
-  const unverifiedText = unverifiedUsd !== null ? ` Another ${usdShort(unverifiedUsd)} is reported, but the other side of ${unverified.length === 1 ? "that pool" : "those pools"} is not a known or listed coin, so we do not count it as proved depth.` : "";
+  const unverifiedText = unverifiedUsd !== null ? ` Another ${usdShort(unverifiedUsd)} is reported, but the other side of ${unverified.length === 1 ? "that pool" : "those pools"} is not a known or listed coin, so we do not count it as credited depth.` : "";
   const liq = totalLiquidity(pools);
   const biggest = biggestPool(pools);
   const excludedText = excludedPools.length ? ` Excluded ${excludedPools.length} pool reserve${excludedPools.length === 1 ? "" : "s"} that failed the identity or reserve filter (missing or wrong mint, invalid pool address, missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve).` : "";
@@ -503,7 +523,8 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     const simple = biggestSimplePool(pools);
     const move = simple?.liquidityUsd ? estimatedPriceMovePct(simple.liquidityUsd) : null;
     const moveText = move === null ? null : move >= 1000 ? "more than 10×" : `about ${pctText(move)}`;
-    const poolText = `The biggest credited pool (known or listed coin on the other side) has ${usdShort(biggest.liquidityUsd)}`;
+    // Reserves are CoinGecko-reported figures, not balances Token Check read on-chain.
+    const poolText = `CoinGecko reports ${usdShort(biggest.liquidityUsd)} in the biggest credited pool (known or listed coin on the other side); pool reserves are not read on-chain by Token Check`;
     const exitText = simple?.liquidityUsd
       ? `Exit Check below uses the biggest simple pool (${usdShort(simple.liquidityUsd)}), not every pool added together.`
       : "No known simple pool was retained, and a concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown.";
@@ -516,7 +537,7 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
     }
     const share = (biggest.liquidityUsd / liq) * 100;
     if (share >= ONE_POOL_WARN_PCT && liq < 500_000 && !(listed && liq >= DEEP_LISTED_USD)) {
-      add("one-pool", "warn", `${pctText(share)} of liquidity is in one pool`, "If that pool dries up or its price breaks, there is little credited depth elsewhere.");
+      add("one-pool", "warn", `${pctText(share)} of credited liquidity is in one pool`, "If that pool dries up or its price breaks, there is little credited depth elsewhere.");
     }
     if (!listed && d.fdvUsd !== null && d.fdvUsd > 0 && liq < DEEP_LISTED_USD) {
       const ratio = d.fdvUsd / liq;
@@ -530,9 +551,9 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
       }
     }
   } else if (unverifiedUsd !== null) {
-    add("liquidity", "warn", "Liquidity is reported, but not proved", `Liquidity is reported (${usdShort(unverifiedUsd)}), but the other side of the main pool is not a known or listed coin, so we do not count it as proved depth.${excludedText} Token Check will not use it for an exit estimate or an unqualified verdict.`);
+    add("liquidity", "warn", "Liquidity is reported, but not credited", `CoinGecko reports liquidity (${usdShort(unverifiedUsd)}), but the other side of the main pool is not a known or listed coin, so we do not count it as credited depth. Pool reserves are CoinGecko-reported, not read on-chain by Token Check.${excludedText} Token Check will not use it for an exit estimate or an unqualified verdict.`);
   } else if (excludedPools.length) {
-    add("liquidity", "warn", "Pool depth could not be verified", `CoinGecko returned pools, but none passed the identity and reserve filters.${excludedText} Token Check will not use them for an exit estimate.`);
+    add("liquidity", "warn", "No credited pool depth", `CoinGecko returned pools, but none passed the identity and reserve filters.${excludedText} Token Check will not use them for an exit estimate.`);
   }
 
   // Mint / freeze authority, read from the Solana mint account by RPC (never
@@ -601,13 +622,18 @@ export function buildVerdict(d: TokenCheckData, now = Date.now()): TokenCheckVer
       "More sells than buys in the last 24h",
       `${sells.toLocaleString("en-US")} sells vs ${buys.toLocaleString("en-US")} buys. More people are getting out than getting in.`,
     );
-  } else if (pressureMatters && d.trades && d.trades.count >= 20 && d.trades.sellUsd > d.trades.buyUsd * 2 && d.trades.sellUsd > 1_000) {
-    add(
-      "pressure",
-      "warn",
-      "Heavy selling in recent trades",
-      `In the latest ${d.trades.count} trades, ${usdShort(d.trades.sellUsd)} was sold vs ${usdShort(d.trades.buyUsd)} bought.`,
-    );
+  } else if (pressureMatters) {
+    // Exact top credited pool only (see topCreditedPoolTrades): a token-wide sample
+    // can neither create this warning nor wash it away.
+    const poolTrades = topCreditedPoolTrades(d);
+    if (poolTrades && poolTrades.count >= 20 && poolTrades.sellUsd > poolTrades.buyUsd * 2 && poolTrades.sellUsd > 1_000) {
+      add(
+        "pressure",
+        "warn",
+        "Heavy selling in recent trades",
+        `In the latest ${poolTrades.count} trades in the top credited pool, ${usdShort(poolTrades.sellUsd)} was sold vs ${usdShort(poolTrades.buyUsd)} bought.`,
+      );
+    }
   }
 
   const change = biggest?.priceChange24hPct ?? null;

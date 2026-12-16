@@ -56,7 +56,7 @@ test("missing data and long names stay honest and inside X length", () => {
 test("share headline matches the gated verdict: unverified depth is not credited liquidity", () => {
   const r = result();
   r.data = { ...r.data, pools: [{ ...r.data.pools[0], counterpartyMint: base58Encode(new Uint8Array(32).fill(70)), counterpartyCoinGeckoListed: false, liquidityUsd: 500_000 }] };
-  r.verdict = { level: "careful", label: "Be careful", summary: "Some warning signs.", reasons: [{ key: "liquidity", severity: "warn", title: "Liquidity is reported, but not proved", detail: "" }] };
+  r.verdict = { level: "careful", label: "Be careful", summary: "Some warning signs.", reasons: [{ key: "liquidity", severity: "warn", title: "Liquidity is reported, but not credited", detail: "" }] };
   const text = tokenCheckXText(r);
   assert.match(text, /Token Check: Be careful/);
   assert.match(text, /Credited liquidity unknown/);

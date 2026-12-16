@@ -6,8 +6,14 @@
  *   GET /onchain/networks/solana/tokens/{mint}/info          security + holders (all plans)
  *   GET /onchain/networks/solana/tokens/{mint}/pools         top pools: liquidity, age, 24h volume, buys/sells (all plans)
  *   GET /onchain/networks/solana/tokens/{mint}/top_holders   largest holders (Analyst plan and above)
- *   GET /onchain/networks/solana/tokens/{mint}/trades        trades across all pools (Analyst plan and above)
- *   GET /onchain/networks/solana/pools/{pool}/trades         trades in the top pool (all plans; used when token trades aren't available)
+ *   GET /onchain/networks/solana/pools/{pool}/trades         trades in the exact top credited pool (all plans)
+ *
+ * The paid token-wide trades endpoint (/tokens/{mint}/trades) is deliberately NOT
+ * used. Its rows do carry `pool_address`, but it returns one capped page (300 by
+ * default, 300 max) across every pool, so wash trades in an unknown pool could
+ * dilute credited selling or crowd the credited pool's sells out of the page
+ * before any filtering ran. An unknown pool cannot flood the pool endpoint;
+ * wash trades inside the credited pool itself remain a known limit.
  *
  * Auth (server-only; never exposed to the client):
  *   COINGECKO_API_PLAN=pro → https://pro-api.coingecko.com/api/v3 with x-cg-pro-api-key
@@ -367,8 +373,13 @@ export function parseTopHolders(body: unknown): TokenCheckHolder[] {
     .slice(0, 10);
 }
 
-/** Buy/sell split by which side of each trade our mint is on (works for pool and token trade feeds). */
-export function parseTrades(body: unknown, mint: string, source: TokenCheckTrades["source"]): TokenCheckTrades | null {
+/**
+ * Buy/sell split by which side of each trade our mint is on. A row must name the
+ * exact mint on exactly one side — `kind` never substitutes for identity — and
+ * when a row names a `pool_address` it must be the exact pool that was asked for.
+ * Non-positive volumes count as zero dollars, never as an offset.
+ */
+export function parseTrades(body: unknown, mint: string, source: TokenCheckTrades["source"], poolAddress?: string): TokenCheckTrades | null {
   const items = arr(obj(body).data);
   if (!items.length) return null;
   let buys = 0;
@@ -380,8 +391,12 @@ export function parseTrades(body: unknown, mint: string, source: TokenCheckTrade
   for (const item of items) {
     const a = obj(obj(item).attributes);
     if (a.is_anomalous === true) continue;
-    const usd = num(a.volume_in_usd) ?? 0;
-    const isBuy = a.to_token_address === mint ? true : a.from_token_address === mint ? false : a.kind === "buy";
+    if (poolAddress && typeof a.pool_address === "string" && a.pool_address !== poolAddress) continue;
+    const isBuy = a.to_token_address === mint && a.from_token_address !== mint;
+    const isSell = a.from_token_address === mint && a.to_token_address !== mint;
+    if (!isBuy && !isSell) continue;
+    const volume = num(a.volume_in_usd);
+    const usd = volume !== null && volume > 0 ? volume : 0;
     if (isBuy) {
       buys += 1;
       buyUsd += usd;
@@ -395,7 +410,8 @@ export function parseTrades(body: unknown, mint: string, source: TokenCheckTrade
       toMs = toMs === null ? t : Math.max(toMs, t);
     }
   }
-  return { source, count: buys + sells, buys, sells, buyUsd, sellUsd, fromMs, toMs };
+  if (buys + sells === 0) return null;
+  return { source, ...(poolAddress ? { poolAddress } : {}), count: buys + sells, buys, sells, buyUsd, sellUsd, fromMs, toMs };
 }
 
 // ---------- loader ----------
@@ -480,12 +496,11 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   const mintRpc =
     deps.mintRpc ??
     ((m: string) => heliusRpc("getAccountInfo", [m, { encoding: "jsonParsed", commitment: "confirmed" }], TOKEN_CHECK_UPSTREAM_TIMEOUT_MS));
-  const [info, pools, holders, tokenTrades, mintAccount] = await Promise.all([
+  const [info, pools, holders, mintAccount] = await Promise.all([
     settle(get(`${token}/info`, cfg.headers)),
     settle(get(`${token}/pools?page=1&include=dex,base_token,quote_token`, cfg.headers)),
-    // Analyst-plan endpoints: only asked for on the pro base so demo keys don't spend calls on 401s.
+    // Analyst-plan endpoint: only asked for on the pro base so demo keys don't spend calls on 401s.
     paid ? settle(get(`${token}/top_holders?holders=10`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
-    paid ? settle(get(`${token}/trades`, cfg.headers)) : Promise.resolve<Settled<unknown>>({ ok: false, status: 403 }),
     // The mint account itself, on the shared budgeted Helius RPC (see header).
     settle(mintRpc(mint)),
   ]);
@@ -510,12 +525,13 @@ async function fetchTokenCheck(mint: string, deps: TokenCheckDeps, now: () => nu
   else if (paid) notes.push(gatedNote("Top holders list", holders.status, cfg.plan));
 
   let trades: TokenCheckTrades | null = null;
-  if (tokenTrades.ok) trades = parseTrades(tokenTrades.value, mint, "token");
-  else if (biggestPool(creditedPools(parsedPools.pools))?.address) {
-    // All plans: latest trades in the biggest credited pool, never an
-    // excluded or unverified pool and never just upstream row order.
-    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(biggestPool(creditedPools(parsedPools.pools))!.address)}/trades`, cfg.headers));
-    if (poolTrades.ok) trades = parseTrades(poolTrades.value, mint, "pool");
+  const topPool = biggestPool(creditedPools(parsedPools.pools));
+  if (topPool?.address) {
+    // Every plan, paid included: latest trades in the exact biggest credited
+    // pool, never the token-wide feed (see the header), never an excluded or
+    // unverified pool and never just upstream row order.
+    const poolTrades = await settle(get(`${base}/pools/${encodeURIComponent(topPool.address)}/trades`, cfg.headers));
+    if (poolTrades.ok) trades = parseTrades(poolTrades.value, mint, "pool", topPool.address);
     else notes.push(gatedNote("Recent trades", poolTrades.status, cfg.plan));
   }
 

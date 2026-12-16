@@ -509,6 +509,52 @@ describe("verdict honesty (D-N1)", () => {
     assert.equal(report.score?.grade, "A");
   });
 
+  it("malformed successful token-account answers are ungraded, never an empty clean wallet", async () => {
+    for (const legacy of [{ result: [] }, { result: { value: {} } }, { result: { value: [{ pubkey: "hidden", account: {} }] } }]) {
+      const report = await reportOf(mockDeps(cleanHandlers({
+        getTokenAccountsByOwner: (params) => (params as [string, { programId: string }])[1].programId === TOKEN_PROGRAM_ID ? legacy : tokenList([]),
+      })));
+      assert.equal(report.kind, "incomplete", JSON.stringify(legacy));
+      assert.equal(report.score, null);
+      assert.equal(report.partial, true);
+    }
+  });
+
+  it("DAS non-array, malformed rows and priced coverage gaps are partly checked", async () => {
+    const priced = async (part: string[]) => part.map((mint) => ({ mint, priceUsd: 1, change24hPct: null }));
+    for (const getAssetBatch of [
+      () => ({ result: {} }),
+      () => ({ result: [{ id: MINT_A, content: "fine" }] }),
+      () => ({ result: [{ id: MINT_A }] }),
+      () => ({ result: [{ id: MINT_A, content: { metadata: { name: 1 } } }] }),
+      () => ({ result: [] }), // omitted, but Jupiter prices it: still not fully checked
+      () => ({ result: [null] }),
+    ]) {
+      const report = await reportOf(mockDeps(cleanHandlers({ getAssetBatch }), priced));
+      assert.equal(report.safetyUnchecked?.spam, true, report.notes.join(" | "));
+      assert.equal(report.partial, true);
+      assert.equal(report.spam.length, 0);
+      assert.equal(report.score?.grade, "A");
+      assert.equal(report.score?.title, "Partly Checked");
+    }
+  });
+
+  it("missing or malformed Token-2022 extensions are unchecked issuer control", async () => {
+    for (const value of [
+      [{ data: { parsed: { info: {} } } }],
+      [parsedMint({} as never)],
+      [parsedMint([{ extension: "permanentDelegate", state: {} }])],
+      [parsedMint([{ extension: "permanentDelegate", state: { delegate: 0 } }])],
+    ]) {
+      const report = await reportOf(mockDeps(t22Handlers(() => ({ result: { value } }))));
+      assert.equal(report.safetyUnchecked?.issuerControl, true, JSON.stringify(value));
+      assert.equal(report.score?.grade, "A");
+      assert.equal(report.score?.title, "Partly Checked");
+    }
+    const clean = await reportOf(mockDeps(t22Handlers(() => ({ result: { value: [parsedMint()] } }))));
+    assert.equal(clean.score?.grade, "A+", "a valid empty extension list still earns Spotless");
+  });
+
   it("a stake-only failure stays partial in the notes but is not a safety check", async () => {
     const report = await reportOf(mockDeps(cleanHandlers({
       getProgramAccounts: () => ({ error: { code: -32010, message: "busy" } }),

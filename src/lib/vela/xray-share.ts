@@ -5,7 +5,7 @@
  * signing and verification live in xray-share.server.ts.
  */
 import { isSolanaAddress } from "@/lib/vela/address";
-import { GRADE_TITLES, gradeWallet, permanentDelegateCount, xraySafetyPartial, xrayTitle, type XrayGrade, type XrayReport } from "@/lib/vela/xray";
+import { GRADE_TITLES, capSpotless, gradeWallet, isXrayCount, permanentDelegateCount, xraySafetyPartial, xrayTitle, type XrayGrade, type XrayReport } from "@/lib/vela/xray";
 
 export type XrayShareSummary = {
   address: string;
@@ -37,7 +37,11 @@ const MAX_GENERATED_AT = 4_102_444_800_000; // 2100-01-01
 
 /** Null when the report has no grade (a never-used address, or a scan that couldn't finish): no share card. */
 export function summaryFromReport(report: XrayReport): XrayShareSummary | null {
-  if (!report.score || report.kind !== "wallet") return null;
+  if (!report?.score || report.kind !== "wallet") return null;
+  // Malformed safety flags/issuer rows become partial below; malformed row lists or dates get no card at all.
+  if (!Array.isArray(report.delegates) || !Array.isArray(report.spam) || !Array.isArray(report.empty)) return null;
+  if (typeof report.emptyRentSol !== "number" || !Number.isFinite(report.emptyRentSol) || report.emptyRentSol < 0) return null;
+  if (!isXrayCount(report.generatedAt) || report.generatedAt === 0 || report.generatedAt > MAX_GENERATED_AT) return null;
   const counts = {
     delegates: report.delegates.length,
     spam: report.spam.length,
@@ -82,7 +86,9 @@ export function summaryToParams(s: XrayShareSummary): XrayShareParams {
 
 /** "Scanned 2026-12-16" (UTC), or the honest legacy wording when the link carried no date. */
 export function shareScanDate(s: Pick<XrayShareSummary, "generatedAt" | "legacy">): string {
-  return s.generatedAt > 0 ? `Scanned ${new Date(s.generatedAt).toISOString().slice(0, 10)}` : "Older scan · date not recorded";
+  return isXrayCount(s?.generatedAt) && s.generatedAt > 0 && s.generatedAt <= MAX_GENERATED_AT
+    ? `Scanned ${new Date(s.generatedAt).toISOString().slice(0, 10)}`
+    : "Older scan · date not recorded";
 }
 
 function int(value: string | undefined, max: number): number | null {
@@ -175,21 +181,33 @@ export function shareUrl(params: XrayShareParams): string {
   return `${XRAY_SHARE_ORIGIN}/xray${query ? `?${query}&v=${SHARE_CARD_VERSION}` : ""}`;
 }
 
+/** Display limits for a summary: absent/malformed partial or issuer facts are unknown and cap A+. */
+function shownLimits(s: Partial<Pick<XrayShareSummary, "grade" | "partial" | "permanentDelegates">>, countsUnknown = false) {
+  const permanentDelegates = isXrayCount(s?.permanentDelegates) ? s.permanentDelegates : 0;
+  const partial = countsUnknown || typeof s?.partial !== "boolean" || !isXrayCount(s?.permanentDelegates) || s.partial;
+  const base = s?.grade && s.grade in GRADE_TITLES ? s.grade : "A";
+  return { grade: capSpotless(base, (partial ? 1 : 0) + (permanentDelegates ? 1 : 0)), partial, permanentDelegates };
+}
+
 /** Link-preview title: the grade, its limits, then an invitation to check your own. Low grades show the score too. */
 export function shareOgTitle(s: Pick<XrayShareSummary, "grade" | "score"> & Partial<Pick<XrayShareSummary, "partial" | "permanentDelegates">>): string {
-  const limit = s.partial ? " (partly checked)" : s.permanentDelegates ? " (issuer control found)" : "";
-  if (s.grade === "A+" || s.grade === "A") return `This wallet scored ${s.grade}${limit} on SolPortal X-ray. What's yours?`;
-  const ask = s.grade === "B" || s.grade === "C" ? "What's yours?" : "Would yours pass?";
-  return `This wallet scored ${s.grade} (${s.score}/100)${limit} on SolPortal X-ray. ${ask}`;
+  const scoreValid = isXrayCount(s?.score) && s.score <= 100;
+  const { grade, partial, permanentDelegates } = shownLimits(s, !scoreValid);
+  const limit = partial ? " (partly checked)" : permanentDelegates ? " (issuer control found)" : "";
+  if (grade === "A+" || grade === "A") return `This wallet scored ${grade}${limit} on SolPortal X-ray. What's yours?`;
+  const ask = grade === "B" || grade === "C" ? "What's yours?" : "Would yours pass?";
+  return `This wallet scored ${grade} (${scoreValid ? s.score : "—"}/100)${limit} on SolPortal X-ray. ${ask}`;
 }
 
 export function shareOgDescription(s: XrayShareSummary): string {
+  const countsUnknown = !isXrayCount(s?.delegates) || !isXrayCount(s?.spam) || !isXrayCount(s?.empty) || !isXrayCount(s?.rentLamports);
+  const { grade, partial: isPartial, permanentDelegates } = shownLimits(s, countsUnknown);
   const parts = [
-    s.delegates ? `${s.delegates} risky delegate${s.delegates === 1 ? "" : "s"}` : "no risky delegates",
-    ...(s.permanentDelegates ? [`issuer control on ${s.permanentDelegates} token${s.permanentDelegates === 1 ? "" : "s"}`] : []),
-    s.spam ? `${s.spam} spam token${s.spam === 1 ? "" : "s"}` : s.partial ? "spam partly checked" : "no spam",
-    s.empty ? `${s.empty} empty account${s.empty === 1 ? "" : "s"}` : "no empty accounts",
+    !isXrayCount(s?.delegates) ? "delegates partly checked" : s.delegates ? `${s.delegates} risky delegate${s.delegates === 1 ? "" : "s"}` : "no risky delegates",
+    ...(permanentDelegates ? [`issuer control on ${permanentDelegates} token${permanentDelegates === 1 ? "" : "s"}`] : []),
+    !isXrayCount(s?.spam) ? "spam partly checked" : s.spam ? `${s.spam} spam token${s.spam === 1 ? "" : "s"}` : isPartial ? "spam partly checked" : "no spam",
+    !isXrayCount(s?.empty) ? "empty accounts partly checked" : s.empty ? `${s.empty} empty account${s.empty === 1 ? "" : "s"}` : "no empty accounts",
   ];
-  const partial = s.partial ? " Partly checked — some token details could not be read, so this is not an all-clear." : "";
-  return `${xrayTitle(s.grade, s)}: ${parts.join(", ")}.${partial} ${shareScanDate(s)}. X-ray any Solana wallet free.`;
+  const partial = isPartial ? " Partly checked — some token details could not be read, so this is not an all-clear." : "";
+  return `${xrayTitle(grade, { partial: isPartial, permanentDelegates })}: ${parts.join(", ")}.${partial} ${shareScanDate(s)}. X-ray any Solana wallet free.`;
 }
