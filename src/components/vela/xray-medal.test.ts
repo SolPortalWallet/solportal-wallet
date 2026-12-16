@@ -8,6 +8,8 @@ import {
   MEDAL_CY,
   arcPath,
   checkSegments,
+  medalGradeColor,
+  medalTarget,
   ringPoint,
 } from "@/components/vela/xray-medal";
 
@@ -38,4 +40,26 @@ test("ring geometry sits on the medal centre", () => {
     Math.abs(top.x - MEDAL_CX) < 1e-6 && Math.abs(top.y - (MEDAL_CY - CHECK_RING_R)) < 1e-6,
   );
   assert.match(arcPath(200, 300), /^M [\d.]+ [\d.]+ A /);
+});
+
+test("coin tone: gold for A/B, low grades never softened, unknown stays brand gold", () => {
+  assert.equal(medalGradeColor("A+"), "#f6dea2");
+  assert.equal(medalGradeColor("A"), "#e8c37c");
+  assert.equal(medalGradeColor("B"), "#e0b86a");
+  assert.equal(medalGradeColor("C"), "#f0a34e");
+  assert.equal(medalGradeColor("D"), "#ff8a4a");
+  assert.equal(medalGradeColor("F"), "#ff6b4a");
+  assert.equal(medalGradeColor("?"), "#e0b86a");
+  for (const g of ["A+", "A", "B", "C", "D", "F"]) assert.notEqual(medalGradeColor(g), "#14f195", g);
+});
+
+test("medal target is the exact real score inside the printed 0-100", () => {
+  assert.equal(medalTarget(100), 100);
+  assert.equal(medalTarget(95), 95);
+  assert.equal(medalTarget(25), 25);
+  assert.equal(medalTarget(0), 0);
+  assert.equal(medalTarget(87.6), 88);
+  assert.equal(medalTarget(140), 100);
+  assert.equal(medalTarget(-5), 0);
+  assert.equal(medalTarget(Number.NaN), 0);
 });
