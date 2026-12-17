@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SolPortal — Solana Wallet, Cleanup & X-ray",
   "short_name": "SolPortal",
-  "version": "0.2.8",
+  "version": "0.2.9",
   "description": "Solana wallet with cleanup built in. Burn spam tokens, reclaim locked SOL, and X-ray your wallet. Keys stay on your device.",
   "minimum_chrome_version": "111",
   "icons": {
