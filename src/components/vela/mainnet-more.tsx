@@ -43,6 +43,7 @@ import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
 import { MainnetSwapConfirm } from "@/components/vela/mainnet-swap-confirm";
 import { ChangePasswordCard, RevealSecretCard } from "@/components/vela/mainnet-reveal";
 import { useTelegramMode, useVisibility } from "@/lib/telegram/mode";
+import { claimLinksMainnetEnabled } from "@/lib/vela/claim-flags";
 import { TelegramFaceIdCard } from "@/components/vela/telegram-faceid";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 
@@ -663,7 +664,7 @@ export function MainnetSecurityPage() {
           <li>• Every transaction is simulated first: you see the exact SOL and token changes before you swipe.</li>
           <li>• Requests that hand over token accounts, change an owner or approve a delegate are flagged as danger.</li>
           <li>• Sites on the scam-domain list are blocked from signing on Mainnet.</li>
-          <li>• Beta limits: sends {MAINNET_SEND_CAP_SOL} SOL, swaps {MAINNET_SWAP_CAP_SOL} SOL, cross-chain {MAINNET_SEND_CAP_SOL} SOL, staking {MAINNET_BETA_CAP_SOL} SOL, site approvals {MAINNET_DAPP_CAP_SOL} SOL and claim links {MAINNET_BETA_CAP_SOL} SOL (claim links are devnet only for now).</li>
+          <li>• Beta limits: sends {MAINNET_SEND_CAP_SOL} SOL, swaps {MAINNET_SWAP_CAP_SOL} SOL, cross-chain {MAINNET_SEND_CAP_SOL} SOL, staking {MAINNET_BETA_CAP_SOL} SOL, site approvals {MAINNET_DAPP_CAP_SOL} SOL and claim links {MAINNET_BETA_CAP_SOL} SOL of value ({claimLinksMainnetEnabled() ? "claim links are in beta" : "claim links are devnet only for now"}).</li>
         </ul>
       </div>
 

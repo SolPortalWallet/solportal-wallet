@@ -9,16 +9,22 @@
  * path: unlocked SolPortal wallet, 0.5 SOL of value per link, simulation before signing, and the
  * funding guard in claim-link.ts re-checks the exact bytes before the key signs. The link secret stays in this tab's memory and,
  * sealed, in this device's storage. It is never sent to a server.
+ *
+ * The bearer URL is never rendered — no text, attribute, toast, Share sheet or reveal. The
+ * ready card is sealed (amount, network, handle) and every claim copy path is sensitive
+ * (copy-fallback.tsx). A saved-links store that cannot be read pauses creation before any
+ * funding, with the raw bytes preserved; a new record is funding-pending until its funding
+ * transaction is confirmed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { Copy, Droplets, Link2, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { GhostButton, PrimaryButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
-import { capSolPriceUsd } from "@/lib/vela/market";
+import { capPriceFresh, capSolPriceUsd } from "@/lib/vela/market";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
@@ -34,6 +40,7 @@ import {
   decodeClaimFragment,
   formatRaw,
   fundPlan,
+  fundingReview,
   newClaimSeed,
   parseAmountRaw,
   tokenDecimals,
@@ -44,7 +51,7 @@ import {
 } from "@/lib/vela/claim-link";
 import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
-import { addClaimLink, markTakenBack, readClaimLinks, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
+import { addClaimLink, assertClaimStoreWritable, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
@@ -70,6 +77,10 @@ async function devnetLib() {
 async function connFor(network: ClaimNetwork): Promise<Connection> {
   assertClaimNetworkAllowed(network);
   return network === "mainnet" ? (await loadMainnet()).mainnetConnection() : (await devnetLib()).devnetConnection();
+}
+
+function solFromLamports(lamports: number | bigint): string {
+  return formatRaw(BigInt(lamports), 9);
 }
 
 function explorer(network: ClaimNetwork, sig: string): string {
@@ -172,9 +183,13 @@ type Review = {
   priority: Priority | null;
   feeLamports: number;
   sim: { ok: true } | { ok: false; error: string };
+  /** The exact cap price this review used, and when its snapshot was taken. Signing re-checks the age. */
+  solPriceUsd: number | null;
+  priceUpdatedAt: number;
 };
 
-type Made = { url: string; handle: string | null; network: ClaimNetwork; signature: string };
+/** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
+type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
 
 export default function ClaimLinksPage() {
   const mainnetOn = claimLinksMainnetEnabled();
@@ -198,6 +213,7 @@ export default function ClaimLinksPage() {
   const [made, setMade] = useState<Made | null>(null);
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
+  const [storeCorrupt, setStoreCorrupt] = useState(false);
   const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
   // Per-link check counter: only the newest check of a link may write its row (a check started
   // before funding must not overwrite the one started after funding confirmed).
@@ -215,6 +231,15 @@ export default function ClaimLinksPage() {
   const [faucetOn, setFaucetOn] = useState<boolean | null>(null);
   const { copy, copyLater, fallbackUi } = useCopy();
 
+  /** Reads the saved-links store as a state: corrupt is shown and preserved, never read as empty. */
+  const loadLinks = useCallback((): ClaimLinkRecord[] => {
+    const state = readClaimLinksState(localStorage);
+    setStoreCorrupt(state.kind === "corrupt");
+    const records = state.kind === "corrupt" ? [] : state.records;
+    setLinks(records);
+    return records;
+  }, []);
+
   useEffect(() => {
     let live = true;
     void devnetLib().then((d) => {
@@ -224,11 +249,11 @@ export default function ClaimLinksPage() {
       setDevnetReady(true);
       void d.faucetEnabled().then((on) => live && setFaucetOn(on));
     });
-    setLinks(readClaimLinks(localStorage));
+    loadLinks();
     return () => {
       live = false;
     };
-  }, []);
+  }, [loadLinks]);
 
   /** Applies one balance read. SOL arriving hides the faucet steps. */
   const applyBalance = useCallback((r: BalanceRead, opts: { initial?: boolean } = {}) => {
@@ -375,6 +400,7 @@ export default function ClaimLinksPage() {
         read: async () => readClaimHoldings(await connFor(r.network), r.network, r.claimAddress, mainnetOn),
         createdAt: r.createdAt,
         takenBack: r.takenBack,
+        funding: r.funding,
       });
       put(result);
     },
@@ -393,10 +419,10 @@ export default function ClaimLinksPage() {
     if (!fundingIds) return;
     const t = setTimeout(() => {
       const ids = new Set(fundingIds.split(","));
-      for (const r of readClaimLinks(localStorage)) if (ids.has(r.id)) void checkLink(r);
+      for (const r of loadLinks()) if (ids.has(r.id)) void checkLink(r);
     }, FUNDING_RECHECK_MS);
     return () => clearTimeout(t);
-  }, [fundingIds, checkLink]);
+  }, [fundingIds, checkLink, loadLinks]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
@@ -412,7 +438,11 @@ export default function ClaimLinksPage() {
     setBusy("review");
     setError(null);
     try {
+      // Before anything else: a store that cannot be read refuses creation, never after money moves.
+      assertClaimStoreWritable(localStorage);
       assertClaimNetworkAllowed(network, mainnetOn);
+      const solPriceUsd = solPrice;
+      const priceUpdatedAt = market.updatedAt;
       const seed = newClaimSeed();
       const claimAddress = claimKeypair(seed).publicKey.toBase58();
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw });
@@ -425,7 +455,7 @@ export default function ClaimLinksPage() {
       }
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
-      checkFundInstructions(tx.instructions, plan, solPrice);
+      checkFundInstructions(tx.instructions, plan, solPriceUsd);
       let sim: Review["sim"];
       try {
         const res = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
@@ -433,14 +463,16 @@ export default function ClaimLinksPage() {
       } catch (e) {
         sim = { ok: false, error: `Couldn't simulate: ${await mainnetErrText(e)}` };
       }
-      let feeLamports = 5_000;
+      // Fallback if the fee read fails: base fee plus the priority fee already in the plan,
+      // so the review total never understates what the sender pays.
+      let feeLamports = 5_000 + (priority ? Math.ceil((priority.units * priority.microLamports) / 1_000_000) : 0);
       try {
         const fee = await conn.getFeeForMessage(tx.compileMessage(), "confirmed");
         if (typeof fee.value === "number") feeLamports = fee.value;
       } catch {
-        /* base fee shown */
+        /* base plus planned priority fee shown */
       }
-      setReview({ plan, seed, priority, feeLamports, sim });
+      setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt });
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {
@@ -454,7 +486,11 @@ export default function ClaimLinksPage() {
     setError(null);
     const { plan, seed, priority } = review;
     try {
+      assertClaimStoreWritable(localStorage);
       assertClaimNetworkAllowed(plan.network, mainnetOn);
+      // A review priced on an old snapshot never signs: fresh review, or nothing.
+      if (plan.network === "mainnet" && plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
+        throw new Error("The SOL price behind this review is too old. Nothing was sent — go back and review again.");
       const fragment = encodeClaimFragment({ network: plan.network, seed }, mainnetOn);
       // Claim links carry no referral code unless referral links are on.
       const ref = referralsOn ? (readWalletRef()?.code ?? null) : null;
@@ -471,10 +507,11 @@ export default function ClaimLinksPage() {
         claimAddress: plan.claimAddress,
         ref,
         takenBack: false,
+        funding: "pending",
         secret: await sealSecret(plan.network, fragment),
       };
       addClaimLink(localStorage, rec);
-      setLinks(readClaimLinks(localStorage));
+      loadLinks();
 
       const conn = await connFor(plan.network);
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
@@ -483,22 +520,29 @@ export default function ClaimLinksPage() {
       if (plan.network === "mainnet") {
         const m: Mainnet = await loadMainnet();
         const vtx = new VersionedTransaction(tx.compileMessage());
-        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, solPrice));
+        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
       } else {
         const d = await devnetLib();
         const kp = d.loadKeypair();
         if (!kp || kp.publicKey.toBase58() !== plan.from) throw new Error("Devnet wallet changed. Nothing was sent.");
-        checkFundInstructions(tx.instructions, plan, solPrice);
+        checkFundInstructions(tx.instructions, plan, review.solPriceUsd);
         tx.sign(kp);
         signature = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
         await d.confirmDevnet(signature);
       }
-      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), handle: rec.handle, network: plan.network, signature });
+      // Only a confirmed funding marks the record confirmed; a send error above stays pending,
+      // because landing can be ambiguous. A failed mark never hides the link just made.
+      try {
+        markFundingConfirmed(localStorage, rec.id);
+      } catch {
+        /* the record stays pending; its row re-reads the chain */
+      }
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
       setReview(null);
       setAmount("");
       setHandle("");
       setNote("");
-      void refreshStatus(readClaimLinks(localStorage));
+      void refreshStatus(loadLinks());
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {
@@ -514,10 +558,10 @@ export default function ClaimLinksPage() {
   function copyLink(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
     if (r.secret.kind === "plain") {
-      void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied");
+      void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
       return;
     }
-    void copyLater(async () => buildClaimUrl(await openSecret(r.secret), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied");
+    void copyLater(async () => buildClaimUrl(await openSecret(r.secret), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
   }
 
   async function takeBack(r: ClaimLinkRecord) {
@@ -539,8 +583,7 @@ export default function ClaimLinksPage() {
         await (await devnetLib()).confirmDevnet(sig);
       }
       markTakenBack(localStorage, r.id);
-      const list = readClaimLinks(localStorage);
-      setLinks(list);
+      loadLinks();
       setToast("Taken back to your wallet");
       void sig;
     } catch (e) {
@@ -551,7 +594,7 @@ export default function ClaimLinksPage() {
   }
 
   const needsUnlock = mainnetOn && network === "mainnet" && !keypair;
-  const decimals = tokenDecimals(token);
+  const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   const setupStep = devnetSetupStep({ hasWallet: Boolean(devnetKp), balanceSol: devnetBalance, balanceError: devnetBalanceError });
   const refreshButtonLabel = refreshing ? "Checking…" : "I've got it, refresh";
   const faucetHelp = faucetHint && devnetKp ? (
@@ -580,9 +623,19 @@ export default function ClaimLinksPage() {
       <div className="px-4">
         <p className="mt-4 text-sm text-pretty text-muted">
           {mainnetOn
-            ? "Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Cash out coming soon."
+            ? "Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean."
             : "Send test SOL or USDC to anyone with a link. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Claim links are devnet-only for now: test tokens with no value."}
         </p>
+
+        {storeCorrupt ? (
+          <div className="mt-4 rounded-card border border-danger/50 bg-surface/90 p-4" role="alert" data-testid="claim-store-corrupt">
+            <p className="text-base font-semibold">Your saved claim links couldn&apos;t be read</p>
+            <p className="mt-1 text-sm text-pretty text-muted">
+              Nothing was deleted or overwritten — what is on this device is being kept exactly as it is. New claim links are paused until this
+              is sorted, so a link can never be funded without being saved first. Contact SolPortal support before clearing any browser data.
+            </p>
+          </div>
+        ) : null}
 
         {mainnetOn ? (
         <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Network">
@@ -612,14 +665,36 @@ export default function ClaimLinksPage() {
         ) : null}
 
         {made ? (
-          <section className="mt-4 rounded-card border border-accent/50 bg-surface/90 p-4">
-            <h2 className="text-base font-semibold">Your claim link is ready</h2>
-            <p className="mt-1 text-sm text-muted">Anyone with this link can claim it. Send it in a private message to {made.handle ?? "the person you mean"}.</p>
-            <p className="mt-3 rounded-control border border-line bg-bg px-3 py-2 font-mono text-xs break-all">{made.url}</p>
-            <div className="mt-3">
-              <GhostButton type="button" className="w-full" onClick={() => void copy(made.url, "Your claim link", "Claim link copied")}>
+          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-sealed-ready">
+            <div className="flex items-start gap-4">
+              <div className="min-w-0 flex-1">
+                <p className={engravedKicker}>Sealed claim link</p>
+                <h2 className="mt-2 text-base font-semibold">Your claim link is ready</h2>
+                <p className="mt-1 text-3xl font-semibold tabular-nums">
+                  {made.amount} {made.token}
+                </p>
+                <p className="mt-1 text-xs text-muted">
+                  {made.network === "mainnet" ? "Solana mainnet · beta" : "Solana devnet · test tokens with no value"}
+                  {made.handle ? ` · for ${made.handle}` : ""}
+                </p>
+              </div>
+              <img
+                src="/more-art/claimlinks.webp"
+                alt=""
+                aria-hidden
+                draggable={false}
+                onError={(e) => (e.currentTarget.style.display = "none")}
+                className="size-16 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
+              />
+            </div>
+            <p className="mt-3 text-sm text-pretty text-muted">
+              Anyone with this link can claim it, so it is never shown on screen. Copy it and send it in a private message to{" "}
+              {made.handle ?? "the person you mean"}.
+            </p>
+            <div className="mt-4">
+              <PrimaryButton type="button" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy link
-              </GhostButton>
+              </PrimaryButton>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
@@ -667,12 +742,26 @@ export default function ClaimLinksPage() {
           <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
             <h2 className="text-base font-semibold">Review</h2>
             <dl className="mt-2 space-y-1 text-sm">
-              <div className="flex justify-between"><dt className="text-muted">Link holds</dt><dd>{formatRaw(review.plan.amountRaw, decimals)} {review.plan.token}</dd></div>
-              <div className="flex justify-between">
-                <dt className="text-muted">Plus SOL for the claim's fees{review.plan.token === "USDC" ? " and token accounts" : ""}</dt>
-                <dd>{formatRaw(BigInt(review.plan.lamports - (review.plan.token === "SOL" ? Number(review.plan.amountRaw) : 0)), 9)} SOL</dd>
-              </div>
-              <div className="flex justify-between"><dt className="text-muted">Network fee</dt><dd>{formatRaw(BigInt(review.feeLamports), 9)} SOL</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
+              {reviewTotals ? (
+                <>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">SOL placed in the link{review.plan.token === "SOL" ? " (the amount plus the claim's fee reserve)" : " (the claim's fees and accounts)"}</dt>
+                    <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.linkSolLamports)} SOL</dd>
+                  </div>
+                  {BigInt(reviewTotals.claimTokenRentLamports) > 0n ? (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted">Claim token-account rent (recoverable when claimed)</dt>
+                      <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.claimTokenRentLamports)} SOL</dd>
+                    </div>
+                  ) : null}
+                  <div className="flex justify-between gap-3"><dt className="text-muted">Network fee</dt><dd className="tabular-nums">{solFromLamports(reviewTotals.networkFeeLamports)} SOL</dd></div>
+                  <div className="flex justify-between gap-3 border-t border-line/70 pt-2 font-semibold">
+                    <dt>Total SOL from your wallet</dt>
+                    <dd className="tabular-nums">{solFromLamports(reviewTotals.totalSenderSolLamports)} SOL</dd>
+                  </div>
+                </>
+              ) : null}
             </dl>
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             <PrimaryButton type="button" className="mt-3" disabled={!review.sim.ok || busy !== null} onClick={() => void confirm()}>
@@ -727,7 +816,7 @@ export default function ClaimLinksPage() {
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
             <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
-            <PrimaryButton type="button" className="mt-4" disabled={!limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
+            <PrimaryButton type="button" className="mt-4" disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
               {busy === "review" ? "Checking…" : "Review"}
             </PrimaryButton>
           </section>
@@ -737,7 +826,9 @@ export default function ClaimLinksPage() {
         <section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">My claim links</h2>
           {links.length === 0 ? (
-            <p className="rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">Links you make show up here, on this device.</p>
+            <p className="rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">
+              {storeCorrupt ? "Saved links can't be shown until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
+            </p>
           ) : (
             <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
               {links.map((r) => {

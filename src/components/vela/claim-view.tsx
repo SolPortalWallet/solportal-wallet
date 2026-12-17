@@ -15,14 +15,24 @@
  *
  * Devnet-only for now: a mainnet link (c1m…) is refused before any RPC call unless
  * VITE_CLAIM_LINKS_MAINNET=true (claim-flags.ts); claim-client.ts refuses it again in code.
+ *
+ * Where mainnet is offered, the holdings may be read and shown first, but the current
+ * Terms/18+ clickwrap (the one ack in terms-ack.ts) stands before connecting, pasting a
+ * destination, the create-wallet door and claiming — and connectTo, the paste handler and
+ * claimTo assert it in code too, so screen state cannot wave a receiver through. Devnet is
+ * never prompted. The sweep is prepared against the exact holdings shown; if they changed,
+ * nothing signs and the fresh amount is shown for a new tap.
  */
 import { useEffect, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import type { Wallet } from "@wallet-standard/base";
-import { BrandBadge, GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { BrandBadge, GhostButton, PrimaryButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { assertExternalTerms } from "@/lib/vela/terms-ack";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { CLAIM_DEVNET_ONLY_MESSAGE, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
-import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
+import { CLAIM_DEVNET_ONLY_MESSAGE, claimDust, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, formatRaw, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { checkPastedDestination, prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
   WALLET_DOWNLOAD_URLS,
@@ -43,6 +53,7 @@ type Phase =
   | { kind: "invalid" }
   | { kind: "blocked" }
   | { kind: "ready"; holdings: ClaimHoldings }
+  | { kind: "dust"; holdings: ClaimHoldings }
   | { kind: "empty" }
   | { kind: "done"; signature: string; to: string }
   | { kind: "error"; message: string };
@@ -60,6 +71,25 @@ function validAddress(v: string): boolean {
   }
 }
 
+/** Mainnet receiver choke point: the exact current Terms/18+ ack, in code. Devnet never prompts. */
+function assertClaimTerms(network: ClaimNetwork): void {
+  if (network === "mainnet") assertExternalTerms();
+}
+
+/** Owned claim art, still and decorative. If it fails to load the text card stands on its own. */
+function ClaimArt() {
+  return (
+    <img
+      src="/more-art/claimlinks.webp"
+      alt=""
+      aria-hidden
+      draggable={false}
+      onError={(e) => (e.currentTarget.style.display = "none")}
+      className="size-16 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
+    />
+  );
+}
+
 export function ClaimView() {
   const secretRef = useRef<ClaimSecret | null>(null);
   const [network, setNetwork] = useState<ClaimNetwork>("devnet");
@@ -72,6 +102,10 @@ export function ClaimView() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [connecting, setConnecting] = useState<ClaimWalletName | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const terms = useExternalTerms();
+  // A pasted off-curve address (a smart wallet can be one): warned about, never blocked outright.
+  const [offCurvePaste, setOffCurvePaste] = useState<string | null>(null);
+  const [pasteBusy, setPasteBusy] = useState(false);
 
   async function readMine(net: ClaimNetwork) {
     try {
@@ -90,7 +124,8 @@ export function ClaimView() {
   async function load(secret: ClaimSecret) {
     try {
       const h = await readClaimHoldings(await connFor(secret.network), secret.network, claimKeypair(secret.seed).publicKey.toBase58());
-      setPhase(claimSummary(h) ? { kind: "ready", holdings: h } : { kind: "empty" });
+      // Dust first: too little to pay its own fee is never "ready" and never falsely empty.
+      setPhase(claimDust(h) ? { kind: "dust", holdings: h } : claimSummary(h) ? { kind: "ready", holdings: h } : { kind: "empty" });
     } catch (e) {
       setPhase({ kind: "error", message: await mainnetErrText(e) });
     }
@@ -119,6 +154,11 @@ export function ClaimView() {
   async function connectTo(name: ClaimWalletName) {
     if (busy || connecting) return;
     setErr(null);
+    try {
+      assertClaimTerms(network);
+    } catch (e) {
+      return setErr(e instanceof Error ? e.message : "Accept the current Terms of Service first.");
+    }
     const installed = wallets[name];
     if (installed) {
       setConnecting(name);
@@ -153,15 +193,50 @@ export function ClaimView() {
     if (prev?.wallet) void disconnectQuietly(prev.wallet);
   }
 
+  /**
+   * A pasted destination is checked before it is accepted: canonical, not the claim account
+   * itself, not a token account (claim-client refuses those), and an off-curve address gets
+   * a plain warning with a deliberate second tap rather than a block.
+   */
+  async function acceptPastedAddress() {
+    const secret = secretRef.current;
+    const address = other.trim();
+    if (!secret || busy || pasteBusy || !validAddress(address)) return;
+    setErr(null);
+    try {
+      assertClaimTerms(secret.network);
+    } catch (e) {
+      return setErr(e instanceof Error ? e.message : "Accept the current Terms of Service first.");
+    }
+    setPasteBusy(true);
+    try {
+      const claimAddress = claimKeypair(secret.seed).publicKey.toBase58();
+      const { offCurve } = await checkPastedDestination(await connFor(secret.network), address, claimAddress);
+      if (offCurve) setOffCurvePaste(address);
+      else setDest({ address, label: "this address", source: "paste", wallet: null });
+    } catch (e) {
+      setErr(await mainnetErrText(e));
+    } finally {
+      setPasteBusy(false);
+    }
+  }
+
   async function claimTo(to: string) {
     const secret = secretRef.current;
     if (!secret || busy) return;
     if (!claimNetworkAllowed(secret.network)) return setErr(CLAIM_DEVNET_ONLY_MESSAGE);
+    try {
+      assertClaimTerms(secret.network);
+    } catch (e) {
+      return setErr(e instanceof Error ? e.message : "Accept the current Terms of Service first.");
+    }
+    // The exact holdings on screen: preparation refuses if the chain no longer matches them.
+    const expected = phase.kind === "ready" ? phase.holdings : undefined;
     setBusy(true);
     setErr(null);
     try {
       const conn = await connFor(secret.network);
-      const prepared = await prepareSweep(conn, secret.network, secret.seed, to.trim());
+      const prepared = await prepareSweep(conn, secret.network, secret.seed, to.trim(), undefined, expected);
       if (!prepared.sim.ok) throw new Error(prepared.sim.error);
       let signature: string;
       if (secret.network === "mainnet") signature = await (await loadMainnet()).landSigned(prepared.raw, prepared.lastValidBlockHeight);
@@ -171,7 +246,12 @@ export function ClaimView() {
       }
       setPhase({ kind: "done", signature, to: to.trim() });
     } catch (e) {
-      setErr(await mainnetErrText(e));
+      const raw = e instanceof Error ? e.message : "";
+      if (/This link changed/.test(raw)) {
+        // Nothing signed. Show the fresh holdings and make the receiver tap again.
+        await load(secret);
+        setErr("This link changed while you were looking at it. Nothing was sent — check the fresh amount, then claim again.");
+      } else setErr(await mainnetErrText(e));
     } finally {
       setBusy(false);
     }
@@ -198,6 +278,15 @@ export function ClaimView() {
       {phase.kind === "empty" ? (
         <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">This link is empty. It was already claimed, or the sender took it back.</p>
       ) : null}
+      {phase.kind === "dust" ? (
+        <div className="mt-6 rounded-card border border-line bg-surface p-4 text-sm" data-testid="claim-dust">
+          <p className="font-semibold">Too little left to claim</p>
+          <p className="mt-1 text-pretty text-muted">
+            This link holds {formatRaw(BigInt(phase.holdings.lamports), 9)} SOL — too little to pay its own network fee, so there is nothing that
+            can be sent from it.
+          </p>
+        </div>
+      ) : null}
       {phase.kind === "error" ? (
         <div className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">
           <p>{phase.message}</p>
@@ -208,12 +297,32 @@ export function ClaimView() {
       ) : null}
 
       {phase.kind === "ready" && summary ? (
-        <section className="mt-6 rounded-card border border-accent/50 bg-surface p-5">
-          <p className="text-sm text-muted">Someone sent you</p>
-          <p className="mt-1 text-3xl font-semibold tabular-nums">
-            {summary.amount} {summary.token}
-          </p>
-          {dest ? (
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <p className={engravedKicker}>Sealed claim link</p>
+              <p className="mt-2 text-sm text-muted">Someone sent you</p>
+              <p className="mt-1 text-3xl font-semibold tabular-nums">
+                {summary.amount} {summary.token}
+              </p>
+              <p className="mt-1 text-xs text-pretty text-muted">{summary.detail}</p>
+            </div>
+            <ClaimArt />
+          </div>
+          {network === "mainnet" && terms.acked !== true ? (
+            terms.acked === null ? (
+              <p className="mt-5 text-sm text-muted">Checking…</p>
+            ) : (
+              <ExternalTermsGate
+                onAccept={terms.accept}
+                title="Before you claim"
+                body="SolPortal asks once for the current Terms before a mainnet claim link connects a wallet, takes a destination address or claims. Seeing what the link holds stays free."
+                declinedTitle="Nothing claimed"
+                declinedBody="The link still holds what it holds. Review the current Terms whenever you are ready to claim it."
+                saveError="SolPortal couldn't save that on this device. Nothing was claimed."
+              />
+            )
+          ) : dest ? (
             <>
               <div className="mt-5 flex items-center justify-between gap-3 rounded-control border border-line bg-bg px-3 py-2">
                 <div className="min-w-0">
@@ -222,7 +331,7 @@ export function ClaimView() {
                     {shortAddress(dest.address)}
                   </p>
                 </div>
-                <button type="button" className="shrink-0 rounded-control border border-line px-3 py-1.5 text-sm text-fg disabled:opacity-40" disabled={busy} onClick={changeDest}>
+                <button type="button" className="h-11 shrink-0 rounded-control border border-line px-4 text-sm text-fg disabled:opacity-40" disabled={busy} onClick={changeDest}>
                   Change
                 </button>
               </div>
@@ -250,7 +359,7 @@ export function ClaimView() {
                       ? null
                       : "Not installed · get it";
                 return (
-                  <GhostButton key={name} type="button" className="mt-2 w-full justify-between" disabled={busy || connecting !== null} onClick={() => void connectTo(name)}>
+                  <GhostButton key={name} type="button" className="mt-3 w-full justify-between" disabled={busy || connecting !== null} onClick={() => void connectTo(name)}>
                     <span>{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
                     {note ? <span className="text-xs text-muted">{note}</span> : null}
                   </GhostButton>
@@ -269,23 +378,49 @@ export function ClaimView() {
                 </div>
               ) : null}
               <details className="mt-5">
-                <summary className="cursor-pointer text-sm text-muted">Paste another Solana wallet address</summary>
+                <summary className="cursor-pointer py-3 text-sm text-muted">Paste another Solana wallet address</summary>
                 <input
                   value={other}
-                  onChange={(e) => setOther(e.target.value)}
+                  onChange={(e) => {
+                    setOther(e.target.value);
+                    setOffCurvePaste(null);
+                  }}
                   autoComplete="off"
                   spellCheck={false}
                   placeholder="Solana address"
                   className="mt-2 h-11 w-full rounded-control border border-line bg-bg px-3 font-mono text-xs"
                 />
-                <GhostButton
-                  type="button"
-                  className="mt-2"
-                  disabled={busy || !validAddress(other)}
-                  onClick={() => setDest({ address: other.trim(), label: "this address", source: "paste", wallet: null })}
-                >
-                  Use this address
-                </GhostButton>
+                {offCurvePaste ? (
+                  <div className="mt-3 rounded-control border border-[#e0b86a]/45 px-3 py-3" data-testid="claim-off-curve">
+                    <p className="text-sm text-pretty">
+                      This is not a regular wallet address. A smart wallet can look like this, but so can a mistake — funds sent to the wrong
+                      address cannot be brought back.
+                    </p>
+                    <div className="mt-3 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        className="h-11 rounded-control border border-line px-3 text-sm font-semibold"
+                        onClick={() => setOffCurvePaste(null)}
+                      >
+                        Go back
+                      </button>
+                      <button
+                        type="button"
+                        className="h-11 rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]"
+                        onClick={() => {
+                          setDest({ address: offCurvePaste, label: "this address", source: "paste", wallet: null });
+                          setOffCurvePaste(null);
+                        }}
+                      >
+                        Use it anyway
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <GhostButton type="button" className="mt-3" disabled={busy || pasteBusy || !validAddress(other)} onClick={() => void acceptPastedAddress()}>
+                    {pasteBusy ? "Checking address…" : "Use this address"}
+                  </GhostButton>
+                )}
               </details>
             </>
           )}
@@ -294,8 +429,14 @@ export function ClaimView() {
       ) : null}
 
       {phase.kind === "done" ? (
-        <section className="mt-6 rounded-card border border-accent/50 bg-surface p-5">
-          <p className="text-lg font-semibold">Claimed</p>
+        <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <div className="flex items-start gap-4">
+            <div className="min-w-0 flex-1">
+              <p className={engravedKicker}>Sealed claim link</p>
+              <p className="mt-2 text-lg font-semibold">Claimed</p>
+            </div>
+            <ClaimArt />
+          </div>
           <p className="mt-1 text-sm text-muted break-all">Sent to {phase.to}</p>
           <a href={solscan(phase.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">
             View on Solscan
@@ -303,7 +444,6 @@ export function ClaimView() {
           <PrimaryButton type="button" className="mt-4" onClick={() => window.location.assign("/")}>
             Open SolPortal
           </PrimaryButton>
-          <p className="mt-3 text-xs text-muted">Cash out coming soon.</p>
         </section>
       ) : null}
 

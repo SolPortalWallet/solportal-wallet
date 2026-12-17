@@ -18,21 +18,25 @@ import {
   checkFundInstructions,
   checkSweepTx,
   claimKeypair,
+  claimDust,
   claimSummary,
   cleanHandle,
   decodeClaimFragment,
   encodeClaimFragment,
   fundPlan,
+  fundingReview,
+  holdingsChanged,
   newClaimSeed,
   parseAmountRaw,
   sweepSolLamports,
+  type ClaimHoldings,
   type SweepPlan,
 } from "./claim-link.ts";
-import { prepareSweep, readClaimHoldings } from "./claim-client.ts";
+import { checkPastedDestination, parseTokenAccount, prepareSweep, readClaimHoldings } from "./claim-client.ts";
 import { scrubSecrets, stripUrlFragment, takeClaimFragment, CLAIM_FRAGMENT_GUARD_JS } from "./claim-scrub.ts";
 import { clientErrorLine } from "../../routes/api/client-error.ts";
 import { addClaimLink, readClaimLinks, markTakenBack, type ClaimLinkRecord } from "./claim-store.ts";
-import { getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "./spl-lite.ts";
+import { ASSOCIATED_TOKEN_PROGRAM_ID, getAssociatedTokenAddressSync, TOKEN_PROGRAM_ID } from "./spl-lite.ts";
 
 const SENDER = Keypair.generate().publicKey.toBase58();
 const RECEIVER = Keypair.generate().publicKey.toBase58();
@@ -206,8 +210,8 @@ function sweepPlan(over: Partial<SweepPlan> = {}): SweepPlan {
     network: "mainnet",
     claimAddress: claimKeypair(newClaimSeed()).publicKey.toBase58(),
     to: RECEIVER,
-    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false },
-    receiverUsdcAccount: false,
+    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+    receiverAta: { kind: "absent" },
     ...over,
   };
 }
@@ -221,11 +225,11 @@ test("SOL sweep empties the one-time account to exactly 0", () => {
   assert.equal(sweepSolLamports(p) + SWEEP_FEE_LAMPORTS, p.holdings.lamports);
   assert.equal(tx.feePayer?.toBase58(), p.claimAddress);
   assert.doesNotThrow(() => checkSweepTx(tx, p));
-  assert.deepEqual(claimSummary(p.holdings), { token: "SOL", amount: "0.100002" });
+  assert.deepEqual(claimSummary(p.holdings), { token: "SOL", amount: "0.1", detail: "Exactly 0.100002 SOL (100,002,000 lamports) after the network fee." });
 });
 
 test("USDC sweep creates the receiver account when needed, transfers all, closes ours to the receiver", () => {
-  const holdings = { lamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 5_000_000n, usdcAccount: true };
+  const holdings: ClaimHoldings = { lamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "valid", amountRaw: 5_000_000n } };
   const p = sweepPlan({ holdings });
   const tx = buildSweepTx(p, BH, 1);
   const mint = new PublicKey(USDC_MINTS.mainnet);
@@ -240,17 +244,17 @@ test("USDC sweep creates the receiver account when needed, transfers all, closes
   // Rent for the receiver's account came out of the one-time account's SOL.
   assert.equal(sweepSolLamports(p), holdings.lamports - SWEEP_FEE_LAMPORTS - TOKEN_ACCOUNT_RENT_LAMPORTS);
   // Receiver already has a USDC account: everything left goes to them.
-  assert.equal(sweepSolLamports({ ...p, receiverUsdcAccount: true }), holdings.lamports - SWEEP_FEE_LAMPORTS);
-  assert.deepEqual(claimSummary(holdings), { token: "USDC", amount: "5" });
+  assert.equal(sweepSolLamports({ ...p, receiverAta: { kind: "valid", amountRaw: 0n } }), holdings.lamports - SWEEP_FEE_LAMPORTS);
+  assert.deepEqual(claimSummary(holdings), { token: "USDC", amount: "5", detail: "Exactly 5 USDC, plus 0.000764475 SOL in the link before the network fee and any token-account rent." });
 });
 
-test("sweep guard refuses a foreign destination and over-cap SOL on mainnet", () => {
+test("sweep guard refuses a foreign destination; an outside topup over the creation cap still recovers in full", () => {
   const p = sweepPlan();
   const tx = buildSweepTx(p, BH, 1);
   assert.throws(() => checkSweepTx(tx, { ...p, to: SENDER }), /Unexpected destination/);
-  const big = sweepPlan({ holdings: { lamports: CLAIM_CAP_LAMPORTS + 1_000_000, usdcRaw: 0n, usdcAccount: false } });
-  assert.throws(() => checkSweepTx(buildSweepTx(big, BH, 1), big), /beta limit/);
-  assert.doesNotThrow(() => checkSweepTx(buildSweepTx({ ...big, network: "devnet" }, BH, 1), { ...big, network: "devnet" }));
+  // The 0.5 SOL cap governs what SolPortal places in a link, not recovery of the bearer account.
+  const big = sweepPlan({ holdings: { lamports: CLAIM_CAP_LAMPORTS + 1_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(big, BH, 1), big));
   assert.throws(() => buildSweepTx({ ...p, to: p.claimAddress }, BH, 1), /different address/);
 });
 
@@ -382,4 +386,219 @@ test("My claim links: mainnet links must be sealed; the stored list never holds 
   assert.ok(!store.dump().includes(frag));
   markTakenBack(store, "a");
   assert.equal(readClaimLinks(store)[0]!.takenBack, true);
+});
+
+/* ---------------- M3: rent-inclusive USDC cap and review ---------------- */
+
+test("mainnet USDC cap counts USDC + link SOL + claim token rent, exact at the boundary", () => {
+  // At $200/SOL one USDC raw unit is 5 lamports. Overhead SolPortal places: link SOL
+  // (754,475 receiver-rent allowance + 10,000 reserve) + 754,475 claim token rent = 1,518,950,
+  // so 99,696,210 raw lands on the 500,000,000 cap exactly.
+  const at = 99_696_210n;
+  assert.equal(TOKEN_ACCOUNT_RENT_LAMPORTS, 754_475);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: at - 1n, solPriceUsd: 200 }).ok, true);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: at, solPriceUsd: 200 }).ok, true);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: at + 1n, solPriceUsd: 200 }).ok, false);
+  // The old USDC-only check waved this through: $100 of USDC is 0.5 SOL before any rent.
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: 100_000_000n, solPriceUsd: 200 }).ok, false);
+  // A fractional price too: $36.605 at $73.21 is 0.5 SOL of USDC alone, before rent and reserve.
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: 36_605_000n, solPriceUsd: 73.21 }).ok, false);
+});
+
+test("fundingReview itemises link SOL, claim token rent, network fee, and total sender SOL", () => {
+  const claim = claimKeypair(newClaimSeed()).publicKey.toBase58();
+  const usdc = fundPlan({ network: "mainnet", token: "USDC", from: SENDER, claimAddress: claim, amountRaw: 5_000_000n });
+  assert.deepEqual(fundingReview(usdc, 8_000), {
+    linkSolLamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS,
+    claimTokenRentLamports: TOKEN_ACCOUNT_RENT_LAMPORTS,
+    networkFeeLamports: 8_000,
+    totalSenderSolLamports: 2 * TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + 8_000,
+  });
+  const sol = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw: 100_000_000n });
+  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_015_000 });
+  assert.throws(() => fundingReview(sol, Number.NaN), /network fee/);
+});
+
+/* ---------------- M4: ATA identity ---------------- */
+
+function tokenData(mint: PublicKey, owner: PublicKey, amount: bigint, state = 1): Buffer {
+  const d = Buffer.alloc(165);
+  mint.toBuffer().copy(d, 0);
+  owner.toBuffer().copy(d, 32);
+  d.writeBigUInt64LE(amount, 64);
+  d[108] = state;
+  return d;
+}
+
+test("parseTokenAccount: only the Token program's exact account for this mint and owner counts", () => {
+  const mint = new PublicKey(USDC_MINTS.mainnet);
+  const owner = new PublicKey(RECEIVER);
+  const good = tokenData(mint, owner, 5_000_000n);
+  assert.deepEqual(parseTokenAccount(null, mint, owner), { kind: "absent" });
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: good }, mint, owner), { kind: "valid", amountRaw: 5_000_000n });
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(mint, owner, 7n, 2) }, mint, owner), { kind: "frozen", amountRaw: 7n });
+  // Plain dust at the PDA: a system account with lamports and no data is not a USDC account.
+  assert.deepEqual(parseTokenAccount({ owner: SystemProgram.programId, data: Buffer.alloc(0) }, mint, owner), { kind: "unusable", reason: "wrong program" });
+  assert.equal(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: good.subarray(0, 164) }, mint, owner).kind, "unusable");
+  assert.equal(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: Buffer.concat([good, Buffer.alloc(1)]) }, mint, owner).kind, "unusable");
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(new PublicKey(SENDER), owner, 1n) }, mint, owner), { kind: "unusable", reason: "wrong mint" });
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(mint, new PublicKey(SENDER), 1n) }, mint, owner), { kind: "unusable", reason: "wrong owner" });
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(mint, owner, 1n, 0) }, mint, owner), { kind: "unusable", reason: "wrong state" });
+  assert.deepEqual(parseTokenAccount({ owner: TOKEN_PROGRAM_ID, data: tokenData(mint, owner, 1n, 3) }, mint, owner), { kind: "unusable", reason: "wrong state" });
+});
+
+const usdcHoldings = (lamports: number, amountRaw: bigint): ClaimHoldings => ({ lamports, usdcRaw: amountRaw, usdcAccount: true, ata: { kind: "valid", amountRaw } });
+
+test("dusted or unusable claim ATA never blocks the SOL and is never touched; frozen USDC refuses", () => {
+  const dusted = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "unusable", reason: "wrong program" } } });
+  const tx = buildSweepTx(dusted, BH, 1);
+  assert.equal(tx.instructions.length, 3); // compute budget x2 + SOL transfer only
+  assert.doesNotThrow(() => checkSweepTx(tx, dusted));
+  assert.match(claimSummary(dusted.holdings)!.detail, /could not be verified and will not move/);
+  const frozen = sweepPlan({ holdings: { lamports: 764_475, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 5_000_000n } } });
+  assert.throws(() => buildSweepTx(frozen, BH, 1), /frozen/);
+  assert.match(claimSummary(frozen.holdings)!.detail, /frozen/);
+  // A frozen account holding no USDC strands nothing: the SOL still moves, the account untouched.
+  const frozenZero = sweepPlan({ holdings: { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 0n } } });
+  assert.equal(buildSweepTx(frozenZero, BH, 1).instructions.length, 3);
+});
+
+test("receiver ATA: absent creates only when USDC moves, valid is used, unusable or frozen refuses", () => {
+  const p = sweepPlan({ holdings: usdcHoldings(764_475, 5_000_000n) });
+  assert.ok(buildSweepTx(p, BH, 1).instructions.some((ix) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)));
+  const valid = { ...p, receiverAta: { kind: "valid", amountRaw: 1n } as const };
+  const tx = buildSweepTx(valid, BH, 1);
+  assert.ok(!tx.instructions.some((ix) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)));
+  assert.doesNotThrow(() => checkSweepTx(tx, valid));
+  assert.throws(() => buildSweepTx({ ...p, receiverAta: { kind: "unusable", reason: "wrong mint" } }, BH, 1), /can't receive USDC/);
+  assert.throws(() => buildSweepTx({ ...p, receiverAta: { kind: "frozen", amountRaw: 0n } }, BH, 1), /can't receive USDC/);
+});
+
+test("zero-USDC valid claim ATA closes to the receiver with no receiver account and no rent deducted", () => {
+  const p = sweepPlan({ holdings: usdcHoldings(100_010_000, 0n) });
+  assert.equal(sweepSolLamports(p), 100_010_000 - SWEEP_FEE_LAMPORTS);
+  const tx = buildSweepTx(p, BH, 1);
+  assert.deepEqual(tx.instructions.map((ix) => ix.data[0]), [2, 3, 9, 2]);
+  assert.ok(!tx.instructions.some((ix) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)));
+  assert.doesNotThrow(() => checkSweepTx(tx, p));
+});
+
+/* ---------------- M5: exact sweep guard and topups ---------------- */
+
+test("exact sweep guard refuses a mutation of every instruction field that matters", () => {
+  const p = sweepPlan({ holdings: usdcHoldings(764_475 + 50_000_000, 5_000_000n) });
+  const OTHER = Keypair.generate().publicKey;
+  const mutations: Array<[string, (tx: Transaction) => void]> = [
+    ["fee payer", (tx) => void (tx.feePayer = OTHER)],
+    ["compute limit", (tx) => void tx.instructions[0]!.data.writeUInt32LE(60_001, 1)],
+    ["compute price", (tx) => void tx.instructions[1]!.data.writeBigUInt64LE(50_001n, 1)],
+    // A heap-frame request (ComputeBudget 1) wearing the limit's slot is not a compute limit.
+    ["heap frame", (tx) => void (tx.instructions[0]!.data[0] = 1)],
+    ["loaded data size", (tx) => void (tx.instructions[0]!.data[0] = 4)],
+    ["extra instruction", (tx) => void tx.instructions.push(SystemProgram.transfer({ fromPubkey: new PublicKey(p.claimAddress), toPubkey: OTHER, lamports: 1 }))],
+    ["duplicate close", (tx) => void tx.instructions.push(tx.instructions[4]!)],
+    ["missing SOL transfer", (tx) => void tx.instructions.pop()],
+    ["reordered", (tx) => void ([tx.instructions[2], tx.instructions[3]] = [tx.instructions[3]!, tx.instructions[2]!])],
+    ["usdc amount", (tx) => void tx.instructions[3]!.data.writeBigUInt64LE(4_999_999n, 1)],
+    ["usdc decimals", (tx) => void (tx.instructions[3]!.data[9] = 9)],
+    ["sol lamports", (tx) => void tx.instructions[5]!.data.writeBigUInt64LE(tx.instructions[5]!.data.readBigUInt64LE(4) - 1n, 4)],
+    ["foreign program", (tx) => void (tx.instructions[4] = new TransactionInstruction({ programId: OTHER, keys: tx.instructions[4]!.keys, data: tx.instructions[4]!.data }))],
+    ["close flag", (tx) => void (tx.instructions[4]!.keys[1] = { ...tx.instructions[4]!.keys[1]!, isWritable: false })],
+  ];
+  // Every account of the create, USDC transfer, close, and SOL transfer.
+  const shape = buildSweepTx(p, BH, 1);
+  shape.instructions.forEach((ix, i) => ix.keys.forEach((_, j) => mutations.push([`account ${i}.${j}`, (tx) => void (tx.instructions[i]!.keys[j] = { ...tx.instructions[i]!.keys[j]!, pubkey: OTHER })])));
+  for (const [name, mutate] of mutations) {
+    const tx = buildSweepTx(p, BH, 1);
+    mutate(tx);
+    assert.throws(() => checkSweepTx(tx, p), /Nothing was sent/, name);
+  }
+  // The unmutated transaction still passes.
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(p, BH, 1), p));
+});
+
+test("topups sweep in full: SOL, USDC, and both, well over the creation cap", () => {
+  const sol = sweepPlan({ holdings: { lamports: 2_000_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  const solTx = buildSweepTx(sol, BH, 1);
+  assert.equal(Number(solTx.instructions.at(-1)!.data.readBigUInt64LE(4)), 2_000_000_000 - SWEEP_FEE_LAMPORTS);
+  assert.doesNotThrow(() => checkSweepTx(solTx, sol));
+  const both = sweepPlan({ holdings: usdcHoldings(3_000_000_000, 500_000_000n) });
+  const tx = buildSweepTx(both, BH, 1);
+  assert.equal(tx.instructions[3]!.data.readBigUInt64LE(1), 500_000_000n);
+  assert.doesNotThrow(() => checkSweepTx(tx, both));
+  // An inconsistent plan (holdings that disagree with their ATA) never builds.
+  assert.throws(() => buildSweepTx(sweepPlan({ holdings: { lamports: 100_000_000, usdcRaw: 5n, usdcAccount: false, ata: { kind: "absent" } } }), BH, 1), /could not be read/);
+});
+
+/* ---------------- Lows: dust, summary, changed holdings, destination ---------------- */
+
+test("dust at or below the sweep fee is never ready 0 SOL and never empty", () => {
+  const dust: ClaimHoldings = { lamports: SWEEP_FEE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  assert.equal(claimDust(dust), true);
+  assert.equal(claimDust({ ...dust, lamports: 1 }), true);
+  assert.equal(claimSummary(dust), null);
+  assert.equal(claimDust({ ...dust, lamports: 0 }), false); // empty is empty
+  assert.equal(claimDust({ ...dust, lamports: SWEEP_FEE_LAMPORTS + 1 }), false);
+  assert.equal(claimDust(usdcHoldings(1_000, 5_000_000n)), false); // valid USDC is not dust
+  assert.throws(() => buildSweepTx(sweepPlan({ holdings: dust }), BH, 1), /too little/);
+});
+
+test("clean SOL headline only for the known remainder; an arbitrary topup stays exact", () => {
+  const topup: ClaimHoldings = { lamports: 123_456_789, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const s = claimSummary(topup)!;
+  assert.equal(s.amount, "0.123448789");
+  assert.match(s.detail, /Exactly 0\.123448789 SOL \(123,448,789 lamports\)/);
+  const typed: ClaimHoldings = { lamports: 123_400_000 + SWEEP_FEE_RESERVE_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  assert.equal(claimSummary(typed)!.amount, "0.1234");
+  assert.match(claimSummary(typed)!.detail, /123,402,000 lamports/);
+});
+
+test("holdingsChanged sees lamports, USDC, and ATA state", () => {
+  const a = usdcHoldings(764_475, 5_000_000n);
+  assert.equal(holdingsChanged(a, { ...a }), false);
+  assert.equal(holdingsChanged(a, { ...a, lamports: a.lamports + 1 }), true);
+  assert.equal(holdingsChanged(a, usdcHoldings(764_475, 5_000_001n)), true);
+  assert.equal(holdingsChanged(a, { lamports: 764_475, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } }), true);
+  assert.equal(holdingsChanged(a, { ...a, ata: { kind: "frozen", amountRaw: 5_000_000n } }), true);
+});
+
+/** A Connection-like fake over an address -> account map. */
+function fakeRpc(accounts: Map<string, { owner: PublicKey; data: Buffer; lamports: number }>) {
+  return {
+    getMultipleAccountsInfo: async (keys: PublicKey[]) => keys.map((k) => accounts.get(k.toBase58()) ?? null),
+    getLatestBlockhash: async () => ({ blockhash: BH, lastValidBlockHeight: 10 }),
+    getMinimumBalanceForRentExemption: async () => TOKEN_ACCOUNT_RENT_LAMPORTS,
+    simulateTransaction: async () => ({ value: { err: null } }),
+  } as unknown as Parameters<typeof prepareSweep>[0];
+}
+
+test("pasted destination: token account and claim account refused, off-curve reported not blocked", async () => {
+  const mint = new PublicKey(USDC_MINTS.mainnet);
+  const tokenAccount = getAssociatedTokenAddressSync(mint, new PublicKey(RECEIVER), true);
+  const rpc = fakeRpc(new Map([[tokenAccount.toBase58(), { owner: TOKEN_PROGRAM_ID, data: tokenData(mint, new PublicKey(RECEIVER), 1n), lamports: 754_475 }]]));
+  await assert.rejects(checkPastedDestination(rpc, tokenAccount.toBase58(), SENDER), /token account, not a wallet/);
+  await assert.rejects(checkPastedDestination(rpc, SENDER, SENDER), /different address/);
+  await assert.rejects(checkPastedDestination(rpc, "not an address", SENDER), /valid Solana address/);
+  assert.deepEqual(await checkPastedDestination(rpc, RECEIVER, SENDER), { offCurve: false });
+  // An empty PDA (a smart wallet shape) is off-curve but allowed.
+  const pda = getAssociatedTokenAddressSync(mint, new PublicKey(SENDER), true);
+  assert.deepEqual(await checkPastedDestination(rpc, pda.toBase58(), RECEIVER), { offCurve: true });
+});
+
+test("prepareSweep refuses changed holdings and a token-account destination before signing", async () => {
+  const seed = newClaimSeed();
+  const claim = claimKeypair(seed).publicKey.toBase58();
+  const rpc = fakeRpc(new Map([[claim, { owner: SystemProgram.programId, data: Buffer.alloc(0), lamports: 100_010_000 }]]));
+  const seen: ClaimHoldings = { lamports: 100_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const ok = await prepareSweep(rpc, "mainnet", seed, RECEIVER, true, seen);
+  assert.equal(ok.sim.ok, true);
+  await assert.rejects(prepareSweep(rpc, "mainnet", seed, RECEIVER, true, { ...seen, lamports: 90_000_000 }), (e: Error) => e.message.startsWith("This link changed"));
+  await assert.rejects(prepareSweep(rpc, "mainnet", seed, RECEIVER, true, usdcHoldings(100_010_000, 1n)), (e: Error) => e.message.startsWith("This link changed"));
+  const mint = new PublicKey(USDC_MINTS.mainnet);
+  const tokenAccount = getAssociatedTokenAddressSync(mint, new PublicKey(RECEIVER), true);
+  const trapped = fakeRpc(new Map([
+    [claim, { owner: SystemProgram.programId, data: Buffer.alloc(0), lamports: 100_010_000 }],
+    [tokenAccount.toBase58(), { owner: TOKEN_PROGRAM_ID, data: tokenData(mint, new PublicKey(RECEIVER), 1n), lamports: 754_475 }],
+  ]));
+  await assert.rejects(prepareSweep(trapped, "mainnet", seed, tokenAccount.toBase58(), true), /token account, not a wallet/);
 });

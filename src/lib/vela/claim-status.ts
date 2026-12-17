@@ -9,13 +9,15 @@
  *   seconds. Inside FUNDING_GRACE_MS an empty read means "funding not confirmed yet", never "Claimed".
  * - Only the one-time account's PUBLIC address is ever read. Nothing here sees the link secret.
  */
-import { claimStatus, type ClaimHoldings } from "@/lib/vela/claim-link";
+import { claimDust, claimStatus, type ClaimHoldings } from "@/lib/vela/claim-link";
 
 export type ClaimRowStatus =
   | { kind: "checking" }
   | { kind: "blocked" }
   | { kind: "funding" }
   | { kind: "unclaimed" }
+  | { kind: "dust" }
+  | { kind: "funding-not-found" }
   | { kind: "empty" }
   | { kind: "error"; message: string };
 
@@ -48,6 +50,8 @@ export type CheckInput = {
   read: () => Promise<ClaimHoldings>;
   createdAt: number;
   takenBack: boolean;
+  /** New records only; absent on legacy records (see claim-store.ts). */
+  funding?: "pending" | "confirmed";
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   delays?: readonly number[];
@@ -63,9 +67,13 @@ export async function checkClaimLinkStatus(input: CheckInput): Promise<ClaimRowS
   for (let attempt = 0; attempt <= delays.length; attempt++) {
     const more = attempt < delays.length;
     try {
-      const s = claimStatus(await input.read());
-      if (s === "unclaimed") return { kind: "unclaimed" };
-      if (!fresh()) return { kind: "empty" };
+      const holdings = await input.read();
+      if (claimDust(holdings)) return { kind: "dust" };
+      if (claimStatus(holdings) === "unclaimed") return { kind: "unclaimed" };
+      // Past the grace an empty PENDING record means its funding was never found, never "Claimed":
+      // a send error stays pending because landing can be ambiguous. Confirmed and legacy records
+      // keep the old reading.
+      if (!fresh()) return input.funding === "pending" && !input.takenBack ? { kind: "funding-not-found" } : { kind: "empty" };
       lastError = null;
       if (!more) return { kind: "funding" };
     } catch (error) {
@@ -90,6 +98,10 @@ export function claimRowLabel(status: ClaimRowStatus | undefined, takenBack: boo
       return "Confirming funding…";
     case "unclaimed":
       return "Waiting to be claimed";
+    case "dust":
+      return "Too little to pay its network fee";
+    case "funding-not-found":
+      return "Funding not found";
     case "empty":
       return takenBack ? "Taken back" : "Claimed";
     case "error":
@@ -101,8 +113,8 @@ export function claimRowLabel(status: ClaimRowStatus | undefined, takenBack: boo
 export function claimRowActions(status: ClaimRowStatus | undefined): { copy: boolean; takeBack: boolean; retry: boolean } {
   const k = status?.kind;
   return {
-    copy: k === "unclaimed" || k === "funding" || k === "error",
+    copy: k === "unclaimed" || k === "funding" || k === "error" || k === "funding-not-found",
     takeBack: k === "unclaimed" || k === "error",
-    retry: k === "error",
+    retry: k === "error" || k === "dust" || k === "funding-not-found",
   };
 }

@@ -6,7 +6,7 @@ import { MAINNET_TERMS_REFUSAL, TERMS_VERSION, mainnetTermsPrompt, mainnetTermsR
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
 test("Terms bump: existing mainnet and new users prompt, accepted current does not loop, devnet decline is free", () => {
-  assert.equal(TERMS_VERSION, "2026-12-16");
+  assert.equal(TERMS_VERSION, "2026-12-16.1");
   // Background/web collapse old, missing, corrupt and wrong-type acks to false before this rule.
   assert.equal(mainnetTermsPrompt("mainnet", false), true);
   assert.equal(mainnetTermsPrompt("mainnet", true), false);
@@ -36,7 +36,8 @@ test("Terms disclose cross-chain affiliate/partner fees and devnet bearer claim 
   assert.match(t, /Instaswap's fee, network fees, a SolPortal affiliate fee, and a partner fee/);
   assert.match(t, /SolPortal may earn the affiliate fee/);
   assert.doesNotMatch(t, /50\/50|2\.25%|75% of/);
-  assert.match(t, /Claim links are a devnet practice feature unless these terms are updated first/);
+  assert.match(t, /Claim links are devnet practice unless the app expressly offers mainnet claim links; availability is shown in the app and may be unavailable/);
+  assert.doesNotMatch(t, /mainnet claim links are (live|available)/);
   assert.match(t, /bearer link: its URL fragment carries the one-time key, so whoever holds the full link can claim/);
   assert.match(t, /75 GRAM and 50 USDT in total per TON Connect/);
   assert.match(t, /approval cap, which counts the network and priority fee/);
