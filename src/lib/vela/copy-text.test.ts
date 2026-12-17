@@ -165,16 +165,12 @@ test("shareText uses the native share sheet when there is one", async () => {
   assert.equal(await shareText("L", undefined, { share: async () => Promise.reject(new Error("AbortError")) } as Pick<Navigator, "share">), false);
 });
 
-test("Claim links page: no await before a clipboard write or window.open in tap handlers", () => {
+test("Claim links page: copy taps stay synchronous into the iOS-safe helper", () => {
   assert.ok(!/copyText\(/.test(claimPage), "old await-then-copy helper is gone");
   assert.ok(!/navigator\.clipboard/.test(claimPage), "all copies go through the iOS-safe helper");
-  const getTestSol = claimPage.slice(claimPage.indexOf("function getTestSol()"), claimPage.indexOf("async function airdropTo"));
-  assert.ok(getTestSol.length > 0);
-  assert.ok(!/\bawait\b/.test(getTestSol), "getTestSol copies and opens the faucet with no await first");
-  assert.ok(!/^\s*async function getTestSol/m.test(claimPage));
-  assert.ok(getTestSol.indexOf("copy(address") < getTestSol.indexOf("window.open(PUBLIC_FAUCET"));
+  assert.ok(!/getTestSol|PUBLIC_FAUCET/.test(claimPage), "no testnet faucet door");
   const copyLink = claimPage.slice(claimPage.indexOf("function copyLink("), claimPage.indexOf("async function takeBack"));
   assert.ok(!/^\s*async function copyLink/m.test(claimPage));
   assert.match(copyLink, /copyLater\(/, "sealed links copy via a pending ClipboardItem");
-  assert.match(claimPage, /AddressCopyRow/, "the devnet address is shown with its own Copy button");
+  assert.match(claimPage, /claimCopyMessage\(made\.amount, made\.token, made\.url\)/, "X message copies in the tap");
 });

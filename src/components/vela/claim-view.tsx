@@ -314,16 +314,17 @@ export function ClaimView() {
 
       {phase.kind === "ready" && summary ? (
         <section className={`${engravedGoldCard} mt-6 p-5`}>
-          <div className="relative -mx-5 -mt-5 mb-5 overflow-hidden bg-[#100e0a]">
+          <div className="relative -mx-5 -mt-5 mb-5 flex h-44 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(224,184,106,0.34),rgba(64,45,18,0.55)_42%,#100e0a_78%)]">
+            <div aria-hidden className="absolute size-56 rounded-full border border-[#e0b86a]/25" />
+            <div aria-hidden className="absolute size-40 rounded-full border border-[#e0b86a]/35" />
             <img
-              src="/skins/portal-dragon.webp"
+              src="/more-art/claimlinks.webp"
               alt=""
               aria-hidden
               draggable={false}
               onError={(e) => (e.currentTarget.style.display = "none")}
-              className="h-36 w-full object-cover object-[78%_38%] scale-[1.35] origin-[78%_40%]"
+              className="relative size-32 rounded-[26px] border border-[#e0b86a]/60 object-cover shadow-[0_16px_44px_rgba(0,0,0,0.65),0_0_36px_rgba(224,184,106,0.28)]"
             />
-            <div aria-hidden className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,4,3,0.3),rgba(5,4,3,0.18)_45%,#171208_100%)]" />
           </div>
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
@@ -373,45 +374,8 @@ export function ClaimView() {
             <>
               <p className="mt-5 text-sm text-muted">Where should it go?</p>
               {network === "devnet" ? <p className="mt-1 text-xs text-muted">This is devnet test SOL. Your wallet must be set to devnet to see it.</p> : null}
-              {(["SolPortal", "Phantom", "Solflare"] as const).map((name) => {
-                const installed = Boolean(wallets[name]);
-                const note =
-                  name === "SolPortal"
-                    ? installed
-                      ? "Extension"
-                      : mine
-                        ? mine.label
-                        : null
-                    : installed
-                      ? null
-                      : "Not installed · get it";
-                return (
-                  <button
-                    key={name}
-                    type="button"
-                    className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-control px-4 py-2 text-left text-base ${engravedGhostButton}`}
-                    disabled={busy || connecting !== null}
-                    onClick={() => void connectTo(name)}
-                  >
-                    <span className="min-w-0">{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
-                    {note ? <span className="shrink-0 text-right text-xs font-medium text-muted">{note}</span> : null}
-                  </button>
-                );
-              })}
-              {showCreate || !mine ? (
-                <div className="mt-4">
-                  {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
-                  <button type="button" className={stampedPrimary} onClick={() => window.open("/", "_blank", "noopener")}>
-                    Create a SolPortal wallet
-                  </button>
-                  <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
-                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
-                    I made my wallet
-                  </GhostButton>
-                </div>
-              ) : null}
-              <details className="mt-5">
-                <summary className="cursor-pointer py-3 text-sm text-muted">Paste another Solana wallet address</summary>
+              <details className="mt-4" open>
+                <summary className="cursor-pointer py-3 text-sm text-muted">Paste your Solana address</summary>
                 <input
                   value={other}
                   onChange={(e) => {
@@ -455,6 +419,44 @@ export function ClaimView() {
                   </GhostButton>
                 )}
               </details>
+              {showCreate || !mine ? (
+                <div className="mt-4">
+                  {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
+                  <button type="button" className={stampedPrimary} onClick={() => window.open("/", "_blank", "noopener")}>
+                    Create a SolPortal wallet
+                  </button>
+                  <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
+                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
+                    I made my wallet
+                  </GhostButton>
+                </div>
+              ) : null}
+              {(["SolPortal", "Phantom", "Solflare"] as const).map((name) => {
+                const installed = Boolean(wallets[name]);
+                const note =
+                  name === "SolPortal"
+                    ? installed
+                      ? "Extension"
+                      : mine
+                        ? mine.label
+                        : null
+                    : installed
+                      ? null
+                      : "Not installed · get it";
+                return (
+                  <button
+                    key={name}
+                    type="button"
+                    className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-control px-4 py-2 text-left text-base ${engravedGhostButton}`}
+                    disabled={busy || connecting !== null}
+                    onClick={() => void connectTo(name)}
+                  >
+                    <span className="min-w-0">{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
+                    {note ? <span className="shrink-0 text-right text-xs font-medium text-muted">{note}</span> : null}
+                  </button>
+                );
+              })}
+              <p className="mt-3 text-xs text-pretty text-muted">Wallet app not opening? Copy your address and paste it here — no need to leave X.</p>
             </>
           )}
           {err ? <p className="mt-3 text-sm text-danger">{err}</p> : null}

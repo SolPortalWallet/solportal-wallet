@@ -72,7 +72,7 @@ test("every web unlock surface uses the gated shared unlock; decline and devnet 
     "src/components/vela/mainnet-incinerator.tsx", "src/components/vela/mainnet-more.tsx", "src/components/vela/claim-links-page.tsx",
     "src/components/vela/ton-home.tsx", "src/components/vela/ton-send-screen.tsx", "src/components/vela/ton-connect-host.tsx",
   ]) assert.match(read(p), /<MainnetUnlock/, p);
-  assert.match(read("src/components/vela/claim-links-page.tsx"), /needsUnlock = mainnetOn && network === "mainnet"/, "devnet claim links are not trapped");
+  assert.match(read("src/components/vela/claim-links-page.tsx"), /needsUnlock = mainnetOn && !keypair/, "mainnet-only sender unlocks through the gate");
   const core = read("src/lib/vela/mainnet.ts");
   for (const fn of ["unlockWithPassword", "unlockWithFaceIdNow", "unlockWithTelegramFaceIdNow", "migrateActiveWallet", "createFirstWallet", "addMainnetWallet", "changeAppPassword", "recoverWithSecret", "revealActiveSecret"]) {
     const at = core.indexOf(`function ${fn}`);

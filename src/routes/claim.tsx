@@ -4,7 +4,7 @@ import { ClaimView } from "@/components/vela/claim-view";
 import { CLAIM_OG_PATH } from "@/lib/vela/claim-design";
 
 const TITLE = "Claim · SolPortal";
-const DESCRIPTION = "Someone sent you crypto with a SolPortal claim link. Open it to claim.";
+const DESCRIPTION = "Open to claim SOL or USDC. Anyone with the link can claim it.";
 
 export const Route = createFileRoute("/claim")({
   head: () => ({
@@ -18,7 +18,7 @@ export const Route = createFileRoute("/claim")({
       { name: "share-card", content: "route" },
       { property: "og:title", content: "You've got a SolPortal claim link" },
       { property: "og:description", content: DESCRIPTION },
-      // One generic dragon card for every link: no amount, sender, handle or secret.
+      // One generic sealed-envelope card for every link: no amount, sender, handle or secret.
       { property: "og:image", content: `https://app.solportalwallet.com${CLAIM_OG_PATH}` },
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },

@@ -36,10 +36,23 @@ export function claimAgeDays(createdAt: number, now: number): number {
 }
 
 export function claimRowAge(createdAt: number, now: number): string {
+  if (!Number.isFinite(createdAt) || !Number.isFinite(now) || now <= createdAt) return "made just now";
+  const minutes = Math.floor((now - createdAt) / 60_000);
+  if (minutes < 1) return "made just now";
+  if (minutes < 60) return `made ${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `made ${hours}h ago`;
   const days = claimAgeDays(createdAt, now);
-  if (days === 0) return "made today";
   if (days === 1) return "made yesterday";
   return `made ${days} days ago`;
+}
+
+/**
+ * Fixed copy-message template. Built only inside the copy tap and handed
+ * straight to the sensitive clipboard path — never rendered, toasted or shared.
+ */
+export function claimCopyMessage(amount: string, token: ClaimToken, url: string): string {
+  return `I sent you ${amount} ${token} 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
 }
 
 /** Only a link the chain still shows unclaimed gets the reminder. */

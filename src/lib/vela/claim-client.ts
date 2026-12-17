@@ -10,6 +10,8 @@ import {
   TOKEN_ACCOUNT_RENT_LAMPORTS,
   assertClaimNetworkAllowed,
   buildSweepTx,
+  claimSimError,
+  claimSimUnavailable,
   checkSweepTx,
   claimKeypair,
   holdingsChanged,
@@ -145,9 +147,9 @@ export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8A
   let sim: PreparedSweep["sim"];
   try {
     const res = await rpc.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
-    sim = res.value.err ? { ok: false, error: `Simulation failed: ${JSON.stringify(res.value.err).slice(0, 140)}` } : { ok: true };
-  } catch (error) {
-    sim = { ok: false, error: `Couldn't simulate: ${error instanceof Error ? error.message.slice(0, 140) : "network error"}` };
+    sim = res.value.err ? { ok: false, error: claimSimError(res.value.err, res.value.logs, { action: "sweep" }).message } : { ok: true };
+  } catch {
+    sim = { ok: false, error: claimSimUnavailable().message };
   }
   tx.sign(kp);
   return { plan, raw: tx.serialize(), lastValidBlockHeight, sim };

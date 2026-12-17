@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CLAIM_OG_PATH, claimPresets, claimRowAge, claimTakeBackReminder } from "./claim-design.ts";
+import { CLAIM_OG_PATH, claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "./claim-design.ts";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const page = read("../../components/vela/claim-links-page.tsx");
@@ -21,29 +21,58 @@ test("presets are plain field values inside the existing checks", () => {
   assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
 });
 
-test("first screen pops honestly, by selected network", () => {
+test("first screen is a sealed gold envelope, mainnet beta only, no dragon", () => {
   assert.match(page, /data-testid="claim-hero"/);
   assert.match(page, /Send SOL or USDC with a sealed link\./);
   assert.match(page, /"0\.5 SOL beta cap"/);
-  assert.match(page, /"Test tokens, no value"/);
-  assert.match(page, /<ClaimHero network=\{network\} \/>/);
+  assert.match(page, /Mainnet · beta/);
+  assert.match(page, /\/more-art\/claimlinks\.webp/);
   assert.match(page, /No links yet/);
-  assert.ok(!/devnet-only for now: test tokens/.test(page), "paragraph wall gone");
+  for (const src of [page, view, og]) assert.ok(!/portal-dragon|dragon/i.test(src), "no dragon on claim links");
+  assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");
+  assert.match(page, /const network: ClaimNetwork = "mainnet";/);
+  assert.match(page, /Who's it for\? \(optional, stays on your phone\)/);
+});
+
+test("legacy devnet rows and receiver links keep working", () => {
+  // Saved rows read/take back on their own network; nothing stored is deleted.
+  assert.match(page, /readClaimHoldings\(await connFor\(r\.network\), r\.network/);
+  assert.match(page, /prepareSweep\(conn, r\.network, secret\.seed, to\)/);
+  assert.match(page, /confirmDevnet\(sig\)/);
+  assert.match(page, /devnetKp\?\.publicKey\.toBase58\(\) \?\? vault\?\.address/);
+  assert.ok(!/removeClaimLink|deleteClaimLink|localStorage\.removeItem/.test(page));
+  // Already-shared devnet receiver links still claim on devnet.
+  assert.match(view, /Solana devnet · test SOL with no value\./);
+  assert.match(view, /devnetWalletHint/);
+});
+
+test("Copy message for X is clipboard-only, never rendered or shared", () => {
+  assert.equal(
+    claimCopyMessage("0.001", "SOL", "https://example.invalid/claim#x"),
+    "I sent you 0.001 SOL 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
+  );
+  assert.match(page, /Copy message for X/);
+  assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);
+  assert.match(page, /Send it in a private DM to one person\. Never post it publicly/);
+  assert.match(page, /Group DMs count as public to everyone in them\./);
+  assert.ok(!/twitter\.com\/intent|x\.com\/intent|navigator\.share/.test(page), "no share intent");
+  assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
 
 test("row age is a local reminder, never expiry or auto-return", () => {
   const now = Date.UTC(2026, 11, 16, 12);
-  assert.equal(claimRowAge(now, now), "made today");
+  assert.equal(claimRowAge(now, now), "made just now");
+  assert.equal(claimRowAge(now - 2 * 3_600_000, now), "made 2h ago");
   assert.equal(claimRowAge(now - 86_400_000, now), "made yesterday");
   assert.equal(claimRowAge(now - 3 * 86_400_000, now), "made 3 days ago");
-  assert.equal(claimRowAge(now + 86_400_000, now), "made today", "a future clock never makes negative age");
+  assert.equal(claimRowAge(now + 86_400_000, now), "made just now", "a future clock never makes negative age");
   assert.equal(claimTakeBackReminder(now - 3 * 86_400_000, now, true), "Still waiting — take it back?");
   assert.equal(claimTakeBackReminder(now - 3 * 86_400_000, now, false), null);
   assert.equal(claimTakeBackReminder(now - 86_400_000, now, true), null);
   for (const src of [page, view]) assert.ok(!/expires|auto-return|automatically returned/i.test(src.replace(/no expiry/gi, "")));
 });
 
-test("generic dragon preview takes no input and carries nothing personal", () => {
+test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
   assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=1");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
@@ -53,6 +82,8 @@ test("generic dragon preview takes no input and carries nothing personal", () =>
   assert.ok(!/searchParams|request\.url|headers/.test(ogRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "the request is never read");
   assert.match(og, /export function claimCardElement\(\): OgElement/);
   assert.match(og, /SolPortal claim link/);
+  assert.match(og, /OG_ENVELOPE_DATA_URL/);
+  assert.match(route, /Open to claim SOL or USDC\. Anyone with the link can claim it\./);
   assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(og.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in code");
 });
 
@@ -76,4 +107,52 @@ test("no client code ships a Helius key URL; dead customRpc is gone", () => {
   }
   assert.deepEqual(offenders, []);
   assert.ok(!/customRpc/.test(read("./store.ts")));
+});
+
+import { claimSimError, claimSimUnavailable } from "./claim-link.ts";
+
+test("simulation errors are plain, exact, and never raw JSON", () => {
+  const total = 10_015_050;
+  const cases: Array<[unknown, string[] | null, RegExp, boolean]> = [
+    [{ InstructionError: [2, { Custom: 1 }] }, null, /Not enough SOL in this wallet\. This link needs 0\.01001505 SOL in total\./, true],
+    [{ InstructionError: [2, { Custom: 1 }] }, ["Transfer: insufficient lamports 5, need 10010000"], /Add SOL, or go back/, true],
+    ["InsufficientFundsForRent", null, /rent minimum/, true],
+    [{ InsufficientFundsForRent: { account_index: 0 } }, null, /rent minimum/, true],
+    ["InsufficientFundsForFee", null, /network fee/, true],
+    ["AccountNotFound", null, /couldn't find an account/, false],
+    ["BlockhashNotFound", null, /review expired/, false],
+    [{ InstructionError: [0, { Custom: 6001 }] }, ["Program log: secret-looking noise"], /would fail on Solana/, false],
+    [null, null, /would fail on Solana/, false],
+  ];
+  for (const [err, logs, want, funds] of cases) {
+    const got = claimSimError(err, logs, { totalLamports: total, action: "create" });
+    assert.match(got.message, want);
+    assert.equal(got.funds, funds);
+    assert.match(got.message, /Nothing was sent/);
+    assert.ok(!/[{}[\]]|Custom|InstructionError|Simulation failed/.test(got.message), got.message);
+  }
+  const sweep = claimSimError({ InstructionError: [1, { Custom: 1 }] }, null, { action: "sweep" });
+  assert.match(sweep.message, /doesn't hold enough SOL to pay its network fee/);
+  assert.match(claimSimUnavailable().message, /Couldn't check this link on Solana/);
+});
+
+test("no raw simulation JSON in create or sweep; disabled Create looks disabled", () => {
+  const client = read("./claim-client.ts");
+  for (const src of [page, client]) {
+    assert.ok(!/JSON\.stringify\(res\.value\.err/.test(src));
+    assert.match(src, /claimSimError\(res\.value\.err, res\.value\.logs/);
+    assert.match(src, /claimSimUnavailable\(\)/);
+  }
+  assert.match(page, /totalLamports: fundingReview\(plan, feeLamports\)\.totalSenderSolLamports/);
+  assert.match(page, /grayscale opacity-40 saturate-0/);
+  assert.match(page, /"Add SOL to continue"/);
+  assert.match(page, /disabled=\{!review\.sim\.ok \|\| busy !== null\}/);
+});
+
+test("recipient no-wallet order: paste, create, then connect", () => {
+  const paste = view.indexOf("Paste your Solana address");
+  const create = view.indexOf("Create a SolPortal wallet");
+  const connect = view.indexOf('(["SolPortal", "Phantom", "Solflare"] as const).map');
+  assert.ok(paste > 0 && create > paste && connect > create, "paste first, create second, connect below");
+  assert.match(view, /Wallet app not opening\? Copy your address and paste it here — no need to leave X\./);
 });

@@ -29,7 +29,7 @@ function slice(src: string, from: string, to: string): string {
 
 test("M1: the ready card is sealed — the bearer URL is never rendered, titled or attributed", () => {
   assert.ok(!page.includes("{made.url}"), "made.url is not rendered as text");
-  assert.equal(page.match(/made\.url/g)?.length, 1, "made.url appears once: the Copy tap");
+  assert.equal(page.match(/made\.url/g)?.length, 2, "made.url appears only in the two sensitive Copy taps");
   assert.match(page, /copy\(made\.url, "Your claim link", "Claim link copied", \{ sensitive: true \}\)/);
   assert.ok(!/(title|aria-label|data-[\w-]+)=\{[^}]*made\.url/.test(page));
   const card = slice(page, 'data-testid="claim-sealed-ready"', "Make another");
@@ -105,10 +105,10 @@ test("sender: corrupt store refuses before funding, pending then confirmed, fres
   const confirm = slice(page, "async function confirm", "function claimNetworkAllowedHere");
   assert.ok(confirm.indexOf("assertClaimStoreWritable(localStorage)") < confirm.indexOf("addClaimLink("));
   assert.ok(confirm.indexOf("capPriceFresh(review.priceUpdatedAt)") < confirm.indexOf("addClaimLink("), "stale review never funds");
-  assert.match(confirm, /plan\.network === "mainnet" && plan\.token === "USDC"/);
+  assert.match(confirm, /plan\.token === "USDC" && !capPriceFresh/);
   assert.match(confirm, /funding: "pending",/);
   assert.ok(confirm.indexOf("addClaimLink(") < confirm.indexOf("markFundingConfirmed(localStorage, rec.id)"));
-  assert.ok(confirm.indexOf("confirmDevnet(signature)") < confirm.indexOf("markFundingConfirmed"), "confirmed only after confirmation");
+  assert.ok(confirm.indexOf("signAndSendVersioned") < confirm.indexOf("markFundingConfirmed"), "confirmed only after mainnet send confirms");
   assert.match(page, /data-testid="claim-store-corrupt"/);
   assert.match(page, /Nothing was deleted or overwritten/);
   assert.match(page, /funding: r\.funding,/);
