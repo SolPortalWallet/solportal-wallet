@@ -20,7 +20,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { Copy, Droplets, Link2, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, PrimaryButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, engravedKicker } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
@@ -66,6 +66,7 @@ import {
   type BalanceRead,
 } from "@/lib/vela/claim-devnet-setup";
 import { AddressCopyRow, useCopy } from "@/components/vela/copy-fallback";
+import { claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 type DevnetLib = Awaited<ReturnType<typeof devnetLib>>;
@@ -102,6 +103,53 @@ async function sealSecret(network: ClaimNetwork, fragment: string): Promise<Stor
   return { kind: "plain", fragment };
 }
 
+const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
+
+/**
+ * The sealed dragon envelope first screen. Still owned art under a hard dark
+ * overlay, wording first; if the art fails the engraved card stands alone.
+ * The chip and cap fact follow the network actually selected, so devnet is
+ * never dressed as mainnet and the beta cap never rides test tokens.
+ */
+function ClaimHero({ network }: { network: ClaimNetwork }) {
+  const facts =
+    network === "mainnet"
+      ? ["Anyone with the link can claim it", "0.5 SOL beta cap", "Take it back until claimed"]
+      : ["Anyone with the link can claim it", "Test tokens, no value", "Take it back until claimed"];
+  return (
+    <section className={`${engravedGoldCard} mt-4`} data-testid="claim-hero">
+      <div className="relative overflow-hidden bg-[#100e0a]">
+        <img
+          src="/skins/portal-dragon.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          onError={(e) => (e.currentTarget.style.display = "none")}
+          className="h-44 w-full object-cover object-[78%_38%] scale-[1.35] origin-[78%_40%]"
+        />
+        <div aria-hidden className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,4,3,0.22),rgba(5,4,3,0.12)_42%,#100e0a_100%)]" />
+        <span className="absolute top-3 right-3 rounded-full border border-[#e0b86a]/70 bg-black/75 px-3 py-1 font-mono text-[10px] font-bold tracking-[0.16em] text-[#f3e3bd] uppercase">
+          {network === "mainnet" ? "Mainnet · beta" : "Devnet · test"}
+        </span>
+      </div>
+      <div className="px-5 pt-1 pb-5">
+        <p className={engravedKicker}>Claim links</p>
+        <h2 className="mt-2 text-[26px] leading-8 font-semibold text-balance">Send SOL or USDC with a sealed link.</h2>
+        <p className="mt-2 text-sm text-pretty text-muted">
+          They open it, make or pick a wallet, and claim — even if they don&apos;t have a wallet yet.
+        </p>
+        <ul className="mt-4 grid grid-cols-3 gap-2" aria-label="How claim links work">
+          {facts.map((fact) => (
+            <li key={fact} className={`${engravedInsetTray} px-2.5 py-2.5 text-[11px] leading-4 font-medium text-[#f3e3bd]`}>
+              {fact}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 /* ---------------- Invite friends ---------------- */
 
 export function InviteCard({ address }: { address: string | null }) {
@@ -119,7 +167,7 @@ export function InviteCard({ address }: { address: string | null }) {
   }, [address]);
   const link = code ? referralLink(code) : null;
   return (
-    <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+    <section className={`${engravedGoldCard} mt-4 p-5`}>
       <h2 className="text-base font-semibold">Invite friends</h2>
       <p className="mt-1 text-sm text-pretty text-muted">
         Share your link. Your code comes from your wallet's public address and is kept on your friend's device. No sign-up, nothing sent to SolPortal.
@@ -621,14 +669,10 @@ export default function ClaimLinksPage() {
     <div className="pb-10">
       <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">{mainnetOn ? "Beta" : "Devnet"}</span>} />
       <div className="px-4">
-        <p className="mt-4 text-sm text-pretty text-muted">
-          {mainnetOn
-            ? "Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean."
-            : "Send test SOL or USDC to anyone with a link. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Claim links are devnet-only for now: test tokens with no value."}
-        </p>
+        <ClaimHero network={network} />
 
         {storeCorrupt ? (
-          <div className="mt-4 rounded-card border border-danger/50 bg-surface/90 p-4" role="alert" data-testid="claim-store-corrupt">
+          <div className={`${engravedGoldCard} mt-4 border-danger/50 p-5`} role="alert" data-testid="claim-store-corrupt">
             <p className="text-base font-semibold">Your saved claim links couldn&apos;t be read</p>
             <p className="mt-1 text-sm text-pretty text-muted">
               Nothing was deleted or overwritten — what is on this device is being kept exactly as it is. New claim links are paused until this
@@ -650,7 +694,7 @@ export default function ClaimLinksPage() {
                 setNetwork(n);
                 reset();
               }}
-              className={`h-11 rounded-control border text-sm font-medium disabled:opacity-40 ${network === n ? "border-accent bg-accent/10 text-fg" : "border-line text-muted"}`}
+              className={`h-11 rounded-control text-sm ${network === n ? engravedGoldButton : engravedGhostButton}`}
             >
               {n === "devnet" ? "Devnet (test SOL)" : "Mainnet · beta"}
             </button>
@@ -660,7 +704,7 @@ export default function ClaimLinksPage() {
         {mainnetOn && network === "mainnet" ? (
           <div className="mt-3">
             <MainnetBadge label="Mainnet · claim links beta" />
-            <p className="mt-2 text-xs text-muted">Up to 0.5 SOL of value per link. Every link is simulated before you sign.</p>
+            <p className="mt-2 text-xs text-muted">Every link is simulated before you sign.</p>
           </div>
         ) : null}
 
@@ -692,9 +736,9 @@ export default function ClaimLinksPage() {
               {made.handle ?? "the person you mean"}.
             </p>
             <div className="mt-4">
-              <PrimaryButton type="button" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
+              <button type="button" className={stampedPrimary} onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy link
-              </PrimaryButton>
+              </button>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
@@ -706,17 +750,17 @@ export default function ClaimLinksPage() {
         ) : needsUnlock ? (
           <div className="mt-4">{ready ? <MainnetUnlock purpose="make a claim link" /> : null}</div>
         ) : network === "devnet" && !devnetReady ? null : network === "devnet" && setupStep === "make-wallet" ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-make-wallet">
+          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-make-wallet">
             <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.makeWalletTitle}</h2>
             <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.makeWalletBody}</p>
-            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => void makeTestWallet()}>
+            <button type="button" className={`${stampedPrimary} mt-4`} disabled={busy !== null} onClick={() => void makeTestWallet()}>
               <WalletCards className="mr-2 size-4" aria-hidden /> {busy === "make-wallet" ? "Making…" : DEVNET_SETUP_COPY.makeWalletButton}
-            </PrimaryButton>
+            </button>
           </section>
         ) : network === "devnet" && setupStep === "checking" ? (
-          <p className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">Checking your test wallet…</p>
+          <p className={`${engravedGoldCard} mt-4 p-5 text-sm text-muted`}>Checking your test wallet…</p>
         ) : network === "devnet" && setupStep === "get-sol" ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-get-sol">
+          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-get-sol">
             <div className="flex items-start justify-between gap-2">
               <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.getSolTitle}</h2>
               <button
@@ -732,14 +776,14 @@ export default function ClaimLinksPage() {
             </div>
             <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.getSolBody}</p>
             {devnetKp ? <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} /> : null}
-            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => getTestSol()}>
+            <button type="button" className={`${stampedPrimary} mt-4`} disabled={busy !== null} onClick={() => getTestSol()}>
               <Droplets className="mr-2 size-4" aria-hidden /> {busy === "airdrop" ? "Getting test SOL…" : DEVNET_SETUP_COPY.getSolButton}
-            </PrimaryButton>
+            </button>
             {faucetHelp}
             {!faucetHelp && refreshNote ? <p className="mt-2 text-xs text-muted" aria-live="polite">{refreshNote}</p> : null}
           </section>
         ) : review ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+          <section className={`${engravedGoldCard} mt-4 p-5`}>
             <h2 className="text-base font-semibold">Review</h2>
             <dl className="mt-2 space-y-1 text-sm">
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
@@ -764,15 +808,15 @@ export default function ClaimLinksPage() {
               ) : null}
             </dl>
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
-            <PrimaryButton type="button" className="mt-3" disabled={!review.sim.ok || busy !== null} onClick={() => void confirm()}>
+            <button type="button" className={`${stampedPrimary} mt-3`} disabled={!review.sim.ok || busy !== null} onClick={() => void confirm()}>
               {busy === "send" ? "Creating…" : "Create link"}
-            </PrimaryButton>
+            </button>
             <GhostButton type="button" plain className="mt-2" onClick={reset} disabled={busy !== null}>
               Back
             </GhostButton>
           </section>
         ) : (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+          <section className={`${engravedGoldCard} mt-4 p-5`}>
             {network === "devnet" && devnetKp ? (
               <div className="mb-3 flex items-center justify-between text-xs text-muted">
                 <span>Test wallet{devnetBalance !== null ? ` · ${formatRaw(BigInt(Math.round(devnetBalance * 1e9)), 9)} SOL` : ""}</span>
@@ -795,7 +839,7 @@ export default function ClaimLinksPage() {
                   role="radio"
                   aria-checked={token === t}
                   onClick={() => setToken(t)}
-                  className={`h-10 rounded-control border text-sm font-medium ${token === t ? "border-accent bg-accent/10" : "border-line text-muted"}`}
+                  className={`h-11 rounded-control text-sm ${token === t ? engravedGoldButton : engravedGhostButton}`}
                 >
                   {t}
                 </button>
@@ -809,16 +853,29 @@ export default function ClaimLinksPage() {
               value={amount}
               onChange={(e) => setAmount(e.target.value.replace(",", "."))}
               placeholder="0.00"
-              className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums"
+              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`}
             />
+            <div className="mt-2 grid grid-cols-3 gap-2" aria-label={`${token} amount presets`}>
+              {claimPresets(token).map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  aria-pressed={amount === preset.value}
+                  onClick={() => setAmount(preset.value)}
+                  className={`h-11 rounded-control text-sm tabular-nums ${amount === preset.value ? engravedGoldButton : engravedGhostButton}`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">For (optional @handle)</label>
-            <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
+            <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
-            <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
+            <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
-            <PrimaryButton type="button" className="mt-4" disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
+            <button type="button" className={`${stampedPrimary} mt-4`} disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
               {busy === "review" ? "Checking…" : "Review"}
-            </PrimaryButton>
+            </button>
           </section>
         )}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -826,15 +883,29 @@ export default function ClaimLinksPage() {
         <section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">My claim links</h2>
           {links.length === 0 ? (
-            <p className="rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">
-              {storeCorrupt ? "Saved links can't be shown until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
-            </p>
+            <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="claim-links-empty">
+              <img
+                src="/more-art/claimlinks.webp"
+                alt=""
+                aria-hidden
+                draggable={false}
+                onError={(e) => (e.currentTarget.style.display = "none")}
+                className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{storeCorrupt ? "Saved links can't be shown yet" : "No links yet"}</p>
+                <p className="mt-1 text-sm text-pretty text-muted">
+                  {storeCorrupt ? "Until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
+                </p>
+              </div>
+            </div>
           ) : (
-            <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
+            <ul className={`${engravedGoldCard} overflow-hidden`}>
               {links.map((r) => {
                 const s = status[r.id];
                 const label = claimRowLabel(s, r.takenBack);
                 const actions = claimRowActions(s);
+                const reminder = claimTakeBackReminder(r.createdAt, Date.now(), s?.kind === "unclaimed");
                 return (
                   <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
@@ -844,10 +915,11 @@ export default function ClaimLinksPage() {
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
-                        {label}
+                        {label} · {claimRowAge(r.createdAt, Date.now())}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
+                      {reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
                     </span>
                     {actions.retry ? (
                       <button

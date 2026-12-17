@@ -206,7 +206,6 @@ type Persisted = {
   revenue: Revenue;
   pro: boolean;
   priority: Priority;
-  customRpc: string;
   nativeStakes: NativeStakePosition[];
   incineratedMints: string[];
   watchlist: WatchItem[];
@@ -268,7 +267,6 @@ type Actions = {
   reject: () => void;
   setPro: (pro: boolean) => void;
   setPriority: (priority: Priority) => void;
-  setCustomRpc: (customRpc: string) => void;
   setWatchAddress: (address: string | null) => void;
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
@@ -425,7 +423,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       revenue: { ...EMPTY_REVENUE },
       pro: false,
       priority: "fast",
-      customRpc: "https://mainnet.helius-rpc.com/?api-key=YOUR_KEY",
       nativeStakes: [],
       incineratedMints: [],
       watchlist: [],
@@ -906,7 +903,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
 
       setPro: (pro) => set({ pro, priority: pro ? "protect" : get().priority === "protect" ? "fast" : get().priority }),
       setPriority: (priority) => set({ priority }),
-      setCustomRpc: (customRpc) => set({ customRpc }),
       setWatchAddress: (watchAddress) => {
         if (watchAddress) {
           get().addWatchAccount(watchAddress);
@@ -987,7 +983,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         revenue: state.revenue,
         pro: state.pro,
         priority: state.priority,
-        customRpc: state.customRpc,
         nativeStakes: state.nativeStakes,
         incineratedMints: state.incineratedMints,
         watchlist: state.watchlist,

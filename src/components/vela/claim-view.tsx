@@ -26,7 +26,8 @@
 import { useEffect, useRef, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import type { Wallet } from "@wallet-standard/base";
-import { BrandBadge, GhostButton, PrimaryButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import type { ReactNode } from "react";
+import { BrandBadge, GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
@@ -74,6 +75,24 @@ function validAddress(v: string): boolean {
 /** Mainnet receiver choke point: the exact current Terms/18+ ack, in code. Devnet never prompts. */
 function assertClaimTerms(network: ClaimNetwork): void {
   if (network === "mainnet") assertExternalTerms();
+}
+
+const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
+
+/** Finished engraved state: one plain title, one next step, never a flat paragraph. */
+function ClaimState({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+  return (
+    <section className={`${engravedGoldCard} mt-6 p-5`} data-testid={testId}>
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <p className={engravedKicker}>Sealed claim link</p>
+          <p className="mt-2 text-base font-semibold">{title}</p>
+          <div className="mt-1 text-sm text-pretty text-muted">{children}</div>
+        </div>
+        <ClaimArt />
+      </div>
+    </section>
+  );
 }
 
 /** Owned claim art, still and decorative. If it fails to load the text card stands on its own. */
@@ -268,36 +287,44 @@ export function ClaimView() {
         {phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
       </p>
 
-      {phase.kind === "loading" ? <p className="mt-6 text-sm text-muted">Checking the link…</p> : null}
+      {phase.kind === "loading" ? <ClaimState title="Checking the link…">Reading what this link holds from the chain.</ClaimState> : null}
       {phase.kind === "invalid" ? (
-        <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">This claim link isn't complete. Ask the sender to copy the whole link again.</p>
+        <ClaimState title="This claim link isn't complete">Ask the sender to copy the whole link again.</ClaimState>
       ) : null}
       {phase.kind === "blocked" ? (
-        <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">{CLAIM_DEVNET_ONLY_MESSAGE} This link can't be claimed here yet.</p>
+        <ClaimState title="Not available here yet">{CLAIM_DEVNET_ONLY_MESSAGE} This link can&apos;t be claimed here yet.</ClaimState>
       ) : null}
       {phase.kind === "empty" ? (
-        <p className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">This link is empty. It was already claimed, or the sender took it back.</p>
+        <ClaimState title="This link is empty">It was already claimed, or the sender took it back.</ClaimState>
       ) : null}
       {phase.kind === "dust" ? (
-        <div className="mt-6 rounded-card border border-line bg-surface p-4 text-sm" data-testid="claim-dust">
-          <p className="font-semibold">Too little left to claim</p>
-          <p className="mt-1 text-pretty text-muted">
-            This link holds {formatRaw(BigInt(phase.holdings.lamports), 9)} SOL — too little to pay its own network fee, so there is nothing that
-            can be sent from it.
-          </p>
-        </div>
+        <ClaimState title="Too little left to claim" testId="claim-dust">
+          This link holds {formatRaw(BigInt(phase.holdings.lamports), 9)} SOL — too little to pay its own network fee, so there is nothing that
+          can be sent from it.
+        </ClaimState>
       ) : null}
       {phase.kind === "error" ? (
-        <div className="mt-6 rounded-card border border-line bg-surface p-4 text-sm">
+        <ClaimState title="Couldn't check this link">
           <p>{phase.message}</p>
           <GhostButton type="button" className="mt-3" onClick={() => secretRef.current && void load(secretRef.current)}>
             Try again
           </GhostButton>
-        </div>
+        </ClaimState>
       ) : null}
 
       {phase.kind === "ready" && summary ? (
         <section className={`${engravedGoldCard} mt-6 p-5`}>
+          <div className="relative -mx-5 -mt-5 mb-5 overflow-hidden bg-[#100e0a]">
+            <img
+              src="/skins/portal-dragon.webp"
+              alt=""
+              aria-hidden
+              draggable={false}
+              onError={(e) => (e.currentTarget.style.display = "none")}
+              className="h-36 w-full object-cover object-[78%_38%] scale-[1.35] origin-[78%_40%]"
+            />
+            <div aria-hidden className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,4,3,0.3),rgba(5,4,3,0.18)_45%,#171208_100%)]" />
+          </div>
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <p className={engravedKicker}>Sealed claim link</p>
@@ -338,9 +365,9 @@ export function ClaimView() {
               {network === "devnet" && (dest.source === "Phantom" || dest.source === "Solflare" || (dest.source === "SolPortal" && dest.wallet)) ? (
                 <p className="mt-2 text-xs text-muted">{devnetWalletHint(dest.source)}</p>
               ) : null}
-              <PrimaryButton type="button" className="mt-4" disabled={busy} onClick={() => void claimTo(dest.address)}>
+              <button type="button" className={`${stampedPrimary} mt-4`} disabled={busy} onClick={() => void claimTo(dest.address)}>
                 {busy ? "Claiming…" : `Claim to ${dest.label}`}
-              </PrimaryButton>
+              </button>
             </>
           ) : (
             <>
@@ -359,18 +386,24 @@ export function ClaimView() {
                       ? null
                       : "Not installed · get it";
                 return (
-                  <GhostButton key={name} type="button" className="mt-3 w-full justify-between" disabled={busy || connecting !== null} onClick={() => void connectTo(name)}>
-                    <span>{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
-                    {note ? <span className="text-xs text-muted">{note}</span> : null}
-                  </GhostButton>
+                  <button
+                    key={name}
+                    type="button"
+                    className={`mt-3 flex min-h-12 w-full items-center justify-between gap-3 rounded-control px-4 py-2 text-left text-base ${engravedGhostButton}`}
+                    disabled={busy || connecting !== null}
+                    onClick={() => void connectTo(name)}
+                  >
+                    <span className="min-w-0">{connecting === name ? `Connecting ${name}…` : `Connect ${name}`}</span>
+                    {note ? <span className="shrink-0 text-right text-xs font-medium text-muted">{note}</span> : null}
+                  </button>
                 );
               })}
               {showCreate || !mine ? (
                 <div className="mt-4">
                   {showCreate ? <p className="mb-2 text-xs text-muted">No SolPortal wallet on this device yet.</p> : null}
-                  <PrimaryButton type="button" onClick={() => window.open("/", "_blank", "noopener")}>
+                  <button type="button" className={stampedPrimary} onClick={() => window.open("/", "_blank", "noopener")}>
                     Create a SolPortal wallet
-                  </PrimaryButton>
+                  </button>
                   <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
                   <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
                     I made my wallet
@@ -441,9 +474,9 @@ export function ClaimView() {
           <a href={solscan(phase.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">
             View on Solscan
           </a>
-          <PrimaryButton type="button" className="mt-4" onClick={() => window.location.assign("/")}>
+          <button type="button" className={`${stampedPrimary} mt-4`} onClick={() => window.location.assign("/")}>
             Open SolPortal
-          </PrimaryButton>
+          </button>
         </section>
       ) : null}
 

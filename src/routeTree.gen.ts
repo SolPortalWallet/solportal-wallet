@@ -77,6 +77,7 @@ import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
+import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
@@ -430,6 +431,11 @@ const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
   path: '/api/checkup/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimOgRoute = ApiClaimOgRouteImport.update({
+  id: '/api/claim_/og',
+  path: '/api/claim/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   id: '/api/cron/checkup',
   path: '/api/cron/checkup',
@@ -550,6 +556,7 @@ export interface FileRoutesByFullPath {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -630,6 +637,7 @@ export interface FileRoutesByTo {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -711,6 +719,7 @@ export interface FileRoutesById {
   '/api/xray': typeof ApiXrayRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -793,6 +802,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -873,6 +883,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -953,6 +964,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner_/link'
     | '/api/checkup/token'
+    | '/api/claim_/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -1034,6 +1046,7 @@ export interface RootRouteChildren {
   ApiXrayRoute: typeof ApiXrayRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
+  ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
@@ -1524,6 +1537,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCheckupTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim_/og': {
+      id: '/api/claim_/og'
+      path: '/api/claim/og'
+      fullPath: '/api/claim/og'
+      preLoaderRoute: typeof ApiClaimOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/cron/checkup': {
       id: '/api/cron/checkup'
       path: '/api/cron/checkup'
@@ -1666,6 +1686,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiXrayRoute: ApiXrayRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
+  ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
