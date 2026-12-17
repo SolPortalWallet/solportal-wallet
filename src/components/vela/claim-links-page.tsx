@@ -558,7 +558,20 @@ export default function ClaimLinksPage() {
             </GhostButton>
           </section>
         ) : !mainnetOn ? null : needsUnlock ? (
-          <div className="mt-4">{ready ? <MainnetUnlock purpose="make a claim link" /> : <p className={`${engravedGoldCard} p-5 text-sm text-muted`}>Checking your wallet…</p>}</div>
+          <div className="mt-4">
+            {!ready ? (
+              <p className={`${engravedGoldCard} p-5 text-sm text-muted`}>Checking your wallet…</p>
+            ) : !vault ? (
+              <section className={`${engravedGoldCard} p-5`} data-testid="claim-no-wallet">
+                <h2 className="text-base font-semibold">No wallet in this browser yet</h2>
+                <p className="mt-1 text-sm text-pretty text-muted">Create a free SolPortal wallet, then come back here to seal your first link.</p>
+                <a href="/" className={`${stampedPrimary} mt-4`}>Create my wallet</a>
+                <a href="/" className="mt-3 block text-center text-sm text-accent underline">I already have a wallet</a>
+              </section>
+            ) : (
+              <MainnetUnlock purpose="make a claim link" />
+            )}
+          </div>
         ) : review ? (
           <section className={`${engravedGoldCard} mt-4 p-5`}>
             <h2 className="text-base font-semibold">Review</h2>
