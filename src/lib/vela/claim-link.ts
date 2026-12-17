@@ -258,6 +258,54 @@ export function fundingReview(plan: FundPlan, networkFeeLamports: number): { lin
   };
 }
 
+
+export type ClaimSimError = { message: string; funds: boolean };
+
+/**
+ * Plain simulation errors for claim creation and sweeps. Raw RPC JSON never
+ * reaches the screen: known shapes map to what the person can do next, and
+ * unknown shapes stay generic. `totalLamports` is the exact sender total
+ * already shown in the funding review, so a shortfall names the real number.
+ */
+export function claimSimError(
+  err: unknown,
+  logs?: readonly string[] | null,
+  opts?: { totalLamports?: number | bigint; action?: "create" | "sweep" },
+): ClaimSimError {
+  let blob = "";
+  try {
+    blob = typeof err === "string" ? err : JSON.stringify(err) ?? "";
+  } catch {
+    blob = "";
+  }
+  const logText = (logs ?? []).join("\n");
+  const text = `${blob}\n${logText}`;
+  const action = opts?.action ?? "create";
+  if (/insufficient lamports|insufficient funds|ResultWithNegativeLamports|"Custom"\s*:\s*1\b|custom program error: 0x1\b/i.test(text)) {
+    if (action === "sweep") return { message: "This link doesn't hold enough SOL to pay its network fee. Nothing was sent.", funds: true };
+    const total = opts?.totalLamports;
+    const totalText = total !== undefined && total !== null ? ` This link needs ${formatRaw(BigInt(total), 9)} SOL in total.` : "";
+    return {
+      message: `Not enough SOL in this wallet.${totalText} Add SOL, or go back and use a smaller amount. Nothing was sent.`,
+      funds: true,
+    };
+  }
+  if (/InsufficientFundsForRent|insufficient funds for rent|below the rent minimum/i.test(text))
+    return { message: "An account would be left below Solana's rent minimum. Add a little SOL, or use a smaller amount. Nothing was sent.", funds: true };
+  if (/InsufficientFundsForFee|insufficient funds for fee/i.test(text))
+    return { message: "Not enough SOL in this wallet to pay the network fee. Add a little SOL and review again. Nothing was sent.", funds: true };
+  if (/AccountNotFound|account not found/i.test(text))
+    return { message: "Solana couldn't find an account this link needs. Nothing was sent — go back and review again.", funds: false };
+  if (/BlockhashNotFound|blockhash not found|block height exceeded/i.test(text))
+    return { message: "This review expired before it could be checked. Nothing was sent — go back and review again.", funds: false };
+  return { message: "This link would fail on Solana. Nothing was sent — go back and review again.", funds: false };
+}
+
+/** The simulation check itself could not run (network/RPC), so nothing was proved either way. */
+export function claimSimUnavailable(): ClaimSimError {
+  return { message: "Couldn't check this link on Solana just now. Nothing was sent — try again in a moment.", funds: false };
+}
+
 /** The sender's funding transaction: SOL to the one-time account, plus (USDC) its token account and the tokens. */
 export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
   assertClaimNetworkAllowed(plan.network, mainnetEnabled);

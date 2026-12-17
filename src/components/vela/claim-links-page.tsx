@@ -4,10 +4,12 @@
  * More > Invite friends: the wallet's referral link (InviteCard, also shown on this page). Only with
  * VITE_REFERRAL_LINKS=true; off by default, so no referral UI shows.
  *
- * DEVNET-ONLY FOR NOW. Mainnet is unreachable unless VITE_CLAIM_LINKS_MAINNET=true (off by default);
- * claim-link.ts also refuses mainnet in code. With the flag on, mainnet goes through the mainnet beta
- * path: unlocked SolPortal wallet, 0.5 SOL of value per link, simulation before signing, and the
- * funding guard in claim-link.ts re-checks the exact bytes before the key signs. The link secret stays in this tab's memory and,
+ * MAINNET-ONLY SENDER. New links are mainnet beta only (VITE_CLAIM_LINKS_MAINNET gates creation;
+ * claim-link.ts also refuses mainnet in code when it is off): unlocked SolPortal wallet,
+ * 0.5 SOL of value per link, simulation before signing, and the
+ * funding guard in claim-link.ts re-checks the exact bytes before the key signs. Already-saved
+ * devnet rows and already-shared devnet receiver links keep working; nothing stored is deleted.
+ * The link secret stays in this tab's memory and,
  * sealed, in this device's storage. It is never sent to a server.
  *
  * The bearer URL is never rendered — no text, attribute, toast, Share sheet or reveal. The
@@ -18,9 +20,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Droplets, Link2, RefreshCw, Share2, Undo2, WalletCards } from "lucide-react";
+import { Copy, Link2, RefreshCw, Share2, Undo2 } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, PrimaryButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
+import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, engravedKicker } from "@/components/vela/ui";
 import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
@@ -34,6 +36,8 @@ import {
   buildFundTx,
   checkClaimAmount,
   checkFundInstructions,
+  claimSimError,
+  claimSimUnavailable,
   claimKeypair,
   cleanHandle,
   encodeClaimFragment,
@@ -55,20 +59,10 @@ import { addClaimLink, assertClaimStoreWritable, markFundingConfirmed, markTaken
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
-import {
-  DEVNET_SETUP_COPY,
-  PUBLIC_FAUCET,
-  balanceRefreshNote,
-  devnetSetupStep,
-  faucetErrorText,
-  readBalance,
-  startBalancePoll,
-  type BalanceRead,
-} from "@/lib/vela/claim-devnet-setup";
-import { AddressCopyRow, useCopy } from "@/components/vela/copy-fallback";
+import { useCopy } from "@/components/vela/copy-fallback";
+import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
-type DevnetLib = Awaited<ReturnType<typeof devnetLib>>;
 
 async function devnetLib() {
   return import("@/lib/vela/devnet");
@@ -102,6 +96,51 @@ async function sealSecret(network: ClaimNetwork, fragment: string): Promise<Stor
   return { kind: "plain", fragment };
 }
 
+const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
+
+/**
+ * The sealed gold envelope first screen. Owned envelope art on an engraved
+ * gold field; if the art fails the engraved card stands alone. Sender is
+ * mainnet beta only, so the chip and cap fact never dress test tokens.
+ */
+function ClaimHero() {
+  const facts = ["Anyone with the link can claim it", "0.5 SOL beta cap", "Take it back until claimed"];
+  return (
+    <section className={`${engravedGoldCard} mt-4`} data-testid="claim-hero">
+      <div className="relative flex h-52 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(224,184,106,0.34),rgba(64,45,18,0.55)_42%,#100e0a_78%)]">
+        <div aria-hidden className="absolute size-64 rounded-full border border-[#e0b86a]/25" />
+        <div aria-hidden className="absolute size-44 rounded-full border border-[#e0b86a]/35" />
+        <div aria-hidden className="absolute inset-x-8 top-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.7),transparent)]" />
+        <img
+          src="/more-art/claimlinks.webp"
+          alt=""
+          aria-hidden
+          draggable={false}
+          onError={(e) => (e.currentTarget.style.display = "none")}
+          className="relative size-40 rounded-[30px] border border-[#e0b86a]/60 object-cover shadow-[0_18px_50px_rgba(0,0,0,0.65),0_0_42px_rgba(224,184,106,0.28)]"
+        />
+        <span className="absolute top-3 right-3 rounded-full border border-[#e0b86a]/70 bg-black/75 px-3 py-1 font-mono text-[10px] font-bold tracking-[0.16em] text-[#f3e3bd] uppercase">
+          Mainnet · beta
+        </span>
+      </div>
+      <div className="px-5 pt-4 pb-5">
+        <p className={engravedKicker}>Claim links</p>
+        <h2 className="mt-2 text-[26px] leading-8 font-semibold text-balance">Send SOL or USDC with a sealed link.</h2>
+        <p className="mt-2 text-sm text-pretty text-muted">
+          They open it, make or pick a wallet, and claim — even if they don&apos;t have a wallet yet.
+        </p>
+        <ul className="mt-4 grid grid-cols-3 gap-2" aria-label="How claim links work">
+          {facts.map((fact) => (
+            <li key={fact} className={`${engravedInsetTray} px-2.5 py-2.5 text-[11px] leading-4 font-medium text-[#f3e3bd]`}>
+              {fact}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 /* ---------------- Invite friends ---------------- */
 
 export function InviteCard({ address }: { address: string | null }) {
@@ -119,7 +158,7 @@ export function InviteCard({ address }: { address: string | null }) {
   }, [address]);
   const link = code ? referralLink(code) : null;
   return (
-    <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+    <section className={`${engravedGoldCard} mt-4 p-5`}>
       <h2 className="text-base font-semibold">Invite friends</h2>
       <p className="mt-1 text-sm text-pretty text-muted">
         Share your link. Your code comes from your wallet's public address and is kept on your friend's device. No sign-up, nothing sent to SolPortal.
@@ -182,7 +221,7 @@ type Review = {
   seed: Uint8Array;
   priority: Priority | null;
   feeLamports: number;
-  sim: { ok: true } | { ok: false; error: string };
+  sim: { ok: true } | { ok: false; error: string; funds: boolean };
   /** The exact cap price this review used, and when its snapshot was taken. Signing re-checks the age. */
   solPriceUsd: number | null;
   priceUpdatedAt: number;
@@ -200,9 +239,8 @@ export default function ClaimLinksPage() {
   // Audit M5: the claim-link beta cap is only checked against a live SOL price, never the built-in table.
   const solPrice = capSolPriceUsd(market);
   const referralAddress = useReferralAddress();
-  const networks: ClaimNetwork[] = mainnetOn ? ["devnet", "mainnet"] : ["devnet"];
-
-  const [network, setNetwork] = useState<ClaimNetwork>("devnet");
+  // Sender is mainnet-only; saved devnet rows below keep their own network.
+  const network: ClaimNetwork = "mainnet";
   const [token, setToken] = useState<ClaimToken>("SOL");
   const [amount, setAmount] = useState("");
   const [handle, setHandle] = useState("");
@@ -218,17 +256,6 @@ export default function ClaimLinksPage() {
   // Per-link check counter: only the newest check of a link may write its row (a check started
   // before funding must not overwrite the one started after funding confirmed).
   const checkSeq = useRef<Record<string, number>>({});
-  const [devnetReady, setDevnetReady] = useState(false);
-  const [devnetBalance, setDevnetBalance] = useState<number | null>(null);
-  const [devnetBalanceError, setDevnetBalanceError] = useState(false);
-  const [faucetHint, setFaucetHint] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshNote, setRefreshNote] = useState<string | null>(null);
-  const [pollKey, setPollKey] = useState(0);
-  // Resolved on mount so the "Get test SOL" tap can copy and open the faucet with no await first
-  // (iOS Safari drops the clipboard write and blocks the window after an await).
-  const devnetMod = useRef<DevnetLib | null>(null);
-  const [faucetOn, setFaucetOn] = useState<boolean | null>(null);
   const { copy, copyLater, fallbackUi } = useCopy();
 
   /** Reads the saved-links store as a state: corrupt is shown and preserved, never read as empty. */
@@ -242,149 +269,15 @@ export default function ClaimLinksPage() {
 
   useEffect(() => {
     let live = true;
+    // Legacy only: an existing devnet wallet can still receive take-backs from saved devnet rows.
     void devnetLib().then((d) => {
-      if (!live) return;
-      devnetMod.current = d;
-      setDevnetKp(d.loadKeypair());
-      setDevnetReady(true);
-      void d.faucetEnabled().then((on) => live && setFaucetOn(on));
+      if (live) setDevnetKp(d.loadKeypair());
     });
     loadLinks();
     return () => {
       live = false;
     };
   }, [loadLinks]);
-
-  /** Applies one balance read. SOL arriving hides the faucet steps. */
-  const applyBalance = useCallback((r: BalanceRead, opts: { initial?: boolean } = {}) => {
-    if (r.ok) {
-      setDevnetBalance(r.sol);
-      setDevnetBalanceError(false);
-      if (r.sol > 0) {
-        setFaucetHint(false);
-        setPollKey(0);
-      }
-    } else if (opts.initial) {
-      // First load only: an unreadable balance shouldn't trap the user (the form's simulation still guards).
-      setDevnetBalanceError(true);
-    }
-  }, []);
-
-  const readDevnetBalance = useCallback(
-    (kp: Keypair) => readBalance(async () => (devnetMod.current ?? (await devnetLib())).balanceSol(kp.publicKey)),
-    [],
-  );
-
-  /** Manual refresh: spinner, a fresh 'confirmed' read, and a visible result or error. */
-  const refreshDevnetBalance = useCallback(
-    async (kp: Keypair) => {
-      setRefreshing(true);
-      setRefreshNote(null);
-      try {
-        const r = await readDevnetBalance(kp);
-        applyBalance(r);
-        setRefreshNote(balanceRefreshNote(r));
-        if (r.ok && r.sol > 0) setToast("Test SOL arrived");
-      } finally {
-        setRefreshing(false);
-      }
-    },
-    [applyBalance, readDevnetBalance, setToast],
-  );
-
-  useEffect(() => {
-    if (!devnetKp) return;
-    let live = true;
-    void readDevnetBalance(devnetKp).then((r) => live && applyBalance(r, { initial: true }));
-    return () => {
-      live = false;
-    };
-  }, [devnetKp, readDevnetBalance, applyBalance]);
-
-  // After the faucet opens: check every 5 s for up to a minute, until SOL shows up.
-  useEffect(() => {
-    if (!pollKey || !devnetKp) return;
-    return startBalancePoll({
-      read: () => readDevnetBalance(devnetKp),
-      onResult: (r) => {
-        applyBalance(r);
-        if (r.ok && r.sol > 0) {
-          setRefreshNote(balanceRefreshNote(r));
-          setToast("Test SOL arrived");
-        }
-      },
-    });
-  }, [pollKey, devnetKp, readDevnetBalance, applyBalance, setToast]);
-
-  // Coming back from the faucet tab: phone browsers pause timers in the background, so check again.
-  useEffect(() => {
-    if (!faucetHint || !devnetKp) return;
-    const onVisible = () => {
-      if (document.visibilityState !== "visible") return;
-      void readDevnetBalance(devnetKp).then((r) => applyBalance(r));
-      setPollKey((k) => k + 1);
-    };
-    document.addEventListener("visibilitychange", onVisible);
-    return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [faucetHint, devnetKp, readDevnetBalance, applyBalance]);
-
-  function copyDevnetAddress() {
-    if (devnetKp) void copy(devnetKp.publicKey.toBase58(), "Your test wallet address", "Address copied");
-  }
-
-  /** Makes the devnet test wallet in place (same key store as the Devnet page). */
-  async function makeTestWallet() {
-    setBusy("make-wallet");
-    setError(null);
-    try {
-      const d = await devnetLib();
-      const kp = d.loadKeypair() ?? d.createKeypair();
-      setDevnetBalance(null);
-      setDevnetBalanceError(false);
-      setDevnetKp(kp);
-      setToast("Test wallet made");
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Couldn't make the test wallet");
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  /**
-   * Free test SOL: the in-app faucet when it's on, else copy the address and open faucet.solana.com.
-   * Synchronous up to the copy and window.open: both must happen inside the tap for iOS Safari.
-   */
-  function getTestSol() {
-    if (!devnetKp) return;
-    const address = devnetKp.publicKey.toBase58();
-    const d = devnetMod.current;
-    setError(null);
-    setRefreshNote(null);
-    if (!d || faucetOn !== true) {
-      void copy(address, "Your test wallet address", "Address copied. Paste it on the Solana faucet.");
-      window.open(PUBLIC_FAUCET, "_blank", "noopener");
-      setFaucetHint(true);
-      setPollKey((k) => k + 1);
-      return;
-    }
-    void airdropTo(d, devnetKp);
-  }
-
-  async function airdropTo(d: DevnetLib, kp: Keypair) {
-    setBusy("airdrop");
-    try {
-      await d.airdrop(kp.publicKey);
-      setToast("Free test SOL received");
-      setFaucetHint(false);
-      await refreshDevnetBalance(kp);
-    } catch (e) {
-      setError(faucetErrorText(e));
-      // The copy can't happen here (after an await); the faucet steps show the address with its own Copy button.
-      if (/cooldown|faucet|airdrop|429/i.test(e instanceof Error ? e.message : String(e))) setFaucetHint(true);
-    } finally {
-      setBusy(null);
-    }
-  }
 
   const checkLink = useCallback(
     async (r: ClaimLinkRecord) => {
@@ -426,7 +319,7 @@ export default function ClaimLinksPage() {
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
-  const sender = network === "mainnet" ? (keypair?.publicKey.toBase58() ?? null) : (devnetKp?.publicKey.toBase58() ?? null);
+  const sender = keypair?.publicKey.toBase58() ?? null;
 
   function reset() {
     setReview(null);
@@ -447,22 +340,13 @@ export default function ClaimLinksPage() {
       const claimAddress = claimKeypair(seed).publicKey.toBase58();
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw });
       const conn = await connFor(network);
-      let priority: Priority | null = null;
-      if (network === "mainnet") {
-        const m = await loadMainnet();
-        const units = token === "SOL" ? 5_000 : 60_000;
-        priority = { units, microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, claimAddress]), units) };
-      }
+      const m = await loadMainnet();
+      const units = token === "SOL" ? 5_000 : 60_000;
+      const priority: Priority = { units, microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, claimAddress]), units) };
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
       checkFundInstructions(tx.instructions, plan, solPriceUsd);
-      let sim: Review["sim"];
-      try {
-        const res = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
-        sim = res.value.err ? { ok: false, error: `Simulation failed: ${JSON.stringify(res.value.err).slice(0, 140)}` } : { ok: true };
-      } catch (e) {
-        sim = { ok: false, error: `Couldn't simulate: ${await mainnetErrText(e)}` };
-      }
+      // Fee first, so a shortfall error names the exact total the review shows.
       // Fallback if the fee read fails: base fee plus the priority fee already in the plan,
       // so the review total never understates what the sender pays.
       let feeLamports = 5_000 + (priority ? Math.ceil((priority.units * priority.microLamports) / 1_000_000) : 0);
@@ -471,6 +355,20 @@ export default function ClaimLinksPage() {
         if (typeof fee.value === "number") feeLamports = fee.value;
       } catch {
         /* base plus planned priority fee shown */
+      }
+      let sim: Review["sim"];
+      try {
+        const res = await conn.simulateTransaction(new VersionedTransaction(tx.compileMessage()), { sigVerify: false, commitment: "confirmed" });
+        if (res.value.err) {
+          const translated = claimSimError(res.value.err, res.value.logs, {
+            totalLamports: fundingReview(plan, feeLamports).totalSenderSolLamports,
+            action: "create",
+          });
+          sim = { ok: false, error: translated.message, funds: translated.funds };
+        } else sim = { ok: true };
+      } catch {
+        const unavailable = claimSimUnavailable();
+        sim = { ok: false, error: unavailable.message, funds: unavailable.funds };
       }
       setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt });
     } catch (e) {
@@ -489,7 +387,7 @@ export default function ClaimLinksPage() {
       assertClaimStoreWritable(localStorage);
       assertClaimNetworkAllowed(plan.network, mainnetOn);
       // A review priced on an old snapshot never signs: fresh review, or nothing.
-      if (plan.network === "mainnet" && plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
+      if (plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
         throw new Error("The SOL price behind this review is too old. Nothing was sent — go back and review again.");
       const fragment = encodeClaimFragment({ network: plan.network, seed }, mainnetOn);
       // Claim links carry no referral code unless referral links are on.
@@ -516,20 +414,9 @@ export default function ClaimLinksPage() {
       const conn = await connFor(plan.network);
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
-      let signature: string;
-      if (plan.network === "mainnet") {
-        const m: Mainnet = await loadMainnet();
-        const vtx = new VersionedTransaction(tx.compileMessage());
-        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
-      } else {
-        const d = await devnetLib();
-        const kp = d.loadKeypair();
-        if (!kp || kp.publicKey.toBase58() !== plan.from) throw new Error("Devnet wallet changed. Nothing was sent.");
-        checkFundInstructions(tx.instructions, plan, review.solPriceUsd);
-        tx.sign(kp);
-        signature = await conn.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
-        await d.confirmDevnet(signature);
-      }
+      const m: Mainnet = await loadMainnet();
+      const vtx = new VersionedTransaction(tx.compileMessage());
+      const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
       try {
@@ -566,8 +453,8 @@ export default function ClaimLinksPage() {
 
   async function takeBack(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
-    const to = r.network === "mainnet" ? vault?.address : devnetKp?.publicKey.toBase58();
-    if (!to) return setToast(r.network === "mainnet" ? "Open your Mainnet wallet to take this back" : "Make a test wallet above to take this back");
+    const to = r.network === "mainnet" ? vault?.address : (devnetKp?.publicKey.toBase58() ?? vault?.address);
+    if (!to) return setToast("Open your Mainnet wallet to take this back");
     setBusy(`back:${r.id}`);
     try {
       const fragment = await openSecret(r.secret);
@@ -593,42 +480,16 @@ export default function ClaimLinksPage() {
     }
   }
 
-  const needsUnlock = mainnetOn && network === "mainnet" && !keypair;
+  const needsUnlock = mainnetOn && !keypair;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
-  const setupStep = devnetSetupStep({ hasWallet: Boolean(devnetKp), balanceSol: devnetBalance, balanceError: devnetBalanceError });
-  const refreshButtonLabel = refreshing ? "Checking…" : "I've got it, refresh";
-  const faucetHelp = faucetHint && devnetKp ? (
-    <div className="mt-3 rounded-control border border-line px-3 py-3 text-sm" data-testid="faucet-help">
-      <p>{DEVNET_SETUP_COPY.faucetHint}</p>
-      {setupStep === "ready" ? <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} /> : null}
-      <div className="mt-2 flex items-center gap-3 text-xs">
-        <a href={PUBLIC_FAUCET} target="_blank" rel="noreferrer" className="text-accent">Open faucet</a>
-        <button
-          type="button"
-          className="flex items-center gap-1 text-fg disabled:opacity-60"
-          disabled={refreshing}
-          aria-busy={refreshing}
-          onClick={() => void refreshDevnetBalance(devnetKp)}
-        >
-          <RefreshCw className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} aria-hidden /> {refreshButtonLabel}
-        </button>
-      </div>
-      {refreshNote ? <p className="mt-2 text-xs text-muted" aria-live="polite">{refreshNote}</p> : null}
-    </div>
-  ) : null;
-
   return (
     <div className="pb-10">
-      <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">{mainnetOn ? "Beta" : "Devnet"}</span>} />
+      <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
-        <p className="mt-4 text-sm text-pretty text-muted">
-          {mainnetOn
-            ? "Send SOL or USDC to anyone with a link, even if they don't have a wallet yet. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean."
-            : "Send test SOL or USDC to anyone with a link. They open it, make or pick a wallet, and claim. Anyone who has the link can claim it, so share it with the person you mean. Claim links are devnet-only for now: test tokens with no value."}
-        </p>
+        <ClaimHero />
 
         {storeCorrupt ? (
-          <div className="mt-4 rounded-card border border-danger/50 bg-surface/90 p-4" role="alert" data-testid="claim-store-corrupt">
+          <div className={`${engravedGoldCard} mt-4 border-danger/50 p-5`} role="alert" data-testid="claim-store-corrupt">
             <p className="text-base font-semibold">Your saved claim links couldn&apos;t be read</p>
             <p className="mt-1 text-sm text-pretty text-muted">
               Nothing was deleted or overwritten — what is on this device is being kept exactly as it is. New claim links are paused until this
@@ -638,31 +499,16 @@ export default function ClaimLinksPage() {
         ) : null}
 
         {mainnetOn ? (
-        <div className="mt-4 grid grid-cols-2 gap-2" role="radiogroup" aria-label="Network">
-          {networks.map((n) => (
-            <button
-              key={n}
-              type="button"
-              role="radio"
-              aria-checked={network === n}
-              disabled={n === "mainnet" && !vault}
-              onClick={() => {
-                setNetwork(n);
-                reset();
-              }}
-              className={`h-11 rounded-control border text-sm font-medium disabled:opacity-40 ${network === n ? "border-accent bg-accent/10 text-fg" : "border-line text-muted"}`}
-            >
-              {n === "devnet" ? "Devnet (test SOL)" : "Mainnet · beta"}
-            </button>
-          ))}
-        </div>
-        ) : null}
-        {mainnetOn && network === "mainnet" ? (
           <div className="mt-3">
             <MainnetBadge label="Mainnet · claim links beta" />
-            <p className="mt-2 text-xs text-muted">Up to 0.5 SOL of value per link. Every link is simulated before you sign.</p>
+            <p className="mt-2 text-xs text-muted">Every link is simulated before you sign. 0.5 SOL of value per link, maximum.</p>
           </div>
-        ) : null}
+        ) : (
+          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-mainnet-unavailable">
+            <h2 className="text-base font-semibold">Claim links aren&apos;t available yet</h2>
+            <p className="mt-1 text-sm text-pretty text-muted">New mainnet claim links are paused right now. Links you already saved below are untouched.</p>
+          </section>
+        )}
 
         {made ? (
           <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-sealed-ready">
@@ -674,7 +520,7 @@ export default function ClaimLinksPage() {
                   {made.amount} {made.token}
                 </p>
                 <p className="mt-1 text-xs text-muted">
-                  {made.network === "mainnet" ? "Solana mainnet · beta" : "Solana devnet · test tokens with no value"}
+                  "Solana mainnet · beta"
                   {made.handle ? ` · for ${made.handle}` : ""}
                 </p>
               </div>
@@ -692,9 +538,17 @@ export default function ClaimLinksPage() {
               {made.handle ?? "the person you mean"}.
             </p>
             <div className="mt-4">
-              <PrimaryButton type="button" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
+              <button type="button" className={stampedPrimary} onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy link
-              </PrimaryButton>
+              </button>
+              <button
+                type="button"
+                className={`${stampedPrimary} mt-2`}
+                onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
+              >
+                <Copy className="mr-2 size-4" aria-hidden /> Copy message for X
+              </button>
+              <p className="mt-2 text-xs text-pretty text-muted">Send it in a private DM to one person. Never post it publicly — anyone with the link can claim it. Group DMs count as public to everyone in them.</p>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
@@ -703,43 +557,10 @@ export default function ClaimLinksPage() {
               Make another
             </GhostButton>
           </section>
-        ) : needsUnlock ? (
-          <div className="mt-4">{ready ? <MainnetUnlock purpose="make a claim link" /> : null}</div>
-        ) : network === "devnet" && !devnetReady ? null : network === "devnet" && setupStep === "make-wallet" ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-make-wallet">
-            <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.makeWalletTitle}</h2>
-            <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.makeWalletBody}</p>
-            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => void makeTestWallet()}>
-              <WalletCards className="mr-2 size-4" aria-hidden /> {busy === "make-wallet" ? "Making…" : DEVNET_SETUP_COPY.makeWalletButton}
-            </PrimaryButton>
-          </section>
-        ) : network === "devnet" && setupStep === "checking" ? (
-          <p className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">Checking your test wallet…</p>
-        ) : network === "devnet" && setupStep === "get-sol" ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4" data-testid="claim-get-sol">
-            <div className="flex items-start justify-between gap-2">
-              <h2 className="text-base font-semibold">{DEVNET_SETUP_COPY.getSolTitle}</h2>
-              <button
-                type="button"
-                aria-label="Refresh balance"
-                aria-busy={refreshing}
-                disabled={refreshing}
-                className="grid size-8 place-items-center text-muted"
-                onClick={() => devnetKp && void refreshDevnetBalance(devnetKp)}
-              >
-                <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} aria-hidden />
-              </button>
-            </div>
-            <p className="mt-1 text-sm text-pretty text-muted">{DEVNET_SETUP_COPY.getSolBody}</p>
-            {devnetKp ? <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} /> : null}
-            <PrimaryButton type="button" className="mt-4" disabled={busy !== null} onClick={() => getTestSol()}>
-              <Droplets className="mr-2 size-4" aria-hidden /> {busy === "airdrop" ? "Getting test SOL…" : DEVNET_SETUP_COPY.getSolButton}
-            </PrimaryButton>
-            {faucetHelp}
-            {!faucetHelp && refreshNote ? <p className="mt-2 text-xs text-muted" aria-live="polite">{refreshNote}</p> : null}
-          </section>
+        ) : !mainnetOn ? null : needsUnlock ? (
+          <div className="mt-4">{ready ? <MainnetUnlock purpose="make a claim link" /> : <p className={`${engravedGoldCard} p-5 text-sm text-muted`}>Checking your wallet…</p>}</div>
         ) : review ? (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
+          <section className={`${engravedGoldCard} mt-4 p-5`}>
             <h2 className="text-base font-semibold">Review</h2>
             <dl className="mt-2 space-y-1 text-sm">
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
@@ -764,29 +585,21 @@ export default function ClaimLinksPage() {
               ) : null}
             </dl>
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
-            <PrimaryButton type="button" className="mt-3" disabled={!review.sim.ok || busy !== null} onClick={() => void confirm()}>
-              {busy === "send" ? "Creating…" : "Create link"}
-            </PrimaryButton>
+            <button
+              type="button"
+              className={`${stampedPrimary} mt-3 ${!review.sim.ok ? "grayscale opacity-40 saturate-0" : ""}`}
+              disabled={!review.sim.ok || busy !== null}
+              aria-disabled={!review.sim.ok || busy !== null}
+              onClick={() => void confirm()}
+            >
+              {busy === "send" ? "Creating…" : !review.sim.ok ? (review.sim.funds ? "Add SOL to continue" : "Create link unavailable") : "Create link"}
+            </button>
             <GhostButton type="button" plain className="mt-2" onClick={reset} disabled={busy !== null}>
               Back
             </GhostButton>
           </section>
         ) : (
-          <section className="mt-4 rounded-card border border-line/70 bg-surface/90 p-4">
-            {network === "devnet" && devnetKp ? (
-              <div className="mb-3 flex items-center justify-between text-xs text-muted">
-                <span>Test wallet{devnetBalance !== null ? ` · ${formatRaw(BigInt(Math.round(devnetBalance * 1e9)), 9)} SOL` : ""}</span>
-                <button type="button" className="text-accent disabled:opacity-40" disabled={busy !== null} onClick={() => getTestSol()}>
-                  {busy === "airdrop" ? "Getting…" : DEVNET_SETUP_COPY.getSolButton}
-                </button>
-              </div>
-            ) : null}
-            {network === "devnet" && devnetKp && !faucetHelp ? (
-              <div className="mb-3 -mt-1">
-                <AddressCopyRow label="Your test wallet address (devnet)" address={devnetKp.publicKey.toBase58()} onCopy={copyDevnetAddress} />
-              </div>
-            ) : null}
-            {faucetHelp ? <div className="mb-3">{faucetHelp}</div> : null}
+          <section className={`${engravedGoldCard} mt-4 p-5`}>
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Token">
               {(["SOL", "USDC"] as const).map((t) => (
                 <button
@@ -795,7 +608,7 @@ export default function ClaimLinksPage() {
                   role="radio"
                   aria-checked={token === t}
                   onClick={() => setToken(t)}
-                  className={`h-10 rounded-control border text-sm font-medium ${token === t ? "border-accent bg-accent/10" : "border-line text-muted"}`}
+                  className={`h-11 rounded-control text-sm ${token === t ? engravedGoldButton : engravedGhostButton}`}
                 >
                   {t}
                 </button>
@@ -809,16 +622,29 @@ export default function ClaimLinksPage() {
               value={amount}
               onChange={(e) => setAmount(e.target.value.replace(",", "."))}
               placeholder="0.00"
-              className="mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-lg tabular-nums"
+              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`}
             />
-            <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">For (optional @handle)</label>
-            <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
+            <div className="mt-2 grid grid-cols-3 gap-2" aria-label={`${token} amount presets`}>
+              {claimPresets(token).map((preset) => (
+                <button
+                  key={preset.label}
+                  type="button"
+                  aria-pressed={amount === preset.value}
+                  onClick={() => setAmount(preset.value)}
+                  className={`h-11 rounded-control text-sm tabular-nums ${amount === preset.value ? engravedGoldButton : engravedGhostButton}`}
+                >
+                  {preset.label}
+                </button>
+              ))}
+            </div>
+            <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">Who's it for? (optional, stays on your phone)</label>
+            <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
-            <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className="mt-1 h-11 w-full rounded-control border border-line bg-bg px-3" />
+            <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
-            <PrimaryButton type="button" className="mt-4" disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
+            <button type="button" className={`${stampedPrimary} mt-4`} disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
               {busy === "review" ? "Checking…" : "Review"}
-            </PrimaryButton>
+            </button>
           </section>
         )}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
@@ -826,15 +652,29 @@ export default function ClaimLinksPage() {
         <section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">My claim links</h2>
           {links.length === 0 ? (
-            <p className="rounded-card border border-line/70 bg-surface/90 p-4 text-sm text-muted">
-              {storeCorrupt ? "Saved links can't be shown until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
-            </p>
+            <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="claim-links-empty">
+              <img
+                src="/more-art/claimlinks.webp"
+                alt=""
+                aria-hidden
+                draggable={false}
+                onError={(e) => (e.currentTarget.style.display = "none")}
+                className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
+              />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold">{storeCorrupt ? "Saved links can't be shown yet" : "No links yet"}</p>
+                <p className="mt-1 text-sm text-pretty text-muted">
+                  {storeCorrupt ? "Until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
+                </p>
+              </div>
+            </div>
           ) : (
-            <ul className="overflow-hidden rounded-card border border-line/70 bg-surface/90">
+            <ul className={`${engravedGoldCard} overflow-hidden`}>
               {links.map((r) => {
                 const s = status[r.id];
                 const label = claimRowLabel(s, r.takenBack);
                 const actions = claimRowActions(s);
+                const reminder = claimTakeBackReminder(r.createdAt, Date.now(), s?.kind === "unclaimed");
                 return (
                   <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
@@ -844,10 +684,11 @@ export default function ClaimLinksPage() {
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
-                        {label}
+                        {label} · {claimRowAge(r.createdAt, Date.now())}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
+                      {reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
                     </span>
                     {actions.retry ? (
                       <button

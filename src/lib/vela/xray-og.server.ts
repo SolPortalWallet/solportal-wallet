@@ -16,7 +16,8 @@ export const OG_H = CARD_H;
 export const OG_CACHE_SIGNED = "public, max-age=31536000, s-maxage=31536000, immutable";
 export const OG_CACHE_FALLBACK = "public, max-age=3600, s-maxage=86400";
 const SANS = "Outfit", MONO = "IBM Plex Mono";
-type El = { type: string; props: Record<string, unknown> & { style?: Record<string, unknown>; children?: unknown } };
+export type OgElement = { type: string; props: Record<string, unknown> & { style?: Record<string, unknown>; children?: unknown } };
+type El = OgElement;
 function h(type: string, props: Record<string, unknown>, ...children: unknown[]): El {
   const kids = children.flat().filter((c) => c !== null && c !== undefined && c !== false);
   return { type, props: { ...props, children: kids.length === 0 ? undefined : kids.length === 1 ? kids[0] : kids } };
@@ -92,3 +93,6 @@ export async function renderXrayOg(summary: XrayShareSummary | null): Promise<Re
     "content-type": "image/png", "content-length": String(png.byteLength),
     "cache-control": summary ? OG_CACHE_SIGNED : OG_CACHE_FALLBACK, "x-content-type-options": "nosniff" } });
 }
+
+/** Shared element helpers so other generic SolPortal previews use this one renderer. */
+export { h as ogElement, text as ogText };
