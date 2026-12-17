@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { capSolPriceUsd, fallbackMarketSnapshot, holdingsChange24h, withLivePrice, type MarketTokenQuote } from "./market.ts";
+import { CAP_PRICE_MAX_AGE_MS, capPriceFresh, capSolPriceUsd, fallbackMarketSnapshot, holdingsChange24h, withLivePrice, type MarketTokenQuote } from "./market.ts";
 import { checkClaimAmount } from "./claim-link.ts";
 import { swapCapCheck, USDC_MINT, WSOL_MINT } from "./mainnet-swap.ts";
 import { holdingsUsd, tokenBySymbol } from "./tokens.ts";
@@ -47,16 +47,36 @@ describe("market helpers", () => {
 });
 
 describe("audit M5: cap checks never use the built-in fallback SOL price", () => {
+  const NOW = 1_000_000_000_000;
+  const liveAt = (updatedAt: number) => ({ live: true, updatedAt, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 180 }) } });
+
   it("capSolPriceUsd returns only a live SOL price", () => {
-    assert.equal(capSolPriceUsd(fallbackMarketSnapshot(1)), null);
-    const live = { live: true, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 180 }) } };
-    assert.equal(capSolPriceUsd(live), 180);
+    assert.equal(capSolPriceUsd(fallbackMarketSnapshot(NOW), NOW), null);
+    assert.equal(capSolPriceUsd(liveAt(NOW), NOW), 180);
     // Server snapshot that is live for other tokens but filled SOL from the static table.
-    assert.equal(capSolPriceUsd({ live: true, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 73.21, source: "fallback" }) } }), null);
-    assert.equal(capSolPriceUsd({ live: false, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 180 }) } }), null);
-    assert.equal(capSolPriceUsd({ live: true, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 0 }) } }), null);
-    assert.equal(capSolPriceUsd({ live: true, tokens: {} }), null);
-    assert.equal(capSolPriceUsd(null), null);
+    assert.equal(capSolPriceUsd({ live: true, updatedAt: NOW, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 73.21, source: "fallback" }) } }, NOW), null);
+    assert.equal(capSolPriceUsd({ live: false, updatedAt: NOW, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 180 }) } }, NOW), null);
+    assert.equal(capSolPriceUsd({ live: true, updatedAt: NOW, tokens: { SOL: quote({ symbol: "SOL", priceUsd: 0 }) } }, NOW), null);
+    assert.equal(capSolPriceUsd({ live: true, updatedAt: NOW, tokens: {} }, NOW), null);
+    assert.equal(capSolPriceUsd(null, NOW), null);
+  });
+
+  it("claim-link M3: a stale, future, or unstamped snapshot prices no cap check", () => {
+    assert.equal(CAP_PRICE_MAX_AGE_MS, 120_000);
+    assert.equal(capSolPriceUsd(liveAt(NOW - 120_000), NOW), 180); // exactly 120 s old still counts
+    assert.equal(capSolPriceUsd(liveAt(NOW - 120_001), NOW), null);
+    assert.equal(capSolPriceUsd(liveAt(NOW - 3_600_000), NOW), null); // a failed client fetch kept it an hour
+    assert.equal(capSolPriceUsd(liveAt(NOW + 30_000), NOW), 180); // clock skew slack
+    assert.equal(capSolPriceUsd(liveAt(NOW + 30_001), NOW), null);
+    assert.equal(capSolPriceUsd(liveAt(Number.NaN), NOW), null);
+    assert.equal(capSolPriceUsd({ ...liveAt(NOW), updatedAt: undefined as unknown as number }, NOW), null);
+    assert.equal(capPriceFresh(NOW - 120_000, NOW), true);
+    assert.equal(capPriceFresh(NOW - 120_001, NOW), false);
+    // The choke point is shared deliberately: a stale snapshot also refuses a token-priced swap
+    // and a USDC claim link, not just the claim path that prompted the fix.
+    const stale = capSolPriceUsd(liveAt(NOW - 121_000), NOW);
+    assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: 1_000_000n, solPriceUsd: stale, mainnetEnabled: true }).ok, false);
+    assert.equal(swapCapCheck({ inputMint: USDC_MINT, outputMint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", inAmount: "1000000", outAmount: "4", feeRaw: 0n, feeSide: null, swapUsdValue: 1, solPriceUsd: stale, simulatedOutflowLamports: 0, inputUsdPrice: 1, inputDecimals: 6 }).ok, false);
   });
 
   it("a USDC claim link and a token-priced swap refuse on the fallback snapshot", () => {

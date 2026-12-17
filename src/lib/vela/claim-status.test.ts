@@ -6,8 +6,8 @@ import { fileURLToPath } from "node:url";
 import { FUNDING_GRACE_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, statusErrorText } from "./claim-status.ts";
 import type { ClaimHoldings } from "./claim-link.ts";
 
-const FUNDED: ClaimHoldings = { lamports: 1_000_010_000, usdcRaw: 0n, usdcAccount: false };
-const EMPTY: ClaimHoldings = { lamports: 0, usdcRaw: 0n, usdcAccount: false };
+const FUNDED: ClaimHoldings = { lamports: 1_000_010_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+const EMPTY: ClaimHoldings = { lamports: 0, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
 const T0 = 1_000_000_000_000;
 const noSleep = async () => {};
 
@@ -110,4 +110,30 @@ test("the claim links page reads each link on its own network and shows Retry on
   assert.match(page, /checkClaimLinkStatus\(/);
   assert.match(page, /aria-label="Retry status check"/);
   assert.doesNotMatch(page, /"Can't check"/);
+});
+
+test("pending record still empty after grace → Funding not found, never Claimed; confirmed and legacy stay Claimed", async () => {
+  const old = T0 - FUNDING_GRACE_MS - 1;
+  const pending = await checkClaimLinkStatus({ read: scripted([EMPTY]).read, createdAt: old, takenBack: false, funding: "pending", now: () => T0, sleep: noSleep });
+  assert.deepEqual(pending, { kind: "funding-not-found" });
+  assert.equal(claimRowLabel(pending, false), "Funding not found");
+  assert.equal(claimRowActions(pending).takeBack, false);
+  assert.equal(claimRowActions(pending).retry, true);
+  const confirmed = await checkClaimLinkStatus({ read: scripted([EMPTY]).read, createdAt: old, takenBack: false, funding: "confirmed", now: () => T0, sleep: noSleep });
+  assert.deepEqual(confirmed, { kind: "empty" });
+  const legacy = await checkClaimLinkStatus({ read: scripted([EMPTY]).read, createdAt: old, takenBack: false, now: () => T0, sleep: noSleep });
+  assert.deepEqual(legacy, { kind: "empty" });
+  // Inside the grace a pending link is still just confirming, and a taken-back one is never "not found".
+  const fresh = await checkClaimLinkStatus({ read: scripted([EMPTY]).read, createdAt: T0 - 2_000, takenBack: false, funding: "pending", now: () => T0, sleep: noSleep });
+  assert.deepEqual(fresh, { kind: "funding" });
+  const back = await checkClaimLinkStatus({ read: scripted([EMPTY]).read, createdAt: old, takenBack: true, funding: "pending", now: () => T0, sleep: noSleep });
+  assert.deepEqual(back, { kind: "empty" });
+});
+
+test("dust at or below the sweep fee → Too little to pay its network fee, no take-back", async () => {
+  const dust: ClaimHoldings = { lamports: 8_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } };
+  const s = await checkClaimLinkStatus({ read: scripted([dust]).read, createdAt: T0 - 600_000, takenBack: false, funding: "confirmed", now: () => T0, sleep: noSleep });
+  assert.deepEqual(s, { kind: "dust" });
+  assert.equal(claimRowLabel(s, false), "Too little to pay its network fee");
+  assert.deepEqual(claimRowActions(s), { copy: false, takeBack: false, retry: true });
 });

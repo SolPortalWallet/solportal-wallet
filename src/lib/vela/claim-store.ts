@@ -6,10 +6,19 @@
  * derived from the unlocked master key), so viewing or taking back a link needs the app unlocked.
  * Mainnet links are ALWAYS sealed. A devnet link made on a device with no SolPortal password yet
  * is kept unsealed, like the devnet wallet key itself (devnet SOL has no value).
+ *
+ * Corrupt storage is preserved, never "repaired" by overwriting it (audit M6): a top level that
+ * cannot be read as an array reads as `corrupt`, every write refuses, and creation must check
+ * assertClaimStoreWritable BEFORE funding so a link is never funded into a store that cannot save
+ * it. Individually invalid or unknown entries, and duplicate ids beyond the first, are kept
+ * verbatim on every successful write and simply not displayed as trusted records. No storage-key
+ * rename, no migration that deletes first.
  */
-import type { ClaimNetwork, ClaimToken } from "@/lib/vela/claim-link";
+import { PublicKey } from "@solana/web3.js";
+import { decodeClaimFragment, tokenDecimals, type ClaimNetwork, type ClaimToken } from "@/lib/vela/claim-link";
 
 export const CLAIM_LINKS_KEY = "solportal.claim-links.v1";
+export const CLAIM_STORE_CORRUPT_MESSAGE = "Saved claim links on this device could not be read, so nothing was changed. The saved data was left exactly as it is.";
 
 export type SealedBlob = { iv: string; ct: string };
 export type StoredClaimSecret = { kind: "sealed"; blob: SealedBlob } | { kind: "plain"; fragment: string };
@@ -30,45 +39,167 @@ export type ClaimLinkRecord = {
   /** Referral code the link carried, if any (public). */
   ref: string | null;
   takenBack: boolean;
+  /**
+   * New records only: "pending" from the moment the link is saved before funding, "confirmed"
+   * only on a confirmed funding success. A send error stays pending, because landing can be
+   * ambiguous. Absent on legacy records, which are never rewritten to guess.
+   */
+  funding?: "pending" | "confirmed";
   secret: StoredClaimSecret;
 };
 
 type KV = Pick<Storage, "getItem" | "setItem">;
 
-export function readClaimLinks(store: KV): ClaimLinkRecord[] {
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+
+function canonicalAddress(x: unknown): x is string {
+  if (typeof x !== "string" || !x) return false;
   try {
-    const raw = store.getItem(CLAIM_LINKS_KEY);
-    if (!raw) return [];
-    const list = JSON.parse(raw) as unknown;
-    if (!Array.isArray(list)) return [];
-    return list.filter((r): r is ClaimLinkRecord => {
-      const x = r as Partial<ClaimLinkRecord>;
-      return x?.v === 1 && typeof x.id === "string" && typeof x.claimAddress === "string" && (x.network === "mainnet" || x.network === "devnet") && Boolean(x.secret);
-    });
+    return new PublicKey(x).toBase58() === x;
   } catch {
-    return [];
+    return false;
   }
 }
 
-function write(store: KV, list: ClaimLinkRecord[]): void {
-  store.setItem(CLAIM_LINKS_KEY, JSON.stringify(list));
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function validSecret(secret: unknown, network: ClaimNetwork): secret is StoredClaimSecret {
+  if (!isRecord(secret)) return false;
+  if (secret.kind === "sealed") {
+    const blob = secret.blob;
+    return (
+      isRecord(blob) &&
+      typeof blob.iv === "string" && blob.iv.length > 0 && blob.iv.length <= 128 && BASE64.test(blob.iv) &&
+      typeof blob.ct === "string" && blob.ct.length > 0 && blob.ct.length <= 512 && BASE64.test(blob.ct)
+    );
+  }
+  if (secret.kind === "plain") {
+    // Mainnet is sealed only, always. A plain secret must be a real devnet claim fragment.
+    return network === "devnet" && typeof secret.fragment === "string" && decodeClaimFragment(secret.fragment)?.network === "devnet";
+  }
+  return false;
+}
+
+/** Strict record validation; anything short of this is preserved verbatim but never trusted. */
+function validClaimLink(x: unknown): x is ClaimLinkRecord {
+  if (!isRecord(x) || x.v !== 1) return false;
+  if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
+  if (x.network !== "mainnet" && x.network !== "devnet") return false;
+  if (x.token !== "SOL" && x.token !== "USDC") return false;
+  if (typeof x.amount !== "string" || x.amount.length > 32 || !/^\d+(\.\d+)?$/.test(x.amount) || /^0+(\.0+)?$/.test(x.amount)) return false;
+  if ((x.amount.split(".")[1] ?? "").length > tokenDecimals(x.token)) return false;
+  if (x.handle !== null && (typeof x.handle !== "string" || !/^@[A-Za-z0-9_]{1,15}$/.test(x.handle))) return false;
+  if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;
+  if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
+  if (!canonicalAddress(x.claimAddress)) return false;
+  if (x.ref !== null && (typeof x.ref !== "string" || !/^sp-[a-z2-7]{10}$/.test(x.ref))) return false;
+  if (typeof x.takenBack !== "boolean") return false;
+  if (x.funding !== undefined && x.funding !== "pending" && x.funding !== "confirmed") return false;
+  return validSecret(x.secret, x.network);
+}
+
+type RawStore = { kind: "empty" | "ok"; entries: unknown[] } | { kind: "corrupt" };
+
+function readRaw(store: KV): RawStore {
+  let raw: string | null;
+  try {
+    raw = store.getItem(CLAIM_LINKS_KEY);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!raw) return { kind: "empty", entries: [] };
+  let list: unknown;
+  try {
+    list = JSON.parse(raw);
+  } catch {
+    return { kind: "corrupt" };
+  }
+  if (!Array.isArray(list)) return { kind: "corrupt" };
+  return list.length ? { kind: "ok", entries: list } : { kind: "empty", entries: [] };
+}
+
+/** Trusted records: strictly valid, first of any duplicate id. The rest stay preserved, undisplayed. */
+function trusted(entries: unknown[]): ClaimLinkRecord[] {
+  const seen = new Set<string>();
+  const out: ClaimLinkRecord[] = [];
+  for (const entry of entries) {
+    if (!validClaimLink(entry) || seen.has(entry.id)) continue;
+    seen.add(entry.id);
+    out.push(entry);
+  }
+  return out;
+}
+
+export function readClaimLinksState(store: KV): { kind: "empty" | "ok"; records: ClaimLinkRecord[] } | { kind: "corrupt" } {
+  const raw = readRaw(store);
+  return raw.kind === "corrupt" ? raw : { kind: raw.kind, records: trusted(raw.entries) };
+}
+
+/** Trusted records only; a corrupt store reads as none here, so screens that can say so use the state. */
+export function readClaimLinks(store: KV): ClaimLinkRecord[] {
+  const state = readClaimLinksState(store);
+  return state.kind === "corrupt" ? [] : state.records;
+}
+
+/** Throws when the saved list is corrupt. Creation calls this before any money moves. */
+export function assertClaimStoreWritable(store: KV): void {
+  if (readRaw(store).kind === "corrupt") throw new Error(CLAIM_STORE_CORRUPT_MESSAGE);
+}
+
+function writableEntries(store: KV): unknown[] {
+  const raw = readRaw(store);
+  if (raw.kind === "corrupt") throw new Error(CLAIM_STORE_CORRUPT_MESSAGE);
+  return raw.entries;
+}
+
+/** Writes, then reads back and verifies the exact bytes landed (records and preserved unknowns alike). */
+function write(store: KV, entries: unknown[]): void {
+  const text = JSON.stringify(entries);
+  store.setItem(CLAIM_LINKS_KEY, text);
+  let back: string | null;
+  try {
+    back = store.getItem(CLAIM_LINKS_KEY);
+  } catch {
+    back = null;
+  }
+  if (back !== text) throw new Error("Saved claim links could not be verified on this device, so the change was not trusted.");
+}
+
+/** Index of the trusted (first valid) entry with this id, or -1. Duplicates beyond it stay verbatim. */
+function trustedIndex(entries: unknown[], id: string): number {
+  return entries.findIndex((e) => validClaimLink(e) && e.id === id);
 }
 
 export function addClaimLink(store: KV, rec: ClaimLinkRecord): void {
   if (rec.network === "mainnet" && rec.secret.kind !== "sealed") throw new Error("A mainnet claim link must be sealed with your SolPortal password.");
-  write(store, [rec, ...readClaimLinks(store).filter((r) => r.id !== rec.id)]);
+  if (!validClaimLink(rec)) throw new Error("This claim link record could not be saved.");
+  const entries = writableEntries(store);
+  // A retry of the same link replaces its own trusted entry; unknowns and duplicates ride along.
+  const at = trustedIndex(entries, rec.id);
+  write(store, [rec, ...entries.filter((_, i) => i !== at)]);
+}
+
+function updateClaimLink(store: KV, id: string, patch: Partial<ClaimLinkRecord>): void {
+  const entries = writableEntries(store);
+  const at = trustedIndex(entries, id);
+  if (at < 0) return;
+  write(store, entries.map((e, i) => (i === at ? { ...(e as ClaimLinkRecord), ...patch } : e)));
 }
 
 export function markTakenBack(store: KV, id: string): void {
-  write(
-    store,
-    readClaimLinks(store).map((r) => (r.id === id ? { ...r, takenBack: true } : r)),
-  );
+  updateClaimLink(store, id, { takenBack: true });
+}
+
+/** Only a confirmed funding success marks a record confirmed; errors leave it pending. */
+export function markFundingConfirmed(store: KV, id: string): void {
+  updateClaimLink(store, id, { funding: "confirmed" });
 }
 
 export function removeClaimLink(store: KV, id: string): void {
-  write(
-    store,
-    readClaimLinks(store).filter((r) => r.id !== id),
-  );
+  const entries = writableEntries(store);
+  const at = trustedIndex(entries, id);
+  if (at < 0) return;
+  write(store, entries.filter((_, i) => i !== at));
 }

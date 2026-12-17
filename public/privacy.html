@@ -10,10 +10,11 @@ li{margin:4px 0}
 </style></head>
 <body><main>
 <h1>Privacy Policy</h1>
-<p class="small">Version 2026-12-11 · Last updated December 11, 2026</p>
+<p class="small">Version 2026-12-16 · Last updated December 16, 2026</p>
 <div class="box"><b>In short:</b> SolPortal has no accounts and no ads, and it never sees your recovery phrase, private keys or password. Some features need to send public data, like wallet addresses, to our server or to third-party services. This page lists what, and why.</div>
 <h2>What stays on your device</h2>
 <p>Keys and phrases are never sent to SolPortal, in any mode. Storage depends on the mode: your Mainnet recovery phrase and private keys are created on your device, encrypted with your password, and stored only there; the devnet practice wallet's key is held in memory only, is never stored, and a reload starts a fresh devnet wallet; the sandbox demo phrase (not a Mainnet key) is sealed with AES-GCM where your browser supports it, and kept in plain local storage only if that sealing is unavailable. Your password is used on your device to unlock the wallet. Your settings, the list of sites you connected, and any partner referral code from a link you opened are stored on your device too.</p>
+<p><b>Claim links.</b> The sender's claim records stay on their device: the public claim address, the amount, an optional handle or note, and the link's status. A mainnet claim secret is sealed with the SolPortal password; a devnet claim secret may be in plain local storage when no SolPortal password exists on that device, so not every claim secret is sealed. The link's secret rides in the URL fragment, which browsers do not send to SolPortal, and SolPortal holds no copy of any claim link. Reading what a link holds sends only its public claim address to a Solana RPC service, like any other balance read.</p>
 <h2>What leaves your device</h2>
 <ul>
 <li><b>Blockchain requests.</b> To show balances and send transactions you approve, SolPortal sends public wallet addresses and signed transactions to Solana RPC services: SolPortal's RPC proxy (which forwards to our provider, Helius) or the public Solana Devnet RPC. These are public blockchain data. Providers may log IP addresses under their own policies.</li>

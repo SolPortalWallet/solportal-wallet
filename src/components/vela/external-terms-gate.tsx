@@ -7,19 +7,37 @@
  * here: this only stands in front of connecting or signing with somebody else's wallet.
  * Declining keeps the page read-only, with Review Terms as the way back. The code in
  * external-wallets.ts refuses connect and signing too, whatever a screen showed.
+ *
+ * The copy props exist for the claim receiver, who may be pasting an address or making a
+ * wallet rather than connecting an outside one. Defaults are the outside-wallet wording,
+ * unchanged; the checkbox, 18+ line and failed-save-stays-closed rule never vary.
  */
 import { useState } from "react";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 
-export function ExternalTermsGate({ onAccept }: { onAccept: () => boolean }) {
+export function ExternalTermsGate({
+  onAccept,
+  title = "Before you connect a wallet",
+  body = "SolPortal asks once for the current Terms before an outside wallet connects or signs on mainnet. Read-only scans stay free.",
+  declinedTitle = "No wallet connected",
+  declinedBody = "Read-only scans still work. Review the current Terms whenever you are ready.",
+  saveError = "SolPortal couldn't save that on this device. No wallet was connected.",
+}: {
+  onAccept: () => boolean;
+  title?: string;
+  body?: string;
+  declinedTitle?: string;
+  declinedBody?: string;
+  saveError?: string;
+}) {
   const [checked, setChecked] = useState(false);
   const [declined, setDeclined] = useState(false);
   const [error, setError] = useState<string | null>(null);
   if (declined)
     return (
       <div data-testid="external-terms-declined" className="mt-4 rounded-control border border-[#e0b86a]/35 px-3 py-3">
-        <p className="font-semibold">No wallet connected</p>
-        <p className="mt-1 text-xs text-pretty text-muted">Read-only scans still work. Review the current Terms whenever you are ready.</p>
+        <p className="font-semibold">{declinedTitle}</p>
+        <p className="mt-1 text-xs text-pretty text-muted">{declinedBody}</p>
         <button
           type="button"
           onClick={() => setDeclined(false)}
@@ -31,9 +49,9 @@ export function ExternalTermsGate({ onAccept }: { onAccept: () => boolean }) {
     );
   return (
     <div data-testid="external-terms-gate" className="mt-4 rounded-control border border-[#e0b86a]/35 px-3 py-3">
-      <p className="font-semibold">Before you connect a wallet</p>
+      <p className="font-semibold">{title}</p>
       <p className="mt-1 text-xs text-pretty text-muted">
-        SolPortal asks once for the current Terms before an outside wallet connects or signs on mainnet. Read-only scans stay free.
+        {body}
       </p>
       <label className="mt-3 flex items-start gap-3 rounded-control border border-line px-3 py-3 text-sm">
         <input
@@ -68,7 +86,7 @@ export function ExternalTermsGate({ onAccept }: { onAccept: () => boolean }) {
           type="button"
           disabled={!checked}
           onClick={() => {
-            if (!onAccept()) setError("SolPortal couldn't save that on this device. No wallet was connected.");
+            if (!onAccept()) setError(saveError);
           }}
           className="h-12 rounded-control bg-[#e0b86a] px-3 text-base font-bold text-[#15130f] disabled:opacity-40"
         >
