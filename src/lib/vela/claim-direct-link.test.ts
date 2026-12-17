@@ -21,3 +21,11 @@ test("bare receiver missing code + door", () => {
   assert.match(view, /missing its claim code/);
   assert.match(view, /href="\/claim-links"/);
 });
+
+test("telegram guard: sender refuses in Mini App however reached", () => {
+  assert.match(page, /useTelegramMode/);
+  assert.match(page, /Claim links aren&apos;t available in Telegram/);
+  // Inner sender only mounts outside Telegram.
+  assert.match(page, /if \(!telegram\) return <ClaimLinksSender \/>/);
+  assert.doesNotMatch(page, /export default function ClaimLinksSender/);
+});

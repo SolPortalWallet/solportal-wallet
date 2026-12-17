@@ -61,6 +61,7 @@ import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { useCopy } from "@/components/vela/copy-fallback";
 import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
+import { useTelegramMode } from "@/lib/telegram/mode";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -230,7 +231,7 @@ type Review = {
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
 type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
 
-export default function ClaimLinksPage() {
+function ClaimLinksSender() {
   const mainnetOn = claimLinksMainnetEnabled();
   const referralsOn = referralLinksEnabled();
   const setToast = useVela((state) => state.setToast);
@@ -740,5 +741,24 @@ export default function ClaimLinksPage() {
       </div>
       {fallbackUi}
     </div>
+  );
+}
+
+/**
+ * Telegram guard: claim links are a Solana extra (solanaExtras: false in Telegram, TON-first policy),
+ * so the sender refuses inside the Mini App however it was reached — More allowlist or the direct
+ * /claim-links route. Hiding the door is not excluding it; the inner sender never mounts in Telegram.
+ */
+export default function ClaimLinksPage() {
+  const telegram = useTelegramMode();
+  if (!telegram) return <ClaimLinksSender />;
+  return (
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col items-center justify-center gap-4 px-6 text-center">
+      <p className="text-base text-pretty text-fg">Claim links aren&apos;t available in Telegram.</p>
+      <p className="text-sm text-pretty text-muted">Open SolPortal in your browser to send SOL or USDC with a sealed link.</p>
+      <a href="/" className="flex h-12 items-center justify-center rounded-control bg-accent px-6 text-base font-bold text-on-accent">
+        Back to wallet
+      </a>
+    </main>
   );
 }
