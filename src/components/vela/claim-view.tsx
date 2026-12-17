@@ -284,12 +284,15 @@ export function ClaimView() {
       <BrandBadge label />
       <h1 className="mt-6 text-2xl font-semibold tracking-tight">Claim your crypto</h1>
       <p className="mt-1 text-sm text-muted">
-        {phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
+        {phase.kind === "invalid" ? "Solana · claim links are in beta." : phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
       </p>
 
       {phase.kind === "loading" ? <ClaimState title="Checking the link…">Reading what this link holds from the chain.</ClaimState> : null}
       {phase.kind === "invalid" ? (
-        <ClaimState title="This claim link isn't complete">Ask the sender to copy the whole link again.</ClaimState>
+        <ClaimState title="This link is missing its claim code">
+          <p>Ask the sender for the full link.</p>
+          <a href="/claim-links" className="mt-3 block text-sm text-accent underline">Want to send one instead?</a>
+        </ClaimState>
       ) : null}
       {phase.kind === "blocked" ? (
         <ClaimState title="Not available here yet">{CLAIM_DEVNET_ONLY_MESSAGE} This link can&apos;t be claimed here yet.</ClaimState>
