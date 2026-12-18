@@ -18,7 +18,10 @@ test("request round-trips through the fragment", () => {
   assert.equal(query, "?v=4&request=1"); // no amount/handle/note in query/OG
   const decoded = decodeClaimRequestHash(new URL(url).hash);
   assert.deepEqual(decoded, { kind: "ok", request: req });
-  assert.match(claimRequestMessage(req, url), /0\.1 SOL/);
+  assert.equal(
+    claimRequestMessage(req, url),
+    `SolPortal request @friend: 0.1 SOL — bar tab. Seal it in a claim link and DM it back, no address needed 📩 ${url}`,
+  );
 });
 
 test("USDC request validates; cap equivalence is seal-time", () => {
@@ -67,7 +70,10 @@ test("direct-pay address round-trips fragment-only; message says pay directly", 
   const url = buildClaimRequestUrl(req);
   assert.equal(url.slice(url.indexOf("?"), url.indexOf("#")), "?v=4&request=1");
   assert.deepEqual(decodeClaimRequestHash(new URL(url).hash), { kind: "ok", request: req });
-  assert.match(claimRequestMessage(req, url), /pay me directly/);
+  assert.equal(
+    claimRequestMessage(req, url),
+    `SolPortal request @friend: 0.25 SOL — Support. Tap to pay me directly 📩 ${url}`,
+  );
 });
 test("adversarial addresses reject whole; USDC direct rejected; duplicate to rejected", () => {
   for (const address of ["abc", "0".repeat(44), ADDR.slice(1), "z".repeat(45), "l".repeat(44), ADDR + "?x=1", " " + ADDR + " x"]) {
@@ -86,6 +92,7 @@ test("post on X intent: fixed host, whole message encoded, no secret", () => {
   assert.equal(intent.origin + intent.pathname, "https://x.com/intent/post");
   assert.deepEqual([...intent.searchParams.keys()], ["text"]);
   assert.equal(intent.searchParams.get("text"), claimRequestMessage(req, url));
+  assert.ok(intent.searchParams.get("text")!.startsWith("SolPortal request @SolPortalWallet: 0.25 SOL — Support & thanks #1."));
   assert.ok(!intent.searchParams.get("text")!.includes("#claim"));
   assert.throws(() => claimRequestPostOnXUrl(req, "https://app.solportalwallet.com/claim#claim&seed=secret"), /Not a request link/);
 });

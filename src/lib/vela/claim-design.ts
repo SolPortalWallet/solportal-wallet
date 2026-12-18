@@ -54,7 +54,7 @@ export function claimRowAge(createdAt: number, now: number): string {
  * straight to the sensitive clipboard path — never rendered, toasted or shared.
  */
 export function claimCopyMessage(amount: string, token: ClaimToken, url: string): string {
-  return `I sent you ${amount} ${token} 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
+  return `I sent you ${amount} ${token} on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
 }
 
 /** Only a link the chain still shows unclaimed gets the reminder. */
