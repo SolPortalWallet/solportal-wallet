@@ -6,7 +6,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import {
   TON_CLAIM_CAP_NANO,
   TON_CLAIM_FEE_RESERVE_NANO,
-  TON_CLAIM_FEE_WALLET,
+  TON_CLAIM_FEE_WALLETS,
   TON_CLAIM_MAX_AMOUNT_NANO,
   TON_CLAIM_PARTNER_WALLETS,
   TON_CLAIM_SUBWALLET,
@@ -26,10 +26,12 @@ import {
   takeTonClaimFragment,
   tonClaimAddress,
   tonClaimFeeNano,
+  tonClaimFeeWallet,
   tonClaimNetworkAllowed,
   tonClaimPartnerShareNano,
 } from "./ton-claim-link.ts";
 import { scrubSecrets } from "./claim-scrub.ts";
+import { tonClaimFundingDestRefused, tonFriendlyAddress as codecFriendly } from "./ton-address-codec.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
 import { tonFriendlyAddress as signerFriendly, tonV4R2AccountId as signerAccountId } from "./mainnet-multichain.ts";
 
@@ -244,7 +246,7 @@ describe("TON claim sweep builder", () => {
 
 describe("TON claim fee, split and funding legs", () => {
   const GRAM = 1_000_000_000n;
-  // Throwaway testnet pins. Production fee wallet is unpinned and partner map empty.
+  // Throwaway testnet pins for split tests. Production partner map is empty.
   const feeWallet = tonClaimAddress(Uint8Array.from({ length: 32 }, (_, i) => 90 + i), "testnet");
   const partnerWallet = tonClaimAddress(Uint8Array.from({ length: 32 }, (_, i) => 120 + i), "testnet");
   const pins = { feeWallet, partnerWallets: { sweep: partnerWallet } };
@@ -264,12 +266,54 @@ describe("TON claim fee, split and funding legs", () => {
     guardTonClaimFundingLegs(legs, plan, pins);
   });
 
-  it("ships inert: fee wallet unpinned, partner map empty, legs refuse by default", () => {
-    assert.equal(TON_CLAIM_FEE_WALLET, null);
+  it("fee wallet pinned per network (same raw account), partner map empty, default legs build on testnet and refuse mainnet", () => {
+    assert.equal(TON_CLAIM_FEE_WALLETS.mainnet, "UQDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyM4s");
+    assert.equal(TON_CLAIM_FEE_WALLETS.testnet, "0QDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyHWm");
+    assert.ok(Object.isFrozen(TON_CLAIM_FEE_WALLETS));
+    assert.equal(tonClaimFeeWallet("mainnet"), TON_CLAIM_FEE_WALLETS.mainnet);
+    assert.equal(tonClaimFeeWallet("testnet"), TON_CLAIM_FEE_WALLETS.testnet);
+    const main = parseTonFriendlyAddress(TON_CLAIM_FEE_WALLETS.mainnet);
+    const test = parseTonFriendlyAddress(TON_CLAIM_FEE_WALLETS.testnet);
+    assert.ok(main && test);
+    assert.equal(main.testOnly, false); assert.equal(main.bounceable, false);
+    assert.equal(test.testOnly, true); assert.equal(test.bounceable, false);
+    assert.ok(sameTonAccount(TON_CLAIM_FEE_WALLETS.mainnet, TON_CLAIM_FEE_WALLETS.testnet));
+    assert.equal(codecFriendly(main.accountId, { testOnly: true }), TON_CLAIM_FEE_WALLETS.testnet);
+    assert.equal(codecFriendly(test.accountId), TON_CLAIM_FEE_WALLETS.mainnet);
     assert.deepEqual(TON_CLAIM_PARTNER_WALLETS, {});
     const plan = planTonClaimFunding(SEED, "testnet", GRAM, { partnerRef: "sweep" });
     assert.equal(plan.partner, null);
-    assert.throws(() => buildTonClaimFundingLegs(plan), /not open yet/);
+    const legs = buildTonClaimFundingLegs(plan);
+    assert.equal(legs.length, 2);
+    assert.deepEqual(legs[1], { to: TON_CLAIM_FEE_WALLETS.testnet, valueNano: plan.feeNano, bounce: false });
+    guardTonClaimFundingLegs(legs, plan);
+    // The pinned mainnet form does not open mainnet: plan and legs refuse.
+    assert.throws(() => planTonClaimFunding(SEED, "mainnet", GRAM), /testnet-only/);
+    const mainnetPlan = planTonClaimFunding(SEED, "mainnet", GRAM, { mainnetEnabled: true });
+    assert.throws(() => buildTonClaimFundingLegs(mainnetPlan), /testnet-only/);
+    // Explicit null / wrong-network pin overrides still refuse (fail closed).
+    assert.throws(() => buildTonClaimFundingLegs(plan, { feeWallet: null }), /fee wallet not pinned/);
+    assert.throws(() => buildTonClaimFundingLegs(plan, { feeWallet: TON_CLAIM_FEE_WALLETS.mainnet }), /does not match this network/);
+  });
+
+  it("funding dest binding: fee leg exact pin only, claim/partner never fee or main account, sender never funded", () => {
+    const claim = "aa".repeat(32), fee = "bb".repeat(32), sender = "cc".repeat(32), main = "dd".repeat(32), partner = "ee".repeat(32);
+    assert.equal(tonClaimFundingDestRefused([claim, fee], fee, sender, main), false);
+    assert.equal(tonClaimFundingDestRefused([claim, fee, partner], fee, sender, main), false);
+    // Pin IS the main account: fee leg exempt exactly, nothing else may pay it.
+    assert.equal(tonClaimFundingDestRefused([claim, fee], fee, sender, fee), false);
+    assert.equal(tonClaimFundingDestRefused([fee, fee], fee, sender, fee), true);
+    assert.equal(tonClaimFundingDestRefused([claim, fee, fee], fee, sender, fee), true);
+    // Wrong fee account, claim/partner to fee or main, any leg to sender.
+    assert.equal(tonClaimFundingDestRefused([claim, partner], fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([fee, fee], fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([main, fee], fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([claim, fee, main], fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([claim, fee, claim], fee, sender, main), true);
+    for (const dests of [[sender, fee], [claim, sender], [claim, fee, sender]])
+      assert.equal(tonClaimFundingDestRefused(dests, fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([claim], fee, sender, main), true);
+    assert.equal(tonClaimFundingDestRefused([claim, fee, partner, partner], fee, sender, main), true);
   });
 
   it("unknown, reserved and prototype refs fail closed; duplicate/fee-wallet pins refuse", () => {

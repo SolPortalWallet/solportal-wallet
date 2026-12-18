@@ -22,8 +22,48 @@ export const TON_CLAIM_SUBWALLET: Readonly<Record<TonClaimNetwork, number>> = Ob
  */
 export const TON_CLAIM_TESTNET_SENDER_SUBWALLET = 698983194;
 
-/** Pinned SolPortal TON fee wallet; null until Joe pins a confirmed address. */
-export const TON_CLAIM_FEE_WALLET: string | null = null;
+/**
+ * Pinned SolPortal TON fee wallet, Joe-confirmed 2026-12-18. Both entries are
+ * the SAME raw account in per-network friendly form (mainnet non-bounceable
+ * UQ…, testnet-flagged 0Q…): pinning only the mainnet string would make every
+ * testnet seal throw on the network-flag check. The mainnet form existing
+ * does NOT open mainnet — plan, signer and route refusals stay testnet-only.
+ * Never reuse the Solana fee wallet on TON.
+ */
+export const TON_CLAIM_FEE_WALLETS: Readonly<Record<TonClaimNetwork, string>> = Object.freeze({
+  mainnet: "UQDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyM4s",
+  testnet: "0QDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyHWm",
+});
+
+/** The pinned fee wallet in `network`'s friendly form. */
+export function tonClaimFeeWallet(network: TonClaimNetwork): string {
+  return TON_CLAIM_FEE_WALLETS[network];
+}
+
+/**
+ * Destination binding for claim funding legs, by raw account key (friendly
+ * form — EQ/UQ/0Q — never decides identity; flag checks live in the signer).
+ * True = refuse: fee leg (index 1) must be exactly the pinned fee account,
+ * no leg may fund the sender account, and the claim/partner legs may fund
+ * neither the fee account nor the signer's main wallet account. The fee leg
+ * is the one exact exemption from the main-account refusal, so the pin works
+ * whether it is Joe's main TON account or an external wallet — and nothing
+ * else may pay either account.
+ */
+export function tonClaimFundingDestRefused(
+  destRawKeys: readonly string[],
+  feeRawKey: string,
+  senderRawKey: string,
+  mainRawKey: string,
+): boolean {
+  if (destRawKeys.length < 2 || destRawKeys.length > 3) return true;
+  if (destRawKeys[1] !== feeRawKey) return true;
+  if (destRawKeys.some((d) => d === senderRawKey)) return true;
+  if (destRawKeys[0] === feeRawKey || destRawKeys[0] === mainRawKey) return true;
+  const partner = destRawKeys[2];
+  if (partner !== undefined && (partner === feeRawKey || partner === mainRawKey || partner === destRawKeys[0])) return true;
+  return false;
+}
 
 export function tonAddressCrc16(bytes: Uint8Array): number {
   let crc = 0;

@@ -1,17 +1,18 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * GRAM claim slice 3 sender orchestration (testnet only): canary → legs
- * (refuse-until-fee-pinned) → pending record BEFORE signing → sign exact
+ * (fee leg to the pinned wallet) → pending record BEFORE signing → sign exact
  * legs → fee check → one broadcast → confirm by body hash + every leg.
  * Ambiguous broadcast stays pending, never resent. Mainnet refused: every
  * address/plan here is testnet-flagged and planTonClaimFunding refuses mainnet.
  */
 import {
+  TON_CLAIM_FEE_RESERVE_NANO,
   buildTonClaimFundingLegs, buildTonClaimUrl, encodeTonClaimFragment, guardTonClaimFundingLegs,
   newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
   type TonClaimFundingLeg, type TonClaimFundingPlan, type TonClaimPins,
 } from "./ton-claim-link.ts";
-import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState } from "./ton-claim-engine.ts";
+import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState, type TonClaimStatus } from "./ton-claim-engine.ts";
 import {
   addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed,
   type TgClaimRecord, type TgClaimSecret,
@@ -58,7 +59,7 @@ export type CreateTgClaimDeps = {
   sleep?: (ms: number) => Promise<void>;
   nowSeconds?: () => number;
   seed?: Uint8Array;
-  /** Test-only pin override; production uses code pin (null → refuse). */
+  /** Test-only pin override; production uses the code pin (null → refuse). */
   pins?: TonClaimPins;
   polls?: number;
 };
@@ -158,4 +159,32 @@ export async function createTgClaimLink(
 /** Copy text for the sealed DM. Warning word-for-word basic. */
 export function tgClaimDmText(amountNano: bigint, url: string): string {
   return `I sent you ${formatGram(amountNano)} testnet GRAM on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
+}
+
+/**
+ * Refresh reconciliation for one saved dispatch (must-fix A): an ambiguous
+ * broadcast that actually landed leaves the record "pending", and Copy DM /
+ * Take back both require funding==="confirmed" — without this, they stay
+ * blocked forever. A pending record whose claim account proves funded
+ * (waiting with balance >= amount + reserve, the exact placed amount)
+ * confirms; dust below that, empty and frozen stay Pending (a read never
+ * marks failed). Failed/taken-back records are untouched. Pure: the page
+ * applies `confirm` via markTgFundingConfirmed and refreshes records.
+ */
+export type TgClaimRefreshOutcome = {
+  confirm: boolean;
+  label: "Pending" | "Waiting" | "Claimed" | "Taken back" | "Not sent";
+};
+export function tgClaimRefreshOutcome(
+  rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano">,
+  status: TonClaimStatus,
+): TgClaimRefreshOutcome {
+  if (rec.takenBack) return { confirm: false, label: "Taken back" };
+  if (rec.funding === "failed") return { confirm: false, label: "Not sent" };
+  if (rec.funding === "confirmed")
+    return { confirm: false, label: status.kind === "waiting" ? "Waiting" : "Claimed" };
+  if (status.kind === "waiting" && /^\d{1,20}$/.test(rec.amountNano)
+    && status.balanceNano >= BigInt(rec.amountNano) + TON_CLAIM_FEE_RESERVE_NANO)
+    return { confirm: true, label: "Waiting" };
+  return { confirm: false, label: "Pending" };
 }
