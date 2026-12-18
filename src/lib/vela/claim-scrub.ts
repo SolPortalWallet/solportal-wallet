@@ -33,13 +33,14 @@ export function scrubSecrets(text: string): string {
 
 /**
  * Inline script that runs in <head> before any other script (analytics, crash reporter, the app).
- * On /claim it moves the fragment into a non-enumerable window property the claim page reads once,
- * then removes it from the address bar with history.replaceState. Nothing is stored.
+ * On /claim and /claim-ton it moves the fragment into a non-enumerable window property the claim
+ * page reads once, then removes it from the address bar with history.replaceState. Nothing is
+ * stored. Telegram Mini App launch params (#tgWebApp…) are not a claim secret and are left alone.
  * It also tells Vercel Web Analytics to drop fragments from every URL it reports.
  */
 export const CLAIM_FRAGMENT_GUARD_JS =
   "(function(){try{var l=window.location;" +
-  "if(/^\\/claim\\/?$/.test(l.pathname)&&l.hash.length>1){" +
+  "if(/^\\/(?:claim|claim-ton)\\/?$/.test(l.pathname)&&l.hash.length>1&&l.hash.indexOf('#tgWebApp')!==0){" +
   "Object.defineProperty(window,'__spClaim',{value:l.hash.slice(1),configurable:true,writable:true,enumerable:false});" +
   "history.replaceState(history.state,'',l.pathname+l.search);}" +
   "}catch(e){}" +

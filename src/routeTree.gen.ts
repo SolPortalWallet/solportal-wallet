@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as ClaimLinksRouteImport } from './routes/claim-links'
+import { Route as ClaimTonRouteImport } from './routes/claim-ton'
 import { Route as JettonCheckRouteImport } from './routes/jetton-check'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
@@ -79,6 +80,7 @@ import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
+import { Route as ApiClaimTonOgRouteImport } from './routes/api/claim-ton_.og'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/claim-fee'
@@ -111,6 +113,11 @@ const ClaimRoute = ClaimRouteImport.update({
 const ClaimLinksRoute = ClaimLinksRouteImport.update({
   id: '/claim-links',
   path: '/claim-links',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClaimTonRoute = ClaimTonRouteImport.update({
+  id: '/claim-ton',
+  path: '/claim-ton',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JettonCheckRoute = JettonCheckRouteImport.update({
@@ -445,6 +452,11 @@ const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
   path: '/api/checkup/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimTonOgRoute = ApiClaimTonOgRouteImport.update({
+  id: '/api/claim-ton_/og',
+  path: '/api/claim-ton/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiClaimOgRoute = ApiClaimOgRouteImport.update({
   id: '/api/claim_/og',
   path: '/api/claim/og',
@@ -516,6 +528,7 @@ export interface FileRoutesByFullPath {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
+  '/claim-ton': typeof ClaimTonRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -582,6 +595,7 @@ export interface FileRoutesByFullPath {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
@@ -601,6 +615,7 @@ export interface FileRoutesByTo {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
+  '/claim-ton': typeof ClaimTonRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -667,6 +682,7 @@ export interface FileRoutesByTo {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
@@ -687,6 +703,7 @@ export interface FileRoutesById {
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
+  '/claim-ton': typeof ClaimTonRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -753,6 +770,7 @@ export interface FileRoutesById {
   '/api/xray': typeof ApiXrayRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim-ton_/og': typeof ApiClaimTonOgRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
@@ -774,6 +792,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-links'
+    | '/claim-ton'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -840,6 +859,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/claim-fee'
@@ -859,6 +879,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-links'
+    | '/claim-ton'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -925,6 +946,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/claim-fee'
@@ -944,6 +966,7 @@ export interface FileRouteTypes {
     | '/burn'
     | '/claim'
     | '/claim-links'
+    | '/claim-ton'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -1010,6 +1033,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner_/link'
     | '/api/checkup/token'
+    | '/api/claim-ton_/og'
     | '/api/claim_/og'
     | '/api/cron/checkup'
     | '/api/partner/claim-fee'
@@ -1030,6 +1054,7 @@ export interface RootRouteChildren {
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
   ClaimLinksRoute: typeof ClaimLinksRoute
+  ClaimTonRoute: typeof ClaimTonRoute
   JettonCheckRoute: typeof JettonCheckRoute
   PartnerRoute: typeof PartnerRoute
   SurvivalRadarRoute: typeof SurvivalRadarRoute
@@ -1096,6 +1121,7 @@ export interface RootRouteChildren {
   ApiXrayRoute: typeof ApiXrayRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
+  ApiClaimTonOgRoute: typeof ApiClaimTonOgRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
   ApiPartnerClaimFeeRoute: typeof ApiPartnerClaimFeeRoute
@@ -1139,6 +1165,13 @@ declare module '@tanstack/react-router' {
       path: '/claim-links'
       fullPath: '/claim-links'
       preLoaderRoute: typeof ClaimLinksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/claim-ton': {
+      id: '/claim-ton'
+      path: '/claim-ton'
+      fullPath: '/claim-ton'
+      preLoaderRoute: typeof ClaimTonRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/jetton-check': {
@@ -1603,6 +1636,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCheckupTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim-ton_/og': {
+      id: '/api/claim-ton_/og'
+      path: '/api/claim-ton/og'
+      fullPath: '/api/claim-ton/og'
+      preLoaderRoute: typeof ApiClaimTonOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/claim_/og': {
       id: '/api/claim_/og'
       path: '/api/claim/og'
@@ -1702,6 +1742,7 @@ const rootRouteChildren: RootRouteChildren = {
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
   ClaimLinksRoute: ClaimLinksRoute,
+  ClaimTonRoute: ClaimTonRoute,
   JettonCheckRoute: JettonCheckRoute,
   PartnerRoute: PartnerRoute,
   SurvivalRadarRoute: SurvivalRadarRoute,
@@ -1768,6 +1809,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiXrayRoute: ApiXrayRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
+  ApiClaimTonOgRoute: ApiClaimTonOgRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
   ApiPartnerClaimFeeRoute: ApiPartnerClaimFeeRoute,
