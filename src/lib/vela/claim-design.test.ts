@@ -72,7 +72,7 @@ test("legacy devnet rows and receiver links keep working", () => {
 test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.equal(
     claimCopyMessage("0.001", "SOL", "https://example.invalid/claim#x"),
-    "I sent you 0.001 SOL 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
+    "I sent you 0.001 SOL on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
   );
   assert.match(page, /Copy DM message/);
   assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);

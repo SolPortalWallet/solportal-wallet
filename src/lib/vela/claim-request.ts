@@ -119,8 +119,8 @@ export function decodeClaimRequestHash(hash: string | null | undefined): ClaimRe
 export function claimRequestMessage(req: ClaimRequest, url: string): string {
   const who = req.handle ? ` ${req.handle}` : "";
   const note = req.note ? ` — ${req.note}` : "";
-  if (req.address) return `Request${who}: ${req.amount} ${req.token}${note}. Tap to pay me directly 📩 ${url}`;
-  return `Request${who}: ${req.amount} ${req.token}${note}. Seal it in a claim link and DM it back, no address needed 📩 ${url}`;
+  if (req.address) return `SolPortal request${who}: ${req.amount} ${req.token}${note}. Tap to pay me directly 📩 ${url}`;
+  return `SolPortal request${who}: ${req.amount} ${req.token}${note}. Seal it in a claim link and DM it back, no address needed 📩 ${url}`;
 }
 
 /** Public-post intent for a request. Requests carry no secret, so posting is
