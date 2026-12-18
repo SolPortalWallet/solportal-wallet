@@ -17,7 +17,8 @@ test("presets are plain field values inside the existing checks", () => {
   assert.deepEqual(claimPresets("USDC").map((p) => p.value), ["1", "5", "10", "25"]);
   assert.deepEqual(claimPresets("SOL").map((p) => p.value), ["0.01", "0.05", "0.1", "0.25"]);
   assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
-  assert.equal(page.match(/preset\.value/g)?.length, 3, "pressed state twice and the field fill only");
+  assert.equal(page.match(/preset\.value/g)?.length, 6, "send + request presets: pressed state twice and the field fill only, each");
+  assert.match(page, /validateClaimRequest\(\{ token: reqToken/);
   assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
 });
 

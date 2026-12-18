@@ -1,0 +1,58 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import {
+  buildClaimRequestUrl,
+  claimRequestMessage,
+  decodeClaimRequestHash,
+  validateClaimRequest,
+} from "@/lib/vela/claim-request";
+
+test("request round-trips through the fragment", () => {
+  const req = validateClaimRequest({ token: "SOL", amount: "0.1", handle: "@friend", note: "bar tab" });
+  assert.ok(req);
+  const url = buildClaimRequestUrl(req);
+  assert.ok(url.startsWith("https://app.solportalwallet.com/claim-links#request&"));
+  const decoded = decodeClaimRequestHash(new URL(url).hash);
+  assert.deepEqual(decoded, { kind: "ok", request: req });
+  assert.match(claimRequestMessage(req, url), /0\.1 SOL/);
+});
+
+test("USDC request validates; cap equivalence is seal-time", () => {
+  assert.ok(validateClaimRequest({ token: "USDC", amount: "25" }));
+});
+
+test("adversarial amounts reject whole", () => {
+  for (const amount of ["0", "-1", "NaN", "1e9", "0.500000001", "999999999999999999999", "", "0.1.2", " 0.1 SOL", "+0.1", ".1", "0x10"]) {
+    assert.equal(validateClaimRequest({ token: "SOL", amount }), null, amount);
+  }
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.5" }), null, "reserve makes 0.5 unsealable");
+  assert.ok(validateClaimRequest({ token: "SOL", amount: "0.49" }));
+});
+
+test("bad token, handle and link-notes reject", () => {
+  assert.equal(validateClaimRequest({ token: "BTC", amount: "1" }), null);
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", handle: "@a/b" }), null);
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", handle: "x.com/evil/status/1" }), null);
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note: "pay at evil.com" }), null);
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note: "https://phish" }), null);
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note: "x".repeat(81) }), null);
+  for (const note of ["t.me/evil", "discord.gg/evil", "bit.ly/evil", "evil.co", "solportal-support.fun", "verify solportalwallet dot com", "dm @support"]) {
+    assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note }), null, note);
+  }
+  assert.equal(validateClaimRequest({ token: "USDC", amount: "999999" }), null);
+});
+
+test("hash decode: none vs invalid, duplicate keys rejected", () => {
+  assert.deepEqual(decodeClaimRequestHash(""), { kind: "none" });
+  assert.deepEqual(decodeClaimRequestHash("#something"), { kind: "none" });
+  assert.deepEqual(decodeClaimRequestHash("#request&token=SOL&amount=99"), { kind: "invalid" });
+  assert.deepEqual(decodeClaimRequestHash("#request&token=SOL&amount=0.1&amount=0.5"), { kind: "invalid" });
+  assert.deepEqual(decodeClaimRequestHash("#request"), { kind: "invalid" });
+});
+
+test("note control chars stripped, plain text kept", () => {
+  const req = validateClaimRequest({ token: "SOL", amount: "0.1", note: "  lunch\u0007 money  " });
+  assert.equal(req?.note, "lunch money");
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note: "pay\u202Eevil" })?.note, "pay evil");
+});
