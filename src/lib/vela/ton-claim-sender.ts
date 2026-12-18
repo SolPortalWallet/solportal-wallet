@@ -18,7 +18,7 @@ import {
   type TgClaimRecord, type TgClaimSecret,
 } from "./ton-claim-store.ts";
 import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress } from "./ton-address-codec.ts";
-import type { TonLandedTx } from "./ton-send.ts";
+import { tonValidUntil, type TonLandedTx } from "./ton-send.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 
 /** Decimal GRAM string → nanotons. Null for anything malformed/excess precision. */
@@ -114,7 +114,9 @@ export async function createTgClaimLink(
     const balance = /^\d{1,40}$/.test(state.balanceNano) ? BigInt(state.balanceNano) : null;
     if (balance === null || balance < plan.totalNano + 100_000_000n)
       throw new Error(`Not enough testnet GRAM. You need about ${formatGram(plan.totalNano + 100_000_000n)} testnet GRAM (link + fee + network). Nothing was sent.`);
-    const validUntil = nowSeconds() + 120;
+    // Chain-anchored expiry: refuses >60s device/chain clock disagreement, so a
+    // fast phone clock can't make a still-valid message look expired later.
+    const validUntil = tonValidUntil(typeof state.syncUtime === "number" ? state.syncUtime : null, nowSeconds());
     const signed = await deps.signFunding({ legs, seqno: state.seqno, validUntil, deploy: state.state !== "active" });
     if (!sameTonAccount(signed.from, sender)) throw new Error("Wallet mismatch. Nothing was sent.");
     let feeNano: bigint | null = null;
@@ -172,11 +174,11 @@ export function tgClaimDmText(amountNano: bigint, url: string): string {
  * require funding==="confirmed" — without this, they stay blocked forever.
  * A pending record whose claim account proves funded (waiting with balance
  * >= amount + reserve, the exact placed amount) confirms, and funded wins
- * over expiry. A successful EMPTY read after the signed message expired
- * (validUntil + 5 min grace; records saved before validUntil fall back to
- * createdAt + 15 min) proves the funding never landed — receiver is not
- * built yet, so empty cannot mean claimed — and marks failed ("Not sent")
- * instead of Pending forever. Dust/frozen/unexpired stay Pending. A failed
+ * over expiry. Marking failed ("Not sent") needs proof: a chain-synced
+ * empty read (syncUtime past expiry, account nonexist/uninit) after every
+ * deadline bound — max(validUntil+5m, createdAt+15m, broadcastAt+7m), which
+ * also resolves records saved before validUntil. A stale/null sync, an
+ * active-but-drained account, dust, frozen or unexpired stay Pending. A failed
  * read never reaches here, so it can never mark failed. Pure: the page
  * applies confirm/fail and refreshes records.
  */
@@ -186,7 +188,7 @@ export type TgClaimRefreshOutcome = {
   label: "Pending" | "Waiting" | "Claimed" | "Taken back" | "Not sent";
 };
 export function tgClaimRefreshOutcome(
-  rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano" | "createdAt" | "validUntil">,
+  rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano" | "createdAt" | "validUntil" | "broadcastAt">,
   status: TonClaimStatus,
   nowMs: number = Date.now(),
 ): TgClaimRefreshOutcome {
@@ -197,11 +199,23 @@ export function tgClaimRefreshOutcome(
   if (status.kind === "waiting" && /^\d{1,20}$/.test(rec.amountNano)
     && status.balanceNano >= BigInt(rec.amountNano) + TON_CLAIM_FEE_RESERVE_NANO)
     return { confirm: true, fail: false, label: "Waiting" };
-  if (status.kind === "empty") {
-    const deadline = typeof rec.validUntil === "number" && Number.isSafeInteger(rec.validUntil) && rec.validUntil > 0
-      ? rec.validUntil * 1_000 + 5 * 60_000
-      : rec.createdAt + 15 * 60_000;
-    if (nowMs > deadline) return { confirm: false, fail: true, label: "Not sent" };
+  if (status.kind === "empty" && (status.accountState === "nonexist" || status.accountState === "uninit")) {
+    // "Not sent" needs proof, not a device clock + one empty read: the read
+    // itself must be chain-synced past expiry, the account never deployed
+    // (active+0 was funded and drained), and every deadline bound passed —
+    // max(validUntil+5m, createdAt+15m, broadcastAt+7m) also covers records
+    // saved before validUntil and tampered/early stamps.
+    const validUntil = typeof rec.validUntil === "number" && Number.isSafeInteger(rec.validUntil) && rec.validUntil > 0
+      ? rec.validUntil : null;
+    const sync = status.syncUtime;
+    const chainPastExpiry = typeof sync === "number" && Number.isSafeInteger(sync)
+      && (validUntil !== null ? sync > validUntil : sync * 1_000 > rec.createdAt + 15 * 60_000);
+    const deadline = Math.max(
+      validUntil !== null ? validUntil * 1_000 + 5 * 60_000 : 0,
+      rec.createdAt + 15 * 60_000,
+      typeof rec.broadcastAt === "number" && Number.isSafeInteger(rec.broadcastAt) ? rec.broadcastAt + 7 * 60_000 : 0,
+    );
+    if (chainPastExpiry && nowMs > deadline) return { confirm: false, fail: true, label: "Not sent" };
   }
   return { confirm: false, fail: false, label: "Pending" };
 }

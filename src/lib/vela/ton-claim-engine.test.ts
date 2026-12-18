@@ -19,7 +19,7 @@ const state = (over: Partial<TonClaimState> = {}): TonClaimState => ({
 
 describe("ton claim engine status", () => {
   it("nonexist/empty, waiting deploy, active seqno, frozen", () => {
-    assert.deepEqual(deriveTonClaimStatus(state({ state: "nonexist", balanceNano: "0" })), { kind: "empty" });
+    assert.deepEqual(deriveTonClaimStatus(state({ state: "nonexist", balanceNano: "0" })), { kind: "empty", accountState: "nonexist", syncUtime: NOW });
     assert.deepEqual(deriveTonClaimStatus(state()), { kind: "waiting", balanceNano: 1050000000n, deploy: true, seqno: 0, lastLt: "42" });
     assert.equal(deriveTonClaimStatus(state({ state: "active", seqno: 3 })).kind, "waiting");
     assert.deepEqual(deriveTonClaimStatus(state({ state: "frozen" })), { kind: "frozen", balanceNano: 1050000000n });

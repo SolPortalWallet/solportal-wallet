@@ -58,6 +58,7 @@ export default function TonClaimGramPage() {
   const [corrupt, setCorrupt] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
   const seedRef = useRef<Uint8Array | null>(null);
+  const refreshingRef = useRef(false);
 
   const refreshRecords = useCallback(() => {
     const s = readTgClaimState(localStorage);
@@ -121,8 +122,9 @@ export default function TonClaimGramPage() {
     // while running, then a result notice. A failed/429 read never fakes a
     // status and never marks a record failed. Pending + funded confirms;
     // pending + empty + expired marks Not sent (see tgClaimRefreshOutcome).
-    if (refreshing) return;
+    if (refreshingRef.current || busy) return;
     if (!records.length) { setRefreshNotice("No dispatches to check."); return; }
+    refreshingRef.current = true;
     setRefreshing(true); setRefreshNotice(null);
     let changed = false, checkFailed = 0, stillPending = 0, waiting = 0, notSent = 0;
     try {
@@ -132,11 +134,11 @@ export default function TonClaimGramPage() {
         try {
           const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
           const outcome = tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state));
-          if (outcome.confirm) {
-            markTgFundingConfirmed(localStorage, rec.id); changed = true;
+          if (outcome.confirm && markTgFundingConfirmed(localStorage, rec.id)) {
+            changed = true;
             setSealed((cur) => (cur && cur.id === rec.id ? { ...cur, confirmed: true } : cur));
           }
-          if (outcome.fail) { markTgFundingFailed(localStorage, rec.id); changed = true; notSent++; }
+          if (outcome.fail && markTgFundingFailed(localStorage, rec.id)) { changed = true; notSent++; }
           if (outcome.label === "Pending") stillPending++;
           if (outcome.label === "Waiting") waiting++;
           const label: Status = outcome.label;
@@ -144,14 +146,14 @@ export default function TonClaimGramPage() {
         } catch { checkFailed++; setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
       }
       if (changed) refreshRecords();
-      setRefreshNotice(
-        checkFailed ? "Check failed — try again in a minute."
-        : notSent ? "Checked just now — that seal didn't land. It's marked Not sent, seal it again."
-        : waiting ? "Checked just now — funded and Waiting."
-        : stillPending ? "Still pending — checked just now. Wait a minute, tap Refresh again."
-        : "Checked just now.",
-      );
-    } finally { setRefreshing(false); }
+      const parts = [
+        notSent ? "that seal didn't land — marked Not sent, seal it again" : null,
+        waiting && !notSent ? "funded and Waiting" : null,
+        stillPending ? "still pending, wait a minute and tap Refresh again" : null,
+        checkFailed ? "some checks failed — try again in a minute" : null,
+      ].filter(Boolean);
+      setRefreshNotice(parts.length ? `Checked just now — ${parts.join("; ")}.` : "Checked just now.");
+    } finally { refreshingRef.current = false; setRefreshing(false); }
   }
 
   function copyAgain(rec: TgClaimRecord) {
@@ -284,7 +286,7 @@ export default function TonClaimGramPage() {
         <div className={`${panel} mt-4`}>
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-base font-extrabold">Your Dispatches</h3>
-            <button type="button" disabled={refreshing} aria-busy={refreshing} className="flex min-h-11 items-center gap-1 text-sm font-bold text-[#e0b86a] disabled:opacity-60" onClick={() => void refreshStatuses()}>
+            <button type="button" disabled={refreshing || busy} aria-busy={refreshing} className="flex min-h-11 items-center gap-1 text-sm font-bold text-[#e0b86a] disabled:opacity-60" onClick={() => void refreshStatuses()}>
               <RefreshCw className="size-4" aria-hidden /> {refreshing ? "Checking…" : "Refresh status"}
             </button>
           </div>

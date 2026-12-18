@@ -31,7 +31,7 @@ export type TonClaimState = {
 /** Honest status: nonexist cannot tell never-funded from claimed-and-destroyed. */
 export type TonClaimStatus =
   | { kind: "waiting"; balanceNano: bigint; deploy: boolean; seqno: number; lastLt: string }
-  | { kind: "empty" }
+  | { kind: "empty"; accountState: TonClaimAccountState; syncUtime: number | null }
   | { kind: "frozen"; balanceNano: bigint };
 
 export function deriveTonClaimStatus(state: TonClaimState): TonClaimStatus {
@@ -39,7 +39,7 @@ export function deriveTonClaimStatus(state: TonClaimState): TonClaimStatus {
   if (balanceNano === null || !Number.isSafeInteger(state.seqno) || state.seqno < 0)
     throw new Error("Couldn't read the claim link. Try again.");
   if (state.state === "frozen") return { kind: "frozen", balanceNano };
-  if (balanceNano === 0n) return { kind: "empty" };
+  if (balanceNano === 0n) return { kind: "empty", accountState: state.state, syncUtime: state.syncUtime };
   return {
     kind: "waiting",
     balanceNano,

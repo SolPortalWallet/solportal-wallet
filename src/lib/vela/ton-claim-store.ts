@@ -147,15 +147,22 @@ export function addTgClaimLink(store: KV, rec: TgClaimRecord): void {
   const at = trustedIndex(entries, rec.id);
   write(store, [rec, ...entries.filter((_, i) => i !== at)]);
 }
-function update(store: KV, id: string, patch: Partial<TgClaimRecord>): void {
+/** Conditional transition: re-reads the current record and applies only from
+ * an allowed funding state, so a stale Refresh loop can never overwrite a
+ * confirmed record with failed (or the reverse). Returns whether it applied. */
+function update(store: KV, id: string, patch: Partial<TgClaimRecord>, from: TgClaimRecord["funding"][]): boolean {
   const entries = writable(store);
   const at = trustedIndex(entries, id);
-  if (at < 0) return;
+  if (at < 0) return false;
+  const cur = entries[at] as TgClaimRecord;
+  if (!from.includes(cur.funding) || cur.takenBack) return false;
   write(store, entries.map((e, i) => (i === at ? { ...(e as TgClaimRecord), ...patch } : e)));
+  return true;
 }
 export function markTgClaimBroadcast(store: KV, id: string, validUntil: number, broadcastAt: number): void {
-  update(store, id, { validUntil, broadcastAt });
+  if (!update(store, id, { validUntil, broadcastAt }, ["pending"]))
+    throw new Error("Couldn't save this claim link before sending, so nothing was sent.");
 }
-export function markTgFundingConfirmed(store: KV, id: string): void { update(store, id, { funding: "confirmed" }); }
-export function markTgFundingFailed(store: KV, id: string): void { update(store, id, { funding: "failed" }); }
-export function markTgTakenBack(store: KV, id: string): void { update(store, id, { takenBack: true }); }
+export function markTgFundingConfirmed(store: KV, id: string): boolean { return update(store, id, { funding: "confirmed" }, ["pending"]); }
+export function markTgFundingFailed(store: KV, id: string): boolean { return update(store, id, { funding: "failed" }, ["pending"]); }
+export function markTgTakenBack(store: KV, id: string): boolean { return update(store, id, { takenBack: true }, ["confirmed"]); }
