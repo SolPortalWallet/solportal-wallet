@@ -27,16 +27,18 @@ async function post(doFetch: typeof fetch, body: unknown): Promise<{ ok: boolean
 
 /**
  * Single flight per address+host, module-level so it survives component remounts.
- * The server nonce is single-use by design: a duplicate concurrent run (double-tap,
- * remount, racing overlay) would replay it, get a correct 401, and that error would
- * overwrite the successful session. Concurrent callers share one run instead.
+ * A duplicate concurrent run (double-tap, remount, racing overlay) mints its own
+ * challenge and races the first: two signatures, two sessions, double rate-limit
+ * burn, and whichever settles last wins the screen — CDP's reviewer saw one session
+ * succeed and a duplicate fail, and the error overwrote the success. Concurrent
+ * callers share one run instead.
  * Cleared on settle, so a genuine retry after failure starts fresh.
  */
 const inFlight = new Map<string, Promise<string>>();
 
 /** One challenge, one signature, one single-use Coinbase URL. Throws plain words only. */
 export function startCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
-  const key = `${input.host}\n${input.address}`;
+  const key = JSON.stringify([input.host, input.address]);
   const existing = inFlight.get(key);
   if (existing) return existing;
   const run = runCoinbaseBuy(input, deps).finally(() => {
