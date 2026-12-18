@@ -20,7 +20,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Link2, RefreshCw, Share2, Undo2 } from "lucide-react";
+import { Copy, Link2, RefreshCw, Send, Share2, Undo2 } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -68,7 +68,7 @@ import {
   recentHandleSuggestions,
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
-import { buildClaimRequestUrl, claimRequestMessage, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
 import { privateImageSrc } from "@/lib/vela/private-image";
@@ -140,15 +140,18 @@ function LedgerRule({ left, right }: { left: string; right?: React.ReactNode }) 
 }
 
 /** The Sealed Dispatch envelope: photo, flame seal center, cap postmark baked in. Amount stamps on after a tap. */
-function EnvelopePhoto({ amountLabel, className = "" }: { amountLabel?: string | null; className?: string }) {
+function EnvelopePhoto({ amountLabel, request = false, className = "" }: { amountLabel?: string | null; request?: boolean; className?: string }) {
   return (
     <div className={`relative ${className}`} data-testid="claim-envelope-photo">
       <img
         src={CLAIM_ENVELOPE_DATA_URL}
-        alt="Black envelope sealed with a gold flame wax seal"
+        alt={request ? "Black envelope with a gold flame seal and a request stamp" : "Black envelope sealed with a gold flame wax seal"}
         className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]"
         draggable={false}
       />
+      {request ? (
+        <span aria-hidden className="absolute top-[46%] left-1/2 -translate-x-1/2 -rotate-6 border-2 border-dashed border-[#e0b86a] bg-black/70 px-3 py-1 font-mono text-sm font-bold tracking-[0.28em] text-[#f3e3bd]">REQUEST</span>
+      ) : null}
       {amountLabel ? (
         <span
           aria-hidden
@@ -787,10 +790,14 @@ function ClaimLinksSender() {
           const reqUrl = req ? buildClaimRequestUrl(req) : null;
           return (
             <section className="pt-2" data-testid="claim-request">
-              <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
-              <h2 style={SERIF} className="mt-3 text-center text-[36px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em> by DM.</h2>
-              <p className="mx-auto mt-2 max-w-72 text-center text-sm text-muted">{reqDirect ? "Share the request. They tap Pay and it goes straight to your address." : "Share the request. They seal it and DM the claim link back. No address either way."}</p>
-              <div className="relative mx-auto mt-1 w-full max-w-[300px]"><ClaimEnvelope state="request-open" className="w-full" />{req ? <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{req.amount} {req.token}</span> : null}</div>
+              <div className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="font-mono text-[10px] tracking-[0.22em] whitespace-nowrap text-[#e0b86a] uppercase">SolPortal Dispatch</p>
+                  <h2 style={SERIF} className="mt-2 text-[32px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em>.</h2>
+                  <p className="mt-2 text-sm text-pretty text-muted">{reqDirect ? "They tap Pay. It goes straight to your address." : "They seal it and DM the claim link back."}</p>
+                </div>
+                <EnvelopePhoto request amountLabel={req ? `${req.amount} ${req.token}` : null} className="w-[168px] shrink-0" />
+              </div>
               <LedgerRule left="Amount" right={<span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Request token">
                 {(["SOL", "USDC"] as const).map((t) => (
                   <button key={t} type="button" role="radio" aria-checked={reqToken === t} onClick={() => { setReqToken(t); setReqAmount(""); if (t !== "SOL") setReqDirect(false); }}
@@ -802,19 +809,14 @@ function ClaimLinksSender() {
                     className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === preset.value ? engravedGoldButton : engravedGhostButton}`}>{preset.label}</button>
                 ))}
               </div>
-              <label className="mt-3 block text-xs text-muted" htmlFor="request-amount">Or custom amount ({reqToken})</label>
+              <label className="sr-only" htmlFor="request-amount">Custom amount ({reqToken})</label>
               <input id="request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
-                onChange={(e) => { setReqAmount(e.target.value.replace(",", ".")); setReqNudge(false); }} placeholder="0.00"
-                className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
-              <XHandleSearchField id="request-handle" label="Search X name — your handle (optional, shows on the request; search sends what you type to X)"
-                value={reqHandle} onChange={setReqHandle} placeholder="@you" />
-              <label className="mt-3 block text-xs text-muted" htmlFor="request-note">Note (optional, plain words, no links)</label>
-              <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
-                placeholder="Bar tab" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+                onChange={(e) => { setReqAmount(e.target.value.replace(",", ".")); setReqNudge(false); }} placeholder={`Custom ${reqToken} amount`}
+                className={`${engravedInsetTray} mt-2 h-11 w-full px-3 text-base tabular-nums`} />
               {reqToken === "SOL" ? (
-                <div className="mt-4 rounded-control border border-[#e0b86a]/40 p-3">
-                  <label className="flex items-start gap-3 text-sm font-semibold text-[#f3ead8]">
-                    <input type="checkbox" checked={reqDirect} className="mt-1 size-5 accent-[#e0b86a]"
+                <div className="mt-3 rounded-control border border-[#e0b86a]/40 p-3">
+                  <label className="flex items-center gap-3 text-sm font-semibold text-[#f3ead8]">
+                    <input type="checkbox" checked={reqDirect} className="size-5 accent-[#e0b86a]"
                       onChange={(e) => { setReqDirect(e.target.checked); if (e.target.checked && !reqAddress) setReqAddress(vault?.address ?? keypair?.publicKey.toBase58() ?? external?.address ?? ""); }} />
                     Let them pay me directly
                   </label>
@@ -828,14 +830,36 @@ function ClaimLinksSender() {
                   </>) : null}
                 </div>
               ) : null}
+              <XHandleSearchField id="request-handle" label="Search X name — your handle (optional, shows on the request; search sends what you type to X)"
+                value={reqHandle} onChange={setReqHandle} placeholder="@you" />
+              <label className="sr-only" htmlFor="request-note">Note (optional, plain words, no links)</label>
+              <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
+                placeholder="Note (optional) — e.g. Bar tab" className={`${engravedInsetTray} mt-2 h-11 w-full px-3`} />
               {(reqAmount && !req) || reqNudge ? <p className="mt-2 text-xs text-danger">{reqAmount ? reqDirect ? "Check the amount (0.5 SOL beta cap), address, handle and note." : "Check the amount (0.5 SOL beta cap), handle and note." : "Pick an amount first."}</p> : null}
-              <button type="button" aria-disabled={!reqUrl} className={`${stampedPrimary} mt-4`}
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <a href={req && reqUrl ? claimRequestPostOnXUrl(req, reqUrl) : undefined} target="_blank" rel="noreferrer" aria-disabled={!req || !reqUrl}
+                  tabIndex={req && reqUrl ? undefined : 0} role={req && reqUrl ? undefined : "button"}
+                  onKeyDown={(e) => { if ((!req || !reqUrl) && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setReqNudge(true); } }}
+                  onClick={(e) => { if (!req || !reqUrl) { e.preventDefault(); setReqNudge(true); } else setReqNudge(false); }}
+                  className={`${stampedPrimary} !w-auto`}>
+                  Post on X
+                </a>
+                <button type="button" aria-disabled={!req || !reqUrl} className={`${stampedPrimary} !w-auto !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                  onClick={() => {
+                    if (!req || !reqUrl) return setReqNudge(true);
+                    setReqNudge(false);
+                    const message = claimRequestMessage(req, reqUrl);
+                    if (navigator.share) void navigator.share({ title: "SolPortal request", text: message }).catch((e: unknown) => {
+                      if (!(e instanceof DOMException && e.name === "AbortError")) void copy(message, "Your request message", "Message copied — paste it in a private DM");
+                    });
+                    else void copy(message, "Your request message", "Message copied — paste it in a private DM");
+                  }}>
+                  <Send className="mr-2 size-4" aria-hidden /> Send privately
+                </button>
+              </div>
+              <button type="button" aria-disabled={!reqUrl} className="mx-auto mt-2 flex items-center gap-1.5 px-3 py-2 text-sm text-muted underline underline-offset-4"
                 onClick={() => { if (!reqUrl) return setReqNudge(true); setReqNudge(false); void copy(reqUrl, "Your request link", "Request link copied"); }}>
-                <Copy className="mr-2 size-4" aria-hidden /> Copy request link
-              </button>
-              <button type="button" aria-disabled={!req || !reqUrl} className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
-                onClick={() => { if (!req || !reqUrl) return setReqNudge(true); setReqNudge(false); void copy(claimRequestMessage(req, reqUrl), "Your request message", "Message copied"); }}>
-                <Copy className="mr-2 size-4" aria-hidden /> Copy request message
+                <Copy className="size-3.5" aria-hidden /> Copy link
               </button>
               <p className="mt-3 text-center text-xs text-pretty text-muted">{reqDirect ? "Safe to post — no secret in it, but your address is in it. No SolPortal fee on direct pay." : "Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it."}</p>
             </section>
@@ -846,7 +870,7 @@ function ClaimLinksSender() {
             <p className="font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Open request</p>
             <h2 style={SERIF} className="mt-3 text-[36px] leading-[1.1] font-normal text-balance text-[#f3ead8]">{claimAskHeadline(requestFrom.handle, requestFrom.amount, requestFrom.token)}</h2>
             {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
-            <ClaimEnvelope state="request-open" className="mx-auto mt-1 w-full max-w-[300px]" />
+            <EnvelopePhoto request amountLabel={`${requestFrom.amount} ${requestFrom.token}`} className="mx-auto mt-1 w-full max-w-[248px]" />
             {requestFrom.address ? (<>
               <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn&apos;t verified — anyone can type it. Check the address is who you mean to pay. Payment is final. No SolPortal fee on direct pay. Network fee applies.</p>
               <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
@@ -944,7 +968,7 @@ function ClaimLinksSender() {
           </section>
         ) : directReview ? (
           <section className="pt-2" data-testid="claim-direct-review">
-            <ClaimEnvelope state="request-open" className="mx-auto w-full max-w-[240px]" />
+            <EnvelopePhoto request className="mx-auto w-full max-w-[220px]" />
             <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Pay {solFromLamports(directReview.lamports)} SOL?</h2>
             <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
               <div><dt className="text-muted">To</dt><dd className="mt-1 font-mono text-xs break-all text-[#f3e3bd]">{directReview.to}</dd></div>

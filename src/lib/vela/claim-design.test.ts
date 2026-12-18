@@ -190,8 +190,14 @@ test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat
   assert.match(envelope, /"empty" \| "request-open"/);
   assert.match(envelope, /"EMPTY" : "UNDELIVERABLE"/);
   assert.match(envelope, />REQUEST</);
-  assert.match(page, /state="request-open"/);
-  assert.ok(!/EnvelopePhoto amountLabel=\{req/.test(page), "request never shows the sealed photo");
+  assert.match(envelope, /"request-open"/);
+  assert.match(page, /<EnvelopePhoto request/, "request uses the photo envelope with a REQUEST stamp, never plain sealed");
+  assert.match(page, />REQUEST<\/span>/, "REQUEST stamp renders on the photo itself");
+  assert.match(page, /Post on X/);
+  assert.match(page, /Send privately/);
+  assert.match(page, /navigator\.share/);
+  assert.ok(page.indexOf("Let them pay me directly") < page.indexOf("request-handle"), "direct toggle above optional fields");
+  assert.ok(!/Copy request link|Copy request message/.test(page), "copy buttons replaced by send actions");
   // Payer headline = ask, no tabs/card on payer view.
   assert.match(page, /claimAskHeadline\(requestFrom\.handle, requestFrom\.amount, requestFrom\.token\)/);
   assert.match(page, /!\(requestFrom && tab === "send"\)/);

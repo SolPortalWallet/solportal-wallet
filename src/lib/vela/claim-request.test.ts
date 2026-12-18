@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   buildClaimRequestUrl,
   claimRequestMessage,
+  claimRequestPostOnXUrl,
   decodeClaimRequestHash,
   validateClaimRequest,
 } from "@/lib/vela/claim-request";
@@ -75,4 +76,16 @@ test("adversarial addresses reject whole; USDC direct rejected; duplicate to rej
   assert.equal(validateClaimRequest({ token: "USDC", amount: "25", address: ADDR }), null);
   assert.deepEqual(decodeClaimRequestHash(`#request&token=SOL&amount=0.1&to=${ADDR}&to=${ADDR}`), { kind: "invalid" });
   assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1" })?.address, null);
+});
+
+test("post on X intent: fixed host, whole message encoded, no secret", () => {
+  const req = validateClaimRequest({ token: "SOL", amount: "0.25", handle: "@SolPortalWallet", note: "Support & thanks #1" });
+  assert.ok(req);
+  const url = buildClaimRequestUrl(req);
+  const intent = new URL(claimRequestPostOnXUrl(req, url));
+  assert.equal(intent.origin + intent.pathname, "https://x.com/intent/post");
+  assert.deepEqual([...intent.searchParams.keys()], ["text"]);
+  assert.equal(intent.searchParams.get("text"), claimRequestMessage(req, url));
+  assert.ok(!intent.searchParams.get("text")!.includes("#claim"));
+  assert.throws(() => claimRequestPostOnXUrl(req, "https://app.solportalwallet.com/claim#claim&seed=secret"), /Not a request link/);
 });
