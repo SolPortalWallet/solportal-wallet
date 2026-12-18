@@ -51,6 +51,8 @@ export const TON_CLAIM_PRESETS_GRAM = [1, 5, 10, 20] as const;
 export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM, measured on testnet in slice 2
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
+/** Smallest link amount: below this the 0.05 reserve dwarfs the gift and dust links confuse. */
+export const TON_CLAIM_MIN_AMOUNT_NANO = 100_000_000n; // 0.1 GRAM
 export const OVER_TON_CLAIM_CAP_MESSAGE = `Over the beta limit for claim links (${TON_CLAIM_CAP_GRAM} GRAM per link).`;
 export const TON_CLAIM_TESTNET_ONLY_MESSAGE = "GRAM claim links are testnet-only for now.";
 /** A signed sweep must expire within this window (replay-after-destroy guard). */
@@ -355,6 +357,7 @@ export function planTonClaimFunding(
 ): TonClaimFundingPlan {
   assertTonClaimNetworkAllowed(network, options.mainnetEnabled ?? false);
   if (typeof amountNano !== "bigint" || amountNano <= 0n) throw new Error("Enter an amount above zero.");
+  if (amountNano < TON_CLAIM_MIN_AMOUNT_NANO) throw new Error("Claim links start at 0.1 GRAM.");
   const placedNano = amountNano + TON_CLAIM_FEE_RESERVE_NANO;
   if (placedNano > TON_CLAIM_CAP_NANO) throw new Error(OVER_TON_CLAIM_CAP_MESSAGE);
   const feeNano = tonClaimFeeNano(amountNano);
@@ -388,6 +391,8 @@ export type TonClaimFundingLeg = {
 export type TonClaimPins = {
   feeWallet?: string | null;
   partnerWallets?: Readonly<Record<string, string>>;
+  /** When given, the plan destination must re-derive from this seed (slice-2 Low). */
+  seed?: Uint8Array;
 };
 
 /**
@@ -406,6 +411,8 @@ export function buildTonClaimFundingLegs(plan: TonClaimFundingPlan, pins: TonCla
   if (plan.placedNano !== plan.amountNano + plan.feeReserveNano || plan.placedNano > TON_CLAIM_CAP_NANO)
     throw new Error(OVER_TON_CLAIM_CAP_MESSAGE);
   if (plan.amountNano <= 0n || plan.feeReserveNano !== TON_CLAIM_FEE_RESERVE_NANO)
+    throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
+  if (pins.seed && !sameTonAccount(plan.destination, tonClaimAddress(pins.seed, plan.network)))
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   const destParsed = parseTonFriendlyAddress(plan.destination);
   if (!destParsed || destParsed.bounceable || destParsed.testOnly !== (plan.network === "testnet"))
@@ -528,6 +535,9 @@ export type SignedTonClaimSweep = {
   bodyHash: string;
   from: string;
   to: string;
+  /** StateInit cells for fee estimation when deploying, else null. Public code/data only. */
+  initCode: string | null;
+  initData: string | null;
 };
 
 function assertValidUntil(validUntil: number, now: number): void {
@@ -587,6 +597,8 @@ export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<Signe
     bodyHash: body.hash().toString("hex"),
     from,
     to: check.recipient.address,
+    initCode: args.deploy ? code.toBoc().toString("base64") : null,
+    initData: args.deploy ? data.toBoc().toString("base64") : null,
   };
 }
 
