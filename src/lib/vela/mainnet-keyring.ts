@@ -26,7 +26,7 @@ import { keypairFromStored, secretKeyToBase58, type StoredSecret } from "../../.
 import { decryptVault, encryptVault, fromB64, toB64, WrongPasswordError, type VaultBlob } from "../../../extension/src/shared/vault.ts";
 import { LEGACY_MIN_PASSWORD, MIN_PASSWORD, type VaultRecord } from "@/lib/vela/mainnet-core";
 import { RecoveryMismatchError, recoveryMatches, unlockVaultRecord, type ImportMode } from "@/lib/vela/mainnet-vault";
-import { deriveMultichainAddresses, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { deriveMultichainAddresses, signDedustTradeFromPhrase, signGramStakingFromPhrase, signStonfiTradeFromPhrase, signTonClaimFundingFromPhrase, tonClaimTestnetSenderAddressFromPhrase, signTonConnectFromPhrase, signTonConnectTextFromPhrase, signTonJettonFromPhrase, signTonProofFromPhrase, signTonTransferFromPhrase, tonConnectAccountFromPhrase, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonJettonArgs, type TonSignDataTextReply, type TonProofReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import {
   errName,
   FACE_ID_NO_PRF_MESSAGE,
@@ -413,6 +413,10 @@ export async function sealedSignTonTransfer(mk: Uint8Array, sealed: SealedWallet
 /** Sign GRAM claim funding (testnet legs) inside the keystore boundary. Same gates as native TON. */
 export function sealedSignTonClaimFunding(mk: Uint8Array, sealed: SealedWallet, args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
   return withSealedPhrase(mk, sealed, (phrase) => signTonClaimFundingFromPhrase(phrase, args));
+}
+/** Dedicated testnet claim sender address inside the keystore boundary. */
+export async function sealedTonClaimTestnetSenderAddress(mk: Uint8Array, sealed: SealedWallet): Promise<string> {
+  return withSealedPhrase(mk, sealed, async (phrase) => tonClaimTestnetSenderAddressFromPhrase(phrase));
 }
 /** Sign one USDT jetton transfer inside the keystore boundary. Same gates as native TON. */
 export async function sealedSignTonJetton(mk: Uint8Array, sealed: SealedWallet, args: TonJettonArgs): Promise<SignedTonTransfer> {

@@ -29,14 +29,14 @@ export type TgClaimRecord = {
   claimAddress: string;
   /** Review-snapshot sender (testnet form). Take-back sweeps only here. */
   senderAddress: string;
-  funding: "pending" | "confirmed";
+  funding: "pending" | "confirmed" | "failed";
   takenBack: boolean;
   secret: TgClaimSecret;
 };
 
 type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
-const RESERVED_HANDLES = new Set(["telegram", "wallet", "support", "admin", "solportalwallet", "solportal", "ton", "gram"]);
+const RESERVED_HANDLES = new Set(["telegram", "wallet", "support", "admin", "solportalwallet", "solportal", "ton", "gram", "solportalwalletbot", "walletbot", "tonkeeper", "mytonwallet"]);
 
 /** Telegram username label: validated or blocked, label only, never a recipient lock. */
 export function checkTgHandle(value: string): { ok: true; handle: string | null } | { ok: false; error: string } {
@@ -72,7 +72,8 @@ export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
   if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;
   if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
   if (!testnetAddress(x.claimAddress) || !testnetAddress(x.senderAddress)) return false;
-  if (x.funding !== "pending" && x.funding !== "confirmed") return false;
+  if (x.id !== x.claimAddress) return false;
+  if (x.funding !== "pending" && x.funding !== "confirmed" && x.funding !== "failed") return false;
   if (typeof x.takenBack !== "boolean") return false;
   return validSecret(x.secret);
 }
@@ -146,4 +147,5 @@ function update(store: KV, id: string, patch: Partial<TgClaimRecord>): void {
   write(store, entries.map((e, i) => (i === at ? { ...(e as TgClaimRecord), ...patch } : e)));
 }
 export function markTgFundingConfirmed(store: KV, id: string): void { update(store, id, { funding: "confirmed" }); }
+export function markTgFundingFailed(store: KV, id: string): void { update(store, id, { funding: "failed" }); }
 export function markTgTakenBack(store: KV, id: string): void { update(store, id, { takenBack: true }); }

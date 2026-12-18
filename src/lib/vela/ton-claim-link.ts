@@ -41,6 +41,7 @@ import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
 import {
+  TON_CLAIM_FEE_WALLET,
   TON_CLAIM_SUBWALLET,
   parseTonFriendlyAddress,
   sameTonAccount,
@@ -162,7 +163,7 @@ export function tonClaimFeeNano(amountNano: bigint): bigint {
  * reviewed PR before any funding leg can be built. Until then legs refuse (fail closed) —
  * never invent one and never reuse the Solana fee wallet on TON.
  */
-export const TON_CLAIM_FEE_WALLET: string | null = null;
+export { TON_CLAIM_FEE_WALLET };
 
 /**
  * ref code -> partner TON wallet, code-pinned like partner-wallets.ts (Solana). Ships

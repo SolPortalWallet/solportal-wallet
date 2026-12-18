@@ -60,6 +60,7 @@ import {
   sealedSignTonProof,
   sealedTonConnectAccount,
   sealedSignTonClaimFunding,
+  sealedTonClaimTestnetSenderAddress,
   sealedSignTonTransfer,
   disableTelegramFaceId,
   enableTelegramFaceId,
@@ -850,6 +851,14 @@ export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<Si
   const signed = await sealedSignTonClaimFunding(mk, sealed, args);
   stillActive(address);
   return signed;
+}
+
+/** Dedicated testnet claim sender address for the unlocked phrase wallet. */
+export async function tonClaimTestnetSenderAddress(): Promise<string> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const sender = await sealedTonClaimTestnetSenderAddress(mk, sealed);
+  stillActive(address);
+  return sender;
 }
 
 /** Sign a USDT jetton transfer for the unlocked phrase wallet only. Same gates as native TON. */

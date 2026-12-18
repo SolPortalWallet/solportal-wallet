@@ -13,7 +13,7 @@ import {
 } from "./ton-claim-link.ts";
 import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState } from "./ton-claim-engine.ts";
 import {
-  addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgFundingConfirmed,
+  addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed,
   type TgClaimRecord, type TgClaimSecret,
 } from "./ton-claim-store.ts";
 import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress } from "./ton-address-codec.ts";
@@ -101,6 +101,7 @@ export async function createTgClaimLink(
     funding: "pending", takenBack: false, secret,
   };
   creating = true;
+  let broadcastAttempted = false;
   const api = deps.api ?? tonClaimTestnetApi;
   const sleep = deps.sleep ?? sleepReal;
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
@@ -110,8 +111,8 @@ export async function createTgClaimLink(
     const state = (await api({ action: "state", address: sender })) as TonClaimState;
     if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send. Nothing was sent.");
     const balance = /^\d{1,40}$/.test(state.balanceNano) ? BigInt(state.balanceNano) : null;
-    if (balance === null || balance < plan.totalNano + 50_000_000n)
-      throw new Error(`Not enough testnet GRAM. You need about ${formatGram(plan.totalNano + 50_000_000n)} testnet GRAM (link + fee + network). Nothing was sent.`);
+    if (balance === null || balance < plan.totalNano + 100_000_000n)
+      throw new Error(`Not enough testnet GRAM. You need about ${formatGram(plan.totalNano + 100_000_000n)} testnet GRAM (link + fee + network). Nothing was sent.`);
     const validUntil = nowSeconds() + 120;
     const signed = await deps.signFunding({ legs, seqno: state.seqno, validUntil, deploy: state.state !== "active" });
     if (!sameTonAccount(signed.from, sender)) throw new Error("Wallet mismatch. Nothing was sent.");
@@ -123,6 +124,7 @@ export async function createTgClaimLink(
     }
     if (feeNano === null) throw new Error("Couldn't check the TON network fee, so nothing was sent. Try again in a minute.");
     if (feeNano > 100_000_000n) throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    broadcastAttempted = true;
     const broadcast = (await api({ action: "broadcast", boc: signed.boc }).catch(() => null)) as { outcome?: unknown } | null;
     if (broadcast?.outcome === "not_sent") throw new Error("Too many TON requests right now. Nothing was sent — wait a minute, then try again.");
     if (broadcast?.outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
@@ -139,6 +141,15 @@ export async function createTgClaimLink(
       }
     }
     return { status: "unknown", record, url, plan };
+  } catch (e) {
+    // Provably-not-sent (pre-broadcast refusal, not_sent, rejected) marks the
+    // record failed so it can never be copied/taken back as if funded.
+    // Ambiguous broadcast outcomes stay pending.
+    const msg = e instanceof Error ? e.message : "";
+    if (!broadcastAttempted || /Nothing was sent/.test(msg)) {
+      try { markTgFundingFailed(deps.store, record.id); } catch { /* keep original error */ }
+    }
+    throw e;
   } finally {
     creating = false;
   }

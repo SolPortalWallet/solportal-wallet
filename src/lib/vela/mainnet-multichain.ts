@@ -31,6 +31,7 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
+import { TON_CLAIM_FEE_WALLET, TON_CLAIM_TESTNET_SENDER_SUBWALLET } from "./ton-address-codec.ts";
 
 export { TON_V4_SUBWALLET, tonFriendlyAddress, tonV4R2AccountId };
 import {
@@ -248,10 +249,14 @@ export type TonClaimFundingArgs = {
  * testnet-flagged, bounce=false, 2-3 legs, total within the 25 GRAM placed
  * cap plus its 0.5% fee. The caller guards legs against the reviewed plan
  * (guardTonClaimFundingLegs); this signer re-checks shape/cap/network so a
- * mutated caller cannot widen it. Sender account is this phrase's TON wallet
- * in testnet form (same account id, testnet flag).
+ * mutated caller cannot widen it. Sender is a dedicated testnet subwallet
+ * account (never the main wallet account): TON bodies carry no chain id, so
+ * signing from the main account would be replayable on mainnet at equal
+ * seqno. Refuses entirely while the fee wallet is unpinned, so the signer
+ * is not a live oracle before the pin lands.
  */
 export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
+  if (!TON_CLAIM_FEE_WALLET) throw new Error("GRAM claim links are not open yet. Nothing was sent.");
   if (!Array.isArray(args.legs) || args.legs.length < 2 || args.legs.length > 3)
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   let total = 0n;
@@ -275,15 +280,15 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
     return f.address;
   });
   const pub = ed25519.getPublicKey(privateKey);
-  const accountId = tonV4R2AccountId(pub);
+  const accountId = tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET);
   if (dests.some((d) => d.equals(ton.Address.parse(tonFriendlyAddress(accountId)))))
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   const from = tonFriendlyAddress(accountId, { testOnly: true });
   const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
-  const data = ton.beginCell().storeUint(0, 32).storeUint(TON_V4_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
+  const data = ton.beginCell().storeUint(0, 32).storeUint(TON_CLAIM_TESTNET_SENDER_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
   const init = args.deploy ? { code, data } : undefined;
   const signing = ton.beginCell()
-    .storeUint(TON_V4_SUBWALLET, 32)
+    .storeUint(TON_CLAIM_TESTNET_SENDER_SUBWALLET, 32)
     .storeUint(args.validUntil, 32)
     .storeUint(args.seqno, 32)
     .storeUint(0, 8);
@@ -316,6 +321,20 @@ export async function signTonClaimFundingFromPhrase(phrase: string, args: TonCla
 }
 
 /* ---------------- USDT jetton sending (TEP-74, jettons PR A) ---------------- */
+
+/** Dedicated testnet claim sender address for a phrase (faucet target). */
+export function tonClaimTestnetSenderAddressFromPhrase(phrase: string): string {
+  const normalized = normalizePhrase(phrase);
+  if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
+  const seed = mnemonicToSeedSync(normalized, "");
+  try {
+    const node = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
+    try {
+      const pub = ed25519.getPublicKey(node.privateKey);
+      return tonFriendlyAddress(tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET), { testOnly: true });
+    } finally { node.privateKey.fill(0); }
+  } finally { seed.fill(0); }
+}
 
 export type TonJettonArgs = {
   /** Sender's own jetton wallet (friendly form) as read by the server proxy. Not trusted:

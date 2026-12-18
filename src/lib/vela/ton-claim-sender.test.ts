@@ -110,6 +110,16 @@ describe("createTgClaimLink", () => {
     const s = readTgClaimState(store);
     assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "pending");
   });
+  it("provably-not-sent marks record failed, never copyable pending", async () => {
+    const store = memStore();
+    const api = async () => ({ state: "active", balanceNano: "0", seqno: 0, lastLt: "0" });
+    await assert.rejects(createTgClaimLink(base, {
+      store, seal, api, seed: new Uint8Array(32).fill(5), pins: { feeWallet: FEE },
+      signFunding: async () => { throw new Error("no"); },
+    }), /Not enough testnet GRAM/);
+    const s = readTgClaimState(store);
+    assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "failed");
+  });
   it("over-cap and min refused", async () => {
     const store = memStore();
     await assert.rejects(createTgClaimLink({ ...base, amountNano: 25_000_000_000n }, {
@@ -124,20 +134,11 @@ describe("createTgClaimLink", () => {
 describe("funding signer", () => {
   const key = new Uint8Array(32).fill(11);
   const dest = tonClaimAddress(new Uint8Array(32).fill(3), "testnet");
-  it("signs 2 testnet legs, from is testnet form", async () => {
-    const signed = await signTonClaimFundingWithKey(key, {
-      legs: [{ to: dest, valueNano: 1_050_000_000n, bounce: false }, { to: FEE, valueNano: 5_000_000n, bounce: false }],
-      seqno: 0, validUntil: Math.floor(Date.now() / 1000) + 120, deploy: true,
-    });
-    assert.ok(signed.boc.length > 10);
-    assert.notEqual(signed.from, dest);
-  });
-  it("refuses mainnet leg, bounce, over-cap total, 1 leg", async () => {
+  it("refuses entirely while fee wallet unpinned (not a live oracle)", async () => {
     const soon = Math.floor(Date.now() / 1000) + 120;
-    const mainDest = tonClaimAddress(new Uint8Array(32).fill(3), "mainnet");
-    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: mainDest, valueNano: 1n, bounce: false }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /testnet-only/);
-    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 1n, bounce: true }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /changed since review/);
-    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 26_000_000_000n, bounce: false }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /beta limit/);
-    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /changed since review/);
+    await assert.rejects(signTonClaimFundingWithKey(key, {
+      legs: [{ to: dest, valueNano: 1_050_000_000n, bounce: false }, { to: FEE, valueNano: 5_000_000n, bounce: false }],
+      seqno: 0, validUntil: soon, deploy: true,
+    }), /not open yet/);
   });
 });

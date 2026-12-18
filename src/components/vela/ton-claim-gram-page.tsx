@@ -13,10 +13,10 @@ import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
   TON_CLAIM_CAP_GRAM, TON_CLAIM_FEE_WALLET, TON_CLAIM_PRESETS_GRAM,
-  buildTonClaimUrl, decodeTonClaimFragment, newTonClaimSeed, planTonClaimFunding,
+  buildTonClaimUrl, decodeTonClaimFragment, newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
 } from "@/lib/vela/ton-claim-link";
 import { deriveTonClaimStatus, executeTonClaimSweep, tonClaimTestnetApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
-import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tonTestnetForm } from "@/lib/vela/ton-claim-sender";
+import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText } from "@/lib/vela/ton-claim-sender";
 import {
   TG_CLAIM_SAVED_DISCLOSURE, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
@@ -40,7 +40,7 @@ async function copyText(text: string): Promise<void> {
   await navigator.clipboard.writeText(text);
 }
 
-type Status = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed";
+type Status = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed" | "Not sent";
 
 export default function TonClaimGramPage() {
   const [sender, setSender] = useState<string | null>(null);
@@ -52,7 +52,7 @@ export default function TonClaimGramPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [sealed, setSealed] = useState<{ url: string; amountNano: bigint; handle: string | null } | null>(null);
+  const [sealed, setSealed] = useState<{ url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
   const [records, setRecords] = useState<TgClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -69,9 +69,7 @@ export default function TonClaimGramPage() {
     void (async () => {
       try {
         const m = await loadMainnet();
-        const r = await m.getMultichainAddresses();
-        if (r.kind === "ok") { setSender(tonTestnetForm(r.addresses.ton)); setSenderNote(""); }
-        else setSenderNote(r.kind === "no-phrase" ? "TON needs a recovery-phrase wallet. This private-key wallet has no TON address." : "Unlock your wallet first, then come back here.");
+        setSender(await m.tonClaimTestnetSenderAddress()); setSenderNote("");
       } catch { setSenderNote("Unlock your wallet first, then come back here."); }
     })();
   }, [refreshRecords]);
@@ -104,7 +102,7 @@ export default function TonClaimGramPage() {
           signFunding: async (args) => (await loadMainnet()).signTonClaimFunding(args),
         },
       );
-      setSealed({ url: result.url, amountNano, handle: result.record.handle });
+      setSealed({ url: result.url, amountNano, handle: result.record.handle, confirmed: result.status === "confirmed" });
       setNotice(result.status === "unknown" ? "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again." : null);
       setStep("sealed"); refreshRecords();
     } catch (e) {
@@ -117,6 +115,7 @@ export default function TonClaimGramPage() {
     // Sequential, on tap only. A failed/429 read never fakes a status.
     for (const rec of records) {
       if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
+      if (rec.funding === "failed") { setStatuses((s) => ({ ...s, [rec.id]: "Not sent" })); continue; }
       try {
         const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
         const st = deriveTonClaimStatus(state);
@@ -129,8 +128,11 @@ export default function TonClaimGramPage() {
   async function copyAgain(rec: TgClaimRecord) {
     setError(null);
     try {
+      if (rec.network !== "testnet" || rec.funding !== "confirmed") throw new Error("This link was not confirmed funded, so it can't be copied.");
       const fragment = await openSecret(rec);
-      if (!decodeTonClaimFragment(fragment)) throw new Error("This saved link could not be opened.");
+      const secret = decodeTonClaimFragment(fragment);
+      if (!secret || secret.network !== "testnet" || tonClaimAddress(secret.seed, "testnet") !== rec.claimAddress)
+        throw new Error("This saved link could not be opened.");
       await copyText(tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment)));
       setNotice("Copied. Paste it in a private DM only.");
     } catch (e) { setError(e instanceof Error ? e.message : "Copy failed."); }
@@ -140,9 +142,12 @@ export default function TonClaimGramPage() {
     if (busy) return;
     setBusy(true); setError(null);
     try {
+      if (rec.network !== "testnet" || rec.funding !== "confirmed") throw new Error("This link was not confirmed funded, so there is nothing to take back.");
+      if (!sender) throw new Error("Unlock your wallet first. Nothing was sent.");
       const secret = decodeTonClaimFragment(await openSecret(rec));
-      if (!secret || secret.network !== "testnet") throw new Error("This saved link could not be opened.");
-      const result = await executeTonClaimSweep({ seed: secret.seed, recipient: rec.senderAddress });
+      if (!secret || secret.network !== "testnet" || tonClaimAddress(secret.seed, "testnet") !== rec.claimAddress)
+        throw new Error("This saved link could not be opened.");
+      const result = await executeTonClaimSweep({ seed: secret.seed, recipient: sender });
       if (result.status === "confirmed") { markTgTakenBack(localStorage, rec.id); setNotice("Taken back. Testnet GRAM is back in your wallet."); }
       else setNotice("Take-back sent, not confirmed yet. Tap Refresh status in a minute — don't tap take-back again.");
       refreshRecords();
@@ -216,9 +221,10 @@ export default function TonClaimGramPage() {
               <li><strong>2</strong> Open their chat{sealed.handle ? ` (${sealed.handle})` : ""}</li>
               <li><strong>3</strong> Paste in a private DM</li>
             </ol>
-            <PrimaryButton className="mt-4 w-full" onClick={() => void copyText(tgClaimDmText(sealed.amountNano, sealed.url)).then(() => setNotice("Copied. Paste it in a private DM only.")).catch(() => setError("Copy failed. Try again."))}>
+            <PrimaryButton className="mt-4 w-full" disabled={!sealed.confirmed} onClick={() => void copyText(tgClaimDmText(sealed.amountNano, sealed.url)).then(() => setNotice("Copied. Paste it in a private DM only.")).catch(() => setError("Copy failed. Try again."))}>
               <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
             </PrimaryButton>
+            {!sealed.confirmed ? <p className="mt-2 text-xs text-muted">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
             <GhostButton className="mt-2 w-full" onClick={() => { setStep("send"); setSealed(null); seedRef.current = null; }}>Make another</GhostButton>
           </div>
         ) : null}
@@ -240,11 +246,12 @@ export default function TonClaimGramPage() {
               {records.map((rec) => (
                 <li key={rec.id} className="py-3">
                   <p className="text-sm font-bold">{formatGram(BigInt(rec.amountNano))} testnet GRAM{rec.handle ? ` · ${rec.handle}` : ""}</p>
-                  <p className="mt-0.5 text-xs text-muted">{statuses[rec.id] ?? (rec.takenBack ? "Taken back" : rec.funding === "pending" ? "Pending" : "Waiting")} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
+                  <p className="mt-0.5 text-xs text-muted">{statuses[rec.id] ?? (rec.takenBack ? "Taken back" : rec.funding === "failed" ? "Not sent" : rec.funding === "pending" ? "Pending" : "Waiting")} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
+                  {rec.funding === "confirmed" ? (
                   <div className="mt-2 flex flex-wrap gap-2">
                     <GhostButton className="min-h-11 px-3 text-sm" onClick={() => void copyAgain(rec)}>Copy DM again</GhostButton>
-                    {!rec.takenBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back</GhostButton> : null}
-                  </div>
+                    {!rec.takenBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back to your testnet sender</GhostButton> : null}
+                  </div>) : null}
                 </li>
               ))}
             </ul>
