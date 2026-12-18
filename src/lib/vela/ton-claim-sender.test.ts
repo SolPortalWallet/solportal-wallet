@@ -71,7 +71,10 @@ describe("tg claim sender pure", () => {
     assert.ok(page.includes(">TESTNET</span>"));
     // Pending reconciliation wired: outcome helper + mark confirmed + refresh.
     for (const pin of ["tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state))",
-      "markTgFundingConfirmed(localStorage, rec.id)", "if (confirmedAny) refreshRecords();"])
+      "markTgFundingConfirmed(localStorage, rec.id)", "markTgFundingFailed(localStorage, rec.id)",
+      "if (changed) refreshRecords();", 'refreshing ? "Checking…" : "Refresh status"',
+      "Still pending — checked just now", "Check failed — try again in a minute",
+      "that seal didn't land. It's marked Not sent"])
       assert.ok(page.includes(pin), pin);
     assert.match(page, /function copyAgain\(rec: TgClaimRecord\) \{/);
   });
@@ -174,9 +177,12 @@ describe("createTgClaimLink", () => {
       signFunding: async () => ({ boc: "b", estimateBody: "e", bodyHash: "bh", initCode: null, initData: null, from: sender }),
     });
     assert.equal(r.status, "unknown");
+    assert.equal(r.status === "unknown" && r.reason, "unknown");
     assert.equal(broadcasts, 1);
     const s = readTgClaimState(store);
     assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "pending");
+    assert.ok(s.kind !== "corrupt" && typeof s.records[0]?.validUntil === "number" && s.records[0]!.validUntil! > 0,
+      "expiry stamped before broadcast so Refresh can resolve it");
   });
   it("provably-not-sent marks record failed, never copyable pending", async () => {
     const store = memStore();
@@ -202,27 +208,48 @@ describe("createTgClaimLink", () => {
 describe("pending reconciliation (must-fix A)", () => {
   const amount = 100_000_000n; // 0.1 GRAM
   const placed = amount + TON_CLAIM_FEE_RESERVE_NANO;
-  const rec = (funding: "pending" | "confirmed" | "failed", takenBack = false) =>
-    ({ funding, takenBack, amountNano: amount.toString() });
+  const NOW = 1_800_000_000_000;
+  const rec = (funding: "pending" | "confirmed" | "failed", takenBack = false, extra: { createdAt?: number; validUntil?: number } = {}) =>
+    ({ funding, takenBack, amountNano: amount.toString(), createdAt: extra.createdAt ?? NOW, validUntil: extra.validUntil });
   const waiting = (balanceNano: bigint) => ({ kind: "waiting" as const, balanceNano, deploy: true, seqno: 0, lastLt: "1" });
   it("pending + exact placed (or more) confirms; dust below stays Pending", () => {
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed)), { confirm: true, label: "Waiting" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed + 1n)), { confirm: true, label: "Waiting" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed - 1n)), { confirm: false, label: "Pending" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(1n)), { confirm: false, label: "Pending" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(amount)), { confirm: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed), NOW), { confirm: true, fail: false, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed + 1n), NOW), { confirm: true, fail: false, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed - 1n), NOW), { confirm: false, fail: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(1n), NOW), { confirm: false, fail: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(amount), NOW), { confirm: false, fail: false, label: "Pending" });
   });
-  it("empty/frozen pending stays Pending, never failed from a read", () => {
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "empty" }), { confirm: false, label: "Pending" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "frozen", balanceNano: placed }),
-      { confirm: false, label: "Pending" });
+  it("empty/frozen pending stays Pending before expiry, never failed from a read alone", () => {
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "empty" }, NOW), { confirm: false, fail: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "frozen", balanceNano: placed }, NOW + 60 * 60_000),
+      { confirm: false, fail: false, label: "Pending" });
+    // Dust after expiry is not empty: stays Pending, never guessed dead.
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(1n), NOW + 60 * 60_000),
+      { confirm: false, fail: false, label: "Pending" });
   });
-  it("failed/taken-back untouched even when funded; confirmed labels unchanged", () => {
-    assert.deepEqual(tgClaimRefreshOutcome(rec("failed"), waiting(placed)), { confirm: false, label: "Not sent" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed", true), waiting(placed)), { confirm: false, label: "Taken back" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", true), waiting(placed)), { confirm: false, label: "Taken back" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), waiting(placed)), { confirm: false, label: "Waiting" });
-    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), { kind: "empty" }), { confirm: false, label: "Claimed" });
+  it("empty + expired marks Not sent; funded + expired still confirms (funded wins)", () => {
+    const validUntil = Math.floor(NOW / 1000) + 120;
+    const afterGrace = validUntil * 1000 + 5 * 60_000 + 1;
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil }), { kind: "empty" }, afterGrace),
+      { confirm: false, fail: true, label: "Not sent" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil }), { kind: "empty" }, afterGrace - 2),
+      { confirm: false, fail: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil }), waiting(placed), afterGrace),
+      { confirm: true, fail: false, label: "Waiting" });
+  });
+  it("old record without validUntil resolves by createdAt + 15 min fallback", () => {
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "empty" }, NOW + 15 * 60_000 + 1),
+      { confirm: false, fail: true, label: "Not sent" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "empty" }, NOW + 15 * 60_000 - 1),
+      { confirm: false, fail: false, label: "Pending" });
+  });
+  it("failed/taken-back untouched even when funded/expired; confirmed labels unchanged", () => {
+    const later = NOW + 60 * 60_000;
+    assert.deepEqual(tgClaimRefreshOutcome(rec("failed"), waiting(placed), later), { confirm: false, fail: false, label: "Not sent" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed", true), waiting(placed), later), { confirm: false, fail: false, label: "Taken back" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", true), { kind: "empty" }, later), { confirm: false, fail: false, label: "Taken back" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), waiting(placed), later), { confirm: false, fail: false, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), { kind: "empty" }, later), { confirm: false, fail: false, label: "Claimed" });
   });
 });
 

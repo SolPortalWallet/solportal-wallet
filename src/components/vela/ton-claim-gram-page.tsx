@@ -18,7 +18,7 @@ import {
 import { deriveTonClaimStatus, executeTonClaimSweep, tonClaimTestnetApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
 import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimRefreshOutcome } from "@/lib/vela/ton-claim-sender";
 import {
-  TG_CLAIM_SAVED_DISCLOSURE, markTgFundingConfirmed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
+  TG_CLAIM_SAVED_DISCLOSURE, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
@@ -51,7 +51,9 @@ export default function TonClaimGramPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [faucetCopy, setFaucetCopy] = useState<"idle" | "copied" | "failed">("idle");
-  const [sealed, setSealed] = useState<{ url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
+  const [sealed, setSealed] = useState<{ id: string; url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
   const [records, setRecords] = useState<TgClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
@@ -101,8 +103,12 @@ export default function TonClaimGramPage() {
           signFunding: async (args) => (await loadMainnet()).signTonClaimFunding(args),
         },
       );
-      setSealed({ url: result.url, amountNano, handle: result.record.handle, confirmed: result.status === "confirmed" });
-      setNotice(result.status === "unknown" ? "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again." : null);
+      setSealed({ id: result.record.id, url: result.url, amountNano, handle: result.record.handle, confirmed: result.status === "confirmed" });
+      setNotice(result.status === "unknown"
+        ? result.reason === "rate_limited"
+          ? "TON rate-limited that seal, so it may not have landed. Wait a minute, tap Refresh status — don't seal it again yet."
+          : "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again."
+        : null);
       setStep("sealed"); refreshRecords();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Nothing was sent.");
@@ -111,22 +117,41 @@ export default function TonClaimGramPage() {
   }
 
   async function refreshStatuses() {
-    // Sequential, on tap only. A failed/429 read never fakes a status.
-    // A pending record the chain proves funded is marked confirmed here, or
-    // Copy DM again / Take back stay blocked after an ambiguous broadcast.
-    let confirmedAny = false;
-    for (const rec of records) {
-      if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
-      if (rec.funding === "failed") { setStatuses((s) => ({ ...s, [rec.id]: "Not sent" })); continue; }
-      try {
-        const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
-        const outcome = tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state));
-        if (outcome.confirm) { markTgFundingConfirmed(localStorage, rec.id); confirmedAny = true; }
-        const label: Status = outcome.label;
-        setStatuses((s) => ({ ...s, [rec.id]: label }));
-      } catch { setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
-    }
-    if (confirmedAny) refreshRecords();
+    // Sequential, on tap only, with visible feedback every tap: Checking…
+    // while running, then a result notice. A failed/429 read never fakes a
+    // status and never marks a record failed. Pending + funded confirms;
+    // pending + empty + expired marks Not sent (see tgClaimRefreshOutcome).
+    if (refreshing) return;
+    if (!records.length) { setRefreshNotice("No dispatches to check."); return; }
+    setRefreshing(true); setRefreshNotice(null);
+    let changed = false, checkFailed = 0, stillPending = 0, waiting = 0, notSent = 0;
+    try {
+      for (const rec of records) {
+        if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
+        if (rec.funding === "failed") { setStatuses((s) => ({ ...s, [rec.id]: "Not sent" })); continue; }
+        try {
+          const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
+          const outcome = tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state));
+          if (outcome.confirm) {
+            markTgFundingConfirmed(localStorage, rec.id); changed = true;
+            setSealed((cur) => (cur && cur.id === rec.id ? { ...cur, confirmed: true } : cur));
+          }
+          if (outcome.fail) { markTgFundingFailed(localStorage, rec.id); changed = true; notSent++; }
+          if (outcome.label === "Pending") stillPending++;
+          if (outcome.label === "Waiting") waiting++;
+          const label: Status = outcome.label;
+          setStatuses((s) => ({ ...s, [rec.id]: label }));
+        } catch { checkFailed++; setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
+      }
+      if (changed) refreshRecords();
+      setRefreshNotice(
+        checkFailed ? "Check failed — try again in a minute."
+        : notSent ? "Checked just now — that seal didn't land. It's marked Not sent, seal it again."
+        : waiting ? "Checked just now — funded and Waiting."
+        : stillPending ? "Still pending — checked just now. Wait a minute, tap Refresh again."
+        : "Checked just now.",
+      );
+    } finally { setRefreshing(false); }
   }
 
   function copyAgain(rec: TgClaimRecord) {
@@ -259,10 +284,11 @@ export default function TonClaimGramPage() {
         <div className={`${panel} mt-4`}>
           <div className="flex items-center justify-between gap-3">
             <h3 className="text-base font-extrabold">Your Dispatches</h3>
-            <button type="button" className="flex min-h-11 items-center gap-1 text-sm font-bold text-[#e0b86a]" onClick={() => void refreshStatuses()}>
-              <RefreshCw className="size-4" aria-hidden /> Refresh status
+            <button type="button" disabled={refreshing} aria-busy={refreshing} className="flex min-h-11 items-center gap-1 text-sm font-bold text-[#e0b86a] disabled:opacity-60" onClick={() => void refreshStatuses()}>
+              <RefreshCw className="size-4" aria-hidden /> {refreshing ? "Checking…" : "Refresh status"}
             </button>
           </div>
+          {refreshNotice ? <p className="mt-2 text-sm text-[#e0b86a]" role="status">{refreshNotice}</p> : null}
           {corrupt ? <p className="mt-2 text-sm text-danger">Saved GRAM claim links in this Telegram could not be read. They were left exactly as they are.</p>
           : !records.length ? <p className="mt-2 text-sm text-muted">No GRAM dispatches yet.</p>
           : (

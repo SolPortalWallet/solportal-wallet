@@ -14,7 +14,7 @@ import {
 } from "./ton-claim-link.ts";
 import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState, type TonClaimStatus } from "./ton-claim-engine.ts";
 import {
-  addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed,
+  addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgClaimBroadcast, markTgFundingConfirmed, markTgFundingFailed,
   type TgClaimRecord, type TgClaimSecret,
 } from "./ton-claim-store.ts";
 import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress } from "./ton-address-codec.ts";
@@ -66,7 +66,7 @@ export type CreateTgClaimDeps = {
 
 export type CreateTgClaimResult =
   | { status: "confirmed"; record: TgClaimRecord; url: string; plan: TonClaimFundingPlan }
-  | { status: "unknown"; record: TgClaimRecord; url: string; plan: TonClaimFundingPlan };
+  | { status: "unknown"; record: TgClaimRecord; url: string; plan: TonClaimFundingPlan; reason: "rate_limited" | "unknown" };
 
 const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let creating = false;
@@ -125,8 +125,13 @@ export async function createTgClaimLink(
     }
     if (feeNano === null) throw new Error("Couldn't check the TON network fee, so nothing was sent. Try again in a minute.");
     if (feeNano > 100_000_000n) throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    // Stamp expiry BEFORE broadcast: if this write fails, nothing is sent and
+    // the record is marked failed instead of Pending forever.
+    const broadcastAt = Date.now();
+    markTgClaimBroadcast(deps.store, record.id, validUntil, broadcastAt);
+    record.validUntil = validUntil; record.broadcastAt = broadcastAt;
     broadcastAttempted = true;
-    const broadcast = (await api({ action: "broadcast", boc: signed.boc }).catch(() => null)) as { outcome?: unknown } | null;
+    const broadcast = (await api({ action: "broadcast", boc: signed.boc }).catch(() => null)) as { outcome?: unknown; code?: unknown } | null;
     if (broadcast?.outcome === "not_sent") throw new Error("Too many TON requests right now. Nothing was sent — wait a minute, then try again.");
     if (broadcast?.outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     const polls = Math.min(Math.max(deps.polls ?? 12, 1), 40);
@@ -141,7 +146,7 @@ export async function createTgClaimLink(
         return { status: "confirmed", record: { ...record, funding: "confirmed" }, url, plan };
       }
     }
-    return { status: "unknown", record, url, plan };
+    return { status: "unknown", record, url, plan, reason: broadcast?.code === "rate_limited" ? "rate_limited" : "unknown" };
   } catch (e) {
     // Provably-not-sent (pre-broadcast refusal, not_sent, rejected) marks the
     // record failed so it can never be copied/taken back as if funded.
@@ -162,29 +167,41 @@ export function tgClaimDmText(amountNano: bigint, url: string): string {
 }
 
 /**
- * Refresh reconciliation for one saved dispatch (must-fix A): an ambiguous
- * broadcast that actually landed leaves the record "pending", and Copy DM /
- * Take back both require funding==="confirmed" — without this, they stay
- * blocked forever. A pending record whose claim account proves funded
- * (waiting with balance >= amount + reserve, the exact placed amount)
- * confirms; dust below that, empty and frozen stay Pending (a read never
- * marks failed). Failed/taken-back records are untouched. Pure: the page
- * applies `confirm` via markTgFundingConfirmed and refreshes records.
+ * Refresh reconciliation for one saved dispatch: an ambiguous broadcast that
+ * actually landed leaves the record "pending", and Copy DM / Take back both
+ * require funding==="confirmed" — without this, they stay blocked forever.
+ * A pending record whose claim account proves funded (waiting with balance
+ * >= amount + reserve, the exact placed amount) confirms, and funded wins
+ * over expiry. A successful EMPTY read after the signed message expired
+ * (validUntil + 5 min grace; records saved before validUntil fall back to
+ * createdAt + 15 min) proves the funding never landed — receiver is not
+ * built yet, so empty cannot mean claimed — and marks failed ("Not sent")
+ * instead of Pending forever. Dust/frozen/unexpired stay Pending. A failed
+ * read never reaches here, so it can never mark failed. Pure: the page
+ * applies confirm/fail and refreshes records.
  */
 export type TgClaimRefreshOutcome = {
   confirm: boolean;
+  fail: boolean;
   label: "Pending" | "Waiting" | "Claimed" | "Taken back" | "Not sent";
 };
 export function tgClaimRefreshOutcome(
-  rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano">,
+  rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano" | "createdAt" | "validUntil">,
   status: TonClaimStatus,
+  nowMs: number = Date.now(),
 ): TgClaimRefreshOutcome {
-  if (rec.takenBack) return { confirm: false, label: "Taken back" };
-  if (rec.funding === "failed") return { confirm: false, label: "Not sent" };
+  if (rec.takenBack) return { confirm: false, fail: false, label: "Taken back" };
+  if (rec.funding === "failed") return { confirm: false, fail: false, label: "Not sent" };
   if (rec.funding === "confirmed")
-    return { confirm: false, label: status.kind === "waiting" ? "Waiting" : "Claimed" };
+    return { confirm: false, fail: false, label: status.kind === "waiting" ? "Waiting" : "Claimed" };
   if (status.kind === "waiting" && /^\d{1,20}$/.test(rec.amountNano)
     && status.balanceNano >= BigInt(rec.amountNano) + TON_CLAIM_FEE_RESERVE_NANO)
-    return { confirm: true, label: "Waiting" };
-  return { confirm: false, label: "Pending" };
+    return { confirm: true, fail: false, label: "Waiting" };
+  if (status.kind === "empty") {
+    const deadline = typeof rec.validUntil === "number" && Number.isSafeInteger(rec.validUntil) && rec.validUntil > 0
+      ? rec.validUntil * 1_000 + 5 * 60_000
+      : rec.createdAt + 15 * 60_000;
+    if (nowMs > deadline) return { confirm: false, fail: true, label: "Not sent" };
+  }
+  return { confirm: false, fail: false, label: "Pending" };
 }

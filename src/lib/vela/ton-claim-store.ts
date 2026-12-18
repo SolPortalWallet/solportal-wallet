@@ -31,6 +31,11 @@ export type TgClaimRecord = {
   senderAddress: string;
   funding: "pending" | "confirmed" | "failed";
   takenBack: boolean;
+  /** Signed funding expiry (unix seconds), stamped before broadcast. Optional:
+   *  records saved before this field fall back to createdAt on Refresh. */
+  validUntil?: number;
+  /** Broadcast attempt time (ms epoch), stamped with validUntil. */
+  broadcastAt?: number;
   secret: TgClaimSecret;
 };
 
@@ -75,6 +80,8 @@ export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
   if (x.id !== x.claimAddress) return false;
   if (x.funding !== "pending" && x.funding !== "confirmed" && x.funding !== "failed") return false;
   if (typeof x.takenBack !== "boolean") return false;
+  if (x.validUntil !== undefined && (typeof x.validUntil !== "number" || !Number.isSafeInteger(x.validUntil) || x.validUntil <= 0)) return false;
+  if (x.broadcastAt !== undefined && (typeof x.broadcastAt !== "number" || !Number.isFinite(x.broadcastAt) || x.broadcastAt <= 0)) return false;
   return validSecret(x.secret);
 }
 
@@ -145,6 +152,9 @@ function update(store: KV, id: string, patch: Partial<TgClaimRecord>): void {
   const at = trustedIndex(entries, id);
   if (at < 0) return;
   write(store, entries.map((e, i) => (i === at ? { ...(e as TgClaimRecord), ...patch } : e)));
+}
+export function markTgClaimBroadcast(store: KV, id: string, validUntil: number, broadcastAt: number): void {
+  update(store, id, { validUntil, broadcastAt });
 }
 export function markTgFundingConfirmed(store: KV, id: string): void { update(store, id, { funding: "confirmed" }); }
 export function markTgFundingFailed(store: KV, id: string): void { update(store, id, { funding: "failed" }); }

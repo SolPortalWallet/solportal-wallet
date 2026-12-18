@@ -181,8 +181,10 @@ export async function handleTonClaimTestnet(request: Request, deps: TonClaimTest
       : json({ error: "Too many TON requests. Wait a minute." }, 429);
   }
 
-  // State reads pace + bounded-retry like ton-send reads; broadcast never does.
-  const readDeps: TonClaimTestnetDeps = action === "state"
+  // Read-only calls (state, fee estimate, confirm) pace + bounded-retry like
+  // ton-send reads, or confirm polling self-429s on the anonymous tier.
+  // Broadcast never does: an ambiguous broadcast is never resent.
+  const readDeps: TonClaimTestnetDeps = action !== "broadcast"
     ? {
         ...deps,
         // Pacing keys off the testnet key only: a mainnet key in env must not
@@ -202,7 +204,7 @@ export async function handleTonClaimTestnet(request: Request, deps: TonClaimTest
     return json({ state: own.state, balanceNano: own.balanceNano, lastLt: own.lastLt, syncUtime: own.syncUtime, seqno });
   }
   if (action === "fee" && address && feeBody) {
-    const r = result(await testnet(deps, "estimateFee", {
+    const r = result(await testnet(readDeps, "estimateFee", {
       address, body: feeBody, init_code: initCode, init_data: initData, ignore_chksig: true,
     }));
     const fees = r?.source_fees as Record<string, unknown> | undefined;
@@ -210,19 +212,21 @@ export async function handleTonClaimTestnet(request: Request, deps: TonClaimTest
     return json({ feeNano: parts.length === 4 && parts.every((x) => x !== null) ? parts.reduce((a, x) => a + BigInt(x!), 0n).toString() : null });
   }
   if (action === "broadcast" && boc) {
-    return json({ outcome: broadcastOutcome(await testnet(deps, "sendBoc", { boc })) });
+    const answer = await testnet(deps, "sendBoc", { boc });
+    const outcome = broadcastOutcome(answer);
+    if (outcome !== "unknown") return json({ outcome });
+    // Diagnostics only: upstream status, never the BoC/address. The code lets
+    // the client say rate-limited instead of a generic unknown.
+    console.warn("[ton-claim-testnet] broadcast unknown", { status: answer?.status ?? null });
+    return json({ outcome, code: answer?.status === 429 ? "rate_limited" : "upstream_unknown" });
   }
   if (action === "confirm" && address) {
-    const own = await account(deps, address);
-    const raw = await testnet(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
+    // Clients only read txs: one upstream call, not account+seqno+txs.
+    const raw = await testnet(readDeps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
     const txs = await parseLandedTxs(raw?.json);
     const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
     const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;
-    return json({
-      seqno: own ? await seqnoOf(deps, address, own.state) : null,
-      state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,
-      txs, windowComplete: tonWindowComplete(txs, baselineLt, readOk),
-    });
+    return json({ txs, windowComplete: tonWindowComplete(txs, baselineLt, readOk) });
   }
   return json({ error: "Bad request." }, 400);
 }
