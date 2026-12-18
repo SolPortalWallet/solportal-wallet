@@ -52,18 +52,20 @@ test("legacy devnet rows and receiver links keep working", () => {
   assert.match(page, /prepareSweep\(conn, r\.network, secret\.seed, to\)/);
   assert.match(page, /confirmDevnet\(sig\)/);
   assert.match(page, /devnetKp\?\.publicKey\.toBase58\(\) \?\? vault\?\.address/);
-  assert.ok(!/removeClaimLink|deleteClaimLink|localStorage\.removeItem/.test(page));
+  assert.ok(!/removeClaimLink|deleteClaimLink/.test(page));
+  // The only removal on this page is the device-only recent-handles list, never a saved link.
+  assert.deepEqual(page.match(/localStorage\.removeItem\(([^)]+)\)/g), ["localStorage.removeItem(CLAIM_RECENT_HANDLES_KEY)"]);
   // Already-shared devnet receiver links still claim on devnet.
   assert.match(view, /Solana devnet · test SOL with no value\./);
   assert.match(view, /devnetWalletHint/);
 });
 
-test("Copy message for X is clipboard-only, never rendered or shared", () => {
+test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.equal(
     claimCopyMessage("0.001", "SOL", "https://example.invalid/claim#x"),
     "I sent you 0.001 SOL 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
   );
-  assert.match(page, /Copy message for X/);
+  assert.match(page, /Copy DM message/);
   assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);
   assert.match(page, /Send it in a private DM to one person\. Never post it publicly/);
   assert.match(page, /Group DMs count as public to everyone in them\./);
