@@ -233,7 +233,7 @@ function MoreRoot() {
 
   return (
     <div className="pb-10">
-      <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg/85 px-5 backdrop-blur-md">
+      <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg px-5">
         <h1 className="text-xl font-semibold tracking-tight">More</h1>
         {buyNetwork === "mainnet" ? (
           <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
