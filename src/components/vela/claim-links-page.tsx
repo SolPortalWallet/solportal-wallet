@@ -308,6 +308,68 @@ type Review = {
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
 type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
 
+
+/** Search X name: live suggestions (house account), shared by Send + Request.
+ * Debounced, abort-stale, silent on failure — typed handles always work. */
+function XHandleSearchField({ id, label, value, onChange, placeholder, invalid }: {
+  id: string; label: string; value: string; onChange: (v: string) => void; placeholder: string; invalid?: boolean;
+}) {
+  const [liveUsers, setLiveUsers] = useState<XUserSuggestion[]>([]);
+  const picked = useRef<string | null>(null);
+  useEffect(() => {
+    const q = normalizeXSearchQuery(value);
+    if (!q || picked.current === value) { setLiveUsers([]); return; }
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      fetch("/api/x/user-search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: q }),
+        signal: ctl.signal,
+      })
+        .then((r) => (r.ok ? r.json() : { users: [] }))
+        .then((body: { users?: XUserSuggestion[] }) => setLiveUsers(Array.isArray(body.users) ? body.users : []))
+        .catch(() => { /* aborted or offline: keep whatever is shown */ });
+    }, 600);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [value]);
+  return (
+    <>
+      <label className="mt-3 block text-xs text-muted" htmlFor={id}>{label}</label>
+      <input id={id} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={() => { const parsed = parseXHandle(value); if (parsed.kind === "ok") onChange(parsed.handle); }}
+        placeholder={placeholder} aria-invalid={invalid}
+        className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+      {liveUsers.length ? (
+        <ul className="mt-2 overflow-hidden rounded-control border border-line/70" aria-label="X suggestions">
+          {liveUsers.map((u) => (
+            <li key={u.handle}>
+              <button type="button"
+                onClick={() => { picked.current = u.handle; onChange(u.handle); setLiveUsers([]); }}
+                className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left active:bg-surface-2">
+                {privateImageSrc(u.avatar) ? (
+                  <img src={privateImageSrc(u.avatar)!} referrerPolicy="no-referrer" alt="" width={32} height={32} className="size-8 shrink-0 rounded-full" loading="lazy" />
+                ) : (
+                  <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 text-sm text-[#f3e3bd]">@</span>
+                )}
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium text-[#f3e3bd]">
+                    {u.handle}{u.verified ? <span className="text-sky-400"> ✓</span> : ""}
+                  </span>
+                  <span className="block truncate text-xs text-muted">
+                    {u.name}{formatFollowers(u.followers) ? ` · ${formatFollowers(u.followers)}` : ""}
+                  </span>
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </>
+  );
+}
+
 function ClaimLinksSender() {
   const mainnetOn = claimLinksMainnetEnabled();
   const referralsOn = referralLinksEnabled();
@@ -330,27 +392,6 @@ function ClaimLinksSender() {
   const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
-  const [liveUsers, setLiveUsers] = useState<XUserSuggestion[]>([]);
-  const pickedHandle = useRef<string | null>(null);
-  // Live X suggestions (house account): debounced, abort-stale, silent on any
-  // failure — typed/recent handles always work and sealing never waits on X.
-  useEffect(() => {
-    const q = normalizeXSearchQuery(handle);
-    if (!q || pickedHandle.current === handle) { setLiveUsers([]); return; }
-    const ctl = new AbortController();
-    const t = setTimeout(() => {
-      fetch("/api/x/user-search", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ query: q }),
-        signal: ctl.signal,
-      })
-        .then((r) => (r.ok ? r.json() : { users: [] }))
-        .then((body: { users?: XUserSuggestion[] }) => setLiveUsers(Array.isArray(body.users) ? body.users : []))
-        .catch(() => { /* aborted or offline: keep whatever is shown */ });
-    }, 600);
-    return () => { clearTimeout(t); ctl.abort(); };
-  }, [handle]);
   const [note, setNote] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -709,9 +750,8 @@ function ClaimLinksSender() {
               <input id="request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
                 onChange={(e) => setReqAmount(e.target.value.replace(",", "."))} placeholder="0.00"
                 className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
-              <label className="mt-3 block text-xs text-muted" htmlFor="request-handle">Your X handle (optional, shows on the request)</label>
-              <input id="request-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqHandle}
-                onChange={(e) => setReqHandle(e.target.value)} placeholder="@you" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              <XHandleSearchField id="request-handle" label="Search X name — your handle (optional, shows on the request; search sends what you type to X)"
+                value={reqHandle} onChange={setReqHandle} placeholder="@you" />
               <label className="mt-3 block text-xs text-muted" htmlFor="request-note">Note (optional, plain words, no links)</label>
               <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
                 placeholder="Bar tab" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
@@ -937,54 +977,10 @@ function ClaimLinksSender() {
                 Custom amount
               </button>
             )}
-            <details className="mt-3">
-              <summary className="cursor-pointer text-sm text-muted">Who&apos;s it for? (optional)</summary>
-              <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">X handle (optional — search sends what you type to X; recents stay on your phone)</label>
-              <input
-                id="claim-handle"
-                autoComplete="off"
-                autoCapitalize="none"
-                autoCorrect="off"
-                spellCheck={false}
-                value={handle}
-                onChange={(e) => setHandle(e.target.value)}
-                onBlur={() => {
-                  const parsed = parseXHandle(handle);
-                  if (parsed.kind === "ok") setHandle(parsed.handle);
-                }}
-                placeholder="@friend"
-                aria-invalid={handleInvalid}
-                className={`${engravedInsetTray} mt-1 h-11 w-full px-3`}
-              />
-              {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
-              {liveUsers.length ? (
-                <ul className="mt-2 overflow-hidden rounded-control border border-line/70" aria-label="X suggestions">
-                  {liveUsers.map((u) => (
-                    <li key={u.handle}>
-                      <button
-                        type="button"
-                        onClick={() => { pickedHandle.current = u.handle; setHandle(u.handle); setLiveUsers([]); }}
-                        className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left active:bg-surface-2"
-                      >
-                        {privateImageSrc(u.avatar) ? (
-                          <img src={privateImageSrc(u.avatar)!} referrerPolicy="no-referrer" alt="" width={32} height={32} className="size-8 shrink-0 rounded-full" loading="lazy" />
-                        ) : (
-                          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 text-sm text-[#f3e3bd]">@</span>
-                        )}
-                        <span className="min-w-0 flex-1">
-                          <span className="block truncate text-sm font-medium text-[#f3e3bd]">
-                            {u.handle}{u.verified ? " ✓" : ""}
-                          </span>
-                          <span className="block truncate text-xs text-muted">
-                            {u.name}{formatFollowers(u.followers) ? ` · ${formatFollowers(u.followers)}` : ""}
-                          </span>
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-              {handleSuggestions.length ? (
+            <XHandleSearchField id="claim-handle" label="Search X name (optional — search sends what you type to X; recents stay on your phone)"
+              value={handle} onChange={setHandle} placeholder="@friend" invalid={handleInvalid} />
+            {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
+              {handle && handleSuggestions.length ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {handleSuggestions.map((h) => (
                     <button
@@ -1014,7 +1010,6 @@ function ClaimLinksSender() {
               ) : null}
               <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
               <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
-            </details>
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
             <button
               type="button"

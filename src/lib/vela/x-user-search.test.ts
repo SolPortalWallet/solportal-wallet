@@ -26,10 +26,17 @@ test("strip drops invalid handles, foreign avatars, junk metrics", () => {
   assert.equal(formatFollowers(1234), "1.2K followers");
 });
 
-test("exact match pinned first, dedupe, cap 5", () => {
-  const mk = (h: string) => stripXUser({ username: h })!;
-  const out = rankXSuggestions([mk("askia"), mk("aski"), mk("ASKI"), mk("a1x"), mk("a2x"), mk("a3x"), mk("a4x")], "aski");
-  assert.equal(out[0].handle, "@aski");
+test("exact pinned, verified next, followers, dedupe, cap 5", () => {
+  const mk = (h: string, verified = false, followers = 0) =>
+    stripXUser({ username: h, verified, public_metrics: { followers_count: followers } })!;
+  const out = rankXSuggestions(
+    [mk("aski", false, 999_999), mk("askia", true, 5), mk("ASKI", true), mk("a1x", true, 50), mk("a2x"), mk("a3x"), mk("a4x")],
+    "aski",
+  );
+  assert.deepEqual(out.map((u) => u.handle), ["@ASKI", "@a1x", "@askia", "@a2x", "@a3x"]);
+  // Exact unverified is never buried/dropped by verified lookalikes.
+  const buried = rankXSuggestions([mk("v1x", true, 9), mk("v2x", true, 8), mk("v3x", true, 7), mk("v4x", true, 6), mk("v5x", true, 5), mk("aski")], "aski");
+  assert.equal(buried[0].handle, "@aski");
   assert.equal(out.length, 5);
 });
 
