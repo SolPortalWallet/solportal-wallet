@@ -196,6 +196,10 @@ export function tgClaimRefreshOutcome(
   if (rec.funding === "failed") return { confirm: false, fail: false, label: "Not sent" };
   if (rec.funding === "confirmed")
     return { confirm: false, fail: false, label: status.kind === "waiting" ? "Waiting" : "Claimed" };
+  // Funded and already swept before sender confirmation: active + 0 + seqno>=1
+  // is terminal Claimed (no-destroy sweep), never Pending forever / Not sent.
+  if (status.kind === "empty" && status.accountState === "active" && status.seqno >= 1)
+    return { confirm: false, fail: false, label: "Claimed" };
   if (status.kind === "waiting" && /^\d{1,20}$/.test(rec.amountNano)
     && status.balanceNano >= BigInt(rec.amountNano) + TON_CLAIM_FEE_RESERVE_NANO)
     return { confirm: true, fail: false, label: "Waiting" };

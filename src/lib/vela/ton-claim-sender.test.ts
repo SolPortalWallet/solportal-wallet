@@ -245,7 +245,7 @@ describe("pending reconciliation (must-fix A)", () => {
   const rec = (funding: "pending" | "confirmed" | "failed", takenBack = false, extra: { createdAt?: number; validUntil?: number; broadcastAt?: number } = {}) =>
     ({ funding, takenBack, amountNano: amount.toString(), createdAt: extra.createdAt ?? NOW, validUntil: extra.validUntil, broadcastAt: extra.broadcastAt });
   const empty = (syncUtime: number | null = Math.floor(NOW / 1000) + 3600, accountState: "nonexist" | "uninit" | "active" = "nonexist") =>
-    ({ kind: "empty" as const, accountState, syncUtime });
+    ({ kind: "empty" as const, accountState, syncUtime, seqno: accountState === "active" ? 1 : 0 });
   const waiting = (balanceNano: bigint) => ({ kind: "waiting" as const, balanceNano, deploy: true, seqno: 0, lastLt: "1" });
   it("pending + exact placed (or more) confirms; dust below stays Pending", () => {
     assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed), NOW), { confirm: true, fail: false, label: "Waiting" });
@@ -274,8 +274,9 @@ describe("pending reconciliation (must-fix A)", () => {
       { confirm: false, fail: false, label: "Pending" });
     assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil }), empty(null), afterGrace),
       { confirm: false, fail: false, label: "Pending" });
+    // Active + 0 + seqno>=1 = funded then swept (no-destroy): terminal Claimed, never Not sent/Pending.
     assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil }), empty(undefined, "active"), afterGrace),
-      { confirm: false, fail: false, label: "Pending" });
+      { confirm: false, fail: false, label: "Claimed" });
     // Tampered past validUntil cannot fail before createdAt/broadcast bounds.
     assert.deepEqual(tgClaimRefreshOutcome(rec("pending", false, { validUntil: 1, broadcastAt: NOW }), empty(), NOW + 60_000),
       { confirm: false, fail: false, label: "Pending" });

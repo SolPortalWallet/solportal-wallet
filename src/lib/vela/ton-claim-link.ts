@@ -31,11 +31,13 @@
  * recovery rule: GRAM someone later tops a link up with still sweeps in full.
  *
  * Claim = deploy + sweep in one external message: StateInit (when uninitialized) plus a
- * signed v4 body whose single internal message uses send mode 128+32 (carry all remaining
- * balance + destroy the account), bounce=false. valid_until is short (<=180s): after a
- * destroy the account seqno resets to 0, so a withheld signed sweep must die fast or it
- * could replay against a later top-up. Claim vs take-back race: first landed wins;
- * callers must never blindly resend an ambiguous broadcast.
+ * signed v4 body whose single internal message uses send mode 128 (carry all remaining
+ * balance), bounce=false — deliberately WITHOUT +32 destroy. Destroying resets seqno
+ * to 0, so the public signed sweep could replay inside its valid_until window against
+ * a refund/top-up of the same address; leaving the account active at seqno+1 makes the
+ * old sweep fail seqno forever. valid_until stays short (<=180s) as a second wall.
+ * Claim vs take-back race: first landed wins; callers must never blindly resend an
+ * ambiguous broadcast.
  */
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
@@ -73,7 +75,9 @@ export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESE
 export const TON_CLAIM_MIN_AMOUNT_NANO = 100_000_000n; // 0.1 GRAM
 export const OVER_TON_CLAIM_CAP_MESSAGE = `Over the beta limit for claim links (${TON_CLAIM_CAP_GRAM} GRAM per link).`;
 export const TON_CLAIM_TESTNET_ONLY_MESSAGE = "GRAM claim links are testnet-only for now.";
-/** A signed sweep must expire within this window (replay-after-destroy guard). */
+/** Carry-all-balance WITHOUT destroy: account stays active, seqno advanced, old sweep cannot replay. */
+export const TON_CLAIM_SWEEP_MODE = 128;
+/** A signed sweep must expire within this window (second replay wall; seqno advance is the first). */
 export const TON_CLAIM_VALID_UNTIL_MAX_SECONDS = 180;
 
 
@@ -388,7 +392,7 @@ export function guardTonClaimFundingLegs(
 
 /* ---------------- recipient ---------------- */
 
-/* ---------------- sweep (deploy + carry-all + destroy) ---------------- */
+/* ---------------- sweep (deploy + carry-all, no destroy) ---------------- */
 
 export type TonClaimSweepArgs = {
   seed: Uint8Array;
@@ -423,10 +427,12 @@ function assertValidUntil(validUntil: number, now: number): void {
 }
 
 /**
- * Sign the claim sweep with the one-time seed. Mode 128+32 carries the whole remaining
- * balance to the recipient and destroys the claim account; the internal value is 0 because
- * mode 128 replaces it. Expiry is short (now < valid_until <= now+180) so a withheld
- * message cannot replay after the destroy resets seqno. Nothing is broadcast here.
+ * Sign the claim sweep with the one-time seed. Mode 128 carries the whole remaining
+ * balance to the recipient; the internal value is 0 because mode 128 replaces it.
+ * No +32 destroy: the account stays active with seqno advanced, so this signed sweep
+ * can never replay against a later top-up (destroy would reset seqno to 0 and reopen
+ * it inside valid_until). Expiry is also short (now < valid_until <= now+180).
+ * Nothing is broadcast here.
  */
 export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<SignedTonClaimSweep> {
   assertTonClaimNetworkAllowed(args.network, args.mainnetEnabled ?? false);
@@ -458,7 +464,7 @@ export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<Signe
     .storeUint(args.validUntil, 32)
     .storeUint(args.seqno, 32)
     .storeUint(0, 8)
-    .storeUint(128 + 32, 8)
+    .storeUint(TON_CLAIM_SWEEP_MODE, 8)
     .storeRef(
       ton.beginCell().store(
         ton.storeMessageRelaxed(ton.internal({ to: ton.Address.parse(check.recipient.address), value: 0n, bounce: false })),
@@ -483,7 +489,7 @@ export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<Signe
  * Exact guard over a signed sweep BoC before broadcast: destination is this seed's claim
  * account on this network, StateInit (when deploying) is the pinned v4R2 code with this
  * seed's data cell, body signature verifies, wallet_id/seqno/opcode exact, valid_until
- * inside the short window, send mode exactly 128+32 (no +2 ignore-errors, no other bits),
+ * inside the short window, send mode exactly 128 carry-all (no +32 destroy, no +2 ignore-errors, no other bits),
  * and the single internal message pays the reviewed recipient, value 0, bounce=false,
  * no init/body. Any deviation refuses.
  */
@@ -549,7 +555,7 @@ export async function guardTonClaimSweepBoc(
   const seqno = body.loadUint(32);
   const opcode = body.loadUint(8);
   const mode = body.loadUint(8);
-  if (walletId !== subwallet || seqno !== expected.seqno || opcode !== 0 || mode !== 128 + 32) fail();
+  if (walletId !== subwallet || seqno !== expected.seqno || opcode !== 0 || mode !== TON_CLAIM_SWEEP_MODE) fail();
   assertValidUntil(validUntil, now);
   if (body.remainingBits !== 0 || body.remainingRefs !== 1) fail();
   const internalCell = body.loadRef();
