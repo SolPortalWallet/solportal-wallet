@@ -66,6 +66,7 @@ import { connectWallet, disconnectWallet, walletSigner, watchWallets, type Conne
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { externalFunded, verifyExternalFundSigned } from "@/lib/vela/claim-external";
+import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { base58Encode } from "@/lib/vela/crypto";
 
@@ -529,7 +530,12 @@ function ClaimLinksSender() {
           <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
             {connecting === w.name ? "Connecting…" : `Connect ${w.name}`}
           </button>))}</div>
-        : <p className="mt-3 text-sm text-muted">No outside wallet found in this browser. Open this page in Safari or Chrome, or in your wallet app&apos;s browser.</p>
+        : <div className="mt-3 grid gap-2">
+            <p className="text-sm text-muted">Tap your wallet to open this page inside it:</p>
+            {walletBrowseLinks().map((w) => (
+              <a key={w.name} href={w.href} className={stampedPrimary}>Open in {w.name}</a>
+            ))}
+          </div>
       ) : <p className="mt-3 text-sm text-muted">Checking…</p>}
     </section>
   );
