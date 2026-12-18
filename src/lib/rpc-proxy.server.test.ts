@@ -8,6 +8,7 @@ import {
   rpcPreflight,
   RPC_ALLOWED_METHODS,
   RPC_EXPENSIVE_LIMIT,
+  RPC_EXPENSIVE_METHODS,
   RPC_GLOBAL_LIMIT,
   RPC_MAX_BATCH,
   RPC_RATE_LIMIT,
@@ -346,12 +347,67 @@ describe("rpc-proxy.server", () => {
   });
 
   it("H4 r2: the allowlist is only what the app and extension call (history/scan methods removed)", () => {
-    for (const m of ["getTransaction", "getSlot", "getEpochInfo", "getHealth", "isBlockhashValid", "getTokenAccountBalance"]) {
+    for (const m of ["getSlot", "getEpochInfo", "getHealth", "isBlockhashValid", "getTokenAccountBalance"]) {
       assert.ok(!RPC_ALLOWED_METHODS.has(m), m);
     }
     for (const m of ["getTokenAccountsByOwner", "getSignaturesForAddress", "getMinimumBalanceForRentExemption", "getRecentPrioritizationFees"]) {
       assert.ok(RPC_ALLOWED_METHODS.has(m), m);
     }
+    // getTransaction is called by claim proof, the external signAndSend gates and
+    // recentTxs; refusing it broke every claimed dispatch proof (2026-12-18).
+    // It rides the expensive budget with strict param caps (below).
+    assert.ok(RPC_ALLOWED_METHODS.has("getTransaction"));
+    assert.ok(RPC_EXPENSIVE_METHODS.has("getTransaction"));
+  });
+
+  it("getTransaction: exact app shapes pass, everything else is refused before upstream", async () => {
+    const SIG = "5".repeat(88); // base58-shaped signature
+    // Shapes the app actually sends: claim proof / signAndSend gates (json default)
+    // and getParsedTransactions (jsonParsed), plus a bare signature.
+    assert.equal(paramProblem("getTransaction", [SIG, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }]), null);
+    assert.equal(paramProblem("getTransaction", [SIG, { commitment: "confirmed", maxSupportedTransactionVersion: 0, encoding: "jsonParsed" }]), null);
+    assert.equal(paramProblem("getTransaction", [SIG, { encoding: "json" }]), null);
+    assert.equal(paramProblem("getTransaction", [SIG]), null);
+    // Adversarial: bad signature shapes, oversize, config tricks, unknown encoding/keys.
+    for (const bad of [
+      [],
+      ["short"],
+      ["0".repeat(88)], // 0 is not base58
+      ["O".repeat(88)], // O is not base58
+      ["5".repeat(97)], // oversize
+      [123],
+      [SIG, "confirmed"],
+      [SIG, { commitment: "root" }],
+      [SIG, { maxSupportedTransactionVersion: 1 }],
+      [SIG, { maxSupportedTransactionVersion: "0" }],
+      [SIG, { encoding: "base64" }],
+      [SIG, { encoding: "jsonParsed", commitment: "confirmed", extra: true }],
+      [SIG, JSON.parse('{"__proto__":{"polluted":true}}')], // as it arrives over the wire
+      [SIG, { commitment: "confirmed" }, "third"],
+    ]) {
+      assert.ok(paramProblem("getTransaction", bad), JSON.stringify(bad));
+    }
+
+    const m = mockFetch(echo);
+    const ok = await handleRpcProxy(req(call("getTransaction", 3, [SIG, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }])), { fetch: m.fn });
+    assert.equal(ok.status, 200);
+    assert.equal(m.calls.length, 1);
+    const refused = await handleRpcProxy(req(call("getTransaction", 4, [SIG, { encoding: "base64" }])), { fetch: m.fn });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json()).error.code, -32602);
+    assert.equal(m.calls.length, 1, "refused params never reach upstream");
+  });
+
+  it("getTransaction counts against the expensive per-IP budget", async () => {
+    const SIG = "5".repeat(88);
+    const m = mockFetch(echo);
+    const now = () => 19_000_000;
+    for (let i = 0; i < RPC_EXPENSIVE_LIMIT; i++) {
+      assert.equal((await handleRpcProxy(req(call("getTransaction", i, [SIG])), { fetch: m.fn, now })).status, 200);
+    }
+    assert.equal((await handleRpcProxy(req(call("getTransaction", 99, [SIG])), { fetch: m.fn, now })).status, 429);
+    // cheap reads still work for that IP
+    assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
   });
 
   it("H4 r2: per-method parameter caps", async () => {

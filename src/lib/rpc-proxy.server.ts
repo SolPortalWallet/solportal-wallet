@@ -14,6 +14,8 @@ import { spendUpstream } from "@/lib/upstream-budget.server";
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
  * round-2 audit against every Connection call in src/ and extension/src/). Everything else is refused.
+ * A guard test re-checks every client Connection caller against this list, so a new caller
+ * fails CI instead of failing silently on a phone (getTransaction, 2026-12-18).
  * Server-side features (X-ray, incinerator, swap build) call Helius directly and don't need any of these.
  */
 export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
@@ -29,6 +31,7 @@ export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "getSignatureStatuses",
   "getSignaturesForAddress",
   "getTokenAccountsByOwner", // Connection.getParsedTokenAccountsByOwner
+  "getTransaction", // also Connection.getParsedTransactions (one call per signature, batched)
   // Transactions
   "simulateTransaction",
   "sendTransaction", // Connection.sendRawTransaction
@@ -37,6 +40,7 @@ export const RPC_ALLOWED_METHODS: ReadonlySet<string> = new Set([
 /** Reads that scan history or many accounts, and simulations: a tighter per-IP budget. */
 export const RPC_EXPENSIVE_METHODS: ReadonlySet<string> = new Set([
   "getSignaturesForAddress",
+  "getTransaction",
   "getTokenAccountsByOwner",
   "getMultipleAccounts",
   "simulateTransaction",
@@ -211,6 +215,26 @@ export function paramProblem(method: string, params: unknown): string | null {
     }
     case "getFeeForMessage":
       return typeof first === "string" && first.length <= RPC_MAX_TX_CHARS ? null : "message too large";
+    case "getTransaction": {
+      // One public transaction by signature. Only the exact shapes the app sends:
+      // a base58 signature and a small config object. Nothing else rides to Helius.
+      if (list.length > 2) return "too many params";
+      if (typeof first !== "string" || !/^[1-9A-HJ-NP-Za-km-z]{64,96}$/.test(first)) return "signature must be base58";
+      if (second === undefined) return null;
+      if (!isObj(second)) return "config must be an object";
+      for (const [key, value] of Object.entries(second)) {
+        if (key === "commitment") {
+          if (value !== "processed" && value !== "confirmed" && value !== "finalized") return "commitment not allowed";
+        } else if (key === "maxSupportedTransactionVersion") {
+          if (value !== 0) return "maxSupportedTransactionVersion must be 0";
+        } else if (key === "encoding") {
+          if (value !== "json" && value !== "jsonParsed") return "encoding not allowed";
+        } else {
+          return `config key not allowed: ${key.slice(0, 32)}`;
+        }
+      }
+      return null;
+    }
     default:
       return null;
   }

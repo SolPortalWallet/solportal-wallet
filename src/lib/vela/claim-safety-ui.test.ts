@@ -135,6 +135,15 @@ test("receiver: dust, exact detail, changed holdings refresh, pasted-address che
   assert.ok(!/animate-|confetti/.test(view), "motion lives in CSS, reduced-motion off");
 });
 
+test("dispatch proof: a failed lookup never hides a stored signature (partial, honest gap)", () => {
+  const detail = slice(page, "async function openDetail", "async function connectExternal");
+  assert.match(detail, /if \(stored\.funding \|\| stored\.sweep\) setProof\(\{ kind: "partial", \.\.\.stored \}\)/);
+  assert.match(detail, /else setProof\(\{ kind: "error" \}\)/);
+  assert.match(page, /proof\.kind === "ready" \|\| proof\.kind === "partial"/);
+  assert.match(page, /Couldn&apos;t load every transaction/);
+  assert.match(page, /transaction couldn't load — tap the row again/);
+});
+
 test("no cash-out promise anywhere on the claim surfaces", () => {
   assert.ok(!/cash out/i.test(page));
   assert.ok(!/cash out/i.test(view));
