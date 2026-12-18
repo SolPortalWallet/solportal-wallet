@@ -359,7 +359,7 @@ export function TelegramOnboarding() {
   }
 
   return (
-    <div className="flex h-full flex-col overflow-y-auto px-5 pt-4 pb-6">
+    <div className="flex h-full flex-col overflow-y-auto px-5 pt-4 pb-6" data-testid="tg-first-screen">
       <PortalHero
         chain="GRAM · TON"
         kicker="Your wallet, already in Telegram"
@@ -371,6 +371,10 @@ export function TelegramOnboarding() {
           { icon: <ArrowLeftRight className="size-4" aria-hidden />, label: "GRAM + USDT" },
         ]}
       />
+      {/* Gold thread from the front door to the next tap (dispatch house). */}
+      <div aria-hidden className="relative mx-2 mt-4 h-px bg-[linear-gradient(90deg,transparent,#e0b86a)]">
+        <span className="absolute top-1/2 right-0 size-2.5 -translate-y-1/2 rounded-full bg-[radial-gradient(circle_at_42%_38%,#f3e3bd_0%,#e0b86a_55%,#8a6a2f_100%)] shadow-[0_0_10px_rgb(224_184_106/0.55)]" />
+      </div>
       <button
         type="button"
         data-testid="choose-telegram-wallet"

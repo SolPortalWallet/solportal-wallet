@@ -109,6 +109,119 @@
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/*
+ * Telegram dispatch house (slice 1): the Mini App is the same black desk as
+ * the Solana claim pages. Telegram-scoped only — web keeps its atmosphere.
+ * Stage radial #1a1409 -> #000, gold #e0b86a, cream ledger text. No purple,
+ * no teal. Telegram light mode cannot wash this out: every surface below
+ * paints its own dark ground instead of inheriting the host theme.
+ */
+.tg-dispatch {
+  --tg-gold: #e0b86a;
+  --tg-cream: #f4efe6;
+  --tg-muted: #b6ae9f;
+  --tg-ink: #14100b;
+  background:
+    radial-gradient(120% 62% at 50% -6%, #1a1409 0%, #0d0a06 46%, #000 100%);
+  color: var(--tg-cream);
+}
+.tg-dispatch .app-atmosphere {
+  background:
+    radial-gradient(120% 62% at 50% -6%, #1a1409 0%, #0d0a06 46%, #000 100%);
+}
+.tg-dispatch .app-atmosphere__orb {
+  display: none;
+}
+.tg-dispatch-display {
+  font-family: Georgia, "Times New Roman", serif;
+  letter-spacing: -0.01em;
+}
+.tg-dispatch-ledger-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--tg-gold);
+}
+.tg-dispatch-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1.5px solid rgb(224 184 106 / 0.65);
+  border-radius: 4px;
+  padding: 0.3rem 0.55rem;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--tg-gold);
+  background: rgb(0 0 0 / 0.45);
+  transform: rotate(-2deg);
+}
+.tg-dispatch-desk {
+  position: relative;
+  overflow: hidden;
+  border: 1px solid rgb(224 184 106 / 0.45);
+  border-radius: 1.25rem;
+  background:
+    radial-gradient(110% 90% at 50% 0%, rgb(224 184 106 / 0.16), transparent 52%),
+    linear-gradient(180deg, #211a10 0%, #14100b 58%, #0b0906 100%);
+  box-shadow:
+    inset 0 1px 0 rgb(224 184 106 / 0.3),
+    inset 0 0 0 5px rgb(0 0 0 / 0.35),
+    0 18px 44px rgb(0 0 0 / 0.5);
+}
+.tg-dispatch-desk::after {
+  content: "";
+  position: absolute;
+  inset: 6px;
+  border: 1px solid rgb(224 184 106 / 0.16);
+  border-radius: calc(1.25rem - 6px);
+  pointer-events: none;
+}
+.tg-dispatch-ledger {
+  border: 1px solid rgb(224 184 106 / 0.4);
+  border-radius: 1.25rem;
+  background: linear-gradient(180deg, #1d1710 0%, #120e09 100%);
+  box-shadow: inset 0 1px 0 rgb(224 184 106 / 0.22);
+}
+/* Bottom counter: one gold thread runs along the top edge to the active tab,
+   ending in the fixed flame-seal anchor dot. Labels/routes unchanged. */
+.tg-dispatch-nav {
+  position: relative;
+  border-top: 1px solid rgb(224 184 106 / 0.4);
+  background: linear-gradient(180deg, #171208 0%, #070503 100%);
+  box-shadow: 0 -14px 34px rgb(0 0 0 / 0.55);
+}
+.tg-dispatch-thread {
+  position: absolute;
+  top: -1px;
+  left: 0;
+  height: 2px;
+  background: linear-gradient(90deg, rgb(224 184 106 / 0.12), var(--tg-gold));
+  transition: width 240ms ease;
+  pointer-events: none;
+}
+.tg-dispatch-thread::after {
+  content: "";
+  position: absolute;
+  right: -5px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  background: radial-gradient(circle at 42% 38%, #f3e3bd 0%, #e0b86a 55%, #8a6a2f 100%);
+  box-shadow: 0 0 0 2px #070503, 0 0 12px rgb(224 184 106 / 0.55);
+}
+@media (prefers-reduced-motion: reduce) {
+  .tg-dispatch-thread {
+    transition: none;
+  }
+}
+
 
 /* Premium atmosphere: layered gradient, soft brand orbs, static grain. CSS only. */
 .app-frame {

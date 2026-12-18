@@ -114,7 +114,7 @@ export function VelaApp() {
   }, [setToast, toast]);
 
   return (
-    <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
+    <div className={`app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden ${telegram ? "tg-dispatch" : ""}`}>
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:w-112 lg:max-w-none lg:shrink-0 lg:border-x">
         <div className="min-h-0 flex-1 overflow-y-auto">
@@ -128,7 +128,7 @@ export function VelaApp() {
             <Onboarding />
           )}
         </div>
-        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
+        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} telegram={telegram} /> : null}
         {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
         {!telegram || inApp ? <Sheets /> : null}
         <UpdateBar />
@@ -173,10 +173,18 @@ function AssetsSwap() {
   );
 }
 
-function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab: Tab) => void }) {
+function Nav({ tabs, tab, onTab, telegram = false }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab: Tab) => void; telegram?: boolean }) {
   const items = TABS.filter((item) => tabs.includes(item.id));
+  // Telegram dispatch counter: same tabs, labels and routes — a gold thread
+  // runs to the active tab and ends in the fixed seal anchor (styles.css).
+  const activeIndex = items.findIndex((item) => item.id === tab);
+  const threadWidth = activeIndex >= 0 && items.length ? `${((activeIndex + 0.5) / items.length) * 100}%` : "0%";
   return (
-    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : items.length === 3 ? "grid-cols-3" : "grid-cols-2"} border-t border-line bg-surface px-1`}>
+    <nav
+      data-testid={telegram ? "tg-dispatch-nav" : undefined}
+      className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : items.length === 3 ? "grid-cols-3" : "grid-cols-2"} px-1 ${telegram ? "tg-dispatch-nav" : "border-t border-line bg-surface"}`}
+    >
+      {telegram && activeIndex >= 0 ? <span aria-hidden className="tg-dispatch-thread" style={{ width: threadWidth }} /> : null}
       {items.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
@@ -186,7 +194,8 @@ function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab
             key={item.id}
             onClick={() => onTab(item.id)}
             aria-label={item.label}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? "text-fg" : "text-muted"}`}
+            aria-current={active ? "page" : undefined}
+            className={`flex h-16 min-h-11 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? (telegram ? "font-bold text-[#e0b86a]" : "text-fg") : "text-muted"}`}
           >
             <span className={swap ? `grid size-11 place-items-center rounded-full ${engravedGoldButton}` : ""}>
               <Icon className="size-5" />

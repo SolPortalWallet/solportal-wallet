@@ -29,6 +29,7 @@ import { TonHomeWalletSwitcherSheet } from "@/components/vela/mainnet-wallet-swi
 import { useTonContacts } from "@/components/vela/ton-contacts";
 import { tonContactFor, type TonContact } from "@/lib/vela/ton-contacts";
 import { PublicAddress } from "@/components/vela/address-actions";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 
 /** Telegram TON Home's gold actions: brand gold, black label and icon. */
 function TonPrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
@@ -146,10 +147,20 @@ export function TonHome() {
 
   return (
     <div className="px-5 pt-5 pb-6" data-testid="ton-home">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <SectionLabel>TON wallet</SectionLabel>
-        <span className="rounded-full border border-[#5fb4f4]/60 bg-[#5fb4f4]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">TON</span>
-      </div>
+      {/* Front desk of the dispatch house: same envelope as the Solana claim
+          pages, presentation only — no amount, handle or secret in the art.
+          Locked wallets still draw no balance or address below it. */}
+      <section className="tg-dispatch-desk mb-4 px-4 pt-4 pb-3" data-testid="tg-home-desk" aria-label="TON wallet">
+        <div className="relative flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="tg-dispatch-ledger-label">TON wallet</p>
+            <h1 className="tg-dispatch-display mt-1 text-[26px] leading-tight font-bold text-[#f7ecd2]">GRAM, at the counter.</h1>
+            <p className="mt-1 text-[13px] leading-snug text-[#cbc1ad]">Send, receive, check a coin before you touch it.</p>
+          </div>
+          <span className="tg-dispatch-stamp shrink-0">TON</span>
+        </div>
+        <span aria-hidden className="block"><ClaimEnvelope state="open" className="relative mx-auto -mb-1 w-full max-w-65" /></span>
+      </section>
 
       {state === "loading" ? (
         <Engraved>
@@ -196,8 +207,8 @@ export function TonHome() {
             copyLabel="Copy TON address"
             identity={{ name: net.mainnetName ?? "Mainnet Wallet", label: "Switch wallet", onClick: () => setSwitching(true) }}
             badge={
-              <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#5fb4f4]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#5fb4f4] uppercase">
-                <span className="size-1.5 rounded-full bg-[#5fb4f4]" aria-hidden /> TON
+              <span className="inline-flex h-7 items-center gap-1.5 rounded-full border border-[#e0b86a]/70 bg-[#15130f]/85 px-2.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">
+                <span className="size-1.5 rounded-full bg-[#e0b86a]" aria-hidden /> TON
               </span>
             }
             amount={
@@ -221,7 +232,7 @@ export function TonHome() {
             <TonPrimaryButton onClick={() => setReceiving(true)}>
               <ArrowDownLeft className="mr-1 size-4" aria-hidden /> Receive
             </TonPrimaryButton>
-            <TonPrimaryButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-2 text-sm whitespace-nowrap">
+            <TonPrimaryButton onClick={() => openXchain(destinationForTarget("ton.ton"), "ton-home")} data-testid="ton-sol-to-ton-entry" className="px-1 text-[13px] whitespace-nowrap min-[360px]:px-2 min-[360px]:text-sm">
               <Repeat className="mr-1 size-4" aria-hidden /> SOL → GRAM
             </TonPrimaryButton>
           </div>
@@ -264,7 +275,7 @@ export function TonHome() {
               Explorer <ExternalLink className="size-3.5" aria-hidden />
             </a>
           </div>
-          <ul className="mt-3 divide-y divide-line rounded-card border-2 border-[#e0b86a]/45 bg-surface" data-testid="ton-history">
+          <ul className="tg-dispatch-ledger mt-3 divide-y divide-[#e0b86a]/20 overflow-hidden" data-testid="ton-history">
             {txs === undefined ? (
               <li className="px-4 py-6 text-sm text-muted">Loading…</li>
             ) : txs === null ? (
@@ -335,7 +346,7 @@ function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
         className="flex min-h-14 items-center justify-between gap-3 px-4 py-3 active:bg-white/5"
       >
         <span className="flex min-w-0 items-center gap-3">
-          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#5fb4f4]/15 text-[#5fb4f4]">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[#e0b86a]/15 text-[#e0b86a]">
             <Icon className="size-4" aria-hidden />
           </span>
           <span className="min-w-0">
@@ -346,7 +357,7 @@ function TonTxRow({ tx, contacts }: { tx: TonTx; contacts: TonContact[] }) {
             </span>
           </span>
         </span>
-        <span className={`shrink-0 text-sm font-semibold tabular-nums ${tx.direction === "in" ? "text-[#5fd4c4]" : ""}`}>
+        <span className={`shrink-0 text-sm font-semibold tabular-nums ${tx.direction === "in" ? "text-[#e0b86a]" : ""}`}>
           {tx.direction === "other" ? "" : `${sign}${formatTon(tx.amountNano)} GRAM`}
         </span>
       </a>

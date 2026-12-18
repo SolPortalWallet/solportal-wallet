@@ -234,9 +234,13 @@ function MoreRoot() {
   if (telegram && !ready) return <div className="px-5 pt-5 pb-6" />;
 
   return (
-    <div className="pb-10">
-      <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg px-5">
-        <h1 className="text-xl font-semibold tracking-tight">More</h1>
+    <div className={`pb-10 ${telegram ? "tg-dispatch-more" : ""}`} data-testid={telegram ? "tg-more-drawer" : undefined}>
+      <div className={`sticky top-0 z-20 flex h-14 items-center justify-between px-5 ${telegram ? "border-b border-[#e0b86a]/30 bg-[#0d0a06]/95 backdrop-blur-md" : "bg-bg"}`}>
+        <span className="flex min-w-0 items-center gap-2.5">
+          {telegram ? <span aria-hidden className="size-2.5 shrink-0 rounded-full bg-[radial-gradient(circle_at_42%_38%,#f3e3bd_0%,#e0b86a_55%,#8a6a2f_100%)] shadow-[0_0_10px_rgb(224_184_106/0.55)]" /> : null}
+          <h1 className={telegram ? "tg-dispatch-display text-[22px] font-bold text-[#f7ecd2]" : "text-xl font-semibold tracking-tight"}>More</h1>
+          {telegram ? <span className="tg-dispatch-ledger-label hidden min-[360px]:block">Drawer index</span> : null}
+        </span>
         {buyNetwork === "mainnet" ? (
           <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
         ) : telegram ? null : (
@@ -284,7 +288,7 @@ function MoreRoot() {
             Settings groups below. Web lists every Solana destination once, by job — the old
             quick-action grid repeated eight of these rows, so it is gone. */}
         {telegram && show.assetsEntry ? (
-        <SettingsGroup title="Also in your wallet">
+        <SettingsGroup title="Also in your wallet" emphasis>
           <SettingsRow art="wallets" icon={WalletCards} tone="emerald" title="Tools for Solana" subtitle="Your Solana wallet and tools, inside the app" onClick={() => setMore("assets")} />
         </SettingsGroup>
         ) : null}
@@ -371,7 +375,7 @@ function MoreRoot() {
         </SettingsGroup>
         ) : null}
 
-        <SettingsGroup title="Help" emphasis={!telegram}>
+        <SettingsGroup title="Help" emphasis>
           <SettingsRow art="support" icon={MessageCircle} tone="orange" title="Support chat" subtitle="Help bot and contact the team" onClick={() => setMore("support")} />
           {/* The Solana guide is web only. */}
           {telegram ? null : (
@@ -383,7 +387,7 @@ function MoreRoot() {
           <SettingsRow art="about" icon={Info} tone="slate" title="About SolPortal" value={APP_VERSION} onClick={() => setAbout(true)} />
         </SettingsGroup>
 
-        <SettingsGroup title="Settings & security" emphasis={!telegram}>
+        <SettingsGroup title="Settings & security" emphasis>
           <SettingsRow
             art="security" icon={KeyRound}
             tone="amber"
