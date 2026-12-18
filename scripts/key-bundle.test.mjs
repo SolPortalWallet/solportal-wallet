@@ -81,6 +81,11 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/rent.ts",
   // Security doors: the shared Terms ack (version import only), used by mainnet-core.ts.
   "src/lib/vela/terms-ack.ts",
+  // Telegram GRAM claim links slice 1: shared v4R2 identity (code cell, wallet_id,
+  // StateInit hash) for the keystore signer and the one-time claim wallet; pure,
+  // sha256 from sha256.ts.
+  "src/lib/vela/ton-v4r2.ts",
+  "src/lib/vela/sha256.ts",
 ]);
 
 const EXTS = ["", ".ts", ".tsx", ".mjs", ".js", "/index.ts", "/index.tsx"];

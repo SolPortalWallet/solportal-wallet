@@ -7,8 +7,11 @@
  * logs. Everything that reports a URL or an error text passes it through scrubSecrets first.
  */
 
-/** The fragment payload prefix of a claim link: "c1" + network letter + base58 seed. */
-export const CLAIM_SECRET_PATTERN = /\bc1[md][1-9A-HJ-NP-Za-km-z]{30,50}\b/g;
+/**
+ * Claim fragment payloads: Solana "c1" + network letter + base58 seed, and Telegram GRAM
+ * "t1" + network letter + 43-char base64url seed (ton-claim-link.ts).
+ */
+export const CLAIM_SECRET_PATTERN = /\b(?:c1[md][1-9A-HJ-NP-Za-km-z]{30,50}|t1[mt][A-Za-z0-9_-]{43})\b/g;
 
 /** Drops any #fragment from a URL string. */
 export function stripUrlFragment(url: string): string {
@@ -19,7 +22,7 @@ export function stripUrlFragment(url: string): string {
 /**
  * Removes anything that could be a claim secret from free text (error messages, stacks, URLs):
  * - every URL fragment ("https://x/claim#abc" -> "https://x/claim#[redacted]", "/claim#abc" too);
- * - any bare claim payload ("c1m<base58>").
+ * - any bare claim payload ("c1m<base58>", "t1t<base64url>").
  */
 export function scrubSecrets(text: string): string {
   if (!text) return text;
