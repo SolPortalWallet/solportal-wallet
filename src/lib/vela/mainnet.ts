@@ -77,6 +77,7 @@ import {
 } from "@/lib/vela/mainnet-keyring";
 import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
+import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
 export { TelegramFaceIdError } from "@/lib/vela/mainnet-keyring";
 export type { DecodedTonConnectMessage, TonConnectAccountInfo, TonConnectSignArgs, TonConnectSignerMessage, TonProofReply, TonSignDataTextReply };
@@ -1229,6 +1230,7 @@ export type MainnetTokenAccount = {
   uiAmount: number;
   lamports: number;
   state: string;
+  closeBlocked: CloseBlocked | null;
 };
 
 const TOKEN_PROGRAMS = ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
@@ -1237,6 +1239,8 @@ type ParsedTokenInfo = {
   mint?: string;
   owner?: string;
   state?: string;
+  closeAuthority?: unknown;
+  extensions?: unknown;
   tokenAmount?: { amount?: string; decimals?: number; uiAmount?: number | null };
 };
 
@@ -1265,6 +1269,7 @@ function parseTokenAccounts(value: unknown, programId: string, address: string):
       uiAmount: info.tokenAmount.uiAmount ?? 0,
       lamports: raw.account?.lamports ?? 0,
       state: info.state ?? "initialized",
+      closeBlocked: closeBlockedFor(info, address),
     });
   }
   return out;

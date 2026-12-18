@@ -6,10 +6,14 @@
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
+import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 
 export const XRAY_DISCLAIMER = "Read-only. A guide, not a security guarantee. Not financial advice.";
 export const XRAY_FEE_TX_LIMIT = 100;
 export const XRAY_SIGNATURE_LIMIT = 1000;
+
+
+export type { CloseBlocked };
 
 export type XrayTokenAccount = {
   pubkey: string;
@@ -22,6 +26,8 @@ export type XrayTokenAccount = {
   delegate: string | null;
   delegatedAmount: number;
   state: string | null;
+  /** Why the owner cannot close it (rent not reclaimable), or null. Absent on old cached rows. */
+  closeBlocked?: CloseBlocked | null;
 };
 
 export type XrayDelegate = {
@@ -42,7 +48,7 @@ export type XraySpam = {
   /** Actual lamports in the account, in SOL. Optional for reports cached before this field. */
   rentSol?: number;
 };
-export type XrayEmpty = { account: string; mint: string; symbol: string | null; rentSol: number };
+export type XrayEmpty = { account: string; mint: string; symbol: string | null; rentSol: number; closeBlocked?: CloseBlocked | null };
 
 export type XrayGrade = "A+" | "A" | "B" | "C" | "D" | "F";
 
@@ -386,6 +392,7 @@ export function parseXrayTokenAccounts(rpc: unknown, program: "token" | "token-2
       delegate,
       delegatedAmount,
       state,
+      closeBlocked: closeBlockedFor(info),
     });
   }
   return rows;
@@ -466,12 +473,14 @@ export function classifyAccounts(
         account: account.pubkey,
         mint: account.mint,
         symbol: info?.symbol ?? null,
-        rentSol: account.lamports > 0 ? account.lamports / 1e9 : 0,
+        // Can't-close rent is not reclaimable by the owner: never in the headline total.
+        rentSol: !account.closeBlocked && account.lamports > 0 ? account.lamports / 1e9 : 0,
+        closeBlocked: account.closeBlocked ?? null,
       });
       continue;
     }
     const reason = spamReason(info);
-    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason, ...(account.lamports > 0 ? { rentSol: account.lamports / 1e9 } : {}) });
+    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason, ...(!account.closeBlocked && account.lamports > 0 ? { rentSol: account.lamports / 1e9 } : {}) });
   }
   return { delegates, spam, empty };
 }

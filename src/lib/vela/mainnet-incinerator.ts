@@ -5,7 +5,8 @@
  *
  * - Token and Token-2022 accounts both count. Closing an account returns all its lamports (the
  *   actual rent; older or larger accounts can hold more than a new standard one) to the wallet.
- * - Never listed: tokens worth $1 or more, frozen accounts (can't be burned or closed), and
+ * - Never listed: tokens worth $1 or more, frozen accounts, can't-close accounts
+ *   (Token-2022 withheld fees / non-owner close authority / unreadable close rules), and
  *   wrapped SOL with a balance (closing it would unwrap, not burn; Swap handles that).
  * - Preselected: empty accounts only (nothing is burned, just rent reclaimed). Anything with a
  *   balance (priced dust, unpriced tokens, NFTs) is an explicit per-item choice, with its value
@@ -13,6 +14,8 @@
  * - Each transaction is self-contained: its own burns and closes plus the fee on exactly the
  *   rent it reclaims, sent to the fee wallet in the same transaction.
  */
+import type { CloseBlocked } from "@/lib/vela/token-close";
+
 
 export const WSOL_MINT = "So11111111111111111111111111111111111111112";
 export const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
@@ -22,6 +25,7 @@ export const DUST_USD = 1;
 export const TX_MAX_BYTES = 1232;
 /** Hard cap per transaction even when bytes would allow more (compute and readability). */
 export const MAX_ITEMS_PER_TX = 10;
+
 
 export type BurnKind = "empty" | "dust" | "unpriced" | "nft";
 
@@ -34,6 +38,7 @@ export type ScannedAccount = {
   uiAmount: number;
   lamports: number;
   state: string;
+  closeBlocked?: CloseBlocked | null;
 };
 
 export type BurnItem = ScannedAccount & {
@@ -56,6 +61,7 @@ export function classifyAccounts(accounts: ScannedAccount[], info: Record<string
   for (const a of accounts) {
     if (a.programId !== TOKEN_PROGRAM && a.programId !== TOKEN_2022_PROGRAM) continue;
     if (a.state === "frozen") continue;
+    if (a.closeBlocked) continue; // owner cannot close it: never offered, rent not reclaimable
     const empty = a.amountRaw === "0";
     if (a.mint === WSOL_MINT && !empty) continue;
     const meta = info[a.mint];

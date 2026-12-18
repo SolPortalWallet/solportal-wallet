@@ -438,3 +438,23 @@ describe("truncateAddress", () => {
     assert.equal(truncateAddress("vines1vzrYbzLMRdu58ou5XTby4qAqVRLmqo36NKPTg"), "vine…KPTg");
   });
 });
+
+describe("can't-close empty accounts", () => {
+  it("withheld fees / non-owner close authority are flagged and excluded from reclaimable rent", () => {
+    const rpc = rpcAccounts([
+      { pubkey: "ok", mint: "m1", amount: "0" },
+      { pubkey: "fee", mint: "m2", amount: "0" },
+      { pubkey: "auth", mint: "m3", amount: "0" },
+    ]) as any;
+    const infos = rpc.result.value.map((v: any) => v.account.data.parsed.info);
+    infos[0].owner = "me";
+    infos[1].owner = "me";
+    infos[1].extensions = [{ extension: "transferFeeAmount", state: { withheldAmount: "3" } }];
+    infos[2].owner = "me";
+    infos[2].closeAuthority = "other";
+    const accounts = parseXrayTokenAccounts(rpc, "token-2022")!;
+    const { empty } = classifyAccounts(accounts, new Map());
+    assert.deepEqual(empty.map((e) => e.closeBlocked), [null, "withheld-fees", "close-authority"]);
+    assert.ok(Math.abs(empty.reduce((s, e) => s + e.rentSol, 0) - 0.00203928) < 1e-12);
+  });
+});

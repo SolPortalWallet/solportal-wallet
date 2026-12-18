@@ -52,6 +52,16 @@ test("classify: empty, dust, unpriced, NFT; keeps valuable, frozen and wSOL-with
   assert.ok(!sel.has(unpriced.account), "unpriced tokens are never preselected");
 });
 
+test("can't-close accounts are never offered or preselected", () => {
+  const withheld = acct({ closeBlocked: "withheld-fees" });
+  const authority = acct({ closeBlocked: "close-authority", amountRaw: "5", uiAmount: 0.000005 });
+  const unknown = acct({ closeBlocked: "unknown" });
+  const ok = acct({});
+  const items = classifyAccounts([withheld, authority, unknown, ok], {});
+  assert.deepEqual(items.map((i) => i.account), [ok.account]);
+  assert.deepEqual([...defaultSelected(items)], [ok.account]);
+});
+
 test("fee: 5% of reclaimed lamports, rounded down, per transaction", () => {
   assert.equal(reclaimFee(2_039_280, 500), 101_964);
   assert.equal(reclaimFee(3, 500), 0);

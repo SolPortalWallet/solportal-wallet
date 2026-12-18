@@ -185,6 +185,7 @@ export async function loadIncineratorForAddress(address: string): Promise<Incine
     else {
       existing.amount += row.amount;
       existing.rentSol += row.rentSol;
+      if (!row.closeBlocked) existing.closeBlocked = null;
     }
   }
 
@@ -192,6 +193,7 @@ export async function loadIncineratorForAddress(address: string): Promise<Incine
   const inputs: Array<IncineratorInput & { rentSol?: number }> = [];
   const seen = new Set<string>();
   for (const account of byMint.values()) {
+    if (account.amount === 0 && account.closeBlocked) continue; // can't close: no reclaimable rent to offer
     const meta = walletByMint.get(account.mint);
     seen.add(account.mint);
     inputs.push({
