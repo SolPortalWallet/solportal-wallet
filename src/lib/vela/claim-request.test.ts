@@ -58,3 +58,21 @@ test("note control chars stripped, plain text kept", () => {
   assert.equal(req?.note, "lunch money");
   assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", note: "pay\u202Eevil" })?.note, "pay evil");
 });
+
+const ADDR = "11111111111111111111111111111112";
+test("direct-pay address round-trips fragment-only; message says pay directly", () => {
+  const req = validateClaimRequest({ token: "SOL", amount: "0.25", handle: "@friend", note: "Support", address: ADDR });
+  assert.ok(req); assert.equal(req.address, ADDR);
+  const url = buildClaimRequestUrl(req);
+  assert.equal(url.slice(url.indexOf("?"), url.indexOf("#")), "?v=4&request=1");
+  assert.deepEqual(decodeClaimRequestHash(new URL(url).hash), { kind: "ok", request: req });
+  assert.match(claimRequestMessage(req, url), /pay me directly/);
+});
+test("adversarial addresses reject whole; USDC direct rejected; duplicate to rejected", () => {
+  for (const address of ["abc", "0".repeat(44), ADDR.slice(1), "z".repeat(45), "l".repeat(44), ADDR + "?x=1", " " + ADDR + " x"]) {
+    assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1", address }), null, address);
+  }
+  assert.equal(validateClaimRequest({ token: "USDC", amount: "25", address: ADDR }), null);
+  assert.deepEqual(decodeClaimRequestHash(`#request&token=SOL&amount=0.1&to=${ADDR}&to=${ADDR}`), { kind: "invalid" });
+  assert.equal(validateClaimRequest({ token: "SOL", amount: "0.1" })?.address, null);
+});

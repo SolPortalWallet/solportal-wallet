@@ -1,9 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { Keypair } from "@solana/web3.js";
+import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { buildFundTx, fundPlan } from "./claim-link.ts";
-import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage } from "./claim-external.ts";
+import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage, verifyExternalTransferSigned } from "./claim-external.ts";
 import { openWithDeviceKey, sealWithDeviceKey } from "./claim-device-seal.ts";
 import { addClaimLink, readClaimLinks, type ClaimLinkRecord } from "./claim-store.ts";
 
@@ -59,4 +59,20 @@ test("signAndSend acceptance: funded holdings but fee-omitted tx is not accepted
   const wrongPayer = buildFundTx({ ...plan, from: Keypair.generate().publicKey.toBase58() }, null, BH, 100, true);
   assert.throws(() => verifyFundedTxMessage(wrongPayer.compileMessage(), plan, 200, true), /couldn't be verified/);
   void from;
+});
+
+test("direct-pay external transfer verifies exact; wrong to/amount/extra refuse", () => {
+  const from = Keypair.generate(); const to = Keypair.generate();
+  const want = { from: from.publicKey.toBase58(), to: to.publicKey.toBase58(), lamports: 250_000_000 };
+  const tx = new Transaction({ feePayer: from.publicKey, blockhash: BH, lastValidBlockHeight: 100 })
+    .add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to.publicKey, lamports: want.lamports }));
+  tx.sign(from);
+  assert.ok(verifyExternalTransferSigned(tx.serialize(), want, BH));
+  assert.throws(() => verifyExternalTransferSigned(tx.serialize(), { ...want, to: Keypair.generate().publicKey.toBase58() }, BH), /changed the payment/);
+  assert.throws(() => verifyExternalTransferSigned(tx.serialize(), { ...want, lamports: want.lamports + 1 }, BH), /changed the payment/);
+  const two = new Transaction({ feePayer: from.publicKey, blockhash: BH, lastValidBlockHeight: 100 })
+    .add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to.publicKey, lamports: want.lamports }))
+    .add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to.publicKey, lamports: 1 }));
+  two.sign(from);
+  assert.throws(() => verifyExternalTransferSigned(two.serialize(), want, BH), /changed the payment/);
 });

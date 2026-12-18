@@ -76,7 +76,7 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
-import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage } from "@/lib/vela/claim-external";
+import { externalFunded, verifyExternalFundSigned, verifyExternalTransferSigned, verifyFundedTxMessage, verifyTransferMessage } from "@/lib/vela/claim-external";
 import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
@@ -389,6 +389,10 @@ function ClaimLinksSender() {
   const [reqHandle, setReqHandle] = useState("");
   const [reqNote, setReqNote] = useState("");
   const [reqNudge, setReqNudge] = useState(false);
+  const [reqDirect, setReqDirect] = useState(false);
+  const [reqAddress, setReqAddress] = useState("");
+  const [directReview, setDirectReview] = useState<Awaited<ReturnType<Mainnet["prepareTransfer"]>> | null>(null);
+  const [directPaid, setDirectPaid] = useState<string | null>(null);
   const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
   const [token, setToken] = useState<ClaimToken>("SOL");
   const [amount, setAmount] = useState("");
@@ -697,6 +701,47 @@ function ClaimLinksSender() {
     finally { setConnecting(null); }
   }
   const browserRoom = typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
+  async function startDirectPay() {
+    if (!requestFrom?.address || !sender || !mainnetOn) return;
+    if (sender === requestFrom.address) return setError("That's your own wallet — nothing to pay.");
+    setBusy("direct-review"); setError(null);
+    try {
+      const raw = parseAmountRaw(requestFrom.amount, 9);
+      if (!raw || raw > 500_000_000n) throw new Error("That request is over the beta cap. Nothing was sent.");
+      const m = await loadMainnet();
+      setDirectReview(await m.prepareTransfer(sender, requestFrom.address, Number(raw)));
+    } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
+  }
+  async function confirmDirectPay() {
+    if (!directReview || !directReview.sim.ok || !requestFrom?.address) return;
+    setBusy("direct-send"); setError(null);
+    try {
+      const m = await loadMainnet();
+      let signature: string;
+      if (!keypair && external) {
+        if (directReview.from !== external.address) throw new Error("Your connected wallet changed since review. Nothing was sent — review again.");
+        const signer = walletSigner(external);
+        const wire = directReview.tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+        const want = { from: directReview.from, to: directReview.to, lamports: directReview.lamports };
+        if (signer.signTransaction) {
+          const signed = await signer.signTransaction(wire);
+          const verified = verifyExternalTransferSigned(signed, want, directReview.tx.recentBlockhash!);
+          signature = await m.landSigned(verified.serialize(), directReview.lastValidBlockHeight);
+        } else if (signer.signAndSend) {
+          const raw = await signer.signAndSend(wire);
+          signature = await m.awaitWalletSent(base58Encode(raw), directReview.lastValidBlockHeight);
+          const conn = await connFor("mainnet");
+          let landed = null;
+          for (let i = 0; i < 8 && !landed; i++) { landed = await conn.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null); if (!landed) await new Promise((r) => setTimeout(r, 1500)); }
+          if (!landed || landed.meta?.err) throw new Error("Payment sent but couldn't be verified yet — check the transaction before paying again.");
+          verifyTransferMessage(landed.transaction.message, want);
+        } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
+      } else {
+        signature = await m.signAndSend(directReview);
+      }
+      setDirectPaid(signature); setDirectReview(null);
+    } catch (e) { setError(await mainnetErrText(e)); } finally { setBusy(null); }
+  }
   const externalConnect = (
     <section className="mt-2" data-testid="claim-connect-wallet">
       <LedgerRule left="Fund it from" />
@@ -732,13 +777,13 @@ function ClaimLinksSender() {
           </div>
         ) : null}
         {tab === "request" && !review && !made ? (() => {
-          const req = validateClaimRequest({ token: reqToken, amount: reqAmount, handle: reqHandle, note: reqNote });
+          const req = validateClaimRequest({ token: reqToken, amount: reqAmount, handle: reqHandle, note: reqNote, address: reqDirect && reqToken === "SOL" ? reqAddress : null });
           const reqUrl = req ? buildClaimRequestUrl(req) : null;
           return (
             <section className="pt-2" data-testid="claim-request">
               <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
               <h2 style={SERIF} className="mt-3 text-center text-[36px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em> by DM.</h2>
-              <p className="mx-auto mt-2 max-w-72 text-center text-sm text-muted">Share the request. They seal it and DM the claim link back. No address either way.</p>
+              <p className="mx-auto mt-2 max-w-72 text-center text-sm text-muted">{reqDirect ? "Share the request. They tap Pay and it goes straight to your address." : "Share the request. They seal it and DM the claim link back. No address either way."}</p>
               <div className="relative mx-auto mt-1 w-full max-w-[300px]"><ClaimEnvelope state="request-open" className="w-full" />{req ? <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{req.amount} {req.token}</span> : null}</div>
               <LedgerRule left="Amount" right={<span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Request token">
                 {(["SOL", "USDC"] as const).map((t) => (
@@ -760,6 +805,23 @@ function ClaimLinksSender() {
               <label className="mt-3 block text-xs text-muted" htmlFor="request-note">Note (optional, plain words, no links)</label>
               <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
                 placeholder="Bar tab" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              {reqToken === "SOL" ? (
+                <div className="mt-4 rounded-control border border-[#e0b86a]/40 p-3">
+                  <label className="flex items-start gap-3 text-sm font-semibold text-[#f3ead8]">
+                    <input type="checkbox" checked={reqDirect} className="mt-1 size-5 accent-[#e0b86a]"
+                      onChange={(e) => { setReqDirect(e.target.checked); if (e.target.checked && !reqAddress) setReqAddress(vault?.address ?? keypair?.publicKey.toBase58() ?? external?.address ?? ""); }} />
+                    Let them pay me directly
+                  </label>
+                  {reqDirect ? (<>
+                    <p className="mt-2 text-xs text-pretty text-muted">Anyone with this link can see your address and pay it. Your @handle is just a label — not verified. If you post this link, your address is public forever.</p>
+                    <label className="mt-3 block text-xs text-muted" htmlFor="request-address">Your Solana address</label>
+                    <input id="request-address" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqAddress}
+                      onChange={(e) => setReqAddress(e.target.value.trim())} placeholder="Paste your address"
+                      className={`${engravedInsetTray} mt-1 h-11 w-full px-3 font-mono text-xs`} />
+                    {reqAddress && vault?.address && reqAddress !== vault.address ? <p className="mt-1 text-xs text-[#e0b86a]">This isn&apos;t your SolPortal wallet address — check it before sharing.</p> : null}
+                  </>) : null}
+                </div>
+              ) : null}
               {(reqAmount && !req) || reqNudge ? <p className="mt-2 text-xs text-danger">{reqAmount ? "Check the amount (0.5 SOL beta cap), handle and note." : "Pick an amount first."}</p> : null}
               <button type="button" aria-disabled={!reqUrl} className={`${stampedPrimary} mt-4`}
                 onClick={() => { if (!reqUrl) return setReqNudge(true); setReqNudge(false); void copy(reqUrl, "Your request link", "Request link copied"); }}>
@@ -769,7 +831,7 @@ function ClaimLinksSender() {
                 onClick={() => { if (!req || !reqUrl) return setReqNudge(true); setReqNudge(false); void copy(claimRequestMessage(req, reqUrl), "Your request message", "Message copied"); }}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy request message
               </button>
-              <p className="mt-3 text-center text-xs text-pretty text-muted">Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it.</p>
+              <p className="mt-3 text-center text-xs text-pretty text-muted">{reqDirect ? "Safe to post — no secret in it, but your address is in it. No SolPortal fee on direct pay." : "Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it."}</p>
             </section>
           );
         })() : null}
@@ -779,7 +841,17 @@ function ClaimLinksSender() {
             <h2 style={SERIF} className="mt-3 text-[36px] leading-[1.1] font-normal text-balance text-[#f3ead8]">{claimAskHeadline(requestFrom.handle, requestFrom.amount, requestFrom.token)}</h2>
             {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
             <ClaimEnvelope state="request-open" className="mx-auto mt-1 w-full max-w-[300px]" />
-            <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn't verified — match it to who messaged you. Seal it below, DM the claim link back yourself. Nothing sends on its own.</p>
+            {requestFrom.address ? (<>
+              <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn&apos;t verified — anyone can type it. Check the address is who you mean to pay. Payment is final. No SolPortal fee on direct pay. Network fee applies.</p>
+              <p className="mx-auto mt-2 max-w-80 font-mono text-xs break-all text-[#f3e3bd]">{requestFrom.address}</p>
+              {mainnetOn && sender && sender !== requestFrom.address && !directReview && !directPaid ? (
+                <button type="button" disabled={busy !== null} onClick={() => void startDirectPay()} className={`${stampedPrimary} mt-4 disabled:opacity-40`}>
+                  {busy === "direct-review" ? "Checking…" : `Pay ${requestFrom.amount} SOL directly`}
+                </button>
+              ) : sender === requestFrom.address ? <p className="mt-3 text-sm text-muted">This is your own request.</p>
+              : !directReview && !directPaid ? <p className="mt-3 text-sm text-muted">Unlock or connect a wallet below to pay.</p> : null}
+              <p className="mt-3 text-xs text-muted">Or seal a claim link below and DM it back instead.</p>
+            </>) : <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn't verified — match it to who messaged you. Seal it below, DM the claim link back yourself. Nothing sends on its own.</p>}
             <button type="button" className="mt-2 text-sm text-accent underline" onClick={() => setTab("request")}>Make your own request instead</button>
           </section>
         ) : null}
@@ -856,6 +928,30 @@ function ClaimLinksSender() {
             <GhostButton type="button" plain className="mt-3" onClick={() => setMade(null)}>
               Make another
             </GhostButton>
+          </section>
+        ) : directPaid ? (
+          <section className="pt-2 text-center" data-testid="claim-direct-paid">
+            <ClaimEnvelope state="opened" className="mx-auto w-full max-w-[300px]" />
+            <h2 style={SERIF} className="mt-2 text-[32px] font-normal text-[#f3ead8]">Paid.</h2>
+            <p className="mt-2 text-sm text-muted">{requestFrom?.amount} SOL sent directly. No SolPortal fee.</p>
+            <a href={explorer("mainnet", directPaid)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">View the transaction</a>
+          </section>
+        ) : directReview ? (
+          <section className="pt-2" data-testid="claim-direct-review">
+            <ClaimEnvelope state="request-open" className="mx-auto w-full max-w-[240px]" />
+            <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Pay {solFromLamports(directReview.lamports)} SOL?</h2>
+            <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
+              <div><dt className="text-muted">To</dt><dd className="mt-1 font-mono text-xs break-all text-[#f3e3bd]">{directReview.to}</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Amount</dt><dd className="tabular-nums">{solFromLamports(directReview.lamports)} SOL</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Network fee</dt><dd className="tabular-nums">{solFromLamports(directReview.feeLamports)} SOL</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">SolPortal fee</dt><dd>None</dd></div>
+            </dl>
+            <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">Handle isn&apos;t verified. Payment is final — check the full address above.</p>
+            <p className={`mt-2 text-xs ${directReview.sim.ok ? "text-muted" : "text-danger"}`}>{directReview.sim.ok ? "Simulation passed." : directReview.sim.error}</p>
+            <button type="button" disabled={!directReview.sim.ok || busy !== null} onClick={() => void confirmDirectPay()} className={`${stampedPrimary} mt-3 disabled:opacity-40`}>
+              {busy === "direct-send" ? "Paying…" : `Pay ${solFromLamports(directReview.lamports)} SOL`}
+            </button>
+            <GhostButton type="button" plain className="mt-2" onClick={() => setDirectReview(null)} disabled={busy !== null}>Back</GhostButton>
           </section>
         ) : !mainnetOn ? null : needsUnlock ? (
           <div>
