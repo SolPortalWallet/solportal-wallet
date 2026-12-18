@@ -46,6 +46,21 @@ describe("tg claim sender pure", () => {
       'setStep("send"); setError(null); }}>Back',
     ]) assert.ok(page.includes(pin), pin);
   });
+  it("page copies go through the iOS-safe helper, never raw clipboard (Telegram webview)", () => {
+    const page = readFileSync(new URL("../../components/vela/ton-claim-gram-page.tsx", import.meta.url), "utf8");
+    assert.ok(!/navigator\.clipboard/.test(page), "raw clipboard write fails silently in Telegram iOS webview");
+    assert.ok(!/async function copyText\(/.test(page), "old await-then-copy helper is gone");
+    for (const pin of [
+      "const pending = copyTextNow(sender); // synchronous start, inside the tap",
+      "const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap",
+      "const pending = copyTextLater(async () => {",
+      "Copy failed — long-press the address above",
+      "Copied — paste it in the faucet",
+    ]) assert.ok(page.includes(pin), pin);
+    // copyAgain must not be async: an await before the clipboard call ends the tap window.
+    assert.ok(!/async function copyAgain/.test(page));
+    assert.match(page, /function copyAgain\(rec: TgClaimRecord\) \{/);
+  });
   it("handle label validated, reserved refused", () => {
     assert.deepEqual(checkTgHandle("@valid_name"), { ok: true, handle: "@valid_name" });
     assert.equal(checkTgHandle("@telegram").ok, false);
