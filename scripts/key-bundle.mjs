@@ -27,6 +27,11 @@ export const KEY_MODULE_PATHS = [
   "src/lib/vela/mainnet-keyring.ts",
   "src/lib/vela/mainnet-vault.ts",
   "src/lib/vela/mainnet-multichain.ts",
+  // TON claim links step 1: shared v4R2 identity the signer imports. Grouped with the keystore
+  // or the bundler parks it in the mainnet chunk and the chunks import each other
+  // (scripts/keystore-chunk.test.mjs). Step 2 (claim UI) must re-check what a public receiver
+  // page loads before importing ton-claim-link.ts.
+  "src/lib/vela/ton-v4r2.ts",
 ];
 const KEY_FILES = new Set(KEY_MODULE_PATHS.map((p) => resolve(root, p)));
 
