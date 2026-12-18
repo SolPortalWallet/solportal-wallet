@@ -43,6 +43,7 @@ import {
   decodeClaimFragment,
   formatRaw,
   fundPlan,
+  fundingLamports,
   fundingReview,
   newClaimSeed,
   parseAmountRaw,
@@ -717,7 +718,7 @@ function ClaimLinksSender() {
     const seq = ++detailSeq.current;
     setDetail(r);
     const stored = { funding: r.fundingSignature ?? null, sweep: r.sweepSignature ?? null };
-    const swept = r.takenBack || status[r.id]?.kind === "empty";
+    const swept = r.takenBack || status[r.id]?.kind === "empty" || !status[r.id] || status[r.id]?.kind === "checking" || status[r.id]?.kind === "error";
     if (stored.funding && (stored.sweep || !swept)) {
       setProof({ kind: "ready", ...stored });
       return;
@@ -731,8 +732,11 @@ function ClaimLinksSender() {
         oldestFirst.map(async (info) => {
           const base: ClaimAccountTx = { signature: info.signature, failed: info.err != null, claimSigned: false, preLamports: null, postLamports: null };
           if (base.failed) return base;
-          const landed = await conn.getTransaction(info.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
-          if (!landed?.meta) return { ...base, failed: true };
+          // A null/error read is unknown, never "failed": retry once, then fail the whole
+          // lookup honestly instead of letting a later dust tx take the funding label.
+          let landed = await conn.getTransaction(info.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+          if (!landed?.meta) landed = await conn.getTransaction(info.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+          if (!landed?.meta) throw new Error("transaction lookup failed");
           const message = landed.transaction.message;
           const keys = [
             ...message.staticAccountKeys.map((k) => k.toBase58()),
@@ -751,7 +755,8 @@ function ClaimLinksSender() {
         }),
       );
       if (detailSeq.current !== seq) return;
-      const found = classifyClaimTxs(txs);
+      const amountRaw = parseAmountRaw(r.amount, tokenDecimals(r.token));
+      const found = classifyClaimTxs(txs, amountRaw ? fundingLamports(r.token, amountRaw) : 0);
       setProof({ kind: "ready", funding: stored.funding ?? found.funding, sweep: stored.sweep ?? found.sweep });
     } catch {
       if (detailSeq.current === seq) setProof({ kind: "error" });
@@ -1369,7 +1374,7 @@ function ClaimLinksSender() {
                     amount: detail.amount,
                     token: detail.token,
                     network: detail.network,
-                    statusLabel: detail.takenBack ? "Taken back" : status[detail.id]?.kind === "empty" ? "Claimed" : status[detail.id]?.kind === "unclaimed" ? "Waiting to be claimed" : "Sealed",
+                    statusLabel: detail.takenBack ? "Taken back" : proof.sweep || status[detail.id]?.kind === "empty" ? "Claimed" : status[detail.id]?.kind === "unclaimed" ? "Waiting to be claimed" : "Sealed",
                     handle: detail.handle,
                     fundingSignature: proof.funding,
                     sweepSignature: proof.sweep,

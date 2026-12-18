@@ -7,10 +7,12 @@
  * becomes a Solscan link after it validates as canonical base58 for exactly 64 bytes.
  * When no signature was saved (older records), the page looks up the claim account's
  * transactions and this module classifies them: funding is the earliest successful
- * transaction that raised the account's SOL balance without the account signing; the
- * sweep (claim or take-back) is the first later successful transaction the account
- * itself signed that drained it to zero. Anything else — dust, top-ups, failed
- * transactions — is never labelled as either. The bearer link and its secret are not
+ * transaction that raised the account's SOL balance by at least the expected funding
+ * lamports (amount + reserve, or rent + reserve) without the account signing — dust
+ * can never reach that floor, even if it pushes the real funding out of the lookup
+ * window. The sweep (claim or take-back) is the first successful transaction the
+ * account itself signed that drained it to zero; it can stand alone as proof when
+ * funding fell out of the window. Top-ups and failed transactions are never labelled. The bearer link and its secret are not
  * inputs here and can never appear in the proof text; the @handle is a label only.
  */
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
@@ -51,26 +53,30 @@ export type ClaimProofTxs = { funding: string | null; sweep: string | null };
 
 /**
  * Classifies claim-account transactions given OLDEST FIRST. Funding: earliest success
- * that raised the balance without the account signing. Sweep: first success after
- * funding that the account signed and that left it at zero. A sweep seen before any
- * funding (truncated history) is not trusted as this link's sweep.
+ * that raised the balance by at least minFundingLamports without the account signing
+ * (no floor, no funding label). Sweep: first success the account signed that drained
+ * it to zero, after funding when funding was found, standing alone when it was not.
  */
-export function classifyClaimTxs(txs: readonly ClaimAccountTx[]): ClaimProofTxs {
+export function classifyClaimTxs(txs: readonly ClaimAccountTx[], minFundingLamports: number): ClaimProofTxs {
   let funding: string | null = null;
+  let fundingAt = -1;
   let sweep: string | null = null;
-  for (const tx of txs) {
-    if (tx.failed || !validTxSignature(tx.signature)) continue;
+  txs.forEach((tx, i) => {
+    if (tx.failed || !validTxSignature(tx.signature)) return;
     const pre = tx.preLamports ?? 0;
     const post = tx.postLamports ?? 0;
-    if (funding === null) {
-      if (!tx.claimSigned && post > pre) funding = tx.signature;
-      continue;
+    if (funding === null && minFundingLamports > 0 && !tx.claimSigned && post - pre >= minFundingLamports) {
+      funding = tx.signature;
+      fundingAt = i;
     }
-    if (sweep === null && tx.claimSigned && pre > 0 && post === 0) {
-      sweep = tx.signature;
-      break;
-    }
-  }
+  });
+  txs.forEach((tx, i) => {
+    if (sweep !== null || i <= fundingAt) return;
+    if (tx.failed || !validTxSignature(tx.signature)) return;
+    const pre = tx.preLamports ?? 0;
+    const post = tx.postLamports ?? 0;
+    if (tx.claimSigned && pre > 0 && post === 0) sweep = tx.signature;
+  });
   return { funding, sweep };
 }
 
@@ -95,14 +101,16 @@ export type ClaimProofTextInput = {
  * the paste. Signatures that do not validate are omitted, never linked.
  */
 export function claimProofText(input: ClaimProofTextInput): string | null {
-  if (!/^\d+(\.\d+)?$/.test(input.amount) || input.amount.length > 32) return null;
+  if (input.token !== "SOL" && input.token !== "USDC") return null;
+  if (input.network !== "mainnet" && input.network !== "devnet") return null;
+  if (!/^\d+(\.\d+)?$/.test(input.amount) || input.amount.length > 32 || /^0+(\.0+)?$/.test(input.amount)) return null;
   if (input.handle !== null && !/^@[A-Za-z0-9_]{1,15}$/.test(input.handle)) return null;
   if (!/^[A-Za-z][A-Za-z ]{0,39}$/.test(input.statusLabel)) return null;
   if (!/^[A-Za-z][A-Za-z -]{0,39}$/.test(input.sweepLabel)) return null;
   const lines = [
     `SolPortal claim link — ${input.amount} ${input.token} · ${input.statusLabel}${input.network === "devnet" ? " · devnet" : ""}`,
   ];
-  if (input.handle) lines.push(`Labelled for ${input.handle}`);
+  if (input.handle) lines.push(`Labelled for ${input.handle} (label only — anyone holding the private link could claim it)`);
   const fundingUrl = solscanTxUrl(input.network, input.fundingSignature);
   if (fundingUrl) lines.push(`Sealed (funding) transaction: ${fundingUrl}`);
   const sweepUrl = solscanTxUrl(input.network, input.sweepSignature);

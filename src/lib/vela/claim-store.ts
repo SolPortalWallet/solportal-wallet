@@ -101,8 +101,6 @@ function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (x.ref !== null && (typeof x.ref !== "string" || !/^sp-[a-z2-7]{10}$/.test(x.ref))) return false;
   if (typeof x.takenBack !== "boolean") return false;
   if (x.funding !== undefined && x.funding !== "pending" && x.funding !== "confirmed") return false;
-  if (x.fundingSignature !== undefined && !validTxSignature(x.fundingSignature)) return false;
-  if (x.sweepSignature !== undefined && !validTxSignature(x.sweepSignature)) return false;
   return validSecret(x.secret, x.network);
 }
 
@@ -133,7 +131,12 @@ function trusted(entries: unknown[]): ClaimLinkRecord[] {
   for (const entry of entries) {
     if (!validClaimLink(entry) || seen.has(entry.id)) continue;
     seen.add(entry.id);
-    out.push(entry);
+    // A corrupted display-only proof signature is dropped, never a reason to hide the
+    // whole record (and its Copy / Take back) from the sender.
+    const clean = { ...entry };
+    if (!validTxSignature(clean.fundingSignature)) delete clean.fundingSignature;
+    if (!validTxSignature(clean.sweepSignature)) delete clean.sweepSignature;
+    out.push(clean);
   }
   return out;
 }

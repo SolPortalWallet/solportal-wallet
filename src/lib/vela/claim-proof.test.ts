@@ -36,7 +36,7 @@ test("classify: funding then claim sweep, dust and top-ups never mislabelled", (
     tx({ signature: TOPUP, preLamports: 1_002_001, postLamports: 2_002_001 }),
     tx({ signature: SWEEP, claimSigned: true, preLamports: 2_002_001, postLamports: 0 }),
     tx({ signature: DUST, preLamports: 0, postLamports: 500 }),
-  ]);
+  ], 1_002_000);
   assert.deepEqual(out, { funding: FUND, sweep: SWEEP });
 });
 
@@ -45,15 +45,15 @@ test("classify: failed, unsigned drain, and sweep-before-funding are not proof",
     classifyClaimTxs([
       tx({ signature: FUND, failed: true, preLamports: 0, postLamports: 1_000_000 }),
       tx({ signature: SWEEP, claimSigned: true, preLamports: 1_000_000, postLamports: 0 }),
-    ]),
-    { funding: null, sweep: null },
+    ], 1_000_000),
+    { funding: null, sweep: SWEEP },
   );
   // Someone else draining (not claim-signed) is not the sweep.
   assert.deepEqual(
     classifyClaimTxs([
       tx({ signature: FUND, preLamports: 0, postLamports: 1_000_000 }),
       tx({ signature: SWEEP, claimSigned: false, preLamports: 1_000_000, postLamports: 0 }),
-    ]),
+    ], 1_000_000),
     { funding: FUND, sweep: null },
   );
   // Partial signed spend that leaves balance is not the sweep.
@@ -61,11 +61,22 @@ test("classify: failed, unsigned drain, and sweep-before-funding are not proof",
     classifyClaimTxs([
       tx({ signature: FUND, preLamports: 0, postLamports: 1_000_000 }),
       tx({ signature: SWEEP, claimSigned: true, preLamports: 1_000_000, postLamports: 10 }),
-    ]),
+    ], 1_000_000),
     { funding: FUND, sweep: null },
   );
-  assert.deepEqual(classifyClaimTxs([]), { funding: null, sweep: null });
-  assert.deepEqual(classifyClaimTxs([tx({ signature: "junk", preLamports: 0, postLamports: 5 })]), { funding: null, sweep: null });
+  assert.deepEqual(classifyClaimTxs([], 1_000_000), { funding: null, sweep: null });
+  assert.deepEqual(classifyClaimTxs([tx({ signature: "junk", preLamports: 0, postLamports: 5 })], 1_000_000), { funding: null, sweep: null });
+  // Dust-first / truncated window: dust never reaches the funding floor, sweep stands alone.
+  assert.deepEqual(
+    classifyClaimTxs([
+      tx({ signature: DUST, preLamports: 1_002_000, postLamports: 1_002_001 }),
+      tx({ signature: TOPUP, preLamports: 1_002_001, postLamports: 1_002_002 }),
+      tx({ signature: SWEEP, claimSigned: true, preLamports: 1_002_002, postLamports: 0 }),
+    ], 1_002_000),
+    { funding: null, sweep: SWEEP },
+  );
+  // No floor known: no funding label at all.
+  assert.deepEqual(classifyClaimTxs([tx({ signature: FUND, preLamports: 0, postLamports: 1_002_000 })], 0), { funding: null, sweep: null });
 });
 
 test("proof text: exact shape, label wording, no secret-shaped input can ride it", () => {
@@ -83,7 +94,7 @@ test("proof text: exact shape, label wording, no secret-shaped input can ride it
     text,
     [
       "SolPortal claim link — 0.001 SOL · Claimed",
-      "Labelled for @Dmzkyyy",
+      "Labelled for @Dmzkyyy (label only — anyone holding the private link could claim it)",
       `Sealed (funding) transaction: https://solscan.io/tx/${FUND}`,
       `Claim transaction: https://solscan.io/tx/${SWEEP}`,
     ].join("\n"),

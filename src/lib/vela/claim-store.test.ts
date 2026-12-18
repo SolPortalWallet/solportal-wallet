@@ -155,7 +155,7 @@ test("a retry of the same link replaces its own entry instead of duplicating it"
   assert.equal(readClaimLinks(store)[0]!.createdAt, rec.createdAt + 1_000);
 });
 
-test("proof signatures persist when valid, junk never saved, corrupted stored sig untrusts the record", async () => {
+test("proof signatures persist when valid, junk never saved, corrupted stored sig dropped not hidden", async () => {
   const { base58Encode } = await import("./crypto.ts");
   const fundSig = base58Encode(new Uint8Array(64).fill(7));
   const sweepSig = base58Encode(new Uint8Array(64).fill(9));
@@ -175,9 +175,11 @@ test("proof signatures persist when valid, junk never saved, corrupted stored si
   markFundingConfirmed(store2, rec2.id, "https://evil.example/tx");
   assert.equal(readClaimLinks(store2)[0]!.funding, "confirmed");
   assert.equal(readClaimLinks(store2)[0]!.fundingSignature, undefined);
-  // A record whose stored signature was tampered with is preserved but not trusted.
+  // A tampered display-only signature is dropped; the record (Copy / Take back) stays.
   const tampered = { ...sealedRecord(), fundingSignature: "junk" };
   const store3 = memStore(JSON.stringify([tampered]));
-  assert.deepEqual(readClaimLinks(store3), []);
+  const shown = readClaimLinks(store3);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0]!.fundingSignature, undefined);
   assert.equal(store3.raw(), JSON.stringify([tampered]));
 });
