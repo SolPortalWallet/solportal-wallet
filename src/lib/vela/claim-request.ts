@@ -15,7 +15,7 @@
  * something plausible. USDC cap equivalence stays with checkClaimAmount
  * (live SOL price) at seal time; SOL is capped here in lamports.
  */
-import { CLAIM_CAP_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
+import { CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
 
 export const CLAIM_REQUEST_NOTE_MAX = 80;
@@ -30,10 +30,10 @@ export type ClaimRequest = {
 
 const AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 /** Notes are plain words for a human. Anything link-shaped is phishing surface. */
-const NOTE_LINK_RE = /(?:https?:|www\.|javascript:|data:|\b[a-z0-9-]+\.(?:com|net|org|io|xyz|app|link|site|online)\b)/i;
+const NOTE_LINK_RE = /(?:[/\\@]|\b[a-z0-9-]+\.[a-z]{2,}\b|\bdot\s+(?:com|net|org|io|xyz|app|link|gg|me|co)\b)/i;
 
 export function cleanRequestNote(input: string | null | undefined): string | null | "invalid" {
-  const raw = [...(input ?? "")].map((c) => (c.charCodeAt(0) < 32 || c.charCodeAt(0) === 127 ? " " : c)).join("").replace(/\s+/g, " ").trim();
+  const raw = [...(input ?? "")].map((c) => { const n = c.charCodeAt(0); return n < 32 || n === 127 || (n >= 0x200b && n <= 0x200f) || (n >= 0x202a && n <= 0x202e) || (n >= 0x2066 && n <= 0x2069) || n === 0xfeff ? " " : c; }).join("").replace(/\s+/g, " ").trim();
   if (!raw) return null;
   if (raw.length > CLAIM_REQUEST_NOTE_MAX || NOTE_LINK_RE.test(raw)) return "invalid";
   return raw;
@@ -52,7 +52,9 @@ export function validateClaimRequest(input: {
   if (!AMOUNT_RE.test(amount) || amount.length > 20) return null;
   const raw = parseAmountRaw(amount, tokenDecimals(token));
   if (raw === null || raw <= 0n) return null;
-  if (token === "SOL" && raw > BigInt(CLAIM_CAP_LAMPORTS)) return null;
+  if (token === "SOL" && raw + BigInt(SWEEP_FEE_RESERVE_LAMPORTS) > BigInt(CLAIM_CAP_LAMPORTS)) return null;
+  // USDC hard ceiling so a request is never absurd; exact cap is seal-time at live price.
+  if (token === "USDC" && raw > 10_000_000_000n) return null;
   const handleParsed = parseXHandle(input.handle ?? "");
   if (handleParsed.kind === "invalid") return null;
   const note = cleanRequestNote(input.note);

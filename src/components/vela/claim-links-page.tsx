@@ -664,7 +664,7 @@ function ClaimLinksSender() {
         ) : null}
         {tab === "request" && !review && !made ? (() => {
           const req = validateClaimRequest({ token: reqToken, amount: reqAmount, handle: reqHandle, note: reqNote });
-          const reqUrl = req ? buildClaimRequestUrl(req, window.location.origin) : null;
+          const reqUrl = req ? buildClaimRequestUrl(req) : null;
           return (
             <section className="pt-2" data-testid="claim-request">
               <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
@@ -708,7 +708,7 @@ function ClaimLinksSender() {
         {requestFrom && tab === "send" && !review && !made ? (
           <div className={`${engravedGoldCard} mt-4 p-4`} data-testid="claim-request-from">
             <p className="text-sm font-semibold">{requestFrom.handle ?? "Someone"} asks for {requestFrom.amount} {requestFrom.token}{requestFrom.note ? ` — ${requestFrom.note}` : ""}</p>
-            <p className="mt-1 text-sm text-pretty text-muted">Check the handle — anyone can make a request link. Seal it below, then DM the claim link back to them yourself. Nothing sends on its own.</p>
+            <p className="mt-1 text-sm text-pretty text-muted">The handle isn't verified — anyone can make a request link. Match it against who actually messaged you. Seal it below, then DM the claim link back to them yourself. Nothing sends on its own.</p>
           </div>
         ) : null}
 
