@@ -914,10 +914,10 @@ function ClaimLinksSender() {
             <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Sealed claim link</p>
             <h2 style={SERIF} className="mt-3 text-center text-[34px] leading-tight font-normal text-[#f3ead8]">Sealed. This link is the money.</h2>
             <EnvelopePhoto amountLabel={`${made.amount} ${made.token}`} className="mx-auto w-full max-w-[380px]" />
-            <div className="flex items-center justify-between border-y border-dashed border-[#e0b86a]/40 py-2.5 font-mono text-xs tracking-widest text-[#f3e3bd] uppercase">
-              <span>{made.amount} {made.token}</span>
-              <span>Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
-              <span>Waiting</span>
+            <div className="flex items-center justify-between gap-3 border-y border-dashed border-[#e0b86a]/40 py-2.5 font-mono text-[11px] tracking-wider whitespace-nowrap text-[#f3e3bd] uppercase">
+              <span className="shrink-0">{made.amount} {made.token}</span>
+              <span className="min-w-0 truncate text-center">Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
+              <span className="shrink-0">Waiting</span>
             </div>
             <ol className="mt-4 space-y-2">
               <li className="flex items-center gap-3">
@@ -1013,7 +1013,7 @@ function ClaimLinksSender() {
           </div>
         ) : review ? (
           <section className="pt-2">
-            <ClaimEnvelope state="open" className="mx-auto w-full max-w-[240px]" />
+            <EnvelopePhoto amountLabel={`${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token}`} className="mx-auto w-full max-w-[240px]" />
             <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Before you sew {formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token} shut.</h2>
             <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{external && !keypair ? `${external.name} · ` : "SolPortal wallet · "}{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}</dd></div>
@@ -1060,7 +1060,7 @@ function ClaimLinksSender() {
             {copyChecked === false ? <p className="mt-1 text-xs text-danger">Copy is blocked here. Open this page in Safari or Chrome before sealing, so the link is not trapped.</p> : null}
             {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
-            {busy === "send" ? <p className="mt-2 text-sm text-muted">Confirm in your wallet. Nothing is sealed until you approve.</p> : null}
+            {busy === "send" ? <p className="mt-2 animate-pulse text-sm text-muted" role="status">Sewing the stitches — confirming on Solana, usually under a minute. Nothing is sealed until it lands.</p> : null}
             <button
               type="button"
               className={`${stampedPrimary} mt-3 ${!review.sim.ok ? "grayscale opacity-40 saturate-0" : ""}`}

@@ -91,11 +91,12 @@ function ServiceWorker() {
 
 function RootDocument() {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" suppressHydrationWarning style={{ background: "#050506", colorScheme: "dark" }}>
       <head>
         <HeadContent />
       </head>
-      <body>
+      {/* Inline dark first paint: no white flash in X/Telegram webviews before CSS loads. */}
+      <body style={{ background: "#050506" }}>
         <DomainMigrationBanner />
         <CrashReporter />
         <ServiceWorker />
