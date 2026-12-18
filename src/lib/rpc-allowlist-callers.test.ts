@@ -10,6 +10,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { Connection } from "@solana/web3.js";
 import { RPC_ALLOWED_METHODS, RPC_MAX_BATCH } from "./rpc-proxy.server.ts";
 import { PARSED_TX_BATCH, parsedTxBatches } from "@/lib/vela/mainnet";
 
@@ -34,6 +35,11 @@ const CONNECTION_TO_RPC: Record<string, string> = {
   getParsedTransactions: "getTransaction",
   simulateTransaction: "simulateTransaction",
   sendRawTransaction: "sendTransaction",
+  // Connection.sendTransaction/sendEncodedTransaction end in the same RPC call.
+  // (The TON connector's same-named method also matches the scan; it is not Solana
+  // and never reaches this proxy — the mapping is harmless either way.)
+  sendTransaction: "sendTransaction",
+  sendEncodedTransaction: "sendTransaction",
 };
 
 /**
@@ -61,7 +67,14 @@ function sourceFiles(dir: string): string[] {
 
 describe("rpc allowlist covers every client Connection caller", () => {
   it("every Connection method called in src/ and extension/src is allowlisted (or named devnet-only)", () => {
-    const methods = [...Object.keys(CONNECTION_TO_RPC), ...Object.keys(DEVNET_ONLY)];
+    // Enumerate from the library surface, not this file's table: a brand-new method
+    // (getBlockTime, confirmTransaction, ...) must fail here until someone maps it,
+    // allowlists it, or proves it never reaches the mainnet proxy. Scanning only the
+    // table would miss exactly the failure class that shipped this bug.
+    const methods = Object.getOwnPropertyNames(Connection.prototype).filter(
+      (m) => !m.startsWith("_") && m !== "constructor" && m !== "commitment" && m !== "rpcEndpoint",
+    );
+    assert.ok(methods.includes("getTransaction") && methods.length > 50, "Connection surface enumeration is blind");
     const callRe = new RegExp(`\\.(${methods.join("|")})\\s*\\(`, "g");
     const seen = new Set<string>();
     for (const rel of [...sourceFiles("src"), ...sourceFiles("extension/src")]) {
@@ -75,6 +88,7 @@ describe("rpc allowlist covers every client Connection caller", () => {
           continue;
         }
         const rpc = CONNECTION_TO_RPC[method];
+        assert.ok(rpc, `${rel} calls Connection.${method}, which is not mapped in rpc-allowlist-callers.test.ts — map it and allowlist its RPC method, or prove it never reaches the mainnet proxy`);
         assert.ok(RPC_ALLOWED_METHODS.has(rpc), `${rel} calls Connection.${method} -> ${rpc}, which /api/rpc refuses`);
       }
     }
