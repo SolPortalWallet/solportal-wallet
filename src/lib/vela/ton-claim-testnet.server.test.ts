@@ -87,9 +87,14 @@ describe("ton-claim-testnet proxy", () => {
     // Estimate body alone is not an external message; junk and internal shapes refuse.
     for (const boc of [signed.estimateBody, "AAAA", "not-base64!!"])
       assert.equal((await handleTonClaimTestnet(req({ action: "broadcast", boc }), fake().deps)).status, 400);
-    // Upstream 429 after the consume is unknown, never not_sent.
+    // Upstream 429 after the consume is unknown, never not_sent, with a
+    // rate-limited code for the client notice (status only, no BoC/address).
     const busy = fake({ status: 429 });
-    assert.deepEqual(await (await handleTonClaimTestnet(req({ action: "broadcast", boc: signed.boc }), busy.deps)).json(), { outcome: "unknown" });
+    assert.deepEqual(await (await handleTonClaimTestnet(req({ action: "broadcast", boc: signed.boc }), busy.deps)).json(),
+      { outcome: "unknown", code: "rate_limited" });
+    const down = fake({ status: 503 });
+    assert.deepEqual(await (await handleTonClaimTestnet(req({ action: "broadcast", boc: signed.boc }), down.deps)).json(),
+      { outcome: "unknown", code: "upstream_unknown" });
   });
 
   it("budget denial is the one provably-not-sent broadcast answer", async () => {
@@ -109,15 +114,45 @@ describe("ton-claim-testnet proxy", () => {
     assert.equal(f.urls.length, 0);
   });
 
-  it("confirm returns bounded window; upstream failure is unknown state, never fake empty", async () => {
+  it("confirm is one upstream call (txs only); upstream failure never fake empty", async () => {
     setRateStore(new FakeRateStore());
-    const res = await handleTonClaimTestnet(req({ action: "confirm", address: ADDR, baselineLt: "42" }), fake().deps);
-    const j = (await res.json()) as { state?: string; txs?: unknown[]; windowComplete?: boolean };
-    assert.equal(j.state, "uninit");
+    const f = fake();
+    const res = await handleTonClaimTestnet(req({ action: "confirm", address: ADDR, baselineLt: "42" }), f.deps);
+    const j = (await res.json()) as { txs?: unknown[]; windowComplete?: boolean };
     assert.deepEqual(j.txs, []);
     assert.equal(j.windowComplete, false);
+    assert.equal(f.urls.length, 1, "confirm must not also read account+seqno");
+    assert.ok(f.urls[0]!.includes("getTransactions"));
     const down = await handleTonClaimTestnet(req({ action: "state", address: ADDR }), fake({ status: 503 }).deps);
     assert.equal(down.status, 502);
+  });
+
+  it("fee/confirm reads pace + retry on 429; broadcast never retries", async () => {
+    setRateStore(new FakeRateStore());
+    const signed = await buildTonClaimSweep({ seed: SEED, network: "testnet", recipient: RECIP, seqno: 0, validUntil: NOW + 120, deploy: true, nowSeconds: NOW });
+    for (const body of [
+      { action: "fee", address: ADDR, body: signed.estimateBody, initCode: signed.initCode, initData: signed.initData },
+      { action: "confirm", address: ADDR, baselineLt: "42" },
+    ]) {
+      let calls = 0, sleeps = 0;
+      const fetchFn = (async (url: string) => {
+        calls++;
+        if (calls === 1) return new Response(JSON.stringify({ ok: false }), { status: 429 });
+        const u = String(url);
+        const json = (v: unknown) => new Response(JSON.stringify(v), { status: 200 });
+        if (u.includes("estimateFee")) return json({ ok: true, result: { source_fees: { in_fwd_fee: "1", storage_fee: "0", gas_fee: "0", fwd_fee: "0" } } });
+        return json({ ok: true, result: [] });
+      }) as unknown as typeof fetch;
+      const res = await handleTonClaimTestnet(req(body), { fetch: fetchFn, env: {}, sleep: async () => { sleeps++; } });
+      assert.equal(res.status, 200, JSON.stringify(body.action));
+      assert.equal(calls, 2, `${body.action} retried once after 429`);
+      assert.ok(sleeps >= 1, `${body.action} pacing slept`);
+    }
+    // Broadcast 429: exactly one upstream call, unknown + rate_limited.
+    const busy = fake({ status: 429 });
+    const res = await handleTonClaimTestnet(req({ action: "broadcast", boc: signed.boc }), busy.deps);
+    assert.deepEqual(await res.json(), { outcome: "unknown", code: "rate_limited" });
+    assert.equal(busy.urls.length, 1);
   });
 
   it("mainnet key never sent to testnet host; testnet key sent exactly; pacing keys off testnet only", async () => {

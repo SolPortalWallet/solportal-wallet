@@ -31,6 +31,11 @@ export type TgClaimRecord = {
   senderAddress: string;
   funding: "pending" | "confirmed" | "failed";
   takenBack: boolean;
+  /** Signed funding expiry (unix seconds), stamped before broadcast. Optional:
+   *  records saved before this field fall back to createdAt on Refresh. */
+  validUntil?: number;
+  /** Broadcast attempt time (ms epoch), stamped with validUntil. */
+  broadcastAt?: number;
   secret: TgClaimSecret;
 };
 
@@ -75,6 +80,8 @@ export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
   if (x.id !== x.claimAddress) return false;
   if (x.funding !== "pending" && x.funding !== "confirmed" && x.funding !== "failed") return false;
   if (typeof x.takenBack !== "boolean") return false;
+  if (x.validUntil !== undefined && (typeof x.validUntil !== "number" || !Number.isSafeInteger(x.validUntil) || x.validUntil <= 0)) return false;
+  if (x.broadcastAt !== undefined && (typeof x.broadcastAt !== "number" || !Number.isFinite(x.broadcastAt) || x.broadcastAt <= 0)) return false;
   return validSecret(x.secret);
 }
 
@@ -140,12 +147,22 @@ export function addTgClaimLink(store: KV, rec: TgClaimRecord): void {
   const at = trustedIndex(entries, rec.id);
   write(store, [rec, ...entries.filter((_, i) => i !== at)]);
 }
-function update(store: KV, id: string, patch: Partial<TgClaimRecord>): void {
+/** Conditional transition: re-reads the current record and applies only from
+ * an allowed funding state, so a stale Refresh loop can never overwrite a
+ * confirmed record with failed (or the reverse). Returns whether it applied. */
+function update(store: KV, id: string, patch: Partial<TgClaimRecord>, from: TgClaimRecord["funding"][]): boolean {
   const entries = writable(store);
   const at = trustedIndex(entries, id);
-  if (at < 0) return;
+  if (at < 0) return false;
+  const cur = entries[at] as TgClaimRecord;
+  if (!from.includes(cur.funding) || cur.takenBack) return false;
   write(store, entries.map((e, i) => (i === at ? { ...(e as TgClaimRecord), ...patch } : e)));
+  return true;
 }
-export function markTgFundingConfirmed(store: KV, id: string): void { update(store, id, { funding: "confirmed" }); }
-export function markTgFundingFailed(store: KV, id: string): void { update(store, id, { funding: "failed" }); }
-export function markTgTakenBack(store: KV, id: string): void { update(store, id, { takenBack: true }); }
+export function markTgClaimBroadcast(store: KV, id: string, validUntil: number, broadcastAt: number): void {
+  if (!update(store, id, { validUntil, broadcastAt }, ["pending"]))
+    throw new Error("Couldn't save this claim link before sending, so nothing was sent.");
+}
+export function markTgFundingConfirmed(store: KV, id: string): boolean { return update(store, id, { funding: "confirmed" }, ["pending"]); }
+export function markTgFundingFailed(store: KV, id: string): boolean { return update(store, id, { funding: "failed" }, ["pending"]); }
+export function markTgTakenBack(store: KV, id: string): boolean { return update(store, id, { takenBack: true }, ["confirmed"]); }
