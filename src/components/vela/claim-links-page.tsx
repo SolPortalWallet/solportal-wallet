@@ -1060,7 +1060,7 @@ function ClaimLinksSender() {
             {copyChecked === false ? <p className="mt-1 text-xs text-danger">Copy is blocked here. Open this page in Safari or Chrome before sealing, so the link is not trapped.</p> : null}
             {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
-            {busy === "send" ? <p className="mt-2 animate-pulse text-sm text-muted" role="status">Sewing the stitches — confirming on Solana, usually under a minute. Nothing is sealed until it lands.</p> : null}
+            {busy === "send" ? <p className="mt-2 animate-pulse text-sm text-muted" role="status">Sewing the stitches — approve in your wallet if asked, then confirming on Solana, usually under a minute. Nothing is sealed until it lands.</p> : null}
             <button
               type="button"
               className={`${stampedPrimary} mt-3 ${!review.sim.ok ? "grayscale opacity-40 saturate-0" : ""}`}
