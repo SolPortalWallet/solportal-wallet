@@ -1,30 +1,80 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram GRAM claim links, slice 3 sender (TESTNET only). Mirror of the
- * Solana Sealed Dispatch: amount → Review exact → seal → 1 Copy link
- * 2 Open their chat 3 Paste private DM. Receiver is slice 4.
- * Bearer link never rendered; copy actions only. No share picker/startapp.
+ * Telegram GRAM claim links (TESTNET only), Sealed Dispatch reskin:
+ * Sender amount → Review exact → Sealed, 1 Copy DM → 2 Send in Telegram
+ * private message → 3 Paste private DM. Receiver is a later slice.
+ * Presentation/state-display only: display values come from the pure
+ * ton-claim-view view-model; money logic, signer, store and engine are
+ * untouched. Bearer link never rendered; copy is its only exit. No Share
+ * on claim/sealed (Share is public request links only), no share-intent,
+ * no prefill — the DM redirect opens t.me/<username> payload-free.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, RefreshCw } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, PrimaryButton } from "@/components/vela/ui";
-import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { GhostButton } from "@/components/vela/ui";
+import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_CLAIM_CAP_GRAM, TON_CLAIM_PRESETS_GRAM,
+  TON_CLAIM_PRESETS_GRAM,
   buildTonClaimUrl, decodeTonClaimFragment, newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
 } from "@/lib/vela/ton-claim-link";
 import { deriveTonClaimStatus, executeTonClaimSweep, tonClaimTestnetApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
 import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimRefreshOutcome } from "@/lib/vela/ton-claim-sender";
 import {
-  TG_CLAIM_SAVED_DISCLOSURE, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
+  TG_CLAIM_SAVED_DISCLOSURE, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
+import { tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "@/lib/vela/ton-claim-view";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
 
 const panel = "rounded-card border-2 border-[#e0b86a]/55 bg-[linear-gradient(135deg,#1d1a14_0%,#15130f_55%,#262014_100%)] p-4";
-const inputCls = "mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-base";
+const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
+const STAGE = "rounded-card border border-[#e0b86a]/25 bg-[radial-gradient(ellipse_at_50%_0%,#1a1409_0%,#000_75%)] px-4 py-5 text-[#f3ead8] [color-scheme:dark]";
+const inputCls = "h-12 w-full border-0 border-b border-[#e0b86a]/40 bg-transparent px-1 text-base text-[#f3ead8] outline-none placeholder:text-[#b3a78d]/60 focus:border-[#e0b86a]";
+
+function GoldButton({ children, disabled, onClick }: { children: ReactNode; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick}
+      className="flex min-h-14 w-full items-center justify-center rounded-2xl bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] px-4 text-base font-bold text-[#241a08] disabled:opacity-40">
+      {children}
+    </button>
+  );
+}
+function OutlineButton({ children, disabled, onClick }: { children: ReactNode; disabled?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" disabled={disabled} onClick={onClick}
+      className="flex min-h-14 w-full items-center justify-center rounded-2xl border border-[#e0b86a]/70 px-4 text-base font-bold text-[#e0b86a] disabled:opacity-40">
+      {children}
+    </button>
+  );
+}
+
+/** Envelope plate with ink stamps. Stamps are real DOM text (screenshot-safe,
+ * readable at thumbnail); the photo itself carries no amount/handle/secret. */
+function EnvelopeBand({ denomination, tall = false, collapsed = false }: { denomination: string; tall?: boolean; collapsed?: boolean }) {
+  return (
+    <div className={`relative overflow-hidden rounded-xl transition-[height] duration-200 ${collapsed ? "h-20" : tall ? "h-60" : "h-44"}`} data-testid="tg-claim-envelope">
+      <img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope with a gold flame wax seal" draggable={false}
+        className="absolute inset-0 h-full w-full object-cover object-center" />
+      <span className="absolute top-3 left-3 -rotate-2 border border-[#e0b86a] bg-black/70 px-2 py-1 font-mono text-[11px] font-bold tracking-[0.18em] text-[#f3e3bd]">
+        TESTNET · NOT REAL GRAM
+      </span>
+      <span aria-hidden className="absolute bottom-3 left-3 border border-dashed border-[#e0b86a]/80 bg-black/60 px-2 py-1 text-right font-mono text-[10px] font-bold tracking-widest text-[#f3e3bd]">
+        {denomination}
+      </span>
+      {!collapsed ? (
+        <span aria-hidden className="absolute right-3 bottom-3 bg-black/60 px-2 py-1 text-right font-mono text-[10px] tracking-widest text-[#e0b86a]">
+          25 GRAM MAX / PLACED<br />incl. 0.05 reserve
+        </span>
+      ) : null}
+    </div>
+  );
+}
+
+function Eyebrow({ children }: { children: ReactNode }) {
+  return <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">{children}</p>;
+}
 
 async function sealSecret(fragment: string, claimAddress: string) {
   const m = await loadMainnet();
@@ -36,6 +86,13 @@ async function openSecret(rec: TgClaimRecord): Promise<string> {
   const m = await loadMainnet();
   if (!m.deviceSealReady()) throw new Error("Unlock SolPortal to open this link.");
   return m.openDeviceData(rec.secret.blob);
+}
+
+/** Open the labelled chat only — payload-free, never marks anything sent. */
+function openDmChat(redirect: string) {
+  const tg = (window as unknown as { Telegram?: { WebApp?: { openTelegramLink?: (url: string) => void } } }).Telegram?.WebApp;
+  if (tg?.openTelegramLink) tg.openTelegramLink(redirect);
+  else window.open(redirect, "_blank", "noopener,noreferrer");
 }
 
 type Status = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed" | "Not sent";
@@ -53,11 +110,26 @@ export default function TonClaimGramPage() {
   const [faucetCopy, setFaucetCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [sealed, setSealed] = useState<{ id: string; url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const amountRef = useRef<HTMLInputElement>(null);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
   const [records, setRecords] = useState<TgClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
   const seedRef = useRef<Uint8Array | null>(null);
+  const sealedRef = useRef<typeof sealed>(null);
+  const copyGenRef = useRef(0);
+  useEffect(() => { sealedRef.current = sealed; }, [sealed]);
+  // Clear the sealed card only if it is still the live one (stale async
+  // completions must never wipe a newer dispatch or yank the step).
+  const clearSealedIf = useCallback((id: string) => {
+    if (sealedRef.current?.id !== id) return false;
+    sealedRef.current = null;
+    setSealed(null); setCopied(false); setStep("send");
+    setAmount(""); setHandle(""); setNote("");
+    return true;
+  }, []);
   const refreshingRef = useRef(false);
 
   const refreshRecords = useCallback(() => {
@@ -87,6 +159,8 @@ export default function TonClaimGramPage() {
     setError(null);
     if (!sender) return setError(senderNote || "Unlock your wallet first.");
     if (!amountNano) return setError("Pick an amount first.");
+    const checked = checkTgHandle(handle);
+    if (!checked.ok) return setError(checked.error);
     try { planTonClaimFunding(new Uint8Array(32), "testnet", amountNano, { from: sender }); }
     catch (e) { return setError(e instanceof Error ? e.message : "Pick an amount first."); }
     seedRef.current = newTonClaimSeed();
@@ -110,7 +184,7 @@ export default function TonClaimGramPage() {
           ? "TON rate-limited that seal, so it may not have landed. Wait a minute, tap Refresh status — don't seal it again yet."
           : "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again."
         : null);
-      setStep("sealed"); refreshRecords();
+      setCopied(false); setStep("sealed"); refreshRecords();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Nothing was sent.");
       refreshRecords();
@@ -126,7 +200,7 @@ export default function TonClaimGramPage() {
     if (!records.length) { setRefreshNotice("No dispatches to check."); return; }
     refreshingRef.current = true;
     setRefreshing(true); setRefreshNotice(null);
-    let changed = false, checkFailed = 0, stillPending = 0, waiting = 0, notSent = 0;
+    let changed = false, checkFailed = 0, stillPending = 0, waiting = 0, notSent = 0, claimedCleared = false;
     try {
       for (const rec of records) {
         if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
@@ -142,11 +216,13 @@ export default function TonClaimGramPage() {
           if (outcome.label === "Pending") stillPending++;
           if (outcome.label === "Waiting") waiting++;
           const label: Status = outcome.label;
+          if ((label === "Claimed" || label === "Not sent") && clearSealedIf(rec.id) && label === "Claimed") claimedCleared = true;
           setStatuses((s) => ({ ...s, [rec.id]: label }));
         } catch { checkFailed++; setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
       }
       if (changed) refreshRecords();
       const parts = [
+        claimedCleared ? "that link was claimed — sealed card closed" : null,
         notSent ? "that seal didn't land — marked Not sent, seal it again" : null,
         waiting && !notSent ? "funded and Waiting" : null,
         stillPending ? "still pending, wait a minute and tap Refresh again" : null,
@@ -157,6 +233,7 @@ export default function TonClaimGramPage() {
   }
 
   function copyAgain(rec: TgClaimRecord) {
+    copyGenRef.current++; setCopied(false); // clipboard is about to hold a different DM — re-lock Send
     setError(null);
     // copyTextLater must start synchronously in the tap (iOS/Telegram webview
     // clipboard window); unsealing happens inside the pending ClipboardItem.
@@ -186,6 +263,7 @@ export default function TonClaimGramPage() {
       if (!secret || secret.network !== "testnet" || tonClaimAddress(secret.seed, "testnet") !== rec.claimAddress)
         throw new Error("This saved link could not be opened.");
       const result = await executeTonClaimSweep({ seed: secret.seed, recipient: sender });
+      clearSealedIf(rec.id);
       if (result.status === "confirmed") { markTgTakenBack(localStorage, rec.id); setNotice("Taken back. Testnet GRAM is back in your wallet."); }
       else setNotice("Take-back sent, not confirmed yet. Tap Refresh status in a minute — don't tap take-back again.");
       refreshRecords();
@@ -193,95 +271,200 @@ export default function TonClaimGramPage() {
     finally { setBusy(false); }
   }
 
+  const senderView = tgClaimSenderView(amountNano, Boolean(sender));
+  const reviewView = plan ? tgClaimReviewView(plan) : null;
+  const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied }) : null;
+  const checkedHandle = checkTgHandle(handle);
+  const reviewHandle = checkedHandle.ok ? checkedHandle.handle : null;
+  const customActive = amount !== "" && !TON_CLAIM_PRESETS_GRAM.some((p) => amount === String(p));
+
   return (
     <>
-      <PageBar title="Claim GRAM" />
+      <PageBar title={step === "review" ? "Review" : "Claim GRAM"}
+        right={<span className="font-mono text-[11px] font-bold tracking-[0.2em] text-[#e0b86a]">TESTNET</span>} />
       <div className="px-4 pb-10" data-testid="tg-claim-gram-page">
-        <div className={`${panel} mt-4`}>
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-extrabold">Seal GRAM in a link</h2>
-              <p className="mt-1 text-sm text-pretty text-muted">DM it to one person. They claim it to their wallet.</p>
-            </div>
-            <span className="shrink-0 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-2.5 py-1 font-mono text-[10px] font-bold tracking-widest text-[#e0b86a]">TESTNET</span>
-          </div>
-          <ClaimEnvelope state={step === "sealed" ? "sealed" : "open"} className="mx-auto mt-2 w-full max-w-65" />
-          <p className="text-center text-xs text-muted">Testnet GRAM has no value. Mainnet is not open yet.</p>
-          {sender ? (
-            <>
-              <p className="mt-3 text-xs break-all text-muted">Your testnet sender: <span className="font-mono select-all">{sender}</span></p>
-              <button type="button" className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-control border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 text-sm font-bold text-[#e0b86a]"
-                onClick={() => {
-                  const pending = copyTextNow(sender); // synchronous start, inside the tap
-                  void pending.then((ok) => {
-                    setFaucetCopy(ok ? "copied" : "failed");
-                    if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
-                  });
-                }}>
-                <Copy className="size-4" aria-hidden />
-                {faucetCopy === "copied" ? "Copied — paste it in the faucet" : faucetCopy === "failed" ? "Copy failed — long-press the address above" : "Copy for faucet"}
-              </button>
-            </>
-          ) : <p className="mt-3 text-sm text-muted">{senderNote}</p>}
-        </div>
-
         {step === "send" ? (
-          <div className={`${panel} mt-4`}>
-            <p className="text-xs font-bold tracking-wide text-muted uppercase">Amount · testnet GRAM</p>
-            <div className="mt-2 grid grid-cols-4 gap-2">
+          <section className={`${STAGE} mt-4`}>
+            <Eyebrow>SolPortal Dispatch</Eyebrow>
+            <h2 style={SERIF} className="mt-2 text-center text-[32px] leading-[1.1] font-normal text-balance">
+              Seal <em className="text-[#e0b86a]">testnet GRAM</em> in a link.
+            </h2>
+            <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-[#b3a78d]">
+              DM it to one person. No address needed. Receiver side not open yet — testnet only. Testnet GRAM has no value. Mainnet is not open yet.
+            </p>
+            <div className="mt-4"><EnvelopeBand denomination={senderView.denomination} collapsed={typing} /></div>
+
+            <div className="mt-4 grid grid-cols-5 gap-2" role="group" aria-label="Amount in testnet GRAM">
               {TON_CLAIM_PRESETS_GRAM.map((p) => (
-                <button key={p} type="button" onClick={() => { setAmount(String(p)); setError(null); }}
-                  className={`min-h-12 rounded-control border px-1 text-sm font-bold ${amount === String(p) ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line"}`}>{p} GRAM</button>
+                <button key={p} type="button" aria-pressed={amount === String(p)}
+                  onClick={() => { setAmount(String(p)); setError(null); }}
+                  className={`min-h-12 rounded-xl border text-base font-bold ${amount === String(p) ? "border-[#e0b86a] bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "border-[#e0b86a]/40 text-[#f3ead8]"}`}>
+                  {p}
+                </button>
               ))}
+              <button type="button" aria-pressed={customActive}
+                onClick={() => { amountRef.current?.focus(); amountRef.current?.select(); }}
+                className={`min-h-12 rounded-xl border text-sm font-bold ${customActive ? "border-[#e0b86a] bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "border-[#e0b86a]/40 text-[#f3ead8]"}`}>
+                Custom
+              </button>
             </div>
-            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-amount">Custom amount (0.1–24.95)</label>
-            <input id="tg-claim-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => { setAmount(e.target.value); setError(null); }} placeholder="1" className={inputCls} />
-            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-handle">Telegram @username (optional, label only)</label>
-            <input id="tg-claim-handle" autoComplete="off" autoCapitalize="none" spellCheck={false} value={handle} onChange={(e) => { setHandle(e.target.value); setError(null); }} placeholder="@username" className={inputCls} />
-            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-note">Note to yourself (optional, stays on this phone)</label>
-            <input id="tg-claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => { setNote(e.target.value); setError(null); }} className={inputCls} />
-            <p className="mt-3 text-xs text-pretty text-muted">Anyone with the link can claim it · {TON_CLAIM_CAP_GRAM} GRAM beta cap · 0.5% fee on top · Private DM only.</p>
-            <PrimaryButton className="mt-4 w-full" onClick={toReview}>Review</PrimaryButton>
-          </div>
+            {senderView.mathLine ? (
+              <p className="mt-3 text-center text-sm font-semibold" role="status">{senderView.mathLine}</p>
+            ) : null}
+
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-claim-amount">Custom amount (0.1–24.95 testnet GRAM)</label>
+            <input id="tg-claim-amount" ref={amountRef} inputMode="decimal" autoComplete="off" value={amount}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setAmount(e.target.value); setError(null); }} placeholder="1" className={inputCls} />
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-claim-handle">@username</label>
+            <input id="tg-claim-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={handle}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setHandle(e.target.value); setError(null); }} placeholder="@username" className={inputCls} />
+            <p className="mt-1 text-xs text-[#b3a78d]">Label only — anyone with the link can claim it.</p>
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-claim-note">Note to yourself (optional, stays on this phone)</label>
+            <input id="tg-claim-note" autoComplete="off" maxLength={80} value={note}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setNote(e.target.value); setError(null); }} className={inputCls} />
+
+            <div className="mt-4 flex items-center justify-between gap-3 text-sm">
+              <span className="text-[#b3a78d]">Sender balance</span>
+              <span aria-label="unknown">—</span>
+            </div>
+            {sender ? (
+              <div className="mt-2 flex items-center justify-between gap-3 text-xs text-[#b3a78d]">
+                <span className="min-w-0 truncate">Faucet sender <span className="font-mono">{sender.slice(0, 6)}…{sender.slice(-6)}</span></span>
+                <button type="button" className="min-h-11 shrink-0 font-bold text-[#e0b86a]"
+                  onClick={() => {
+                    copyGenRef.current++; setCopied(false);
+                    const pending = copyTextNow(sender); // synchronous start, inside the tap
+                    void pending.then((ok) => {
+                      setFaucetCopy(ok ? "copied" : "failed");
+                      if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
+                    });
+                  }}>
+                  <Copy className="mr-1 inline size-4" aria-hidden />
+                  {faucetCopy === "copied" ? "Copied — paste it in the faucet" : "Copy for faucet"}
+                </button>
+              </div>
+            ) : <p className="mt-2 text-sm text-[#b3a78d]">{senderNote}</p>}
+            {faucetCopy === "failed" && sender ? (
+              <p className="mt-1 text-xs break-all text-[#b3a78d]">Copy failed — long-press the address above: <span className="font-mono select-all">{sender}</span></p>
+            ) : null}
+
+            <div className="mt-5"><GoldButton disabled={!senderView.ctaEnabled} onClick={toReview}>{senderView.ctaLabel}</GoldButton></div>
+            <p className="mt-3 text-center text-xs text-pretty text-[#b3a78d]">Anyone with the link can claim it · Testnet only · Private DM only.</p>
+          </section>
         ) : null}
 
-        {step === "review" && plan ? (
-          <div className={`${panel} mt-4`}>
-            <h3 className="text-base font-extrabold">Before you seal</h3>
-            <dl className="mt-3 space-y-2 text-sm">
-              <div className="flex justify-between gap-3"><dt className="text-muted">They claim</dt><dd className="font-bold">{formatGram(plan.amountNano)} testnet GRAM</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">Claim reserve (network fee)</dt><dd>{formatGram(plan.feeReserveNano)} GRAM</dd></div>
-              <div className="flex justify-between gap-3"><dt className="text-muted">SolPortal fee 0.5% on top</dt><dd>{formatGram(plan.feeNano)} GRAM</dd></div>
-              <div className="flex justify-between gap-3 border-t border-line pt-2"><dt className="font-bold">You pay</dt><dd className="font-bold">{formatGram(plan.totalNano)} GRAM + network fee</dd></div>
+        {step === "review" && plan && reviewView ? (
+          <section className={`${STAGE} mt-4`}>
+            <Eyebrow>Before you sew</Eyebrow>
+            <h2 style={SERIF} className="mt-2 text-center text-[32px] leading-[1.1] font-normal">
+              Check it <em className="text-[#e0b86a]">once.</em>
+            </h2>
+            <div className="mt-4"><EnvelopeBand denomination={`${formatGram(plan.amountNano)} GRAM`} /></div>
+
+            <p className="mt-5 text-center font-mono text-[11px] tracking-[0.32em] text-[#b3a78d] uppercase">They get</p>
+            <p style={SERIF} className="mt-1 text-center text-5xl font-normal">{reviewView.theyGet}</p>
+            <p className="mt-1 text-center text-sm text-[#b3a78d]">full amount — the fee rides on top, not taken out</p>
+
+            <div aria-hidden className="mx-auto mt-4 flex max-w-64 items-center gap-2">
+              <span className="size-1.5 rounded-full bg-[#e0b86a]" /><span className="h-px flex-1 bg-[#e0b86a]/50" />
+              <span className="text-[8px] text-[#e0b86a]">◆</span>
+              <span className="h-px flex-1 bg-[#e0b86a]/50" /><span className="size-1.5 rounded-full bg-[#e0b86a]" />
+            </div>
+            <dl className="mt-3 grid grid-cols-3 gap-2 text-center">
+              <div className="border-r border-[#e0b86a]/25 px-1">
+                <dd className="text-lg font-bold">{reviewView.fee}</dd>
+                <dt className="mt-0.5 font-mono text-[10px] tracking-widest text-[#b3a78d] uppercase">Fee 0.5% on top</dt>
+                <p className="mt-0.5 text-[11px] text-[#b3a78d]">kept on take-back</p>
+              </div>
+              <div className="border-r border-[#e0b86a]/25 px-1">
+                <dd className="text-lg font-bold">{reviewView.reserve}</dd>
+                <dt className="mt-0.5 font-mono text-[10px] tracking-widest text-[#b3a78d] uppercase">Reserve</dt>
+                <p className="mt-0.5 text-[11px] text-[#b3a78d]">pays claim-side costs</p>
+              </div>
+              <div className="px-1">
+                <dd className="text-lg font-bold">+ network</dd>
+                <dt className="mt-0.5 font-mono text-[10px] tracking-widest text-[#b3a78d] uppercase">Network fee</dt>
+                <p className="mt-0.5 text-[11px] text-[#b3a78d]">charged by TON, not in total</p>
+              </div>
             </dl>
-            <p className="mt-3 text-sm text-pretty">Anyone with this link can claim it. The @username is only a label. Fee is kept if you take it back.</p>
-            <p className="mt-2 text-xs text-pretty text-muted">{TG_CLAIM_SAVED_DISCLOSURE}</p>
-            <PrimaryButton className="mt-4 w-full" disabled={busy} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it"}</PrimaryButton>
-            <GhostButton className="mt-2 w-full" disabled={busy} onClick={() => { setStep("send"); setError(null); }}>Back</GhostButton>
-          </div>
+
+            <p className="mt-5 text-center font-mono text-[11px] tracking-[0.32em] text-[#b3a78d] uppercase">You send</p>
+            <p style={SERIF} className="mt-1 text-center text-[26px] text-[#e0b86a]">{reviewView.youSend}</p>
+            <div className="mt-3 flex items-center justify-between text-xs text-[#b3a78d]">
+              <span>Placed in the link {reviewView.placed}</span><span>cap 25 incl. reserve</span>
+            </div>
+            <div aria-hidden className="mt-1 h-1.5 overflow-hidden rounded-full bg-[#e0b86a]/20">
+              <div className="h-full rounded-full bg-[#e0b86a]" style={{ width: `${reviewView.placedPct}%` }} />
+            </div>
+
+            {reviewHandle ? (
+              <p className="mt-4 text-center text-sm">For <strong className="text-[#e0b86a]">{reviewHandle}</strong> · label only</p>
+            ) : null}
+            <p className="mt-4 text-center text-sm text-pretty">
+              Anyone with the link can claim it. {TG_CLAIM_SAVED_DISCLOSURE} Testnet — not real GRAM.
+            </p>
+            <div className="mt-5">
+              <GoldButton disabled={busy} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it (testnet)"}
+              </GoldButton>
+            </div>
+            <button type="button" disabled={busy} className="mt-2 min-h-11 w-full text-sm font-bold text-[#b3a78d] disabled:opacity-40" onClick={() => { setStep("send"); setError(null); }}>Back</button>
+            <p className="text-center text-xs text-[#b3a78d]">Beta caps on · not independently audited</p>
+          </section>
         ) : null}
 
-        {step === "sealed" && sealed ? (
-          <div className={`${panel} mt-4`}>
-            <h3 className="text-base font-extrabold">{formatGram(sealed.amountNano)} testnet GRAM sealed{sealed.handle ? ` for ${sealed.handle}` : ""}</h3>
-            <ol className="mt-3 space-y-2 text-sm">
-              <li><strong>1</strong> Copy the DM message</li>
-              <li><strong>2</strong> Open their chat{sealed.handle ? ` (${sealed.handle})` : ""}</li>
-              <li><strong>3</strong> Paste in a private DM</li>
+        {step === "sealed" && sealed && sealedView ? (
+          <section className={`${STAGE} mt-4`}>
+            <Eyebrow>Sewn &amp; waxed</Eyebrow>
+            <h2 style={SERIF} className="mt-2 text-center text-[30px] leading-[1.1] font-normal text-balance">
+              {formatGram(sealed.amountNano)} testnet GRAM <em className="text-[#e0b86a]">sealed.</em>
+            </h2>
+            <div className="mt-4"><EnvelopeBand denomination={sealedView.denomination} tall /></div>
+            <p className="mt-3 border border-dashed border-[#e0b86a]/50 px-3 py-2 text-center font-mono text-[11px] tracking-[0.18em] text-[#e0b86a]">
+              {formatGram(sealed.amountNano)} GRAM · {sealedView.stamp} · TESTNET
+            </p>
+            {sealed.handle ? (
+              <>
+                <p className="mt-3 text-sm">For <strong className="text-[#e0b86a]">{sealed.handle}</strong> · t.me/{sealed.handle.slice(1)}</p>
+                <p className="mt-0.5 text-xs text-[#b3a78d]">Label only — check it&apos;s the right person before you paste.</p>
+              </>
+            ) : null}
+            <ol className="mt-4 space-y-2.5 text-sm">
+              <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#e0b86a] font-bold text-[#241a08]">1</span> Copy DM</li>
+              <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-bold text-[#e0b86a]">2</span> {sealed.handle ? "Tap Send in Telegram private message" : "Open their chat"}</li>
+              <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-bold text-[#e0b86a]">3</span> Paste in private DM only</li>
             </ol>
-            <PrimaryButton className="mt-4 w-full" disabled={!sealed.confirmed} onClick={() => {
-              const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
-              void pending.then((ok) => { if (ok) { setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); } else { setNotice(null); setError("Copy failed. Tap 1 · Copy DM message again."); } });
-            }}>
-              <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
-            </PrimaryButton>
-            {!sealed.confirmed ? <p className="mt-2 text-xs text-muted">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
-            <GhostButton className="mt-2 w-full" onClick={() => { setStep("send"); setSealed(null); seedRef.current = null; setError(null); }}>Make another</GhostButton>
-          </div>
+            <div className="mt-5">
+              <GoldButton disabled={!sealedView.copyEnabled} onClick={() => {
+                const gen = ++copyGenRef.current;
+                const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
+                void pending.then((ok) => {
+                  if (ok && copyGenRef.current === gen) { setCopied(true); setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); }
+                  else if (!ok) { setCopied(false); setNotice(null); setError("Copy failed. Tap 1 · Copy DM again."); }
+                  // ok but a newer copy owns the clipboard: stay locked, no error.
+                });
+              }}>1 · Copy DM</GoldButton>
+            </div>
+            {sealedView.redirect ? (
+              <div className="mt-2">
+                <OutlineButton disabled={!sealedView.sendEnabled} onClick={() => openDmChat(sealedView.redirect!)}>
+                  2 · Send in Telegram private message
+                </OutlineButton>
+                <p className="mt-2 text-center text-xs text-pretty text-[#b3a78d]">
+                  Check it&apos;s a private chat with the right person, then paste. Opens {sealed.handle} chat only — claim link stays copied, never in the link. Anyone with the link can claim it.
+                </p>
+              </div>
+            ) : null}
+            {!sealed.confirmed ? <p className="mt-2 text-center text-xs text-[#b3a78d]">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
+            <button type="button" onClick={() => { setStep("send"); setSealed(null); setCopied(false); seedRef.current = null; setError(null); }}
+              className="mt-3 min-h-11 w-full text-sm font-bold text-[#b3a78d]">Make another · Your dispatches ↓</button>
+          </section>
         ) : null}
 
         {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
-        {notice ? <p className="mt-3 text-sm text-[#e0b86a]">{notice}</p> : null}
+        {notice ? <p className="mt-3 text-sm text-[#e0b86a]" role="status">{notice}</p> : null}
 
         <div className={`${panel} mt-4`}>
           <div className="flex items-center justify-between gap-3">

@@ -1,0 +1,119 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Telegram GRAM claim reskin view-model (PR0): finished read-only display
+ * values for Sender / Review / Sealed. Pure — no secret, no signing, no
+ * state decisions. Money math comes from the same pinned constants/fee
+ * function the funding plan uses; the plan itself stays the authority at
+ * seal time. Network fee is NOT known before signing, so no screen here
+ * invents an exact network number: totals read "+ network fee".
+ */
+import {
+  TON_CLAIM_CAP_NANO, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MAX_AMOUNT_NANO,
+  TON_CLAIM_MIN_AMOUNT_NANO, tonClaimFeeNano, type TonClaimFundingPlan,
+} from "./ton-claim-link.ts";
+import { formatGram } from "./ton-claim-sender.ts";
+import { checkTgHandle } from "./ton-claim-store.ts";
+
+export type TgClaimAmountState = "none" | "too-small" | "over-cap" | "ok";
+
+export function tgClaimAmountState(amountNano: bigint | null): TgClaimAmountState {
+  if (amountNano === null || amountNano <= 0n) return "none";
+  if (amountNano < TON_CLAIM_MIN_AMOUNT_NANO) return "too-small";
+  if (amountNano > TON_CLAIM_MAX_AMOUNT_NANO) return "over-cap";
+  return "ok";
+}
+
+export type TgClaimSenderView = {
+  state: TgClaimAmountState;
+  /** Denomination stamp text, ghost before a valid pick. */
+  denomination: string;
+  /** Live math line, null until a valid amount. */
+  mathLine: string | null;
+  ctaLabel: string;
+  ctaEnabled: boolean;
+};
+
+export function tgClaimSenderView(amountNano: bigint | null, senderReady: boolean): TgClaimSenderView {
+  const state = tgClaimAmountState(amountNano);
+  if (state !== "ok" || amountNano === null) {
+    return {
+      state,
+      denomination: "GRAM",
+      mathLine: state === "too-small" ? "Claim links start at 0.1 testnet GRAM."
+        : state === "over-cap" ? "Over the beta limit — 24.95 testnet GRAM max they can get."
+        : null,
+      ctaLabel: state === "none" ? "Choose an amount" : "Fix the amount",
+      ctaEnabled: false,
+    };
+  }
+  const total = amountNano + TON_CLAIM_FEE_RESERVE_NANO + tonClaimFeeNano(amountNano);
+  return {
+    state,
+    denomination: `${formatGram(amountNano)} GRAM`,
+    mathLine: `They get ${formatGram(amountNano)} · You send ${formatGram(total)} testnet GRAM + network fee`,
+    ctaLabel: senderReady ? `Review ${formatGram(amountNano)} testnet GRAM` : "Checking sender…",
+    ctaEnabled: senderReady,
+  };
+}
+
+export type TgClaimReviewView = {
+  theyGet: string;
+  fee: string;
+  reserve: string;
+  placed: string;
+  /** Placed vs cap, 0–100 for the slim bar. Display only. */
+  placedPct: number;
+  youSend: string;
+};
+
+export function tgClaimReviewView(plan: TonClaimFundingPlan): TgClaimReviewView {
+  return {
+    theyGet: `${formatGram(plan.amountNano)} GRAM`,
+    fee: `+${formatGram(plan.feeNano)}`,
+    reserve: `+${formatGram(plan.feeReserveNano)}`,
+    placed: formatGram(plan.placedNano),
+    placedPct: Math.min(100, Number((plan.placedNano * 100n) / TON_CLAIM_CAP_NANO)),
+    youSend: `${formatGram(plan.totalNano)} testnet GRAM + network fee`,
+  };
+}
+
+/**
+ * Payload-free DM redirect: opens the labelled chat only. The claim link
+ * never rides this URL (no ?text=, no fragment). Null for blank/invalid/
+ * reserved handles — then there is no Send button at all.
+ */
+export function tgClaimDmRedirect(handle: string | null): string | null {
+  if (!handle) return null;
+  const checked = checkTgHandle(handle);
+  if (!checked.ok || !checked.handle) return null;
+  return `https://t.me/${checked.handle.slice(1)}`;
+}
+
+export type TgClaimSealedView = {
+  headline: string;
+  denomination: string;
+  /** WAITING stamp only on confirmed funding — chain presses the seal. */
+  stamp: "WAITING" | "PENDING";
+  copyEnabled: boolean;
+  sendEnabled: boolean;
+  redirect: string | null;
+};
+
+export function tgClaimSealedView(args: {
+  amountNano: bigint;
+  handle: string | null;
+  confirmed: boolean;
+  copied: boolean;
+}): TgClaimSealedView {
+  const redirect = tgClaimDmRedirect(args.handle);
+  return {
+    headline: `${formatGram(args.amountNano)} testnet GRAM sealed.`,
+    denomination: `${formatGram(args.amountNano)} GRAM`,
+    stamp: args.confirmed ? "WAITING" : "PENDING",
+    copyEnabled: args.confirmed,
+    // Send unlocks only after a real clipboard success, and only with a
+    // valid labelled username to open.
+    sendEnabled: args.confirmed && args.copied && redirect !== null,
+    redirect,
+  };
+}
