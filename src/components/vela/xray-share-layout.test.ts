@@ -198,7 +198,7 @@ describe("x-ray share card layout", () => {
       for (const banned of ["free sol", "audited", "first", "no data", "free"])
         assert.ok(!joined.includes(banned), `card says "${banned}"`);
       // Exclusivity "only" is banned; the "Read-only" trust pill is a different claim.
-      assert.ok(!/(?<![\w-])only(?![\w-])/.test(joined), `card says "only"`);
+      assert.ok(!/(?<![\w-])only(?!\w)/.test(joined), `card says "only"`);
     }
   });
 
