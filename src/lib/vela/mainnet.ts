@@ -1404,15 +1404,30 @@ function tokenRepliesComplete(rawLists: readonly unknown[], address: string): bo
 
 export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };
 
+/** getParsedTransactions sends one getTransaction per signature in a single JSON-RPC batch;
+ *  the /api/rpc proxy refuses batches over RPC_MAX_BATCH (5), so chunk to fit. A test pins
+ *  this to the proxy cap — the server module itself must never be imported client-side. */
+export const PARSED_TX_BATCH = 5;
+
+/** Signatures split into proxy-sized batches, order preserved. */
+export function parsedTxBatches(signatures: readonly string[]): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < signatures.length; i += PARSED_TX_BATCH) out.push(signatures.slice(i, i + PARSED_TX_BATCH));
+  return out;
+}
+
 export async function recentTxs(address: string): Promise<MainnetTx[]> {
   const owner = new PublicKey(address);
   const list = await conn().getSignaturesForAddress(owner, { limit: 10 }, "confirmed");
   let deltas: Array<number | null> = list.map(() => null);
   try {
-    const parsed = await conn().getParsedTransactions(
-      list.map((s) => s.signature),
-      { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
-    );
+    const parsed = (
+      await Promise.all(
+        parsedTxBatches(list.map((s) => s.signature)).map((batch) =>
+          conn().getParsedTransactions(batch, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }),
+        ),
+      )
+    ).flat();
     deltas = parsed.map((tx) => {
       const meta = tx?.meta;
       if (!tx || !meta) return null;
