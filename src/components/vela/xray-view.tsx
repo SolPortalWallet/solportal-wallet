@@ -1242,8 +1242,8 @@ function Report({ report, onReset }: { report: GradedResult; onReset: () => void
             summary={
               report.empty.length ? `~${fmtSol(report.emptyRentSol)} of rent you can reclaim.` : "No zero-balance accounts holding rent."
             }
-            detail="Closing an empty account returns its rent deposit to you."
-            rows={report.empty.map((row) => ({ key: row.account, left: row.symbol ?? truncateAddress(row.mint), right: fmtSol(row.rentSol) }))}
+            detail={report.empty.some((row) => row.closeBlocked) ? "Closing an empty account returns its rent deposit to you. Can't-close accounts (withheld Token-2022 fees or another wallet's close authority) are not counted as reclaimable." : "Closing an empty account returns its rent deposit to you."}
+            rows={report.empty.map((row) => ({ key: row.account, left: row.symbol ?? truncateAddress(row.mint), right: row.closeBlocked ? "Can't close" : fmtSol(row.rentSol) }))}
           />
 
           {report.empty.length || report.spam.length ? <BurnCta /> : null}
