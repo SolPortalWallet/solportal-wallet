@@ -62,6 +62,12 @@ import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim
 import { useCopy } from "@/components/vela/copy-fallback";
 import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
 import { useTelegramMode } from "@/lib/telegram/mode";
+import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
+import { externalFunded, verifyExternalFundSigned } from "@/lib/vela/claim-external";
+import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
+import { base58Encode } from "@/lib/vela/crypto";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -83,17 +89,19 @@ function explorer(network: ClaimNetwork, sig: string): string {
 }
 
 /** Opens a stored link's fragment: sealed ones need the SolPortal password unlocked. */
-async function openSecret(secret: StoredClaimSecret): Promise<string> {
+async function openSecret(secret: StoredClaimSecret, claimAddress = ""): Promise<string> {
   if (secret.kind === "plain") return secret.fragment;
+  if (secret.kind === "device") return openClaimFragmentDevice(secret.blob, claimAddress);
   const m = await loadMainnet();
   if (!m.deviceSealReady()) throw new Error("Unlock SolPortal to open this link.");
   return m.openDeviceData(secret.blob);
 }
 
-async function sealSecret(network: ClaimNetwork, fragment: string): Promise<StoredClaimSecret> {
+async function sealSecret(network: ClaimNetwork, fragment: string, claimAddress = ""): Promise<StoredClaimSecret> {
   const m = await loadMainnet();
   if (m.deviceSealReady()) return { kind: "sealed", blob: await m.sealDeviceData(fragment) };
-  if (network === "mainnet") throw new Error("Unlock SolPortal to continue.");
+  // Outside-wallet sender: no SolPortal password exists. Device-key seal, never plaintext.
+  if (network === "mainnet") return { kind: "device", blob: await sealClaimFragmentDevice(fragment, claimAddress) };
   return { kind: "plain", fragment };
 }
 
@@ -258,6 +266,11 @@ function ClaimLinksSender() {
   // before funding must not overwrite the one started after funding confirmed).
   const checkSeq = useRef<Record<string, number>>({});
   const { copy, copyLater, fallbackUi } = useCopy();
+  const [external, setExternal] = useState<ConnectedWallet | null>(null);
+  const [detected, setDetected] = useState<DetectedWallet[]>([]);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const terms = useExternalTerms();
+  useEffect(() => watchWallets(setDetected), []);
 
   /** Reads the saved-links store as a state: corrupt is shown and preserved, never read as empty. */
   const loadLinks = useCallback((): ClaimLinkRecord[] => {
@@ -320,7 +333,7 @@ function ClaimLinksSender() {
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
-  const sender = keypair?.publicKey.toBase58() ?? null;
+  const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
 
   function reset() {
     setReview(null);
@@ -407,7 +420,7 @@ function ClaimLinksSender() {
         ref,
         takenBack: false,
         funding: "pending",
-        secret: await sealSecret(plan.network, fragment),
+        secret: await sealSecret(plan.network, fragment, plan.claimAddress),
       };
       addClaimLink(localStorage, rec);
       loadLinks();
@@ -416,8 +429,27 @@ function ClaimLinksSender() {
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
       const m: Mainnet = await loadMainnet();
-      const vtx = new VersionedTransaction(tx.compileMessage());
-      const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
+      let signature: string;
+      if (!keypair && external) {
+        if (plan.from !== external.address || !external.wallet.accounts.some((a) => a.address === external.address))
+          throw new Error("Your connected wallet changed since review. Nothing was sent — review again.");
+        const signer = walletSigner(external);
+        const wire = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+        if (signer.signTransaction) {
+          const signed = await signer.signTransaction(wire);
+          const verified = verifyExternalFundSigned(signed, plan, review.solPriceUsd, blockhash);
+          signature = await m.landSigned(verified.serialize(), lastValidBlockHeight);
+        } else if (signer.signAndSend) {
+          const raw = await signer.signAndSend(wire);
+          signature = await m.awaitWalletSent(base58Encode(raw), lastValidBlockHeight);
+          const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
+          const funded = externalFunded(holdings, plan);
+          if (!funded) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
+        } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
+      } else {
+        const vtx = new VersionedTransaction(tx.compileMessage());
+        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
+      }
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
       try {
@@ -449,16 +481,16 @@ function ClaimLinksSender() {
       void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
       return;
     }
-    void copyLater(async () => buildClaimUrl(await openSecret(r.secret), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
+    void copyLater(async () => buildClaimUrl(await openSecret(r.secret, r.claimAddress), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
   }
 
   async function takeBack(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
-    const to = r.network === "mainnet" ? vault?.address : (devnetKp?.publicKey.toBase58() ?? vault?.address);
-    if (!to) return setToast("Open your Mainnet wallet to take this back");
+    const to = r.network === "mainnet" ? (vault?.address ?? external?.address) : (devnetKp?.publicKey.toBase58() ?? vault?.address);
+    if (!to) return setToast("Open or connect a wallet to take this back");
     setBusy(`back:${r.id}`);
     try {
-      const fragment = await openSecret(r.secret);
+      const fragment = await openSecret(r.secret, r.claimAddress);
       const secret = decodeClaimFragment(fragment);
       if (!secret) throw new Error("This saved link is damaged.");
       const conn = await connFor(r.network);
@@ -481,7 +513,27 @@ function ClaimLinksSender() {
     }
   }
 
-  const needsUnlock = mainnetOn && !keypair;
+  async function connectExternal(w: DetectedWallet) {
+    setConnecting(w.name); setError(null);
+    try { setExternal(await connectWallet(w)); }
+    catch (e) { setError(e instanceof Error ? `${e.message} If no wallet opens here, open this page in Safari or Chrome.` : "Couldn't connect that wallet."); }
+    finally { setConnecting(null); }
+  }
+  const externalConnect = (
+    <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-connect-wallet">
+      <h2 className="text-base font-semibold">Connect another wallet</h2>
+      <p className="mt-1 text-sm text-pretty text-muted">Already have Phantom, Solflare or Backpack? Fund the link from there — no SolPortal wallet needed.</p>
+      <p className="mt-2 text-xs text-pretty text-muted">Honest trade-off: with no SolPortal password, your saved copy and take-back live only in this browser. Anyone using this browser can copy or take back an unclaimed link, and clearing browser data loses take-back. Send the link promptly, and use a SolPortal wallet for anything you need to guard longer.</p>
+      {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
+        detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
+          <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
+            {connecting === w.name ? "Connecting…" : `Connect ${w.name}`}
+          </button>))}</div>
+        : <p className="mt-3 text-sm text-muted">No outside wallet found in this browser. Open this page in Safari or Chrome, or in your wallet app&apos;s browser.</p>
+      ) : <p className="mt-3 text-sm text-muted">Checking…</p>}
+    </section>
+  );
+  const needsUnlock = mainnetOn && !keypair && !external;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
     <div className="pb-10">
@@ -572,11 +624,13 @@ function ClaimLinksSender() {
             ) : (
               <MainnetUnlock purpose="make a claim link" />
             )}
+            {externalConnect}
           </div>
         ) : review ? (
           <section className={`${engravedGoldCard} mt-4 p-5`}>
             <h2 className="text-base font-semibold">Review</h2>
             <dl className="mt-2 space-y-1 text-sm">
+              <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}{external && !keypair ? ` (${external.name})` : ""}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
               {reviewTotals ? (
                 <>
@@ -598,6 +652,7 @@ function ClaimLinksSender() {
                 </>
               ) : null}
             </dl>
+            {external && !keypair ? <p className="mt-3 text-xs text-pretty text-muted">Saved copy and take-back will live only in this browser — clearing browser data loses take-back.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             <button
               type="button"
@@ -614,6 +669,12 @@ function ClaimLinksSender() {
           </section>
         ) : (
           <section className={`${engravedGoldCard} mt-4 p-5`}>
+            {external && !keypair ? (
+              <div className="mb-3 flex items-center justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate">{external.name} connected · {external.address.slice(0,4)}…{external.address.slice(-4)}</span>
+                <button type="button" className="shrink-0 text-accent underline" onClick={() => { void disconnectWallet(external); setExternal(null); reset(); }}>Disconnect</button>
+              </div>
+            ) : null}
             <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Token">
               {(["SOL", "USDC"] as const).map((t) => (
                 <button
