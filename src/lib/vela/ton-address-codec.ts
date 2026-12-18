@@ -14,6 +14,17 @@ export const TON_CLAIM_SUBWALLET: Readonly<Record<TonClaimNetwork, number>> = Ob
   testnet: 698983193,
 });
 
+/**
+ * Testnet claim SENDER wallet_id, distinct from the main wallet account.
+ * TON messages carry no chain id, so signing testnet funding from the main
+ * account would make the signed body replayable on mainnet at equal seqno.
+ * A dedicated subwallet keeps the testnet sender account != mainnet account.
+ */
+export const TON_CLAIM_TESTNET_SENDER_SUBWALLET = 698983194;
+
+/** Pinned SolPortal TON fee wallet; null until Joe pins a confirmed address. */
+export const TON_CLAIM_FEE_WALLET: string | null = null;
+
 export function tonAddressCrc16(bytes: Uint8Array): number {
   let crc = 0;
   for (const b of bytes) {
