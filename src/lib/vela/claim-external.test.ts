@@ -22,6 +22,7 @@ test("wrong blockhash / tampered amount / unsigned refuse", () => {
   const { plan, wire } = signedTx();
   assert.throws(() => verifyExternalFundSigned(wire, plan, 200, Keypair.generate().publicKey.toBase58()), /blockhash/);
   assert.throws(() => verifyExternalFundSigned(wire, { ...plan, lamports: plan.lamports + 1 }, 200, BH, true));
+  assert.throws(() => verifyExternalFundSigned(wire, { ...plan, feeRaw: plan.feeRaw - 1n }, 200, BH, true), /fee/);
   const unsigned = new Uint8Array(wire); unsigned.fill(0, 1, 65);
   assert.throws(() => verifyExternalFundSigned(unsigned, plan, 200, BH, true), /didn't sign/);
 });
