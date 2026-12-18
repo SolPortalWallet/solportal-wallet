@@ -16,7 +16,7 @@ import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { clientIp } from "@/lib/vela/xchain.server";
-import { parseTonFriendlyAddress, TON_CLAIM_SUBWALLET } from "@/lib/vela/ton-claim-link";
+import { parseTonFriendlyAddress, TON_CLAIM_SUBWALLET } from "@/lib/vela/ton-address-codec";
 import { broadcastOutcome, isUnsignedTonBody, parseLandedTxs } from "@/lib/vela/ton-send.server";
 import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete } from "@/lib/vela/ton-send";
 

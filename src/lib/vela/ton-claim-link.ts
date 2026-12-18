@@ -39,9 +39,19 @@
  */
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
-import { V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
+import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
+import {
+  TON_CLAIM_SUBWALLET,
+  parseTonFriendlyAddress,
+  sameTonAccount,
+  tonAccountRawKey,
+  tonAddressCrc16,
+  tonFriendlyAddress,
+  type TonClaimNetwork,
+} from "./ton-address-codec.ts";
 
-export type TonClaimNetwork = "mainnet" | "testnet";
+export { TON_CLAIM_SUBWALLET, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export type { TonClaimNetwork, TonFriendlyAddress } from "./ton-address-codec.ts";
 
 export const TON_CLAIM_ORIGIN = "https://app.solportalwallet.com";
 export const TON_CLAIM_CAP_GRAM = 25;
@@ -58,16 +68,6 @@ export const TON_CLAIM_TESTNET_ONLY_MESSAGE = "GRAM claim links are testnet-only
 /** A signed sweep must expire within this window (replay-after-destroy guard). */
 export const TON_CLAIM_VALID_UNTIL_MAX_SECONDS = 180;
 
-/**
- * Pinned claim-account wallet_id per network, distinct from the user's own v4R2 wallet
- * (698983191) and from each other: wallet_id is not network-bound, so the same seed must
- * never map to the same account on testnet and mainnet if a flag is ever stripped.
- * NEVER change these once links exist — every outstanding link's address derives from them.
- */
-export const TON_CLAIM_SUBWALLET: Readonly<Record<TonClaimNetwork, number>> = Object.freeze({
-  mainnet: 698983192,
-  testnet: 698983193,
-});
 
 /** True when GRAM claim links may use `network`. Mainnet needs an explicit opt-in nothing passes yet. */
 export function tonClaimNetworkAllowed(network: TonClaimNetwork, mainnetEnabled = false): boolean {
@@ -144,69 +144,6 @@ export function takeTonClaimFragment(url: string): { secret: TonClaimSecret; scr
   const secret = decodeTonClaimFragment(url.slice(i + 1));
   if (!secret) return null;
   return { secret, scrubbedUrl: url.slice(0, i) };
-}
-
-/* ---------------- friendly address codec (EQ/UQ raw-canonical) ---------------- */
-
-function crc16(bytes: Uint8Array): number {
-  let crc = 0;
-  for (const b of bytes) {
-    crc ^= b << 8;
-    for (let i = 0; i < 8; i++) crc = crc & 0x8000 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
-  }
-  return crc;
-}
-
-export type TonFriendlyAddress = {
-  accountId: Uint8Array;
-  bounceable: boolean;
-  testOnly: boolean;
-  /** Canonical non-bounceable friendly form for its network flag. */
-  address: string;
-};
-
-/**
- * Parses a friendly TON address (EQ…/UQ… and testnet-flagged forms), checksum checked,
- * workchain 0 only. Raw 0:<hex> is refused: no checksum and no network flag, so a
- * mainnet/testnet mix-up would be undetectable. Null for anything malformed.
- */
-export function parseTonFriendlyAddress(value: unknown): TonFriendlyAddress | null {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v)) return null;
-  let bytes: Uint8Array;
-  try {
-    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 36) return null;
-    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-  const crc = crc16(bytes.subarray(0, 34));
-  if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35]) return null;
-  const tag = bytes[0]!;
-  const baseTag = tag & 0x7f;
-  if (baseTag !== 0x11 && baseTag !== 0x51) return null;
-  if (bytes[1] !== 0x00) return null; // workchain 0 only
-  const testOnly = (tag & 0x80) !== 0;
-  const accountId = bytes.slice(2, 34);
-  return {
-    accountId,
-    bounceable: baseTag === 0x11,
-    testOnly,
-    address: tonFriendlyAddress(accountId, { testOnly }),
-  };
-}
-
-/** Canonical raw key for an account id, for EQ-vs-UQ-insensitive comparison. */
-export function tonAccountRawKey(accountId: Uint8Array): string {
-  return Array.from(accountId, (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
-/** True when two friendly addresses name the same account, whatever their bounceable flag. */
-export function sameTonAccount(a: string, b: string): boolean {
-  const pa = parseTonFriendlyAddress(a);
-  const pb = parseTonFriendlyAddress(b);
-  return !!pa && !!pb && tonAccountRawKey(pa.accountId) === tonAccountRawKey(pb.accountId);
 }
 
 /* ---------------- fee + referral split (pinned, inert until Joe pins) ---------------- */
@@ -494,7 +431,7 @@ export function checkTonClaimRecipient(
   } catch {
     return { ok: false, error: "That isn't a valid TON address." };
   }
-  const crc = crc16(bytes.subarray(0, 34));
+  const crc = tonAddressCrc16(bytes.subarray(0, 34));
   if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35])
     return { ok: false, error: "That TON address has a typo (checksum failed). Copy it again from your wallet." };
   if (bytes[1] !== 0x00) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
