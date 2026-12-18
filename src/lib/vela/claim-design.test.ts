@@ -44,7 +44,8 @@ test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => 
   for (const src of [page, view, og]) assert.ok(!/portal-dragon|dragon/i.test(src), "no dragon on claim links");
   assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");
   assert.match(page, /const network: ClaimNetwork = "mainnet";/);
-  assert.match(page, /Who's it for\? \(optional, stays on your phone\)/);
+  assert.match(page, /search sends what you type to X; recents stay on your phone/);
+  assert.equal(page.match(/Who's it for|Who&apos;s it for/g)?.length, 1, "no duplicate Who's-it-for label");
 });
 
 test("legacy devnet rows and receiver links keep working", () => {

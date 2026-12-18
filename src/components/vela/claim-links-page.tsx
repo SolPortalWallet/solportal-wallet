@@ -69,6 +69,8 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
+import { privateImageSrc } from "@/lib/vela/private-image";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
@@ -328,6 +330,27 @@ function ClaimLinksSender() {
   const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
+  const [liveUsers, setLiveUsers] = useState<XUserSuggestion[]>([]);
+  const pickedHandle = useRef<string | null>(null);
+  // Live X suggestions (house account): debounced, abort-stale, silent on any
+  // failure — typed/recent handles always work and sealing never waits on X.
+  useEffect(() => {
+    const q = normalizeXSearchQuery(handle);
+    if (!q || pickedHandle.current === handle) { setLiveUsers([]); return; }
+    const ctl = new AbortController();
+    const t = setTimeout(() => {
+      fetch("/api/x/user-search", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ query: q }),
+        signal: ctl.signal,
+      })
+        .then((r) => (r.ok ? r.json() : { users: [] }))
+        .then((body: { users?: XUserSuggestion[] }) => setLiveUsers(Array.isArray(body.users) ? body.users : []))
+        .catch(() => { /* aborted or offline: keep whatever is shown */ });
+    }, 600);
+    return () => { clearTimeout(t); ctl.abort(); };
+  }, [handle]);
   const [note, setNote] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -916,7 +939,7 @@ function ClaimLinksSender() {
             )}
             <details className="mt-3">
               <summary className="cursor-pointer text-sm text-muted">Who&apos;s it for? (optional)</summary>
-              <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">{"Who's it for? (optional, stays on your phone)"}</label>
+              <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">X handle (optional — search sends what you type to X; recents stay on your phone)</label>
               <input
                 id="claim-handle"
                 autoComplete="off"
@@ -934,6 +957,33 @@ function ClaimLinksSender() {
                 className={`${engravedInsetTray} mt-1 h-11 w-full px-3`}
               />
               {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
+              {liveUsers.length ? (
+                <ul className="mt-2 overflow-hidden rounded-control border border-line/70" aria-label="X suggestions">
+                  {liveUsers.map((u) => (
+                    <li key={u.handle}>
+                      <button
+                        type="button"
+                        onClick={() => { pickedHandle.current = u.handle; setHandle(u.handle); setLiveUsers([]); }}
+                        className="flex min-h-12 w-full items-center gap-3 px-3 py-2 text-left active:bg-surface-2"
+                      >
+                        {privateImageSrc(u.avatar) ? (
+                          <img src={privateImageSrc(u.avatar)!} referrerPolicy="no-referrer" alt="" width={32} height={32} className="size-8 shrink-0 rounded-full" loading="lazy" />
+                        ) : (
+                          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/50 text-sm text-[#f3e3bd]">@</span>
+                        )}
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-sm font-medium text-[#f3e3bd]">
+                            {u.handle}{u.verified ? " ✓" : ""}
+                          </span>
+                          <span className="block truncate text-xs text-muted">
+                            {u.name}{formatFollowers(u.followers) ? ` · ${formatFollowers(u.followers)}` : ""}
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               {handleSuggestions.length ? (
                 <div className="mt-2 flex flex-wrap items-center gap-2">
                   {handleSuggestions.map((h) => (
