@@ -274,7 +274,7 @@ export function jettonSheetCopy(coin: Pick<MarketCoin, "network" | "address">): 
   if (coin.network === "ton" && coin.address !== null && tonAddressIdentity(coin.address) === tonAddressIdentity(USDT_MASTER))
     return USDT_SHEET_COPY;
   if (marketJettonIdForCoin(coin) === "volya")
-    return "VOLYA is a thin, volatile meme in an older STON.fi v2.1 pool with liquidity provision disabled. Open beta, not independently audited, 25 GRAM cap per Market trade — a pin is the contract, not a safe or audited token. Run Jetton Check first.";
+    return "VOLYA is a thin, volatile meme in an older STON.fi v2.1 pool with liquidity provision disabled. Open beta, not independently audited, no SolPortal fill yet, 25 GRAM buys and sells up to 25 GRAM estimated receive plus a fixed cap — a pin is the contract, not a safe or audited token. Run Jetton Check first.";
   const id = tradableJettonIdForCoin(coin);
   const entry = id ? TRADABLE_JETTONS.find((e) => e.id === id) : null;
   return entry

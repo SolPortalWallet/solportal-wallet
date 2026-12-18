@@ -21,6 +21,8 @@ import {
 } from "@/components/vela/xray-share-layout";
 import { fallbackCardElement, gradeCardElement } from "@/lib/vela/xray-og.server";
 import { GRADE_TITLES, XRAY_SITE_URL, truncateAddress } from "@/lib/vela/xray";
+import { checkSummaries } from "@/components/vela/xray-shared";
+import type { XrayShareSummary } from "@/lib/vela/xray-share";
 
 const ADDR = "GD5zq8ZLjvPj8DmZ1tUz5MvAgqjWXFkKpRhZqVAbjJ2c";
 const CLEAN = {
@@ -31,6 +33,9 @@ const CLEAN = {
   spam: 0,
   empty: 0,
   rentLamports: 0,
+  permanentDelegates: 0,
+  partial: false,
+  generatedAt: Date.UTC(2026, 11, 16, 12),
 };
 const LOW = {
   address: ADDR,
@@ -40,6 +45,9 @@ const LOW = {
   spam: 0,
   empty: 7,
   rentLamports: 14_275_960,
+  permanentDelegates: 0,
+  partial: false,
+  generatedAt: Date.UTC(2026, 11, 16, 12),
 };
 
 type Node = {
@@ -123,6 +131,7 @@ describe("x-ray share card layout", () => {
       "Spotless",
       "All 3 safety checks clear",
       "0 delegates · 0 spam · 0 empty",
+      "Scanned 2026-12-16",
       "BETA",
       XRAY_SITE_URL,
       CARD_DISCLAIMER,
@@ -142,6 +151,33 @@ describe("x-ray share card layout", () => {
       m.checks.map((c) => c.ok),
       [false, true, false],
     );
+  });
+
+  it("issuer control, partial and legacy cards never read Spotless or all-clear", () => {
+    const issuer = { ...CLEAN, grade: "A" as const, permanentDelegates: 1 };
+    const partial = { ...CLEAN, grade: "A" as const, partial: true };
+    const both = { ...issuer, partial: true };
+    const legacy = { ...partial, generatedAt: 0, legacy: true };
+    const cases: Array<[XrayShareSummary, string]> = [
+      [issuer, "Issuer control found · 1 token"],
+      [partial, "Partly checked — not an all-clear"],
+      [both, "Issuer control found · partly checked"],
+      [legacy, "Partly checked — not an all-clear"],
+    ];
+    for (const [summary, findings] of cases) {
+      const el = gradeCardElement(summary);
+      const all = texts(el).map((t) => t.text);
+      assert.ok(all.includes("A") && !all.includes("A+"), all.join(" | "));
+      assert.ok(!all.includes("Spotless") && !all.some((t) => /safety checks clear/.test(t)));
+      assert.ok(all.includes(findings), all.join(" | "));
+      for (const box of textBoxes(el)) assert.ok(box.bottom <= SAFE_MAX_Y, `"${box.text}" reaches into the bottom strip`);
+      for (const t of texts(el)) assert.ok(t.size >= MIN_TEXT_PX, `"${t.text}" is ${t.size}px`);
+      assert.ok(cardModel(summary).checks.some((c) => !c.ok), "the ring is never a full gold pass");
+    }
+    assert.ok(texts(gradeCardElement(issuer)).some((t) => t.text === "0 delegates · 0 spam · 0 empty · 1 issuer control"));
+    assert.ok(texts(gradeCardElement(legacy)).some((t) => t.text === "Older scan · date not recorded"));
+    // The longest findings line fits the 860px copy column at its 32px size (rough glyph bound).
+    assert.ok("Issuer control found · partly checked".length * 19 < 860);
   });
 
   it("makes no claims the card can't back", () => {
@@ -176,20 +212,40 @@ describe("x-ray share card layout", () => {
     const corner = Math.hypot(47, DRAGON_SCORE_DY + 8);
     assert.ok(corner < DRAGON_RING_R - 3.5, `score corner ${corner.toFixed(1)} touches the check ring`);
     // Longest real title and huge counts still render as card text (visual proof in the PR).
-    const b = texts(gradeCardElement({ address: ADDR, grade: "B", score: 82, delegates: 1, spam: 1, empty: 1, rentLamports: 2_039_280 })).map((t) => t.text);
+    const b = texts(gradeCardElement({ ...CLEAN, grade: "B", score: 82, delegates: 1, spam: 1, empty: 1, rentLamports: 2_039_280 })).map((t) => t.text);
     assert.ok(b.includes(GRADE_TITLES.B));
-    const huge = texts(gradeCardElement({ address: ADDR, grade: "F", score: 25, delegates: 128, spam: 2048, empty: 999, rentLamports: 2_037_240_720 })).map((t) => t.text);
+    const huge = texts(gradeCardElement({ ...CLEAN, grade: "F", score: 25, delegates: 128, spam: 2048, empty: 999, rentLamports: 2_037_240_720 })).map((t) => t.text);
     assert.ok(huge.includes("128 delegates · 2048 spam · 999 empty"));
   });
 
   it("model: grade follows today's rules, copy reads naturally", () => {
-    assert.equal(cardModel({ delegates: 0, spam: 0, empty: 0, rentLamports: 0 }).grade, "A+");
+    assert.equal(cardModel({ delegates: 0, spam: 0, empty: 0, rentLamports: 0, permanentDelegates: 0, partial: false }).grade, "A+");
     // 99 with an empty account is an A, never "Spotless" with a check open.
-    const a = cardModel({ delegates: 0, spam: 0, empty: 1, rentLamports: 2_039_280 });
+    const a = cardModel({ delegates: 0, spam: 0, empty: 1, rentLamports: 2_039_280, permanentDelegates: 0, partial: false });
     assert.equal(a.grade, "A");
     assert.equal(a.findings, "1 of 3 checks needs a look");
     assert.equal(findingsLine(0), "All 3 safety checks clear");
     assert.equal(findingsLine(3), "3 of 3 checks need a look");
     assert.ok(titleFontSize("Spotless") > titleFontSize("Mostly Safe, Kinda Messy"));
+  });
+
+  it("absent or malformed page/card facts never draw an all-clear", () => {
+    const clean = { delegates: 0, spam: 0, empty: 0, rentLamports: 0, permanentDelegates: 0, partial: false };
+    assert.equal(cardModel(clean).findings, "All 3 safety checks clear");
+    const { permanentDelegates: _pd, ...noPd } = clean;
+    const { partial: _partial, ...noPartial } = clean;
+    for (const bad of [noPd, noPartial, { ...clean, partial: 0 }, { ...clean, permanentDelegates: "0" }, { ...clean, spam: null }, { ...clean, rentLamports: Number.NaN }]) {
+      const m = cardModel(bad as never);
+      assert.equal(m.grade, "A", JSON.stringify(bad));
+      assert.equal(m.title, "Partly Checked");
+      assert.equal(m.findings, "Partly checked — not an all-clear");
+      assert.ok(m.checks.some((c) => !c.ok));
+    }
+    const report = {
+      partial: false, delegates: [], spam: [], empty: [], emptyRentSol: 0,
+      safetyUnchecked: { spam: 0, issuerControl: false }, permanentDelegates: [],
+    };
+    assert.ok(checkSummaries(report as never).every((c) => c.key === "empty" || c.severity === "warn"));
+    assert.ok(!checkSummaries(report as never).some((c) => c.short === "None" && c.key !== "empty"));
   });
 });

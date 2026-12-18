@@ -53,6 +53,17 @@ describe("parseTokenAccountsByOwner", () => {
     assert.ok(Math.abs((rows[0]?.rentSol ?? 0) - 0.00203928) < 1e-12);
   });
 
+  it("can't-close accounts carry no reclaimable rent", () => {
+    const row = (info: object) => ({ pubkey: "A", account: { lamports: 2_039_280, data: { parsed: { info: { mint: "M", owner: "me", tokenAmount: { amount: "0", decimals: 6, uiAmount: 0 }, ...info } } } } });
+    const rows = parseTokenAccountsByOwner({ result: [
+      row({ extensions: [{ extension: "transferFeeAmount", state: { withheldAmount: "9" } }] }),
+      row({ closeAuthority: "other" }),
+      row({ closeAuthority: "me", extensions: [{ extension: "transferFeeAmount", state: { withheldAmount: "0" } }] }),
+    ] });
+    assert.deepEqual(rows.map((r) => r.closeBlocked), ["withheld-fees", "close-authority", null]);
+    assert.deepEqual(rows.map((r) => r.rentSol > 0), [false, false, true]);
+  });
+
   it("does not invent rent for an existing account when lamports are missing", () => {
     const rows = parseTokenAccountsByOwner({
       result: [{

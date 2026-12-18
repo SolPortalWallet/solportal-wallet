@@ -439,8 +439,8 @@ export async function loadPriceHistory(mint: string, range: ChartRange): Promise
     historyCache.set(key, { at: now, value: points });
     return points;
   } catch {
-    // Rate limited or unknown token: serve stale history if we have it, else an empty series
-    // (the client still draws a live chart from its own polling).
+    // Rate limited or unknown token: serve stale history if we have it, else
+    // an empty series (the client shows the chart unavailable, never live ticks).
     return cached?.value ?? [];
   }
 }

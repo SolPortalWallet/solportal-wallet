@@ -3,13 +3,14 @@ import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { DappParams } from "../shared/protocol.ts";
 import type { TxSummary } from "../shared/summary.ts";
-import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, NETWORKS, OPAQUE_PROGRAM_MESSAGE, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
+import { batchCap, betaCheck, MAINNET_DAPP_CAP_SOL, MAINNET_TERMS_REFUSAL, mainnetTermsPrompt, NETWORKS, OPAQUE_PROGRAM_MESSAGE, OVER_CAP_MESSAGE, SIM_BLIND_MESSAGE, type BetaCheck, type Network } from "../shared/networks.ts";
 import type { MessageCheck } from "../shared/tx-risk.ts";
 import { domainBlocksOnMainnet, type DomainRisk } from "../shared/domain-risk.ts";
 import { approvalAddresses } from "../shared/approval-addresses.ts";
 import { api, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
+import { PasswordField } from "./password-field.tsx";
 
 document.body.classList.add("window");
 
@@ -20,6 +21,7 @@ type GetResult = {
   unlocked?: boolean;
   address?: string | null;
   currentNetwork?: Network;
+  mainnetAck?: boolean;
   domainRisk?: DomainRisk;
   message?: MessageCheck | null;
 };
@@ -204,11 +206,12 @@ function App() {
   const msg = data.message ?? null;
   const msgRefused = p.params.method === "solana:signMessage" && (!msg || !msg.ok);
   const domainBlocked = isMainnet && !!data.domainRisk && domainBlocksOnMainnet(data.domainRisk);
+  const termsBlocked = mainnetTermsPrompt(network, data.mainnetAck === true);
   const networkChanged = !!data.currentNetwork && data.currentNetwork !== network;
   // Mainnet transactions: wait for the preview, and refuse when the beta limit cannot be checked.
   const mainnetTxBlocked = isMainnet && isTx && (summaries === "loading" || summaries === null);
   const approveDisabled =
-    busy || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || domainBlocked || (needsSimAck && !ackSim) || (needsProgramAck && !ackPrograms);
+    busy || termsBlocked || !data.unlocked || networkChanged || overCap || blocked || mainnetTxBlocked || msgRefused || domainBlocked || (needsSimAck && !ackSim) || (needsProgramAck && !ackPrograms);
   return (
     <Shell network={network}>
       <div className={`netbanner ${network}`} data-testid="network-banner">
@@ -221,6 +224,13 @@ function App() {
           "SOLANA DEVNET · test network"
         )}
       </div>
+      {termsBlocked && (
+        <div className="card warn" data-testid="terms-blocked" role="alert">
+          <p className="limit">{MAINNET_TERMS_REFUSAL}</p>
+          <p className="muted">Use the SolPortal toolbar popup, then check again before this request expires.</p>
+          <button className="ghost" onClick={() => void load()}>Check again</button>
+        </div>
+      )}
       {networkChanged && (
         <div className="card warn">
           <p className="err">
@@ -303,10 +313,10 @@ function App() {
         </div>
       )}
 
-      {!data.unlocked ? (
+      {!data.unlocked && !termsBlocked ? (
         <form className="card" onSubmit={unlock}>
           <p className="engraved">Unlock to continue</p>
-          <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+          <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
           <button style={{ marginTop: 8, width: "100%" }} disabled={!pw || unlocking}>{unlocking ? "Unlocking…" : "Unlock"}</button>
         </form>
       ) : null}

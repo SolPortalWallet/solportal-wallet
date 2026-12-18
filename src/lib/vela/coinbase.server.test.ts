@@ -7,7 +7,7 @@ import { PublicKey } from "@solana/web3.js";
 import { MemoryRateStore } from "@/lib/rate-store";
 import { coinbaseAuthMessage, coinbaseGate } from "@/lib/vela/coinbase";
 import { startCoinbaseBuy } from "@/lib/vela/coinbase-client";
-import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, type CoinbaseDeps } from "@/lib/vela/coinbase.server";
+import { COINBASE_SESSION_URL, coinbaseConfig, handleCoinbase, handleCoinbaseStatus, coinbaseStatusLogger, trustedCoinbaseClientIp, type CoinbaseDeps, type CoinbaseStatusReason } from "@/lib/vela/coinbase.server";
 import { checkMessageToSign } from "../../../extension/src/shared/tx-risk.ts";
 
 const HOST = "solportal-wallet-git-coinbase.example.vercel.app";
@@ -105,6 +105,44 @@ test("status says disabled without env or Redis", async () => {
   assert.deepEqual(await handleCoinbaseStatus(h.deps).json(), { enabled: true, mode: "staging" });
 });
 
+test("status log names one coarse gate privately, public body never changes", async () => {
+  const canary = "canary-not-a-real-key";
+  const cases: { reason: CoinbaseStatusReason; deps: Partial<CoinbaseDeps> }[] = [
+    { reason: "staging-off", deps: { env: env({ COINBASE_ONRAMP_STAGING: undefined }) } },
+    { reason: "fail-open", deps: { env: env({ RATE_STORE_FAIL_OPEN: "1" }) } },
+    { reason: "env-not-preview", deps: { env: env({ VERCEL_ENV: "production" }) } },
+    { reason: "env-not-preview", deps: { env: env({ VERCEL_ENV: undefined, NODE_ENV: "production" }) } },
+    { reason: "id-missing", deps: { env: env({ CDP_API_KEY_ID: "  " }) } },
+    { reason: "secret-missing", deps: { env: env({ CDP_API_KEY_SECRET: "" }) } },
+    { reason: "secret-shape", deps: { env: env({ CDP_API_KEY_SECRET: canary }) } },
+    { reason: "allowlist", deps: { env: env({ COINBASE_ONRAMP_ALLOWLIST: "not-an-address" }) } },
+    { reason: "redis-missing", deps: { redis: null } },
+    { reason: "rate-store-missing", deps: { rateStore: null } },
+    { reason: "ok", deps: {} },
+  ];
+  for (const { reason, deps } of cases) {
+    const h = harness();
+    const lines: string[] = [];
+    const res = handleCoinbaseStatus({ ...h.deps, ...deps, logStatusReason: coinbaseStatusLogger((line) => lines.push(line)) });
+    const body = await res.text();
+    assert.equal(body, JSON.stringify({ enabled: reason === "ok", mode: "staging" }), reason);
+    assert.deepEqual(lines, [`[coinbase] staging status reason=${reason}`], reason);
+    for (const leaked of [canary, "test-key-id", cdpSecret, ME]) {
+      assert.ok(!body.includes(leaked) && !lines.join("").includes(leaked), `${reason} leaks nothing`);
+    }
+  }
+});
+
+test("status log dedupes per reason without hiding the first read or a changed gate", async () => {
+  const h = harness();
+  const lines: string[] = [];
+  const logStatusReason = coinbaseStatusLogger((line) => lines.push(line));
+  for (let i = 0; i < 5; i++) handleCoinbaseStatus({ ...h.deps, redis: null, logStatusReason });
+  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing"], "first read logs, a loop cannot flood");
+  handleCoinbaseStatus({ ...h.deps, logStatusReason });
+  assert.deepEqual(lines, ["[coinbase] staging status reason=redis-missing", "[coinbase] staging status reason=ok"], "a changed gate logs again");
+});
+
 test("exact origin only: other sites, extensions and bare scripts are refused", async () => {
   const h = harness();
   for (const origin of ["https://evil.example", "chrome-extension://abc", "https://app.solportalwallet.com"]) {
@@ -119,7 +157,7 @@ test("bad addresses and extra fields are refused, not ignored", async () => {
   for (const address of ["", "short", "0x1234567890abcdef1234567890abcdef12345678", "EQDz7AtdWnyX2hi9FO3svybgVji2IYp-OQYeVlBPRpA1s2Dz", ` ${ME}`, 42]) {
     assert.equal((await handleCoinbase(req({ action: "challenge", address }), h.deps)).status, 400, String(address));
   }
-  for (const extra of [{ asset: "ETH" }, { destinationNetwork: "base" }, { partnerUserRef: "x" }, { paymentAmount: "1000" }]) {
+  for (const extra of [{ asset: "ETH" }, { destinationNetwork: "base" }, { partnerUserRef: "x" }, { paymentAmount: "1000" }, { clientIp: "203.0.113.9" }]) {
     assert.equal((await handleCoinbase(req({ action: "challenge", address: ME, ...extra }), h.deps)).status, 400, JSON.stringify(extra));
   }
 });
@@ -140,6 +178,7 @@ test("happy path: real signature, exact Coinbase body and JWT, pinned redirect h
     destinationAddress: ME,
     purchaseCurrency: "SOL",
     destinationNetwork: "solana",
+    clientIp: "203.0.113.9",
     redirectUrl: `${ORIGIN}/`,
   });
   const jwt = String((h.calls[0]!.init.headers as Record<string, string>).authorization).replace("Bearer ", "");
@@ -256,8 +295,11 @@ test("upstream 4xx/429/5xx/timeout and wrong host are one generic error", async 
   }
 });
 
-test("no logging in the Coinbase server or client", () => {
-  for (const file of ["src/lib/vela/coinbase.server.ts", "src/lib/vela/coinbase-client.ts", "src/components/vela/coinbase-buy.tsx"]) {
+test("only logging anywhere is the one coarse status-reason line", () => {
+  const server = readFileSync("src/lib/vela/coinbase.server.ts", "utf8");
+  assert.equal(server.match(/console\./g)?.length, 1, "exactly one console call in the server");
+  assert.ok(server.includes("console.warn(line)"), "and it is the deduped reason logger");
+  for (const file of ["src/lib/vela/coinbase-client.ts", "src/components/vela/coinbase-buy.tsx"]) {
     assert.ok(!/console\./.test(readFileSync(file, "utf8")), file);
   }
 });
@@ -315,4 +357,153 @@ test("oversized request body is refused before parsing, declared or streamed", a
   });
   assert.equal((await handleCoinbase(declared, h.deps)).status, 400);
   assert.equal(h.redis.map.size, 0);
+});
+
+/** Session request with caller-controlled headers, for clientIp spoofing cases. */
+function sessionReq(body: unknown, headers: Record<string, string> | [string, string][]) {
+  const list: [string, string][] = Array.isArray(headers) ? headers : Object.entries(headers);
+  return new Request(`${ORIGIN}/api/coinbase-session`, {
+    method: "POST",
+    headers: [["content-type", "application/json"], ["origin", ORIGIN], ...list],
+    body: JSON.stringify(body),
+  });
+}
+
+test("clientIp: trusted Vercel header only, caller spoof headers never reach Coinbase", async () => {
+  const h = harness();
+  const c = await challenge(h);
+  const res = await handleCoinbase(
+    sessionReq(signedBody(c.body.nonce, c.body.expiresAt), {
+      "x-vercel-forwarded-for": "203.0.113.9",
+      "x-forwarded-for": "198.51.100.66",
+      "x-real-ip": "192.0.2.66",
+    }),
+    h.deps,
+  );
+  assert.equal(res.status, 200);
+  const sent = JSON.parse(String(h.calls[0]!.init.body)) as Record<string, unknown>;
+  assert.equal(sent.clientIp, "203.0.113.9", "the trusted header wins; spoofed caller headers are ignored");
+  assert.ok(!(await res.clone().text()).includes("203.0.113.9"), "the IP is never returned to the browser");
+});
+
+test("clientIp: absent trusted header fails closed even with caller headers, nonce not burned", async () => {
+  const h = harness();
+  const c = await challenge(h);
+  const body = signedBody(c.body.nonce, c.body.expiresAt);
+  const spoofOnly: Record<string, string>[] = [
+    { "x-forwarded-for": "198.51.100.66" },
+    { "x-real-ip": "192.0.2.66" },
+    { "x-forwarded-for": "198.51.100.66", "x-real-ip": "192.0.2.66" },
+    {},
+  ];
+  for (const headers of spoofOnly) {
+    const res = await handleCoinbase(sessionReq(body, headers), h.deps);
+    assert.equal(res.status, 503, JSON.stringify(headers));
+    assert.deepEqual(await res.json(), { error: "coinbase-unavailable" });
+  }
+  assert.equal(h.calls.length, 0, "Coinbase is never called without a trusted IP");
+  // The same signed challenge still spends once a well-formed request arrives.
+  assert.equal((await handleCoinbase(req(body), h.deps)).status, 200);
+  assert.equal(h.calls.length, 1);
+});
+
+test("clientIp: multiple, malformed and non-client trusted values fail closed, no Coinbase call", async () => {
+  const bad = [
+    "203.0.113.9, 198.51.100.2", // list: refused, never first-picked
+    "203.0.113.9,203.0.113.9",
+    "not-an-ip",
+    "unknown",
+    "203.0.113.256",
+    "203.0.113",
+    "010.203.0.1", // leading-zero IPv4
+    "2130706433", // integer IPv4
+    "0xcb007109", // hex IPv4
+    "203.0.113.9:443", // port attached
+    "[2001:db8::1]", // bracketed
+    "2001:db8::1::2",
+    "fe80::1%eth0", // zone id
+    "203.0.113. 9", // internal whitespace
+    "::",
+    "0.0.0.0",
+    "127.0.0.1",
+    "::1",
+    "10.0.0.5",
+    "172.16.0.5",
+    "172.31.255.1",
+    "192.168.1.5",
+    "169.254.1.1",
+    "224.0.0.1",
+    "255.255.255.255",
+    "fd00::1",
+    "fe80::1",
+    "febf::1",
+    "ff02::1",
+    "::ffff:127.0.0.1", // mapped loopback, dotted form
+    "::ffff:7f00:1", // mapped loopback, hex form
+    "::ffff:192.168.1.5", // mapped private
+    "::203.0.113.9", // deprecated IPv4-compatible form
+    "0:0:0:0:0:0:0:2",
+    "fec0::1", // deprecated site-local
+  ];
+  for (const ip of bad) {
+    const h = harness();
+    const c = await challenge(h);
+    const res = await handleCoinbase(
+      sessionReq(signedBody(c.body.nonce, c.body.expiresAt), { "x-vercel-forwarded-for": ip }),
+      h.deps,
+    );
+    assert.equal(res.status, 503, ip);
+    assert.equal(h.calls.length, 0, ip);
+  }
+  // A duplicated header joins into a list on read, so it is refused the same way.
+  const h = harness();
+  const c = await challenge(h);
+  const dup = await handleCoinbase(
+    sessionReq(signedBody(c.body.nonce, c.body.expiresAt), [
+      ["x-vercel-forwarded-for", "203.0.113.9"],
+      ["x-vercel-forwarded-for", "198.51.100.2"],
+    ]),
+    h.deps,
+  );
+  assert.equal(dup.status, 503, "duplicate trusted header");
+  assert.equal(h.calls.length, 0);
+});
+
+test("clientIp: IPv6 canonicalized, IPv4-mapped sent as IPv4, caller JSON clientIp refused", async () => {
+  const cases: [string, string][] = [
+    ["2001:0DB8:0000:0000:0000:ff00:0042:8329", "2001:db8::ff00:42:8329"],
+    ["2001:db8:1:2:3:4:5:6", "2001:db8:1:2:3:4:5:6"],
+    ["::ffff:203.0.113.9", "203.0.113.9"],
+    ["::ffff:cb00:7109", "203.0.113.9"],
+    ["100.64.1.2", "100.64.1.2"], // CGNAT egress is left for Coinbase to judge
+    ["172.32.0.5", "172.32.0.5"], // just outside RFC1918 172.16/12
+  ];
+  for (const [header, sent] of cases) {
+    const h = harness();
+    const c = await challenge(h);
+    const res = await handleCoinbase(
+      sessionReq(signedBody(c.body.nonce, c.body.expiresAt), { "x-vercel-forwarded-for": header }),
+      h.deps,
+    );
+    assert.equal(res.status, 200, header);
+    assert.equal((JSON.parse(String(h.calls[0]!.init.body)) as Record<string, unknown>).clientIp, sent, header);
+  }
+  // The caller cannot supply the compliance field in JSON either.
+  const h = harness();
+  const c = await challenge(h);
+  const forged = { ...signedBody(c.body.nonce, c.body.expiresAt), clientIp: "198.51.100.66" };
+  assert.equal((await handleCoinbase(req(forged), h.deps)).status, 400);
+  assert.equal(h.calls.length, 0);
+});
+
+test("trustedCoinbaseClientIp: strict shape, whitespace and spoof headers refused", () => {
+  const stub = (headers: Record<string, string>) =>
+    ({ headers: { get: (name: string) => headers[name.toLowerCase()] ?? null } }) as never;
+  assert.equal(trustedCoinbaseClientIp(stub({ "x-vercel-forwarded-for": "203.0.113.9" })), "203.0.113.9");
+  assert.equal(trustedCoinbaseClientIp(stub({ "x-forwarded-for": "203.0.113.9" })), null);
+  assert.equal(trustedCoinbaseClientIp(stub({ "x-real-ip": "203.0.113.9" })), null);
+  assert.equal(trustedCoinbaseClientIp(stub({})), null);
+  for (const raw of [" 203.0.113.9", "203.0.113.9 ", "203.0.113.9\t", "", " ", "203.0.113.9\n198.51.100.2"]) {
+    assert.equal(trustedCoinbaseClientIp(stub({ "x-vercel-forwarded-for": raw })), null, JSON.stringify(raw));
+  }
 });

@@ -5,6 +5,7 @@
  * connect (public key only) and to sign transactions it has already checked.
  */
 import { getWallets } from "@wallet-standard/app";
+import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import type { Wallet, WalletAccount } from "@wallet-standard/base";
 import type { StandardConnectFeature, StandardDisconnectFeature } from "@wallet-standard/features";
 import type {
@@ -82,8 +83,13 @@ export type ConnectedWallet = {
   wallet: Wallet;
 };
 
-/** Asks the wallet to connect. Returns its first Solana account (public key only). */
+/**
+ * Asks the wallet to connect. Returns its first Solana account (public key only).
+ * Current Terms first, in code: an old, missing or corrupt ack refuses before the
+ * wallet is even asked, whatever a screen showed or a ?connect= link wanted.
+ */
 export async function connectWallet(w: DetectedWallet): Promise<ConnectedWallet> {
+  assertExternalTerms();
   const feature = (w.wallet.features as Partial<StandardConnectFeature>)[CONNECT];
   if (!feature) throw new Error(`${w.name} can't connect here.`);
   const { accounts } = await feature.connect();
@@ -103,7 +109,11 @@ export async function disconnectWallet(c: ConnectedWallet): Promise<void> {
   }
 }
 
-/** Signing for the Incinerator. Prefers signTransaction (SolPortal checks and sends the bytes). */
+/**
+ * Signing for the Incinerator. Prefers signTransaction (SolPortal checks and sends the bytes).
+ * Every signature re-checks the current Terms, so an ack that went stale after connect
+ * (or a signer built before it) still cannot sign. Disconnect stays free.
+ */
 export function walletSigner(c: ConnectedWallet): ExternalSigner {
   const features = c.wallet.features as Partial<
     SolanaSignTransactionFeature & SolanaSignAndSendTransactionFeature
@@ -115,6 +125,7 @@ export function walletSigner(c: ConnectedWallet): ExternalSigner {
   const signer: ExternalSigner = {};
   if (sign && legacyOk(sign.supportedTransactionVersions)) {
     signer.signTransaction = async (unsigned) => {
+      assertExternalTerms();
       const [out] = await sign.signTransaction({
         account: c.account,
         transaction: unsigned,
@@ -126,6 +137,7 @@ export function walletSigner(c: ConnectedWallet): ExternalSigner {
     };
   } else if (signAndSend && legacyOk(signAndSend.supportedTransactionVersions)) {
     signer.signAndSend = async (unsigned) => {
+      assertExternalTerms();
       const [out] = await signAndSend.signAndSendTransaction({
         account: c.account,
         transaction: unsigned,

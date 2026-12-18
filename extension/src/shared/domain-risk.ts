@@ -32,37 +32,49 @@ export type DomainRisk = {
  * `generic`: the name is also an everyday word (drift, orca, phoenix…). Those only escalate to
  * "danger" together with a bait word; alone they are a warning.
  */
-export const BRANDS: Array<{ name: string; labels: string[]; domains: string[]; generic?: boolean }> = [
-  { name: "Jupiter", labels: ["jupiter", "jup", "jupag"], domains: ["jup.ag", "jupiter.ag"] },
-  { name: "Raydium", labels: ["raydium"], domains: ["raydium.io"] },
-  { name: "Phantom", labels: ["phantom"], domains: ["phantom.app", "phantom.com"] },
-  { name: "Solflare", labels: ["solflare"], domains: ["solflare.com"] },
-  { name: "Backpack", labels: ["backpack"], domains: ["backpack.app", "backpack.exchange"], generic: true },
-  { name: "Magic Eden", labels: ["magiceden"], domains: ["magiceden.io", "magiceden.us"] },
-  { name: "Tensor", labels: ["tensor"], domains: ["tensor.trade"], generic: true },
-  { name: "Drift", labels: ["drift"], domains: ["drift.trade"], generic: true },
-  { name: "Marinade", labels: ["marinade"], domains: ["marinade.finance"] },
-  { name: "Jito", labels: ["jito"], domains: ["jito.network", "jito.wtf"], generic: true },
-  { name: "Kamino", labels: ["kamino"], domains: ["kamino.finance"], generic: true },
-  { name: "Orca", labels: ["orca"], domains: ["orca.so"], generic: true },
-  { name: "Meteora", labels: ["meteora"], domains: ["meteora.ag"] },
-  { name: "Pump.fun", labels: ["pumpfun", "pump"], domains: ["pump.fun"], generic: true },
-  { name: "Solscan", labels: ["solscan"], domains: ["solscan.io"] },
-  { name: "Solana", labels: ["solana"], domains: ["solana.com", "solana.org", "solana.fm", "solanabeach.io"] },
-  { name: "marginfi", labels: ["marginfi"], domains: ["marginfi.com"] },
-  { name: "Sanctum", labels: ["sanctum"], domains: ["sanctum.so"], generic: true },
-  { name: "Phoenix", labels: ["phoenix"], domains: ["phoenix.trade"], generic: true },
-  { name: "Flash Trade", labels: ["flashtrade"], domains: ["flash.trade"] },
-  { name: "SolBlaze", labels: ["solblaze"], domains: ["solblaze.org"] },
-  { name: "Star Atlas", labels: ["staratlas"], domains: ["staratlas.com"] },
-  { name: "DexScreener", labels: ["dexscreener"], domains: ["dexscreener.com"] },
-  { name: "Birdeye", labels: ["birdeye"], domains: ["birdeye.so"], generic: true },
-  { name: "Squads", labels: ["squads"], domains: ["squads.so"], generic: true },
-  { name: "Tiplink", labels: ["tiplink"], domains: ["tiplink.io"] },
-  { name: "Bonk", labels: ["bonk"], domains: ["bonkcoin.com"], generic: true },
-  { name: "SolPortal", labels: ["solportal"], domains: ["solportalwallet.com", "app.solportalwallet.com", "solportal-wallet.vercel.app"] },
+export type Brand = {
+  name: string;
+  labels: string[];
+  /** Official registrable domains. Being on one is not, by itself, trusted. */
+  domains: string[];
+  /** The only exact HTTPS origins that are trusted for this brand. */
+  origins: string[];
+  generic?: boolean;
+  /** Specific labels taken from an official domain (solportalwallet, bonkcoin…), never everyday words. */
+  dangerLabels?: string[];
+};
+export const BRANDS: Brand[] = [
+  { name: "Jupiter", labels: ["jupiter", "jup", "jupag"], domains: ["jup.ag", "jupiter.ag"], origins: ["https://jup.ag", "https://www.jup.ag", "https://jupiter.ag", "https://www.jupiter.ag"] },
+  { name: "Raydium", labels: ["raydium"], domains: ["raydium.io"], origins: ["https://raydium.io", "https://www.raydium.io"] },
+  { name: "Phantom", labels: ["phantom"], domains: ["phantom.app", "phantom.com"], origins: ["https://phantom.app", "https://www.phantom.app", "https://phantom.com", "https://www.phantom.com"] },
+  { name: "Solflare", labels: ["solflare"], domains: ["solflare.com"], origins: ["https://solflare.com", "https://www.solflare.com"] },
+  { name: "Backpack", labels: ["backpack"], domains: ["backpack.app", "backpack.exchange"], origins: ["https://backpack.app", "https://www.backpack.app", "https://backpack.exchange", "https://www.backpack.exchange"], generic: true },
+  { name: "Magic Eden", labels: ["magiceden"], domains: ["magiceden.io", "magiceden.us"], origins: ["https://magiceden.io", "https://www.magiceden.io", "https://magiceden.us", "https://www.magiceden.us"] },
+  { name: "Tensor", labels: ["tensor"], domains: ["tensor.trade"], origins: ["https://tensor.trade", "https://www.tensor.trade"], generic: true },
+  { name: "Drift", labels: ["drift"], domains: ["drift.trade"], origins: ["https://drift.trade", "https://www.drift.trade", "https://app.drift.trade"], generic: true },
+  { name: "Marinade", labels: ["marinade"], domains: ["marinade.finance"], origins: ["https://marinade.finance", "https://www.marinade.finance"] },
+  { name: "Jito", labels: ["jito"], domains: ["jito.network", "jito.wtf"], origins: ["https://jito.network", "https://www.jito.network", "https://jito.wtf", "https://www.jito.wtf"], generic: true },
+  { name: "Kamino", labels: ["kamino"], domains: ["kamino.finance", "kamino.com"], origins: ["https://kamino.finance", "https://www.kamino.finance", "https://app.kamino.finance", "https://kamino.com", "https://www.kamino.com"], generic: true },
+  { name: "Orca", labels: ["orca"], domains: ["orca.so"], origins: ["https://orca.so", "https://www.orca.so"], generic: true },
+  { name: "Meteora", labels: ["meteora"], domains: ["meteora.ag"], origins: ["https://meteora.ag", "https://www.meteora.ag", "https://app.meteora.ag"] },
+  { name: "Pump.fun", labels: ["pumpfun", "pump"], domains: ["pump.fun"], origins: ["https://pump.fun", "https://www.pump.fun"], generic: true },
+  { name: "Solscan", labels: ["solscan"], domains: ["solscan.io"], origins: ["https://solscan.io", "https://www.solscan.io"] },
+  { name: "Solana", labels: ["solana"], domains: ["solana.com", "solana.org", "solana.fm", "solanabeach.io"], origins: ["https://solana.com", "https://www.solana.com", "https://solana.org", "https://www.solana.org", "https://solana.fm", "https://www.solana.fm", "https://solanabeach.io", "https://www.solanabeach.io"], dangerLabels: ["solanabeach"] },
+  { name: "marginfi", labels: ["marginfi"], domains: ["marginfi.com"], origins: ["https://marginfi.com", "https://www.marginfi.com", "https://app.marginfi.com"] },
+  { name: "Sanctum", labels: ["sanctum"], domains: ["sanctum.so"], origins: ["https://sanctum.so", "https://www.sanctum.so", "https://app.sanctum.so"], generic: true },
+  { name: "Phoenix", labels: ["phoenix"], domains: ["phoenix.trade"], origins: ["https://phoenix.trade", "https://www.phoenix.trade", "https://app.phoenix.trade"], generic: true },
+  // "flash" is an everyday word, so it is deliberately not a domain-derived danger label.
+  { name: "Flash Trade", labels: ["flashtrade"], domains: ["flash.trade"], origins: ["https://flash.trade", "https://www.flash.trade"] },
+  { name: "SolBlaze", labels: ["solblaze"], domains: ["solblaze.org"], origins: ["https://solblaze.org", "https://www.solblaze.org", "https://stake.solblaze.org"] },
+  { name: "Star Atlas", labels: ["staratlas"], domains: ["staratlas.com"], origins: ["https://staratlas.com", "https://www.staratlas.com", "https://play.staratlas.com"] },
+  { name: "DexScreener", labels: ["dexscreener"], domains: ["dexscreener.com"], origins: ["https://dexscreener.com", "https://www.dexscreener.com"] },
+  { name: "Birdeye", labels: ["birdeye"], domains: ["birdeye.so"], origins: ["https://birdeye.so", "https://www.birdeye.so"], generic: true },
+  { name: "Squads", labels: ["squads"], domains: ["squads.so"], origins: ["https://squads.so", "https://www.squads.so"], generic: true },
+  { name: "Tiplink", labels: ["tiplink"], domains: ["tiplink.io"], origins: ["https://tiplink.io", "https://www.tiplink.io"] },
+  { name: "Bonk", labels: ["bonk"], domains: ["bonkcoin.com"], origins: ["https://bonkcoin.com", "https://www.bonkcoin.com"], generic: true, dangerLabels: ["bonkcoin"] },
+  // Home is two exact origins only: no www, and no shared-hosting (Vercel) alias.
+  { name: "SolPortal", labels: ["solportal"], domains: ["solportalwallet.com"], origins: ["https://solportalwallet.com", "https://app.solportalwallet.com"], dangerLabels: ["solportalwallet"] },
 ];
-
 /** Seed blocklist (kept small; the full list comes from /api/domain-risk). */
 export const BUILTIN_BLOCKLIST = [
   "sol-rewards.gift",
@@ -137,8 +149,28 @@ export function editDistance(a: string, b: string): number {
   return dp[b.length]!;
 }
 
-function isOfficial(host: string): { brand: string } | null {
-  for (const b of BRANDS) for (const d of b.domains) if (host === d || host.endsWith(`.${d}`)) return { brand: b.name };
+function officialDomain(host: string): { brand: Brand; domain: string } | null {
+  for (const b of BRANDS) for (const d of b.domains) if (host === d || host.endsWith(`.${d}`)) return { brand: b, domain: d };
+  return null;
+}
+
+/**
+ * A complete official domain used as labels on somebody else's registrable domain:
+ * jup.ag.evil.example, drift.trade.vercel.app, app.solportalwallet.com.co.uk. The host
+ * only looks official at a glance; the registrable domain says who really controls it.
+ */
+function completeDomainImpostor(host: string): { brand: Brand; domain: string } | null {
+  const labels = host.split(".");
+  const reg = registrableDomain(host);
+  for (const b of BRANDS) {
+    for (const d of b.domains) {
+      if (reg === d) continue;
+      const seq = d.split(".");
+      for (let i = 0; i + seq.length <= labels.length; i++) {
+        if (seq.every((label, j) => labels[i + j] === label)) return { brand: b, domain: d };
+      }
+    }
+  }
   return null;
 }
 
@@ -156,22 +188,32 @@ export function onBlocklist(host: string, list: Iterable<string>): string | null
 export const INSECURE_MESSAGE = "The connection is not HTTPS, so anyone on the network can change this page. SolPortal only connects and signs over HTTPS on Mainnet.";
 export const BLOCKLIST_UNAVAILABLE_MESSAGE = "SolPortal couldn't check this site against known scam sites, so it won't connect or sign for it on Mainnet right now.";
 
-/** Protocol and credentials of a full URL input; a bare host has neither. */
-function urlFacts(raw: string): { insecure: boolean; credentials: boolean } {
-  if (!/^[a-z][a-z0-9+.-]*:/.test(raw)) return { insecure: false, credentials: false };
+/**
+ * Protocol, credentials and exact origin of the input. A bare host (the on-device blocklist
+ * check) is read as its default HTTPS origin, so a trusted site stays trusted there; a bare
+ * non-default port or trailing dot is still seen and is never the listed origin.
+ */
+function urlFacts(raw: string): { insecure: boolean; credentials: boolean; https: boolean; origin: string | null; port: boolean; trailingDot: boolean } {
+  const candidate = /^[a-z][a-z0-9+.-]*:\/\//.test(raw) ? raw : `https://${raw}`;
   try {
-    const url = new URL(raw);
-    return { insecure: url.protocol === "http:", credentials: Boolean(url.username || url.password) };
+    const url = new URL(candidate);
+    return {
+      insecure: url.protocol === "http:",
+      credentials: Boolean(url.username || url.password),
+      https: url.protocol === "https:",
+      origin: url.origin === "null" ? null : url.origin,
+      port: Boolean(url.port),
+      trailingDot: url.hostname.endsWith("."),
+    };
   } catch {
-    return { insecure: raw.startsWith("http:"), credentials: false };
+    return { insecure: raw.startsWith("http:"), credentials: false, https: false, origin: null, port: false, trailingDot: false };
   }
 }
-
 /** Instant local assessment of a site origin or host. */
 export function assessDomain(input: string, extraBlocklist: Iterable<string> = []): DomainRisk {
   const raw = input.trim().toLowerCase();
   const host = hostOf(raw);
-  const { insecure, credentials } = urlFacts(raw);
+  const { insecure, credentials, https, origin, port, trailingDot } = urlFacts(raw);
   const reasons: string[] = [];
   if (!host) return { host: input, level: "danger", reasons: ["This site has no valid address."], insecure };
   // "https://jup.ag@evil.example" really goes to evil.example. An origin never carries
@@ -184,11 +226,35 @@ export function assessDomain(input: string, extraBlocklist: Iterable<string> = [
   const blocked = onBlocklist(host, [...BUILTIN_BLOCKLIST, ...extraBlocklist]);
   if (blocked) return { host, level: "danger", reasons: [`${blocked} is on a list of reported phishing sites.`], insecure };
 
-  const official = isOfficial(host);
+  const official = officialDomain(host);
   if (official) {
-    return insecure
-      ? { host, level: "warning", reasons: [`Official ${official.brand} domain, but the connection is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet.`], insecure }
-      : { host, level: "trusted", reasons: [`Official ${official.brand} site.`], insecure };
+    const { brand, domain } = official;
+    // Trusted is an exact listed HTTPS origin, nothing wider: an unlisted subdomain, a
+    // non-default port, a trailing dot or plain http on the real domain is a warning
+    // (never trusted, and never called phishing — the blocklist above already had its say).
+    if (https && !trailingDot && origin !== null && brand.origins.includes(origin))
+      return { host, level: "trusted", reasons: [`Official ${brand.name} site.`], insecure };
+    const why = [
+      insecure || !https ? `Official ${brand.name} domain, but the connection is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet.` : null,
+      https && port ? `This is on ${brand.name}'s official domain (${domain}), but on a port SolPortal doesn't list as trusted.` : null,
+      https && !port ? `This is on ${brand.name}'s official domain (${domain}), but this exact address isn't one SolPortal lists as trusted. Check it carefully.` : null,
+      host.split(".").some((p) => p.startsWith("xn--")) ? "The address uses look-alike international characters (punycode)." : null,
+    ].filter((r): r is string => r !== null);
+    return { host, level: "warning", reasons: why, insecure };
+  }
+
+  const impostor = completeDomainImpostor(host);
+  if (impostor) {
+    return {
+      host,
+      level: "danger",
+      reasons: [
+        `Looks like ${impostor.brand.name} but isn't: ${impostor.domain} is only part of this address, and ${registrableDomain(host)} is the site that really controls it. ${impostor.brand.name}'s real site is ${impostor.brand.domains[0]}.`,
+        ...(insecure ? [INSECURE_MESSAGE] : []),
+      ],
+      lookalikeOf: impostor.brand.name,
+      insecure,
+    };
   }
 
   let level: DomainRiskLevel = "unknown";
@@ -201,6 +267,14 @@ export function assessDomain(input: string, extraBlocklist: Iterable<string> = [
 
   const bait = BAIT_WORDS.find((w) => host.includes(w));
   for (const b of BRANDS) {
+    // A specific label taken from the official domain itself (solportalwallet.co,
+    // bonkcoin.evil.example) is danger even when the brand word alone is everyday.
+    if (b.dangerLabels?.some((label) => tokens.some((t) => t.includes(label)))) {
+      lookalikeOf = b.name;
+      level = "danger";
+      reasons.push(`Looks like ${b.name} but isn't: ${b.name}'s real site is ${b.domains[0]}. Lookalike domains are a common way to steal wallets.`);
+      break;
+    }
     for (const label of b.labels) {
       const exact = folded === label || joinedHead === label || tokens.includes(label);
       const near = !b.generic && label.length >= 5 && editDistance(folded, label) <= (label.length >= 8 ? 2 : 1);
@@ -367,13 +441,25 @@ export function domainAllowsApproval(checked: boolean, risk: DomainRisk): boolea
  */
 export async function recheckDomainBeforeSigning(origin: string, remote?: DomainRiskFetch): Promise<DomainRisk> {
   const risk = await checkDomainRisk(origin, remote);
-  if (domainBlocksOnMainnet(risk)) {
-    if (isLocalDevHost(risk.host)) throw new Error(LOCAL_MAINNET_MESSAGE);
-    if (risk.level === "danger") throw new Error(`Blocked: ${risk.host} looks like a phishing site. Nothing was signed.`);
-    if (risk.insecure) throw new Error(`Blocked: ${risk.host} is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet. Nothing was signed.`);
-    throw new Error(`${BLOCKLIST_UNAVAILABLE_MESSAGE} Nothing was signed.`);
-  }
+  if (domainBlocksOnMainnet(risk)) throw new Error(domainBlockMessage(risk, "sign"));
   return risk;
+}
+
+/**
+ * The one wording for a mainnet domain block (item 14). Wording only: `domainBlocksOnMainnet`
+ * still decides, and the precedence here is the one `recheckDomainBeforeSigning` always used —
+ * local first, then danger, then plain http, then a blocklist that could not answer — so a
+ * danger site over http is still called phishing and a local http site is still Devnet-only.
+ * Only the trailing sentence is action-aware: a refused connect was never "signed" anything,
+ * and an unchecked or http site is never called a phishing site.
+ */
+export function domainBlockMessage(risk: DomainRisk, action: "connect" | "sign"): string {
+  const nothing = action === "connect" ? "Nothing was connected." : "Nothing was signed.";
+  if (isLocalDevHost(risk.host)) return `${LOCAL_MAINNET_MESSAGE} ${nothing}`;
+  if (risk.level === "danger") return `Blocked: ${risk.host} looks like a phishing site. ${nothing}`;
+  if (risk.insecure)
+    return `Blocked: ${risk.host} is not HTTPS. SolPortal only connects and signs over HTTPS on Mainnet. ${nothing}`;
+  return `${BLOCKLIST_UNAVAILABLE_MESSAGE} ${nothing}`;
 }
 
 /**

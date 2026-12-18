@@ -20,12 +20,16 @@ import {
   biggestPool,
   biggestSimplePool,
   crediblePoolSelection,
+  creditedPools,
+  isCreditedTokenCheckPool,
+  TOKEN_CHECK_KNOWN_MINTS,
   estimatedExit,
   firstPoolAt,
   isOfficialUsdc,
   officialUsdcHoneypotGap,
   pctText,
   tokenCheckCoverage,
+  topCreditedPoolTrades,
   totalLiquidity,
   usdShort,
   type TokenCheckData,
@@ -60,14 +64,17 @@ function sum(values: (number | null)[]): number | null {
 
 export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   const listed = Boolean(d.coingeckoCoinId);
-  const pools = crediblePoolSelection(d.pools).credible;
+  const exactKnown = TOKEN_CHECK_KNOWN_MINTS.has(d.address);
+  // Trap Map evidence is credited depth only, same gate as the verdict.
+  const pools = creditedPools(d.pools);
+  const unverifiedUsd = totalLiquidity(crediblePoolSelection(d.pools).credible.filter((x) => !isCreditedTokenCheckPool(x)));
   const liq = totalLiquidity(pools);
   const biggest = biggestPool(pools);
   const deepListed = listed && liq !== null && liq >= DEEP_LISTED_USD;
 
   let liquidity: TrapDimension;
   if (d.pools.length === 0) liquidity = dim("liquidity", "Liquidity", "danger", "No pool found", "CoinGecko returned no trading pool.");
-  else if (liq === null || !biggest?.liquidityUsd) liquidity = dim("liquidity", "Liquidity", "unknown", "Depth unknown", "Pools returned without usable liquidity.");
+  else if (liq === null || !biggest?.liquidityUsd) liquidity = dim("liquidity", "Liquidity", "unknown", unverifiedUsd !== null ? "No credited depth" : "Depth unknown", unverifiedUsd !== null ? `CoinGecko reports ${usdShort(unverifiedUsd)}, but the other side is not a known or listed coin, so it is not counted as credited depth.` : "Pools returned without usable liquidity.");
   else {
     const share = (biggest.liquidityUsd / liq) * 100;
     const ratio = !listed && d.fdvUsd && liq < DEEP_LISTED_USD ? d.fdvUsd / liq : null;
@@ -77,7 +84,7 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
         : liq < LIQUIDITY_WARN_USD || (share >= ONE_POOL_WARN_PCT && liq < 500_000) || (ratio !== null && ratio >= FDV_LIQUIDITY_WARN_RATIO)
           ? "caution"
           : "good";
-    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of depth retained after the reserve filter`);
+    liquidity = dim("liquidity", "Liquidity", status, usdShort(liq), `Biggest credited pool ${usdShort(biggest.liquidityUsd)} · ${pctText(share)} of CoinGecko-reported credited depth`);
   }
 
   let holders: TrapDimension;
@@ -95,14 +102,25 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   let controls: TrapDimension;
   if (d.isHoneypot === "yes") controls = dim("controls", "Controls", "danger", "Possible honeypot", "CoinGecko flagged a possible honeypot.");
   else if (extensionDanger) controls = dim("controls", "Controls", "danger", extensionDanger.title, extensionDanger.detail);
-  else if (!listed && !isOfficialUsdc(d) && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
+  else if (!exactKnown && (d.mintAuthority === "yes" || d.freezeAuthority === "yes"))
     controls = dim("controls", "Controls", "danger", d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on" : "Freeze on", "Someone still holds a powerful control.");
-  else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint or freeze authority was not returned.");
-  else if (d.isHoneypot !== "no" && !officialUsdcHoneypotGap(d)) controls = dim("controls", "Controls", "unknown", "Honeypot unknown", "CoinGecko did not answer the honeypot check.");
+  else if (d.mintAuthority === null || d.freezeAuthority === null) controls = dim("controls", "Controls", "unknown", "Controls incomplete", "Mint and freeze controls could not be read from Solana.");
+  else if (d.isHoneypot !== "no" && !officialUsdcHoneypotGap(d)) {
+    // RPC authorities did read (the unread branch is above): show that fact
+    // beside the missing honeypot answer, still unknown, never green.
+    const facts = d.mintAuthority === "no" && d.freezeAuthority === "no" ? "Mint + freeze off" : d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Mint + freeze on" : d.mintAuthority === "yes" ? "Mint on, freeze off" : "Mint off, freeze on";
+    // Display only: CoinGecko-reported aggregates from the exact top credited
+    // pool can include wash trades, so sells never change status or verdict.
+    const sample = topCreditedPoolTrades(d);
+    const sells = sample && Number.isSafeInteger(sample.count) && Number.isSafeInteger(sample.buys) && Number.isSafeInteger(sample.sells) && sample.count > 0 && sample.buys >= 0 && sample.sells >= 0 && sample.buys + sample.sells === sample.count
+      ? ` CoinGecko reports ${sample.sells} sells in the latest ${sample.count} trades in the top credited pool. Past sells don't guarantee yours.`
+      : "";
+    controls = dim("controls", "Controls", "unknown", "Honeypot unknown", `${facts} on Solana. CoinGecko did not answer the honeypot check.${sells}`);
+  }
   else if (!d.mintCheck || d.mintCheck.unchecked.length)
     controls = dim("controls", "Controls", "unknown", "Extensions unchecked", d.mintCheck ? `Token-2022 extension not read: ${d.mintCheck.unchecked.join(", ")}.` : "The mint account could not be read, so Token-2022 extensions are unchecked.");
   else if (extensionWarn) controls = dim("controls", "Controls", "caution", extensionWarn.title, extensionWarn.detail);
-  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", isOfficialUsdc(d) ? `Official Circle USDC mint; ${d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Circle can mint and freeze" : d.freezeAuthority === "yes" ? "Circle can freeze" : "Circle can mint"}.${officialUsdcHoneypotGap(d) ? " CoinGecko's honeypot field is missing, not answered." : ""}` : "Listed token; mint or freeze authority remains on.");
+  else if (d.mintAuthority === "yes" || d.freezeAuthority === "yes") controls = dim("controls", "Controls", "info", "Issuer controls", isOfficialUsdc(d) ? `Official Circle USDC mint; ${d.mintAuthority === "yes" && d.freezeAuthority === "yes" ? "Circle can mint and freeze" : d.freezeAuthority === "yes" ? "Circle can freeze" : "Circle can mint"}.${officialUsdcHoneypotGap(d) ? " CoinGecko's honeypot field is missing, not answered." : ""}` : "Exact known mint; mint or freeze authority remains on.");
   else
     controls = dim(
       "controls",
@@ -117,10 +135,10 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   if (first === null) age = dim("age", "Age", "unknown", "Age unknown", "No pool creation time returned.");
   else {
     const ms = Math.max(0, now - first);
-    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of the oldest pool retained after the reserve filter.");
+    if (ms >= AGE_WARN_MS) age = dim("age", "Age", "good", ageText(ms), "Age of the oldest credited pool.");
     else if (deepListed) age = dim("age", "Age", "info", "Recent busy pools", "Top pools are activity-ranked, not age-ranked.");
-    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest pool retained after the reserve filter.");
-    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest pool retained after the reserve filter.");
+    else if (ms < AGE_DANGER_MS) age = dim("age", "Age", "danger", ageText(ms), "Brand-new oldest credited pool.");
+    else age = dim("age", "Age", "caution", ageText(ms), "Still a young oldest credited pool.");
   }
 
   const flow = buyersVsSellers(d);
@@ -130,9 +148,9 @@ export function trapMap(d: TokenCheckData, now = Date.now()): TrapDimension[] {
   const sells24 = sum(pools.map((p) => p.sells24h));
   const pressure24 = buys24 !== null && sells24 !== null && buys24 + sells24 >= MIN_TXNS_FOR_PRESSURE && sells24 > buys24 * 1.25;
   // The 24h headline is retained pools only; a latest-trades sample is a separate scope.
-  const tradingDetail = change !== null && change <= -50 ? "24h change in the biggest retained pool" : `24h across retained pools returned${flow?.source === "recent-trades" ? ` · sample: ${flow.sourceLabel}` : ""}`;
+  const tradingDetail = change !== null && change <= -50 ? "24h change in the biggest credited pool" : `24h across credited pools returned${flow?.source === "recent-trades" ? ` · sample: ${flow.sourceLabel}` : ""}`;
   let trading: TrapDimension;
-  if (vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", flow ? "A latest-trades sample exists, but no pool was retained, so it is not positive evidence." : "No recent trades or 24h activity returned.");
+  if (vol === null) trading = dim("trading", "Trading", "unknown", "Trading unknown", "No credited-pool trades or 24h activity returned.");
   else if ((vol !== null && vol < VOLUME_THIN_USD && pools.length > 0) || (!deepListed && (flow?.sellPressure || pressure24)) || (change !== null && change <= -50))
     trading = dim("trading", "Trading", "caution", vol !== null && vol < VOLUME_THIN_USD ? `${usdShort(vol)} in 24h` : change !== null && change <= -50 ? `Down ${pctText(Math.abs(change))} in 24h` : "Sell pressure", tradingDetail);
   else trading = dim("trading", "Trading", "good", `${usdShort(vol!)} in 24h`, tradingDetail);
@@ -151,34 +169,38 @@ export type FlowInsight = {
   buyUsd: number | null;
   sellUsd: number | null;
   volume24hUsd: number | null;
-  /** Retained-pool 24h counts, kept separate from any latest-trades sample above. */
+  /** Credited-pool 24h counts, kept separate from any latest-trades sample above. */
   buys24h: number | null;
   sells24h: number | null;
   sellPressure: boolean;
 };
 
 export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
-  const pools = crediblePoolSelection(d.pools).credible;
+  const pools = creditedPools(d.pools);
   const vol = sum(pools.map((p) => p.volume24hUsd));
-  // Counts are totals only when every retained pool reported them.
+  // Counts are totals only when every credited pool reported them.
   const buys24h = pools.length && pools.every((p) => p.buys24h !== null) ? sum(pools.map((p) => p.buys24h)) : null;
   const sells24h = pools.length && pools.every((p) => p.sells24h !== null) ? sum(pools.map((p) => p.sells24h)) : null;
-  if (d.trades && d.trades.count > 0) {
-    const dollars = d.trades.buyUsd + d.trades.sellUsd > 0;
+  // Exact top credited pool only: a token-wide or unbound sample falls through to
+  // credited-pool 24h counts, so unknown-pool wash buys cannot move the needle or
+  // hide credited sell pressure.
+  const trades = topCreditedPoolTrades(d);
+  if (trades && trades.count > 0) {
+    const dollars = trades.buyUsd + trades.sellUsd > 0;
     return {
       source: "recent-trades",
-      sourceLabel: `Latest ${d.trades.count} trades${d.trades.source === "pool" ? " in the top retained pool" : " across all pools"} (recent sample, not 24h)`,
-      buys: d.trades.buys,
-      sells: d.trades.sells,
-      buyWeight: dollars ? d.trades.buyUsd : d.trades.buys,
-      sellWeight: dollars ? d.trades.sellUsd : d.trades.sells,
+      sourceLabel: `Latest ${trades.count} trades in the top credited pool (recent sample, not 24h)`,
+      buys: trades.buys,
+      sells: trades.sells,
+      buyWeight: dollars ? trades.buyUsd : trades.buys,
+      sellWeight: dollars ? trades.sellUsd : trades.sells,
       weightLabel: dollars ? "dollars" : "trades",
-      buyUsd: d.trades.buyUsd,
-      sellUsd: d.trades.sellUsd,
+      buyUsd: trades.buyUsd,
+      sellUsd: trades.sellUsd,
       volume24hUsd: vol,
       buys24h,
       sells24h,
-      sellPressure: d.trades.count >= 20 && d.trades.sellUsd > d.trades.buyUsd * 2 && d.trades.sellUsd > 1_000,
+      sellPressure: trades.count >= 20 && trades.sellUsd > trades.buyUsd * 2 && trades.sellUsd > 1_000,
     };
   }
   const buys = buys24h;
@@ -186,7 +208,7 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
   if (buys === null || sells === null || buys + sells === 0) return null;
   return {
     source: "24h-pools",
-    sourceLabel: "24h counts across pools retained after the reserve filter",
+    sourceLabel: "24h counts across credited pools",
     buys,
     sells,
     buyWeight: buys,
@@ -201,17 +223,43 @@ export function buyersVsSellers(d: TokenCheckData): FlowInsight | null {
   };
 }
 
-export type PoolMapItem = { pool: TokenCheckPool; liquidityUsd: number; sharePct: number };
+/** A credited pool, with its share of credited depth only. */
+export type PoolMapItem = { pool: TokenCheckPool; liquidityUsd: number; sharePct: number; credited: true };
+/** A retained unverified pool. No share exists for it, by construction. */
+export type UnverifiedPoolMapItem = { pool: TokenCheckPool; liquidityUsd: number; sharePct: null; credited: false };
 
-export function poolMap(d: TokenCheckData, limit = 5): { items: PoolMapItem[]; totalUsd: number | null; biggestSharePct: number | null; knownPools: number; excludedPools: number } {
+/**
+ * Pool Map model. Shares, bars and the headline use a credited-only denominator:
+ * a $500K paper pool alone gets no items, no share and no full bar, and beside a
+ * credited pool it cannot shrink that pool's share. Unverified pools travel in
+ * their own list with `sharePct: null`, so the view can only show them separately
+ * as CoinGecko-reported and not counted. Reserves are CoinGecko-reported figures,
+ * not balances Token Check read on-chain.
+ */
+export function poolMap(d: TokenCheckData, limit = 5): {
+  items: PoolMapItem[];
+  unverifiedItems: UnverifiedPoolMapItem[];
+  creditedUsd: number | null;
+  unverifiedUsd: number | null;
+  biggestSharePct: number | null;
+  creditedPoolCount: number;
+  unverifiedPoolCount: number;
+  excludedPools: number;
+} {
   const selection = crediblePoolSelection(d.pools);
-  const known = selection.credible.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0).sort((a, b) => b.liquidityUsd! - a.liquidityUsd!);
-  const total = known.length ? known.reduce((a, p) => a + p.liquidityUsd!, 0) : null;
+  const usable = selection.credible.filter((p) => p.liquidityUsd !== null && Number.isFinite(p.liquidityUsd) && p.liquidityUsd > 0);
+  const byDepth = (a: TokenCheckPool, b: TokenCheckPool) => b.liquidityUsd! - a.liquidityUsd!;
+  const credited = usable.filter(isCreditedTokenCheckPool).sort(byDepth);
+  const unverified = usable.filter((p) => !isCreditedTokenCheckPool(p)).sort(byDepth);
+  const creditedUsd = credited.length ? credited.reduce((a, p) => a + p.liquidityUsd!, 0) : null;
   return {
-    items: total ? known.slice(0, limit).map((pool) => ({ pool, liquidityUsd: pool.liquidityUsd!, sharePct: (pool.liquidityUsd! / total) * 100 })) : [],
-    totalUsd: total,
-    biggestSharePct: total && known[0] ? (known[0].liquidityUsd! / total) * 100 : null,
-    knownPools: known.length,
+    items: creditedUsd ? credited.slice(0, limit).map((pool) => ({ pool, liquidityUsd: pool.liquidityUsd!, sharePct: (pool.liquidityUsd! / creditedUsd) * 100, credited: true as const })) : [],
+    unverifiedItems: unverified.slice(0, limit).map((pool) => ({ pool, liquidityUsd: pool.liquidityUsd!, sharePct: null, credited: false as const })),
+    creditedUsd,
+    unverifiedUsd: unverified.length ? unverified.reduce((a, p) => a + p.liquidityUsd!, 0) : null,
+    biggestSharePct: creditedUsd && credited[0] ? (credited[0].liquidityUsd! / creditedUsd) * 100 : null,
+    creditedPoolCount: credited.length,
+    unverifiedPoolCount: unverified.length,
     excludedPools: selection.excluded.length,
   };
 }
@@ -234,7 +282,7 @@ const INFRA_LABEL = /pool|exchange|raydium|orca|meteora|pump|jupiter|binance|coi
  */
 export function whaleInsight(d: TokenCheckData): WhaleInsight {
   const largest = d.topHolders?.length ? [...d.topHolders].sort((a, b) => b.pct - a.pct)[0] : null;
-  const biggest = biggestSimplePool(d.pools);
+  const biggest = biggestSimplePool(creditedPools(d.pools));
   let markedUsd: number | null = null;
   let estimate: WhaleInsight["estimate"] = null;
   let withheld: string | null = null;
@@ -252,5 +300,5 @@ export function whaleInsight(d: TokenCheckData): WhaleInsight {
 }
 
 export function tokenCheckInsights(d: TokenCheckData, now = Date.now()) {
-  return { dimensions: trapMap(d, now), coverage: tokenCheckCoverage(d), flow: buyersVsSellers(d), pools: poolMap(d), whale: whaleInsight(d), biggest: biggestPool(d.pools), exitPool: biggestSimplePool(d.pools) };
+  return { dimensions: trapMap(d, now), coverage: tokenCheckCoverage(d), flow: buyersVsSellers(d), pools: poolMap(d), whale: whaleInsight(d), biggest: biggestPool(creditedPools(d.pools)), exitPool: biggestSimplePool(creditedPools(d.pools)) };
 }

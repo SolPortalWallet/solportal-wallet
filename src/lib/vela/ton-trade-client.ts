@@ -31,7 +31,7 @@ import { formatPinnedUnits } from "@/lib/vela/ton-jetton-registry";
 import {
   DEDUST_FACTORY, DEDUST_JETTON_ATTACH_NANO, DEDUST_NATIVE_GAS_NANO, DEDUST_NATIVE_VAULT,
   DEDUST_TRADE_CAP_TON, STONFI_BUY_GAS_NANO, STONFI_JETTON_ATTACH_NANO,
-  assertDedustTradeCap, dedustMinimumOut, tradableJetton,
+  assertDedustTradeCap, dedustMinimumOut, marketSellOverCap, tradableJetton,
   type DedustDirection, type TradableJetton, type TradableJettonId,
 } from "@/lib/vela/mainnet-core";
 import {
@@ -98,6 +98,7 @@ export function checkedTradeQuote(raw: unknown, request: { jettonId: TradableJet
     amountIn: request.amountIn, amountOut: BigInt(q.amountOut), tradeFee: BigInt(q.tradeFee),
     reserveIn: BigInt(q.reserveIn), reserveOut: BigInt(q.reserveOut),
   });
+  if (marketSellOverCap(request.direction, BigInt(q.amountOut))) throw new Error("That quote didn't check out. Nothing was sent — try again.");
   if (!sanity || sanity.priceImpactBps !== q.priceImpactBps || sanity.inputReserveBps !== q.inputReserveBps)
     throw new Error("That quote didn't check out. Nothing was sent — try again.");
   return q;

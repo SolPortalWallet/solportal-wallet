@@ -6,10 +6,14 @@
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 import { TOKEN_2022_PROGRAM_ID, TOKEN_PROGRAM_ID, isOnCurve } from "@/lib/vela/pda";
+import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 
 export const XRAY_DISCLAIMER = "Read-only. A guide, not a security guarantee. Not financial advice.";
 export const XRAY_FEE_TX_LIMIT = 100;
 export const XRAY_SIGNATURE_LIMIT = 1000;
+
+
+export type { CloseBlocked };
 
 export type XrayTokenAccount = {
   pubkey: string;
@@ -22,6 +26,8 @@ export type XrayTokenAccount = {
   delegate: string | null;
   delegatedAmount: number;
   state: string | null;
+  /** Why the owner cannot close it (rent not reclaimable), or null. Absent on old cached rows. */
+  closeBlocked?: CloseBlocked | null;
 };
 
 export type XrayDelegate = {
@@ -42,7 +48,7 @@ export type XraySpam = {
   /** Actual lamports in the account, in SOL. Optional for reports cached before this field. */
   rentSol?: number;
 };
-export type XrayEmpty = { account: string; mint: string; symbol: string | null; rentSol: number };
+export type XrayEmpty = { account: string; mint: string; symbol: string | null; rentSol: number; closeBlocked?: CloseBlocked | null };
 
 export type XrayGrade = "A+" | "A" | "B" | "C" | "D" | "F";
 
@@ -135,6 +141,12 @@ export type XrayReport = {
   score: XrayScore | null;
   /** True when a time budget or cap cut part of the scan short; `notes` says what was skipped. */
   partial: boolean;
+  /**
+   * Grade-relevant checks that could not be finished (spam metadata/prices, Token-2022 issuer control).
+   * Either one blocks A+/"Spotless"/all-clear. Optional only for reports cached before this field; readers
+   * treat an absent or malformed value as unchecked. Stake/history cuts stay in `partial`/`notes`.
+   */
+  safetyUnchecked?: { spam: boolean; issuerControl: boolean };
   notes: string[];
   tokenAccounts: number;
   delegates: XrayDelegate[];
@@ -179,29 +191,133 @@ export function gradeFor(score: number): XrayGrade {
 }
 
 /**
- * "A+" (Spotless) only when all three checks are clear. A wallet that scores 95+ but still has a spam token or an
- * empty account is an "A": the page would otherwise say "Spotless" next to "1 of 3 checks need a look".
+ * "A+" (Spotless) only when every safety check was finished and clear. A wallet that scores 95+ but still has
+ * a spam token, an empty account, a Token-2022 permanent delegate, or an unchecked safety check is at most
+ * an "A": the page would otherwise say "Spotless" next to a named finding or an unknown.
  */
-export function capSpotless(grade: XrayGrade, issues: number): XrayGrade {
-  return grade === "A+" && issues > 0 ? "A" : grade;
+/** A count that can be trusted at a display boundary (lengths and signed counts, never coercions). */
+export function isXrayCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-/** Start at 100; −15 per active delegate (max −45), −2 per likely-spam token (max −20), −1 per empty account (max −10). Fees never deduct. */
-export function gradeWallet(counts: { delegates: number; spam: number; empty: number }): XrayScore {
-  const n = (v: number) => (Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+export function capSpotless(grade: XrayGrade, issues: number): XrayGrade {
+  return grade === "A+" && (!isXrayCount(issues) || issues > 0) ? "A" : grade;
+}
+
+/**
+ * The title shown for a grade. An "A" held below Spotless by an issuer control or an unfinished check
+ * says so, instead of "Clean Machine" next to the finding. Lower grades keep their title; the named
+ * finding and partial copy still ride beside it.
+ */
+export function xrayTitle(grade: XrayGrade, limits: { partial?: boolean; permanentDelegates?: number } = {}): string {
+  const partial =
+    limits.partial === true ||
+    (limits.partial !== undefined && typeof limits.partial !== "boolean") ||
+    (limits.permanentDelegates !== undefined && !isXrayCount(limits.permanentDelegates));
+  if ((grade === "A" || grade === "A+") && partial) return "Partly Checked";
+  if ((grade === "A" || grade === "A+") && isXrayCount(limits.permanentDelegates) && limits.permanentDelegates > 0) return "Issuer Control Found";
+  return GRADE_TITLES[grade] ?? "Partly Checked";
+}
+
+export const XRAY_PARTIAL_COPY = "Partly checked — some token details could not be read, so this is not an all-clear.";
+
+/** Plain, non-scary named finding for held Token-2022 permanent delegates; null when none were found. */
+export function permanentDelegateFinding(count: number): string | null {
+  if (!Number.isFinite(count) || count <= 0) return null;
+  const n = Math.floor(count);
+  return n === 1
+    ? "Issuer control found — one token lets its issuer move or burn that balance. This does not give them your whole wallet."
+    : `Issuer control found — ${n} tokens let their issuers move or burn those balances. This does not give them your whole wallet.`;
+}
+
+/**
+ * Permanent-delegate rows only when the whole recorded list has the current shape. Absent is not a proven
+ * zero (older reports never recorded the check), and one malformed row makes the list unknown rather than
+ * letting the surviving rows imply complete coverage.
+ */
+export function validPermanentDelegateRows(rows: unknown): XrayPermanentDelegate[] | null {
+  if (!Array.isArray(rows)) return null;
+  const out: XrayPermanentDelegate[] = [];
+  for (const raw of rows) {
+    const row = asRecord(raw);
+    const account = asString(row?.account);
+    const mint = asString(row?.mint);
+    const delegate = asString(row?.delegate);
+    if (!row || !account || !mint || !delegate || (row.symbol !== null && typeof row.symbol !== "string")) return null;
+    out.push({ account, mint, symbol: asString(row.symbol), delegate });
+  }
+  return out;
+}
+
+/** Distinct mints with a permanent delegate (duplicate accounts for one mint are one token). */
+export function permanentDelegateCount(rows: XrayPermanentDelegate[] | undefined): number {
+  return new Set((validPermanentDelegateRows(rows) ?? []).map((row) => row.mint)).size;
+}
+
+/**
+ * Whether a grade-relevant safety check is unfinished. This is the one reader for the page, card, Wrapped
+ * and share summary: a report from before `safetyUnchecked`, a malformed flag of any type, or absent /
+ * malformed permanent-delegate rows is unknown, however clean its old `partial` flag looked.
+ */
+export function xraySafetyUnchecked(
+  report: Pick<XrayReport, "partial" | "safetyUnchecked" | "permanentDelegates">,
+): { spam: boolean; issuerControl: boolean } {
+  const raw = asRecord(report);
+  const flags = asRecord(raw?.safetyUnchecked);
+  const valid = typeof raw?.partial === "boolean" && typeof flags?.spam === "boolean" && typeof flags?.issuerControl === "boolean";
+  const unchecked = valid ? { spam: flags.spam as boolean, issuerControl: flags.issuerControl as boolean } : { spam: true, issuerControl: true };
+  if (!validPermanentDelegateRows(raw?.permanentDelegates)) unchecked.issuerControl = true;
+  return unchecked;
+}
+
+export function xraySafetyPartial(report: Pick<XrayReport, "partial" | "safetyUnchecked" | "permanentDelegates">): boolean {
+  const unchecked = xraySafetyUnchecked(report);
+  return unchecked.spam || unchecked.issuerControl;
+}
+
+/**
+ * Start at 100; −15 per active delegate (max −45), −2 per likely-spam token (max −20), −1 per empty account
+ * (max −10). Fees never deduct. A permanent delegate or an unfinished safety check invents no deduction,
+ * but both are graded: either caps the result below A+/"Spotless", however clean the known counts are.
+ */
+export function gradeWallet(counts: {
+  delegates: number;
+  spam: number;
+  empty: number;
+  permanentDelegates?: number;
+  /** A grade-relevant safety check could not be finished; unknown stays unknown, never clean. */
+  partial?: boolean;
+}): XrayScore {
+  // A present-but-malformed count or flag is unknown, not zero/false. Absent optional facts keep the
+  // legacy grading used to verify old signed links; report/card boundaries require them before calling.
+  const unknown =
+    !isXrayCount(counts.delegates) ||
+    !isXrayCount(counts.spam) ||
+    !isXrayCount(counts.empty) ||
+    (counts.permanentDelegates !== undefined && !isXrayCount(counts.permanentDelegates)) ||
+    (counts.partial !== undefined && typeof counts.partial !== "boolean");
+  const n = (v: number | undefined) => (isXrayCount(v) ? v : 0);
+  const partial = unknown || counts.partial === true;
+  const permanentDelegates = n(counts.permanentDelegates);
   const delegates = Math.min(45, n(counts.delegates) * 15);
   const spam = Math.min(20, n(counts.spam) * 2);
   const empty = Math.min(10, n(counts.empty) * 1);
   const score = 100 - delegates - spam - empty;
-  const issues = [counts.delegates, counts.spam, counts.empty].filter((v) => n(v) > 0).length;
+  const issues =
+    [counts.delegates, counts.spam, counts.empty, permanentDelegates].filter((v) => n(v) > 0).length + (partial ? 1 : 0);
   const grade = capSpotless(gradeFor(score), issues);
-  return { score, grade, title: GRADE_TITLES[grade], deductions: { delegates, spam, empty } };
+  return { score, grade, title: xrayTitle(grade, { partial, permanentDelegates }), deductions: { delegates, spam, empty } };
 }
 
-/** Grade and title as shown next to "N of 3 checks need a look": never "Spotless" while any check is open. */
-export function displayScore(score: XrayScore, issues: number): XrayScore {
-  const grade = capSpotless(score.grade, issues);
-  return grade === score.grade ? score : { ...score, grade, title: GRADE_TITLES[grade] };
+/** Grade and title as shown next to the checks: never "Spotless" while any check is open or unfinished. */
+export function displayScore(score: XrayScore, issues: number, partial = false, permanentDelegates = 0): XrayScore {
+  const unknown = !isXrayCount(issues) || typeof partial !== "boolean" || !isXrayCount(permanentDelegates) || !(score.grade in GRADE_TITLES);
+  const checkedPartial = unknown || partial === true;
+  const pd = isXrayCount(permanentDelegates) ? permanentDelegates : 0;
+  const base = score.grade in GRADE_TITLES ? score.grade : "A";
+  const grade = capSpotless(base, (isXrayCount(issues) ? issues : 0) + (checkedPartial ? 1 : 0) + (pd > 0 ? 1 : 0));
+  const title = xrayTitle(grade, { partial: checkedPartial, permanentDelegates: pd });
+  return grade === score.grade && title === score.title ? score : { ...score, grade, title };
 }
 
 // ---------- parsing ----------
@@ -214,39 +330,73 @@ function rawToUi(raw: string, decimals: number): number {
   }
 }
 
-/** getTokenAccountsByOwner (jsonParsed) → one row per token account, keeping delegate info. */
-export function parseXrayTokenAccounts(rpc: unknown, program: "token" | "token-2022"): XrayTokenAccount[] {
+function parsedTokenAmount(value: unknown, expectedDecimals?: number): { raw: string; decimals: number; ui: number } | null {
+  const rec = asRecord(value);
+  if (!rec || typeof rec.amount !== "string" || !/^\d+$/.test(rec.amount)) return null;
+  if (!isXrayCount(rec.decimals) || rec.decimals > 255 || (expectedDecimals !== undefined && rec.decimals !== expectedDecimals)) return null;
+  const positive = BigInt(rec.amount) > 0n;
+  let ui: number;
+  if (rec.uiAmount === undefined || rec.uiAmount === null) {
+    ui = rawToUi(rec.amount, rec.decimals);
+    if (positive && (!Number.isFinite(ui) || ui <= 0)) ui = Number.MAX_VALUE;
+  } else if (typeof rec.uiAmount === "number" && Number.isFinite(rec.uiAmount) && rec.uiAmount >= 0 && (rec.uiAmount > 0) === positive) {
+    ui = rec.uiAmount;
+  } else return null;
+  return { raw: rec.amount, decimals: rec.decimals, ui };
+}
+
+/**
+ * getTokenAccountsByOwner (jsonParsed) → one row per token account, keeping delegate info. Null for any
+ * successful-looking answer that is not exactly that shape: dropping a malformed row, or reading a missing
+ * amount/delegate as zero, could erase the very account the grade is about. The loader retries, then
+ * returns an ungraded incomplete report.
+ */
+export function parseXrayTokenAccounts(rpc: unknown, program: "token" | "token-2022"): XrayTokenAccount[] | null {
+  const result = asRecord(asRecord(rpc)?.result);
+  if (!result || !Array.isArray(result.value)) return null;
   const rows: XrayTokenAccount[] = [];
-  const root = asRecord(rpc);
-  const list = asArray(asRecord(root?.result)?.value ?? root?.result);
-  for (const item of list) {
+  const seen = new Set<string>();
+  for (const item of result.value) {
     const rec = asRecord(item);
     const pubkey = asString(rec?.pubkey);
     const account = asRecord(rec?.account);
-    const info = asRecord(asRecord(asRecord(account?.data)?.parsed)?.info);
+    const parsed = asRecord(asRecord(account?.data)?.parsed);
+    const info = asRecord(parsed?.info);
     const mint = asString(info?.mint);
-    if (!pubkey || !info || !mint) continue;
-    const tokenAmount = asRecord(info.tokenAmount);
-    const decimals = asNumber(tokenAmount?.decimals) ?? 0;
-    const rawAmount = asString(tokenAmount?.amount) ?? "0";
-    const delegated = asRecord(info.delegatedAmount);
-    const delegatedRaw = asString(delegated?.amount) ?? "0";
+    const state = asString(info?.state);
+    if (!pubkey || seen.has(pubkey) || !account || !isXrayCount(account.lamports) || !parsed || !info || !mint || !state) return null;
+    if (parsed.type !== undefined && parsed.type !== "account") return null;
+    const expectedOwner = program === "token" ? TOKEN_PROGRAM_ID : TOKEN_2022_PROGRAM_ID;
+    if (account.owner !== undefined && account.owner !== expectedOwner) return null;
+    const tokenAmount = parsedTokenAmount(info.tokenAmount);
+    if (!tokenAmount) return null;
+    let delegate: string | null = null;
+    let delegatedAmount = 0;
+    if (info.delegate === undefined || info.delegate === null) {
+      if (info.delegatedAmount !== undefined && info.delegatedAmount !== null) return null;
+    } else {
+      delegate = asString(info.delegate);
+      const delegated = delegate ? parsedTokenAmount(info.delegatedAmount, tokenAmount.decimals) : null;
+      if (!delegate || !delegated) return null;
+      delegatedAmount = delegated.ui;
+    }
+    seen.add(pubkey);
     rows.push({
       pubkey,
       mint,
       program,
-      amount: asNumber(tokenAmount?.uiAmount) ?? rawToUi(rawAmount, decimals),
-      rawAmount,
-      decimals,
-      lamports: asNumber(account?.lamports) ?? 0,
-      delegate: asString(info.delegate),
-      delegatedAmount: asNumber(delegated?.uiAmount) ?? rawToUi(delegatedRaw, decimals),
-      state: asString(info.state),
+      amount: tokenAmount.ui,
+      rawAmount: tokenAmount.raw,
+      decimals: tokenAmount.decimals,
+      lamports: account.lamports,
+      delegate,
+      delegatedAmount,
+      state,
+      closeBlocked: closeBlockedFor(info),
     });
   }
   return rows;
 }
-
 function hasPositiveRaw(raw: string): boolean {
   try {
     return BigInt(raw) > 0n;
@@ -323,12 +473,14 @@ export function classifyAccounts(
         account: account.pubkey,
         mint: account.mint,
         symbol: info?.symbol ?? null,
-        rentSol: account.lamports > 0 ? account.lamports / 1e9 : 0,
+        // Can't-close rent is not reclaimable by the owner: never in the headline total.
+        rentSol: !account.closeBlocked && account.lamports > 0 ? account.lamports / 1e9 : 0,
+        closeBlocked: account.closeBlocked ?? null,
       });
       continue;
     }
     const reason = spamReason(info);
-    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason, ...(account.lamports > 0 ? { rentSol: account.lamports / 1e9 } : {}) });
+    if (reason) spam.push({ account: account.pubkey, mint: account.mint, symbol: info?.symbol ?? null, name: info?.name ?? null, reason, ...(!account.closeBlocked && account.lamports > 0 ? { rentSol: account.lamports / 1e9 } : {}) });
   }
   return { delegates, spam, empty };
 }
@@ -728,24 +880,41 @@ export function claimableTicketSol(rows: XrayUnstakeTicket[]): number {
 
 export type XrayPermanentDelegate = { account: string; mint: string; symbol: string | null; delegate: string };
 
-/** getMultipleAccounts (jsonParsed) on Token-2022 mints → mint → permanent delegate address. */
-export function parsePermanentDelegates(rpc: unknown, mints: string[]): Map<string, string> {
+/**
+ * getMultipleAccounts (jsonParsed) on Token-2022 mints → mint → permanent delegate address. Null unless
+ * every requested mint is answered in order with a parsed mint and a well-formed extension list: a missing
+ * account, a non-array list or a malformed permanentDelegate state is unchecked, never "no issuer control".
+ * An extension whose delegate is explicitly null carries no delegate and stays valid.
+ */
+export function parsePermanentDelegates(rpc: unknown, mints: string[]): Map<string, string> | null {
+  const result = asRecord(asRecord(rpc)?.result);
+  if (!result || !Array.isArray(result.value) || result.value.length !== mints.length) return null;
   const out = new Map<string, string>();
-  const list = asArray(asRecord(asRecord(rpc)?.result)?.value);
-  list.forEach((item, i) => {
+  for (const [i, item] of result.value.entries()) {
     const mint = mints[i];
-    const info = asRecord(asRecord(asRecord(asRecord(item)?.data)?.parsed)?.info);
-    if (!mint || !info) return;
-    for (const ext of asArray(info.extensions)) {
+    const account = asRecord(item);
+    const parsed = asRecord(asRecord(account?.data)?.parsed);
+    const info = asRecord(parsed?.info);
+    if (!mint || !account || !parsed || !info || !Array.isArray(info.extensions)) return null;
+    if (parsed.type !== undefined && parsed.type !== "mint") return null;
+    if (account.owner !== undefined && account.owner !== TOKEN_2022_PROGRAM_ID) return null;
+    const seen = new Set<string>();
+    for (const ext of info.extensions) {
       const rec = asRecord(ext);
-      if (asString(rec?.extension) !== "permanentDelegate") continue;
-      const delegate = asString(asRecord(rec?.state)?.delegate);
-      if (delegate) out.set(mint, delegate);
+      const name = asString(rec?.extension);
+      if (!rec || !name || /unparseable/i.test(name) || seen.has(name) || (rec.state !== undefined && rec.state !== null && !asRecord(rec.state))) return null;
+      seen.add(name);
+      if (name !== "permanentDelegate") continue;
+      const state = asRecord(rec.state);
+      if (!state || !("delegate" in state)) return null;
+      if (state.delegate === null) continue;
+      const delegate = asString(state.delegate);
+      if (!delegate) return null;
+      out.set(mint, delegate);
     }
-  });
+  }
   return out;
 }
-
 export function permanentDelegateRows(
   accounts: XrayTokenAccount[],
   delegates: Map<string, string>,

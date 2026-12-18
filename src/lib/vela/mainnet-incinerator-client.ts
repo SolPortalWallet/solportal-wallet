@@ -59,10 +59,11 @@ export type PreparedIncineration = {
   ok: boolean;
 };
 
-function failReason(summary: TxSummary): string {
+export function failReason(summary: TxSummary): string {
   if (summary.simulation.ok) return "";
   const logs = summary.simulation.logs.join(" ");
   if (/withheld/i.test(logs)) return "Token-2022 account holds withheld transfer fees and can't close";
+  if (/close authority|authority.*close|InvalidAuthority|OwnerMismatch/i.test(logs)) return "Close authority is another wallet, so this account can't close";
   if (/frozen/i.test(logs)) return "Account is frozen by its issuer";
   if (/non-native account can only be closed if its balance is zero|NonNativeHasBalance/i.test(logs)) return "Balance changed since the scan";
   return "Simulation failed for this account";

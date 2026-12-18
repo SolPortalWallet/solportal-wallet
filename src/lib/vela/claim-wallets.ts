@@ -7,12 +7,11 @@
  * asks a wallet to sign: the claim is signed in memory by the link's one-time key (claim-client.ts),
  * and the wallet is just the destination.
  *
- * When Phantom or Solflare isn't installed: desktop gets the official download page; a phone gets
- * the wallet's "browse" deep link, which reopens this claim page inside the wallet's in-app
- * browser. That deep link has to carry the full claim URL INCLUDING the secret fragment, so it is
- * built only when the user taps, from the secret the page holds in memory, and is never logged or
- * sent to SolPortal's servers. (It does hand the secret to that wallet's in-app browser, which is the
- * point: the claim then runs there.)
+ * When Phantom or Solflare isn't installed, the only outside link is the official download page.
+ * There is deliberately NO wallet "browse" deep link (audit A-M2, 2026-12-16): it URL-encoded the
+ * whole claim URL, bearer secret included, into a third-party URL path, and encoding is not
+ * encryption — an unintercepted link could land in third-party logs. The secret never rides in
+ * any third-party URL path or query; on a phone the receiver pastes their wallet address instead.
  */
 import { getWallets } from "@wallet-standard/app";
 import type { Wallet } from "@wallet-standard/base";
@@ -95,23 +94,6 @@ export async function disconnectQuietly(wallet: Wallet | null | undefined): Prom
   } catch {
     /* forgetting the address is enough */
   }
-}
-
-/** The full claim URL, secret fragment included. Build only on tap; never log or send it. */
-export function fullClaimUrl(origin: string, search: string, fragment: string): string {
-  const q = search && search !== "?" ? (search.startsWith("?") ? search : `?${search}`) : "";
-  return `${origin}/claim${q}#${fragment}`;
-}
-
-/**
- * "Open in wallet" deep links (mobile). Reopens the full claim URL inside the wallet's in-app browser.
- * Phantom: https://phantom.app/ul/browse/<url>?ref=<origin>
- * Solflare: https://solflare.com/ul/v1/browse/<url>?ref=<origin>
- */
-export function claimBrowseDeepLink(wallet: "Phantom" | "Solflare", claimUrl: string, origin: string): string {
-  const url = encodeURIComponent(claimUrl);
-  const ref = encodeURIComponent(origin);
-  return wallet === "Phantom" ? `https://phantom.app/ul/browse/${url}?ref=${ref}` : `https://solflare.com/ul/v1/browse/${url}?ref=${ref}`;
 }
 
 /** First 4 … last 4. */

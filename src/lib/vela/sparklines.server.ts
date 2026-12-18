@@ -40,6 +40,7 @@ import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.serve
  */
 
 const GECKO = "https://api.geckoterminal.com/api/v2/networks/solana";
+export const SOLANA_GECKO_BASE = GECKO;
 export const SOL_SPARK_TTL_MS = 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
 const POOL_TTL_MS = 60 * 60_000;
@@ -56,8 +57,8 @@ export type SolSparkDeps = {
   get: (url: string) => Promise<{ status: number; body: unknown; retryAfter?: string | null }>;
   now?: () => number;
   store?: SolSparkStore | null;
-  /** Reserve one upstream call; 0 = allowed, else ms until worth asking again. */
-  reserve?: (now: number) => Promise<number>;
+  /** Reserve one upstream call; 0 = allowed, else ms until worth asking again. Omitted = the real shared budget below, never free. */
+  reserve?: (now: number, ip?: string) => Promise<number>;
   sleep?: (ms: number) => Promise<void>;
 };
 /** retryMs > 0 means some wanted mints failed transiently and are worth asking again then. */
@@ -74,6 +75,9 @@ export function clearSolSparkCache(): void {
   poolCache.clear();
   inflight.clear();
   geckoCooldownUntil = 0;
+  // Same counter resets as clearTonSparkCache: the keys below are shared.
+  getRateStore().reset("gecko:ton-spark");
+  getRateStore().reset("upstream:geckoterminal"); getRateStore().reset("upstream:hour:geckoterminal"); getRateStore().reset("upstream:day:geckoterminal");
 }
 
 /** Redis is not trusted blind: a stored series must still clear the real-data floor on its own points. */
@@ -124,13 +128,25 @@ const sharedStore: SolSparkStore = {
  * One upstream chart call from the shared rate store. The minute/day keys are
  * the TON sparkline keys on purpose (legacy name, one GeckoTerminal free
  * tier): Solana and Telegram charts pace together under 30/minute instead of
- * each bursting to a 429. Public counters only.
+ * each bursting to a 429. The per-IP miss keys and limits are TON's exact
+ * ones too (TON_SPARK_IP_MISS_PER_MIN / _PER_DAY in ton-sparklines.server.ts,
+ * restated here so this route does not import the Telegram market module):
+ * one allowance across both surfaces, not a second one for switching, so a
+ * junk-mint script cannot take the shared minute or day. Only an upstream
+ * call reserves — memory/shared-store hits, remembered misses and joining
+ * an in-flight fetch never reach here and stay free. A cold 25-mint open
+ * already exceeded the shared 24/minute, so 18 misses lands most visible
+ * graphs and retryMs paces the rest, exactly as on TON.
  */
-async function reserveUpstream(now: number): Promise<number> {
+async function reserveUpstream(now: number, ip?: string): Promise<number> {
   const r = await getRateStore().consume(now, [
     { key: "gecko:ton-spark", limit: 24, windowMs: 60_000 },
     { key: "gecko:ton-spark:day", limit: 12_000, windowMs: 24 * 60 * 60_000 },
     ...upstreamBudgetOps("geckoterminal", 1),
+    ...(ip ? [
+      { key: `gecko:ton-spark:ip:${ip}`, limit: 18, windowMs: 60_000 },
+      { key: `gecko:ton-spark:day:ip:${ip}`, limit: 600, windowMs: 24 * 60 * 60_000 },
+    ] : []),
   ]);
   if (!r.ok) noteBudgetDenial("geckoterminal", now);
   return r.ok ? 0 : Math.max(1_000, r.retryAfterSec * 1000);
@@ -149,13 +165,13 @@ type GetResult = { ok: true; body: unknown } | { ok: false; transient: boolean; 
 type MintResult = { points: SparkPoint[]; transient: boolean; waitMs: number };
 
 /** GET with retry + backoff on 5xx/network only, never past `deadline`. 429 = hard stop + cooldown. */
-async function getJson(url: string, deadline: number, deps: SolSparkDeps): Promise<GetResult> {
+async function getJson(url: string, deadline: number, deps: SolSparkDeps, ip?: string): Promise<GetResult> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) {
     if (deadline - now() <= 300) return { ok: false, transient: true, waitMs: 5_000 };
     if (now() < geckoCooldownUntil) return { ok: false, transient: true, waitMs: geckoCooldownUntil - now() };
-    const wait = deps.reserve ? await deps.reserve(now()) : 0;
+    const wait = await (deps.reserve ?? reserveUpstream)(now(), ip);
     if (wait > 0) return { ok: false, transient: true, waitMs: wait };
     let retryAfter: string | null = null;
     try {
@@ -177,7 +193,22 @@ async function getJson(url: string, deadline: number, deps: SolSparkDeps): Promi
   return { ok: false, transient: true, waitMs: 5_000 };
 }
 
-async function fetchFresh(mints: string[], deps: SolSparkDeps): Promise<Map<string, MintResult>> {
+export type SolanaGeckoDeps = Partial<Pick<SolSparkDeps, "get" | "now" | "reserve" | "sleep">>;
+export type SolanaGeckoResult = GetResult;
+
+/**
+ * The coin-sheet chart's door to GeckoTerminal (2026-12-16): the same
+ * getJson as the row sparklines, so confirmation and candle calls spend
+ * the one shared chart budget (24/minute, 12,000/day, general ops,
+ * per-IP misses), reserve per attempt, retry 5xx/network only, and a 429
+ * hard-stops into this instance's one cooldown — never a twin allowance
+ * or a second cooldown a surface switch could walk around.
+ */
+export function getSolanaGeckoJson(url: string, deadline: number, deps: SolanaGeckoDeps = {}, ip?: string): Promise<GetResult> {
+  return getJson(url, deadline, { ...defaultDeps, ...deps, store: null }, ip);
+}
+
+async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Promise<Map<string, MintResult>> {
   const now = deps.now ?? Date.now;
   const deadline = now() + BUDGET_MS;
   const out = new Map<string, MintResult>();
@@ -201,7 +232,7 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps): Promise<Map<stri
     else missing.push(mint);
   }
   for (const group of chunk(missing, 30)) {
-    const res = await getJson(`${GECKO}/tokens/multi/${group.map(encodeURIComponent).join(",")}?include=top_pools`, deadline, deps);
+    const res = await getJson(`${GECKO}/tokens/multi/${group.map(encodeURIComponent).join(",")}?include=top_pools`, deadline, deps, ip);
     if (!res.ok) {
       for (const mint of group) settle(mint, { points: [], transient: res.transient, waitMs: res.waitMs });
       continue;
@@ -224,6 +255,7 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps): Promise<Map<stri
       `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
       deadline,
       deps,
+      ip,
     );
     if (!res.ok) return settle(mint, { points: [], transient: res.transient, waitMs: res.waitMs });
     const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
@@ -234,8 +266,8 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps): Promise<Map<stri
   return out;
 }
 
-/** 24h series per mint that has one, plus when transient blanks are worth re-asking. */
-export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps = defaultDeps): Promise<SolSparkResult> {
+/** 24h series per mint that has one, plus when transient blanks are worth re-asking. `ip` is the route's normalized client IP, charged only for upstream misses (see reserveUpstream); omitted only by internal/test callers, as on TON. */
+export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps = defaultDeps, ip?: string): Promise<SolSparkResult> {
   const now = deps.now ?? Date.now;
   const sparks: Record<string, SparkPoint[]> = {};
   let retryMs = 0;
@@ -266,7 +298,7 @@ export async function loadSparklinesDetailed(mints: string[], deps: SolSparkDeps
     });
   }
   if (todo.length) {
-    const batch = fetchFresh(todo, deps);
+    const batch = fetchFresh(todo, deps, ip);
     for (const mint of todo) {
       const one = batch.then((found) => found.get(mint) ?? { points: [], transient: true, waitMs: 5_000 }).catch(() => ({ points: [], transient: true, waitMs: 5_000 }));
       inflight.set(mint, one);

@@ -4,9 +4,16 @@ A Solana wallet with cleanup built in. The **Incinerator** finds dust, dead toke
 
 Live on Solana mainnet (beta): https://app.solportalwallet.com (installable PWA, add it to your home screen). The marketing site is https://solportalwallet.com. The Vercel alias https://solportal-wallet.vercel.app still works.
 
+## Judge quick start (no wallet, no key)
+
+- **Token Check:** https://app.solportalwallet.com/token-check
+- **Survival Radar:** https://app.solportalwallet.com/survival-radar
+
+The live versions need no wallet, key, or funds. Running locally is optional: Token Check works with a free CoinGecko Demo key, while local Survival Radar needs an Analyst-or-above CoinGecko key or shows a clean unavailable state. Setup is below.
+
 ## What's live
 
-**Mainnet (beta):** a self-custody Solana wallet. Mainnet keys are encrypted on the device and are never sent to SolPortal. Real Jupiter swaps (0.85% platform fee), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), Wallet X-ray. SOL to GRAM (TON) swaps via Instaswap are implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set (see below); this repo does not state whether any given deployment has it set. During the beta, each send is capped at 1 SOL, each in-app swap at 2 SOL, and each site approval or stake at 0.5 SOL (`MAINNET_SEND_CAP_SOL` and `MAINNET_DAPP_CAP_SOL` in `extension/src/shared/networks.ts`, `MAINNET_SWAP_CAP_SOL` in `src/lib/vela/mainnet-core.ts`).
+**Mainnet (beta):** a self-custody Solana wallet. Mainnet keys are encrypted on the device and are never sent to SolPortal. Real Jupiter swaps (typically 0.85% platform fee on regular SOL/USDC/USDT swaps), sends (no SolPortal fee), staking, the Incinerator (2% of reclaimed rent), Wallet X-ray. SOL to GRAM (TON) swaps via Instaswap are implemented, deployment-configured, unavailable until `INSTASWAP_AFFILIATE_ID` is set (see below); this repo does not state whether any given deployment has it set. During the beta, each send is capped at 1 SOL, each in-app swap at 2 SOL, and each site approval or stake at 0.5 SOL (`MAINNET_SEND_CAP_SOL` and `MAINNET_DAPP_CAP_SOL` in `extension/src/shared/networks.ts`, `MAINNET_SWAP_CAP_SOL` in `src/lib/vela/mainnet-core.ts`).
 
 On a device with a Mainnet wallet, the Playground is tucked behind Practice mode (`src/lib/vela/network.ts`), so the everyday UI is Mainnet.
 
@@ -205,7 +212,7 @@ Stop the server with Ctrl+C.
 The app keeps mainnet and sandbox wallet state in the browser (`localStorage`; mainnet secrets encrypted, see SECURITY.md). The devnet keypair is in memory only and is never stored. Fixed demo prices are used if live market data cannot be fetched. See [`.env.example`](.env.example) for optional variables:
 
 - `HELIUS_API_KEY` — server-only (never `VITE_`). Enables live USD prices, token logos, 24h change, live swap quotes, staking data (epoch, native stake accounts), and the read-only "Watch an address" view (paste any public Solana address; no keys, nothing is signed or broadcast). Leave unset to fall back to demo prices and fallback APYs. Also powers `/api/rpc`, the Solana mainnet JSON-RPC proxy the browser extension uses (allowlisted methods, batches up to 10, ~100 KB bodies, ~60 req/min per IP, CORS for extension origins and the app); without the key it answers HTTP 503 "RPC not configured".
-- `VITE_FEE_WALLET_ADDRESS` / `FEE_WALLET_ADDRESS` — public fee-collection wallet (not a secret). Defaults to `GD5z4HJRrG6MTwrtceeu3W7mtHwZp7vBtQGkCHJrjJ2c`. Swap quotes show this wallet and its associated token accounts as the Jupiter fee recipient. On mainnet, 0.85% of each swap is sent here.
+- `VITE_FEE_WALLET_ADDRESS` / `FEE_WALLET_ADDRESS` — public fee-collection wallet (not a secret). Defaults to `GD5z4HJRrG6MTwrtceeu3W7mtHwZp7vBtQGkCHJrjJ2c`. Swap quotes show this wallet and its associated token accounts as the Jupiter fee recipient. On mainnet, the platform fee (typically 0.85% on regular SOL/USDC/USDT swaps) is sent here.
 - `VITE_INCINERATOR_FEE_BPS` / `INCINERATOR_FEE_BPS` — optional fee on incinerator reclaimed SOL, in basis points. Defaults to `200` (2%). Shown clearly on the review sheet. On mainnet, this fee is taken in the same transaction.
 - `DATABASE_URL` — optional, only used by the template's unused database helper. Leave it unset locally.
 - `KV_REST_API_URL` / `KV_REST_API_TOKEN` (primary), or `UPSTASH_REDIS_REST_URL` / `UPSTASH_REDIS_REST_TOKEN` (fallback) — optional. When either write pair is set, rate limits on `/api/rpc`, `/api/xray`, `/api/frame-check`, `/api/swap-build`, `/api/support` and `/api/devnet-faucet` are stored in Upstash Redis and shared across Vercel instances (internal review L1). The Vercel Marketplace integration injects the KV_ pair (plus `KV_REST_API_READ_ONLY_TOKEN`, `KV_URL`, and `REDIS_URL`, which this app does not use for rate limits). Leave both write pairs unset and limits are per-instance memory only (local dev and preview; production logs a warning). When Redis is configured but unreachable, errors, or takes longer than 300ms, requests are denied by default (fail closed, `redis-unavailable`, answered as 429 by callers) rather than falling back to per-instance limits. `RATE_STORE_FAIL_OPEN=1` opts into the memory fallback only outside production; production ignores it and always stays fail-closed (`src/lib/rate-store.ts`).

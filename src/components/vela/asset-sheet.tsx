@@ -1,9 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Globe, MessageCircle, Send as SendIcon, Wallet } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ArrowDownLeft, ArrowLeftRight, ArrowUpRight, ChevronRight, Globe, MessageCircle, Send as SendIcon, ShieldCheck, Wallet } from "lucide-react";
 import type { TokenLinks } from "@/lib/vela/social";
 import { Area, AreaChart, ReferenceDot, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { exactAmountDisplay, formatAmt, formatChangePct, formatUsd } from "@/lib/vela/format";
+import { exploreTokenCheckHref } from "@/lib/vela/explore-presentation";
 import { buyCoin } from "@/lib/vela/open-coin";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useVela, type AssetSheetToken } from "@/lib/vela/store";
@@ -15,7 +16,6 @@ type Point = { t: number; p: number };
 
 const RANGES: Range[] = ["1H", "1D", "1W", "1M", "1Y"];
 const POLL_MS = 5_000;
-const MAX_LIVE_POINTS = 240;
 
 /** Price with enough precision for micro-caps ($0.0000221) and normal coins ($142.37). */
 function formatPrice(value: number): string {
@@ -45,6 +45,8 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
   const openSwap = useVela((state) => state.openSwap);
   const setMore = useVela((state) => state.setMore);
   const net = useWalletNetwork();
+  // Plain anchor only: zero Token Check requests until the tap; invalid mint renders no row.
+  const tokenCheckHref = exploreTokenCheckHref(token.mint);
   // On Mainnet, Send / Receive open the Mainnet Wallet (real SOL), never the simulated sheets.
   function sendOrReceive(kind: "send" | "receive") {
     if (!viewOnly && net.network === "mainnet" && net.mainnetAddress) {
@@ -56,8 +58,7 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
   }
 
   const [range, setRange] = useState<Range>("1D");
-  const [history, setHistory] = useState<Point[]>([]);
-  const [live, setLive] = useState<Point[]>(() => (token.priceUsd ? [{ t: Date.now(), p: token.priceUsd }] : []));
+  const [history, setHistory] = useState<{ loaded: boolean; points: Point[] }>({ loaded: false, points: [] });
   const [change24h, setChange24h] = useState<number | null>(token.change24hPct ?? null);
   const [isLive, setIsLive] = useState(false);
   const [flash, setFlash] = useState<"up" | "down" | null>(null);
@@ -73,14 +74,20 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
     return () => controller.abort();
   }, [token.mint]);
 
-  // Chart history for the selected range.
+  // Chart history for the selected range, and only that history: live
+  // ticks below update the header price, never the series, so seconds of
+  // polling can never stretch under a 1D label (Joe, 2026-12-16).
   useEffect(() => {
     const controller = new AbortController();
-    setHistory([]);
+    setHistory({ loaded: false, points: [] });
     void fetch(`/api/history?mint=${encodeURIComponent(token.mint)}&range=${range}`, { signal: controller.signal })
       .then((res) => (res.ok ? res.json() : { points: [] }))
-      .then((body: { points?: Point[] }) => setHistory(Array.isArray(body.points) ? body.points : []))
-      .catch(() => {});
+      .then((body: { points?: Point[] }) => {
+        if (!controller.signal.aborted) setHistory({ loaded: true, points: Array.isArray(body.points) ? body.points : [] });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setHistory({ loaded: true, points: [] });
+      });
     return () => controller.abort();
   }, [token.mint, range]);
 
@@ -102,7 +109,6 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
         lastPrice.current = price;
         setChange24h(body.change24hPct);
         setIsLive(true);
-        setLive((points) => [...points, { t: Date.now(), p: price }].slice(-MAX_LIVE_POINTS));
       } catch {
         if (!stopped) setIsLive(false);
       }
@@ -115,12 +121,7 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
     };
   }, [token.mint]);
 
-  const series = useMemo(() => {
-    const lastHistoryT = history.length ? history[history.length - 1]!.t : 0;
-    const merged = [...history, ...live.filter((point) => point.t > lastHistoryT)];
-    // With no history (rate-limited or brand-new coin) the live ticks alone draw the chart.
-    return merged.length ? merged : live;
-  }, [history, live]);
+  const series = history.points;
 
   const price = lastPrice.current ?? token.priceUsd ?? null;
   const { whole, frac } = price !== null ? splitPrice(price) : { whole: "—", frac: "" };
@@ -186,10 +187,10 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
       </div>
 
       <div className="relative mt-5 h-56">
-        {hi !== null ? (
+        {series.length > 1 && hi !== null ? (
           <p className="absolute top-0 left-0 z-10 font-mono text-xs text-muted">${formatPrice(hi)}</p>
         ) : null}
-        {lo !== null ? (
+        {series.length > 1 && lo !== null ? (
           <p className="absolute bottom-0 left-0 z-10 font-mono text-xs text-muted">${formatPrice(lo)}</p>
         ) : null}
         {series.length > 1 ? (
@@ -227,7 +228,7 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
             </AreaChart>
           </ResponsiveContainer>
         ) : (
-          <div className="grid h-full place-items-center text-sm text-muted">Loading chart…</div>
+          <div className="grid h-full place-items-center text-sm text-muted">{history.loaded ? "Chart unavailable" : "Loading chart…"}</div>
         )}
       </div>
 
@@ -265,6 +266,15 @@ export function AssetSheet({ token, amount, amountText, viewOnly }: { token: Ass
         </div>
       ) : null}
       {viewOnly ? <p className="mt-2 text-center text-xs text-muted">Watch only · actions use your sandbox wallet</p> : null}
+
+      {tokenCheckHref ? (
+        <a href={tokenCheckHref} aria-label={`Check this coin, exact mint ${token.mint}`} className="mt-4 flex h-12 w-full items-center gap-3 rounded-card border border-[#e0b86a]/35 bg-surface-2 px-3">
+          <span className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/40 text-[#e0b86a]"><ShieldCheck className="size-4" aria-hidden /></span>
+          <span className="min-w-0 flex-1 truncate font-semibold">Check this coin</span>
+          <span className="shrink-0 text-xs text-muted">Exact mint</span>
+          <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+        </a>
+      ) : null}
 
       <div className="mt-5 grid grid-cols-4 gap-2">
         <Action icon={<Wallet className="size-5" />} label="Buy" primary onClick={() => buyCoin({ ...token, priceUsd: price })} />

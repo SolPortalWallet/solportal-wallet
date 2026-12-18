@@ -250,6 +250,7 @@ function ConfirmSheet({
         subline={`Reclaimed ${formatSol(p.reclaimLamports)} SOL · ${all.length} account${all.length === 1 ? "" : "s"} closed`}
         signatures={run.sigs}
         showChannel
+        dragonFire
         onClose={onFinished}
       />
     );

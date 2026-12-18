@@ -12,19 +12,29 @@ import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { getRateStore } from "@/lib/rate-store";
 import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server";
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
+import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { validateTonAddress } from "@/lib/vela/xchain";
 import { clientIp } from "@/lib/vela/xchain.server";
 import { base64ToHex, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { pinnedJetton, type PinnedJetton } from "@/lib/vela/ton-jetton-registry";
 import { derivePinnedJettonWallet } from "@/lib/vela/ton-usdt-wallet";
 import { tradableJetton } from "@/lib/vela/mainnet-core";
-import { readGramStaking } from "@/lib/vela/gram-staking.server";
+import { codeHashOf, readGramStaking } from "@/lib/vela/gram-staking.server";
 import { TELEGRAM_CONNECT_MAX_AGE_SEC, verifyTelegramLaunchData } from "@/lib/telegram/verify-init-data.server";
 import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete, type TonAccountState, type TonBroadcastOutcome, type TonLandedTx } from "@/lib/vela/ton-send";
 
 const TIMEOUT_MS = 8_000;
 const NO_STORE = { "cache-control": "no-store" } as const;
 const B64 = /^[A-Za-z0-9+/]+={0,2}$/;
+/** The route's long-standing character cap, unchanged: it decides what is accepted. */
+export const TON_SEND_MAX_BODY_CHARS = 16_384;
+/**
+ * Streamed byte bound in front of it. UTF-8 takes at most 3 bytes per UTF-16
+ * code unit, so 3x the character cap can never refuse a body the character
+ * cap would have accepted — signing payloads included — while an oversized
+ * request is cancelled mid-stream instead of buffered whole first.
+ */
+export const TON_SEND_MAX_BODY_BYTES = TON_SEND_MAX_BODY_CHARS * 3;
 export type Deps = { fetch?: typeof fetch; now?: number; env?: NodeJS.Dict<string>; sleep?: (ms: number) => Promise<void> };
 
 async function toncenter(deps: Deps, path: string, body?: unknown, version = "v2"): Promise<{ status: number; json: unknown } | null> {
@@ -52,7 +62,9 @@ export function parseTonState(v: unknown): TonAccountState | null {
 const nano = (v: unknown) => (typeof v === "string" && /^\d{1,40}$/.test(v) ? v : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : null);
 
 async function account(deps: Deps, address: string) {
-  const r = result(await toncenter(deps, `getAddressInformation?address=${encodeURIComponent(address)}`));
+  const answer = await toncenter(deps, `getAddressInformation?address=${encodeURIComponent(address)}`);
+  if (!answer || answer.status < 200 || answer.status >= 300) return null; // a non-2xx is no account, whatever its body claims
+  const r = result(answer);
   if (!r) return null;
   const state = parseTonState(r.state);
   const balanceNano = nano(r.balance);
@@ -62,6 +74,10 @@ async function account(deps: Deps, address: string) {
     state, balanceNano,
     lastLt: typeof lt === "string" && /^\d{1,30}$/.test(lt) ? lt : "0",
     syncUtime: typeof r.sync_utime === "number" && Number.isSafeInteger(r.sync_utime) ? r.sync_utime : null,
+    // Internal only, bounded like every other code read: the pinned jetton
+    // wallet check below hashes it, and no handler answer may carry it
+    // (the state answer names its fields explicitly, never spreads this).
+    code: typeof r.code === "string" && r.code.length > 0 && r.code.length <= 131_072 ? r.code : null,
   };
 }
 async function seqnoOf(deps: Deps, address: string, state: TonAccountState): Promise<number | null> {
@@ -160,8 +176,15 @@ export function broadcastOutcome(r: { status: number; json: unknown } | null): T
  * An entry without a pinned local derivation is refused outright — adding one to
  * the registry means proving its code/layout the same way first.
  * Uninitialized is the only proven zero; frozen or any malformed answer is unavailable.
- * An active wallet's get_wallet_data must name this owner and the pinned master before
- * its balance is trusted.
+ * An active wallet's deployed code cell — already in the account answer, so
+ * zero extra calls — must hash locally to the pinned wallet code hash before
+ * get_wallet_data is even asked (2026-12-16 capture proved Toncenter returns
+ * the unresolved library-reference cell for the library coins and the ordinary
+ * pinned cell for the rest, one deployed wallet per coin). A mismatch, missing
+ * or junk code is unavailable, deliberately NOT a named code change: this read
+ * also serves balances and the USDT send, and a throw-shaped refusal here
+ * could reach post-broadcast polling. Then get_wallet_data must name this
+ * owner and the pinned master before its balance is trusted.
  */
 export type UsdtWallet = { jettonWallet: string; units: string; deployed: boolean };
 type StackEntry = { type?: unknown; value?: unknown };
@@ -191,9 +214,10 @@ export async function readPinnedJettonWallet(deps: Deps, entry: PinnedJetton, ow
   const named = derived?.length === 1 ? cellAddress(derived[0]) : null;
   if (!named || tonAddressIdentity(named) !== tonAddressIdentity(local)) return null;
   const jettonWallet = local;
-  const state = (await account(deps, jettonWallet))?.state;
-  if (state === "uninitialized") return { jettonWallet, units: "0", deployed: false };
-  if (state !== "active") return null; // frozen/unknown is unavailable, never zero
+  const wallet = await account(deps, jettonWallet);
+  if (wallet?.state === "uninitialized") return { jettonWallet, units: "0", deployed: false }; // no code exists to check
+  if (wallet?.state !== "active") return null; // frozen/unknown is unavailable, never zero
+  if (codeHashOf(ton, wallet.code) !== pins.walletCodeHash) return null; // changed/missing/junk code: no wallet data
   const data = await runGet(deps, jettonWallet, "get_wallet_data", []);
   if (!data || data.length < 3) return null;
   const num = data[0];
@@ -216,8 +240,10 @@ export async function readUsdtWallet(deps: Deps, owner: string): Promise<UsdtWal
 export async function handleTonSend(request: Request, deps: Deps = {}): Promise<Response> {
   const json = (body: unknown, status = 200) => Response.json(body, { status, headers: NO_STORE });
   if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
-  const text = await request.text().catch(() => "");
-  if (text.length > 16_384) return json({ error: "Too large." }, 413);
+  const read = await readBoundedBody(request, TON_SEND_MAX_BODY_BYTES);
+  if (!read.ok && read.reason === "too-large") return json({ error: "Too large." }, 413);
+  const text = read.ok ? read.text : "";
+  if (text.length > TON_SEND_MAX_BODY_CHARS) return json({ error: "Too large." }, 413);
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return json({ error: "Bad request." }, 400); }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return json({ error: "Bad request." }, 400);
@@ -338,7 +364,8 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
       destinationState = (await account(readDeps, destination))?.state ?? null;
       if (!destinationState) return json({ error: "Couldn't check the destination. Nothing was sent." }, 502);
     }
-    return json({ ...own, seqno, destinationState });
+    // Named fields only: own.code is internal and must never ride an answer.
+    return json({ state: own.state, balanceNano: own.balanceNano, lastLt: own.lastLt, syncUtime: own.syncUtime, seqno, destinationState });
   }
   if (b.action === "fee" && address && feeBody) {
     const r = result(await toncenter(deps, "estimateFee", {

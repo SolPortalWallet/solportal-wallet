@@ -4,13 +4,14 @@
 import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { cleanBlocklist } from "./blocklist-clean.mjs";
 
 const origin = process.argv[2] ?? "https://app.solportalwallet.com";
 const res = await fetch(`${origin}/api/domain-blocklist`);
 if (!res.ok) throw new Error(`blocklist download failed: HTTP ${res.status}`);
 const { hosts } = await res.json();
-if (!Array.isArray(hosts) || hosts.length < 100 || hosts.length > 50_000) throw new Error(`unexpected blocklist size: ${hosts?.length}`);
-const clean = [...new Set(hosts.filter((h) => typeof h === "string" && h.length > 0 && h.length <= 253).map((h) => h.toLowerCase()))].sort();
+// Size floor is on the CLEANED list: junk padding must never shrink the shipped snapshot.
+const clean = cleanBlocklist(hosts);
 const date = new Date().toISOString().slice(0, 10);
 const out = resolve(dirname(fileURLToPath(import.meta.url)), "../src/shared/blocklist-snapshot.ts");
 writeFileSync(

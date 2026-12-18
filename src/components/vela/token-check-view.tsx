@@ -23,7 +23,7 @@ const CHECKS = [
   { icon: Droplets, title: "Liquidity", art: "/token-check-art/check-liquidity.svg", body: "Where the depth sits, and a rough estimate of what a $50–$5,000 holding might get back before fees." },
   { icon: Users, title: "Holders", art: "/token-check-art/check-holders.svg", body: "How much of the supply the 10 biggest wallets own." },
   { icon: KeyRound, title: "Controls", art: "/token-check-art/check-controls.svg", body: "Mint and freeze authority, CoinGecko's reported honeypot field (missing stays unknown), and the mint account itself — including Token-2022 extensions." },
-  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest pool retained after the reserve filter is." },
+  { icon: Hourglass, title: "Age", art: "/token-check-art/check-age.svg", body: "How new the oldest credited pool is — a known or listed coin on the other side." },
   { icon: Activity, title: "Trading", art: "/token-check-art/check-trading.svg", body: "Recent buys, sells and 24h activity — including whether more people are selling than buying." },
 ];
 
@@ -136,7 +136,7 @@ function ScannerBar({ slim = false, input, loading, onInput, onSubmit, onPaste }
           autoComplete="off"
           autoCapitalize="off"
           spellCheck={false}
-          className={`w-full min-w-0 rounded-2xl border border-transparent bg-black/40 pl-12 font-mono text-[15px] placeholder:font-sans placeholder:text-muted/80 focus:border-accent/60 focus:outline-none ${
+          className={`w-full min-w-0 rounded-2xl border border-transparent bg-black/40 pl-12 font-mono text-base placeholder:font-sans placeholder:text-muted/80 focus:border-accent/60 focus:outline-none ${
             slim ? "h-12 pr-12" : "h-14 pr-24"
           }`}
         />
@@ -205,7 +205,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
   );
 
   return (
-    <div className="app-frame tc-type min-h-dvh overflow-x-hidden text-fg">
+    <div className="app-frame tc-type min-h-dvh overflow-x-clip text-fg">
       <div className="app-atmosphere" aria-hidden="true">
         <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
         <div className="app-atmosphere__orb app-atmosphere__orb--amber" />

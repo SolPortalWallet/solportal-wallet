@@ -53,7 +53,17 @@ export const MAINNET_SEND_CAP_SOL = 1;
  */
 export const MAINNET_BETA_CAP_SOL = MAINNET_DAPP_CAP_SOL;
 /** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
-export const TERMS_VERSION = "2026-12-01";
+export const TERMS_VERSION = "2026-12-16.1";
+/** Mainnet needs the current Terms, including for a wallet already left on mainnet. Devnet never prompts. */
+export function mainnetTermsPrompt(network: Network, acceptedCurrent: boolean): boolean {
+  return network === "mainnet" && !acceptedCurrent;
+}
+export const MAINNET_TERMS_REFUSAL =
+  "Open SolPortal and accept the current Terms of Service first. Nothing was connected or signed.";
+/** Background choke point: only the exact current version passes on mainnet; devnet is untouched. */
+export function mainnetTermsRefusal(network: Network, ack: unknown): string | null {
+  return network === "mainnet" && ack !== TERMS_VERSION ? MAINNET_TERMS_REFUSAL : null;
+}
 export const TERMS_URL = "https://app.solportalwallet.com/terms.html";
 export const PRIVACY_URL = "https://app.solportalwallet.com/privacy.html";
 export const APP_URL = "https://app.solportalwallet.com";

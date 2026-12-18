@@ -125,7 +125,7 @@ describe("readUsdtWallet", () => {
     return (async (url: string, init?: { body?: string }) => {
       const json = (v: unknown) => ({ status: 200, json: async () => v });
       if (String(url).includes("getAddressInformation"))
-        return json({ ok: true, result: { state, balance: "0", last_transaction_id: { lt: "0" }, sync_utime: 1 } });
+        return json({ ok: true, result: { state, balance: "0", last_transaction_id: { lt: "0" }, sync_utime: 1, code: Buffer.from(USDT_WALLET_CODE_HEX, "hex").toString("base64") } });
       const body = JSON.parse(init?.body ?? "{}") as { method: string; address: string };
       if (body.method === "get_wallet_address") {
         assert.equal(body.address, USDT_MASTER); // pinned master only

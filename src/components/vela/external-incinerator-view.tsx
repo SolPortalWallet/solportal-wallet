@@ -50,6 +50,8 @@ import { GhostButton, PrimaryButton, TokenMark } from "@/components/vela/ui";
 import { MainnetBanner } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
 
 const LOGO_SRC = "/icons/icon-512.png";
 const GOLD = "#e0b86a";
@@ -110,6 +112,7 @@ export function ExternalIncineratorView() {
   const [connected, setConnected] = useState<ConnectedWallet | null>(null);
   const [connecting, setConnecting] = useState<string | null>(null);
   const [connectError, setConnectError] = useState<string | null>(null);
+  const terms = useExternalTerms();
 
   useEffect(() => {
     const off = watchWallets(setWallets);
@@ -149,16 +152,18 @@ export function ExternalIncineratorView() {
   }, [connected]);
 
   // /burn?connect=phantom|solflare (from X-ray): connect that wallet as soon as it shows up, once.
+  // Terms first: while the ack is unread or not current this effect does nothing and does
+  // not spend the one try, so Agree resumes the same auto-connect exactly once.
   const autoTried = useRef(false);
   useEffect(() => {
-    if (autoTried.current || connected || !wallets?.length) return;
+    if (terms.acked !== true || autoTried.current || connected || !wallets?.length) return;
     const want = new URLSearchParams(window.location.search).get("connect")?.toLowerCase();
     if (!want) return;
     const match = wallets.find((w) => w.name.toLowerCase().includes(want));
     if (!match) return;
     autoTried.current = true;
     void connect(match);
-  }, [wallets, connected]);
+  }, [wallets, connected, terms.acked]);
 
   async function connect(w: DetectedWallet) {
     setConnectError(null);
@@ -178,7 +183,7 @@ export function ExternalIncineratorView() {
   }
 
   return (
-    <div className="app-frame min-h-dvh overflow-x-hidden text-fg">
+    <div className="app-frame min-h-dvh overflow-x-clip text-fg">
       <div className="app-atmosphere" aria-hidden="true">
         <div className="app-atmosphere__orb app-atmosphere__orb--gold" />
         <div className="app-atmosphere__orb app-atmosphere__orb--amber" />
@@ -235,7 +240,15 @@ export function ExternalIncineratorView() {
               SolPortal only sees your public address. Your wallet asks you to approve every
               transaction.
             </p>
-            {wallets && wallets.length ? (
+            <a href="/xray" className="mt-4 flex min-h-11 w-full flex-col items-center justify-center rounded-control border border-[#e0b86a]/35 px-3 py-2 text-center">
+              <span className="font-semibold text-[#e0b86a]">Check rent first, read-only</span>
+              <span className="text-xs text-muted">Paste a public address in Wallet X-ray. No wallet connect.</span>
+            </a>
+            {terms.acked === null ? (
+              <p className="mt-4 text-base font-semibold text-fg/90">Looking for wallets…</p>
+            ) : terms.acked === false ? (
+              <ExternalTermsGate onAccept={terms.accept} />
+            ) : wallets && wallets.length ? (
               <ul className="mt-4 space-y-2">
                 {wallets.map((w) => (
                   <li key={w.name}>
@@ -684,6 +697,7 @@ function ReviewSheet({
         subline={`Reclaimed ${formatSol(p.reclaimLamports)} SOL · ${all.length} account${all.length === 1 ? "" : "s"} closed`}
         signatures={run.sigs}
         showChannel
+        dragonFire
         onClose={onFinished}
       />
     );

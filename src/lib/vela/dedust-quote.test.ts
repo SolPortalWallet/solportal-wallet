@@ -12,6 +12,7 @@ import {
 const USDT = dedustJetton("usdt")!;
 import { assetCell, handleDedustQuote, parseAssetCell, readDedustQuote, stackNum, type Deps } from "./dedust-quote.server.ts";
 import { getRateStore } from "@/lib/rate-store";
+import { TON_CODE_BOC_BY_ADDRESS } from "./ton-code-hash-fixtures.ts";
 
 // Live-captured Toncenter v3 stack cells (2026-12-11), public contract data only.
 const POOL_CELL = "te6cckEBAQEAJAAAQ4AHy/+VG7+ebYbZP+jeYqxVVqNzIpCLWthNl7zJOrFKsRAS4Smq";
@@ -110,7 +111,8 @@ function fakeToncenter(over: { stacks?: Record<string, unknown[] | null>; state?
     if (over.status) { calls.push("upstream"); return json({}, over.status); }
     if (String(url).includes("getAddressInformation")) {
       calls.push("state");
-      return json({ ok: true, result: { state: over.state ?? "active", balance: "0" } });
+      const address = new URL(String(url)).searchParams.get("address") ?? "";
+      return json({ ok: true, result: { state: over.state ?? "active", balance: "0", code: TON_CODE_BOC_BY_ADDRESS[address] } });
     }
     const body = JSON.parse(init?.body ?? "{}") as { method: string; address: string; stack: { value?: string }[] };
     calls.push(body.method);
@@ -143,7 +145,7 @@ describe("readDedustQuote", () => {
   it("TON -> USDT from captured stacks: derived pool/vault, integer quote", async () => {
     const { deps } = fakeToncenter();
     const q = await readDedustQuote(deps, { jettonId: "usdt", direction: "TON_TO_JETTON", amountIn: 1_000_000_000n, slippageBps: 50 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed");
     assert.equal(q.pool, "EQA-X_yo3fzzbDbJ_0bzFWKqtRuZFIRa1sJsveZJ1YpViO3r");
     assert.equal(q.vault, "EQDa4VOnTYlLvDJ0gZjNYm5PXfSmmtL6Vs6A_CZEtXCNICq_");
     assert.equal(q.amountOut, String(0xbd8f3));
@@ -153,7 +155,7 @@ describe("readDedustQuote", () => {
   it("USDT -> TON uses the USDT vault and reversed reserves", async () => {
     const { deps } = fakeToncenter();
     const q = await readDedustQuote(deps, { jettonId: "usdt", direction: "JETTON_TO_TON", amountIn: 10_000_000n, slippageBps: 100 });
-    assert.ok(q && q !== "rate-limited");
+    assert.ok(q && q !== "rate-limited" && q !== "sell-cap" && q !== "code-changed");
     assert.equal(q.vault, "EQAYqo4u7VF0fa4DPAebk4g9lBytj2VFny7pzXR0trjtXQaO");
     assert.equal(q.amountOut, String(0x2fe182cf1));
     assert.equal(q.reserveIn, String(0x2e85195a22));
@@ -185,7 +187,9 @@ describe("readDedustQuote", () => {
     const { calls, deps } = fakeToncenter();
     const req = { jettonId: "usdt" as const, direction: "TON_TO_JETTON" as const, amountIn: 1_000_000_000n, slippageBps: 50 };
     await readDedustQuote(deps, req);
+    assert.equal(calls.length, 12, "cold: 4 code + 5 identity + is_ready/reserves/estimate");
     await readDedustQuote(deps, req);
+    assert.equal(calls.length, 19, "warm adds exactly 7: code checks are never cached");
     assert.equal(calls.filter((c) => c === "get_pool_address").length, 1);
     assert.equal(calls.filter((c) => c === "estimate_swap_out").length, 2);
     assert.equal(calls.filter((c) => c === "get_reserves").length, 2);

@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { handleFrameCheck, hostIsSafe, isPrivateAddress, resetFrameCheck, FRAME_RATE_LIMIT } from "@/lib/vela/frame-check.server";
+import { handleFrameCheck, hostIsSafe, isPrivateAddress, resetFrameCheck, frameCheckUrl, FRAME_RATE_LIMIT } from "@/lib/vela/frame-check.server";
 
 const PUBLIC = "93.184.215.14";
 const resolveMap = (m: Record<string, string[]>) => async (h: string) => {
@@ -82,5 +82,24 @@ describe("frame-check (M1 SSRF hardening)", () => {
     for (let i = 0; i < FRAME_RATE_LIMIT; i++) await handleFrameCheck(req(`https://h${i}.example.com/`), { fetch: f.fn, resolve, now: () => 1 });
     assert.equal((await handleFrameCheck(req("https://z.example.com/"), { fetch: f.fn, resolve, now: () => 1 })).status, 429);
     assert.notEqual((await handleFrameCheck(req("https://z.example.com/", "5.5.5.5"), { fetch: f.fn, resolve, now: () => 1 })).status, 429);
+  });
+  it("https on the default port only, first URL and redirect hops", async () => {
+    assert.equal(frameCheckUrl("https://a.example.com/x"), "https://a.example.com/x");
+    assert.equal(frameCheckUrl("https://a.example.com:443/x"), "https://a.example.com/x");
+    for (const bad of ["http://a.example.com/", "https://a.example.com:8443/", "https://a.example.com:22/", "https://user@a.example.com/", "javascript:alert(1)"]) {
+      assert.equal(frameCheckUrl(bad), null, bad);
+    }
+    const resolve = resolveMap({ "a.example.com": [PUBLIC], "b.example.com": [PUBLIC] });
+    for (const bad of ["http://a.example.com/", "https://a.example.com:8443/"]) {
+      const f = fetchSeq({});
+      assert.equal((await handleFrameCheck(req(bad), { fetch: f.fn, resolve })).status, 400, bad);
+      assert.equal(f.seen.length, 0);
+    }
+    for (const hop of ["http://b.example.com/", "https://b.example.com:8080/"]) {
+      resetFrameCheck();
+      const f = fetchSeq({ "https://a.example.com/": () => new Response(null, { status: 302, headers: { location: hop } }) });
+      assert.equal((await handleFrameCheck(req("https://a.example.com/"), { fetch: f.fn, resolve })).status, 400, hop);
+      assert.deepEqual(f.seen, ["https://a.example.com/"]);
+    }
   });
 });

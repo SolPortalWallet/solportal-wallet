@@ -23,16 +23,28 @@
  *   above zero, BOTH vaults active, jetton vault is_ready true (-0x1).
  * - Derived pool/vaults must also equal the pins in mainnet-core.ts: a lying
  *   or buggy RPC naming a different pool through the factory gets no quote.
+ * - Deployed code hashes (2026-12-16, B-M1 narrowed): pool, native vault,
+ *   jetton vault and master are read fresh FIRST on every quote, before the
+ *   identity cache is even consulted, and each active code cell is hashed
+ *   locally against its pin (first-use trust — mainnet-core.ts). The pool
+ *   and vault responses already carried those cells and the old active
+ *   check discarded them, so only the master is a new call. A valid hash
+ *   that differs is the named "code-changed" refusal (409), distinct from
+ *   busy/unavailable; frozen, missing or junk code is simply no quote. No
+ *   cache and no auto-accept: a legitimate upgrade takes that coin down
+ *   until a reviewed PR re-pins. Honest limit: Toncenter stays trusted
+ *   transport, so this stops a real upgrade seen through it, not a lying
+ *   RPC echoing pinned cells; data inside the same code still moves.
  *
  * Derived identity (pool, both vaults, asset order, volatile) is cached in
  * memory for 5 minutes PER ENTRY (a warm USDT identity never warms NOT)
  * because derivation is deterministic and anonymous
- * Toncenter is ~1 rps; account states, reserves and the estimate are read
- * fresh for every quote. Requests are sequential and, at the route, paced
+ * Toncenter is ~1 rps; contract code hashes, reserves and the estimate are
+ * read fresh for every quote (a warm identity never skips a code check). Requests are sequential and, at the route, paced
  * past anonymous Toncenter's ~1 rps window with at most three budgeted
  * 429/5xx/network retries (toncenter-pacing.server.ts — unpaced, the USDT
  * read right before this quote 429d on the phone 2026-12-12, and this
- * 6-11 call quote was next); a 429 that survives those retries still stops
+ * then-6-11-call quote was next); a 429 that survives those retries still stops
  * the whole quote immediately. Toncenter remains trusted transport for
  * get-methods (same residual as the USDT read); a quote can be
  * understated by a lying RPC, but the signer pins destination/recipient and
@@ -46,9 +58,11 @@ import { clientIp } from "@/lib/vela/xchain.server";
 import {
   DEDUST_FACTORY, DEDUST_NATIVE_VAULT, DEDUST_POOL_TYPE_VOLATILE,
   checkPoolAssets, dedustJetton, directionAssets,
-  evaluateDedustQuote, parseDedustQuoteRequest,
+  evaluateDedustQuoteResult, parseDedustQuoteRequest,
   type DedustAsset, type DedustJetton, type DedustQuote, type DedustQuoteRequest,
 } from "@/lib/vela/dedust-quote";
+import { DEDUST_NATIVE_VAULT_CODE_HASH, DEDUST_TRADE_CAP_TON } from "@/lib/vela/mainnet-core";
+import { activeAccountCodeHash } from "@/lib/vela/gram-staking.server";
 
 const TIMEOUT_MS = 8_000;
 const IDENTITY_TTL_MS = 5 * 60_000;
@@ -95,13 +109,27 @@ export function stackTrue(e: StackEntry | undefined): boolean {
   return e?.type === "num" && (e.value === "-0x1" || e.value === "-1");
 }
 
-async function accountActive(deps: Deps, address: string): Promise<boolean> {
-  const r = await toncenter(deps, `getAddressInformation?address=${encodeURIComponent(address)}`);
-  const j = r?.json as { ok?: unknown; result?: { state?: unknown } } | null;
-  return j?.ok === true && j.result?.state === "active"; // uninitialized/frozen/malformed: no quote
-}
-
 type Ton = typeof import("@ton/core");
+
+/**
+ * Fresh deployed-code check, sequential and in this exact order: pool,
+ * native vault, jetton vault, master. Stops at the first refusal, so a
+ * mismatch or a 429 (thrown by the transport) never spends a later call —
+ * no identity derivation, readiness, reserves or estimate after it.
+ */
+async function checkDedustCode(deps: Deps, ton: Ton, entry: DedustJetton): Promise<true | null | "code-changed"> {
+  for (const [address, pin] of [
+    [entry.pool, entry.poolCodeHash],
+    [DEDUST_NATIVE_VAULT, DEDUST_NATIVE_VAULT_CODE_HASH],
+    [entry.jettonVault, entry.jettonVaultCodeHash],
+    [entry.master, entry.masterCodeHash],
+  ] as const) {
+    const hash = activeAccountCodeHash(ton, await toncenter(deps, `getAddressInformation?address=${encodeURIComponent(address)}`));
+    if (!hash) return null; // frozen/uninitialized/missing/junk/non-2xx: no quote, not a named change
+    if (hash !== pin) return "code-changed";
+  }
+  return true;
+}
 
 /** Asset cell per official TL-B. Only native or the quoted table entry can be built. */
 export function assetCell(ton: Ton, asset: DedustAsset, entry: DedustJetton) {
@@ -173,20 +201,23 @@ export type DedustQuoteResult = DedustQuote & { pool: string; vault: string; fac
  * One fresh quote, or null when unavailable. Throws nothing; 429 surfaces as
  * "rate-limited". startedMs is the caller's one clock: the identity-cache TTL
  * is judged at the same instant the budget cost was, so a cache expiring
- * between the two can never make 11 upstream calls charged as 6.
+ * between the two can never make 12 upstream calls charged as 7.
  */
-export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited"> {
+export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, startedMs = deps.now ?? Date.now()): Promise<DedustQuoteResult | null | "rate-limited" | "sell-cap" | "code-changed"> {
   try {
     const entry = dedustJetton(request.jettonId);
     if (!entry) return null;
     const ton = await import("@ton/core");
+    // Code before identity: a warm 5-minute identity must never carry a
+    // quote past a contract that changed, and a cold quote must not spend
+    // five derivation calls on one either. The pins checked are the table
+    // addresses identity() must then re-derive exactly.
+    const code = await checkDedustCode(deps, ton, entry);
+    if (code !== true) return code;
     const id = await identity(deps, ton, entry, startedMs);
     if (!id) return null;
     const { assetIn } = directionAssets(request.direction);
     const vault = assetIn === "native" ? id.nativeVault : id.jettonVault;
-    if (!(await accountActive(deps, id.pool))) return null;
-    if (!(await accountActive(deps, id.nativeVault))) return null;
-    if (!(await accountActive(deps, id.jettonVault))) return null;
     const ready = await runGet(deps, id.jettonVault, "is_ready", []);
     if (!ready || ready.length !== 1 || !stackTrue(ready[0])) return null;
     const reserves = await runGet(deps, id.pool, "get_reserves", []);
@@ -207,13 +238,14 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
     // Quoted at the moment the estimate returned; evaluate re-checks freshness
     // against the same clock so a slow upstream cannot mint an old quote.
     const quotedAtMs = deps.now ?? Date.now();
-    const quote = evaluateDedustQuote({
+    const quote = evaluateDedustQuoteResult({
       request,
       reserveIn: assetIn === "native" ? nativeReserve : jettonReserve,
       reserveOut: assetIn === "native" ? jettonReserve : nativeReserve,
       assetOut: parseAssetCell(ton, estimate[0], entry),
       amountOut, tradeFee, quotedAtMs, nowMs: quotedAtMs,
     });
+    if (quote === "sell-cap") return "sell-cap";
     return quote ? { ...quote, pool: id.pool, vault, factory: DEDUST_FACTORY } : null;
   } catch (e) {
     if (e instanceof RateLimited) return "rate-limited";
@@ -221,8 +253,9 @@ export async function readDedustQuote(deps: Deps, request: DedustQuoteRequest, s
   }
 }
 
-/** Worst-case upstream calls for this request: 6 fresh (pool, both vaults,
- *  is_ready, reserves, estimate), plus 5 identity calls on a cold cache. */
+/** Worst-case upstream calls for this request: 7 fresh (pool, both vaults
+ *  and master code, is_ready, reserves, estimate), plus 5 identity calls
+ *  on a cold cache. */
 export function dedustQuoteCost(deps: Deps, nowMs: number, jettonId: string): number {
   const hit = (deps.cache ?? identityCache).get(`${DEDUST_FACTORY}|${jettonId}`);
   return hit && nowMs >= hit.atMs && nowMs - hit.atMs < IDENTITY_TTL_MS ? TONCENTER_COST.dedustQuoteWarm : TONCENTER_COST.dedustQuoteCold;
@@ -239,10 +272,12 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
   if (!parsed.ok) return json({ error: parsed.error }, 400);
   const now = deps.now ?? Date.now();
   // The trade panel quotes only on a tap (review, then one re-quote before
-  // signing) — no polling. Budget math at the defaults: a warm quote costs 6
-  // and the optional tier is 60/min, so about 10 warm quotes a minute globally
-  // (5 full trades) while send/read headroom stays untouched; a cold identity
-  // costs 11, per entry (three entries, never pre-warmed by polling). Route limits sit just above that so the shared budget binds.
+  // signing) — no polling. Budget math at the defaults: a warm quote costs 7
+  // and the optional tier is 60/min, so about 8 warm quotes a minute globally
+  // while send/read headroom stays untouched; a cold identity costs 12, per
+  // entry (eight entries, never pre-warmed by polling). No ceiling was raised
+  // for the master code call. Route limits sit just above that so the shared
+  // budget binds.
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
     { key: "dedustquote:global", limit: 12, windowMs: 60_000 },
@@ -261,6 +296,8 @@ export async function handleDedustQuote(request: Request, deps: Deps = {}): Prom
     }),
   };
   const quote = await readDedustQuote(live, parsed.request, now);
+  if (quote === "sell-cap") return json({ error: `Beta cap: up to ${DEDUST_TRADE_CAP_TON} GRAM estimated receive per ${dedustJetton(parsed.request.jettonId)?.symbol ?? "coin"} sell. Try a smaller amount. Nothing was sent.` }, 400);
+  if (quote === "code-changed") return json({ error: "Contracts changed since SolPortal verified them. Nothing was sent." }, 409);
   if (quote === "rate-limited") return json({ error: "Quote data is busy right now. Try again shortly." }, 429);
   if (!quote) return json({ error: "Couldn't get a DeDust quote right now. Nothing was sent." }, 502);
   return json(quote);

@@ -11,17 +11,18 @@
  *     kind: "wallet" | "inactive" | "incomplete",   // inactive = never-used address, shown as "No activity"
  *     score: { score, grade, title, deductions } | null,   // null unless kind === "wallet"
  *     partial: boolean, notes: string[],             // partial = a time budget or cap cut the scan short
+ *     safetyUnchecked: { spam, issuerControl },      // unfinished grade-relevant checks; either blocks A+
  *     tokenAccounts, delegates[], spam[], empty[], emptyRentSol,
  *     stakeAccounts[] { address, state, lamports, voter?, epochReadyAt?, lockup, withdrawable, ... }, withdrawableStakeSol,
  *     unstakeTickets[] { address, protocol, lamports, createdEpoch, readyEpoch, claimable }, claimableTicketSol,
- *     permanentDelegates[] { account, mint, symbol, delegate },   // found money / issuer powers: never graded
+ *     permanentDelegates[] { account, mint, symbol, delegate },   // issuer powers; any one caps the grade below A+
  *     stats: { scannedTxs, feeTxs, paidTxs, feesSol, oldestTxAt, oldestIsFirst, busiestDay, mostTraded,
  *              busiestDayTxs[], paidTxList[], mostTradedTxs[], earliestTx },
  *       // the *Txs / *List arrays and earliestTx are { signature, blockTime, feeLamports? } (blockTime in Unix
  *       // seconds; feeLamports on paidTxList only), each capped at 25 rows (XRAY_STAT_LIST_CAP). Additive; older
  *       // cached reports may omit them.
  *     disclaimer,
- *     share: { address, g, sc, d, s, e, r, sig } | null   // signed share-link params; null without a grade
+ *     share: { address, g, sc, d, s, e, r, pd, pt, ts, sig } | null   // signed share-link params; null without a grade
  *   }
  * CORS (audit M2): `*` with no credentials, GET only; preflights asking for any other method get 405.
  * Retry-After is exposed to browser callers. Deterministic 400s (bad or repeated `address`) are
@@ -173,16 +174,21 @@ export async function handleXrayRequest(request: Request, deps?: XrayDeps): Prom
   if (!ipScan.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipScan.retryAfterSec);
 
   const warm = isXrayWarm(address);
-  if (!warm && active >= XRAY_MAX_CONCURRENT) {
-    return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
+  // Reserve the instance slot synchronously, before any await: checking the cap and only
+  // incrementing after the cold-budget consume let a concurrent burst all pass the cap.
+  // The finally below owns the slot, so every refusal or throw releases it exactly once.
+  if (!warm) {
+    if (active >= XRAY_MAX_CONCURRENT) {
+      return tooMany("Busy, try again in a few seconds.", "busy", XRAY_BUSY_RETRY_AFTER_S);
+    }
+    active += 1;
   }
-  if (!warm && !(await takeColdScan(Date.now(), { ip, firstParty: isXrayFirstParty(request) }))) {
-    const ipCold = await getRateStore().peek(Date.now(), ipColdOps(ip));
-    if (!ipCold.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipCold.retryAfterSec);
-    return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
-  }
-  if (!warm) active += 1;
   try {
+    if (!warm && !(await takeColdScan(Date.now(), { ip, firstParty: isXrayFirstParty(request) }))) {
+      const ipCold = await getRateStore().peek(Date.now(), ipColdOps(ip));
+      if (!ipCold.ok) return tooMany("Too many scans. Wait a minute and try again.", "rate_limited", ipCold.retryAfterSec);
+      return tooMany("X-ray is busy right now. Try again in a minute.", "busy", 30);
+    }
     const report = await loadXray(address, deps);
     // Signed summary for the share link's preview card. Null with no grade, or when no signing key is configured.
     const summary = summaryFromReport(report);

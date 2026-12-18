@@ -2,7 +2,11 @@
 import { beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { handleImageProxy, sniffImageType, IMAGE_MAX_BYTES } from "./image-proxy.server.ts";
+import {
+  handleImageProxy, sniffImageType, imageProxyRateOps, IMAGE_MAX_BYTES,
+  IMAGE_GLOBAL_PER_DAY, IMAGE_GLOBAL_PER_HOUR, IMAGE_GLOBAL_PER_MIN,
+  IMAGE_IP_PER_HOUR, IMAGE_IP_PER_MIN, IMAGE_HOUR_MS, IMAGE_DAY_MS,
+} from "./image-proxy.server.ts";
 import { privateImageSrc } from "./private-image.ts";
 import { getRateStore } from "@/lib/rate-store";
 
@@ -76,10 +80,88 @@ describe("image privacy", () => {
     assert.equal((await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: html.fn, resolve })).status, 415);
   });
 
-  it("rate-limits one IP", async () => {
-    const { fn } = fetchSeq({ "https://cdn.example.com/a.png": () => new Response(PNG as BodyInit) });
+  it("rate-limits one IP with graceful art, no upstream fetch and no caching", async () => {
+    const { fn, seen } = fetchSeq({ "https://cdn.example.com/a.png": () => new Response(PNG as BodyInit) });
     for (let i = 0; i < 300; i++) assert.equal((await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now: 1_000_000 })).status, 200);
-    assert.equal((await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now: 1_000_000 })).status, 429);
+    const denied = await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now: 1_000_000 });
+    // Honest 429, renderable body: the HTML standard has img ignore the
+    // response status when deciding whether the body is a valid image.
+    assert.equal(denied.status, 429);
+    assert.equal(denied.headers.get("content-type"), "image/svg+xml");
+    assert.equal(denied.headers.get("cache-control"), "no-store");
+    assert.equal(denied.headers.get("x-solportal-image-fallback"), "rate-limited");
+    assert.ok(Number(denied.headers.get("retry-after")) >= 1);
+    const tile = await denied.text();
+    assert.match(tile, /^<svg /);
+    assert.ok(!tile.includes("cdn.example.com"), "the tile carries nothing from the requested URL");
+    assert.ok(tile.length < 512);
+    assert.equal(seen.length, 300, "a denied miss fetches nothing upstream");
+  });
+
+  it("miss ceilings are exact: minute kept, IP hour cut, global hour and day added", () => {
+    assert.deepEqual(imageProxyRateOps("203.0.114.8"), [
+      { key: "imageproxy:global", limit: 3_000, windowMs: 60_000 },
+      { key: "imageproxy:global:hour", limit: 15_000, windowMs: 3_600_000 },
+      { key: "imageproxy:global:day", limit: 60_000, windowMs: 86_400_000 },
+      { key: "imageproxy:203.0.114.8", limit: 300, windowMs: 60_000 },
+      { key: "imageproxy:hour:203.0.114.8", limit: 1_200, windowMs: 3_600_000 },
+    ]);
+    assert.equal(IMAGE_MAX_BYTES, 3 * 1024 * 1024, "NFT art cap is not cut blind");
+    // The documented worst-case egress, recomputed: 3 MiB a miss.
+    const gib = (misses: number) => (misses * IMAGE_MAX_BYTES) / 1024 ** 3;
+    assert.ok(Math.abs(gib(IMAGE_GLOBAL_PER_MIN * 60) - 527.3) < 0.1, "before: 527 GiB/hour");
+    assert.ok(Math.abs(gib(IMAGE_GLOBAL_PER_MIN * 60 * 24) / 1024 - 12.4) < 0.1, "before: 12.4 TiB/day");
+    assert.ok(Math.abs(gib(IMAGE_GLOBAL_PER_HOUR) - 43.9) < 0.1);
+    assert.ok(Math.abs(gib(IMAGE_GLOBAL_PER_DAY) - 175.8) < 0.1);
+    assert.ok(Math.abs(gib(IMAGE_IP_PER_HOUR) - 3.5) < 0.1);
+    assert.equal(IMAGE_IP_PER_MIN, 300);
+  });
+
+  it("a legit screen-shaped cold burst still passes", async () => {
+    const { fn } = fetchSeq({ "https://cdn.example.com/a.png": () => new Response(PNG as BodyInit) });
+    // One cold minute: 80-coin Market + 24-item NFT page + 12 headlines +
+    // 40 trending, then every Telegram failure retried twice over.
+    const minute = 80 + 24 + 12 + 40 + 40;
+    assert.ok(minute < IMAGE_IP_PER_MIN);
+    for (let i = 0; i < minute; i++) {
+      const r = await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now: 2_000_000 });
+      assert.equal(r.headers.get("content-type"), "image/png", `miss ${i} should be real art`);
+    }
+    // And a heavy cold hour of about 900 misses fits the cut IP hour.
+    assert.ok(900 < IMAGE_IP_PER_HOUR);
+    await getRateStore().consume(2_000_000, [{ key: "imageproxy:hour:203.0.114.8", limit: IMAGE_IP_PER_HOUR, windowMs: IMAGE_HOUR_MS, n: 900 - minute }]);
+    const r = await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now: 2_000_000 + 61_000 });
+    assert.equal(r.headers.get("content-type"), "image/png");
+  });
+
+  it("spent IP hour, global hour or global day each deny a fresh caller, charging nothing", async () => {
+    const now = 3_000_000;
+    const { fn, seen } = fetchSeq({ "https://cdn.example.com/a.png": () => new Response(PNG as BodyInit) });
+    const spend = (key: string, limit: number, windowMs: number) => getRateStore().consume(now, [{ key, limit, windowMs, n: limit }]);
+    const cases: Array<[string, number, number]> = [
+      ["imageproxy:hour:203.0.114.8", IMAGE_IP_PER_HOUR, IMAGE_HOUR_MS],
+      ["imageproxy:global:hour", IMAGE_GLOBAL_PER_HOUR, IMAGE_HOUR_MS],
+      ["imageproxy:global:day", IMAGE_GLOBAL_PER_DAY, IMAGE_DAY_MS],
+    ];
+    for (const [key, limit, windowMs] of cases) {
+      getRateStore().reset("imageproxy:");
+      assert.equal((await spend(key, limit, windowMs)).ok, true, key);
+      const denied = await handleImageProxy(req("https://cdn.example.com/a.png"), { fetch: fn, resolve, now });
+      assert.equal(denied.status, 429, key);
+      assert.equal(denied.headers.get("x-solportal-image-fallback"), "rate-limited", key);
+      // Atomic: the denial charged no other counter.
+      const peek = await getRateStore().peek(now, [{ key: "imageproxy:203.0.114.8", limit: IMAGE_IP_PER_MIN, windowMs: 60_000 }]);
+      assert.equal(peek.remaining, IMAGE_IP_PER_MIN - 1, `${key} denial must not charge the IP minute`);
+    }
+    assert.deepEqual(seen, [], "no ceiling denial reaches the issuer");
+    // A different IP is not punished for one IP's spent hour.
+    getRateStore().reset("imageproxy:");
+    await spend("imageproxy:hour:203.0.114.8", IMAGE_IP_PER_HOUR, IMAGE_HOUR_MS);
+    const other = await handleImageProxy(
+      req("https://cdn.example.com/a.png", { "sec-fetch-site": "same-origin", "x-vercel-forwarded-for": "198.51.100.9" }),
+      { fetch: fn, resolve, now },
+    );
+    assert.equal(other.headers.get("content-type"), "image/png");
   });
 
   it("dynamic remote-art components use the helper", () => {

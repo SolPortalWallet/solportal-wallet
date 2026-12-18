@@ -34,8 +34,11 @@ const DRIFT_URLS = [
 
 type CacheEntry = { at: number; value: ExploreSnapshot };
 let cache: CacheEntry | null = null;
+/** The one explore rebuild running on this instance, shared by every caller that arrives during it. */
+let inFlight: Promise<ExploreSnapshot> | null = null;
 
 export function clearExploreCaches() {
+  // Cache only: an in-flight rebuild keeps running and still owns its slot.
   cache = null;
 }
 
@@ -74,7 +77,22 @@ async function loadDriftMarkets(): Promise<unknown | null> {
 export async function loadExploreSnapshot(): Promise<ExploreSnapshot> {
   const now = Date.now();
   if (cache && now - cache.at < CACHE_TTL_MS) return cache.value;
+  // Per-instance in-flight dedupe: one rebuild fans out to DefiLlama, GeckoTerminal,
+  // Jupiter perps and Drift, so a cold instance hit by a burst must run that fan-out once,
+  // not once per caller. The slot is taken synchronously (no await above it), so parallel
+  // callers cannot slip between the check and the assignment, and it is cleared in finally
+  // — a failed rebuild never leaves a stuck promise behind. Every paid call inside still
+  // spends its shared upstream budget (getJson); no route limit, so a shared NAT/household
+  // IP is never bricked for a public read. Instances rebuild independently.
+  if (inFlight) return inFlight;
+  const flight: Promise<ExploreSnapshot> = rebuildExploreSnapshot(now).finally(() => {
+    if (inFlight === flight) inFlight = null;
+  });
+  inFlight = flight;
+  return flight;
+}
 
+async function rebuildExploreSnapshot(now: number): Promise<ExploreSnapshot> {
   const sources: string[] = [];
   const fallbacks: string[] = [];
 

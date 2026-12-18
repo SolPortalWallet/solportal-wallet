@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
+import { Route as ClaimLinksRouteImport } from './routes/claim-links'
 import { Route as JettonCheckRouteImport } from './routes/jetton-check'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
@@ -45,6 +46,7 @@ import { Route as ApiPriceRouteImport } from './routes/api/price'
 import { Route as ApiPricesRouteImport } from './routes/api/prices'
 import { Route as ApiQuoteRouteImport } from './routes/api/quote'
 import { Route as ApiRpcRouteImport } from './routes/api/rpc'
+import { Route as ApiSolanaCoinChartRouteImport } from './routes/api/solana-coin-chart'
 import { Route as ApiSparklinesRouteImport } from './routes/api/sparklines'
 import { Route as ApiSparksRouteImport } from './routes/api/sparks'
 import { Route as ApiStakeRouteImport } from './routes/api/stake'
@@ -76,6 +78,7 @@ import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
+import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
@@ -100,6 +103,11 @@ const BurnRoute = BurnRouteImport.update({
 const ClaimRoute = ClaimRouteImport.update({
   id: '/claim',
   path: '/claim',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ClaimLinksRoute = ClaimLinksRouteImport.update({
+  id: '/claim-links',
+  path: '/claim-links',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JettonCheckRoute = JettonCheckRouteImport.update({
@@ -267,6 +275,11 @@ const ApiRpcRoute = ApiRpcRouteImport.update({
   path: '/api/rpc',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiSolanaCoinChartRoute = ApiSolanaCoinChartRouteImport.update({
+  id: '/api/solana-coin-chart',
+  path: '/api/solana-coin-chart',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiSparklinesRoute = ApiSparklinesRouteImport.update({
   id: '/api/sparklines',
   path: '/api/sparklines',
@@ -424,6 +437,11 @@ const ApiCheckupTokenRoute = ApiCheckupTokenRouteImport.update({
   path: '/api/checkup/token',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiClaimOgRoute = ApiClaimOgRouteImport.update({
+  id: '/api/claim_/og',
+  path: '/api/claim/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   id: '/api/cron/checkup',
   path: '/api/cron/checkup',
@@ -479,6 +497,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-links': typeof ClaimLinksRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -512,6 +531,7 @@ export interface FileRoutesByFullPath {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -543,6 +563,7 @@ export interface FileRoutesByFullPath {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -558,6 +579,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-links': typeof ClaimLinksRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -591,6 +613,7 @@ export interface FileRoutesByTo {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -622,6 +645,7 @@ export interface FileRoutesByTo {
   '/api/xray': typeof ApiXrayRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -638,6 +662,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/burn': typeof BurnRoute
   '/claim': typeof ClaimRoute
+  '/claim-links': typeof ClaimLinksRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -671,6 +696,7 @@ export interface FileRoutesById {
   '/api/prices': typeof ApiPricesRoute
   '/api/quote': typeof ApiQuoteRoute
   '/api/rpc': typeof ApiRpcRoute
+  '/api/solana-coin-chart': typeof ApiSolanaCoinChartRoute
   '/api/sparklines': typeof ApiSparklinesRoute
   '/api/sparks': typeof ApiSparksRoute
   '/api/stake': typeof ApiStakeRoute
@@ -702,6 +728,7 @@ export interface FileRoutesById {
   '/api/xray': typeof ApiXrayRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
+  '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -719,6 +746,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-links'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -752,6 +780,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -783,6 +812,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -798,6 +828,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-links'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -831,6 +862,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -862,6 +894,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner/link'
     | '/api/checkup/token'
+    | '/api/claim/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -877,6 +910,7 @@ export interface FileRouteTypes {
     | '/'
     | '/burn'
     | '/claim'
+    | '/claim-links'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -910,6 +944,7 @@ export interface FileRouteTypes {
     | '/api/prices'
     | '/api/quote'
     | '/api/rpc'
+    | '/api/solana-coin-chart'
     | '/api/sparklines'
     | '/api/sparks'
     | '/api/stake'
@@ -941,6 +976,7 @@ export interface FileRouteTypes {
     | '/api/xray'
     | '/partner_/link'
     | '/api/checkup/token'
+    | '/api/claim_/og'
     | '/api/cron/checkup'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -957,6 +993,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BurnRoute: typeof BurnRoute
   ClaimRoute: typeof ClaimRoute
+  ClaimLinksRoute: typeof ClaimLinksRoute
   JettonCheckRoute: typeof JettonCheckRoute
   PartnerRoute: typeof PartnerRoute
   SurvivalRadarRoute: typeof SurvivalRadarRoute
@@ -990,6 +1027,7 @@ export interface RootRouteChildren {
   ApiPricesRoute: typeof ApiPricesRoute
   ApiQuoteRoute: typeof ApiQuoteRoute
   ApiRpcRoute: typeof ApiRpcRoute
+  ApiSolanaCoinChartRoute: typeof ApiSolanaCoinChartRoute
   ApiSparklinesRoute: typeof ApiSparklinesRoute
   ApiSparksRoute: typeof ApiSparksRoute
   ApiStakeRoute: typeof ApiStakeRoute
@@ -1021,6 +1059,7 @@ export interface RootRouteChildren {
   ApiXrayRoute: typeof ApiXrayRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
+  ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
@@ -1054,6 +1093,13 @@ declare module '@tanstack/react-router' {
       path: '/claim'
       fullPath: '/claim'
       preLoaderRoute: typeof ClaimRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/claim-links': {
+      id: '/claim-links'
+      path: '/claim-links'
+      fullPath: '/claim-links'
+      preLoaderRoute: typeof ClaimLinksRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/jetton-check': {
@@ -1287,6 +1333,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiRpcRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/solana-coin-chart': {
+      id: '/api/solana-coin-chart'
+      path: '/api/solana-coin-chart'
+      fullPath: '/api/solana-coin-chart'
+      preLoaderRoute: typeof ApiSolanaCoinChartRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/sparklines': {
       id: '/api/sparklines'
       path: '/api/sparklines'
@@ -1504,6 +1557,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCheckupTokenRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/claim_/og': {
+      id: '/api/claim_/og'
+      path: '/api/claim/og'
+      fullPath: '/api/claim/og'
+      preLoaderRoute: typeof ApiClaimOgRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/cron/checkup': {
       id: '/api/cron/checkup'
       path: '/api/cron/checkup'
@@ -1581,6 +1641,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BurnRoute: BurnRoute,
   ClaimRoute: ClaimRoute,
+  ClaimLinksRoute: ClaimLinksRoute,
   JettonCheckRoute: JettonCheckRoute,
   PartnerRoute: PartnerRoute,
   SurvivalRadarRoute: SurvivalRadarRoute,
@@ -1614,6 +1675,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPricesRoute: ApiPricesRoute,
   ApiQuoteRoute: ApiQuoteRoute,
   ApiRpcRoute: ApiRpcRoute,
+  ApiSolanaCoinChartRoute: ApiSolanaCoinChartRoute,
   ApiSparklinesRoute: ApiSparklinesRoute,
   ApiSparksRoute: ApiSparksRoute,
   ApiStakeRoute: ApiStakeRoute,
@@ -1645,6 +1707,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiXrayRoute: ApiXrayRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
+  ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,

@@ -8,12 +8,10 @@ import { Keypair } from "@solana/web3.js";
 import { encodeClaimFragment, newClaimSeed } from "@/lib/vela/claim-link";
 import {
   WALLET_DOWNLOAD_URLS,
-  claimBrowseDeepLink,
   connectForAddress,
   devnetWalletHint,
   disconnectQuietly,
   findClaimWallet,
-  fullClaimUrl,
   matchesClaimWallet,
   pickClaimWallets,
   shortAddress,
@@ -90,24 +88,18 @@ test("connect fails cleanly when the wallet shares no account", async () => {
   await assert.rejects(connectForAddress(wallet), /didn't share an address/);
 });
 
-test("deep links encode the full claim URL (fragment included) and the origin", () => {
-  const origin = "https://app.solportalwallet.com";
-  const url = fullClaimUrl(origin, "?ref=sp-abcdefghij", "c1dSECRET");
-  assert.equal(url, "https://app.solportalwallet.com/claim?ref=sp-abcdefghij#c1dSECRET");
-  const enc = "https%3A%2F%2Fapp.solportalwallet.com%2Fclaim%3Fref%3Dsp-abcdefghij%23c1dSECRET";
-  const ref = "https%3A%2F%2Fapp.solportalwallet.com";
-  assert.equal(claimBrowseDeepLink("Phantom", url, origin), `https://phantom.app/ul/browse/${enc}?ref=${ref}`);
-  assert.equal(claimBrowseDeepLink("Solflare", url, origin), `https://solflare.com/ul/v1/browse/${enc}?ref=${ref}`);
-  // Round trip: the wallet gets back exactly the claim URL.
-  const path = claimBrowseDeepLink("Phantom", url, origin).split("/ul/browse/")[1]!.split("?ref=")[0]!;
-  assert.equal(decodeURIComponent(path), url);
-  // No raw '#' survives in the deep link, so the secret can't be cut off or treated as the deep link's own fragment.
-  assert.ok(!claimBrowseDeepLink("Solflare", url, origin).includes("#"));
-});
-
-test("fullClaimUrl drops an empty query", () => {
-  assert.equal(fullClaimUrl("https://x.test", "", "c1dA"), "https://x.test/claim#c1dA");
-  assert.equal(fullClaimUrl("https://x.test", "?", "c1dA"), "https://x.test/claim#c1dA");
+test("no browse deep link exists: the bearer secret never rides in a third-party URL (audit A-M2)", () => {
+  const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() }, false);
+  // The only outside wallet URLs left are the bare official download pages.
+  for (const url of Object.values(WALLET_DOWNLOAD_URLS)) {
+    assert.ok(!url.includes(fragment) && !url.includes(encodeURIComponent(fragment)) && !url.includes("#") && !url.includes("?"), url);
+    assert.ok(!/ul\/(v1\/)?browse/.test(url), url);
+  }
+  // Source guard: no deep-link builder or claim-URL reconstruction can creep back.
+  for (const rel of ["../../components/vela/claim-view.tsx", "./claim-wallets.ts"]) {
+    const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+    assert.ok(!/phantom\.app\/ul|solflare\.com\/ul|claimBrowseDeepLink|fullClaimUrl|encodeClaimFragment/.test(src), `${rel} rebuilds a secret URL`);
+  }
 });
 
 test("download links are the official pages", () => {
@@ -138,14 +130,12 @@ afterEach(() => {
   Object.assign(console, orig);
 });
 
-test("secret never goes to fetch or the console during discover, connect and deep-link build", async () => {
+test("secret never goes to fetch or the console during discover and connect", async () => {
   const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() }, false);
   const { wallet } = fakeWallet("Phantom", ["solana:devnet"]);
   const picked = pickClaimWallets([wallet]);
   await connectForAddress(picked.Phantom!);
-  const origin = "https://app.solportalwallet.com";
-  const link = claimBrowseDeepLink("Solflare", fullClaimUrl(origin, "", fragment), origin);
-  assert.ok(decodeURIComponent(link).includes(fragment));
+  assert.ok(fragment.length > 10);
   assert.deepEqual(seen, [], "nothing was fetched or logged");
 });
 

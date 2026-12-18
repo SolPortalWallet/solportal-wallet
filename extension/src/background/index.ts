@@ -32,6 +32,7 @@ import {
   type VaultBlob,
 } from "../shared/vault.ts";
 import { newPasswordProblem } from "../shared/password-strength.ts";
+import { RESET_NOT_CONFIRMED_MESSAGE, resetConfirmed, sanitizeAddress, sanitizeConnected, vaultOverwriteRefusal, vaultSlotState } from "../shared/vault-guard.ts";
 import { createPasswordAttemptQueue, parseUnlockGuard, unlockGuardAfterFail, unlockLockRemaining, unlockLockedMessage } from "../shared/password-guard.ts";
 import {
   isValidMnemonic,
@@ -45,7 +46,7 @@ import { computeBudgetOf, decodeTx, summarizeTx, type TxSummary } from "../share
 import { signMessage, signTx } from "../shared/sign.ts";
 import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
-import { blocklistDownloader, checkDomainRisk, domainBlocksOnMainnet, isLocalDevHost, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
+import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
 import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, ApprovalClaims, approvalExpired } from "../shared/approval-lifecycle.ts";
 import {
@@ -62,6 +63,7 @@ import {
   sendOverCap,
   type Network,
   TERMS_VERSION,
+  mainnetTermsRefusal,
 } from "../shared/networks.ts";
 
 // One connection per network. Rate-limit retries are off so a 429 from the public RPC
@@ -180,16 +182,32 @@ async function unlockInner(password: string): Promise<{ address: string }> {
   return { address: kp.publicKey.toBase58() };
 }
 
+/**
+ * One vault mutation at a time. Encrypting takes long enough (PBKDF2 600k) that two
+ * create/import requests started together would both read an empty slot and the later
+ * write would silently destroy the first wallet; a reset racing a create is the same
+ * shape. The slot is re-read inside the queue, never before it.
+ */
+const queueVaultMutation = createPasswordAttemptQueue();
+
 async function createVault(secret: StoredSecret, password: string): Promise<{ address: string }> {
-  // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
-  const weak = newPasswordProblem(password);
-  if (weak) throw new Error(weak);
-  const kp = keypairFromStored(secret);
-  const vault = await encryptVault(JSON.stringify(secret), password);
-  await chrome.storage.session.clear();
-  await chrome.storage.local.set({ vault, address: kp.publicKey.toBase58(), connected: [] });
-  await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
-  return { address: kp.publicKey.toBase58() };
+  return queueVaultMutation(async () => {
+    // Background refusal, not popup hiding: an existing or unreadable vault is never
+    // overwritten by ui:create / ui:import (vault-guard.ts). Raw storage, so a damaged
+    // blob cannot be typed away as absent.
+    const stored = (await chrome.storage.local.get(["vault", "address"])) as { vault?: unknown; address?: unknown };
+    const refusal = vaultOverwriteRefusal(stored);
+    if (refusal) throw new Error(refusal);
+    // New vaults only (audit M4). Unlocking an existing vault accepts its original password.
+    const weak = newPasswordProblem(password);
+    if (weak) throw new Error(weak);
+    const kp = keypairFromStored(secret);
+    const vault = await encryptVault(JSON.stringify(secret), password);
+    await chrome.storage.session.clear();
+    await chrome.storage.local.set({ vault, address: kp.publicKey.toBase58(), connected: [] });
+    await chrome.storage.session.set({ sk: toB64(kp.secretKey), lastActive: Date.now() });
+    return { address: kp.publicKey.toBase58() };
+  });
 }
 
 // ---------- auto-lock ----------
@@ -277,8 +295,11 @@ async function handleDappRequest(
     return { done: true, ok: true, result: null };
   }
   if (params.method === "standard:connect") {
-    if (state.address && connected.includes(origin))
+    if (state.address && connected.includes(origin)) {
+      const refusal = mainnetTermsRefusal(network, state.mainnetAck);
+      if (refusal) return { done: true, ok: false, error: { code: ERR.UNAUTHORIZED.code, message: refusal } };
       return { done: true, ok: true, result: { address: state.address } };
+    }
     if (params.silent) return { done: true, ok: true, result: { address: null } };
   } else if (!connected.includes(origin) || !state.address) {
     return { done: true, ok: false, error: ERR.UNAUTHORIZED };
@@ -431,6 +452,10 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
       `SolPortal is now on ${NETWORKS[now].label}, but this request was for ${NETWORKS[p.network].label}. Ask the site to send it again.`,
     );
   }
+  // Terms bump: every approve() method (connect, message, sign, sign-all, sign-and-send)
+  // refuses in the background, even if the popup was never opened or the wallet is unlocked.
+  const termsRefusal = mainnetTermsRefusal(p.network, (await local()).mainnetAck);
+  if (termsRefusal) throw new Error(termsRefusal);
   // Audit M1: the site may have been disconnected (or the wallet removed) while the window was open.
   if (p.params.method !== "standard:connect") {
     const { connected = [], address } = await local();
@@ -440,12 +465,10 @@ async function approve(p: Pending, ackSimFailure = false, ackUnknownPrograms = f
   }
   if (p.network === "mainnet") {
     const risk = await domainRiskOf(p);
+    // Same decision, same place (before limits and signing); only the wording is shared now,
+    // so an http or unchecked site is not called phishing and a connect is not "signed".
     if (domainBlocksOnMainnet(risk))
-      throw new Error(
-        isLocalDevHost(risk.host)
-          ? `Blocked: local sites (${p.origin}) only work on Devnet. Nothing was signed.`
-          : `Blocked: ${p.origin} looks like a phishing site. Nothing was signed.`,
-      );
+      throw new Error(domainBlockMessage(risk, p.params.method === "standard:connect" ? "connect" : "sign"));
   }
   await enforceMainnetLimits(p, ackSimFailure, ackUnknownPrograms);
   const connection = connectionFor(p.network);
@@ -488,7 +511,7 @@ type UiMsg =
   | { type: "ui:setNetwork"; network: Network; acceptMainnetRisk?: boolean }
   | { type: "ui:send"; to: string; sol: number }
   | { type: "ui:revoke"; origin: string }
-  | { type: "ui:reset" }
+  | { type: "ui:reset"; confirmation?: string }
   | { type: "approval:get"; id: string }
   | { type: "approval:summary"; id: string }
   | { type: "approval:decide"; id: string; approve: boolean; ackSimFailure?: boolean; ackUnknownPrograms?: boolean };
@@ -500,10 +523,14 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       const kp = await sessionKeypair();
       if (kp) await touch();
       return {
-        hasVault: !!s.vault,
+        // Unreadable/partial storage counts as a wallet here too, so the popup offers the
+        // typed reset instead of an onboarding screen the background would refuse. The slot
+        // is read raw; what the popup gets is sanitized, so a corrupt address ({}) or a
+        // non-array connected cannot crash the reset dialog it is meant to reach.
+        hasVault: vaultSlotState(s) !== "none",
         unlocked: !!kp,
-        address: s.address ?? null,
-        connected: s.connected ?? [],
+        address: sanitizeAddress(s.address),
+        connected: sanitizeConnected(s.connected),
         network: parseNetwork(s.network),
         mainnetAck: s.mainnetAck === TERMS_VERSION,
       };
@@ -557,6 +584,8 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       if (!kp) throw new Error("Wallet is locked");
       await touch();
       const network = await currentNetwork();
+      const termsRefusal = mainnetTermsRefusal(network, (await local()).mainnetAck);
+      if (termsRefusal) throw new Error(termsRefusal);
       const connection = connectionFor(network);
       let to: PublicKey;
       try {
@@ -597,9 +626,14 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
       return { ok: true };
     }
     case "ui:reset":
-      await lock();
-      await chrome.storage.local.clear();
-      return { ok: true };
+      // Password-free (forgot-password recovery), but the exact typed confirmation is
+      // checked here too, not only by a disabled popup button. Wrong/missing: no change.
+      if (!resetConfirmed(msg.confirmation)) throw new Error(RESET_NOT_CONFIRMED_MESSAGE);
+      return queueVaultMutation(async () => {
+        await lock();
+        await chrome.storage.local.clear();
+        return { ok: true };
+      });
     case "approval:get": {
       const p = await livePending(msg.id);
       if (!p) return { missing: true };
@@ -611,6 +645,7 @@ async function handleUi(msg: UiMsg): Promise<unknown> {
         unlocked: !!(await sessionKeypair()),
         address: s.address ?? null,
         currentNetwork: parseNetwork(s.network),
+        mainnetAck: s.mainnetAck === TERMS_VERSION,
         domainRisk: await domainRiskOf(p),
         message:
           p.params.method === "solana:signMessage" ? checkMessageToSign(fromB64(p.params.message)) : null,

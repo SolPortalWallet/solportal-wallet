@@ -18,7 +18,7 @@
  * 4 on Pro (info, pools, top holders, token trades). Cached answers don't count toward the upstream budget.
  */
 import { isAllowedOrigin } from "@/lib/rpc-proxy.server";
-import { clientIp, getRateStore } from "@/lib/rate-store";
+import { clientIp, getRateStore, type RateStore } from "@/lib/rate-store";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { coingeckoBudgetOps, noteBudgetDenial } from "@/lib/upstream-budget.server";
 import { TokenCheckUnavailableError, coingeckoConfig, isTokenCheckWarm, loadTokenCheck, type TokenCheckDeps } from "@/lib/vela/token-check.server";
@@ -61,6 +61,60 @@ export function handleTokenCheckMethodNotAllowed(request: Request): Response {
   return json(request, { error: "Use GET /api/token-check?address=<mint>.", code: "method_not_allowed" }, 405, { allow: "GET, OPTIONS" });
 }
 
+export type TokenCheckGuardResult = { ok: true; cold: boolean } | { ok: false; kind: "rate_limited" | "busy"; retryAfterSec: number };
+
+/**
+ * The one Token Check budget guard, shared by this route and the Solana
+ * coin chart (2026-12-16) so the chart can never become a second,
+ * unbudgeted door to a cold CoinGecko check. A cold check consumes the
+ * per-IP minute/hour limits, then `tc:cold` + the CoinGecko ops in one
+ * consume, exactly once each; warm or in-flight is free of the cold
+ * budget. This route still charges its per-IP limits on every request
+ * (`ipLimits: "always"`, its behaviour before the extraction); the chart
+ * charges them only when it actually triggers a cold check, on top of
+ * its own route limit.
+ */
+export async function guardTokenCheckBudget(args: {
+  ip: string;
+  mint: string;
+  /** A clock, not a frozen time: warmth is re-read after the per-IP await. */
+  now: () => number;
+  /** Read only on a finally-cold check, as before the extraction. */
+  plan: string | (() => string);
+  ipLimits: "always" | "cold-only";
+  store?: RateStore;
+  /** Injectable warm/in-flight answer for tests; omitted = the real loader cache. */
+  warm?: (mint: string, now: number) => boolean;
+}): Promise<TokenCheckGuardResult> {
+  const store = args.store ?? getRateStore();
+  const warm = args.warm ?? isTokenCheckWarm;
+  // Cold-only and warm at entry spends nothing. Otherwise the per-IP limits
+  // are consumed first and warmth is re-evaluated afterwards with a fresh
+  // clock (#326 review): an in-flight check that failed, or a cache entry
+  // that expired, during that Redis round trip must not let the real cold
+  // check that follows skip `tc:cold` and the CoinGecko ops. An in-flight
+  // that merely started during the consume is joined free of the cold
+  // budget (the per-IP spend is bounded and named). Guard-then-load is
+  // still not atomic across instances; the await window is what closes.
+  if (args.ipLimits === "cold-only" && warm(args.mint, args.now())) return { ok: true, cold: false };
+  const perIp = await store.consume(args.now(), [
+    { key: `tc:${args.ip}`, limit: TOKEN_CHECK_IP_PER_MIN, windowMs: TOKEN_CHECK_WINDOW_MS },
+    { key: `tc:hour:${args.ip}`, limit: TOKEN_CHECK_IP_PER_HOUR, windowMs: TOKEN_CHECK_HOUR_MS },
+  ]);
+  if (!perIp.ok) return { ok: false, kind: "rate_limited", retryAfterSec: perIp.retryAfterSec };
+  const fresh = args.now();
+  if (warm(args.mint, fresh)) return { ok: true, cold: false };
+  const plan = typeof args.plan === "function" ? args.plan() : args.plan;
+  const pro = plan === "pro";
+  const limit = pro ? TOKEN_CHECK_COLD_PER_MIN_PRO : TOKEN_CHECK_COLD_PER_MIN_DEMO;
+  const spent = await store.consume(fresh, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }, ...coingeckoBudgetOps(pro ? 4 : 3, plan)]);
+  if (!spent.ok) {
+    noteBudgetDenial("coingecko", fresh);
+    return { ok: false, kind: "busy", retryAfterSec: spent.retryAfterSec };
+  }
+  return { ok: true, cold: true };
+}
+
 export async function handleTokenCheckRequest(request: Request, deps?: TokenCheckDeps): Promise<Response> {
   const params = new URL(request.url).searchParams.getAll("address");
   const bad = (error: string) => json(request, { error, code: "invalid_address" }, 400, { "cache-control": TOKEN_CHECK_BAD_INPUT_CACHE_CONTROL });
@@ -68,28 +122,16 @@ export async function handleTokenCheckRequest(request: Request, deps?: TokenChec
   const mint = params[0].trim();
   if (mint.length > 64 || !isSolanaAddress(mint)) return bad("That isn't a valid Solana token address. Paste the token's mint address (32–44 characters).");
 
-  const store = getRateStore();
-  const ip = clientIp(request);
-  const now = Date.now();
-  const perIp = await store.consume(now, [
-    { key: `tc:${ip}`, limit: TOKEN_CHECK_IP_PER_MIN, windowMs: TOKEN_CHECK_WINDOW_MS },
-    { key: `tc:hour:${ip}`, limit: TOKEN_CHECK_IP_PER_HOUR, windowMs: TOKEN_CHECK_HOUR_MS },
-  ]);
-  if (!perIp.ok) {
-    return json(request, { error: "Too many checks. Wait a minute and try again.", code: "rate_limited", retryAfter: perIp.retryAfterSec }, 429, {
-      "retry-after": String(perIp.retryAfterSec),
-    });
-  }
-  if (!isTokenCheckWarm(mint, now)) {
-    const plan = (deps?.config ?? coingeckoConfig()).plan;
-    const limit = plan === "pro" ? TOKEN_CHECK_COLD_PER_MIN_PRO : TOKEN_CHECK_COLD_PER_MIN_DEMO;
-    const cold = await store.consume(now, [{ key: "tc:cold", limit, windowMs: TOKEN_CHECK_WINDOW_MS }, ...coingeckoBudgetOps(plan === "pro" ? 4 : 3, plan)]);
-    if (!cold.ok) {
-      noteBudgetDenial("coingecko", now);
-      return json(request, { error: "Token Check is busy right now. Try again in a minute.", code: "busy", retryAfter: cold.retryAfterSec }, 429, {
-        "retry-after": String(cold.retryAfterSec),
-      });
-    }
+  const guard = await guardTokenCheckBudget({
+    ip: clientIp(request),
+    mint,
+    now: Date.now,
+    plan: () => (deps?.config ?? coingeckoConfig()).plan,
+    ipLimits: "always",
+  });
+  if (!guard.ok) {
+    const error = guard.kind === "rate_limited" ? "Too many checks. Wait a minute and try again." : "Token Check is busy right now. Try again in a minute.";
+    return json(request, { error, code: guard.kind, retryAfter: guard.retryAfterSec }, 429, { "retry-after": String(guard.retryAfterSec) });
   }
 
   try {

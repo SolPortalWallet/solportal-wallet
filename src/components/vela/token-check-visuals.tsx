@@ -6,7 +6,7 @@
  */
 import { useId, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import { Check, Copy, Download, Share2 } from "lucide-react";
-import { crediblePoolSelection, estimatedExit, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
+import { crediblePoolSelection, creditedPools, estimatedExit, pctText, totalLiquidity, usdShort, type TokenCheckResponse } from "@/lib/vela/token-check";
 import { tokenCheckInsights, type TrapStatus } from "@/lib/vela/token-check-insights";
 import { tokenCheckXIntentUrl } from "@/lib/vela/token-check-share";
 import { useVisibility } from "@/lib/telegram/mode";
@@ -63,7 +63,7 @@ function ArtBanner({ src, children }: { src: string; children?: ReactNode }) {
 
 function Section({ title, sub, art, artChip, id, children }: { title: string; sub?: string; art?: string; artChip?: ReactNode; id?: string; children: ReactNode }) {
   return (
-    <section id={id} className="tc-panel scroll-mt-24 p-5 sm:p-6">
+    <section id={id} className="tc-panel min-w-0 scroll-mt-24 p-5 sm:p-6">
       {art ? <ArtBanner src={art}>{artChip}</ArtBanner> : null}
       <div className="flex items-center gap-3">
         <h3 className="shrink-0 text-lg font-bold tracking-tight sm:text-xl">{title}</h3>
@@ -87,7 +87,7 @@ export function TrapMapInstrument({ result, now, compact = false }: { result: To
   const id = (name: string) => `tc-${uid}-${name}`;
 
   return (
-    <div className={`tc-rise grid items-stretch ${compact ? "gap-4" : "gap-5 sm:gap-6 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]"}`}>
+    <div className={`tc-rise grid grid-cols-[minmax(0,1fr)] items-stretch ${compact ? "gap-4" : "gap-5 sm:gap-6 lg:grid-cols-[minmax(0,480px)_minmax(0,1fr)]"}`}>
       <section className={`tc-instrument min-w-0 ${compact ? "p-4" : "p-5 sm:p-7"}`} aria-label="Trap Map">
       <div className="flex items-center gap-3">
         <span aria-hidden className="h-px min-w-6 flex-1 bg-gradient-to-r from-transparent to-accent/45" />
@@ -308,7 +308,7 @@ export function TokenCheckVisuals({
     <div className={compact ? "space-y-4" : "space-y-5 sm:space-y-6"}>
       {includeTrapMap ? <TrapMapInstrument result={result} now={now} compact={compact} /> : null}
 
-      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={exitPool?.liquidityUsd ? `Exit Check uses the biggest simple pool retained after the reserve filter (${usdShort(exitPool.liquidityUsd)}${exitPool.dex ? ` on ${exitPool.dex}` : ""}), not all pools added together.` : biggest ? "No known simple pool was retained. A concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown." : "No pool liquidity was retained after the reserve filter."}>
+      <Section id="tc-exit" title="Can I get out?" art={compact ? undefined : "/token-check-art/exit.svg"} sub={exitPool?.liquidityUsd ? `Exit Check uses the biggest credited simple pool (${usdShort(exitPool.liquidityUsd)}${exitPool.dex ? ` on ${exitPool.dex}` : ""}), not all pools added together.` : biggest ? "No credited simple pool was retained. A concentrated or unknown venue's total reserve does not prove in-range depth, so the exit is unknown." : "No credited pool liquidity."}>
         {exit ? (
           <>
             <div className="flex items-end justify-between gap-3">
@@ -371,7 +371,7 @@ export function TokenCheckVisuals({
         ) : <p className="text-sm text-muted">Token Check cannot estimate an exit without a usable pool. That is not a green light.</p>}
       </Section>
 
-      {!compact ? <div className="grid gap-5 sm:grid-cols-2 sm:gap-6">
+      {!compact ? <div className="grid grid-cols-[minmax(0,1fr)] gap-5 sm:grid-cols-2 sm:gap-6">
         <Section id="tc-flow" title="Buyers vs sellers" art="/token-check-art/flow.svg" sub={flow?.sourceLabel ?? "No usable recent trading sample returned."}>
           {flow && flowTotal > 0 ? (
             <>
@@ -411,8 +411,8 @@ export function TokenCheckVisuals({
                   {flow.sellUsd !== null ? <span className="text-[13px] font-bold text-muted tabular-nums">{usdShort(flow.sellUsd)}</span> : null}
                 </span>
               </div>
-              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.source === "recent-trades" && flow.volume24hUsd !== null ? ` Separate 24h scope: pools retained after the reserve filter traded ${usdShort(flow.volume24hUsd)}${flow.buys24h !== null && flow.sells24h !== null ? ` (${flow.buys24h.toLocaleString("en-US")} buys / ${flow.sells24h.toLocaleString("en-US")} sells)` : ""}.` : ""}</p>
-              {flow.source !== "recent-trades" || result.data.trades?.source === "pool" ? (biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null) : null}
+              <p className="mt-3 text-[12px] leading-relaxed text-pretty text-muted">Needle sized by {flow.weightLabel}.{flow.source === "recent-trades" && flow.volume24hUsd !== null ? ` Separate 24h scope: credited pools traded ${usdShort(flow.volume24hUsd)}${flow.buys24h !== null && flow.sells24h !== null ? ` (${flow.buys24h.toLocaleString("en-US")} buys / ${flow.sells24h.toLocaleString("en-US")} sells)` : ""}.` : ""}</p>
+              {biggest ? <PoolLinks address={biggest.address} label="Pool trades" /> : null}
             </>
           ) : <p className="text-sm font-bold text-muted">Trading flow is unknown, not balanced.</p>}
         </Section>
@@ -427,7 +427,7 @@ export function TokenCheckVisuals({
             {[
               { label: "Largest holder", value: whale.largestPct === null ? "—" : pctText(whale.largestPct) },
               { label: "Top 10 hold", value: whale.top10Pct === null ? "—" : pctText(whale.top10Pct) },
-              { label: "Biggest retained pool", value: biggest?.liquidityUsd ? usdShort(biggest.liquidityUsd) : "—" },
+              { label: "Biggest credited pool", value: biggest?.liquidityUsd ? usdShort(biggest.liquidityUsd) : "—" },
             ].map((x) => (
               <div key={x.label} className="tc-stat min-w-0 px-3 py-3 text-center">
                 <p className="text-[22px] leading-none font-bold tabular-nums">{x.value}</p>
@@ -456,12 +456,14 @@ export function TokenCheckVisuals({
         </Section>
       </div> : null}
 
-      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? "No pool liquidity retained after the reserve filter." : `Biggest pool holds ${pctText(pools.biggestSharePct)} of depth retained after the reserve filter across ${pools.knownPools} pool${pools.knownPools === 1 ? "" : "s"}.`}>
+      {!compact ? <Section id="tc-pool-map" title="Pool Map" art="/token-check-art/pools.svg" sub={pools.biggestSharePct === null ? (pools.unverifiedItems.length ? "No credited pool depth. CoinGecko-reported unverified pools are shown separately below and never counted." : "No credited pool depth.") : `Biggest credited pool is ${pctText(pools.biggestSharePct)} of CoinGecko-reported credited depth across ${pools.creditedPoolCount} credited pool${pools.creditedPoolCount === 1 ? "" : "s"}. Reserves are CoinGecko-reported, not read on-chain by Token Check.`}>
         {pools.items.length ? (
           <ul className="grid gap-x-9 lg:grid-cols-2">
             {pools.items.map(({ pool, liquidityUsd, sharePct }) => {
-              /* Sized against the biggest pool, not the absolute share, so a 60/30/10 split
-                 actually looks like one. The floor keeps the smallest coin readable. */
+              /* Credited pools only, sized against the biggest credited pool, not the
+                 absolute share, so a 60/30/10 split actually looks like one. The floor
+                 keeps the smallest coin readable. Unverified pools get no coin, bar or
+                 share at all (separate list below). */
               const relative = biggestPoolUsd > 0 ? liquidityUsd / biggestPoolUsd : 0;
               const size = 38 + Math.sqrt(relative) * 44;
               const initials = (pool.dex ?? pool.name).split(/[^a-zA-Z0-9]+/).filter(Boolean).map((w) => w[0]).join("").slice(0, 2).toUpperCase() || "S";
@@ -477,16 +479,36 @@ export function TokenCheckVisuals({
                       <span className="block h-full rounded-full bg-gradient-to-r from-[#b8893a] to-[#f6dea2]" style={{ width: `${clampPct(relative * 100)}%` }} />
                     </span>
                   </span>
-                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">{pctText(sharePct)}</span></span>
+                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">{pctText(sharePct)} of credited</span></span>
                 </li>
               );
             })}
           </ul>
-        ) : <p className="text-sm text-muted">Pool depth is unknown.</p>}
+        ) : <p className="text-sm text-muted">{pools.unverifiedItems.length ? "No credited pool depth, so there is no share or bar to draw." : "Pool depth is unknown."}</p>}
+        {pools.unverifiedItems.length ? (
+          <div className="mt-4 border-t border-accent/10 pt-3">
+            <h4 className="tc-eyebrow">Unverified reported pools — not counted</h4>
+            <p className="mt-1.5 text-[11px] leading-relaxed text-pretty text-muted">
+              CoinGecko reports {pools.unverifiedUsd !== null ? usdShort(pools.unverifiedUsd) : "depth"} across {pools.unverifiedPoolCount} pool{pools.unverifiedPoolCount === 1 ? "" : "s"} whose other side is not a known or listed coin. No share, no bar, and none of it is in the verdict, the headline or the exit estimate.
+            </p>
+            <ul className="mt-1 grid gap-x-9 lg:grid-cols-2">
+              {pools.unverifiedItems.map(({ pool, liquidityUsd }) => (
+                <li key={pool.address} className="flex min-w-0 items-center gap-3 border-t border-accent/10 py-2.5 opacity-75">
+                  <span aria-hidden className="size-1.5 shrink-0 rotate-45 bg-muted/70" />
+                  <span className="min-w-0 flex-1">
+                    <TcExt href={geckoPoolUrl(pool.address)} className={`block truncate text-sm font-semibold ${TC_LINK}`} label={`${pool.name} pool on GeckoTerminal`}>{pool.dex ?? pool.name}</TcExt>
+                    <span className="flex items-center gap-1.5"><span className="min-w-0 truncate text-[11px] text-muted">{pool.name}</span><TcCopy value={pool.address} label="pool address" /></span>
+                  </span>
+                  <span className="shrink-0 text-right tabular-nums"><TcExt href={solscanAccountUrl(pool.address)} className={`block text-[15px] font-bold ${TC_LINK}`} label={`${pool.name} pool on Solscan`}>{usdShort(liquidityUsd)}</TcExt><span className="text-[11px] text-muted">unverified · not counted</span></span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {pools.excludedPools ? (
           <p className="tc-stat mt-3 px-3.5 py-2.5 text-[11px] leading-snug text-pretty text-muted">
             <span aria-hidden className="mr-1.5 inline-block size-1.5 rotate-45 bg-accent/80 align-middle" />
-            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the reserve filter (missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve).
+            Excluded {pools.excludedPools} pool reserve{pools.excludedPools === 1 ? "" : "s"} that failed the identity or reserve filter (missing or wrong mint, invalid pool address, missing, non-positive, unsupported by 24h trading, or an unlisted concentrated-liquidity reserve). Unverified pools are shown separately and never counted as credited depth.
           </p>
         ) : null}
       </Section> : null}
@@ -497,13 +519,13 @@ export function TokenCheckVisuals({
 export function tokenCheckShareText(result: TokenCheckResponse, url: string): string {
   const d = result.data;
   const selection = crediblePoolSelection(d.pools);
-  const liq = totalLiquidity(selection.credible);
+  const liq = totalLiquidity(creditedPools(d.pools));
   const dims = tokenCheckInsights(d, result.generatedAt).dimensions.map((x) => `${x.label}: ${STATUS[x.status].label}`).join(" · ");
   return [
     `SolPortal Token Check: ${d.symbol ?? d.name ?? "Solana token"} — ${result.verdict.label}`,
     result.verdict.summary,
     dims,
-    `${liq === null ? "Pool liquidity retained after the reserve filter: unknown" : `Pool liquidity retained after the reserve filter: ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} reserve${selection.excluded.length === 1 ? "" : "s"} failed the filter)` : ""}`,
+    `${liq === null ? "Credited pool liquidity (known or listed coin on the other side): unknown" : `Credited pool liquidity (known or listed coin on the other side): ${usdShort(liq)}`}${selection.excluded.length ? ` (${selection.excluded.length} reserve${selection.excluded.length === 1 ? "" : "s"} failed the filter)` : ""}`,
     "Data provided by CoinGecko. Verdict labels are SolPortal's own. Not financial advice.",
     url,
   ].join("\n");

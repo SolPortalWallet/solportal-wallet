@@ -39,14 +39,12 @@ test("faucet errors keep the Devnet page's cooldown / fallback wording", () => {
   assert.match(faucetErrorText(new Error("faucet unavailable")), /faucet\.solana\.com/);
 });
 
-test("Claim links page shows a 'Make a test wallet' button when there is no devnet wallet", () => {
+test("Claim links sender is mainnet-only; devnet setup copy is legacy-only", () => {
   assert.equal(DEVNET_SETUP_COPY.makeWalletButton, "Make a test wallet");
-  assert.equal(DEVNET_SETUP_COPY.getSolButton, "Get test SOL");
-  assert.match(claimPage, /setupStep === "make-wallet"/);
-  assert.match(claimPage, /DEVNET_SETUP_COPY\.makeWalletButton/);
-  assert.match(claimPage, /createKeypair\(\)/, "make-wallet reuses the devnet key creation");
-  assert.match(claimPage, /\.airdrop\(/, "get test SOL reuses the devnet airdrop");
-  assert.match(claimPage, /PUBLIC_FAUCET/, "falls back to the public faucet");
+  assert.ok(!/Make a test wallet|Get test SOL|DEVNET_SETUP_COPY|PUBLIC_FAUCET/.test(claimPage), "no testnet sender UI");
+  assert.match(claimPage, /const network: ClaimNetwork = "mainnet";/);
+  // Saved devnet rows still take back through the devnet connection.
+  assert.match(claimPage, /confirmDevnet\(sig\)/);
 });
 
 function walk(dir: string, out: string[] = []): string[] {
@@ -159,12 +157,7 @@ test("faucet poll: gives up after 60 s (12 reads at 5 s) and stop() cancels", as
   assert.equal(m, 1);
 });
 
-test("Claim links page: refresh shows a spinner and the result, polls after the faucet opens", () => {
+test("Claim links sender has no faucet refresh/poll UI", () => {
   assert.equal(PUBLIC_FAUCET, "https://faucet.solana.com");
-  assert.match(claimPage, /animate-spin/);
-  assert.match(claimPage, /balanceRefreshNote\(r\)/);
-  assert.match(claimPage, /startBalancePoll\(/);
-  assert.match(claimPage, /visibilitychange/);
-  assert.match(claimPage, /setFaucetHint\(false\)/, "faucet steps hide once SOL arrives");
-  assert.ok(!/Your address is copied/.test(DEVNET_SETUP_COPY.faucetHint), "hint doesn't claim a copy that may have failed");
+  assert.ok(!/animate-spin|balanceRefreshNote|startBalancePoll|visibilitychange/.test(claimPage));
 });

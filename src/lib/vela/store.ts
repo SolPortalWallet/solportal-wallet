@@ -105,7 +105,7 @@ export type Priority = "low" | "fast" | "protect";
 export type BrowserState = {
   dappId: string;
   url: string;
-  stage: "gate" | "site" | "live";
+  stage: "gate" | "site" | "live" | "self";
   /** May the Mainnet bridge mount for this page? Decided by browser-gate.ts before loading; a gate can only turn it off, never on. */
   bridge: boolean;
 };
@@ -115,6 +115,8 @@ export type SwapPrefill = {
   output: string;
   /** Buy flow from a coin sheet: keep this input/output pair as given and focus the amount. */
   buy?: boolean;
+  /** Sell flow from the Market coin sheet: the exact token pays, pinned SOL/USDC receives, amount cleared. Its own branch — buy resolves only the output exactly. */
+  sell?: boolean;
   token?: {
     symbol: string;
     name: string;
@@ -204,7 +206,6 @@ type Persisted = {
   revenue: Revenue;
   pro: boolean;
   priority: Priority;
-  customRpc: string;
   nativeStakes: NativeStakePosition[];
   incineratedMints: string[];
   watchlist: WatchItem[];
@@ -266,7 +267,6 @@ type Actions = {
   reject: () => void;
   setPro: (pro: boolean) => void;
   setPriority: (priority: Priority) => void;
-  setCustomRpc: (customRpc: string) => void;
   setWatchAddress: (address: string | null) => void;
   openSwap: (from?: string | SwapPrefill) => void;
   clearSwapPrefill: () => void;
@@ -423,7 +423,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       revenue: { ...EMPTY_REVENUE },
       pro: false,
       priority: "fast",
-      customRpc: "https://mainnet.helius-rpc.com/?api-key=YOUR_KEY",
       nativeStakes: [],
       incineratedMints: [],
       watchlist: [],
@@ -668,7 +667,8 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       },
       acceptGate: () => {
         const browser = get().browser;
-        if (!browser) return;
+        // SolPortal itself has no sandbox preview either; its screen only goes back or routes in-app.
+        if (!browser || browser.stage === "self") return;
         set({ browser: { ...browser, stage: "site" } });
       },
 
@@ -903,7 +903,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
 
       setPro: (pro) => set({ pro, priority: pro ? "protect" : get().priority === "protect" ? "fast" : get().priority }),
       setPriority: (priority) => set({ priority }),
-      setCustomRpc: (customRpc) => set({ customRpc }),
       setWatchAddress: (watchAddress) => {
         if (watchAddress) {
           get().addWatchAccount(watchAddress);
@@ -926,7 +925,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         set({
           tab: "swap",
           more: "root",
-          swapPrefill: { input: from.input, output: from.output || preferSwapOutput(from.input), token: from.token, buy: from.buy },
+          swapPrefill: { input: from.input, output: from.output || preferSwapOutput(from.input), token: from.token, buy: from.buy, sell: from.sell },
         });
       },
       clearSwapPrefill: () => set({ swapPrefill: null }),
@@ -984,7 +983,6 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
         revenue: state.revenue,
         pro: state.pro,
         priority: state.priority,
-        customRpc: state.customRpc,
         nativeStakes: state.nativeStakes,
         incineratedMints: state.incineratedMints,
         watchlist: state.watchlist,

@@ -46,7 +46,7 @@ function RiskNote({ entry }: { entry: TradableJetton }) {
   if (!entry.thin) return null;
   return (
     <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-xs text-pretty" data-testid="ton-trade-risk">
-      Thin pool — the price can move fast and {entry.symbol} can lose value. A pin is the contract, not a safe or audited token.{entry.id === "volya" ? " Older STON.fi v2.1 pool, liquidity provision disabled, open beta, not independently audited. The quote may refuse if the pool is too thin." : ""}
+      Thin pool — the price can move fast and {entry.symbol} can lose value. A pin is the contract, not a safe or audited token.{entry.id === "volya" ? " Older STON.fi v2.1 pool, liquidity provision disabled, open beta, not independently audited, no SolPortal fill yet. The quote may refuse if the pool is too thin." : ""}
     </p>
   );
 }
@@ -143,7 +143,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
           <div><dt className="text-xs text-muted">Gas and fee</dt><dd>{review.direction === "TON_TO_JETTON" ? (e.venue === "stonfi" ? "0.31 GRAM" : "0.25 GRAM") : "0.3 GRAM"} for {venue} gas (unused may come back, not guaranteed); refused if the network fee estimate is over 0.05 GRAM or can&apos;t be checked.</dd></div>
           <div><dt className="text-xs text-muted">Where</dt><dd>Pinned {venue} GRAM / {e.name} pool, to this wallet. Price rechecked before signing — if the minimum dropped, nothing is sent.</dd></div>
           <div><dt className="text-xs text-muted">{e.symbol} contract</dt><dd className="flex items-start gap-2"><span className="min-w-0 flex-1 font-mono text-[10px] break-all">{e.master}</span><CopyAddressButton address={e.master} label="coin contract" /></dd></div>
-          <div><dt className="text-xs text-muted">Beta cap</dt><dd>Up to {DEDUST_TRADE_CAP_TON} GRAM or {e.jettonCapText} {e.symbol} per trade. Trades are final.</dd></div>
+          <div><dt className="text-xs text-muted">Beta cap</dt><dd>Buys up to {DEDUST_TRADE_CAP_TON} GRAM; sells up to {DEDUST_TRADE_CAP_TON} GRAM estimated receive and {e.jettonCapText} {e.symbol}. Trades are final.</dd></div>
         </dl>
         {review.direction === "TON_TO_JETTON" || e.id === "volya" ? <RiskNote entry={e} /> : null}
         {review.balanceError ? <p className="mt-3 rounded-control border border-[#e0b86a]/50 bg-[#e0b86a]/10 px-3 py-2.5 text-sm text-pretty" data-testid="ton-trade-balance-error"><strong className="text-[#e0b86a]">Quote only.</strong> {review.balanceError}</p> : null}
@@ -232,7 +232,7 @@ export function TonTradePanel({ from, onDone, initialJettonId, gramBalance, hold
         />
       </div>
       <p className="mt-2 text-xs text-muted">
-        Beta cap {DEDUST_TRADE_CAP_TON} GRAM or {entry.jettonCapText} {entry.symbol} per trade, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.{gramWords ? " SolPortal fee $0." : ""}
+        Buys up to {DEDUST_TRADE_CAP_TON} GRAM; sells up to {DEDUST_TRADE_CAP_TON} GRAM estimated receive and {entry.jettonCapText} {entry.symbol}, plus GRAM for gas. {venue} pinned pool — the quote is its price, not the chart&apos;s.{gramWords ? " SolPortal fee $0." : ""}
       </p>
       {buying || entry.id === "volya" ? <RiskNote entry={entry} /> : null}
       <p className="mt-2 text-xs text-muted" data-testid="ton-trade-auto-slippage"><strong className="text-[#e0b86a]">Auto slippage · 0.5% max.</strong> Price impact is already in the pool quote; your exact minimum received is calculated from it and shown before you confirm.</p>

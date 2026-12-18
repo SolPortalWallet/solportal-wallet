@@ -70,6 +70,21 @@ export function formatTiny(value: number): string {
   return `${sign}${text}`;
 }
 
+/**
+ * A coin price in plain decimals, never scientific notation (Joe, 2026-12-16:
+ * BONK read "$1.82e-6"). Tiny prices keep three significant digits spelled out,
+ * the Market rows' convention; missing or junk is a dash, a true zero is $0.00.
+ */
+export function formatPriceUsd(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value) || value < 0) return "—";
+  if (value === 0) return "$0.00";
+  if (value >= 1) return `$${value.toLocaleString("en-US", { maximumFractionDigits: 4 })}`;
+  if (value >= 0.0001) return `$${value.toPrecision(4)}`;
+  if (value < 1e-12) return "< $0.000000000001";
+  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
+  return `$${value.toFixed(Math.min(12, zeros + 3))}`;
+}
+
 export function shortAddr(address: string): string {
   if (address.length <= 10) return address;
   return `${address.slice(0, 4)}…${address.slice(-4)}`;

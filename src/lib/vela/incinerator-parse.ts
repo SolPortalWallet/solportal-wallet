@@ -1,10 +1,12 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { asArray, asNumber, asRecord, asString } from "@/lib/vela/helius-parse";
 import { WSOL_MINT, type IncineratorInput } from "@/lib/vela/incinerator";
+import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 
 export type ParsedTokenAccount = IncineratorInput & {
   pubkey: string;
   rentSol: number;
+  closeBlocked: CloseBlocked | null;
 };
 
 export function parseJupiterSwapQuote(payload: unknown): { outSol: number; inAmount: string | null } | null {
@@ -49,13 +51,16 @@ export function parseTokenAccountsByOwner(rpc: unknown): ParsedTokenAccount[] {
         amount = 0;
       }
     }
+    const closeBlocked = closeBlockedFor(info);
     rows.push({
       pubkey: pubkey ?? mint,
       mint,
       amount,
       decimals,
       // Existing account: actual lamports only. Missing/malformed rent is unknown, not a new-account estimate.
-      rentSol: lamports !== null && lamports > 0 ? lamports / 1e9 : 0,
+      // Can't-close rent is not reclaimable by the owner.
+      rentSol: !closeBlocked && lamports !== null && lamports > 0 ? lamports / 1e9 : 0,
+      closeBlocked,
     });
   }
   return rows;

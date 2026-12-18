@@ -1,8 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { privateImageSrc } from "@/lib/vela/private-image";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { BadgeCheck, ExternalLink } from "lucide-react";
-import { formatUsd, formatWhen } from "@/lib/vela/format";
+import { formatWhen } from "@/lib/vela/format";
 import type { PickerToken } from "@/lib/vela/token-picker";
 import { useVela } from "@/lib/vela/store";
 import { useTokenSearch } from "@/lib/vela/use-token-search";
@@ -17,13 +17,30 @@ import { WatchStar } from "@/components/vela/watch-star";
 import { marketMintQuery } from "@/lib/vela/market-search";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
-import { solMarketBalanceForWallet, solMarketBalanceLine, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
+import { marketBalanceStatus, marketBalanceTone } from "@/lib/vela/market-balance-status";
+import { solMarketBalanceForWallet, type SolMarketBalance, type SolMarketCoin } from "@/lib/telegram/market";
+import { duplicateMintLabel, duplicateSolanaTickers, marketPriceText } from "@/lib/vela/market-display";
+import { marketCreditedDoorAllowed, marketDoorAfterGate, marketDoorBuyPlan, marketDoorSellPlan, marketDoorToken, type MarketDoorToken } from "@/lib/vela/market-coin-door";
+import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/solana-coin-sheet";
+import { useTokenMeta } from "@/lib/vela/use-token-meta";
+import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
+import { useTokenCheck } from "@/components/vela/token-check-ui";
 
 export function MarketView() {
   const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
   const [query, setQuery] = useState("");
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;
+  const openSwap = useVela((state) => state.openSwap);
+  const [door, setDoor] = useState<MarketDoorToken | null>(null);
+  // One gate for both doors: ready mainnet web, not watching, locked
+  // included. Playground, watching and every other row keep today's tap.
+  const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching });
+  const setToast = useVela((state) => state.setToast);
+  // Gate loss clears state, not just the render: no sheet reopens without a tap.
+  useEffect(() => {
+    setDoor((current) => marketDoorAfterGate(current, credited));
+  }, [credited]);
   // The one holdings read behind every balance line on this screen — board
   // tabs, watchlist, local search and remote search alike. Unlocked mainnet
   // only, once per mount, no polling and never a read per row; locked,
@@ -34,17 +51,101 @@ export function MarketView() {
   const solana = network === ALL_NETWORK || network === "sol";
   // A pasted mint gets only the explicit Check this mint tap in the board —
   // no remote search, quote or trade runs for it automatically.
+  const balanceStatus = marketBalanceStatus({ ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, solanaInView: solana, holdings });
   const remote = solana && query.trim() && !marketMintQuery(query, network);
   return (
-    <div className="bg-[#0E0E10] pt-5 pb-8">
-      <MarketBoard network={network} onNetwork={setNetwork} query={query} onQuery={setQuery} balanceTextFor={(coin) => solMarketBalanceLine(solBalance(coin))} />
+    <div className="bg-[#0E0E10] pt-4 pb-8">
+      <MarketBoard
+        network={network}
+        onNetwork={setNetwork}
+        query={query}
+        onQuery={setQuery}
+        balanceFor={(coin) => solBalance(coin)}
+        balanceStatus={balanceStatus}
+        onRetryBalances={() => void holdings.refresh()}
+        onOpenSolanaCoin={
+          credited
+            ? (coin) => {
+                const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
+                // Board already proved mint/decimals; a blank-symbol row
+                // gets plain words, never a silent no-op or invented ticker.
+                if (token) setDoor(token);
+                else setToast("This coin has no symbol in the feed, so its sheet can't open. Check its mint instead.");
+              }
+            : undefined
+        }
+      />
       {remote ? (
-        <div className="px-5">
-          <MarketSearchResults query={query} balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })} />
+        <div className="px-3 sm:px-5">
+          <MarketSearchResults
+            query={query}
+            balanceFor={(token) => solBalance({ network: "sol", address: token.mint, symbol: token.symbol })}
+            onOpenCredited={credited ? setDoor : undefined}
+          />
         </div>
       ) : null}
       <NewsTicker />
+      {door && credited ? (
+        <MarketCoinDoor
+          key={door.mint}
+          token={door}
+          unlocked={net.unlocked}
+          address={net.mainnetAddress}
+          holdings={holdings}
+          onClose={() => setDoor(null)}
+          onBuy={() => {
+            setDoor(null);
+            openSwap(marketDoorBuyPlan(door));
+          }}
+          onSell={() => {
+            setDoor(null);
+            openSwap(marketDoorSellPlan(door));
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * The credited sheet while it is open, and only then: Token Check and
+ * Jupiter metadata for the exact mint, balances from the screen's one
+ * existing holdings read (never a second read). Unverified until
+ * Jupiter's metadata for that mint says otherwise — the feed's symbol or
+ * verified flag alone never settles it. Keyed by mint in the parent, so
+ * a previous coin's check or chart can never wear this coin's name.
+ */
+function MarketCoinDoor({
+  token,
+  unlocked,
+  address,
+  holdings,
+  onClose,
+  onBuy,
+  onSell,
+}: {
+  token: MarketDoorToken;
+  unlocked: boolean;
+  address: string | null;
+  holdings: CoinSheetHoldings;
+  onClose: () => void;
+  onBuy: () => void;
+  onSell: () => void;
+}) {
+  const tokenCheck = useTokenCheck(token.mint);
+  const meta = useTokenMeta([token.mint]);
+  return (
+    <SolanaCoinSheet
+      token={{ symbol: token.symbol, name: token.name, mint: token.mint }}
+      icon={meta[token.mint]?.icon ?? token.image ?? null}
+      unverified={meta[token.mint]?.verified !== true}
+      tokenCheck={tokenCheck}
+      onRetryCheck={tokenCheck.retry}
+      balances={provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })}
+      onClose={onClose}
+      onBuy={onBuy}
+      onSell={onSell}
+    />
   );
 }
 
@@ -53,13 +154,22 @@ export function MarketView() {
 const SEARCH_PREVIEW = 6;
 
 /** Existing debounced Solana token search, shown under the locally filtered list. Same endpoint and budget as before. */
-function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor: (token: PickerToken) => SolMarketBalance | null }) {
+function MarketSearchResults({ query, balanceFor, onOpenCredited }: { query: string; balanceFor: (token: PickerToken) => SolMarketBalance | null; onOpenCredited?: (token: MarketDoorToken) => void }) {
   const [showAll, setShowAll] = useState(false);
   const { results, searching, error } = useTokenSearch(query);
   const setSheet = useVela((state) => state.setSheet);
   const q = query.trim();
   useEffect(() => setShowAll(false), [q]);
   const open = (token: PickerToken) => {
+    // Mainnet web: the same credited sheet as a board row, exact mint
+    // only. An unproven mint or decimals keeps today's asset sheet below.
+    if (onOpenCredited) {
+      const door = marketDoorToken({ network: "sol", address: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon });
+      if (door) {
+        onOpenCredited(door);
+        return;
+      }
+    }
     // The same one holdings read as the row: exact digits, or unknown —
     // never the old hardcoded 0. No balance line (sandbox, watch) keeps
     // the legacy amount exactly as before.
@@ -79,13 +189,14 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
     });
   };
   const rows = showAll ? results : results.slice(0, SEARCH_PREVIEW);
+  const duplicateTickers = useMemo(() => duplicateSolanaTickers(rows.map((token) => ({ symbol: token.symbol, network: "sol", address: token.mint }))), [rows]);
   return (
     <div className="mt-3">
       <p className="font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">More on Solana</p>
       {q ? (
         <div className="mt-2" aria-live="polite">
           {searching && !results.length ? (
-            <ul className="divide-y divide-line rounded-card border border-line bg-surface" aria-label="Searching">
+            <ul className="divide-y divide-[#e0b86a]/12 overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)]" aria-label="Searching">
               {[0, 1, 2].map((key) => (
                 <li key={key} className="flex items-center gap-3 px-4 py-3">
                   <span className="size-10 shrink-0 animate-pulse rounded-full bg-surface-2" />
@@ -94,18 +205,18 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
               ))}
             </ul>
           ) : error && !results.length ? (
-            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">Search is unavailable right now. Try again in a moment.</p>
+            <p className="rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] px-4 py-5 text-center text-sm text-muted">Search is unavailable right now. Try again in a moment.</p>
           ) : !results.length ? (
-            <p className="rounded-card border border-line bg-surface px-4 py-4 text-center text-sm text-muted">No tokens match "{q}".</p>
+            <p className="rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] px-4 py-5 text-center text-sm text-muted">No tokens match "{q}".</p>
           ) : (
             <>
-              <ul className={`divide-y divide-line rounded-card border border-line bg-surface ${searching ? "opacity-60" : ""}`} aria-label="Search results">
+              <ul className={`divide-y divide-[#e0b86a]/12 overflow-hidden rounded-[22px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,#1c1710,#100e0a)] ${searching ? "opacity-60" : ""}`} aria-label="Search results">
                 {rows.map((token) => (
-                  <SearchRow key={token.mint} token={token} balance={solMarketBalanceLine(balanceFor(token))} onOpen={() => open(token)} />
+                  <SearchRow key={token.mint} token={token} mintLabel={duplicateMintLabel({ symbol: token.symbol, network: "sol", address: token.mint }, duplicateTickers)} balance={balanceFor(token)} onOpen={() => open(token)} />
                 ))}
               </ul>
               {results.length > SEARCH_PREVIEW ? (
-                <button type="button" className="mt-1 w-full py-2 text-sm text-accent" onClick={() => setShowAll((value) => !value)}>
+                <button type="button" className="mt-1 min-h-11 w-full text-sm font-semibold text-[#e0b86a]" onClick={() => setShowAll((value) => !value)}>
                   {showAll ? "Show less" : `Show ${results.length - SEARCH_PREVIEW} more`}
                 </button>
               ) : null}
@@ -117,32 +228,33 @@ function MarketSearchResults({ query, balanceFor }: { query: string; balanceFor:
   );
 }
 
-function SearchRow({ token, balance, onOpen }: { token: PickerToken; balance: string | null; onOpen: () => void }) {
+function SearchRow({ token, mintLabel, balance, onOpen }: { token: PickerToken; mintLabel: string | null; balance: SolMarketBalance | null; onOpen: () => void }) {
   return (
-    <li className="flex items-center gap-1 pr-2">
-      <button type="button" className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-4 text-left" onClick={onOpen}>
-        <TokenMark symbol={token.symbol} src={token.icon} />
+    <li className="flex items-center">
+      <button type="button" className="flex min-h-[78px] min-w-0 flex-1 items-center gap-2.5 py-2 pr-1 pl-3 text-left transition-colors duration-150 active:bg-[#e0b86a]/6" onClick={onOpen}>
+        <span className="grid size-11 shrink-0 place-items-center rounded-full border border-[#8a6a33]/75 bg-[radial-gradient(circle_at_35%_30%,#2c2112,#14100a_74%)] shadow-[inset_0_1px_0_rgba(240,205,132,0.3)]">
+          <TokenMark symbol={token.symbol} src={token.icon} />
+        </span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1">
             <span className="truncate font-medium">{token.symbol}</span>
             {token.verified ? <BadgeCheck className="size-3.5 shrink-0 text-accent" aria-label="Verified" /> : null}
           </span>
-          <span className="block truncate text-xs text-muted">{token.name}</span>
-          {balance ? <span className="block text-xs font-semibold text-[#e0b86a] tabular-nums [overflow-wrap:anywhere]">{balance}</span> : null}
+          <span className="flex min-w-0 items-baseline gap-1.5 text-xs text-muted">
+            <span className="min-w-0 truncate">{token.name}</span>
+            {mintLabel ? <span className="shrink-0 font-mono text-[10px] text-[#d8c49a]">{mintLabel}</span> : null}
+          </span>
+          {balance ? (
+            <span className={`block text-xs tabular-nums [overflow-wrap:anywhere] ${marketBalanceTone(balance)}`}>
+              {balance.amountText ?? "—"}
+            </span>
+          ) : null}
         </span>
-        {token.priceUsd !== null ? <span className="shrink-0 text-right text-sm tabular-nums">{priceText(token.priceUsd)}</span> : null}
+        <span className="w-20 shrink-0 truncate text-right text-sm tabular-nums sm:w-24">{marketPriceText(token.priceUsd)}</span>
       </button>
-      <WatchStar size="sm" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
+      <WatchStar size="md" item={{ mint: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, image: token.icon }} />
     </li>
   );
-}
-
-function priceText(value: number | null | undefined): string {
-  if (value === null || value === undefined || !Number.isFinite(value)) return "—";
-  if (value >= 0.01) return formatUsd(value);
-  if (value === 0) return "$0.00";
-  const zeros = Math.max(0, Math.floor(-Math.log10(value)));
-  return `$${value.toFixed(Math.min(12, zeros + 3))}`;
 }
 
 // ---------- News ticker ----------
@@ -164,7 +276,7 @@ function NewsTicker() {
         tabIndex={copy === 0 ? 0 : -1}
         aria-hidden={copy === 0 ? undefined : true}
         onClick={() => setOpen(item)}
-        className="mr-3 flex h-[76px] w-[272px] shrink-0 items-center gap-3 rounded-card border border-line bg-surface p-2 text-left"
+        className="mr-3 flex h-[80px] w-[272px] shrink-0 items-center gap-3 rounded-[18px] border border-[#e0b86a]/28 bg-[linear-gradient(180deg,#1c1710,#100e0a)] p-2 text-left shadow-[inset_0_1px_0_rgba(240,205,132,0.14)] transition-colors duration-150 active:border-[#e0b86a]/55"
       >
         <NewsPicture item={item} className="size-[60px] rounded-lg" />
         <span className="min-w-0 flex-1">
@@ -178,9 +290,16 @@ function NewsTicker() {
     ));
   return (
     <section className="mt-4" aria-label="Solana news">
-      <p className="px-5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Solana news</p>
-      <div className="ticker-viewport mt-2 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="ticker-track flex w-max pl-5" style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s` }}>
+      <p className="px-3 font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase sm:px-5">Solana news</p>
+      {/* Inset on the viewport, not the track: padding inside the track made the
+          -50% loop land half the padding short, so the seam jumped. The scroll
+          also holds a few seconds first, so the newest card is seen whole
+          instead of already clipped at the left edge (Joe, 2026-12-16). */}
+      <div className="ticker-viewport mt-2 overflow-x-auto pl-3 [scrollbar-width:none] sm:pl-5 [&::-webkit-scrollbar]:hidden">
+        <div
+          className="ticker-track flex w-max"
+          style={{ animationDuration: `${headlines.length * NEWS_SECONDS_PER_CARD}s`, animationDelay: "3s" }}
+        >
           {cards(0)}
           {cards(1)}
         </div>

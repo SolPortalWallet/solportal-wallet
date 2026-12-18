@@ -25,10 +25,13 @@
  * Env (server-only, Vercel Preview, never VITE_): COINBASE_ONRAMP_STAGING=1, CDP_API_KEY_ID,
  * CDP_API_KEY_SECRET (Ed25519), COINBASE_ONRAMP_ALLOWLIST (comma-separated public addresses).
  * Production refuses even with every value set; a missing allowlist never means open.
- * clientIp is not sent to Coinbase: the trusted Vercel header is proved for rate limits, but
- * the reader falls back to caller-influencable headers, and v1 shares no IP it does not need.
+ * clientIp is sent to Coinbase (its compliance field; omitting it is a violation) from
+ * Vercel's trusted x-vercel-forwarded-for only — never the caller-influencable
+ * x-forwarded-for/x-real-ip the rate-limit reader falls back to. Absent or invalid fails
+ * closed before Coinbase is called; the IP is never logged or returned to the browser.
  */
 import { createHash, createPrivateKey, randomBytes as nodeRandomBytes, sign as nodeSign } from "node:crypto";
+import { isIP } from "node:net";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { PublicKey } from "@solana/web3.js";
 import { Redis } from "@upstash/redis";
@@ -72,7 +75,8 @@ export type CoinbaseDeps = {
   now?: () => number;
   env?: NodeJS.Dict<string>;
   redis?: RedisLike | null;
-  rateStore?: RateStore;
+  rateStore?: RateStore | null;
+  logStatusReason?: (reason: CoinbaseStatusReason) => void;
   randomBytes?: (n: number) => Uint8Array;
 };
 
@@ -97,23 +101,64 @@ function ed25519Secret(secret: string): { seed: Uint8Array; publicKey: Uint8Arra
   return Buffer.from(ed25519.getPublicKey(seed)).equals(Buffer.from(publicKey)) ? { seed, publicKey } : null;
 }
 
-export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
-  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return null;
+/**
+ * Why staging status is off, for the private server log only. Coarse gate names, never a value,
+ * length, hash, address or exception, and never part of any response: strangers get the same
+ * enabled true/false as before, Joe gets one log line naming the loose wire.
+ */
+export type CoinbaseStatusReason =
+  | "staging-off"
+  | "fail-open"
+  | "env-not-preview"
+  | "id-missing"
+  | "secret-missing"
+  | "secret-shape"
+  | "allowlist"
+  | "redis-missing"
+  | "rate-store-missing"
+  | "ok";
+
+type ConfigCheck = { config: CoinbaseConfig; reason: null } | { config: null; reason: CoinbaseStatusReason };
+
+function checkCoinbaseConfig(env: NodeJS.Dict<string> = process.env): ConfigCheck {
+  if (env.COINBASE_ONRAMP_STAGING?.trim() !== "1") return { config: null, reason: "staging-off" };
   // This route never memory-falls-back its limits, so the shared store's fail-open flag disables it outright.
-  if (env.RATE_STORE_FAIL_OPEN === "1") return null;
+  if (env.RATE_STORE_FAIL_OPEN === "1") return { config: null, reason: "fail-open" };
   // Preview (or a local dev server) only. Production is a separate explicit enable after
   // Coinbase approval, reviewed in its own diff.
   const vercel = env.VERCEL_ENV?.trim();
-  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return null;
+  if (vercel ? vercel !== "preview" : env.NODE_ENV === "production") return { config: null, reason: "env-not-preview" };
   const apiKeyId = env.CDP_API_KEY_ID?.trim();
+  if (!apiKeyId) return { config: null, reason: "id-missing" };
   const apiKeySecret = env.CDP_API_KEY_SECRET?.trim();
-  if (!apiKeyId || !apiKeySecret || !ed25519Secret(apiKeySecret)) return null;
+  if (!apiKeySecret) return { config: null, reason: "secret-missing" };
+  if (!ed25519Secret(apiKeySecret)) return { config: null, reason: "secret-shape" };
   const raw = (env.COINBASE_ONRAMP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (raw.length === 0 || raw.length > 10) return null;
+  if (raw.length === 0 || raw.length > 10) return { config: null, reason: "allowlist" };
   const allowlist = raw.map(canonicalSolanaAddress);
-  if (allowlist.some((a) => a === null)) return null;
-  return { apiKeyId, apiKeySecret, allowlist: allowlist as string[] };
+  if (allowlist.some((a) => a === null)) return { config: null, reason: "allowlist" };
+  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[] }, reason: null };
 }
+
+export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
+  return checkCoinbaseConfig(env).config;
+}
+
+/**
+ * One line per reason per server instance: the first Preview status read always logs, a public
+ * endpoint hammered in a loop cannot flood the log, and a changed gate logs again under its new
+ * name. Exported for tests.
+ */
+export function coinbaseStatusLogger(write: (line: string) => void = (line) => console.warn(line)): (reason: CoinbaseStatusReason) => void {
+  const seen = new Set<CoinbaseStatusReason>();
+  return (reason) => {
+    if (seen.has(reason)) return;
+    seen.add(reason);
+    write(`[coinbase] staging status reason=${reason}`);
+  };
+}
+
+const logStatusReason = coinbaseStatusLogger();
 
 let redisCached: RedisLike | null = null;
 
@@ -128,7 +173,7 @@ function redisFor(deps: CoinbaseDeps): RedisLike | null {
 }
 
 function rateStoreFor(deps: CoinbaseDeps): RateStore | null {
-  if (deps.rateStore) return deps.rateStore;
+  if (deps.rateStore !== undefined) return deps.rateStore;
   const store = getRateStore();
   // The shared store falls back to per-instance memory without Redis; this route never does.
   return store.backend === "redis" ? store : null;
@@ -159,6 +204,53 @@ function exactOrigin(request: Request): { origin: string; host: string } | null 
   } catch {
     return null;
   }
+}
+
+/**
+ * The compliance client IP for Coinbase, or null to fail closed. Rule: exactly one IP in
+ * Vercel's trusted x-vercel-forwarded-for, nothing else. Caller headers (x-forwarded-for,
+ * x-real-ip) are spoofable and never consulted for this field, a list/multiple value is
+ * refused rather than first-picked, and malformed shapes (leading-zero or integer IPv4,
+ * brackets, ports, zone ids, whitespace) are refused rather than repaired. Non-client
+ * ranges (unspecified, loopback, RFC1918/ULA private, link-local, multicast/reserved)
+ * are refused too: the trusted edge surfaces a public address, so one of those means the
+ * header did not come from where it claims. CGNAT is left alone — a carrier egress can
+ * legitimately surface it. IPv6 is canonicalized (compressed, lowercase); an IPv4-mapped
+ * IPv6 is sent as the IPv4 it names. Exported for tests.
+ */
+function ipv4ClientIp(raw: string): string | null {
+  const [a, b] = raw.split(".").map(Number) as [number, number, number, number];
+  const nonClient =
+    a === 0 || a === 10 || a === 127 || a >= 224 ||
+    (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254);
+  return nonClient ? null : raw;
+}
+
+export function trustedCoinbaseClientIp(request: Request): string | null {
+  const raw = request.headers.get("x-vercel-forwarded-for");
+  if (!raw || raw.length > 45 || /[\s,%]/.test(raw)) return null;
+  const kind = isIP(raw);
+  if (kind === 4) return ipv4ClientIp(raw);
+  if (kind !== 6) return null;
+  let host: string;
+  try {
+    host = new URL(`http://[${raw}]/`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+  const mapped = host.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+  if (mapped) {
+    const hi = Number.parseInt(mapped[1]!, 16);
+    const lo = Number.parseInt(mapped[2]!, 16);
+    // The IPv4 rule again, so a mapped loopback/private address cannot sneak past it.
+    return ipv4ClientIp(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+  }
+  // Unspecified/loopback and the deprecated IPv4-compatible ::a.b.c.d form (mapped
+  // ::ffff:a.b.c.d was handled above): none of those is a client the edge saw.
+  if (host.startsWith("::")) return null;
+  const first = Number.parseInt(host.split(":")[0]!, 16);
+  if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xffc0) === 0xfec0 || (first & 0xff00) === 0xff00) return null;
+  return host;
 }
 
 /** Read at most max bytes off a stream, cancelling the moment it goes over. A declared length is a hint, never the bound. */
@@ -239,9 +331,16 @@ export function buildCdpJwt(cfg: CoinbaseConfig, nowMs: number, random: (n: numb
   return `${unsigned}.${b64url(nodeSign(null, Buffer.from(unsigned), privateKey))}`;
 }
 
-/** GET: whether staging Buy is configured. Says nothing about keys or the allowlist. */
+/**
+ * GET: whether staging Buy is configured. The response says nothing about keys or the
+ * allowlist, exactly as before; the coarse gate name goes to the private server log only.
+ * Gate order is unchanged, so a refused config still never constructs Redis.
+ */
 export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
-  return json({ enabled: Boolean(coinbaseConfig(deps.env) && redisFor(deps) && rateStoreFor(deps)), mode: "staging" });
+  const check = checkCoinbaseConfig(deps.env);
+  const reason: CoinbaseStatusReason = check.reason ?? (!redisFor(deps) ? "redis-missing" : !rateStoreFor(deps) ? "rate-store-missing" : "ok");
+  (deps.logStatusReason ?? logStatusReason)(reason);
+  return json({ enabled: reason === "ok", mode: "staging" });
 }
 
 type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
@@ -285,6 +384,11 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
   if (!body || !address || !nonce || !signature || signature.length !== 64 || signature.toString("base64") !== body.signature) {
     return json({ error: "bad-request" }, 400, at.origin);
   }
+  // Compliance IP from the trusted Vercel header only, checked before the nonce is
+  // consumed: absent/invalid fails closed with no Coinbase call and the challenge
+  // stays spendable until expiry if a well-formed request follows.
+  const ip = trustedCoinbaseClientIp(request);
+  if (!ip) return unavailable(at.origin);
   const now = (deps.now ?? Date.now)();
   let binding: Binding | null;
   try {
@@ -331,6 +435,8 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
         destinationAddress: address,
         purchaseCurrency: COINBASE_ASSET,
         destinationNetwork: COINBASE_NETWORK,
+        // Coinbase compliance field: the end user's IP from the trusted header above.
+        clientIp: ip,
         // This exact staging origin; Coinbase silently ignores a redirect its allowlist lacks.
         redirectUrl: `${at.origin}/`,
       }),

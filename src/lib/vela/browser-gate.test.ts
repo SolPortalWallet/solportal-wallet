@@ -9,8 +9,9 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { DAPPS } from "./dapps.ts";
 import { DISCOVER_APPS } from "./discover.ts";
-import { bridgeAllowedForUrl, bridgeMessageFromFrame, isListedBrowserOrigin, loadWebBlocklist, planExternalOpen } from "./browser-gate.ts";
-import { assessDomain, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk } from "../../../extension/src/shared/domain-risk.ts";
+import { bridgeAllowedForUrl, FRAMED_PAGE_WARNING, openedHostLabel, bridgeMessageFromFrame, isListedBrowserOrigin, LISTED_BROWSER_ORIGINS, liveLoadAllowed, loadWebBlocklist, planExternalOpen, selfSiteForUrl } from "./browser-gate.ts";
+import { EXPLORE_DAPPS, PERP_VENUES } from "./explore-dapps.ts";
+import { BRANDS, assessDomain, checkDomainRisk, domainBlocksOnMainnet, localBlocklistRisk, registrableDomain } from "../../../extension/src/shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../../../extension/src/shared/blocklist-snapshot.ts";
 
 const memory = new Map<string, string>();
@@ -68,8 +69,8 @@ describe("browser gate: listed origins are exact, everything else stops first", 
     assert.equal(unknown.risk.level, "unknown");
     assert.deepEqual([unknown.canLoad, unknown.bridge], [true, true]);
 
-    const trusted = planExternalOpen("https://station.jup.ag");
-    assert.equal(trusted.kind === "gate" && trusted.risk.level, "trusted", "official is not the same as listed");
+    const unlisted = planExternalOpen("https://station.jup.ag");
+    assert.equal(unlisted.kind === "gate" && unlisted.risk.level, "warning", "on the official domain is not the same as a listed trusted origin");
 
     const puny = planExternalOpen("https://xn--jupter-6va.ag");
     assert.equal(puny.kind === "gate" && puny.risk.level, "warning");
@@ -248,5 +249,146 @@ describe("component wiring (source guard: this suite mounts no components)", () 
     const browser = readFileSync(new URL("../../components/vela/browser-view.tsx", import.meta.url), "utf8");
     assert.match(browser, /onMainnet && bridge \? <MainnetBridgeHost/);
     assert.match(browser, /checkDomainRisk\(originOf\(url\) \?\? url, localBlocklistRisk\(webBlocklist\)\)/, "the gate checks the blocklist before loading");
+  });
+});
+
+describe("browser gate: SolPortal itself is self, never an iframe or a bridge (2026-12-16)", () => {
+  it("exact app and marketing origins are self with no bridge and no live load", () => {
+    const app = planExternalOpen("https://app.solportalwallet.com");
+    assert.deepEqual([app.kind, app.kind === "self" && app.bridge, app.kind === "self" && app.self.site], ["self", false, "app"]);
+    const site = planExternalOpen("https://solportalwallet.com/terms");
+    assert.deepEqual([site.kind, site.kind === "self" && site.self.site, site.kind === "self" && site.self.internalPath], ["self", "marketing", null]);
+    assert.equal(planExternalOpen("app.solportalwallet.com/xray").kind, "self", "typed bare own host");
+    for (const u of ["https://app.solportalwallet.com", "https://solportalwallet.com"]) {
+      assert.deepEqual([bridgeAllowedForUrl(u), liveLoadAllowed(u)], [false, false], u);
+    }
+  });
+
+  it("honest normalization: uppercase host and default :443 ARE the exact origin", () => {
+    for (const u of ["https://APP.SOLPORTALWALLET.COM/xray", "https://app.solportalwallet.com:443/xray", "https://SolPortalWallet.com"]) {
+      assert.equal(planExternalOpen(u).kind, "self", u);
+    }
+    assert.equal(selfSiteForUrl("https://APP.SOLPORTALWALLET.COM/xray")?.url, "https://app.solportalwallet.com/xray");
+  });
+
+  it("attack: trailing dot, other ports, http, subdomains, vercel and lookalikes are not self", () => {
+    for (const u of [
+      "https://app.solportalwallet.com./",
+      "https://solportalwallet.com./",
+      "https://app.solportalwallet.com:8443/",
+      "https://solportalwallet.com:8443/",
+      "http://app.solportalwallet.com",
+      "http://solportalwallet.com",
+      "https://www.solportalwallet.com",
+      "https://evil-app.solportalwallet.com",
+      "https://xn--pp-2na.solportalwallet.com",
+      "https://app.solportalwallet.com.evil.example",
+      "https://evil.example/app.solportalwallet.com",
+      "https://solportalwallet.co",
+      "https://solporta1wallet.com",
+      "https://solportal-wallet.vercel.app",
+    ]) {
+      assert.equal(selfSiteForUrl(u), null, u);
+      assert.equal(planExternalOpen(u).kind, "gate", `${u} keeps the ordinary gate`);
+    }
+    // http own host still cannot load inside; credentials are rejected before any plan.
+    const http = planExternalOpen("http://app.solportalwallet.com");
+    assert.deepEqual(http.kind === "gate" ? [http.canLoad, http.bridge] : [], [false, false]);
+    assert.equal(planExternalOpen("https://user@app.solportalwallet.com/").kind, "reject");
+    assert.equal(selfSiteForUrl("https://user@app.solportalwallet.com/"), null);
+    const co = planExternalOpen("https://solportalwallet.co");
+    assert.equal(co.kind === "gate" && co.risk.level, "danger", "the exact domain label on another TLD is danger");
+  });
+
+  it("internal route only for a validated same-origin app path", () => {
+    assert.equal(selfSiteForUrl("https://app.solportalwallet.com/xray?a=1#h")?.internalPath, "/xray?a=1#h");
+    assert.equal(selfSiteForUrl("https://app.solportalwallet.com")?.internalPath, "/");
+    // Protocol-relative and backslash-folded paths are self, but get no in-app route.
+    for (const u of ["https://app.solportalwallet.com//evil.example/x", "https://app.solportalwallet.com/\\evil.example"]) {
+      const self = selfSiteForUrl(u);
+      assert.deepEqual([self?.site, self?.internalPath], ["app", null], u);
+    }
+    assert.equal(selfSiteForUrl("https://solportalwallet.com/terms")?.internalPath, null, "marketing opens top-level");
+  });
+
+  it("listed and danger behavior is unchanged; the store cannot talk self live or into a sandbox", () => {
+    assert.equal(planExternalOpen("https://jup.ag").kind, "live");
+    const danger = planExternalOpen("https://sol-rewards.gift");
+    assert.deepEqual(danger.kind === "gate" ? [danger.risk.level, danger.canLoad] : [], ["danger", false]);
+    useVela.getState().openExternal("https://app.solportalwallet.com/xray");
+    assert.deepEqual([useVela.getState().browser?.stage, useVela.getState().browser?.bridge], ["self", false]);
+    useVela.getState().goLive();
+    assert.equal(useVela.getState().browser?.stage, "self", "goLive refuses self");
+    useVela.getState().acceptGate();
+    assert.equal(useVela.getState().browser?.stage, "self", "no sandbox preview of home");
+    useVela.getState().closeBrowser();
+  });
+
+  it("wiring (source guard): self screen has no iframe/bridge, trusted copy is not 'listed addresses', headers untouched", () => {
+    const view = readFileSync(new URL("../../components/vela/browser-view.tsx", import.meta.url), "utf8");
+    const self = view.slice(view.indexOf("function SelfSiteView"), view.indexOf("function ExternalGate"));
+    assert.match(self, /already in SolPortal/);
+    assert.doesNotMatch(self, /<iframe|MainnetBridgeHost/);
+    assert.match(self, /openSafeHttpUrl\(self\.url\)/, "marketing opens top-level");
+    assert.doesNotMatch(view, /listed addresses/);
+    assert.match(view, /a listed dApp in SolPortal/);
+  });
+});
+
+describe("security doors: the shared trusted list covers every listed brand origin", () => {
+  it("every listed browser origin is not danger; every brand origin in any catalog is explicitly trusted", () => {
+    for (const origin of LISTED_BROWSER_ORIGINS) {
+      assert.notEqual(assessDomain(origin).level, "danger", origin);
+    }
+    const catalog = [
+      ...LISTED_BROWSER_ORIGINS,
+      ...EXPLORE_DAPPS.map((d) => new URL(d.url).origin),
+      ...PERP_VENUES.map((d) => new URL(d.url).origin),
+    ];
+    let checked = 0;
+    for (const origin of new Set(catalog)) {
+      const reg = registrableDomain(new URL(origin).hostname);
+      const brand = BRANDS.find((b) => b.domains.includes(reg));
+      if (!brand) continue;
+      checked++;
+      assert.ok(brand.origins.includes(origin), `${origin} must be on the shared ${brand.name} list`);
+      assert.equal(assessDomain(origin).level, "trusted", origin);
+    }
+    assert.ok(checked >= 15, `only ${checked} brand origins checked`);
+    // The real listed subdomains a naive subdomain ban would have broken.
+    for (const o of ["https://app.drift.trade", "https://app.kamino.finance", "https://app.meteora.ag", "https://play.staratlas.com", "https://www.tensor.trade", "https://app.marginfi.com", "https://app.sanctum.so", "https://stake.solblaze.org"]) {
+      assert.equal(assessDomain(o).level, "trusted", o);
+    }
+  });
+});
+
+describe("framed-page chrome: opened, never current, never a lock (audit A-M1)", () => {
+  it("labels only the host SolPortal opened, port included, path and query dropped", () => {
+    assert.equal(openedHostLabel("https://jup.ag/swap?x=1#y"), "Opened: jup.ag");
+    assert.equal(openedHostLabel("https://app.example.com:8443/"), "Opened: app.example.com:8443");
+    assert.equal(openedHostLabel("https://JUP.AG/"), "Opened: jup.ag");
+    assert.equal(openedHostLabel("not a url"), "Opened: not a url", "unparseable stays labelled, never bare");
+  });
+
+  it("the warning says pages move and never to type the recovery phrase", () => {
+    assert.equal(FRAMED_PAGE_WARNING, "Pages can move after opening. Never type your recovery phrase here.");
+  });
+
+  it("wiring (source guard): live chrome has no lock, load ticks reassert nothing, bridge/sandbox untouched", () => {
+    const view = readFileSync(new URL("../../components/vela/browser-view.tsx", import.meta.url), "utf8");
+    const live = view.slice(view.indexOf("function LiveBrowser"));
+    assert.doesNotMatch(live, /<Lock/, "no lock trust claim for framed content");
+    assert.match(live, /\{openedHostLabel\(url\)\}/);
+    assert.match(live, /\{FRAMED_PAGE_WARNING\}/);
+    // The label derives from the opened URL prop only: no host state a load tick could refresh.
+    assert.doesNotMatch(live, /setHost|setCurrent|contentWindow\.location|contentDocument/);
+    const onLoad = live.slice(live.indexOf("onLoad="), live.indexOf("sandbox="));
+    assert.match(onLoad, /setLoaded\(true\)/);
+    assert.doesNotMatch(onLoad, /host|url|Label/, "a load tick proves nothing about where the page is");
+    assert.match(live, /sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox"/);
+    assert.match(live, /onMainnet && bridge \? <MainnetBridgeHost/, "exact-origin bridge mounting unchanged");
+    // Listed is not a safety promise in the gate/sandbox header either; home keeps its own icon.
+    const header = view.slice(0, view.indexOf("function DappGate"));
+    assert.doesNotMatch(header, /<Lock/);
   });
 });

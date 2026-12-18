@@ -4,10 +4,12 @@ import { createRoot } from "react-dom/client";
 import { newMnemonic } from "../shared/keys.ts";
 import { newPasswordProblem, passwordStrength } from "../shared/password-strength.ts";
 import { FAUCET_URL } from "../shared/protocol.ts";
-import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
+import { INCINERATOR_URL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, NETWORKS, OVER_SEND_CAP_MESSAGE, PRIVACY_URL, TERMS_URL, mainnetTermsPrompt, sendOverCap, xrayUrl, type Network } from "../shared/networks.ts";
 import { api, explorerAddress, explorerTx, short } from "./api.ts";
 import { Shell } from "./shell.tsx";
 import "./styles.css";
+import { PasswordField } from "./password-field.tsx";
+import { RESET_CONFIRMATION, resetConfirmed, sanitizeAddress, sanitizeConnected } from "../shared/vault-guard.ts";
 
 type State = {
   hasVault: boolean;
@@ -82,14 +84,14 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       )}
       <div className="card">
         <p className="engraved">Password</p>
-        <input type="password" placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
         {pw && (
           <p className="muted" data-testid="password-strength">
             Strength: {passwordStrength(pw).label}
             {passwordStrength(pw).hint ? ` · ${passwordStrength(pw).hint}` : ""}
           </p>
         )}
-        <input type="password" placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
+        <PasswordField placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
         <p className="muted">Encrypts the wallet on this device (AES-GCM, PBKDF2 600k).</p>
       </div>
       {error && <div className="err">{error}</div>}
@@ -100,12 +102,16 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
   );
 }
 
-function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () => void; network: Network }) {
+function Unlock({ onDone, onReset, network, address }: { onDone: () => void; onReset: (confirmation: string) => Promise<void>; network: Network; address: string | null }) {
   const [pw, setPw] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   /** Synchronous in-flight flag: state alone can be stale across a double submit. The background guard serializes too. */
   const unlockingRef = useRef(false);
+  const [removing, setRemoving] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const [resetError, setResetError] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (unlockingRef.current) return;
@@ -128,11 +134,57 @@ function Unlock({ onDone, onReset, network }: { onDone: () => void; onReset: () 
     <Shell network={network}>
       <form className="card" onSubmit={submit}>
         <p className="engraved">Locked</p>
-        <input autoFocus type="password" placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
         {error && <p className="err">{error}</p>}
         <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !pw}>{busy ? "Unlocking…" : "Unlock"}</button>
       </form>
-      <button className="danger" onClick={onReset}>Forgot password? Remove wallet</button>
+      {removing ? (
+        <div className="card warn" role="dialog" aria-label="Remove this wallet">
+          <p className="engraved">Remove this wallet?</p>
+          {address ? (
+            <>
+              <p className="muted">The wallet being removed:</p>
+              <p className="mono">{address}</p>
+            </>
+          ) : (
+            <p className="muted">Its address could not be read from storage.</p>
+          )}
+          <p className="muted">
+            You can only restore it with its recovery phrase or private key. No password is needed. Type {RESET_CONFIRMATION} exactly to confirm.
+          </p>
+          <input
+            autoFocus
+            spellCheck={false}
+            autoComplete="off"
+            aria-label={`Type ${RESET_CONFIRMATION} to confirm`}
+            placeholder={RESET_CONFIRMATION}
+            value={confirmation}
+            onChange={(e) => setConfirmation(e.target.value)}
+          />
+          {resetError && <p className="err">{resetError}</p>}
+          <div className="row" style={{ marginTop: 10 }}>
+            <button className="ghost" disabled={resetBusy} onClick={() => { setRemoving(false); setConfirmation(""); setResetError(""); }}>Cancel</button>
+            <button
+              className="danger"
+              disabled={resetBusy || !resetConfirmed(confirmation)}
+              onClick={async () => {
+                setResetBusy(true);
+                setResetError("");
+                try {
+                  await onReset(confirmation);
+                } catch (err) {
+                  setResetError((err as Error).message);
+                  setResetBusy(false);
+                }
+              }}
+            >
+              {resetBusy ? "Removing…" : "Remove wallet"}
+            </button>
+          </div>
+        </div>
+      ) : (
+        <button className="danger" onClick={() => setRemoving(true)}>Forgot password? Remove wallet</button>
+      )}
     </Shell>
   );
 }
@@ -151,7 +203,7 @@ function MainnetWarning({ onConfirm, onCancel }: { onConfirm: () => void; onCanc
       <label className="check">
         <input type="checkbox" checked={ok} onChange={(e) => setOk(e.target.checked)} />
         I agree to the <a href={TERMS_URL} target="_blank" rel="noreferrer">Terms of Service</a> and{" "}
-        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I understand that I'm responsible for my
+        <a href={PRIVACY_URL} target="_blank" rel="noreferrer">Privacy Policy</a>. I am 18 or older (SolPortal is 18+ only, with no parent-or-guardian exception), and I understand that I'm responsible for my
         recovery phrase and that transactions are final.
       </label>
       <div className="row" style={{ marginTop: 10 }}>
@@ -193,8 +245,8 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 
   async function switchTo(next: Network, acceptMainnetRisk = false) {
     setNetErr("");
-    if (next === network) return;
-    if (next === "mainnet" && !state.mainnetAck && !acceptMainnetRisk) return setWarn(true);
+    if (next === network && !acceptMainnetRisk) return;
+    if (mainnetTermsPrompt(next, state.mainnetAck) && !acceptMainnetRisk) return setWarn(true);
     try {
       await api({ type: "ui:setNetwork", network: next, acceptMainnetRisk });
       setWarn(false);
@@ -222,6 +274,16 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
       setBusy(false);
     }
   }
+
+  // A Terms bump re-prompts a wallet already left on mainnet too. Declining goes to devnet;
+  // accepting records the current version in the background, so refresh cannot loop.
+  if (mainnetTermsPrompt(network, state.mainnetAck))
+    return (
+      <Shell network={network}>
+        {netErr && <p className="err">{netErr}</p>}
+        <MainnetWarning onConfirm={() => void switchTo("mainnet", true)} onCancel={() => void switchTo("devnet")} />
+      </Shell>
+    );
 
   return (
     <Shell
@@ -315,7 +377,11 @@ function Wallet({ state, refresh }: { state: State; refresh: () => void }) {
 function App() {
   const [state, setState] = useState<State | null>(null);
   const refresh = useCallback(() => {
-    void api<State>({ type: "ui:state" }).then(setState);
+    // The background sanitizes already; repeat it here so no reply shape can put an
+    // object where the address renders or a non-array where connected sites map.
+    void api<State>({ type: "ui:state" }).then((s) =>
+      setState({ ...s, address: sanitizeAddress(s.address), connected: sanitizeConnected(s.connected) }),
+    );
   }, []);
   useEffect(refresh, [refresh]);
 
@@ -325,12 +391,11 @@ function App() {
     return (
       <Unlock
         network={state.network}
+        address={state.address}
         onDone={refresh}
-        onReset={async () => {
-          if (confirm("Remove this wallet from the extension? You can only restore it with its recovery phrase or private key.")) {
-            await api({ type: "ui:reset" });
-            refresh();
-          }
+        onReset={async (confirmation) => {
+          await api({ type: "ui:reset", confirmation });
+          refresh();
         }}
       />
     );

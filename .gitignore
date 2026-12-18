@@ -19,6 +19,9 @@ AGENTS.md
 
 # extension e2e artifacts
 extension/test/e2e/*.png
+# Built extension packages (extension root only, so test fixtures stay visible).
+# A committed zip goes stale against source; CI refuses one. Build fresh: npm run package:ext
+extension/*.zip
 
 # Rust build output (programs/*)
 programs/*/target
