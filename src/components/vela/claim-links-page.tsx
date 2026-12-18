@@ -39,7 +39,6 @@ import {
   claimSimError,
   claimSimUnavailable,
   claimKeypair,
-  cleanHandle,
   encodeClaimFragment,
   decodeClaimFragment,
   formatRaw,
@@ -61,6 +60,14 @@ import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { useCopy } from "@/components/vela/copy-fallback";
 import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
+import {
+  CLAIM_RECENT_HANDLES_KEY,
+  addRecentHandle,
+  parseRecentHandles,
+  parseXHandle,
+  recentHandleSuggestions,
+  xProfileUrl,
+} from "@/lib/vela/claim-x-handle";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
@@ -291,6 +298,8 @@ type Review = {
   /** The exact cap price this review used, and when its snapshot was taken. Signing re-checks the age. */
   solPriceUsd: number | null;
   priceUpdatedAt: number;
+  /** Validated @handle snapshot, or null. A label only — never a recipient lock. */
+  handle: string | null;
 };
 
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
@@ -311,6 +320,7 @@ function ClaimLinksSender() {
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");
+  const [recentHandles, setRecentHandles] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [review, setReview] = useState<Review | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -346,6 +356,11 @@ function ClaimLinksSender() {
       if (live) setDevnetKp(d.loadKeypair());
     });
     loadLinks();
+    try {
+      setRecentHandles(parseRecentHandles(localStorage.getItem(CLAIM_RECENT_HANDLES_KEY)));
+    } catch {
+      /* recents are a convenience; a blocked store just shows none */
+    }
     return () => {
       live = false;
     };
@@ -392,6 +407,9 @@ function ClaimLinksSender() {
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
   const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
+  const handleParsed = parseXHandle(handle);
+  const handleInvalid = handleParsed.kind === "invalid";
+  const handleSuggestions = recentHandleSuggestions(recentHandles, handle);
 
   function reset() {
     setReview(null);
@@ -399,7 +417,7 @@ function ClaimLinksSender() {
   }
 
   async function startReview() {
-    if (!limit.ok || !amountRaw || !sender) return;
+    if (!limit.ok || !amountRaw || !sender || handleInvalid) return;
     setBusy("review");
     setError(null);
     try {
@@ -442,7 +460,7 @@ function ClaimLinksSender() {
         const unavailable = claimSimUnavailable();
         sim = { ok: false, error: unavailable.message, funds: unavailable.funds };
       }
-      setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt });
+      setReview({ plan, seed, priority, feeLamports, sim, solPriceUsd, priceUpdatedAt, handle: handleParsed.kind === "ok" ? handleParsed.handle : null });
     } catch (e) {
       setError(await mainnetErrText(e));
     } finally {
@@ -471,7 +489,7 @@ function ClaimLinksSender() {
         network: plan.network,
         token: plan.token,
         amount: formatRaw(plan.amountRaw, tokenDecimals(plan.token)),
-        handle: cleanHandle(handle),
+        handle: review.handle,
         note: note.trim().slice(0, 80) || null,
         createdAt: Date.now(),
         claimAddress: plan.claimAddress,
@@ -521,6 +539,15 @@ function ClaimLinksSender() {
         markFundingConfirmed(localStorage, rec.id);
       } catch {
         /* the record stays pending; its row re-reads the chain */
+      }
+      if (rec.handle) {
+        const next = addRecentHandle(recentHandles, rec.handle);
+        setRecentHandles(next);
+        try {
+          localStorage.setItem(CLAIM_RECENT_HANDLES_KEY, JSON.stringify(next));
+        } catch {
+          /* device-only convenience; failing to remember never blocks the link */
+        }
       }
       setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
       setReview(null);
@@ -651,9 +678,19 @@ function ClaimLinksSender() {
                 className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
                 onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
               >
-                <Copy className="mr-2 size-4" aria-hidden /> Copy message for X
+                <Copy className="mr-2 size-4" aria-hidden /> Copy DM message
               </button>
-              <p className="mt-2 text-xs text-pretty text-muted">Send it in a private DM to one person. Never post it publicly — anyone with the link can claim it. Group DMs count as public to everyone in them.</p>
+              {xProfileUrl(made.handle) ? (
+                <a
+                  href={xProfileUrl(made.handle)!}
+                  target="_blank"
+                  rel="noreferrer"
+                  className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                >
+                  Open {made.handle} on X
+                </a>
+              ) : null}
+              <p className="mt-2 text-xs text-pretty text-muted">Copy the message and open their X. Send it in a private DM to one person. Never post it publicly — anyone with the link can claim it. Group DMs count as public to everyone in them.</p>
             </div>
             <div className="mt-5 border-t border-line/60 pt-4">
               <button type="button" className="flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void sharePicture()}>
@@ -721,6 +758,9 @@ function ClaimLinksSender() {
                 </>
               ) : null}
             </dl>
+            {review.handle ? (
+              <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">For {review.handle} — check spelling. Anyone with the link can claim.</p>
+            ) : null}
             <p className="mt-2 text-xs text-muted">Fee kept if you take it back.</p>
             {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in this browser.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
@@ -803,15 +843,59 @@ function ClaimLinksSender() {
             <details className="mt-3">
               <summary className="cursor-pointer text-sm text-muted">Who&apos;s it for? (optional)</summary>
               <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">{"Who's it for? (optional, stays on your phone)"}</label>
-              <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              <input
+                id="claim-handle"
+                autoComplete="off"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
+                value={handle}
+                onChange={(e) => setHandle(e.target.value)}
+                onBlur={() => {
+                  const parsed = parseXHandle(handle);
+                  if (parsed.kind === "ok") setHandle(parsed.handle);
+                }}
+                placeholder="@friend"
+                aria-invalid={handleInvalid}
+                className={`${engravedInsetTray} mt-1 h-11 w-full px-3`}
+              />
+              {handleInvalid ? <p className="mt-1 text-xs text-danger">Use an X handle like @friend.</p> : null}
+              {handleSuggestions.length ? (
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  {handleSuggestions.map((h) => (
+                    <button
+                      key={h}
+                      type="button"
+                      onClick={() => setHandle(h)}
+                      className="flex h-9 items-center rounded-full border border-[#e0b86a]/50 px-3 text-sm text-[#f3e3bd]"
+                    >
+                      {h}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setRecentHandles([]);
+                      try {
+                        localStorage.removeItem(CLAIM_RECENT_HANDLES_KEY);
+                      } catch {
+                        /* already gone from the screen either way */
+                      }
+                    }}
+                    className="h-9 px-1 text-xs text-muted underline"
+                  >
+                    Clear recent handles
+                  </button>
+                </div>
+              ) : null}
               <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
               <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             </details>
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
             <button
               type="button"
-              className={`${stampedPrimary} mt-4 ${!amountRaw ? "grayscale opacity-40 saturate-0" : ""}`}
-              disabled={storeCorrupt || !limit.ok || !sender || busy !== null}
+              className={`${stampedPrimary} mt-4 ${!amountRaw || handleInvalid ? "grayscale opacity-40 saturate-0" : ""}`}
+              disabled={storeCorrupt || !limit.ok || !sender || busy !== null || handleInvalid}
               onClick={() => void startReview()}
             >
               {busy === "review" ? "Checking…" : amountRaw ? `Seal ${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : "Choose an amount"}

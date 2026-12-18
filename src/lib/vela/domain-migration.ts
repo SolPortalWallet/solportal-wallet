@@ -85,6 +85,7 @@ const RECORD_KEYS = new Set([
   "solportal.mainnet.export-guard.v1",
   "solportal.mainnet.addressbook.v1",
   "solportal.ton.contacts.v1",
+  "solportal.claim-recent-handles.v1",
   "solportal.ton-connect.sessions.v1",
   "solportal.xchain.swaps.v1",
   "solportal-devnet-nfts-v1",
@@ -128,6 +129,7 @@ const LIST_KEYS = new Set([
   "solportal.mainnet.backup-pending.v1",
   "solportal.mainnet.addressbook.v1",
   "solportal.ton.contacts.v1",
+  "solportal.claim-recent-handles.v1",
   "solportal.xchain.swaps.v1",
 ]);
 
