@@ -54,18 +54,18 @@ export function stripXUser(raw: unknown): XUserSuggestion | null {
   };
 }
 
-/** Exact handle match first, then upstream order; dedupe, cap 5. */
+/** Exact handle pinned, verified (blue check) next, then followers; dedupe, cap 5. */
 export function rankXSuggestions(users: XUserSuggestion[], query: string): XUserSuggestion[] {
   const q = query.toLowerCase();
-  const seen = new Set<string>();
-  const out: XUserSuggestion[] = [];
+  const byHandle = new Map<string, XUserSuggestion>();
   for (const u of users) {
     const k = u.handle.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(u);
+    const prev = byHandle.get(k);
+    if (!prev || (u.verified && !prev.verified)) byHandle.set(k, u);
   }
-  out.sort((a, b) => Number(b.handle.slice(1).toLowerCase() === q) - Number(a.handle.slice(1).toLowerCase() === q));
+  const out = [...byHandle.values()];
+  const exact = (u: XUserSuggestion) => Number(u.handle.slice(1).toLowerCase() === q);
+  out.sort((a, b) => exact(b) - exact(a) || Number(b.verified) - Number(a.verified) || (b.followers ?? -1) - (a.followers ?? -1));
   return out.slice(0, X_SEARCH_MAX_RESULTS);
 }
 

@@ -45,7 +45,9 @@ test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => 
   assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");
   assert.match(page, /const network: ClaimNetwork = "mainnet";/);
   assert.match(page, /search sends what you type to X; recents stay on your phone/);
-  assert.equal(page.match(/Who's it for|Who&apos;s it for/g)?.length, 1, "no duplicate Who's-it-for label");
+  assert.ok(!/Who's it for|Who&apos;s it for/.test(page), "Search X name is a visible feature, not hidden");
+  assert.equal(page.match(/Search X name/g)?.length, 3, "Search X name on Send + Request (+ component doc)");
+  assert.ok(!/<details/.test(page), "handle field never collapsed");
 });
 
 test("legacy devnet rows and receiver links keep working", () => {
