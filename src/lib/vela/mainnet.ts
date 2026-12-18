@@ -19,6 +19,7 @@ import { friendlyRpcError } from "../../../extension/src/shared/networks.ts";
 import { hasCurrentTermsAck, saveCurrentTermsAck } from "@/lib/vela/terms-ack";
 import {
   DEFAULT_FEE_LAMPORTS,
+  IDLE_LOCK_MS,
   RENT_EXEMPT_MIN_LAMPORTS,
   overCap,
   OVER_SEND_CAP_MESSAGE,
@@ -114,7 +115,8 @@ if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).B
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
 }
 
-export const IDLE_LOCK_MS = 15 * 60 * 1000;
+/** Re-exported for existing callers/tests; defined in mainnet-core.ts with the copy-facing minutes. */
+export { IDLE_LOCK_MS };
 
 /* ---------------- storage (ciphertext only) ---------------- */
 
@@ -692,14 +694,40 @@ export function getSession(): Keypair | null {
   return session;
 }
 let watching = false;
+/** Activity touches are throttled to at most one accepted reset per second (see watchIdle). */
+const ACTIVITY_THROTTLE_MS = 1_000;
+let lastActivityTouch = 0;
 function watchIdle(): void {
   if (watching || typeof window === "undefined") return;
   watching = true;
   // Timers pause while iOS has the app hidden, so also check the clock whenever it comes back.
   window.setInterval(lockIfIdle, 30_000);
-  document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "visible") lockIfIdle();
-  });
+  if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") lockIfIdle();
+    });
+  }
+  // Any real use anywhere in the app counts as activity — every tab and sheet, web Solana
+  // (Home/Swap/Assets/Explore/Market/More) and Telegram (Home/Market/Assets/Swap) alike.
+  // This used to live in MainnetPage, which unmounts on those tabs, so taps there never
+  // reset the timer and the wallet locked mid-use. Capture phase on window sees the tap
+  // before any component can stopPropagation it; passive so scrolling/taps never wait on it.
+  // touch() itself no-ops while locked, so locked-screen taps can never extend a session.
+  // Throttled: continuous tapping updates lastActive at most once a second, which can make
+  // the lock fire at most that second early relative to the very last tap. Only trusted
+  // (real user) events count: a script dispatching synthetic pointerdown/keydown events
+  // must not be able to keep an unlocked session alive.
+  if (typeof window.addEventListener === "function") {
+    const markActivity = (event: Event) => {
+      if (!event.isTrusted) return;
+      const now = Date.now();
+      if (now - lastActivityTouch < ACTIVITY_THROTTLE_MS) return;
+      lastActivityTouch = now;
+      touch();
+    };
+    window.addEventListener("pointerdown", markActivity, { capture: true, passive: true });
+    window.addEventListener("keydown", markActivity, { capture: true, passive: true });
+  }
 }
 
 /** Unlocks one wallet with a key already in hand (legacy path and tests). */
@@ -710,7 +738,7 @@ export function setSession(kp: Keypair): void {
 export function touch(): void {
   if (session || masterKey) lastActive = Date.now();
 }
-/** Lock and the 15-min idle lock: the wallet key AND the master key leave memory. */
+/** Manual lock and the idle lock: the wallet key AND the master key leave memory. */
 export function lock(): void {
   wipeKeypair(session);
   session = null;

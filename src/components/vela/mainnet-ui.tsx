@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { Check, ChevronsRight, Fingerprint, KeyRound, Lock, RefreshCw, ScanFace, ShieldCheck } from "lucide-react";
-import { WrongPasswordError } from "@/lib/vela/mainnet-core";
+import { IDLE_LOCK_MIN, WrongPasswordError } from "@/lib/vela/mainnet-core";
 import { createSwipeDrag, type SwipeDrag, type SwipeDragOptions } from "@/lib/vela/swipe-drag";
 import { faceIdErrText, faceIdSupport, type FaceIdSupport } from "@/lib/vela/mainnet-faceid";
 import { useVela } from "@/lib/vela/store";
@@ -438,8 +438,8 @@ export function MainnetUnlock({
       : stage === "old"
         ? `SolPortal is unlocked. Enter the password ${info.name} used before, once, to move it under your SolPortal password. Its old copy stays on this device as a backup.`
         : page
-          ? `One password unlocks all your mainnet wallets. It locks again after 15 minutes without use.`
-          : `Unlock ${shortAddr(info.address)} to ${purpose}. It locks again after 15 minutes without use.`;
+          ? `One password unlocks all your mainnet wallets. It locks again after ${IDLE_LOCK_MIN} minutes without use.`
+          : `Unlock ${shortAddr(info.address)} to ${purpose}. It locks again after ${IDLE_LOCK_MIN} minutes without use.`;
   const label = stage === "set" ? `Password for ${info.name}` : stage === "old" ? `Old password for ${info.name}` : "SolPortal password";
   const faceReady = stage === "unlock" && (faceOn || tgFaceOn);
   const tgLabel = bio ? biometricLabel(bio.type) : "Face ID";

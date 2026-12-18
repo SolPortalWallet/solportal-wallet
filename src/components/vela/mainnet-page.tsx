@@ -4,6 +4,7 @@ import type { Keypair } from "@solana/web3.js";
 import { AlertTriangle, ArrowDownLeft, ArrowLeftRight, Check, ChevronDown, ChevronLeft, ChevronRight, Copy, ExternalLink, Flame, Gem, KeyRound, Lock, RefreshCw, ScanFace, Send, ShieldCheck } from "lucide-react";
 import {
   DEFAULT_FEE_LAMPORTS,
+  IDLE_LOCK_MIN,
   MAINNET_DAPP_CAP_SOL,
   MAINNET_SEND_CAP_SOL,
   MAINNET_SWAP_CAP_SOL,
@@ -69,7 +70,6 @@ import {
   solscanAccount,
   solscanTx,
   switchWallet,
-  touch,
   turnOffFaceId,
   turnOnFaceId,
   unlockWithFaceIdNow,
@@ -204,15 +204,8 @@ export default function MainnetPage({ onExit, tonFirst = false }: { onExit?: () 
     };
   }, []);
 
-  useEffect(() => {
-    const mark = () => touch();
-    window.addEventListener("pointerdown", mark);
-    window.addEventListener("keydown", mark);
-    return () => {
-      window.removeEventListener("pointerdown", mark);
-      window.removeEventListener("keydown", mark);
-    };
-  }, []);
+  // Idle-lock activity is watched app-wide in mainnet.ts (watchIdle), not here: this page
+  // unmounts on Home/Market/Swap/Explore, and taps there must reset the timer too.
 
   // A private-key wallet becoming active in Telegram lands on TON Home (TON unavailable),
   // never on this full Solana screen as if Home had flipped chains (mode.ts).
@@ -1094,7 +1087,7 @@ function Unlock({ wallet, switcher, sec }: { wallet: MainnetWallet; switcher: Re
           <ArrowLeftRight className="size-4" aria-hidden /> {toSwap ? "Opens Swap after unlock" : "Go to Swap after unlock"}
         </button>
         ) : null}
-        <p className="mt-4 text-xs text-pretty text-muted">SolPortal locks after 15 minutes without use, when you tap the lock, and every time the app reloads.</p>
+        <p className="mt-4 text-xs text-pretty text-muted">SolPortal locks after {IDLE_LOCK_MIN} minutes without use, when you tap the lock, and every time the app reloads.</p>
         <RemoveWallet
           wallet={wallet}
           hint={
