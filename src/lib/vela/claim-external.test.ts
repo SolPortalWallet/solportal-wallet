@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair, SystemProgram, Transaction } from "@solana/web3.js";
 import { buildFundTx, fundPlan } from "./claim-link.ts";
-import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage, verifyExternalTransferSigned } from "./claim-external.ts";
+import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage, verifyExternalTransferSigned, verifyTransferMessage } from "./claim-external.ts";
 import { openWithDeviceKey, sealWithDeviceKey } from "./claim-device-seal.ts";
 import { addClaimLink, readClaimLinks, type ClaimLinkRecord } from "./claim-store.ts";
 
@@ -75,4 +75,5 @@ test("direct-pay external transfer verifies exact; wrong to/amount/extra refuse"
     .add(SystemProgram.transfer({ fromPubkey: from.publicKey, toPubkey: to.publicKey, lamports: 1 }));
   two.sign(from);
   assert.throws(() => verifyExternalTransferSigned(two.serialize(), want, BH), /changed the payment/);
+  assert.throws(() => verifyTransferMessage(tx.compileMessage(), want, Keypair.generate().publicKey.toBase58()), /changed the transaction/);
 });
