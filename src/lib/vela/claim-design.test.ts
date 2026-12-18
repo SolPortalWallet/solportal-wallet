@@ -73,7 +73,7 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 });
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
-  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=1");
+  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=2");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);
@@ -81,7 +81,7 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.match(route, /"share-card", content: "route"/);
   assert.ok(!/searchParams|request\.url|headers/.test(ogRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "the request is never read");
   assert.match(og, /export function claimCardElement\(\): OgElement/);
-  assert.match(og, /SolPortal claim link/);
+  assert.match(og, /OG_W/);
   assert.match(og, /OG_ENVELOPE_DATA_URL/);
   assert.match(route, /Open to claim SOL or USDC\. Anyone with the link can claim it\./);
   assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(og.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in code");
