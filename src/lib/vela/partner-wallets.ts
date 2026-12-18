@@ -50,9 +50,15 @@ export function partnerWalletProblems(map: Readonly<Record<string, string>> = PA
   const problems: string[] = [];
   const walletOwners = new Map<string, string>();
   for (const [ref, wallet] of Object.entries(map)) {
-    const firstOwner = walletOwners.get(wallet);
+    let ownerKey = wallet;
+    try {
+      ownerKey = new PublicKey(wallet).toBase58();
+    } catch {
+      // Not an address at all; the checks below report it.
+    }
+    const firstOwner = walletOwners.get(ownerKey);
     if (firstOwner !== undefined) problems.push(`wallet for "${ref}" is also pinned for "${firstOwner}"`);
-    else walletOwners.set(wallet, ref);
+    else walletOwners.set(ownerKey, ref);
     if (parseRefCode(ref) !== ref) problems.push(`ref "${ref}" is not a canonical partner ref code`);
     else if (isReservedRefCode(ref)) problems.push(`ref "${ref}" is a reserved namespace, never a partner ref`);
     if (!isSolanaAddress(wallet) || wallet !== wallet.trim()) {
@@ -75,8 +81,12 @@ export function partnerWalletProblems(map: Readonly<Record<string, string>> = PA
 export function pinnedPartnerWallet(ref: string | null | undefined, map: Readonly<Record<string, string>> = PARTNER_WALLETS): string | null {
   const code = parseRefCode(ref);
   if (!code || isReservedRefCode(code)) return null;
+  // Own entries only: "constructor"/"__proto__" are canonical ref codes that
+  // would otherwise resolve through Object.prototype and throw downstream
+  // instead of failing closed (first-touch storage would poison the device).
+  if (!Object.hasOwn(map, code)) return null;
   const wallet = map[code];
-  if (!wallet || !isSolanaAddress(wallet) || wallet === DEFAULT_FEE_WALLET) return null;
+  if (typeof wallet !== "string" || !wallet || !isSolanaAddress(wallet) || wallet === DEFAULT_FEE_WALLET) return null;
   // One wallet pinned under two refs would make stats attribution ambiguous.
   for (const [ref, other] of Object.entries(map)) {
     if (ref !== code && other === wallet) return null;

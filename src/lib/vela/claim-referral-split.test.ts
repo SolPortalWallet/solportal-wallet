@@ -117,6 +117,17 @@ test("partnerWalletProblems catches bad pins before they ship", () => {
   assert.ok(partnerWalletProblems(dup).some((p) => p.includes("also pinned")), "duplicate wallet");
   assert.equal(pinnedPartnerWallet("gamea", dup), null);
   assert.equal(pinnedPartnerWallet("gameb", dup), null);
+  // Prototype names are canonical ref codes: they must fail closed to null,
+  // never resolve through Object.prototype and throw (a ?ref=constructor
+  // link would otherwise poison first-touch storage and block claim creation).
+  for (const ref of ["constructor", "__proto__"]) {
+    assert.equal(pinnedPartnerWallet(ref), null, ref);
+    assert.equal(pinnedPartnerWallet(ref, FIXTURE), null, ref);
+    assert.equal(resolveClaimPartnerSplit({ ref, from: SENDER, feeRaw: 500_000n }), null, ref);
+    const claimAddress = claimKeypair(newClaimSeed()).publicKey.toBase58();
+    const plan = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress, amountRaw: 100_000_000n, partnerRef: ref });
+    assert.equal(plan.partner, null, ref);
+  }
 });
 
 /* ---------------- split math ---------------- */
@@ -349,5 +360,8 @@ test("stats endpoint: records once, replay dedupes, own-ref aggregation only", a
   assert.equal(fetched, false);
   const prod = await handleClaimFeePost(req(body), { now: deps.now, store: new MemoryClaimFeeStore(), fetchTx: async () => { fetched = true; return null; } });
   assert.equal(prod.status, 400);
+  // Prototype ref names get the uniform 400, never a 500.
+  const proto = await handleClaimFeePost(req({ ...body, ref: "constructor" }), deps);
+  assert.equal(proto.status, 400);
   assert.equal(fetched, false, "unpinned ref = no chain read");
 });
