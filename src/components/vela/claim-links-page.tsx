@@ -65,7 +65,7 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
-import { externalFunded, verifyExternalFundSigned } from "@/lib/vela/claim-external";
+import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage } from "@/lib/vela/claim-external";
 import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
@@ -500,9 +500,16 @@ function ClaimLinksSender() {
         } else if (signer.signAndSend) {
           const raw = await signer.signAndSend(wire);
           signature = await m.awaitWalletSent(base58Encode(raw), lastValidBlockHeight);
+          // Acceptance gate: the confirmed tx itself must match review exactly, fee leg included.
+          let landed = null;
+          for (let i = 0; i < 8 && !landed; i++) {
+            landed = await conn.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+            if (!landed) await new Promise((r) => setTimeout(r, 1500));
+          }
+          if (!landed || landed.meta?.err) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
+          verifyFundedTxMessage(landed.transaction.message, plan, review.solPriceUsd, mainnetOn);
           const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
-          const funded = externalFunded(holdings, plan);
-          if (!funded) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
+          if (!externalFunded(holdings, plan)) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
         } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
       } else {
         const vtx = new VersionedTransaction(tx.compileMessage());

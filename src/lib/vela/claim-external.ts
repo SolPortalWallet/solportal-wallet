@@ -24,3 +24,18 @@ export function externalFunded(holdings: { lamports: number; usdcRaw: bigint }, 
   if (holdings.lamports < plan.lamports) return false;
   return plan.token === "SOL" || holdings.usdcRaw >= plan.amountRaw;
 }
+
+/**
+ * signAndSend acceptance gate: the wallet already broadcast, so before the link is
+ * marked sealed the confirmed transaction itself must pass the same exact guard —
+ * fee payer is the reviewed sender, one signer, no address-table lookups, and every
+ * instruction (claim leg + 0.5% fee leg) exactly as reviewed. Holdings alone never accept.
+ */
+export function verifyFundedTxMessage(message: VersionedTransaction["message"], plan: FundPlan, solPriceUsd: number | null, mainnetEnabled?: boolean): void {
+  const from = new PublicKey(plan.from);
+  if (!message.staticAccountKeys[0]?.equals(from)) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
+  if (message.header.numRequiredSignatures !== 1) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
+  if (message.addressTableLookups.length) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
+  const ixs = TransactionMessage.decompile(message).instructions.filter((ix) => ix.programId.toBase58() !== LIGHTHOUSE);
+  checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled);
+}

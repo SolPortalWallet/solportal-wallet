@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { buildFundTx, fundPlan } from "./claim-link.ts";
-import { externalFunded, verifyExternalFundSigned } from "./claim-external.ts";
+import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage } from "./claim-external.ts";
 import { openWithDeviceKey, sealWithDeviceKey } from "./claim-device-seal.ts";
 import { addClaimLink, readClaimLinks, type ClaimLinkRecord } from "./claim-store.ts";
 
@@ -48,4 +48,15 @@ test("signAndSend funded check requires SOL reserve for USDC too", () => {
   assert.equal(externalFunded({ lamports: plan.lamports - 1, usdcRaw: plan.amountRaw }, plan), false);
   assert.equal(externalFunded({ lamports: plan.lamports, usdcRaw: plan.amountRaw - 1n }, plan), false);
   assert.equal(externalFunded({ lamports: plan.lamports, usdcRaw: plan.amountRaw }, plan), true);
+});
+
+test("signAndSend acceptance: funded holdings but fee-omitted tx is not accepted", () => {
+  const { from, plan } = signedTx();
+  const good = buildFundTx(plan, null, BH, 100, true);
+  assert.doesNotThrow(() => verifyFundedTxMessage(good.compileMessage(), plan, 200, true));
+  const noFee = buildFundTx({ ...plan, feeRaw: 0n }, null, BH, 100, true);
+  assert.throws(() => verifyFundedTxMessage(noFee.compileMessage(), plan, 200, true), /fee/);
+  const wrongPayer = buildFundTx({ ...plan, from: Keypair.generate().publicKey.toBase58() }, null, BH, 100, true);
+  assert.throws(() => verifyFundedTxMessage(wrongPayer.compileMessage(), plan, 200, true), /couldn't be verified/);
+  void from;
 });
