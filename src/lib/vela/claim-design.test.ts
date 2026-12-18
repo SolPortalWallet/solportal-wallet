@@ -14,20 +14,32 @@ const ogRoute = read("../../routes/api/claim_.og.ts");
 const og = read("./claim-og.server.ts");
 
 test("presets are plain field values inside the existing checks", () => {
-  assert.deepEqual(claimPresets("USDC").map((p) => p.value), ["5", "10", "25"]);
-  assert.deepEqual(claimPresets("SOL").map((p) => p.value), ["0.05", "0.1", "0.25"]);
-  assert.match(page, /onClick=\{\(\) => setAmount\(preset\.value\)\}/);
+  assert.deepEqual(claimPresets("USDC").map((p) => p.value), ["1", "5", "10", "25"]);
+  assert.deepEqual(claimPresets("SOL").map((p) => p.value), ["0.01", "0.05", "0.1", "0.25"]);
+  assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
   assert.equal(page.match(/preset\.value/g)?.length, 3, "pressed state twice and the field fill only");
   assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
 });
 
-test("first screen is a sealed gold envelope, mainnet beta only, no dragon", () => {
+test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => {
   assert.match(page, /data-testid="claim-hero"/);
-  assert.match(page, /Send SOL or USDC with a sealed link\./);
-  assert.match(page, /"0\.5 SOL beta cap"/);
-  assert.match(page, /Mainnet · beta/);
-  assert.match(page, /\/more-art\/claimlinks\.webp/);
-  assert.match(page, /No links yet/);
+  assert.match(page, /SolPortal Dispatch/);
+  assert.match(page, /Seal <em className="text-\[#e0b86a\]">\{token\}<\/em> in a link\./);
+  assert.match(page, /DM it to one person\. Anyone with the link can claim it\./);
+  assert.match(page, /0\.5 SOL beta cap/);
+  assert.match(page, /0\.5% fee on top/);
+  assert.match(page, /CLAIM_ENVELOPE_DATA_URL/);
+  assert.match(page, /Before you sew\./);
+  assert.match(page, /SolPortal fee 0\.5%/);
+  assert.match(page, /Fee kept if you take it back\./);
+  assert.match(page, /Share the picture/);
+  assert.match(page, /Sealed\. This link is the money\./);
+  assert.match(page, /RECALLED/);
+  assert.ok(!/Alex K|Choose who can open/.test(page), "no fake recipient picker");
+  assert.match(view, /data-testid="claim-pull-thread"/);
+  assert.match(view, /Pull the thread/);
+  assert.match(view, /Someone sealed this for you/);
+  assert.match(page, /No dispatches yet/);
   for (const src of [page, view, og]) assert.ok(!/portal-dragon|dragon/i.test(src), "no dragon on claim links");
   assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");
   assert.match(page, /const network: ClaimNetwork = "mainnet";/);
@@ -55,7 +67,9 @@ test("Copy message for X is clipboard-only, never rendered or shared", () => {
   assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);
   assert.match(page, /Send it in a private DM to one person\. Never post it publicly/);
   assert.match(page, /Group DMs count as public to everyone in them\./);
-  assert.ok(!/twitter\.com\/intent|x\.com\/intent|navigator\.share/.test(page), "no share intent");
+  assert.ok(!/twitter\.com\/intent|x\.com\/intent/.test(page), "no share intent");
+  assert.match(page, /navigator\.share\(\{ files: \[file\] \}\)/, "share picture shares a file only");
+  assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a link");
   assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
 
@@ -73,7 +87,7 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 });
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
-  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=1");
+  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=2");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);
@@ -81,7 +95,7 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.match(route, /"share-card", content: "route"/);
   assert.ok(!/searchParams|request\.url|headers/.test(ogRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "the request is never read");
   assert.match(og, /export function claimCardElement\(\): OgElement/);
-  assert.match(og, /SolPortal claim link/);
+  assert.match(og, /OG_W/);
   assert.match(og, /OG_ENVELOPE_DATA_URL/);
   assert.match(route, /Open to claim SOL or USDC\. Anyone with the link can claim it\./);
   assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(og.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in code");

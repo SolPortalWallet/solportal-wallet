@@ -16,6 +16,7 @@ import {
   buildSweepTx,
   checkClaimAmount,
   checkFundInstructions,
+  claimFeeRaw,
   checkSweepTx,
   claimKeypair,
   claimDust,
@@ -201,6 +202,31 @@ test("funding guard rejects extra instructions, wrong destination, changed amoun
   assert.throws(() => checkFundInstructions(buildFundTx(over, null, BH, 100).instructions, over, 200), /beta limit/);
   const drain = new TransactionInstruction({ programId: TOKEN_PROGRAM_ID, keys: [], data: Buffer.from([12]) });
   assert.throws(() => checkFundInstructions([tx.instructions[0]!, drain], plan, 200));
+});
+
+test("0.5% fee on top: exact math, receiver full, guard rejects fee tampering", () => {
+  assert.equal(claimFeeRaw(100_000_000n), 500_000n); // 0.1 SOL -> 0.0005 SOL
+  assert.equal(claimFeeRaw(5_000_000n), 25_000n); // $5 -> $0.025
+  assert.equal(claimFeeRaw(1n), 1n);
+  assert.equal(claimFeeRaw(199n), 1n);
+  assert.equal(claimFeeRaw(200n), 1n);
+  assert.equal(claimFeeRaw(201n), 2n);
+  for (const token of ["SOL", "USDC"] as const) {
+    const claim = claimKeypair(newClaimSeed()).publicKey.toBase58();
+    const plan = fundPlan({ network: "mainnet", token, from: SENDER, claimAddress: claim, amountRaw: parseAmountRaw(token === "SOL" ? "0.1" : "5", token === "SOL" ? 9 : 6)! });
+    const tx = buildFundTx(plan, null, BH, 100);
+    assert.doesNotThrow(() => checkFundInstructions(tx.instructions, plan, 200));
+    // Fee omitted.
+    assert.throws(() => checkFundInstructions(tx.instructions.slice(0, -1), plan, 200), /Unexpected instructions/);
+    // Fee short by one raw unit (plan tampered, tx built from it).
+    const short = { ...plan, feeRaw: plan.feeRaw - 1n };
+    assert.throws(() => checkFundInstructions(buildFundTx(short, null, BH, 100).instructions, short, 200), /fee changed/);
+    assert.throws(() => checkFundInstructions(buildFundTx(short, null, BH, 100).instructions, plan, 200), /fee changed/);
+    // Fee to the wrong wallet.
+    const wrongWallet = { ...plan, feeWallet: RECEIVER };
+    assert.throws(() => checkFundInstructions(buildFundTx(wrongWallet, null, BH, 100).instructions, wrongWallet, 200), /fee changed/);
+    assert.throws(() => checkFundInstructions(buildFundTx(wrongWallet, null, BH, 100).instructions, plan, 200));
+  }
 });
 
 /* ---------------- sweep ---------------- */
@@ -411,11 +437,14 @@ test("fundingReview itemises link SOL, claim token rent, network fee, and total 
   assert.deepEqual(fundingReview(usdc, 8_000), {
     linkSolLamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS,
     claimTokenRentLamports: TOKEN_ACCOUNT_RENT_LAMPORTS,
+    feeRaw: 25_000n,
+    feeSolLamports: 0,
+    feeTokenRentLamports: TOKEN_ACCOUNT_RENT_LAMPORTS,
     networkFeeLamports: 8_000,
-    totalSenderSolLamports: 2 * TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + 8_000,
+    totalSenderSolLamports: 3 * TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + 8_000,
   });
   const sol = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw: 100_000_000n });
-  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_015_000 });
+  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, feeRaw: 500_000n, feeSolLamports: 500_000, feeTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_515_000 });
   assert.throws(() => fundingReview(sol, Number.NaN), /network fee/);
 });
 

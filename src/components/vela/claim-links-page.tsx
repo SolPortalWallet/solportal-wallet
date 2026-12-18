@@ -22,8 +22,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
 import { Copy, Link2, RefreshCw, Share2, Undo2 } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
-import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, engravedKicker } from "@/components/vela/ui";
-import { MainnetBadge, MainnetUnlock } from "@/components/vela/mainnet-ui";
+import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
+import { MainnetUnlock } from "@/components/vela/mainnet-ui";
 import { useVela } from "@/lib/vela/store";
 import { useMarket } from "@/lib/vela/use-market";
 import { capPriceFresh, capSolPriceUsd } from "@/lib/vela/market";
@@ -62,6 +62,15 @@ import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim
 import { useCopy } from "@/components/vela/copy-fallback";
 import { claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "@/lib/vela/claim-design";
 import { useTelegramMode } from "@/lib/telegram/mode";
+import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
+import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { useExternalTerms } from "@/lib/vela/use-external-terms";
+import { externalFunded, verifyExternalFundSigned, verifyFundedTxMessage } from "@/lib/vela/claim-external";
+import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
+import { base58Encode } from "@/lib/vela/crypto";
+import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 
 type Mainnet = Awaited<ReturnType<typeof loadMainnet>>;
 
@@ -83,63 +92,119 @@ function explorer(network: ClaimNetwork, sig: string): string {
 }
 
 /** Opens a stored link's fragment: sealed ones need the SolPortal password unlocked. */
-async function openSecret(secret: StoredClaimSecret): Promise<string> {
+async function openSecret(secret: StoredClaimSecret, claimAddress = ""): Promise<string> {
   if (secret.kind === "plain") return secret.fragment;
+  if (secret.kind === "device") return openClaimFragmentDevice(secret.blob, claimAddress);
   const m = await loadMainnet();
   if (!m.deviceSealReady()) throw new Error("Unlock SolPortal to open this link.");
   return m.openDeviceData(secret.blob);
 }
 
-async function sealSecret(network: ClaimNetwork, fragment: string): Promise<StoredClaimSecret> {
+async function sealSecret(network: ClaimNetwork, fragment: string, claimAddress = ""): Promise<StoredClaimSecret> {
   const m = await loadMainnet();
   if (m.deviceSealReady()) return { kind: "sealed", blob: await m.sealDeviceData(fragment) };
-  if (network === "mainnet") throw new Error("Unlock SolPortal to continue.");
+  // Outside-wallet sender: no SolPortal password exists. Device-key seal, never plaintext.
+  if (network === "mainnet") return { kind: "device", blob: await sealClaimFragmentDevice(fragment, claimAddress) };
   return { kind: "plain", fragment };
 }
 
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 
-/**
- * The sealed gold envelope first screen. Owned envelope art on an engraved
- * gold field; if the art fails the engraved card stands alone. Sender is
- * mainnet beta only, so the chip and cap fact never dress test tokens.
- */
-function ClaimHero() {
-  const facts = ["Anyone with the link can claim it", "0.5 SOL beta cap", "Take it back until claimed"];
+const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
+const HONESTY = "Anyone with the link can claim it \u00b7 0.5 SOL beta cap \u00b7 0.5% fee on top \u00b7 Private DM only.";
+
+function Honesty() {
+  return <p className="mt-3 text-center text-xs text-muted">{HONESTY}</p>;
+}
+
+function LedgerRule({ left, right }: { left: string; right?: React.ReactNode }) {
   return (
-    <section className={`${engravedGoldCard} mt-4`} data-testid="claim-hero">
-      <div className="relative flex h-52 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(224,184,106,0.34),rgba(64,45,18,0.55)_42%,#100e0a_78%)]">
-        <div aria-hidden className="absolute size-64 rounded-full border border-[#e0b86a]/25" />
-        <div aria-hidden className="absolute size-44 rounded-full border border-[#e0b86a]/35" />
-        <div aria-hidden className="absolute inset-x-8 top-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.7),transparent)]" />
-        <img
-          src="/more-art/claimlinks.webp"
-          alt=""
+    <div className="mt-5 flex items-center gap-3">
+      <span className="font-mono text-[11px] tracking-[0.18em] text-[#e0b86a] uppercase">{left}</span>
+      <span aria-hidden className="h-px flex-1 bg-gradient-to-r from-[#e0b86a]/50 via-[#e0b86a]/20 to-transparent" />
+      <span aria-hidden className="text-[8px] text-[#e0b86a]">{"\u25c6"}</span>
+      {right}
+    </div>
+  );
+}
+
+/** The Sealed Dispatch envelope: photo, flame seal center, cap postmark baked in. Amount stamps on after a tap. */
+function EnvelopePhoto({ amountLabel, className = "" }: { amountLabel?: string | null; className?: string }) {
+  return (
+    <div className={`relative ${className}`} data-testid="claim-envelope-photo">
+      <img
+        src={CLAIM_ENVELOPE_DATA_URL}
+        alt="Black envelope sealed with a gold flame wax seal"
+        className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]"
+        draggable={false}
+      />
+      {amountLabel ? (
+        <span
           aria-hidden
-          draggable={false}
-          onError={(e) => (e.currentTarget.style.display = "none")}
-          className="relative size-40 rounded-[30px] border border-[#e0b86a]/60 object-cover shadow-[0_18px_50px_rgba(0,0,0,0.65),0_0_42px_rgba(224,184,106,0.28)]"
-        />
-        <span className="absolute top-3 right-3 rounded-full border border-[#e0b86a]/70 bg-black/75 px-3 py-1 font-mono text-[10px] font-bold tracking-[0.16em] text-[#f3e3bd] uppercase">
-          Mainnet · beta
+          className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]"
+        >
+          {amountLabel}
         </span>
-      </div>
-      <div className="px-5 pt-4 pb-5">
-        <p className={engravedKicker}>Claim links</p>
-        <h2 className="mt-2 text-[26px] leading-8 font-semibold text-balance">Send SOL or USDC with a sealed link.</h2>
-        <p className="mt-2 text-sm text-pretty text-muted">
-          They open it, make or pick a wallet, and claim — even if they don&apos;t have a wallet yet.
-        </p>
-        <ul className="mt-4 grid grid-cols-3 gap-2" aria-label="How claim links work">
-          {facts.map((fact) => (
-            <li key={fact} className={`${engravedInsetTray} px-2.5 py-2.5 text-[11px] leading-4 font-medium text-[#f3e3bd]`}>
-              {fact}
-            </li>
-          ))}
-        </ul>
-      </div>
+      ) : null}
+    </div>
+  );
+}
+
+/**
+ * The Sealed Dispatch first screen: photo envelope on a warm charcoal stage,
+ * serif headline, no cards. Sender is mainnet beta only.
+ */
+function ClaimHero({ token, amountLabel }: { token: ClaimToken; amountLabel: string | null }) {
+  return (
+    <section className="pt-2" data-testid="claim-hero">
+      <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
+      <h2 style={SERIF} className="mt-3 text-center text-[40px] leading-[1.08] font-normal text-balance text-[#f3ead8]">
+        Seal <em className="text-[#e0b86a]">{token}</em> in a link.
+      </h2>
+      <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-muted">
+        DM it to one person. Anyone with the link can claim it.
+      </p>
+      <EnvelopePhoto amountLabel={amountLabel} className="mx-auto mt-1 w-full max-w-[352px]" />
     </section>
   );
+}
+
+/** Share the picture, not the link: a safe card with no link, amount or secret. */
+async function sharePicture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 1080;
+  canvas.height = 1350;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return;
+  const grad = ctx.createRadialGradient(540, 560, 120, 540, 675, 900);
+  grad.addColorStop(0, "#1a1409");
+  grad.addColorStop(1, "#000000");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 1080, 1350);
+  const img = new Image();
+  img.src = CLAIM_ENVELOPE_DATA_URL;
+  await img.decode().catch(() => undefined);
+  if (img.naturalWidth) ctx.drawImage(img, 40, 330, 1000, 1022);
+  ctx.textAlign = "center";
+  ctx.fillStyle = "#f3ead8";
+  ctx.font = "92px Georgia, serif";
+  ctx.fillText("Send SOL by DM.", 540, 170);
+  ctx.fillStyle = "#e0b86a";
+  ctx.font = "44px Georgia, serif";
+  ctx.fillText("Seal it. DM it. They pull the thread.", 540, 248);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) return;
+  const file = new File([blob], "solportal-claim-links.png", { type: "image/png" });
+  const nav = navigator as Navigator & { canShare?: (d: { files: File[] }) => boolean };
+  if (nav.canShare?.({ files: [file] })) {
+    await navigator.share({ files: [file] }).catch(() => undefined);
+    return;
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = file.name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 
 /* ---------------- Invite friends ---------------- */
@@ -244,6 +309,7 @@ function ClaimLinksSender() {
   const network: ClaimNetwork = "mainnet";
   const [token, setToken] = useState<ClaimToken>("SOL");
   const [amount, setAmount] = useState("");
+  const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");
   const [note, setNote] = useState("");
   const [review, setReview] = useState<Review | null>(null);
@@ -258,6 +324,11 @@ function ClaimLinksSender() {
   // before funding must not overwrite the one started after funding confirmed).
   const checkSeq = useRef<Record<string, number>>({});
   const { copy, copyLater, fallbackUi } = useCopy();
+  const [external, setExternal] = useState<ConnectedWallet | null>(null);
+  const [detected, setDetected] = useState<DetectedWallet[]>([]);
+  const [connecting, setConnecting] = useState<string | null>(null);
+  const terms = useExternalTerms();
+  useEffect(() => watchWallets(setDetected), []);
 
   /** Reads the saved-links store as a state: corrupt is shown and preserved, never read as empty. */
   const loadLinks = useCallback((): ClaimLinkRecord[] => {
@@ -320,7 +391,7 @@ function ClaimLinksSender() {
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
   const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
-  const sender = keypair?.publicKey.toBase58() ?? null;
+  const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
 
   function reset() {
     setReview(null);
@@ -342,7 +413,7 @@ function ClaimLinksSender() {
       const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw });
       const conn = await connFor(network);
       const m = await loadMainnet();
-      const units = token === "SOL" ? 5_000 : 60_000;
+      const units = token === "SOL" ? 12_000 : 90_000;
       const priority: Priority = { units, microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, claimAddress]), units) };
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
@@ -407,7 +478,7 @@ function ClaimLinksSender() {
         ref,
         takenBack: false,
         funding: "pending",
-        secret: await sealSecret(plan.network, fragment),
+        secret: await sealSecret(plan.network, fragment, plan.claimAddress),
       };
       addClaimLink(localStorage, rec);
       loadLinks();
@@ -416,8 +487,34 @@ function ClaimLinksSender() {
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
       const m: Mainnet = await loadMainnet();
-      const vtx = new VersionedTransaction(tx.compileMessage());
-      const signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
+      let signature: string;
+      if (!keypair && external) {
+        if (plan.from !== external.address || !external.wallet.accounts.some((a) => a.address === external.address))
+          throw new Error("Your connected wallet changed since review. Nothing was sent — review again.");
+        const signer = walletSigner(external);
+        const wire = tx.serialize({ requireAllSignatures: false, verifySignatures: false });
+        if (signer.signTransaction) {
+          const signed = await signer.signTransaction(wire);
+          const verified = verifyExternalFundSigned(signed, plan, review.solPriceUsd, blockhash);
+          signature = await m.landSigned(verified.serialize(), lastValidBlockHeight);
+        } else if (signer.signAndSend) {
+          const raw = await signer.signAndSend(wire);
+          signature = await m.awaitWalletSent(base58Encode(raw), lastValidBlockHeight);
+          // Acceptance gate: the confirmed tx itself must match review exactly, fee leg included.
+          let landed = null;
+          for (let i = 0; i < 8 && !landed; i++) {
+            landed = await conn.getTransaction(signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+            if (!landed) await new Promise((r) => setTimeout(r, 1500));
+          }
+          if (!landed || landed.meta?.err) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
+          verifyFundedTxMessage(landed.transaction.message, plan, review.solPriceUsd, mainnetOn);
+          const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
+          if (!externalFunded(holdings, plan)) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
+        } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
+      } else {
+        const vtx = new VersionedTransaction(tx.compileMessage());
+        signature = await m.signAndSendVersioned(vtx, lastValidBlockHeight, (v) => checkFundInstructions(TransactionMessage.decompile(v.message).instructions, plan, review.solPriceUsd));
+      }
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
       try {
@@ -449,16 +546,16 @@ function ClaimLinksSender() {
       void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
       return;
     }
-    void copyLater(async () => buildClaimUrl(await openSecret(r.secret), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
+    void copyLater(async () => buildClaimUrl(await openSecret(r.secret, r.claimAddress), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
   }
 
   async function takeBack(r: ClaimLinkRecord) {
     if (!claimNetworkAllowedHere(r.network)) return setToast(CLAIM_DEVNET_ONLY_MESSAGE);
-    const to = r.network === "mainnet" ? vault?.address : (devnetKp?.publicKey.toBase58() ?? vault?.address);
-    if (!to) return setToast("Open your Mainnet wallet to take this back");
+    const to = r.network === "mainnet" ? (vault?.address ?? external?.address) : (devnetKp?.publicKey.toBase58() ?? vault?.address);
+    if (!to) return setToast("Open or connect a wallet to take this back");
     setBusy(`back:${r.id}`);
     try {
-      const fragment = await openSecret(r.secret);
+      const fragment = await openSecret(r.secret, r.claimAddress);
       const secret = decodeClaimFragment(fragment);
       if (!secret) throw new Error("This saved link is damaged.");
       const conn = await connFor(r.network);
@@ -481,13 +578,38 @@ function ClaimLinksSender() {
     }
   }
 
-  const needsUnlock = mainnetOn && !keypair;
+  async function connectExternal(w: DetectedWallet) {
+    setConnecting(w.name); setError(null);
+    try { setExternal(await connectWallet(w)); }
+    catch (e) { setError(e instanceof Error ? `${e.message} If no wallet opens here, open this page in Safari or Chrome.` : "Couldn't connect that wallet."); }
+    finally { setConnecting(null); }
+  }
+  const externalConnect = (
+    <section className="mt-2" data-testid="claim-connect-wallet">
+      <LedgerRule left="Fund it from" />
+      <p className="mt-3 text-sm text-pretty text-muted">Seal it from a wallet you already have.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in this browser.</p>
+      {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
+        detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
+          <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
+            {connecting === w.name ? "Connecting\u2026" : `Connect ${w.name}`}
+          </button>))}</div>
+        : <div className="mt-3 grid gap-2">
+            {walletBrowseLinks().map((w) => (
+              <a key={w.name} href={w.href} className={`${stampedPrimary} !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}>Open in {w.name}</a>
+            ))}
+          </div>
+      ) : <p className="mt-3 text-sm text-muted">Checking\u2026</p>}
+      <Honesty />
+    </section>
+  );
+  const needsUnlock = mainnetOn && !keypair && !external;
   const reviewTotals = review ? fundingReview(review.plan, review.feeLamports) : null;
   return (
     <div className="pb-10">
       <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
-        <ClaimHero />
+        {!review && !made ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
 
         {storeCorrupt ? (
           <div className={`${engravedGoldCard} mt-4 border-danger/50 p-5`} role="alert" data-testid="claim-store-corrupt">
@@ -499,40 +621,22 @@ function ClaimLinksSender() {
           </div>
         ) : null}
 
-        {mainnetOn ? (
-          <div className="mt-3">
-            <MainnetBadge label="Mainnet · claim links beta" />
-            <p className="mt-2 text-xs text-muted">Every link is simulated before you sign. 0.5 SOL of value per link, maximum.</p>
-          </div>
-        ) : (
-          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-mainnet-unavailable">
-            <h2 className="text-base font-semibold">Claim links aren&apos;t available yet</h2>
+        {!mainnetOn ? (
+          <section className="mt-4" data-testid="claim-mainnet-unavailable">
+            <h2 style={SERIF} className="text-xl text-[#f3ead8]">Claim links aren&apos;t available yet</h2>
             <p className="mt-1 text-sm text-pretty text-muted">New mainnet claim links are paused right now. Links you already saved below are untouched.</p>
           </section>
-        )}
+        ) : null}
 
         {made ? (
-          <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-sealed-ready">
-            <div className="flex items-start gap-4">
-              <div className="min-w-0 flex-1">
-                <p className={engravedKicker}>Sealed claim link</p>
-                <h2 className="mt-2 text-base font-semibold">Your claim link is ready</h2>
-                <p className="mt-1 text-3xl font-semibold tabular-nums">
-                  {made.amount} {made.token}
-                </p>
-                <p className="mt-1 text-xs text-muted">
-                  "Solana mainnet · beta"
-                  {made.handle ? ` · for ${made.handle}` : ""}
-                </p>
-              </div>
-              <img
-                src="/more-art/claimlinks.webp"
-                alt=""
-                aria-hidden
-                draggable={false}
-                onError={(e) => (e.currentTarget.style.display = "none")}
-                className="size-16 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
-              />
+          <section className="pt-2" data-testid="claim-sealed-ready">
+            <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Sealed claim link</p>
+            <h2 style={SERIF} className="mt-3 text-center text-[34px] leading-tight font-normal text-[#f3ead8]">Sealed. This link is the money.</h2>
+            <EnvelopePhoto amountLabel={`${made.amount} ${made.token}`} className="mx-auto w-full max-w-[380px]" />
+            <div className="flex items-center justify-between border-y border-dashed border-[#e0b86a]/40 py-2.5 font-mono text-xs tracking-widest text-[#f3e3bd] uppercase">
+              <span>{made.amount} {made.token}</span>
+              <span>Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
+              <span>Waiting</span>
             </div>
             <p className="mt-3 text-sm text-pretty text-muted">
               Anyone with this link can claim it, so it is never shown on screen. Copy it and send it in a private message to{" "}
@@ -544,12 +648,18 @@ function ClaimLinksSender() {
               </button>
               <button
                 type="button"
-                className={`${stampedPrimary} mt-2`}
+                className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
                 onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
               >
                 <Copy className="mr-2 size-4" aria-hidden /> Copy message for X
               </button>
               <p className="mt-2 text-xs text-pretty text-muted">Send it in a private DM to one person. Never post it publicly — anyone with the link can claim it. Group DMs count as public to everyone in them.</p>
+            </div>
+            <div className="mt-5 border-t border-line/60 pt-4">
+              <button type="button" className="flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void sharePicture()}>
+                <Share2 className="mr-2 size-4" aria-hidden /> Share the picture
+              </button>
+              <p className="mt-2 text-center text-xs text-muted">Safe to post. The link stays private.</p>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
@@ -559,35 +669,42 @@ function ClaimLinksSender() {
             </GhostButton>
           </section>
         ) : !mainnetOn ? null : needsUnlock ? (
-          <div className="mt-4">
+          <div>
             {!ready ? (
-              <p className={`${engravedGoldCard} p-5 text-sm text-muted`}>Checking your wallet…</p>
+              <p className="py-4 text-center text-sm text-muted">Checking your wallet…</p>
             ) : !vault ? (
-              <section className={`${engravedGoldCard} p-5`} data-testid="claim-no-wallet">
-                <h2 className="text-base font-semibold">No wallet in this browser yet</h2>
-                <p className="mt-1 text-sm text-pretty text-muted">Create a free SolPortal wallet, then come back here to seal your first link.</p>
+              <section data-testid="claim-no-wallet">
+                <LedgerRule left="Your wallet" />
+                <p className="mt-3 text-sm text-pretty text-muted">No wallet in this browser yet. Create a free SolPortal wallet, then come back here to seal your first link.</p>
                 <a href="/" className={`${stampedPrimary} mt-4`}>Create my wallet</a>
                 <a href="/" className="mt-3 block text-center text-sm text-accent underline">I already have a wallet</a>
               </section>
             ) : (
               <MainnetUnlock purpose="make a claim link" />
             )}
+            {externalConnect}
           </div>
         ) : review ? (
-          <section className={`${engravedGoldCard} mt-4 p-5`}>
-            <h2 className="text-base font-semibold">Review</h2>
-            <dl className="mt-2 space-y-1 text-sm">
+          <section className="pt-2">
+            <EnvelopePhoto amountLabel={`${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token}`} className="mx-auto w-full max-w-[300px] opacity-90" />
+            <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Before you sew.</h2>
+            <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
+              <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{external && !keypair ? `${external.name} · ` : "SolPortal wallet · "}{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
               {reviewTotals ? (
                 <>
                   <div className="flex justify-between gap-3">
-                    <dt className="text-muted">SOL placed in the link{review.plan.token === "SOL" ? " (the amount plus the claim's fee reserve)" : " (the claim's fees and accounts)"}</dt>
+                    <dt className="text-muted">SolPortal fee 0.5%</dt>
+                    <dd className="shrink-0 tabular-nums">{formatRaw(reviewTotals.feeRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-muted">SOL placed in the link</dt>
                     <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.linkSolLamports)} SOL</dd>
                   </div>
-                  {BigInt(reviewTotals.claimTokenRentLamports) > 0n ? (
+                  {reviewTotals.claimTokenRentLamports > 0 ? (
                     <div className="flex justify-between gap-3">
-                      <dt className="text-muted">Claim token-account rent (recoverable when claimed)</dt>
-                      <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.claimTokenRentLamports)} SOL</dd>
+                      <dt className="text-muted">Token-account rent</dt>
+                      <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.claimTokenRentLamports + reviewTotals.feeTokenRentLamports)} SOL</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3"><dt className="text-muted">Network fee</dt><dd className="tabular-nums">{solFromLamports(reviewTotals.networkFeeLamports)} SOL</dd></div>
@@ -595,10 +712,19 @@ function ClaimLinksSender() {
                     <dt>Total SOL from your wallet</dt>
                     <dd className="tabular-nums">{solFromLamports(reviewTotals.totalSenderSolLamports)} SOL</dd>
                   </div>
+                  {review.plan.token === "USDC" ? (
+                    <div className="flex justify-between gap-3 font-semibold">
+                      <dt>Total USDC from your wallet</dt>
+                      <dd className="tabular-nums">{formatRaw(review.plan.amountRaw + reviewTotals.feeRaw, tokenDecimals("USDC"))} USDC</dd>
+                    </div>
+                  ) : null}
                 </>
               ) : null}
             </dl>
+            <p className="mt-2 text-xs text-muted">Fee kept if you take it back.</p>
+            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in this browser.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
+            {busy === "send" ? <p className="mt-2 text-sm text-muted">Confirm in your wallet. Nothing is sealed until you approve.</p> : null}
             <button
               type="button"
               className={`${stampedPrimary} mt-3 ${!review.sim.ok ? "grayscale opacity-40 saturate-0" : ""}`}
@@ -606,77 +732,102 @@ function ClaimLinksSender() {
               aria-disabled={!review.sim.ok || busy !== null}
               onClick={() => void confirm()}
             >
-              {busy === "send" ? "Creating…" : !review.sim.ok ? (review.sim.funds ? "Add SOL to continue" : "Create link unavailable") : "Create link"}
+              {busy === "send" ? "Sewing…" : !review.sim.ok ? (review.sim.funds ? "Add SOL to continue" : "Create link unavailable") : `Sew ${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token} shut`}
             </button>
+            <Honesty />
             <GhostButton type="button" plain className="mt-2" onClick={reset} disabled={busy !== null}>
               Back
             </GhostButton>
           </section>
         ) : (
-          <section className={`${engravedGoldCard} mt-4 p-5`}>
-            <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Token">
-              {(["SOL", "USDC"] as const).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  role="radio"
-                  aria-checked={token === t}
-                  onClick={() => setToken(t)}
-                  className={`h-11 rounded-control text-sm ${token === t ? engravedGoldButton : engravedGhostButton}`}
-                >
-                  {t}
-                </button>
-              ))}
-            </div>
-            <label className="mt-3 block text-xs text-muted" htmlFor="claim-amount">Amount ({token})</label>
-            <input
-              id="claim-amount"
-              inputMode="decimal"
-              autoComplete="off"
-              value={amount}
-              onChange={(e) => setAmount(e.target.value.replace(",", "."))}
-              placeholder="0.00"
-              className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`}
+          <section>
+            <LedgerRule
+              left="Amount"
+              right={
+                <span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Token">
+                  {(["SOL", "USDC"] as const).map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      role="radio"
+                      aria-checked={token === t}
+                      onClick={() => { setToken(t); setAmount(""); setCustom(false); }}
+                      className={token === t ? "font-semibold text-[#f3e3bd] underline decoration-[#e0b86a] underline-offset-4" : "text-muted"}
+                    >
+                      {t}
+                    </button>
+                  ))}
+                </span>
+              }
             />
-            <div className="mt-2 grid grid-cols-3 gap-2" aria-label={`${token} amount presets`}>
+            {external && !keypair ? (
+              <div className="mt-3 flex items-center justify-between gap-3 text-sm">
+                <span className="min-w-0 truncate">From: {external.name} · {external.address.slice(0,4)}…{external.address.slice(-4)}</span>
+                <button type="button" className="shrink-0 text-accent underline" onClick={() => { void disconnectWallet(external); setExternal(null); reset(); }}>Disconnect</button>
+              </div>
+            ) : (
+              <p className="mt-3 text-sm text-muted">From: SolPortal wallet</p>
+            )}
+            <div className="mt-3 grid grid-cols-4 gap-2" aria-label={`${token} amount presets`}>
               {claimPresets(token).map((preset) => (
                 <button
                   key={preset.label}
                   type="button"
                   aria-pressed={amount === preset.value}
-                  onClick={() => setAmount(preset.value)}
-                  className={`h-11 rounded-control text-sm tabular-nums ${amount === preset.value ? engravedGoldButton : engravedGhostButton}`}
+                  onClick={() => { setAmount(preset.value); setCustom(false); }}
+                  className={`h-12 rounded-control text-sm tabular-nums ${amount === preset.value && !custom ? engravedGoldButton : engravedGhostButton}`}
                 >
                   {preset.label}
                 </button>
               ))}
             </div>
-            <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">Who's it for? (optional, stays on your phone)</label>
-            <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
-            <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
-            <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+            {custom ? (
+              <>
+                <label className="mt-3 block text-xs text-muted" htmlFor="claim-amount">Amount ({token})</label>
+                <input
+                  id="claim-amount"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  autoFocus
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value.replace(",", "."))}
+                  placeholder="0.00"
+                  className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`}
+                />
+              </>
+            ) : (
+              <button type="button" className="mt-2 text-sm text-accent underline" onClick={() => { setCustom(true); setAmount(""); }}>
+                Custom amount
+              </button>
+            )}
+            <details className="mt-3">
+              <summary className="cursor-pointer text-sm text-muted">Who&apos;s it for? (optional)</summary>
+              <label className="mt-3 block text-xs text-muted" htmlFor="claim-handle">{"Who's it for? (optional, stays on your phone)"}</label>
+              <input id="claim-handle" autoComplete="off" value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@friend" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
+              <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+            </details>
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
-            <button type="button" className={`${stampedPrimary} mt-4`} disabled={storeCorrupt || !limit.ok || !sender || busy !== null} onClick={() => void startReview()}>
-              {busy === "review" ? "Checking…" : "Review"}
+            <button
+              type="button"
+              className={`${stampedPrimary} mt-4 ${!amountRaw ? "grayscale opacity-40 saturate-0" : ""}`}
+              disabled={storeCorrupt || !limit.ok || !sender || busy !== null}
+              onClick={() => void startReview()}
+            >
+              {busy === "review" ? "Checking…" : amountRaw ? `Seal ${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : "Choose an amount"}
             </button>
+            <Honesty />
           </section>
         )}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
         <section className="mt-6">
-          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">My claim links</h2>
+          <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Your dispatches</h2>
           {links.length === 0 ? (
             <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="claim-links-empty">
-              <img
-                src="/more-art/claimlinks.webp"
-                alt=""
-                aria-hidden
-                draggable={false}
-                onError={(e) => (e.currentTarget.style.display = "none")}
-                className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
-              />
+<ClaimEnvelope state="open" className="w-20 shrink-0" />
               <div className="min-w-0">
-                <p className="text-sm font-semibold">{storeCorrupt ? "Saved links can't be shown yet" : "No links yet"}</p>
+                <p className="text-sm font-semibold">{storeCorrupt ? "Saved links can't be shown yet" : "No dispatches yet"}</p>
                 <p className="mt-1 text-sm text-pretty text-muted">
                   {storeCorrupt ? "Until the store above is sorted. Nothing was deleted." : "Links you make show up here, on this device."}
                 </p>
@@ -698,7 +849,7 @@ function ClaimLinksSender() {
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
-                        {label} · {claimRowAge(r.createdAt, Date.now())}
+                        {r.takenBack ? "RECALLED · " : ""}{label} · {claimRowAge(r.createdAt, Date.now())}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
