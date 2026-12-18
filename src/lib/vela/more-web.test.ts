@@ -17,8 +17,8 @@ describe("Solana web More lists each destination once, by job", () => {
 
   it("preserves every web row exactly once", () => {
     for (const title of [
-      "Wallet X-ray", "Token Check", "Survival Radar", "Wallet Wrapped 2026", "Incinerator for Phantom & Solflare",
-      "Activity", "Collectibles", "Claim links", "Invite friends", "Watch a wallet", "Connected sites",
+      "Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare",
+      "Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites",
       "Stake", "Buy crypto", "Support chat", "SolPortal guide", "About SolPortal",
       "Recovery & security", "Manage wallets", "Card style", "Practice mode (test SOL)", "Revenue", "Erase demo wallet",
     ]) assert.equal(count(root, `title="${title}"`), 1, title);
@@ -33,7 +33,7 @@ describe("Solana web More lists each destination once, by job", () => {
   it("keeps the same handler or route, once, for each moved destination", () => {
     for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "security", "revenue"])
       assert.equal(count(root, `setMore("${route}")`), 1, route);
-    for (const path of ["/xray", "/token-check", "/survival-radar", "/wrapped", "/burn"])
+    for (const path of ["/xray", "/token-check", "/survival-radar", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
     assert.equal(count(root, "setLearn(true)"), 1);
     assert.equal(count(root, "setAbout(true)"), 1);
@@ -47,10 +47,13 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.ok(at.every((x) => x >= 0), order.join(", "));
     assert.deepEqual([...at].sort((a, b) => a - b), at);
     const tools = between('aria-label="Solana tools"', 'title="Wallet"');
-    for (const t of ["Wallet X-ray", "Token Check", "Survival Radar", "Wallet Wrapped 2026", "Incinerator for Phantom & Solflare"])
+    for (const t of ["Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare"])
       assert.ok(tools.includes(`title="${t}"`), t);
+    assert.ok(!root.includes("Wallet Wrapped"), "Wrapped card replaced by Claim Links");
+    assert.ok(tools.includes('subtitle="Send SOL by DM — no address needed"'));
+    assert.ok(tools.includes("artSrc={CLAIM_ENVELOPE_DATA_URL}"), "sealed envelope art");
     const wallet = between('title="Wallet"', 'title="Earn & Buy"');
-    for (const t of ["Activity", "Collectibles", "Claim links", "Invite friends", "Watch a wallet", "Connected sites"])
+    for (const t of ["Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites"])
       assert.ok(wallet.includes(`title="${t}"`), t);
     // Practice mode is a setting, not help.
     assert.ok(!between('title="Help"', 'title="Settings & security"').includes("Practice mode"));
@@ -63,7 +66,7 @@ describe("Solana web More lists each destination once, by job", () => {
       "show.externalIncinerator", "show.dappConnections", "show.invite && referralLinksEnabled()",
       "!telegram && (show.solanaStake || show.buy)", "mainnetVault && show.practiceMode",
       "onMainnet || telegram ? null", "wallet && !onMainnet && !telegram",
-      "claimLinksMainnetEnabled()", 'buyNetwork === "mainnet" ? "Coming soon"',
+      'buyNetwork === "mainnet" ? "Coming soon"',
       "watching ? \"NFTs in the watched wallet\"", "wallet?.phrase",
     ]) assert.ok(root.includes(gate), gate);
     // No empty web group can render if a flag is ever turned off.
@@ -92,7 +95,7 @@ describe("Solana web More lists each destination once, by job", () => {
     assert.match(card, /size-\[4\.5rem\]/); // 128/192px emblems at emblem size
     assert.match(card, /image\.failed/);
     assert.match(card, /col-span-2/); // long Incinerator title gets the wide card
-    for (const art of ["xray-dragon.svg", "tokencheck.webp", "survival-radar.svg", "wrapped.webp", "incinerator.webp"])
+    for (const art of ["xray-dragon.svg", "tokencheck.webp", "survival-radar.svg", "incinerator.webp"])
       assert.ok(readFileSync(new URL(`../../../public/more-art/${art}`, import.meta.url)).length > 0, art);
   });
 
