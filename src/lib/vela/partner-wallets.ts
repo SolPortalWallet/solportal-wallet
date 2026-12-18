@@ -13,8 +13,10 @@
  * is a small reviewed PR that adds one line below (public address only, Joe
  * confirms it is really the partner's). An unknown or unmapped ref fails
  * closed: 100% of the fee stays with SolPortal, exactly as before this split
- * existed. The map ships EMPTY until the first partner wallet is pinned, so
- * the whole split is inert in production today.
+ * existed. Every pinned wallet must also be on-curve (an off-curve pin would
+ * break the partner's USDC associated token account) and unique across refs
+ * (one wallet under two refs would make partner stats ambiguous); both are
+ * refused at runtime, not only flagged in tests.
  */
 import { PublicKey } from "@solana/web3.js";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -27,21 +29,36 @@ export const CLAIM_PARTNER_SHARE_DEN = 2n;
 
 /**
  * ref code (canonical, lowercase) -> partner Solana wallet (public address).
- * EMPTY on purpose: no partner wallet is pinned yet. Do not add an entry from
- * a partner message alone; Joe confirms the address is theirs first.
+ * Do not add an entry from a partner message alone; Joe confirms the address
+ * is theirs first. First pin (2026-12-18): "sweep" (0xSweep), wallet from his
+ * own SolPortal Mainnet Wallet screenshot, Joe directed the pin.
  */
-export const PARTNER_WALLETS: Readonly<Record<string, string>> = Object.freeze({});
+export const PARTNER_WALLETS: Readonly<Record<string, string>> = Object.freeze({
+  sweep: "48FtgvA2KqiYRMmeCmqAbhhWwQiVMj8WKhDuLatrUtHL",
+});
 
 /**
  * Every pinned entry must be well-formed, or the map must not ship. Checked in
  * tests (and cheap enough to run anywhere): canonical ref code, not a reserved
- * namespace, a real 32-byte base58 wallet in canonical form, and never the
- * SolPortal fee wallet itself (a "split" to SolPortal would be a lie in the
- * review copy and in partner stats). Returns the list of problems, empty = ok.
+ * namespace, a real 32-byte base58 wallet in canonical form, on-curve (the
+ * USDC partner leg needs an associated token account for this wallet), unique
+ * across refs, and never the SolPortal fee wallet itself (a "split" to
+ * SolPortal would be a lie in the review copy and in partner stats). Returns
+ * the list of problems, empty = ok.
  */
 export function partnerWalletProblems(map: Readonly<Record<string, string>> = PARTNER_WALLETS): string[] {
   const problems: string[] = [];
+  const walletOwners = new Map<string, string>();
   for (const [ref, wallet] of Object.entries(map)) {
+    let ownerKey = wallet;
+    try {
+      ownerKey = new PublicKey(wallet).toBase58();
+    } catch {
+      // Not an address at all; the checks below report it.
+    }
+    const firstOwner = walletOwners.get(ownerKey);
+    if (firstOwner !== undefined) problems.push(`wallet for "${ref}" is also pinned for "${firstOwner}"`);
+    else walletOwners.set(ownerKey, ref);
     if (parseRefCode(ref) !== ref) problems.push(`ref "${ref}" is not a canonical partner ref code`);
     else if (isReservedRefCode(ref)) problems.push(`ref "${ref}" is a reserved namespace, never a partner ref`);
     if (!isSolanaAddress(wallet) || wallet !== wallet.trim()) {
@@ -49,7 +66,9 @@ export function partnerWalletProblems(map: Readonly<Record<string, string>> = PA
       continue;
     }
     try {
-      if (new PublicKey(wallet).toBase58() !== wallet) problems.push(`wallet for "${ref}" is not in canonical base58 form`);
+      const key = new PublicKey(wallet);
+      if (key.toBase58() !== wallet) problems.push(`wallet for "${ref}" is not in canonical base58 form`);
+      else if (!PublicKey.isOnCurve(key.toBuffer())) problems.push(`wallet for "${ref}" is off-curve`);
     } catch {
       problems.push(`wallet for "${ref}" is not a Solana address`);
     }
@@ -62,10 +81,21 @@ export function partnerWalletProblems(map: Readonly<Record<string, string>> = PA
 export function pinnedPartnerWallet(ref: string | null | undefined, map: Readonly<Record<string, string>> = PARTNER_WALLETS): string | null {
   const code = parseRefCode(ref);
   if (!code || isReservedRefCode(code)) return null;
+  // Own entries only: "constructor"/"__proto__" are canonical ref codes that
+  // would otherwise resolve through Object.prototype and throw downstream
+  // instead of failing closed (first-touch storage would poison the device).
+  if (!Object.hasOwn(map, code)) return null;
   const wallet = map[code];
-  if (!wallet || !isSolanaAddress(wallet) || wallet === DEFAULT_FEE_WALLET) return null;
+  if (typeof wallet !== "string" || !wallet || !isSolanaAddress(wallet) || wallet === DEFAULT_FEE_WALLET) return null;
+  // One wallet pinned under two refs would make stats attribution ambiguous.
+  for (const [ref, other] of Object.entries(map)) {
+    if (ref !== code && other === wallet) return null;
+  }
   try {
-    return new PublicKey(wallet).toBase58() === wallet ? wallet : null;
+    const key = new PublicKey(wallet);
+    if (key.toBase58() !== wallet) return null;
+    // Off-curve pins break the USDC partner token account; fail closed.
+    return PublicKey.isOnCurve(key.toBuffer()) ? wallet : null;
   } catch {
     return null;
   }

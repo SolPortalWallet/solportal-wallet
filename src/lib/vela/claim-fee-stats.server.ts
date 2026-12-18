@@ -9,9 +9,8 @@
  * (claim-fee-stats.ts). Records dedupe by signature, aggregate per ref/month,
  * and store no sender address — link-level only, like the swap ledger.
  *
- * With no partner wallet pinned (partner-wallets.ts ships empty) every post
- * is refused before any chain read, so the endpoint is inert until the first
- * partner is pinned. Storage is the same Upstash Redis as the swap ledger,
+ * A post whose ref has no pinned partner wallet is refused before any chain
+ * read. Storage is the same Upstash Redis as the swap ledger,
  * with a memory fallback for local/preview.
  */
 import { Redis } from "@upstash/redis";

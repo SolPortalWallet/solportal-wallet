@@ -1,9 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Adversarial tests for the claim-link referral fee split. The pinned partner
- * map ships empty, so split plans are built with a test-fixture map injected
- * into fundPlan/checkFundInstructions — production code paths always use the
- * real pinned map, and one test proves the empty map is inert.
+ * Adversarial tests for the claim-link referral fee split. Split plans are
+ * mostly built with a test-fixture map injected into
+ * fundPlan/checkFundInstructions — production code paths always use the real
+ * pinned map, and tests prove the pinned "sweep" partner resolves while
+ * unknown refs stay inert.
  */
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
@@ -42,7 +43,8 @@ const SENDER = SENDER_KP.publicKey.toBase58();
 const PARTNER = Keypair.generate().publicKey.toBase58();
 const ATTACKER = Keypair.generate().publicKey.toBase58();
 const BH = "11111111111111111111111111111111";
-/** Test fixture only — never a real partner. Production map stays empty. */
+/** Test fixture only — never a real partner. The real pinned map holds "sweep". */
+const SWEEP_WALLET = "48FtgvA2KqiYRMmeCmqAbhhWwQiVMj8WKhDuLatrUtHL";
 const FIXTURE = { gamea: PARTNER } as const;
 
 beforeEach(() => {
@@ -60,10 +62,13 @@ function splitPlan(token: "SOL" | "USDC", amountRaw: bigint, from = SENDER, ref:
 
 /* ---------------- pinned map ---------------- */
 
-test("pinned map ships empty and inert: no ref resolves, plans never split", () => {
-  assert.deepEqual({ ...PARTNER_WALLETS }, {});
+test("pinned sweep partner resolves; unknown refs stay inert", () => {
+  assert.deepEqual({ ...PARTNER_WALLETS }, { sweep: SWEEP_WALLET });
   assert.deepEqual(partnerWalletProblems(), []);
-  assert.equal(pinnedPartnerWallet("gamea"), null);
+  assert.equal(PublicKey.isOnCurve(new PublicKey(SWEEP_WALLET).toBuffer()), true);
+  assert.equal(pinnedPartnerWallet("sweep"), SWEEP_WALLET);
+  assert.equal(pinnedPartnerWallet("SWEEP"), SWEEP_WALLET, "ref codes canonicalise");
+  assert.equal(pinnedPartnerWallet("gamea"), null, "unpinned ref resolves to nothing");
   assert.equal(resolveClaimPartnerSplit({ ref: "gamea", from: SENDER, feeRaw: 500_000n }), null);
   const claimAddress = claimKeypair(newClaimSeed()).publicKey.toBase58();
   const plan = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress, amountRaw: 100_000_000n, partnerRef: "gamea" });
@@ -72,6 +77,20 @@ test("pinned map ships empty and inert: no ref resolves, plans never split", () 
   const tx = buildFundTx(plan, null, BH, 100);
   assert.equal(tx.instructions.length, 2);
   assert.doesNotThrow(() => checkFundInstructions(tx.instructions, plan, 200));
+  // The real pinned sweep split, through production code paths (no fixture):
+  // SOL 3 instructions, USDC 7, guard exact, total fee unchanged.
+  const sweepSol = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress, amountRaw: 100_000_000n, partnerRef: "sweep" });
+  assert.equal(sweepSol.partner?.wallet, SWEEP_WALLET);
+  assert.equal(sweepSol.partner?.partnerFeeRaw, 250_000n);
+  assert.equal(solportalFeeRaw(sweepSol) + sweepSol.partner!.partnerFeeRaw, sweepSol.feeRaw);
+  const sweepTx = buildFundTx(sweepSol, null, BH, 100);
+  assert.equal(sweepTx.instructions.length, 3);
+  assert.ok(sweepTx.instructions[2]!.keys[1]!.pubkey.equals(new PublicKey(SWEEP_WALLET)));
+  assert.doesNotThrow(() => checkFundInstructions(sweepTx.instructions, sweepSol, 200));
+  const sweepUsdc = fundPlan({ network: "mainnet", token: "USDC", from: SENDER, claimAddress, amountRaw: 5_000_000n, partnerRef: "sweep" });
+  const sweepUsdcTx = buildFundTx(sweepUsdc, null, BH, 100);
+  assert.equal(sweepUsdcTx.instructions.length, 7);
+  assert.doesNotThrow(() => checkFundInstructions(sweepUsdcTx.instructions, sweepUsdc, 200));
 });
 
 test("partnerWalletProblems catches bad pins before they ship", () => {
@@ -85,6 +104,30 @@ test("partnerWalletProblems catches bad pins before they ship", () => {
   assert.equal(pinnedPartnerWallet("GAMEA", FIXTURE), PARTNER, "ref codes canonicalise");
   assert.equal(pinnedPartnerWallet("coin_gamea", FIXTURE), null);
   assert.equal(pinnedPartnerWallet(null, FIXTURE), null);
+  // Off-curve pin (a PDA, e.g. an associated token account): flagged in
+  // problems AND refused at runtime, or referred USDC claims would break.
+  const offCurve = getAssociatedTokenAddressSync(new PublicKey(USDC_MINTS.mainnet), new PublicKey(PARTNER)).toBase58();
+  assert.equal(PublicKey.isOnCurve(new PublicKey(offCurve).toBuffer()), false);
+  assert.ok(partnerWalletProblems({ gamea: offCurve }).some((p) => p.includes("off-curve")), "off-curve pin");
+  assert.equal(pinnedPartnerWallet("gamea", { gamea: offCurve }), null);
+  assert.equal(resolveClaimPartnerSplit({ ref: "gamea", from: SENDER, feeRaw: 500_000n }, { gamea: offCurve }), null);
+  // Same wallet under two refs: flagged AND refused for both (stats would be
+  // ambiguous about which partner earned the fee).
+  const dup = { gamea: PARTNER, gameb: PARTNER };
+  assert.ok(partnerWalletProblems(dup).some((p) => p.includes("also pinned")), "duplicate wallet");
+  assert.equal(pinnedPartnerWallet("gamea", dup), null);
+  assert.equal(pinnedPartnerWallet("gameb", dup), null);
+  // Prototype names are canonical ref codes: they must fail closed to null,
+  // never resolve through Object.prototype and throw (a ?ref=constructor
+  // link would otherwise poison first-touch storage and block claim creation).
+  for (const ref of ["constructor", "__proto__"]) {
+    assert.equal(pinnedPartnerWallet(ref), null, ref);
+    assert.equal(pinnedPartnerWallet(ref, FIXTURE), null, ref);
+    assert.equal(resolveClaimPartnerSplit({ ref, from: SENDER, feeRaw: 500_000n }), null, ref);
+    const claimAddress = claimKeypair(newClaimSeed()).publicKey.toBase58();
+    const plan = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress, amountRaw: 100_000_000n, partnerRef: ref });
+    assert.equal(plan.partner, null, ref);
+  }
 });
 
 /* ---------------- split math ---------------- */
@@ -170,7 +213,7 @@ test("guard refuses tampered partner wallet, amount, count and sum", () => {
   // Self-send plan forged with a partner leg.
   const selfPlan: FundPlan = { ...splitPlan("SOL", 100_000_000n, PARTNER), partner: { ref: "gamea", wallet: PARTNER, partnerFeeRaw: 250_000n } };
   assert.throws(() => checkFundInstructions(buildFundTx(selfPlan, null, BH, 100).instructions, selfPlan, 200, true, FIXTURE), /referral partner/);
-  // The real (empty) pinned map refuses every split plan: inert in production.
+  // The real pinned map (sweep only) refuses a fixture-ref split plan.
   assert.throws(() => checkFundInstructions(tx.instructions, plan, 200), /referral partner/);
 });
 
@@ -241,7 +284,7 @@ test("stats verify only a real on-chain split; fakes record nothing", () => {
   assert.equal(verifyClaimFeeTx(solTxResult(plan, { err: { InstructionError: [0, "Custom"] } }), post, now, FIXTURE), null, "failed tx");
   assert.equal(verifyClaimFeeTx(solTxResult(plan, { signature: base58Encode(new Uint8Array(64).fill(9)) }), post, now, FIXTURE), null, "signature mismatch");
   assert.equal(verifyClaimFeeTx(null, post, now, FIXTURE), null);
-  // Empty production map: even a perfect tx records nothing.
+  // Fixture ref is not in the real pinned map: even a perfect tx records nothing.
   assert.equal(verifyClaimFeeTx(solTxResult(plan), post, now), null);
   // Post shape bounds.
   assert.equal(parseClaimFeePost({ ref: "gamea", token: "SOL", partnerFeeRaw: "999999999", signature: SIG }), null, "over cap bound");
@@ -310,12 +353,15 @@ test("stats endpoint: records once, replay dedupes, own-ref aggregation only", a
   assert.ok(!JSON.stringify(records).includes(SENDER), "no sender stored");
   assert.deepEqual(claimFeesFor("gamea", "2026-12", records), { month: "2026-12", claims: 1, solRaw: "250000", usdcRaw: "0" });
   assert.deepEqual(claimFeesFor("otherref", "2026-12", records), { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0" });
-  // Unknown ref / empty production map: refused before any chain read.
+  // Unknown ref / ref absent from the real pinned map: refused before any chain read.
   let fetched = false;
   const inert = await handleClaimFeePost(req({ ...body, ref: "unknownref" }), { ...deps, fetchTx: async () => { fetched = true; return null; } });
   assert.equal(inert.status, 400);
   assert.equal(fetched, false);
   const prod = await handleClaimFeePost(req(body), { now: deps.now, store: new MemoryClaimFeeStore(), fetchTx: async () => { fetched = true; return null; } });
   assert.equal(prod.status, 400);
-  assert.equal(fetched, false, "empty pinned map = no chain read");
+  // Prototype ref names get the uniform 400, never a 500.
+  const proto = await handleClaimFeePost(req({ ...body, ref: "constructor" }), deps);
+  assert.equal(proto.status, 400);
+  assert.equal(fetched, false, "unpinned ref = no chain read");
 });
