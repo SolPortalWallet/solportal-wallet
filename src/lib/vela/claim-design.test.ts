@@ -91,7 +91,7 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 });
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
-  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=3");
+  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=4");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);

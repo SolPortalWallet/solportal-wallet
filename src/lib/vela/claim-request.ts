@@ -62,12 +62,14 @@ export function validateClaimRequest(input: {
   return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note };
 }
 
-/** Shareable request link. Fragment only — params never hit a server or OG unfurler. */
+/** Shareable request link. Amount/handle/note stay fragment-only; the generic
+ * ?v=4&request=1 marker only busts X's stale bare-URL cache and picks the
+ * request OG title — it carries no request data. */
 export function buildClaimRequestUrl(req: ClaimRequest, origin = "https://app.solportalwallet.com"): string {
   const params = new URLSearchParams({ token: req.token, amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
-  return `${origin}/claim-links#request&${params.toString()}`;
+  return `${origin}/claim-links?v=4&request=1#request&${params.toString()}`;
 }
 
 export type ClaimRequestDecode = { kind: "none" } | { kind: "ok"; request: ClaimRequest } | { kind: "invalid" };
