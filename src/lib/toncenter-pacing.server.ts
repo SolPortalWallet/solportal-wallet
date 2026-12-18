@@ -60,7 +60,7 @@ export function pacedToncenterFetch(
   let retriesLeft = opts.retries ?? 6;
   return (async (input: string | URL | Request, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-    if (!url.startsWith("https://toncenter.com/")) return base(input as never, init);
+    if (!url.startsWith("https://toncenter.com/") && !url.startsWith("https://testnet.toncenter.com/")) return base(input as never, init);
     for (let attempt = 0; ; attempt++) {
       if (!keyed && lastStart) {
         const wait = lastStart + 1_100 - Date.now();

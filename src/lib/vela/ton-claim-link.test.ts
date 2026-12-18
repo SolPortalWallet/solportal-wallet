@@ -116,9 +116,9 @@ describe("TON claim account and funding plan", () => {
     assert.equal(plan.feeNano, tonClaimFeeNano(TON_CLAIM_MAX_AMOUNT_NANO));
     assert.equal(plan.totalNano, TON_CLAIM_CAP_NANO + plan.feeNano);
     assert.equal(plan.partner, null);
-    const tiny = planTonClaimFunding(SEED, "testnet", 1n);
-    assert.equal(tiny.placedNano, 1n + TON_CLAIM_FEE_RESERVE_NANO);
-    assert.equal(tiny.feeNano, 1n); // ceil: never rounds short
+    const tiny = planTonClaimFunding(SEED, "testnet", 100_000_000n);
+    assert.equal(tiny.placedNano, 100_000_000n + TON_CLAIM_FEE_RESERVE_NANO);
+    assert.equal(tonClaimFeeNano(1n), 1n); // ceil: never rounds short
   });
 
   it("refuses over-cap incl. reserve, zero, negative and mainnet funding", () => {
@@ -127,6 +127,7 @@ describe("TON claim account and funding plan", () => {
     assert.throws(() => planTonClaimFunding(SEED, "testnet", 0n), /above zero/);
     assert.throws(() => planTonClaimFunding(SEED, "testnet", -1n), /above zero/);
     assert.throws(() => planTonClaimFunding(SEED, "mainnet", 1_000_000_000n), /testnet-only/);
+    assert.throws(() => planTonClaimFunding(SEED, "testnet", 99_999_999n), /start at 0.1 GRAM/);
   });
 });
 
@@ -313,6 +314,10 @@ describe("TON claim fee, split and funding legs", () => {
     assert.throws(() => buildTonClaimFundingLegs(tampered, pins), /partner changed/);
     const tamperedFee = { ...plan, feeNano: plan.feeNano - 1n };
     assert.throws(() => buildTonClaimFundingLegs(tamperedFee, pins), /fee changed/);
+    // Destination bound to seed: a swapped destination cannot sign when seed is given.
+    const swapped = { ...plan, destination: partnerWallet };
+    assert.throws(() => guardTonClaimFundingLegs(legs, swapped, { ...pins, seed: SEED }), /changed since review/);
+    guardTonClaimFundingLegs(legs, plan, { ...pins, seed: SEED });
   });
 });
 
