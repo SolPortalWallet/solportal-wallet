@@ -316,7 +316,7 @@ function App() {
       {!data.unlocked && !termsBlocked ? (
         <form className="card" onSubmit={unlock}>
           <p className="engraved">Unlock to continue</p>
-          <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+          <PasswordField name="password" autoComplete="current-password" autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
           <button style={{ marginTop: 8, width: "100%" }} disabled={!pw || unlocking}>{unlocking ? "Unlocking…" : "Unlock"}</button>
         </form>
       ) : null}

@@ -19,6 +19,28 @@ export const PASSWORD_REVEAL_MS = 10_000;
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, "type">;
 
+/**
+ * The username half of every SolPortal password form. There is no account username —
+ * the wallet is local — but iOS Keychain needs a username+password pair to recognise
+ * a sign-in form. Without it, a lone current-password field reads as sign-up and iOS
+ * offers "Use Strong Password?" instead of filling the saved password (Joe, 2026-12-18).
+ * Fixed non-secret value, visually hidden, never editable or submitted anywhere.
+ */
+export function PasswordUsername() {
+  return (
+    <input
+      type="text"
+      name="username"
+      autoComplete="username"
+      value="solportal-wallet"
+      readOnly
+      tabIndex={-1}
+      aria-hidden="true"
+      className="sr-only"
+    />
+  );
+}
+
 export const PasswordField = forwardRef<HTMLInputElement, Props>(function PasswordField({ className, disabled, ...props }, ref) {
   const [visible, setVisible] = useState(false);
   const boxRef = useRef<HTMLSpanElement>(null);
