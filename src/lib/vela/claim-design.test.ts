@@ -21,12 +21,20 @@ test("presets are plain field values inside the existing checks", () => {
   assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
 });
 
-test("first screen is a sealed gold envelope, mainnet beta only, no dragon", () => {
+test("first screen is Pull the Thread, mainnet beta only, no dragon", () => {
   assert.match(page, /data-testid="claim-hero"/);
+  assert.match(page, /Seal SOL in a link\. DM it to one person\./);
   assert.match(page, /Send SOL or USDC with a sealed link\./);
   assert.match(page, /"0\.5 SOL beta cap"/);
   assert.match(page, /Mainnet · beta/);
-  assert.match(page, /\/more-art\/claimlinks\.webp/);
+  assert.match(page, /ClaimEnvelope state="open"/);
+  assert.match(page, /ClaimEnvelope state="sealed"/);
+  assert.match(page, /Sealed\. This link is the money\./);
+  assert.match(page, /RECALLED/);
+  assert.ok(!/Alex K|Choose who can open/.test(page), "no fake recipient picker");
+  assert.match(view, /data-testid="claim-pull-thread"/);
+  assert.match(view, /Pull the thread/);
+  assert.match(view, /Someone sealed this for you/);
   assert.match(page, /No links yet/);
   for (const src of [page, view, og]) assert.ok(!/portal-dragon|dragon/i.test(src), "no dragon on claim links");
   assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");

@@ -67,6 +67,7 @@ import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { externalFunded, verifyExternalFundSigned } from "@/lib/vela/claim-external";
 import { walletBrowseLinks } from "@/lib/vela/claim-wallet-links";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { base58Encode } from "@/lib/vela/crypto";
 
@@ -121,23 +122,16 @@ function ClaimHero() {
         <div aria-hidden className="absolute size-64 rounded-full border border-[#e0b86a]/25" />
         <div aria-hidden className="absolute size-44 rounded-full border border-[#e0b86a]/35" />
         <div aria-hidden className="absolute inset-x-8 top-5 h-px bg-[linear-gradient(90deg,transparent,rgba(224,184,106,0.7),transparent)]" />
-        <img
-          src="/more-art/claimlinks.webp"
-          alt=""
-          aria-hidden
-          draggable={false}
-          onError={(e) => (e.currentTarget.style.display = "none")}
-          className="relative size-40 rounded-[30px] border border-[#e0b86a]/60 object-cover shadow-[0_18px_50px_rgba(0,0,0,0.65),0_0_42px_rgba(224,184,106,0.28)]"
-        />
+<ClaimEnvelope state="open" className="relative w-72 max-w-[86%]" />
         <span className="absolute top-3 right-3 rounded-full border border-[#e0b86a]/70 bg-black/75 px-3 py-1 font-mono text-[10px] font-bold tracking-[0.16em] text-[#f3e3bd] uppercase">
           Mainnet · beta
         </span>
       </div>
       <div className="px-5 pt-4 pb-5">
         <p className={engravedKicker}>Claim links</p>
-        <h2 className="mt-2 text-[26px] leading-8 font-semibold text-balance">Send SOL or USDC with a sealed link.</h2>
+        <h2 className="mt-2 text-[26px] leading-8 font-semibold text-balance">Seal SOL in a link. DM it to one person.</h2>
         <p className="mt-2 text-sm text-pretty text-muted">
-          They open it, make or pick a wallet, and claim — even if they don&apos;t have a wallet yet.
+          Send SOL or USDC with a sealed link. They pull the thread, make or pick a wallet, and claim — no address needed.
         </p>
         <ul className="mt-4 grid grid-cols-3 gap-2" aria-label="How claim links work">
           {facts.map((fact) => (
@@ -583,15 +577,9 @@ function ClaimLinksSender() {
                   {made.handle ? ` · for ${made.handle}` : ""}
                 </p>
               </div>
-              <img
-                src="/more-art/claimlinks.webp"
-                alt=""
-                aria-hidden
-                draggable={false}
-                onError={(e) => (e.currentTarget.style.display = "none")}
-                className="size-16 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
-              />
             </div>
+            <ClaimEnvelope state="sealed" className="mx-auto mt-2 w-64 max-w-full" />
+            <p className="mt-1 text-center text-sm font-medium text-[#f3e3bd]">Sealed. This link is the money.</p>
             <p className="mt-3 text-sm text-pretty text-muted">
               Anyone with this link can claim it, so it is never shown on screen. Copy it and send it in a private message to{" "}
               {made.handle ?? "the person you mean"}.
@@ -734,14 +722,7 @@ function ClaimLinksSender() {
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">My claim links</h2>
           {links.length === 0 ? (
             <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="claim-links-empty">
-              <img
-                src="/more-art/claimlinks.webp"
-                alt=""
-                aria-hidden
-                draggable={false}
-                onError={(e) => (e.currentTarget.style.display = "none")}
-                className="size-14 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
-              />
+<ClaimEnvelope state="open" className="w-20 shrink-0" />
               <div className="min-w-0">
                 <p className="text-sm font-semibold">{storeCorrupt ? "Saved links can't be shown yet" : "No links yet"}</p>
                 <p className="mt-1 text-sm text-pretty text-muted">
@@ -765,7 +746,7 @@ function ClaimLinksSender() {
                         {r.network === "devnet" ? <span className="ml-2 text-xs text-muted">devnet</span> : <span className="ml-2 text-xs text-[#e0b86a]">mainnet beta</span>}
                       </span>
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
-                        {label} · {claimRowAge(r.createdAt, Date.now())}
+                        {r.takenBack ? "RECALLED · " : ""}{label} · {claimRowAge(r.createdAt, Date.now())}
                         {r.handle ? ` · ${r.handle}` : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>

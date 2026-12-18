@@ -129,11 +129,8 @@ test("receiver: dust, exact detail, changed holdings refresh, pasted-address che
   assert.match(view, /data-testid="claim-off-curve"/);
   assert.match(view, /Use it anyway/);
   assert.match(view, /h-11 shrink-0 rounded-control border border-line px-4/, "44px Change target");
-  for (const src of [view, page]) {
-    assert.match(src, /\/more-art\/claimlinks\.webp/);
-    assert.match(src, /onError=\{\(e\) => \(e\.currentTarget\.style\.display = "none"\)\}/, "failed art leaves readable text");
-  }
-  assert.ok(!/animate-|confetti/.test(view), "still art, no animation");
+  for (const src of [view, page]) assert.match(src, /ClaimEnvelope/, "stitched envelope art, no image to fail");
+  assert.ok(!/animate-|confetti/.test(view), "motion lives in CSS, reduced-motion off");
 });
 
 test("no cash-out promise anywhere on the claim surfaces", () => {

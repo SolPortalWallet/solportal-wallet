@@ -315,6 +315,38 @@
   .success-rise { animation: none; }
 }
 
+/* Pull the Thread claim envelope: stitches sew in, wax presses, thread sways.
+   Transform/opacity only; still under Reduce Motion. */
+@keyframes claim-stitch-in {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.claim-stitch {
+  animation: claim-stitch-in 260ms ease-out both;
+}
+@keyframes claim-wax-press {
+  0% { transform: scale(1.25); opacity: 0.4; }
+  70% { transform: scale(0.96); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
+}
+.claim-wax-press {
+  transform-origin: 160px 132px;
+  animation: claim-wax-press 420ms ease-out 560ms both;
+}
+@keyframes claim-thread-sway {
+  0%, 100% { transform: rotate(0deg); }
+  50% { transform: rotate(1.6deg); }
+}
+.claim-thread-sway {
+  transform-origin: 182px 142px;
+  animation: claim-thread-sway 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .claim-stitch,
+  .claim-wax-press,
+  .claim-thread-sway { animation: none; }
+}
+
 /* Cards sit one step above the near-black background: soft top highlight + drop shadow. */
 .bg-surface,
 .bg-surface-2 {
