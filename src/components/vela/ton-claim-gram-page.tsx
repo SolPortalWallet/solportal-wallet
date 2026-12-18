@@ -127,6 +127,7 @@ export default function TonClaimGramPage() {
   const clearSealedIf = useCallback((id: string) => {
     if (sealedRef.current?.id !== id) return false;
     sealedRef.current = null;
+    copyGenRef.current++;
     setSealed(null); setCopyState("idle"); setStep("send");
     setAmount(""); setHandle(""); setNote("");
     return true;
@@ -337,9 +338,10 @@ export default function TonClaimGramPage() {
                 <span className="min-w-0 truncate">Faucet sender <span className="font-mono">{sender.slice(0, 6)}…{sender.slice(-6)}</span></span>
                 <button type="button" className="min-h-11 shrink-0 font-bold text-[#e0b86a]"
                   onClick={() => {
-                    copyGenRef.current++; setCopyState("idle");
+                    const gen = ++copyGenRef.current; setCopyState("idle");
                     const pending = copyTextNow(sender); // synchronous start, inside the tap
                     void pending.then((ok) => {
+                      if (copyGenRef.current !== gen) return; // a newer copy owns the clipboard
                       setFaucetCopy(ok ? "copied" : "failed");
                       if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
                     });
@@ -461,7 +463,7 @@ export default function TonClaimGramPage() {
               </div>
             ) : null}
             {!sealed.confirmed ? <p className="mt-2 text-center text-xs text-[#b3a78d]">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
-            <button type="button" onClick={() => { setStep("send"); setSealed(null); setCopyState("idle"); seedRef.current = null; setError(null); }}
+            <button type="button" onClick={() => { copyGenRef.current++; setStep("send"); setSealed(null); setCopyState("idle"); seedRef.current = null; setError(null); }}
               className="mt-3 min-h-11 w-full text-sm font-bold text-[#b3a78d]">Make another · Your dispatches ↓</button>
           </section>
         ) : null}
