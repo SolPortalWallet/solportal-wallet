@@ -5,7 +5,7 @@ import { ed25519 } from "@noble/curves/ed25519.js";
 import { checkFundInstructions, type FundPlan } from "@/lib/vela/claim-link";
 import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 const LIGHTHOUSE = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
-export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, solPriceUsd: number | null, expectedBlockhash: string, mainnetEnabled?: boolean): VersionedTransaction {
+export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, solPriceUsd: number | null, expectedBlockhash: string, mainnetEnabled?: boolean, partnerWallets?: Readonly<Record<string, string>>): VersionedTransaction {
   let tx: VersionedTransaction;
   try { tx = VersionedTransaction.deserialize(signed); } catch { throw new Error("Your wallet returned something that isn't a transaction. Nothing was sent."); }
   const from = new PublicKey(plan.from);
@@ -16,7 +16,7 @@ export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, sol
   const sig = tx.signatures[0];
   if (!sig || sig.every((b)=>b===0) || !ed25519.verify(sig, tx.message.serialize(), from.toBytes())) throw new Error("Your wallet didn't sign this transaction. Nothing was sent.");
   const ixs = TransactionMessage.decompile(tx.message).instructions.filter((ix)=>ix.programId.toBase58()!==LIGHTHOUSE);
-  checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled);
+  checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled, partnerWallets);
   return tx;
 }
 
@@ -32,13 +32,13 @@ export function externalFunded(holdings: { lamports: number; usdcRaw: bigint }, 
  * fee payer is the reviewed sender, one signer, no address-table lookups, and every
  * instruction (claim leg + 0.5% fee leg) exactly as reviewed. Holdings alone never accept.
  */
-export function verifyFundedTxMessage(message: VersionedTransaction["message"], plan: FundPlan, solPriceUsd: number | null, mainnetEnabled?: boolean): void {
+export function verifyFundedTxMessage(message: VersionedTransaction["message"], plan: FundPlan, solPriceUsd: number | null, mainnetEnabled?: boolean, partnerWallets?: Readonly<Record<string, string>>): void {
   const from = new PublicKey(plan.from);
   if (!message.staticAccountKeys[0]?.equals(from)) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
   if (message.header.numRequiredSignatures !== 1) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
   if (message.addressTableLookups.length) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
   const ixs = TransactionMessage.decompile(message).instructions.filter((ix) => ix.programId.toBase58() !== LIGHTHOUSE);
-  try { checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled); }
+  try { checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled, partnerWallets); }
   catch { throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it."); }
 }
 

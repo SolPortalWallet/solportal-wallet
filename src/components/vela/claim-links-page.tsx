@@ -56,6 +56,8 @@ import { prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { FUNDING_RECHECK_MS, checkClaimLinkStatus, claimRowActions, claimRowLabel, type ClaimRowStatus } from "@/lib/vela/claim-status";
 import { addClaimLink, assertClaimStoreWritable, markFundingConfirmed, markTakenBack, readClaimLinksState, type ClaimLinkRecord, type StoredClaimSecret } from "@/lib/vela/claim-store";
 import { readWalletRef, referralLink, referralShareOnX, walletRefCode } from "@/lib/vela/wallet-ref";
+import { readPartnerRef } from "@/lib/vela/partner-ref";
+import { postClaimFeeStats } from "@/lib/vela/claim-fee-stats-client";
 import { pickPriorityMicroLamports } from "@/lib/vela/priority-fee";
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { useCopy } from "@/components/vela/copy-fallback";
@@ -521,10 +523,12 @@ function ClaimLinksSender() {
       const priceUpdatedAt = market.updatedAt;
       const seed = newClaimSeed();
       const claimAddress = claimKeypair(seed).publicKey.toBase58();
-      const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw });
+      // Snapshot the first-touch partner ref at Review; the plan carries the split
+      // (or none) from here and signing never re-reads it.
+      const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw, partnerRef: readPartnerRef()?.code ?? null });
       const conn = await connFor(network);
       const m = await loadMainnet();
-      const units = token === "SOL" ? 12_000 : 90_000;
+      const units = token === "SOL" ? 12_000 : plan.partner ? 120_000 : 90_000;
       const priority: Priority = { units, microLamports: pickPriorityMicroLamports(await m.recentPriorityFees([sender, claimAddress]), units) };
       const { blockhash, lastValidBlockHeight } = await conn.getLatestBlockhash("confirmed");
       const tx = buildFundTx(plan, priority, blockhash, lastValidBlockHeight);
@@ -633,6 +637,8 @@ function ClaimLinksSender() {
       } catch {
         /* the record stays pending; its row re-reads the chain */
       }
+      // Partner stats only: the server verifies the split on-chain. Never blocks the link.
+      void postClaimFeeStats(plan, signature);
       if (rec.handle) {
         const next = addRecentHandle(recentHandles, rec.handle);
         setRecentHandles(next);
@@ -1018,6 +1024,9 @@ function ClaimLinksSender() {
                     <dt className="text-muted">SolPortal fee 0.5%</dt>
                     <dd className="shrink-0 tabular-nums">{formatRaw(reviewTotals.feeRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd>
                   </div>
+                  {reviewTotals.partnerSplit ? (
+                    <p className="text-xs text-muted">Shared with your referral partner</p>
+                  ) : null}
                   <div className="flex justify-between gap-3">
                     <dt className="text-muted">SOL placed in the link</dt>
                     <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.linkSolLamports)} SOL</dd>
@@ -1025,7 +1034,7 @@ function ClaimLinksSender() {
                   {reviewTotals.claimTokenRentLamports > 0 ? (
                     <div className="flex justify-between gap-3">
                       <dt className="text-muted">Token-account rent</dt>
-                      <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.claimTokenRentLamports + reviewTotals.feeTokenRentLamports)} SOL</dd>
+                      <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.claimTokenRentLamports + reviewTotals.feeTokenRentLamports + reviewTotals.partnerTokenRentLamports)} SOL</dd>
                     </div>
                   ) : null}
                   <div className="flex justify-between gap-3"><dt className="text-muted">Network fee</dt><dd className="tabular-nums">{solFromLamports(reviewTotals.networkFeeLamports)} SOL</dd></div>
