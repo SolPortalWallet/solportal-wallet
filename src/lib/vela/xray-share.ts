@@ -165,7 +165,7 @@ export const SHARE_CARD_VERSION = "4";
  * Static link-preview image for the bare /xray page (also the og route's last-resort fallback). Bump the ?v= when
  * public/og/xray.png changes (scripts/gen-xray-page-og.ts) so X and other crawlers fetch the new image.
  */
-export const XRAY_PAGE_OG_PATH = "/og/xray.png?v=3";
+export const XRAY_PAGE_OG_PATH = "/og/xray.png?v=4";
 
 /**
  * Verified signed links get NO canonical: a bare one tells unfurlers to scrape the unsigned page and
