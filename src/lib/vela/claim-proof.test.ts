@@ -122,3 +122,19 @@ test("proof text refuses corrupted amount/handle/labels and omits junk signature
   const devnet = claimProofText({ ...base, network: "devnet" });
   assert.ok(devnet!.includes("· devnet") && devnet!.includes("?cluster=devnet"));
 });
+
+test("proof text discloses charity without any bearer secret", () => {
+  const text = claimProofText({
+    amount: "0.1",
+    token: "SOL",
+    network: "mainnet",
+    statusLabel: "Claimed",
+    handle: null,
+    fundingSignature: FUND,
+    sweepSignature: SWEEP,
+    sweepLabel: "Claim transaction",
+    charity: true,
+  });
+  assert.match(text!, /Charity on close: sender added 0\.0003 SOL for the public charity pool/);
+  assert.ok(!text!.includes("claim#") && !text!.includes("#c2"));
+});

@@ -82,8 +82,8 @@ test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect,
 });
 
 test("M2: Terms are conditional, Privacy names the records, and the version moved", () => {
-  assert.equal(TERMS_VERSION, "2026-12-18.1");
-  assert.match(terms, /Version 2026-12-18\.1/);
+  assert.equal(TERMS_VERSION, "2026-12-18.2");
+  assert.match(terms, /Version 2026-12-18\.2/);
   assert.match(terms, /Claim links:<\/strong> <strong>0\.5%<\/strong> fee on top, same token\. The receiver gets the full amount\. The fee is kept if you take the link back\./);
   assert.match(terms, /0\.5 SOL of value SolPortal will place in a mainnet claim link, where mainnet claim links are offered/);
   assert.match(terms, /recoverable token-account rent placed in the link count toward the link cap, and the sender's network and priority fees are separate/);
@@ -120,14 +120,14 @@ test("sender: corrupt store refuses before funding, pending then confirmed, fres
 });
 
 test("receiver: dust, exact detail, changed holdings refresh, pasted-address check, still art", () => {
-  assert.match(view, /claimDust\(h\) \? \{ kind: "dust", holdings: h \}/);
+  assert.match(view, /claimDust\(h, secret\.charity\) \? \{ kind: "dust", holdings: h \}/);
   assert.match(view, /too little to pay its own network fee/);
   assert.match(view, /\{summary\.detail\}/);
-  assert.match(view, /prepareSweep\(conn, secret\.network, secret\.seed, to\.trim\(\), undefined, expected\)/);
+  assert.match(view, /prepareSweep\(conn, secret\.network, secret\.seed, to\.trim\(\), undefined, expected, secret\.charity\)/);
   const claim = slice(view, "async function claimTo", "const summary =");
   assert.match(claim, /This link changed/);
   assert.ok(claim.indexOf("await load(secret)") > claim.indexOf("This link changed"), "fresh holdings after a change");
-  assert.match(view, /checkPastedDestination\(await connFor\(secret\.network\), address, claimAddress\)/);
+  assert.match(view, /checkPastedDestination\(await connFor\(secret\.network\), address, claimAddress, secret\.charity\)/);
   assert.match(view, /data-testid="claim-off-curve"/);
   assert.match(view, /Use it anyway/);
   assert.match(view, /h-11 shrink-0 rounded-control border border-line px-4/, "44px Change target");
@@ -147,4 +147,19 @@ test("dispatch proof: a failed lookup never hides a stored signature (partial, h
 test("no cash-out promise anywhere on the claim surfaces", () => {
   assert.ok(!/cash out/i.test(page));
   assert.ok(!/cash out/i.test(view));
+});
+
+
+test("charity checkbox: unchecked default, exact basic copy, totals and Review repeat it", () => {
+  assert.match(page, /const \[charity, setCharity\] = useState\(false\)/);
+  assert.match(page, /I agree — when this link closes, 0\.0003 SOL goes to charity\./);
+  assert.match(page, /Claimed or taken back\. Receiver still gets the full amount\. Added on top\./);
+  assert.match(page, /Charity on close<\/dt><dd[^>]*>\+0\.0003 SOL<\/dd>/);
+  assert.match(page, /data-testid="claim-charity-checkbox"/);
+  assert.match(page, /encodeClaimFragment\(\{ network: plan\.network, seed, charity: plan\.charity \}/);
+  assert.doesNotMatch(page, /guaranteed|tax deduction|TrustSwap|auto-send/i);
+  assert.match(terms, /optional 0\.0003 SOL charity amount counts toward the link cap|optional 0\.0003 SOL charity amount, and the recoverable/);
+  assert.match(terms, /held by SolPortal's operator and paid out manually/);
+  assert.match(terms, /no tax deduction or receipt is promised/);
+  assert.match(terms, /cannot force the charity split/);
 });

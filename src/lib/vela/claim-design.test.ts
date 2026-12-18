@@ -19,7 +19,7 @@ test("presets are plain field values inside the existing checks", () => {
   assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
   assert.equal(page.match(/preset\.value/g)?.length, 6, "send + request presets: pressed state twice and the field fill only, each");
   assert.match(page, /validateClaimRequest\(\{ token: reqToken/);
-  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
+  assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, charity \}\)/);
 });
 
 test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => {
@@ -53,7 +53,7 @@ test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => 
 test("legacy devnet rows and receiver links keep working", () => {
   // Saved rows read/take back on their own network; nothing stored is deleted.
   assert.match(page, /readClaimHoldings\(await connFor\(r\.network\), r\.network/);
-  assert.match(page, /prepareSweep\(conn, r\.network, secret\.seed, to\)/);
+  assert.match(page, /prepareSweep\(conn, r\.network, secret\.seed, to, undefined, undefined, secret\.charity\)/);
   assert.match(page, /confirmDevnet\(sig\)/);
   assert.match(page, /devnetKp\?\.publicKey\.toBase58\(\) \?\? vault\?\.address/);
   assert.ok(!/removeClaimLink|deleteClaimLink/.test(page));

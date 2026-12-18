@@ -30,6 +30,7 @@ import { capPriceFresh, capSolPriceUsd } from "@/lib/vela/market";
 import { useWalletNetwork } from "@/lib/vela/network";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
+  CLAIM_CHARITY_POOL,
   CLAIM_DEVNET_ONLY_MESSAGE,
   assertClaimNetworkAllowed,
   buildClaimUrl,
@@ -38,6 +39,7 @@ import {
   checkFundInstructions,
   claimSimError,
   claimSimUnavailable,
+  claimFeeRaw,
   claimKeypair,
   encodeClaimFragment,
   decodeClaimFragment,
@@ -47,6 +49,7 @@ import {
   fundingReview,
   newClaimSeed,
   parseAmountRaw,
+  sweepCharityLamports,
   tokenDecimals,
   type ClaimNetwork,
   type ClaimToken,
@@ -314,7 +317,7 @@ type Review = {
 };
 
 /** url lives only for the Copy tap. It is never rendered anywhere on the sealed ready card. */
-type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string };
+type Made = { url: string; amount: string; token: ClaimToken; handle: string | null; network: ClaimNetwork; signature: string; charity: boolean };
 
 
 /** Search X name: live suggestions (house account), shared by Send + Request.
@@ -406,6 +409,7 @@ function ClaimLinksSender() {
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
   const [handle, setHandle] = useState("");
+  const [charity, setCharity] = useState(false);
   const [recentHandles, setRecentHandles] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [review, setReview] = useState<Review | null>(null);
@@ -487,6 +491,7 @@ function ClaimLinksSender() {
         createdAt: r.createdAt,
         takenBack: r.takenBack,
         funding: r.funding,
+        charity: r.charity,
       });
       put(result);
     },
@@ -511,8 +516,11 @@ function ClaimLinksSender() {
   }, [fundingIds, checkLink, loadLinks]);
 
   const amountRaw = useMemo(() => parseAmountRaw(amount, tokenDecimals(token)), [amount, token]);
-  const limit = checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn });
   const sender = keypair?.publicKey.toBase58() ?? external?.address ?? null;
+  const charityBlocked = sender === CLAIM_CHARITY_POOL;
+  const limit = charity && charityBlocked
+    ? { ok: false as const, reason: "This wallet is the charity pool, so it can't add charity to its own link." }
+    : checkClaimAmount({ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn, charity });
   const handleParsed = parseXHandle(handle);
   const handleInvalid = handleParsed.kind === "invalid";
   const handleSuggestions = recentHandleSuggestions(recentHandles, handle);
@@ -536,7 +544,7 @@ function ClaimLinksSender() {
       const claimAddress = claimKeypair(seed).publicKey.toBase58();
       // Snapshot the first-touch partner ref at Review; the plan carries the split
       // (or none) from here and signing never re-reads it.
-      const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw, partnerRef: readPartnerRef()?.code ?? null });
+      const plan = fundPlan({ network, token, from: sender, claimAddress, amountRaw, partnerRef: readPartnerRef()?.code ?? null, charity });
       const conn = await connFor(network);
       const m = await loadMainnet();
       const units = token === "SOL" ? 12_000 : plan.partner ? 120_000 : 90_000;
@@ -587,7 +595,7 @@ function ClaimLinksSender() {
       // A review priced on an old snapshot never signs: fresh review, or nothing.
       if (plan.token === "USDC" && !capPriceFresh(review.priceUpdatedAt))
         throw new Error("The SOL price behind this review is too old. Nothing was sent — go back and review again.");
-      const fragment = encodeClaimFragment({ network: plan.network, seed }, mainnetOn);
+      const fragment = encodeClaimFragment({ network: plan.network, seed, charity: plan.charity }, mainnetOn);
       // Claim links carry no referral code unless referral links are on.
       const ref = referralsOn ? (readWalletRef()?.code ?? null) : null;
       // Keep the link (sealed) BEFORE funding, so closing the tab mid-send can't lose the funds.
@@ -603,6 +611,7 @@ function ClaimLinksSender() {
         claimAddress: plan.claimAddress,
         ref,
         takenBack: false,
+        ...(plan.charity ? { charity: true } : {}),
         funding: "pending",
         secret: await sealSecret(plan.network, fragment, plan.claimAddress),
       };
@@ -659,10 +668,11 @@ function ClaimLinksSender() {
           /* device-only convenience; failing to remember never blocks the link */
         }
       }
-      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature });
+      setMade({ url: buildClaimUrl(fragment, ref, undefined, referralsOn), amount: rec.amount, token: plan.token, handle: rec.handle, network: plan.network, signature, charity: plan.charity });
       setReview(null);
       setAmount("");
       setHandle("");
+      setCharity(false);
       setNote("");
       void refreshStatus(loadLinks());
     } catch (e) {
@@ -683,7 +693,12 @@ function ClaimLinksSender() {
       void copy(buildClaimUrl(r.secret.fragment, r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
       return;
     }
-    void copyLater(async () => buildClaimUrl(await openSecret(r.secret, r.claimAddress), r.ref, undefined, referralsOn), "Your claim link", "Claim link copied", { sensitive: true });
+    void copyLater(async () => {
+      const fragment = await openSecret(r.secret, r.claimAddress);
+      const secret = decodeClaimFragment(fragment);
+      if (!secret || secret.network !== r.network || secret.charity !== (r.charity === true)) throw new Error("This saved link is damaged.");
+      return buildClaimUrl(fragment, r.ref, undefined, referralsOn);
+    }, "Your claim link", "Claim link copied", { sensitive: true });
   }
 
   async function takeBack(r: ClaimLinkRecord) {
@@ -694,9 +709,9 @@ function ClaimLinksSender() {
     try {
       const fragment = await openSecret(r.secret, r.claimAddress);
       const secret = decodeClaimFragment(fragment);
-      if (!secret) throw new Error("This saved link is damaged.");
+      if (!secret || secret.network !== r.network || secret.charity !== (r.charity === true)) throw new Error("This saved link is damaged.");
       const conn = await connFor(r.network);
-      const prepared = await prepareSweep(conn, r.network, secret.seed, to);
+      const prepared = await prepareSweep(conn, r.network, secret.seed, to, undefined, undefined, secret.charity);
       if (!prepared.sim.ok) throw new Error(prepared.sim.error);
       let sig: string;
       if (r.network === "mainnet") sig = await (await loadMainnet()).landSigned(prepared.raw, prepared.lastValidBlockHeight);
@@ -706,7 +721,8 @@ function ClaimLinksSender() {
       }
       markTakenBack(localStorage, r.id, sig);
       loadLinks();
-      setToast("Taken back to your wallet");
+      const charityLamports = sweepCharityLamports(prepared.plan);
+      setToast(charityLamports > 0 ? `Taken back. ${solFromLamports(charityLamports)} SOL went to the charity pool.` : "Taken back to your wallet");
       void sig;
     } catch (e) {
       setToast(await mainnetErrText(e));
@@ -762,7 +778,7 @@ function ClaimLinksSender() {
       );
       if (detailSeq.current !== seq) return;
       const amountRaw = parseAmountRaw(r.amount, tokenDecimals(r.token));
-      const found = classifyClaimTxs(txs, amountRaw ? fundingLamports(r.token, amountRaw) : 0);
+      const found = classifyClaimTxs(txs, amountRaw ? fundingLamports(r.token, amountRaw, r.charity === true) : 0);
       setProof({ kind: "ready", funding: stored.funding ?? found.funding, sweep: stored.sweep ?? found.sweep });
     } catch {
       if (detailSeq.current !== seq) return;
@@ -778,7 +794,7 @@ function ClaimLinksSender() {
     catch (e) { setError(e instanceof Error ? `${e.message} If no wallet opens here, open this page in Safari or Chrome.` : "Couldn't connect that wallet."); }
     finally { setConnecting(null); }
   }
-  const browserRoom = typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
+  const browserRoom = typeof navigator !== "undefined" && typeof window !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
   async function startDirectPay() {
     if (!requestFrom?.address || !sender || !mainnetOn) return;
     if (sender === requestFrom.address) return setError("That's your own wallet — nothing to pay.");
@@ -1016,7 +1032,7 @@ function ClaimLinksSender() {
                 <p className="flex-1 text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
               </li>
             </ol>
-            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public.</p>
+            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public.{made.charity ? " 0.0003 SOL goes to the charity pool when it closes through SolPortal." : ""}</p>
             <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
               Copy link only
             </button>
@@ -1095,6 +1111,12 @@ function ClaimLinksSender() {
                   {reviewTotals.partnerSplit ? (
                     <p className="text-xs text-muted">Shared with your referral partner</p>
                   ) : null}
+                  {review.plan.charity ? (
+                    <div className="flex justify-between gap-3">
+                      <dt className="text-muted">Charity on close</dt>
+                      <dd className="shrink-0 tabular-nums">+{solFromLamports(reviewTotals.charityLamports)} SOL</dd>
+                    </div>
+                  ) : null}
                   <div className="flex justify-between gap-3">
                     <dt className="text-muted">SOL placed in the link</dt>
                     <dd className="shrink-0 tabular-nums">{solFromLamports(reviewTotals.linkSolLamports)} SOL</dd>
@@ -1119,7 +1141,7 @@ function ClaimLinksSender() {
                 </>
               ) : null}
             </dl>
-            <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">{review.handle ? `For ${review.handle} — check spelling. ` : ""}Anyone with the link can claim it. Fee kept if you take it back.</p>
+            <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">{review.handle ? `For ${review.handle} — check spelling. ` : ""}Anyone with the link can claim it. Fee kept if you take it back.{review.plan.charity ? " 0.0003 SOL goes to the charity pool when claimed or taken back through SolPortal. Receiver still gets the full amount." : ""}</p>
             <button type="button" className="mt-3 text-sm text-accent underline" data-testid="claim-copy-check"
               onClick={() => void copy("SolPortal copy check", "Copy check").then((ok) => setCopyChecked(ok))}>
               Test copy in {browserRoom}
@@ -1235,6 +1257,28 @@ function ClaimLinksSender() {
                   </button>
                 </div>
               ) : null}
+            <label className={`mt-4 flex min-h-16 cursor-pointer items-start gap-3 rounded-control border p-3.5 ${charity ? "border-[#e0b86a] bg-[#e0b86a]/10" : "border-[#e0b86a]/45"} ${charityBlocked ? "cursor-not-allowed opacity-50" : ""}`}>
+              <input
+                type="checkbox"
+                checked={charity}
+                disabled={charityBlocked && !charity}
+                onChange={(e) => { setCharity(e.target.checked); reset(); }}
+                className="mt-0.5 size-6 shrink-0 accent-[#e0b86a]"
+                data-testid="claim-charity-checkbox"
+              />
+              <span>
+                <span className="block text-[15px] leading-snug font-semibold text-[#f3ead8]">I agree — when this link closes, 0.0003 SOL goes to charity.</span>
+                <span className="mt-1 block text-xs leading-snug text-muted">Claimed or taken back. Receiver still gets the full amount. Added on top.</span>
+                {charityBlocked ? <span className="mt-1 block text-xs text-danger">This wallet is the charity pool.</span> : null}
+              </span>
+            </label>
+            {amountRaw ? (
+              <dl className="mt-4 space-y-1.5 text-sm" data-testid="claim-sender-totals">
+                <div className="flex justify-between gap-3"><dt className="text-muted">They get</dt><dd className="font-semibold tabular-nums">{formatRaw(amountRaw, tokenDecimals(token))} {token}</dd></div>
+                {charity ? <div className="flex justify-between gap-3"><dt className="text-muted">Charity on close</dt><dd className="tabular-nums">+0.0003 SOL</dd></div> : null}
+                <div className="flex justify-between gap-3"><dt className="text-muted">Fee 0.5% on top</dt><dd className="tabular-nums">+{formatRaw(claimFeeRaw(amountRaw), tokenDecimals(token))} {token}</dd></div>
+              </dl>
+            ) : null}
               <label className="mt-3 block text-xs text-muted" htmlFor="claim-note">Note to yourself (optional, stays on this device)</label>
               <input id="claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
             {amount && !limit.ok ? <p className="mt-2 text-xs text-danger">{limit.reason}</p> : null}
@@ -1244,7 +1288,7 @@ function ClaimLinksSender() {
               disabled={storeCorrupt || !limit.ok || !sender || busy !== null || handleInvalid}
               onClick={() => void startReview()}
             >
-              {busy === "review" ? "Checking…" : amountRaw ? `Seal ${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : "Choose an amount"}
+              {busy === "review" ? "Checking…" : amountRaw ? "Review ›" : "Choose an amount"}
             </button>
             <Honesty />
           </section>
@@ -1287,6 +1331,7 @@ function ClaimLinksSender() {
                       <span className={`block truncate text-xs ${s?.kind === "error" ? "text-danger" : "text-muted"}`} aria-live="polite" data-testid="claim-row-status">
                         {r.takenBack ? "RECALLED · " : ""}{label} · {claimRowAge(r.createdAt, Date.now())}
                         {r.handle ? ` · ${r.handle}` : ""}
+                        {r.charity ? " · Charity on close" : ""}
                         {r.note ? ` · ${r.note}` : ""}
                       </span>
                       {reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
@@ -1340,6 +1385,7 @@ function ClaimLinksSender() {
                   {detail.network === "devnet" ? " · devnet" : " · mainnet beta"}
                 </p>
                 {detail.handle ? <p className="mt-0.5 truncate text-sm text-muted">Labelled for {detail.handle}</p> : null}
+                {detail.charity ? <p className="mt-0.5 text-sm text-muted">Charity on close: +0.0003 SOL to the public charity pool when closed through SolPortal.</p> : null}
                 {detail.note ? <p className="mt-0.5 truncate text-sm text-muted">{detail.note}</p> : null}
                 <p className="mt-0.5 text-xs text-muted">Made {new Date(detail.createdAt).toLocaleString()}</p>
               </div>
@@ -1400,6 +1446,7 @@ function ClaimLinksSender() {
                     fundingSignature: proof.funding,
                     sweepSignature: proof.sweep,
                     sweepLabel: detail.takenBack ? "Taken-back transaction" : "Claim transaction",
+                    charity: detail.charity === true,
                   });
                   return text ? (
                     <button type="button" className={stampedPrimary} onClick={() => void copy(text, "Proof", "Proof copied")}>

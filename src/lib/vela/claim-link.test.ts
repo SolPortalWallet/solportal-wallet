@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import { Connection, Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction } from "@solana/web3.js";
 import {
   CLAIM_CAP_LAMPORTS,
+  CLAIM_CHARITY_LAMPORTS,
+  CLAIM_CHARITY_POOL,
   CLAIM_DEVNET_ONLY_MESSAGE,
   assertClaimNetworkAllowed,
   claimNetworkAllowed,
@@ -29,6 +31,7 @@ import {
   holdingsChanged,
   newClaimSeed,
   parseAmountRaw,
+  sweepCharityLamports,
   sweepSolLamports,
   type ClaimHoldings,
   type SweepPlan,
@@ -59,7 +62,7 @@ afterEach(() => {
 test("claim fragment round-trips for both networks", () => {
   for (const network of ["mainnet", "devnet"] as const) {
     const seed = newClaimSeed();
-    const frag = encodeClaimFragment({ network, seed });
+    const frag = encodeClaimFragment({ network, seed, charity: false });
     assert.match(frag, /^c1[md][1-9A-HJ-NP-Za-km-z]{32,44}$/);
     const back = decodeClaimFragment(`#${frag}`);
     assert.ok(back);
@@ -76,7 +79,7 @@ test("malformed fragments decode to null", () => {
 });
 
 test("claim URL keeps the secret in the fragment, ref (public) in the query", () => {
-  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
+  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed(), charity: false });
   const url = new URL(buildClaimUrl(frag, "sp-abcdefghij", undefined, true));
   assert.equal(url.origin + url.pathname, "https://app.solportalwallet.com/claim");
   assert.equal(url.searchParams.get("ref"), "sp-abcdefghij");
@@ -87,7 +90,7 @@ test("claim URL keeps the secret in the fragment, ref (public) in the query", ()
 });
 
 test("referral flag off (default): claim links carry no ref", () => {
-  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
+  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed(), charity: false });
   assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij")).search, "");
   assert.equal(new URL(buildClaimUrl(frag, "sp-abcdefghij", undefined, false)).search, "");
   process.env.VITE_REFERRAL_LINKS = "true";
@@ -123,7 +126,7 @@ test("mainnet off: creating a mainnet claim link is blocked at every step", () =
   const amountRaw = parseAmountRaw("0.1", 9)!;
   const limit = checkClaimAmount({ network: "mainnet", token: "SOL", amountRaw, solPriceUsd: 200 });
   assert.deepEqual(limit, { ok: false, reason: CLAIM_DEVNET_ONLY_MESSAGE });
-  assert.throws(() => encodeClaimFragment({ network: "mainnet", seed }), /devnet-only/);
+  assert.throws(() => encodeClaimFragment({ network: "mainnet", seed, charity: false }), /devnet-only/);
   assert.throws(() => fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw }), /devnet-only/);
   // A plan/tx built while the flag was on is still refused by the builder and the pre-sign guard.
   const plan = fundPlan({ network: "mainnet", token: "USDC", from: SENDER, claimAddress: claim, amountRaw: 5_000_000n }, true);
@@ -134,13 +137,13 @@ test("mainnet off: creating a mainnet claim link is blocked at every step", () =
   const dPlan = fundPlan({ network: "devnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw });
   assert.doesNotThrow(() => checkFundInstructions(buildFundTx(dPlan, null, BH, 100).instructions, dPlan, null));
   assert.equal(checkClaimAmount({ network: "devnet", token: "SOL", amountRaw, solPriceUsd: null }).ok, true);
-  assert.match(encodeClaimFragment({ network: "devnet", seed }), /^c1d/);
+  assert.match(encodeClaimFragment({ network: "devnet", seed, charity: false }), /^c1d/);
 });
 
 test("mainnet off: claiming a c1m link is refused before any RPC call", async () => {
   delete process.env.VITE_CLAIM_LINKS_MAINNET;
   const seed = newClaimSeed();
-  const frag = encodeClaimFragment({ network: "mainnet", seed }, true);
+  const frag = encodeClaimFragment({ network: "mainnet", seed, charity: false }, true);
   assert.match(frag, /^c1m/);
   const secret = decodeClaimFragment(frag);
   assert.equal(secret?.network, "mainnet");
@@ -315,7 +318,7 @@ function recordingRpc(seenOut: string[]) {
 
 test("no secret reaches fetch: holdings read and sweep send only public data", async () => {
   const seed = newClaimSeed();
-  const frag = encodeClaimFragment({ network: "mainnet", seed });
+  const frag = encodeClaimFragment({ network: "mainnet", seed, charity: false });
   const kp = claimKeypair(seed);
   const seen: string[] = [];
   const conn = recordingRpc(seen);
@@ -336,7 +339,7 @@ test("no secret reaches fetch: holdings read and sweep send only public data", a
 });
 
 test("error logging: client-error scrubs fragments and bare claim payloads from every field", () => {
-  const frag = encodeClaimFragment({ network: "mainnet", seed: newClaimSeed() });
+  const frag = encodeClaimFragment({ network: "mainnet", seed: newClaimSeed(), charity: false });
   const line = clientErrorLine(
     {
       message: `TypeError at https://app.solportalwallet.com/claim?ref=sp-abcdefghij#${frag}`,
@@ -353,7 +356,7 @@ test("error logging: client-error scrubs fragments and bare claim payloads from 
 });
 
 test("analytics: the head guard lifts the fragment out of the URL and strips fragments from analytics events", () => {
-  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() });
+  const frag = encodeClaimFragment({ network: "devnet", seed: newClaimSeed(), charity: false });
   const calls: unknown[][] = [];
   let url = `/claim?ref=sp-abcdefghij#${frag}`;
   const w: Record<string, unknown> = {
@@ -392,7 +395,7 @@ function memStore() {
 
 test("My claim links: mainnet links must be sealed; the stored list never holds a mainnet secret in the clear", () => {
   const store = memStore();
-  const frag = encodeClaimFragment({ network: "mainnet", seed: newClaimSeed() });
+  const frag = encodeClaimFragment({ network: "mainnet", seed: newClaimSeed(), charity: false });
   const base: ClaimLinkRecord = {
     v: 1,
     id: "a",
@@ -436,6 +439,7 @@ test("fundingReview itemises link SOL, claim token rent, network fee, and total 
   const usdc = fundPlan({ network: "mainnet", token: "USDC", from: SENDER, claimAddress: claim, amountRaw: 5_000_000n });
   assert.deepEqual(fundingReview(usdc, 8_000), {
     linkSolLamports: TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS,
+    charityLamports: 0,
     claimTokenRentLamports: TOKEN_ACCOUNT_RENT_LAMPORTS,
     feeRaw: 25_000n,
     feeSolLamports: 0,
@@ -447,7 +451,7 @@ test("fundingReview itemises link SOL, claim token rent, network fee, and total 
     totalSenderSolLamports: 3 * TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + 8_000,
   });
   const sol = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw: 100_000_000n });
-  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, feeRaw: 500_000n, feeSolLamports: 500_000, feeTokenRentLamports: 0, partnerSplit: false, partnerFeeRaw: 0n, partnerTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_515_000 });
+  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, charityLamports: 0, claimTokenRentLamports: 0, feeRaw: 500_000n, feeSolLamports: 500_000, feeTokenRentLamports: 0, partnerSplit: false, partnerFeeRaw: 0n, partnerTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_515_000 });
   assert.throws(() => fundingReview(sol, Number.NaN), /network fee/);
 });
 
@@ -611,10 +615,10 @@ test("pasted destination: token account and claim account refused, off-curve rep
   await assert.rejects(checkPastedDestination(rpc, tokenAccount.toBase58(), SENDER), /token account, not a wallet/);
   await assert.rejects(checkPastedDestination(rpc, SENDER, SENDER), /different address/);
   await assert.rejects(checkPastedDestination(rpc, "not an address", SENDER), /valid Solana address/);
-  assert.deepEqual(await checkPastedDestination(rpc, RECEIVER, SENDER), { offCurve: false });
+  assert.deepEqual(await checkPastedDestination(rpc, RECEIVER, SENDER), { offCurve: false, lamports: 0 });
   // An empty PDA (a smart wallet shape) is off-curve but allowed.
   const pda = getAssociatedTokenAddressSync(mint, new PublicKey(SENDER), true);
-  assert.deepEqual(await checkPastedDestination(rpc, pda.toBase58(), RECEIVER), { offCurve: true });
+  assert.deepEqual(await checkPastedDestination(rpc, pda.toBase58(), RECEIVER), { offCurve: true, lamports: 0 });
 });
 
 test("prepareSweep refuses changed holdings and a token-account destination before signing", async () => {
@@ -633,4 +637,207 @@ test("prepareSweep refuses changed holdings and a token-account destination befo
     [tokenAccount.toBase58(), { owner: TOKEN_PROGRAM_ID, data: tokenData(mint, new PublicKey(RECEIVER), 1n), lamports: 754_475 }],
   ]));
   await assert.rejects(prepareSweep(trapped, "mainnet", seed, tokenAccount.toBase58(), true), /token account, not a wallet/);
+});
+
+
+/* ---------------- charity checkbox ---------------- */
+
+test("charity codec: c2mk mainnet only, c1 legacy unchanged, malformed/tampered flags refused", () => {
+  const seed = newClaimSeed();
+  const frag = encodeClaimFragment({ network: "mainnet", seed, charity: true }, true);
+  assert.match(frag, /^c2mk[1-9A-HJ-NP-Za-km-z]{32,44}$/);
+  assert.deepEqual(decodeClaimFragment(frag), { network: "mainnet", seed, charity: true });
+  const plain = encodeClaimFragment({ network: "mainnet", seed, charity: false }, true);
+  assert.match(plain, /^c1m/);
+  assert.equal(decodeClaimFragment(plain)?.charity, false);
+  // Stripping k makes it malformed, never a silent plain link; adding k to c1 is malformed too.
+  assert.equal(decodeClaimFragment(frag.replace("c2mk", "c2m")), null);
+  assert.equal(decodeClaimFragment(plain.replace("c1m", "c1mk")), null);
+  for (const bad of [frag.replace("c2mk", "c2dk"), frag.replace("c2mk", "c2mn"), frag.replace("c2mk", "c3mk")]) {
+    assert.equal(decodeClaimFragment(bad), null, bad.slice(0, 4));
+  }
+  assert.throws(() => encodeClaimFragment({ network: "devnet", seed, charity: true }), /mainnet-only/);
+  assert.equal(scrubSecrets(`bad ${frag}`), "bad [redacted]");
+  assert.ok(!scrubSecrets(`https://app.solportalwallet.com/claim#${frag}`).includes(frag.slice(4)));
+});
+
+test("charity funding: fixed on top both tokens, fee unchanged, guard re-derives lamports", () => {
+  for (const token of ["SOL", "USDC"] as const) {
+    const claim = claimKeypair(newClaimSeed()).publicKey.toBase58();
+    const amountRaw = parseAmountRaw(token === "SOL" ? "0.1" : "5", token === "SOL" ? 9 : 6)!;
+    const plain = fundPlan({ network: "mainnet", token, from: SENDER, claimAddress: claim, amountRaw });
+    const plan = fundPlan({ network: "mainnet", token, from: SENDER, claimAddress: claim, amountRaw, charity: true });
+    assert.equal(plan.charity, true);
+    assert.equal(plan.lamports, plain.lamports + CLAIM_CHARITY_LAMPORTS);
+    assert.equal(plan.feeRaw, plain.feeRaw);
+    assert.equal(fundingReview(plan, 5_000).charityLamports, CLAIM_CHARITY_LAMPORTS);
+    assert.equal(fundingReview(plan, 5_000).totalSenderSolLamports, fundingReview(plain, 5_000).totalSenderSolLamports + CLAIM_CHARITY_LAMPORTS);
+    const tx = buildFundTx(plan, null, BH, 100);
+    assert.doesNotThrow(() => checkFundInstructions(tx.instructions, plan, 200));
+    // Charity plan with plain lamports, plain plan with charity lamports, and ±1 all fail.
+    assert.throws(() => checkFundInstructions(buildFundTx({ ...plan, lamports: plain.lamports }, null, BH, 100).instructions, plan, 200), /changed since review/);
+    assert.throws(() => checkFundInstructions(buildFundTx({ ...plain, lamports: plan.lamports }, null, BH, 100).instructions, plain, 200), /changed since review/);
+    assert.throws(() => checkFundInstructions(buildFundTx({ ...plan, lamports: plan.lamports - 1 }, null, BH, 100).instructions, plan, 200), /changed since review/);
+    assert.throws(() => checkFundInstructions(buildFundTx({ ...plan, lamports: plan.lamports + 1 }, null, BH, 100).instructions, plan, 200), /changed since review/);
+    // A tampered plan copy cannot move the charity amount into the fee or drop the flag.
+    assert.throws(() => checkFundInstructions(tx.instructions, { ...plan, charity: false }, 200), /changed since review/);
+    assert.throws(() => checkFundInstructions(tx.instructions, { ...plan, charity: "yes" as unknown as boolean }, 200), /charity choice changed/);
+  }
+  assert.throws(() => fundPlan({ network: "devnet", token: "SOL", from: SENDER, claimAddress: RECEIVER, amountRaw: 100_000_000n, charity: true }), /mainnet-only/);
+  assert.throws(() => fundPlan({ network: "mainnet", token: "SOL", from: CLAIM_CHARITY_POOL, claimAddress: RECEIVER, amountRaw: 100_000_000n, charity: true }), /charity pool/);
+});
+
+test("charity counts toward the 0.5 SOL placed cap at both token boundaries", () => {
+  const solAt = BigInt(CLAIM_CAP_LAMPORTS - SWEEP_FEE_RESERVE_LAMPORTS - CLAIM_CHARITY_LAMPORTS);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "SOL", amountRaw: solAt, solPriceUsd: null, charity: true }).ok, true);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "SOL", amountRaw: solAt + 1n, solPriceUsd: null, charity: true }).ok, false);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "SOL", amountRaw: solAt + BigInt(CLAIM_CHARITY_LAMPORTS), solPriceUsd: null }).ok, true);
+  // USDC at $200: plain boundary 99,696,210 raw; charity overhead is 300,000 lamports = 60,000 raw.
+  const usdcAt = 99_696_210n - 60_000n;
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: usdcAt, solPriceUsd: 200, charity: true }).ok, true);
+  assert.equal(checkClaimAmount({ network: "mainnet", token: "USDC", amountRaw: usdcAt + 1n, solPriceUsd: 200, charity: true }).ok, false);
+  assert.equal(checkClaimAmount({ network: "devnet", token: "SOL", amountRaw: 100_000_000n, solPriceUsd: null, charity: true }).ok, false);
+});
+
+test("charity SOL sweep: receiver full amount, exact pool leg, account ends at zero", () => {
+  const p = sweepPlan({
+    charity: true,
+    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS + CLAIM_CHARITY_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+  });
+  const tx = buildSweepTx(p, BH, 1);
+  assert.equal(sweepCharityLamports(p), CLAIM_CHARITY_LAMPORTS);
+  assert.equal(sweepSolLamports(p), 100_002_000);
+  assert.equal(tx.instructions.length, 4);
+  const charityIx = tx.instructions[2]!;
+  assert.ok(charityIx.keys[0]!.pubkey.equals(new PublicKey(p.claimAddress)));
+  assert.ok(charityIx.keys[1]!.pubkey.equals(new PublicKey(CLAIM_CHARITY_POOL)));
+  assert.equal(charityIx.data.readBigUInt64LE(4), BigInt(CLAIM_CHARITY_LAMPORTS));
+  assert.equal(tx.instructions[3]!.data.readBigUInt64LE(4), 100_002_000n);
+  assert.equal(sweepSolLamports(p) + sweepCharityLamports(p) + SWEEP_FEE_LAMPORTS, p.holdings.lamports);
+  assert.doesNotThrow(() => checkSweepTx(tx, p));
+  assert.deepEqual(claimSummary(p.holdings, true), {
+    token: "SOL",
+    amount: "0.1",
+    detail: "Exactly 0.100002 SOL (100,002,000 lamports) after the network fee. Up to 0.0003 SOL goes to the charity pool when this closes through SolPortal.",
+  });
+  // Guard mutations: pool swap, amount ±1, missing/extra/duplicate charity leg, destination=pool.
+  const poolSwap = buildSweepTx(p, BH, 1);
+  poolSwap.instructions[2]!.keys[1] = { ...poolSwap.instructions[2]!.keys[1]!, pubkey: new PublicKey(SENDER) };
+  assert.throws(() => checkSweepTx(poolSwap, p), /destination or account/);
+  for (const delta of [-1n, 1n]) {
+    const changed = buildSweepTx(p, BH, 1);
+    changed.instructions[2]!.data.writeBigUInt64LE(BigInt(CLAIM_CHARITY_LAMPORTS) + delta, 4);
+    assert.throws(() => checkSweepTx(changed, p), /charity amount changed/);
+  }
+  const missing = buildSweepTx(p, BH, 1);
+  missing.instructions.splice(2, 1);
+  assert.throws(() => checkSweepTx(missing, p), /Unexpected instructions/);
+  const duplicate = buildSweepTx(p, BH, 1);
+  duplicate.instructions.push(duplicate.instructions[2]!);
+  assert.throws(() => checkSweepTx(duplicate, p), /Unexpected instructions/);
+  assert.throws(() => buildSweepTx({ ...p, to: CLAIM_CHARITY_POOL }, BH, 1), /not the charity pool/);
+  assert.throws(() => buildSweepTx({ ...p, network: "devnet" }, BH, 1), /mainnet-only/);
+});
+
+test("charity USDC sweep across receiver ATA states; close rent stays with destination", () => {
+  const lamports = TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + CLAIM_CHARITY_LAMPORTS;
+  const absent = sweepPlan({ charity: true, holdings: usdcHoldings(lamports, 5_000_000n) });
+  const tx = buildSweepTx(absent, BH, 1);
+  assert.deepEqual(tx.instructions.map((ix) => `${ix.programId.toBase58().slice(0, 6)}:${ix.data[0]}`), ["Comput:2", "Comput:3", "AToken:1", "Tokenk:12", "Tokenk:9", "111111:2", "111111:2"]);
+  assert.ok(tx.instructions[4]!.keys[1]!.pubkey.equals(new PublicKey(RECEIVER)), "close rent to destination");
+  assert.ok(tx.instructions[5]!.keys[1]!.pubkey.equals(new PublicKey(CLAIM_CHARITY_POOL)));
+  assert.equal(tx.instructions[5]!.data.readBigUInt64LE(4), BigInt(CLAIM_CHARITY_LAMPORTS));
+  assert.equal(sweepSolLamports(absent), 2_000);
+  assert.doesNotThrow(() => checkSweepTx(tx, absent));
+  assert.match(claimSummary(absent.holdings, true)!.detail, /0\.0003 SOL goes to the charity pool.*full USDC/);
+
+  const present = { ...absent, receiverAta: { kind: "valid", amountRaw: 0n } as const };
+  const presentTx = buildSweepTx(present, BH, 1);
+  assert.ok(!presentTx.instructions.some((ix) => ix.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID)));
+  assert.equal(sweepCharityLamports(present), CLAIM_CHARITY_LAMPORTS);
+  assert.equal(sweepSolLamports(present), lamports - SWEEP_FEE_LAMPORTS - CLAIM_CHARITY_LAMPORTS);
+  assert.doesNotThrow(() => checkSweepTx(presentTx, present));
+
+  assert.throws(() => buildSweepTx({ ...absent, receiverAta: { kind: "unusable", reason: "wrong mint" } }, BH, 1), /can't receive USDC/);
+  assert.throws(() => buildSweepTx({ ...absent, receiverAta: { kind: "frozen", amountRaw: 0n } }, BH, 1), /can't receive USDC/);
+  const frozenClaim = sweepPlan({ charity: true, holdings: { lamports, usdcRaw: 5_000_000n, usdcAccount: true, ata: { kind: "frozen", amountRaw: 5_000_000n } } });
+  assert.throws(() => buildSweepTx(frozenClaim, BH, 1), /frozen/);
+  assert.doesNotMatch(claimSummary(frozenClaim.holdings, true)!.detail, /charity pool/);
+});
+
+test("charity top-ups sweep to destination; charity stays exactly 0.0003", () => {
+  const sol = sweepPlan({
+    charity: true,
+    holdings: { lamports: 2_000_000_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+  });
+  assert.equal(sweepCharityLamports(sol), CLAIM_CHARITY_LAMPORTS);
+  assert.equal(sweepSolLamports(sol), 2_000_000_000 - SWEEP_FEE_LAMPORTS - CLAIM_CHARITY_LAMPORTS);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(sol, BH, 1), sol));
+  const usdc = sweepPlan({ charity: true, holdings: usdcHoldings(3_000_000_000, 500_000_000n), receiverAta: { kind: "valid", amountRaw: 0n } });
+  const tx = buildSweepTx(usdc, BH, 1);
+  assert.equal(tx.instructions[2]!.data.readBigUInt64LE(1), 500_000_000n);
+  assert.equal(sweepCharityLamports(usdc), CLAIM_CHARITY_LAMPORTS);
+  assert.doesNotThrow(() => checkSweepTx(tx, usdc));
+});
+
+test("charity short holdings are recovery-first with exact disclosure, never trapping funds", () => {
+  const shortSol = sweepPlan({
+    charity: true,
+    holdings: { lamports: SWEEP_FEE_LAMPORTS + 100_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+  });
+  assert.equal(sweepCharityLamports(shortSol), 100_000);
+  assert.equal(sweepSolLamports(shortSol), 0);
+  const tx = buildSweepTx(shortSol, BH, 1);
+  assert.equal(tx.instructions.length, 3); // budget x2 + charity only
+  assert.doesNotThrow(() => checkSweepTx(tx, shortSol));
+  assert.match(claimSummary(shortSol.holdings, true)!.detail, /Exactly 0 SOL.*Up to 0\.0001 SOL goes to the charity pool/);
+
+  // USDC still moves when only part of the charity amount is left after fee + receiver rent.
+  const shortUsdc = sweepPlan({
+    charity: true,
+    holdings: usdcHoldings(SWEEP_FEE_LAMPORTS + TOKEN_ACCOUNT_RENT_LAMPORTS + 100_000, 5_000_000n),
+  });
+  assert.equal(sweepCharityLamports(shortUsdc), 100_000);
+  assert.equal(sweepSolLamports(shortUsdc), 0);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(shortUsdc, BH, 1), shortUsdc));
+  assert.match(claimSummary(shortUsdc.holdings, true)!.detail, /Up to 0\.0003 SOL goes to the charity pool.*pool gets what is left/);
+
+  // No SOL left for charity, but a valid zero-USDC account still closes to the destination.
+  const zeroCharity = sweepPlan({ charity: true, holdings: usdcHoldings(SWEEP_FEE_LAMPORTS, 0n) });
+  assert.equal(sweepCharityLamports(zeroCharity), 0);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(zeroCharity, BH, 1), zeroCharity));
+});
+
+
+test("charity rent-exempt allocation: drained pool topped to minimum, brand-new destination protected", () => {
+  const base = sweepPlan({
+    charity: true,
+    holdings: { lamports: 100_000_000 + SWEEP_FEE_RESERVE_LAMPORTS + CLAIM_CHARITY_LAMPORTS, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } },
+  });
+  // Seeded pool + funded destination: exact 0.0003.
+  assert.equal(sweepCharityLamports({ ...base, poolLamports: 400_000, destLamports: 1_000_000 }), CLAIM_CHARITY_LAMPORTS);
+  // Drained pool: charity never exceeds 300,000 and never traps; destination recovers all.
+  const drained = { ...base, poolLamports: 0, destLamports: 1_000_000 };
+  assert.equal(sweepCharityLamports(drained), 0);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(drained, BH, 1), drained));
+  // Pool cannot reach the minimum from what is left: charity 0, destination recovers all.
+  const tiny = sweepPlan({ charity: true, poolLamports: 0, destLamports: 1_000_000, holdings: { lamports: SWEEP_FEE_LAMPORTS + 100_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  assert.equal(sweepCharityLamports(tiny), 0);
+  assert.equal(sweepSolLamports(tiny), 100_000);
+  // Brand-new destination receiving a small leg: charity shrinks so destination hits minimum.
+  const small = sweepPlan({ charity: true, poolLamports: 400_000, destLamports: 0, holdings: { lamports: SWEEP_FEE_LAMPORTS + 400_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  assert.equal(sweepSolLamports(small), 329_600);
+  assert.equal(sweepCharityLamports(small), 70_400);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(small, BH, 1), small));
+  // Nothing can leave a brand-new destination rent-exempt: exact refusal, pick funded wallet.
+  const impossible = sweepPlan({ charity: true, poolLamports: 400_000, destLamports: 0, holdings: { lamports: SWEEP_FEE_LAMPORTS + 100_000, usdcRaw: 0n, usdcAccount: false, ata: { kind: "absent" } } });
+  assert.throws(() => buildSweepTx(impossible, BH, 1), /brand new.*rent-exempt/);
+  // Normal USDC to a brand-new destination: close rent makes it rent-exempt, charity exact.
+  const usdcNew = sweepPlan({ charity: true, poolLamports: 400_000, destLamports: 0, holdings: usdcHoldings(TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + CLAIM_CHARITY_LAMPORTS, 5_000_000n) });
+  assert.equal(sweepCharityLamports(usdcNew), CLAIM_CHARITY_LAMPORTS);
+  assert.doesNotThrow(() => checkSweepTx(buildSweepTx(usdcNew, BH, 1), usdcNew));
+  // Short USDC below fee + receiver rent: exact top-up disclosure, never full-USDC ready promise.
+  const shortUsdc = usdcHoldings(SWEEP_FEE_LAMPORTS + TOKEN_ACCOUNT_RENT_LAMPORTS - 1, 5_000_000n);
+  assert.match(claimSummary(shortUsdc, true)!.detail, /needs a little SOL added before it can claim/);
+  assert.throws(() => buildSweepTx(sweepPlan({ charity: true, holdings: shortUsdc }), BH, 1), /Add a little SOL/);
 });

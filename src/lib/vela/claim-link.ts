@@ -7,6 +7,8 @@
  * The link carries that keypair's 32-byte seed in the URL FRAGMENT only:
  *
  *   https://app.solportalwallet.com/claim?ref=<optional referral code>#c1<m|d><base58 seed>
+ *   Charity links are mainnet-only #c2mk<base58 seed>: k is the only charity flag. The amount
+ *   and pool are code constants below, never link data, so a tampered link cannot redirect it.
  *
  * Whoever holds the link can sweep the one-time account into any address; the sender keeps a copy
  * (sealed with the SolPortal vault, see claim-store.ts) so they can take back what's unclaimed.
@@ -78,6 +80,11 @@ export const SWEEP_FEE_LAMPORTS = 5_000 + Math.ceil((SWEEP_CU_LIMIT * SWEEP_CU_P
 /** Extra SOL the sender puts in every link so the receiver's sweep pays its own fee. */
 export const SWEEP_FEE_RESERVE_LAMPORTS = 10_000;
 
+/** Optional sender-added charity amount, prefunded in the link and paid to the pinned pool on close. */
+export const CLAIM_CHARITY_LAMPORTS = 300_000;
+/** Public Charity Pot 2 pool. Joe holds the key and pays a community-picked verified charity manually. */
+export const CLAIM_CHARITY_POOL = "2tWR6gcNyvRrWeAZ6RKnbtbW71WNhL8kj657tZ5QYNfU";
+
 /* ---------------- network gate ---------------- */
 
 export const CLAIM_DEVNET_ONLY_MESSAGE = "Claim links are devnet-only for now.";
@@ -96,7 +103,7 @@ export function assertClaimNetworkAllowed(network: ClaimNetwork, mainnetEnabled:
 
 const NET_LETTER: Record<ClaimNetwork, string> = { mainnet: "m", devnet: "d" };
 
-export type ClaimSecret = { network: ClaimNetwork; seed: Uint8Array };
+export type ClaimSecret = { network: ClaimNetwork; seed: Uint8Array; charity: boolean };
 
 /** New random 32-byte seed (Web Crypto). */
 export function newClaimSeed(): Uint8Array {
@@ -110,10 +117,17 @@ export function claimKeypair(seed: Uint8Array): Keypair {
   return Keypair.fromSeed(seed);
 }
 
-/** Fragment payload, "c1" + network letter + base58(seed). Base58 via PublicKey: any 32 bytes encode. */
+/**
+ * Fragment payload. Plain links stay c1 for compatibility; charity is c2mk.
+ * Base58 via PublicKey: any 32 bytes encode. Charity is mainnet-only.
+ */
 export function encodeClaimFragment(secret: ClaimSecret, mainnetEnabled: boolean = claimLinksMainnetEnabled()): string {
   assertClaimNetworkAllowed(secret.network, mainnetEnabled);
   if (secret.seed.length !== 32) throw new Error("Claim seed must be 32 bytes.");
+  if (secret.charity) {
+    if (secret.network !== "mainnet") throw new Error("Charity claim links are mainnet-only.");
+    return `c2mk${new PublicKey(secret.seed).toBase58()}`;
+  }
   return `c1${NET_LETTER[secret.network]}${new PublicKey(secret.seed).toBase58()}`;
 }
 
@@ -121,18 +135,20 @@ export function encodeClaimFragment(secret: ClaimSecret, mainnetEnabled: boolean
 export function decodeClaimFragment(fragment: string | null | undefined): ClaimSecret | null {
   if (typeof fragment !== "string") return null;
   const f = fragment.trim().replace(/^#/, "");
-  const m = /^c1([md])([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(f);
-  if (!m) return null;
+  const legacy = /^c1([md])([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(f);
+  const charity = /^c2mk([1-9A-HJ-NP-Za-km-z]{32,44})$/.exec(f);
+  const encodedSeed = legacy?.[2] ?? charity?.[1];
+  if (!encodedSeed) return null;
   let seed: Uint8Array;
   try {
-    const key = new PublicKey(m[2]!);
-    if (key.toBase58() !== m[2]) return null;
+    const key = new PublicKey(encodedSeed);
+    if (key.toBase58() !== encodedSeed) return null;
     seed = key.toBytes();
   } catch {
     return null;
   }
   if (seed.length !== 32) return null;
-  return { network: m[1] === "m" ? "mainnet" : "devnet", seed };
+  return { network: charity || legacy![1] === "m" ? "mainnet" : "devnet", seed, charity: Boolean(charity) };
 }
 
 /**
@@ -180,10 +196,11 @@ export function tokenDecimals(token: ClaimToken): number {
 }
 
 /** SOL that goes into the one-time account (beyond the tokens themselves). */
-export function fundingLamports(token: ClaimToken, amountRaw: bigint): number {
-  if (token === "SOL") return Number(amountRaw) + SWEEP_FEE_RESERVE_LAMPORTS;
-  // USDC: rent for the receiver's USDC account (if they don't have one) plus the sweep fee.
-  return TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS;
+export function fundingLamports(token: ClaimToken, amountRaw: bigint, charity = false): number {
+  const charityLamports = charity ? CLAIM_CHARITY_LAMPORTS : 0;
+  if (token === "SOL") return Number(amountRaw) + SWEEP_FEE_RESERVE_LAMPORTS + charityLamports;
+  // USDC: rent for the receiver's USDC account (if they don't have one), sweep fee, and charity.
+  return TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + charityLamports;
 }
 
 export type LimitCheck = { ok: true } | { ok: false; reason: string };
@@ -193,17 +210,20 @@ export type LimitCheck = { ok: true } | { ok: false; reason: string };
  * Mainnet: the link's value must fit the 0.5 SOL beta cap (USDC valued at the live SOL price;
  * no price means no link, since the cap can't be checked).
  */
-export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimToken; amountRaw: bigint | null; solPriceUsd: number | null; rentMinLamports?: number; mainnetEnabled?: boolean }): LimitCheck {
+export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimToken; amountRaw: bigint | null; solPriceUsd: number | null; rentMinLamports?: number; mainnetEnabled?: boolean; charity?: boolean }): LimitCheck {
   const { network, token, amountRaw } = input;
+  const charity = input.charity === true;
+  if (input.charity !== undefined && typeof input.charity !== "boolean") return { ok: false, reason: "The charity choice could not be read. Review again." };
+  if (charity && network !== "mainnet") return { ok: false, reason: "Charity claim links are mainnet-only." };
   if (!claimNetworkAllowed(network, input.mainnetEnabled ?? claimLinksMainnetEnabled())) return { ok: false, reason: CLAIM_DEVNET_ONLY_MESSAGE };
   if (amountRaw === null || amountRaw <= 0n) return { ok: false, reason: "Enter an amount." };
   const rentMin = input.rentMinLamports ?? SYSTEM_RENT_LAMPORTS;
-  if (fundingLamports(token, amountRaw) < rentMin) {
-    return { ok: false, reason: `Solana needs at least ${formatRaw(BigInt(rentMin - SWEEP_FEE_RESERVE_LAMPORTS), 9)} SOL in a new account. Send a bit more.` };
+  if (fundingLamports(token, amountRaw, charity) < rentMin) {
+    return { ok: false, reason: `Solana needs at least ${formatRaw(BigInt(Math.max(0, rentMin - SWEEP_FEE_RESERVE_LAMPORTS - (charity ? CLAIM_CHARITY_LAMPORTS : 0))), 9)} SOL in a new account. Send a bit more.` };
   }
   if (network !== "mainnet") return { ok: true };
   if (token === "SOL") {
-    return fundingLamports(token, amountRaw) > CLAIM_CAP_LAMPORTS ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
+    return fundingLamports(token, amountRaw, charity) > CLAIM_CAP_LAMPORTS ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
   }
   const price = input.solPriceUsd;
   if (!price || !Number.isFinite(price) || price <= 0) {
@@ -219,7 +239,7 @@ export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimTok
   if (priceMicroUsd <= 0n) return { ok: false, reason: OVER_CLAIM_CAP_MESSAGE };
   // amountRaw is micro-USD (USDC has 6 decimals); lamports = ceil(microUsd * 1e9 / microUsdPerSol).
   const usdcLamports = (amountRaw * 1_000_000_000n + priceMicroUsd - 1n) / priceMicroUsd;
-  const placed = usdcLamports + BigInt(fundingLamports(token, amountRaw)) + BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS);
+  const placed = usdcLamports + BigInt(fundingLamports(token, amountRaw, charity)) + BigInt(TOKEN_ACCOUNT_RENT_LAMPORTS);
   return placed > BigInt(CLAIM_CAP_LAMPORTS) ? { ok: false, reason: OVER_CLAIM_CAP_MESSAGE } : { ok: true };
 }
 
@@ -243,6 +263,8 @@ export type FundPlan = {
   /** One-time account (public key only). */
   claimAddress: string;
   amountRaw: bigint;
+  /** Snapshot from the sender checkbox. Amount and pool are code constants, never plan data. */
+  charity: boolean;
   lamports: number;
   /** 0.5% fee on top, same token. Never taken from the link; total never changes with a split. */
   feeRaw: bigint;
@@ -266,16 +288,22 @@ export type FundPlan = {
  * pinned map.
  */
 export function fundPlan(
-  input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint; partnerRef?: string | null },
+  input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint; partnerRef?: string | null; charity?: boolean },
   mainnetEnabled: boolean = claimLinksMainnetEnabled(),
   partnerWallets?: Readonly<Record<string, string>>,
 ): FundPlan {
   assertClaimNetworkAllowed(input.network, mainnetEnabled);
+  if (input.charity !== undefined && typeof input.charity !== "boolean") throw new Error("The charity choice could not be read. Review again.");
+  const charity = input.charity === true;
+  if (charity && input.network !== "mainnet") throw new Error("Charity claim links are mainnet-only.");
+  if (charity && input.from === CLAIM_CHARITY_POOL) throw new Error("This wallet is the charity pool, so it can't add charity to its own link.");
+  if (charity && input.claimAddress === CLAIM_CHARITY_POOL) throw new Error("This claim link can't be the charity pool. Review again.");
   const feeRaw = claimFeeRaw(input.amountRaw);
-  const { partnerRef, ...rest } = input;
+  const { partnerRef, charity: _charity, ...rest } = input;
   return {
     ...rest,
-    lamports: fundingLamports(input.token, input.amountRaw),
+    charity,
+    lamports: fundingLamports(input.token, input.amountRaw, charity),
     feeRaw,
     feeWallet: DEFAULT_FEE_WALLET,
     partner: resolveClaimPartnerSplit({ ref: partnerRef ?? null, from: input.from, feeRaw }, partnerWallets),
@@ -299,6 +327,8 @@ export function fundingReview(
   networkFeeLamports: number,
 ): {
   linkSolLamports: number;
+  /** Fixed charity amount included once in linkSolLamports (0 when unchecked). */
+  charityLamports: number;
   claimTokenRentLamports: number;
   feeRaw: bigint;
   feeSolLamports: number;
@@ -322,6 +352,7 @@ export function fundingReview(
   const partnerTokenRentLamports = plan.token === "USDC" && plan.partner ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
   return {
     linkSolLamports: plan.lamports,
+    charityLamports: plan.charity ? CLAIM_CHARITY_LAMPORTS : 0,
     claimTokenRentLamports,
     feeRaw: plan.feeRaw,
     feeSolLamports,
@@ -440,8 +471,13 @@ export function checkFundInstructions(
     throw new Error(`${why} Nothing was sent.`);
   };
   if (!claimNetworkAllowed(plan.network, mainnetEnabled)) fail(CLAIM_DEVNET_ONLY_MESSAGE);
-  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled });
+  if (typeof plan.charity !== "boolean") fail("The charity choice changed since review.");
+  const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled, charity: plan.charity });
   if (!cap.ok) fail(cap.reason);
+  if (plan.charity && (plan.network !== "mainnet" || plan.from === CLAIM_CHARITY_POOL || plan.claimAddress === CLAIM_CHARITY_POOL)) {
+    fail("The charity choice changed since review.");
+  }
+  if (plan.lamports !== fundingLamports(plan.token, plan.amountRaw, plan.charity)) fail("The SOL amount changed since review.");
   assertPriorityWithinCap(readComputeBudget(ixs.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data }))), SEND_PRIORITY_MAX_LAMPORTS);
   if (plan.feeWallet !== DEFAULT_FEE_WALLET || plan.feeRaw !== claimFeeRaw(plan.amountRaw)) fail("The SolPortal fee changed since review.");
   // Referral split: the guard re-derives it from the code-pinned map and never
@@ -558,8 +594,10 @@ export function holdingsEmpty(h: ClaimHoldings): boolean {
  * recoverable token-account rent: "too little to pay its network fee", never ready 0 SOL and
  * never falsely empty.
  */
-export function claimDust(h: ClaimHoldings): boolean {
-  return !holdingsEmpty(h) && h.lamports <= SWEEP_FEE_LAMPORTS && h.ata.kind !== "valid" && h.ata.kind !== "frozen";
+export function claimDust(h: ClaimHoldings, _charity = false): boolean {
+  if (holdingsEmpty(h) || h.ata.kind === "valid" || h.ata.kind === "frozen") return false;
+  // Charity or not, at/below the fee nothing can close; above it recovery-first can.
+  return h.lamports <= SWEEP_FEE_LAMPORTS;
 }
 
 /** True when two holdings reads disagree on lamports, USDC, or token-account state. */
@@ -574,6 +612,11 @@ export type SweepPlan = {
   network: ClaimNetwork;
   claimAddress: string;
   to: string;
+  /** From the decoded c2 fragment (receiver) or stored fragment (take-back). */
+  charity?: boolean;
+  /** Fresh balances for final rent-exempt allocation (charity only; absent = assume funded). */
+  poolLamports?: number;
+  destLamports?: number;
   holdings: ClaimHoldings;
   /** The validated state of the receiver's USDC token account. */
   receiverAta: AtaState;
@@ -585,14 +628,43 @@ function usdcMoving(p: SweepPlan): boolean {
   return p.holdings.ata.kind === "valid" && p.holdings.usdcRaw > 0n;
 }
 
+function sweepAvailableLamports(p: SweepPlan): number {
+  const rent = usdcMoving(p) && p.receiverAta.kind === "absent" ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) : 0;
+  return p.holdings.lamports - SWEEP_FEE_LAMPORTS - rent;
+}
+
 /**
- * SOL that moves to the receiver in the final transfer (the one-time account ends at exactly 0).
+ * Exact charity leg. Normal prefunded links pay 300,000. Recovery-first short holdings:
+ * after the sweep fee and any receiver token-account rent, charity gets what is left up to
+ * 300,000 and the destination gets the rest, so a drained link never traps its USDC/SOL.
+ */
+export function sweepCharityLamports(p: SweepPlan): number {
+  if (!p.charity) return 0;
+  const available = Math.max(0, sweepAvailableLamports(p));
+  let charity = Math.min(CLAIM_CHARITY_LAMPORTS, available);
+  // Final rent-exempt rule: charity is capped at exactly 300,000, never topped up from
+  // the receiver. If a drained pool cannot land that leg rent-exempt, charity is 0 and
+  // the destination recovers everything rather than trapping the claim.
+  if (p.poolLamports !== undefined && charity > 0 && p.poolLamports + charity < SYSTEM_RENT_LAMPORTS) charity = 0;
+  // A brand-new destination likewise needs the minimum total. Shrink charity first
+  // so the receiver leg can land; validate refuses when nothing can land there.
+  if (p.destLamports !== undefined) {
+    const closeRent = p.holdings.ata.kind === "valid" ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) : 0;
+    const destNeed = Math.max(0, SYSTEM_RENT_LAMPORTS - p.destLamports - closeRent);
+    const dest = available - charity;
+    if (dest < destNeed) charity = Math.max(0, charity - (destNeed - dest));
+    if (p.poolLamports !== undefined && charity > 0 && p.poolLamports + charity < SYSTEM_RENT_LAMPORTS) charity = 0;
+  }
+  return charity;
+}
+
+/**
+ * SOL that moves to the destination in the final transfer (the one-time account ends at exactly 0).
  * Receiver token-account rent comes out only when USDC is actually moving into an absent account:
  * a zero-USDC claim account is simply closed, with no receiver rent deducted.
  */
 export function sweepSolLamports(p: SweepPlan): number {
-  const rent = usdcMoving(p) && p.receiverAta.kind === "absent" ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) : 0;
-  return p.holdings.lamports - SWEEP_FEE_LAMPORTS - rent;
+  return Math.max(0, sweepAvailableLamports(p) - sweepCharityLamports(p));
 }
 
 export const CLAIM_FROZEN_MESSAGE = "This link's USDC account is frozen, so its USDC can't move. Nothing was sent.";
@@ -604,7 +676,7 @@ export const CLAIM_DUST_MESSAGE = "This link holds too little to pay its network
  * No value cap here, deliberately: the 0.5 SOL cap governs what SolPortal places in a link, and
  * an outside topup must not trap the original funds (see the header).
  */
-function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol: number; closeAta: boolean } {
+function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol: number; charity: number; closeAta: boolean } {
   let claim: PublicKey;
   let to: PublicKey;
   try {
@@ -615,12 +687,20 @@ function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol
   }
   if (claim.toBase58() !== p.claimAddress || to.toBase58() !== p.to) throw new Error("Enter a valid Solana address.");
   if (claim.equals(to)) throw new Error("Pick a different address to receive this.");
+  if (p.charity !== undefined && typeof p.charity !== "boolean") throw new Error("This link's charity choice could not be read. Nothing was sent.");
+  if (p.charity && p.network !== "mainnet") throw new Error("Charity claim links are mainnet-only. Nothing was sent.");
+  if (p.charity && (p.to === CLAIM_CHARITY_POOL || p.claimAddress === CLAIM_CHARITY_POOL)) {
+    throw new Error("Pick a wallet address, not the charity pool, to receive this. Nothing was sent.");
+  }
   const h = p.holdings;
   if (!Number.isSafeInteger(h.lamports) || h.lamports < 0 || typeof h.usdcRaw !== "bigint" || h.usdcRaw < 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
   if (h.usdcAccount !== (h.ata.kind === "valid" || h.ata.kind === "frozen")) throw new Error("This link's holdings could not be read. Nothing was sent.");
   if ((h.ata.kind === "valid" || h.ata.kind === "frozen") && h.ata.amountRaw !== h.usdcRaw) throw new Error("This link's holdings could not be read. Nothing was sent.");
   if ((h.ata.kind === "absent" || h.ata.kind === "unusable") && h.usdcRaw !== 0n) throw new Error("This link's holdings could not be read. Nothing was sent.");
   if (p.tokenRentLamports !== undefined && (!Number.isSafeInteger(p.tokenRentLamports) || p.tokenRentLamports <= 0)) throw new Error("Token account rent could not be read. Nothing was sent.");
+  for (const bal of [p.poolLamports, p.destLamports]) {
+    if (bal !== undefined && (!Number.isSafeInteger(bal) || bal < 0)) throw new Error("A balance could not be read. Nothing was sent.");
+  }
   // A correctly identified frozen USDC account refuses plainly rather than sweeping the SOL and
   // stranding the USDC. A frozen account holding no USDC strands nothing, so the SOL still moves
   // and that account is left untouched.
@@ -629,10 +709,18 @@ function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol
     throw new Error("That address's USDC account can't receive USDC. Pick another address. Nothing was sent.");
   }
   const closeAta = h.ata.kind === "valid";
+  if (sweepAvailableLamports(p) < 0) {
+    throw new Error(usdcMoving(p) && p.receiverAta.kind === "absent"
+      ? "This link was drained below its network fee plus token-account rent. Add a little SOL to the link, then claim again. Nothing was sent."
+      : "This link doesn't hold enough SOL to pay its own network fee.");
+  }
+  const charity = sweepCharityLamports(p);
   const sol = sweepSolLamports(p);
-  if (sol < 0) throw new Error("This link doesn't hold enough SOL to pay its own network fee.");
-  if (sol === 0 && !usdcMoving(p) && !closeAta) throw new Error(CLAIM_DUST_MESSAGE);
-  return { claim, to, sol, closeAta };
+  if (p.charity && p.destLamports !== undefined && sol > 0 && p.destLamports + sol + (closeAta ? (p.tokenRentLamports ?? TOKEN_ACCOUNT_RENT_LAMPORTS) : 0) < SYSTEM_RENT_LAMPORTS) {
+    throw new Error("That address is brand new and this link can't leave it rent-exempt. Pick a wallet that already holds SOL. Nothing was sent.");
+  }
+  if (sol === 0 && charity === 0 && !usdcMoving(p) && !closeAta) throw new Error(CLAIM_DUST_MESSAGE);
+  return { claim, to, sol, charity, closeAta };
 }
 
 /**
@@ -644,7 +732,7 @@ function validateSweepPlan(p: SweepPlan): { claim: PublicKey; to: PublicKey; sol
  */
 export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeight: number, mainnetEnabled: boolean = claimLinksMainnetEnabled()): Transaction {
   assertClaimNetworkAllowed(p.network, mainnetEnabled);
-  const { claim, to, sol, closeAta } = validateSweepPlan(p);
+  const { claim, to, sol, charity, closeAta } = validateSweepPlan(p);
   const tx = new Transaction({ feePayer: claim, blockhash, lastValidBlockHeight }).add(
     ComputeBudgetProgram.setComputeUnitLimit({ units: SWEEP_CU_LIMIT }),
     ComputeBudgetProgram.setComputeUnitPrice({ microLamports: SWEEP_CU_PRICE_MICRO_LAMPORTS }),
@@ -659,6 +747,7 @@ export function buildSweepTx(p: SweepPlan, blockhash: string, lastValidBlockHeig
     }
     tx.add(createCloseAccountInstruction(ours, to, claim));
   }
+  if (charity > 0) tx.add(SystemProgram.transfer({ fromPubkey: claim, toPubkey: new PublicKey(CLAIM_CHARITY_POOL), lamports: charity }));
   if (sol > 0) tx.add(SystemProgram.transfer({ fromPubkey: claim, toPubkey: to, lamports: sol }));
   return tx;
 }
@@ -677,16 +766,17 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
   const fail = (why: string): never => {
     throw new Error(`${why} Nothing was sent.`);
   };
-  const { claim, to, sol, closeAta } = validateSweepPlan(p);
+  const { claim, to, sol, charity, closeAta } = validateSweepPlan(p);
   if (!tx.feePayer?.equals(claim)) fail("Unexpected fee payer in the sweep.");
   const ixs = tx.instructions;
   const mint = new PublicKey(USDC_MINTS[p.network]);
   const ours = getAssociatedTokenAddressSync(mint, claim);
   const theirs = getAssociatedTokenAddressSync(mint, to, true);
-  const want: Array<"limit" | "price" | "create" | "usdc" | "close" | "sol"> = ["limit", "price"];
+  const want: Array<"limit" | "price" | "create" | "usdc" | "close" | "charity" | "sol"> = ["limit", "price"];
   if (usdcMoving(p) && p.receiverAta.kind === "absent") want.push("create");
   if (usdcMoving(p)) want.push("usdc");
   if (closeAta) want.push("close");
+  if (charity > 0) want.push("charity");
   if (sol > 0) want.push("sol");
   if (ixs.length !== want.length) fail("Unexpected instructions in the sweep.");
   const keys = (ix: TransactionInstruction, expected: Array<[PublicKey, boolean, boolean]>) => {
@@ -730,6 +820,13 @@ export function checkSweepTx(tx: Transaction, p: SweepPlan, mainnetEnabled: bool
         [to, false, true],
         [claim, true, false],
       ]);
+    } else if (kind === "charity") {
+      if (!ix.programId.equals(SystemProgram.programId) || ix.data.length !== 12 || ix.data.readUInt32LE(0) !== 2) fail("Expected the charity transfer in the sweep.");
+      if (ix.data.readBigUInt64LE(4) !== BigInt(charity)) fail("The charity amount changed since review.");
+      keys(ix, [
+        [claim, true, true],
+        [new PublicKey(CLAIM_CHARITY_POOL), false, true],
+      ]);
     } else {
       if (!ix.programId.equals(SystemProgram.programId) || ix.data.length !== 12 || ix.data.readUInt32LE(0) !== 2) fail("Expected a SOL transfer in the sweep.");
       if (ix.data.readBigUInt64LE(4) !== BigInt(sol)) fail("The SOL amount changed since review.");
@@ -759,25 +856,40 @@ export function claimStatus(h: ClaimHoldings): ClaimStatus {
  * the link before the network fee and any receiver token-account rent, because the exact SOL the
  * receiver ends with is not known until their token account is read; it does not guess.
  */
-export function claimSummary(h: ClaimHoldings): { token: ClaimToken; amount: string; detail: string } | null {
-  if (holdingsEmpty(h) || claimDust(h)) return null;
+export function claimSummary(h: ClaimHoldings, charity = false): { token: ClaimToken; amount: string; detail: string } | null {
+  if (holdingsEmpty(h) || claimDust(h, charity)) return null;
   if (h.usdcRaw > 0n && (h.ata.kind === "valid" || h.ata.kind === "frozen")) {
     const usdc = formatRaw(h.usdcRaw, USDC_DECIMALS);
     const frozen = h.ata.kind === "frozen" ? " This USDC account is frozen, so its USDC can't move." : "";
+    const shortUsdc = h.ata.kind === "valid" && h.lamports < SWEEP_FEE_LAMPORTS + TOKEN_ACCOUNT_RENT_LAMPORTS;
+    const charityLine = charity && h.ata.kind !== "frozen"
+      ? shortUsdc
+        ? " This link was drained below its network fee plus token-account rent, so it needs a little SOL added before it can claim; then up to 0.0003 SOL goes to the charity pool and you get the full USDC."
+        : h.lamports >= SWEEP_FEE_LAMPORTS + TOKEN_ACCOUNT_RENT_LAMPORTS + CLAIM_CHARITY_LAMPORTS
+          ? " 0.0003 SOL goes to the charity pool when this closes through SolPortal; you still get the full USDC."
+          : " Up to 0.0003 SOL goes to the charity pool when this closes through SolPortal — if the link was drained, the pool gets what is left after the network fee and any token-account rent, and you get the rest plus the full USDC."
+      : shortUsdc
+        ? " This link was drained below its network fee plus token-account rent, so it needs a little SOL added before it can claim."
+        : "";
     return {
       token: "USDC",
       amount: usdc,
-      detail: `Exactly ${usdc} USDC, plus ${formatRaw(BigInt(h.lamports), 9)} SOL in the link before the network fee and any token-account rent.${frozen}`,
+      detail: `Exactly ${usdc} USDC, plus ${formatRaw(BigInt(h.lamports), 9)} SOL in the link before the network fee and any token-account rent.${charityLine}${frozen}`,
     };
   }
-  const receive = Math.max(0, h.lamports - SWEEP_FEE_LAMPORTS);
+  const available = Math.max(0, h.lamports - SWEEP_FEE_LAMPORTS);
+  const charityLamports = charity ? Math.min(CLAIM_CHARITY_LAMPORTS, available) : 0;
+  const receive = available - charityLamports;
   const remainder = SWEEP_FEE_RESERVE_LAMPORTS - SWEEP_FEE_LAMPORTS;
   const clean = receive > remainder && (receive - remainder) % 100_000 === 0 ? receive - remainder : receive;
   const rent = h.ata.kind === "valid" ? ", plus the closed token account's rent" : "";
   const unusable = h.ata.kind === "unusable" ? " A token account at this link could not be verified and will not move." : "";
+  const charityLine = charity
+    ? ` Up to ${formatRaw(BigInt(charityLamports), 9)} SOL goes to the charity pool when this closes through SolPortal.`
+    : "";
   return {
     token: "SOL",
     amount: formatRaw(BigInt(clean), 9),
-    detail: `Exactly ${formatRaw(BigInt(receive), 9)} SOL (${receive.toLocaleString("en-US")} lamports) after the network fee${rent}.${unusable}`,
+    detail: `Exactly ${formatRaw(BigInt(receive), 9)} SOL (${receive.toLocaleString("en-US")} lamports) after the network fee${rent}.${charityLine}${unusable}`,
   };
 }

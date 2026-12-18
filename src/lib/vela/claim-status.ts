@@ -52,6 +52,7 @@ export type CheckInput = {
   takenBack: boolean;
   /** New records only; absent on legacy records (see claim-store.ts). */
   funding?: "pending" | "confirmed";
+  charity?: boolean;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   delays?: readonly number[];
@@ -68,7 +69,7 @@ export async function checkClaimLinkStatus(input: CheckInput): Promise<ClaimRowS
     const more = attempt < delays.length;
     try {
       const holdings = await input.read();
-      if (claimDust(holdings)) return { kind: "dust" };
+      if (claimDust(holdings, input.charity === true)) return { kind: "dust" };
       if (claimStatus(holdings) === "unclaimed") return { kind: "unclaimed" };
       // Past the grace an empty PENDING record means its funding was never found, never "Claimed":
       // a send error stays pending because landing can be ambiguous. Confirmed and legacy records
