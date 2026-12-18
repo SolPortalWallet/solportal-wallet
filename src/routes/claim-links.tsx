@@ -4,9 +4,9 @@ import ClaimLinksPage from "@/components/vela/claim-links-page";
 import { CLAIM_OG_PATH } from "@/lib/vela/claim-design";
 
 const SITE = "https://app.solportalwallet.com";
-const TITLE = "Claim Links · Send SOL or USDC in a DM · SolPortal";
+const TITLE = "Send SOL by DM · SolPortal";
 const DESCRIPTION =
-  "Seal SOL or USDC in a link and DM it privately. They claim it, even without a wallet yet. Beta, 0.5 SOL of value per link maximum. Anyone with the link can claim it.";
+  "Seal SOL in a link, DM it privately, they open it, make or connect a wallet, and claim. Anyone with the link can claim it, so private DM only. Beta cap 0.5 SOL.";
 
 export const Route = createFileRoute("/claim-links")({
   head: () => ({
@@ -21,7 +21,7 @@ export const Route = createFileRoute("/claim-links")({
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "SolPortal claim links" },
+      { property: "og:image:alt", content: "Seal SOL in a link. DM it to one person." },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:image", content: `${SITE}${CLAIM_OG_PATH}` },
     ],
