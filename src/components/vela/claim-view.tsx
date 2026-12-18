@@ -29,6 +29,7 @@ import type { Wallet } from "@wallet-standard/base";
 import type { ReactNode } from "react";
 import { BrandBadge, GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
@@ -97,16 +98,7 @@ function ClaimState({ title, children, testId }: { title: string; children: Reac
 
 /** Owned claim art, still and decorative. If it fails to load the text card stands on its own. */
 function ClaimArt() {
-  return (
-    <img
-      src="/more-art/claimlinks.webp"
-      alt=""
-      aria-hidden
-      draggable={false}
-      onError={(e) => (e.currentTarget.style.display = "none")}
-      className="size-16 shrink-0 rounded-2xl border border-[#e0b86a]/35 object-cover"
-    />
-  );
+  return <ClaimEnvelope state="opened" className="w-20 shrink-0" />;
 }
 
 export function ClaimView() {
@@ -121,6 +113,7 @@ export function ClaimView() {
   const [dest, setDest] = useState<Destination | null>(null);
   const [connecting, setConnecting] = useState<ClaimWalletName | null>(null);
   const [showCreate, setShowCreate] = useState(false);
+  const [pulled, setPulled] = useState(false);
   const terms = useExternalTerms();
   // A pasted off-curve address (a smart wallet can be one): warned about, never blocked outright.
   const [offCurvePaste, setOffCurvePaste] = useState<string | null>(null);
@@ -320,19 +313,12 @@ export function ClaimView() {
           <div className="relative -mx-5 -mt-5 mb-5 flex h-44 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(224,184,106,0.34),rgba(64,45,18,0.55)_42%,#100e0a_78%)]">
             <div aria-hidden className="absolute size-56 rounded-full border border-[#e0b86a]/25" />
             <div aria-hidden className="absolute size-40 rounded-full border border-[#e0b86a]/35" />
-            <img
-              src="/more-art/claimlinks.webp"
-              alt=""
-              aria-hidden
-              draggable={false}
-              onError={(e) => (e.currentTarget.style.display = "none")}
-              className="relative size-32 rounded-[26px] border border-[#e0b86a]/60 object-cover shadow-[0_16px_44px_rgba(0,0,0,0.65),0_0_36px_rgba(224,184,106,0.28)]"
-            />
+<ClaimEnvelope state={pulled ? "opened" : "sealed"} className="relative w-64 max-w-[86%]" />
           </div>
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <p className={engravedKicker}>Sealed claim link</p>
-              <p className="mt-2 text-sm text-muted">Someone sent you</p>
+              <p className="mt-2 text-sm text-muted">Someone sealed this for you</p>
               <p className="mt-1 text-3xl font-semibold tabular-nums">
                 {summary.amount} {summary.token}
               </p>
@@ -340,7 +326,14 @@ export function ClaimView() {
             </div>
             <ClaimArt />
           </div>
-          {network === "mainnet" && terms.acked !== true ? (
+          {!pulled ? (
+            <>
+              <p className="mt-5 text-sm text-pretty text-muted">Anyone with this link can claim it. Pull the thread when you are ready — wallet choices come after.</p>
+              <button type="button" className={`${stampedPrimary} mt-4`} onClick={() => setPulled(true)} data-testid="claim-pull-thread">
+                Pull the thread
+              </button>
+            </>
+          ) : network === "mainnet" && terms.acked !== true ? (
             terms.acked === null ? (
               <p className="mt-5 text-sm text-muted">Checking…</p>
             ) : (
@@ -471,7 +464,7 @@ export function ClaimView() {
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
               <p className={engravedKicker}>Sealed claim link</p>
-              <p className="mt-2 text-lg font-semibold">Claimed</p>
+              <p className="mt-2 text-lg font-semibold">It&apos;s yours.</p>
             </div>
             <ClaimArt />
           </div>
