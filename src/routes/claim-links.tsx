@@ -15,11 +15,15 @@ const REQUEST_DESCRIPTION =
   "Someone asked for SOL. Seal it in a claim link and DM it back — no address needed. Anyone can pay an open request. Beta cap 0.5 SOL.";
 
 export const Route = createFileRoute("/claim-links")({
-  validateSearch: (search: Record<string, unknown>): { v?: string; request?: string } => ({
-    ...(search.v === "4" || search.v === 4 ? { v: "4" } : {}),
-    ...(search.request === "1" || search.request === 1 ? { request: "1" } : {}),
+  // Keep each marker exactly as parsed (numbers stay numbers): converting to
+  // strings makes the router re-serialise quoted and 307 every request link.
+  validateSearch: (search: Record<string, unknown>): { v?: string | number; request?: string | number; ref?: string } => ({
+    ...(search.v === "4" || search.v === 4 ? { v: search.v } : {}),
+    ...(search.request === "1" || search.request === 1 ? { request: search.request } : {}),
+    // Partner ref rides through untouched (captured app-wide from the URL).
+    ...(typeof search.ref === "string" && search.ref ? { ref: search.ref } : {}),
   }),
-  loaderDeps: ({ search }) => ({ request: search.request === "1" }),
+  loaderDeps: ({ search }) => ({ request: search.request === "1" || search.request === 1 }),
   loader: ({ deps }) => deps.request,
   head: ({ loaderData }) => {
     const isRequest = Boolean(loaderData);
