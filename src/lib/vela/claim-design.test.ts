@@ -59,6 +59,11 @@ test("legacy devnet rows and receiver links keep working", () => {
   assert.deepEqual(page.match(/localStorage\.removeItem\(([^)]+)\)/g), ["localStorage.removeItem(CLAIM_RECENT_HANDLES_KEY)"]);
   // Already-shared devnet receiver links still claim on devnet.
   assert.match(view, /Solana devnet · test SOL with no value\./);
+  // Receiver never defaults to a devnet label before the link is parsed (Joe screenshot 2026-12-18).
+  assert.match(view, /useState<ClaimNetwork \| null>\(null\)/);
+  assert.match(view, /Solana mainnet · real SOL · beta\./);
+  assert.match(view, /NO LONGER SEALED/);
+  assert.match(view, /Seal your own/);
   assert.match(view, /devnetWalletHint/);
 });
 

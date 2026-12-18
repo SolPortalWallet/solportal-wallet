@@ -63,11 +63,11 @@ test("M1: the sensitive fallback cannot render or share the text — it is never
 });
 
 test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect, paste and claim", () => {
-  assert.match(view, /network === "mainnet" && terms\.acked !== true/);
+  assert.match(view, /net === "mainnet" && terms\.acked !== true/);
   const ready = slice(view, "Sealed claim link", "Where should it go?");
   assert.ok(ready.indexOf("<ExternalTermsGate") < ready.indexOf("dest ?"), "gate before any destination or create door");
   assert.match(view, /function assertClaimTerms\(network: ClaimNetwork\): void \{\n\s+if \(network === "mainnet"\) assertExternalTerms\(\);/);
-  assert.match(slice(view, "async function connectTo", "function changeDest"), /assertClaimTerms\(network\)/);
+  assert.match(slice(view, "async function connectTo", "function changeDest"), /assertClaimTerms\(secretRef\.current\?\.network \?\? "mainnet"\)/);
   assert.match(slice(view, "async function acceptPastedAddress", "async function claimTo"), /assertClaimTerms\(secret\.network\)/);
   const claim = slice(view, "async function claimTo", "const summary =");
   assert.ok(claim.indexOf("assertClaimTerms(secret.network)") < claim.indexOf("prepareSweep("), "assert before preparation");
