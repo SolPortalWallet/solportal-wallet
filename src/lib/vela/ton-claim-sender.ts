@@ -23,9 +23,9 @@ import { tonAddressIdentity } from "./ton-parse.ts";
 /** Decimal GRAM string → nanotons. Null for anything malformed/excess precision. */
 export function parseGramAmount(input: string): bigint | null {
   const v = input.trim();
-  if (!/^\d+(\.\d{1,9})?$/.test(v)) return null;
-  const [whole, frac = ""] = v.split(".");
-  const nano = BigInt(whole!) * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
+  if (!/^(\d+(\.\d{0,9})?|\.\d{1,9})$/.test(v)) return null;
+  const [whole = "", frac = ""] = v.split(".");
+  const nano = BigInt(whole || "0") * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
   return nano > 0n ? nano : null;
 }
 export function formatGram(nano: bigint): string {

@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { readFileSync } from "node:fs";
 import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tonTestnetForm } from "./ton-claim-sender.ts";
 import { assertTgClaimStoreWritable, checkTgHandle, readTgClaimState, TG_CLAIM_LINKS_KEY } from "./ton-claim-store.ts";
 import { tonClaimAddress } from "./ton-claim-link.ts";
@@ -22,11 +23,28 @@ const sender = tonClaimAddress(new Uint8Array(32).fill(9), "testnet");
 describe("tg claim sender pure", () => {
   it("parses/formats GRAM exact, refuses excess precision", () => {
     assert.equal(parseGramAmount("1.5"), 1_500_000_000n);
+    assert.equal(parseGramAmount(".1"), 100_000_000n);
+    assert.equal(parseGramAmount(" .25 "), 250_000_000n);
+    assert.equal(parseGramAmount("1."), 1_000_000_000n);
+    assert.equal(parseGramAmount(".000000001"), 1n);
     assert.equal(parseGramAmount("0.000000001"), 1n);
+    assert.equal(parseGramAmount("24.95"), 24_950_000_000n);
     assert.equal(parseGramAmount("1.0000000001"), null);
-    assert.equal(parseGramAmount("-1"), null);
+    assert.equal(parseGramAmount(".1234567891"), null);
+    for (const bad of ["", ".", "0", "0.0", ".0", "-1", "+1", "1e2", "1,5", "1.2.3", "1 0", "abc"])
+      assert.equal(parseGramAmount(bad), null, bad);
     assert.equal(formatGram(1_500_000_000n), "1.5");
     assert.match(tgClaimDmText(1_000_000_000n, "https://x/claim-ton#t1tAAA"), /anyone with this link can claim it/);
+  });
+  it("page clears stale error on amount/preset/handle/note edit and Back", () => {
+    const page = readFileSync(new URL("../../components/vela/ton-claim-gram-page.tsx", import.meta.url), "utf8");
+    for (const pin of [
+      "setAmount(String(p)); setError(null)",
+      "setAmount(e.target.value); setError(null)",
+      "setHandle(e.target.value); setError(null)",
+      "setNote(e.target.value); setError(null)",
+      'setStep("send"); setError(null); }}>Back',
+    ]) assert.ok(page.includes(pin), pin);
   });
   it("handle label validated, reserved refused", () => {
     assert.deepEqual(checkTgHandle("@valid_name"), { ok: true, handle: "@valid_name" });

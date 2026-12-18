@@ -181,16 +181,16 @@ export default function TonClaimGramPage() {
             <p className="text-xs font-bold tracking-wide text-muted uppercase">Amount · testnet GRAM</p>
             <div className="mt-2 grid grid-cols-4 gap-2">
               {TON_CLAIM_PRESETS_GRAM.map((p) => (
-                <button key={p} type="button" onClick={() => setAmount(String(p))}
+                <button key={p} type="button" onClick={() => { setAmount(String(p)); setError(null); }}
                   className={`min-h-12 rounded-control border px-1 text-sm font-bold ${amount === String(p) ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line"}`}>{p} GRAM</button>
               ))}
             </div>
             <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-amount">Custom amount (0.1–24.95)</label>
-            <input id="tg-claim-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1" className={inputCls} />
+            <input id="tg-claim-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => { setAmount(e.target.value); setError(null); }} placeholder="1" className={inputCls} />
             <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-handle">Telegram @username (optional, label only)</label>
-            <input id="tg-claim-handle" autoComplete="off" autoCapitalize="none" spellCheck={false} value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" className={inputCls} />
+            <input id="tg-claim-handle" autoComplete="off" autoCapitalize="none" spellCheck={false} value={handle} onChange={(e) => { setHandle(e.target.value); setError(null); }} placeholder="@username" className={inputCls} />
             <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-note">Note to yourself (optional, stays on this phone)</label>
-            <input id="tg-claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
+            <input id="tg-claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => { setNote(e.target.value); setError(null); }} className={inputCls} />
             <p className="mt-3 text-xs text-pretty text-muted">Anyone with the link can claim it · {TON_CLAIM_CAP_GRAM} GRAM beta cap · 0.5% fee on top · Private DM only.</p>
             <PrimaryButton className="mt-4 w-full" onClick={toReview}>Review</PrimaryButton>
           </div>
@@ -209,7 +209,7 @@ export default function TonClaimGramPage() {
             <p className="mt-2 text-xs text-pretty text-muted">{TG_CLAIM_SAVED_DISCLOSURE}</p>
             {!TON_CLAIM_FEE_WALLET ? <p className="mt-3 text-sm text-[#e0b86a]">Testnet sealing opens once the fee wallet is pinned. Nothing can be sent yet.</p> : null}
             <PrimaryButton className="mt-4 w-full" disabled={busy || !TON_CLAIM_FEE_WALLET} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it"}</PrimaryButton>
-            <GhostButton className="mt-2 w-full" disabled={busy} onClick={() => setStep("send")}>Back</GhostButton>
+            <GhostButton className="mt-2 w-full" disabled={busy} onClick={() => { setStep("send"); setError(null); }}>Back</GhostButton>
           </div>
         ) : null}
 
@@ -225,7 +225,7 @@ export default function TonClaimGramPage() {
               <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
             </PrimaryButton>
             {!sealed.confirmed ? <p className="mt-2 text-xs text-muted">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
-            <GhostButton className="mt-2 w-full" onClick={() => { setStep("send"); setSealed(null); seedRef.current = null; }}>Make another</GhostButton>
+            <GhostButton className="mt-2 w-full" onClick={() => { setStep("send"); setSealed(null); seedRef.current = null; setError(null); }}>Make another</GhostButton>
           </div>
         ) : null}
 
