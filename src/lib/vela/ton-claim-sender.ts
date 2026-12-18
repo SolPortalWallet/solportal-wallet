@@ -1,0 +1,150 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * GRAM claim slice 3 sender orchestration (testnet only): canary → legs
+ * (refuse-until-fee-pinned) → pending record BEFORE signing → sign exact
+ * legs → fee check → one broadcast → confirm by body hash + every leg.
+ * Ambiguous broadcast stays pending, never resent. Mainnet refused: every
+ * address/plan here is testnet-flagged and planTonClaimFunding refuses mainnet.
+ */
+import {
+  buildTonClaimFundingLegs, buildTonClaimUrl, encodeTonClaimFragment, guardTonClaimFundingLegs,
+  newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
+  type TonClaimFundingLeg, type TonClaimFundingPlan, type TonClaimPins,
+} from "./ton-claim-link.ts";
+import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState } from "./ton-claim-engine.ts";
+import {
+  addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgFundingConfirmed,
+  type TgClaimRecord, type TgClaimSecret,
+} from "./ton-claim-store.ts";
+import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress } from "./ton-address-codec.ts";
+import type { TonLandedTx } from "./ton-send.ts";
+import { tonAddressIdentity } from "./ton-parse.ts";
+
+/** Decimal GRAM string → nanotons. Null for anything malformed/excess precision. */
+export function parseGramAmount(input: string): bigint | null {
+  const v = input.trim();
+  if (!/^\d+(\.\d{1,9})?$/.test(v)) return null;
+  const [whole, frac = ""] = v.split(".");
+  const nano = BigInt(whole!) * 1_000_000_000n + BigInt(frac.padEnd(9, "0") || "0");
+  return nano > 0n ? nano : null;
+}
+export function formatGram(nano: bigint): string {
+  const whole = nano / 1_000_000_000n;
+  const frac = (nano % 1_000_000_000n).toString().padStart(9, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : `${whole}`;
+}
+
+/** Testnet form of the sender's TON account (same account id, testnet flag). */
+export function tonTestnetForm(address: string): string | null {
+  const p = parseTonFriendlyAddress(address);
+  if (!p) return null;
+  return p.testOnly ? p.address : tonFriendlyAddress(p.accountId, { testOnly: true });
+}
+
+export type TonClaimFundingSignArgs = {
+  legs: TonClaimFundingLeg[];
+  seqno: number;
+  validUntil: number;
+  deploy: boolean;
+};
+export type SignedTonClaimFunding = { boc: string; estimateBody: string; bodyHash: string; initCode: string | null; initData: string | null; from: string };
+
+export type CreateTgClaimDeps = {
+  store: Pick<Storage, "getItem" | "setItem" | "removeItem">;
+  /** Seal fragment under vault/device key; returns stored secret. */
+  seal: (fragment: string, claimAddress: string) => Promise<TgClaimSecret>;
+  signFunding: (args: TonClaimFundingSignArgs) => Promise<SignedTonClaimFunding>;
+  api?: TonClaimApi;
+  sleep?: (ms: number) => Promise<void>;
+  nowSeconds?: () => number;
+  seed?: Uint8Array;
+  /** Test-only pin override; production uses code pin (null → refuse). */
+  pins?: TonClaimPins;
+  polls?: number;
+};
+
+export type CreateTgClaimResult =
+  | { status: "confirmed"; record: TgClaimRecord; url: string; plan: TonClaimFundingPlan }
+  | { status: "unknown"; record: TgClaimRecord; url: string; plan: TonClaimFundingPlan };
+
+const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+let creating = false;
+
+/**
+ * Create one testnet GRAM claim link. Throws only pre-broadcast / explicit
+ * refusal (nothing sent, and if a pending record was saved it stays visible).
+ * "unknown" = broadcast may have landed; record stays pending, never resent.
+ */
+export async function createTgClaimLink(
+  input: { amountNano: bigint; handle: string; note: string; senderAddress: string },
+  deps: CreateTgClaimDeps,
+): Promise<CreateTgClaimResult> {
+  if (creating) throw new Error("A GRAM claim link is already being made. Nothing was sent.");
+  const handle = checkTgHandle(input.handle);
+  if (!handle.ok) throw new Error(handle.error);
+  const sender = tonTestnetForm(input.senderAddress);
+  if (!sender) throw new Error("Unlock your TON wallet first. Nothing was sent.");
+  const note = input.note.trim().slice(0, 80) || null;
+  assertTgClaimStoreWritable(deps.store);
+  const seed = deps.seed ?? newTonClaimSeed();
+  const plan = planTonClaimFunding(seed, "testnet", input.amountNano, { from: sender });
+  // Legs first: refuse-until-pinned must not leave a junk pending record.
+  const legs = buildTonClaimFundingLegs(plan, { ...deps.pins, seed });
+  guardTonClaimFundingLegs(legs, plan, { ...deps.pins, seed });
+  const fragment = encodeTonClaimFragment({ network: "testnet", seed });
+  const url = buildTonClaimUrl(fragment);
+  const claimAddress = tonClaimAddress(seed, "testnet");
+  const secret = await deps.seal(fragment, claimAddress);
+  const record: TgClaimRecord = {
+    v: 1, id: claimAddress, network: "testnet", amountNano: input.amountNano.toString(),
+    handle: handle.handle, note, createdAt: Date.now(), claimAddress, senderAddress: sender,
+    funding: "pending", takenBack: false, secret,
+  };
+  creating = true;
+  const api = deps.api ?? tonClaimTestnetApi;
+  const sleep = deps.sleep ?? sleepReal;
+  const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
+  try {
+    // Pending BEFORE signing: a crash/ambiguous broadcast never loses the link.
+    addTgClaimLink(deps.store, record);
+    const state = (await api({ action: "state", address: sender })) as TonClaimState;
+    if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send. Nothing was sent.");
+    const balance = /^\d{1,40}$/.test(state.balanceNano) ? BigInt(state.balanceNano) : null;
+    if (balance === null || balance < plan.totalNano + 50_000_000n)
+      throw new Error(`Not enough testnet GRAM. You need about ${formatGram(plan.totalNano + 50_000_000n)} testnet GRAM (link + fee + network). Nothing was sent.`);
+    const validUntil = nowSeconds() + 120;
+    const signed = await deps.signFunding({ legs, seqno: state.seqno, validUntil, deploy: state.state !== "active" });
+    if (!sameTonAccount(signed.from, sender)) throw new Error("Wallet mismatch. Nothing was sent.");
+    let feeNano: bigint | null = null;
+    for (let attempt = 0; attempt < 3 && feeNano === null; attempt++) {
+      if (attempt) await sleep(1_100);
+      const fee = (await api({ action: "fee", address: sender, body: signed.estimateBody, initCode: signed.initCode, initData: signed.initData }).catch(() => null)) as { feeNano?: unknown } | null;
+      if (typeof fee?.feeNano === "string" && /^\d{1,40}$/.test(fee.feeNano)) feeNano = BigInt(fee.feeNano);
+    }
+    if (feeNano === null) throw new Error("Couldn't check the TON network fee, so nothing was sent. Try again in a minute.");
+    if (feeNano > 100_000_000n) throw new Error("The estimated network fee is unusually high, so nothing was sent.");
+    const broadcast = (await api({ action: "broadcast", boc: signed.boc }).catch(() => null)) as { outcome?: unknown } | null;
+    if (broadcast?.outcome === "not_sent") throw new Error("Too many TON requests right now. Nothing was sent — wait a minute, then try again.");
+    if (broadcast?.outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
+    const polls = Math.min(Math.max(deps.polls ?? 12, 1), 40);
+    for (let i = 0; i < polls; i++) {
+      if (i) await sleep(2_500);
+      const confirm = (await api({ action: "confirm", address: sender, baselineLt: state.lastLt }).catch(() => null)) as { txs?: TonLandedTx[] } | null;
+      const tx = confirm?.txs?.find((t) =>
+        /^\d+$/.test(t.lt) && BigInt(t.lt) > BigInt(state.lastLt || "0") && t.inBodyHash === signed.bodyHash &&
+        legs.every((leg) => t.outs.some((o) => tonAddressIdentity(o.destination) === tonAddressIdentity(leg.to) && o.valueNano === leg.valueNano.toString())));
+      if (tx) {
+        markTgFundingConfirmed(deps.store, record.id);
+        return { status: "confirmed", record: { ...record, funding: "confirmed" }, url, plan };
+      }
+    }
+    return { status: "unknown", record, url, plan };
+  } finally {
+    creating = false;
+  }
+}
+
+/** Copy text for the sealed DM. Warning word-for-word basic. */
+export function tgClaimDmText(amountNano: bigint, url: string): string {
+  return `I sent you ${formatGram(amountNano)} testnet GRAM on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
+}

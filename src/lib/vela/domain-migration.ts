@@ -73,6 +73,7 @@ const WALLET_KEYS = new Set([
   "solportal.mainnet.recovery-archive.v1",
   "solportal.mainnet.faceid-pending.v1",
   "solportal.claim-links.v1",
+  "solportal.tg-claim-links.v1",
   "solportal-devnet-key-v1",
   "vela-sandbox-v1",
 ]);
@@ -118,6 +119,7 @@ const HARMLESS_KEYS = new Set([
   "solportal-explore-banners-dismissed",
   "solportal-home-banners-dismissed",
   "solportal-telegram-ton-banners-dismissed",
+  "solportal.tg-claim-links.canary.v1",
 ]);
 
 /** Keys whose value is a JSON list: an exact "[]" is proven empty, anything else is not. */
@@ -126,6 +128,7 @@ const LIST_KEYS = new Set([
   "solportal.mainnet.wallets.v2",
   "solportal.mainnet.recovery-archive.v1",
   "solportal.claim-links.v1",
+  "solportal.tg-claim-links.v1",
   "solportal.mainnet.backup-pending.v1",
   "solportal.mainnet.addressbook.v1",
   "solportal.ton.contacts.v1",

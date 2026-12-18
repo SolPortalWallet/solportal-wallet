@@ -59,6 +59,7 @@ import {
   sealedSignTonJetton,
   sealedSignTonProof,
   sealedTonConnectAccount,
+  sealedSignTonClaimFunding,
   sealedSignTonTransfer,
   disableTelegramFaceId,
   enableTelegramFaceId,
@@ -76,7 +77,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -840,6 +841,14 @@ export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonT
   if (!mk || !sealed) throw new Error("Unlock your wallet first. Nothing was sent.");
   const signed = await sealedSignTonTransfer(mk, sealed, args);
   if (getSession()?.publicKey.toBase58() !== active.address) throw new Error("The wallet changed while signing. Nothing was sent.");
+  return signed;
+}
+
+/** Sign GRAM claim funding (testnet only) for the unlocked phrase wallet. Same gates as native TON. */
+export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignTonClaimFunding(mk, sealed, args);
+  stillActive(address);
   return signed;
 }
 

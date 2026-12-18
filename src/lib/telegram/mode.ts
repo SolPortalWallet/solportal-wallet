@@ -101,6 +101,8 @@ export type Visibility = {
   jettonCheck: boolean;
   /** Local-only TON contacts in Telegram More. */
   tonContacts: boolean;
+  /** GRAM claim links sender (testnet only, slice 3). Telegram only. */
+  tonClaimGram: boolean;
   /** Read-only TON NFTs/Collectibles and Gift Check: Telegram More, secondary on web. */
   tonNfts: boolean;
   /** Read-only TON X-ray entry: Telegram More, secondary Tools for TON on web. */
@@ -145,6 +147,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
       survivalRadar: true,
       jettonCheck: true,
       tonContacts: false,
+      tonClaimGram: false,
       tonNfts: true,
       tonXray: true,
       solanaStake: true,
@@ -174,6 +177,7 @@ export function telegramVisibility(telegram: boolean): Visibility {
     survivalRadar: true,
     jettonCheck: true,
     tonContacts: true,
+    tonClaimGram: true,
     tonNfts: true,
     tonXray: true,
     solanaStake: true,
@@ -202,11 +206,11 @@ export function visibleTab(tab: Tab, telegram: boolean): Tab {
  * denylist, so a page added later (or a Playground, devnet or promo page reached by a stale route)
  * stays shut in Telegram until someone deliberately lets it in.
  */
-const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support", "ton-contacts"]);
+const TELEGRAM_ROUTES: ReadonlySet<MoreRoute> = new Set<MoreRoute>(["root", "assets", "solana-market", "mainnet", "incinerator", "stake", "security", "support", "ton-contacts", "tg-claim-gram"]);
 
 /** Pure rule: may this More page open in this mode? A refused one shows More's root instead. Outside Telegram everything opens except Assets and its Solana Market, which are Telegram's own section. */
 export function moreRouteAllowed(route: MoreRoute, telegram: boolean): boolean {
-  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets" && route !== "solana-market" && route !== "ton-contacts";
+  return telegram ? TELEGRAM_ROUTES.has(route) : route !== "assets" && route !== "solana-market" && route !== "ton-contacts" && route !== "tg-claim-gram";
 }
 
 /**

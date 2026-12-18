@@ -1,0 +1,256 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Telegram GRAM claim links, slice 3 sender (TESTNET only). Mirror of the
+ * Solana Sealed Dispatch: amount → Review exact → seal → 1 Copy link
+ * 2 Open their chat 3 Paste private DM. Receiver is slice 4.
+ * Bearer link never rendered; copy actions only. No share picker/startapp.
+ */
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Copy, RefreshCw } from "lucide-react";
+import { PageBar } from "@/components/vela/more-ui";
+import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { loadMainnet } from "@/lib/vela/mainnet-lazy";
+import {
+  TON_CLAIM_CAP_GRAM, TON_CLAIM_FEE_WALLET, TON_CLAIM_PRESETS_GRAM,
+  buildTonClaimUrl, decodeTonClaimFragment, newTonClaimSeed, planTonClaimFunding,
+} from "@/lib/vela/ton-claim-link";
+import { deriveTonClaimStatus, executeTonClaimSweep, tonClaimTestnetApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
+import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tonTestnetForm } from "@/lib/vela/ton-claim-sender";
+import {
+  TG_CLAIM_SAVED_DISCLOSURE, markTgTakenBack, readTgClaimState, type TgClaimRecord,
+} from "@/lib/vela/ton-claim-store";
+import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
+
+const panel = "rounded-card border-2 border-[#e0b86a]/55 bg-[linear-gradient(135deg,#1d1a14_0%,#15130f_55%,#262014_100%)] p-4";
+const inputCls = "mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-base";
+
+async function sealSecret(fragment: string, claimAddress: string) {
+  const m = await loadMainnet();
+  if (m.deviceSealReady()) return { kind: "sealed" as const, blob: await m.sealDeviceData(fragment) };
+  return { kind: "device" as const, blob: await sealClaimFragmentDevice(fragment, claimAddress) };
+}
+async function openSecret(rec: TgClaimRecord): Promise<string> {
+  if (rec.secret.kind === "device") return openClaimFragmentDevice(rec.secret.blob, rec.claimAddress);
+  const m = await loadMainnet();
+  if (!m.deviceSealReady()) throw new Error("Unlock SolPortal to open this link.");
+  return m.openDeviceData(rec.secret.blob);
+}
+async function copyText(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text);
+}
+
+type Status = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed";
+
+export default function TonClaimGramPage() {
+  const [sender, setSender] = useState<string | null>(null);
+  const [senderNote, setSenderNote] = useState("Reading your TON wallet…");
+  const [amount, setAmount] = useState("");
+  const [handle, setHandle] = useState("");
+  const [note, setNote] = useState("");
+  const [step, setStep] = useState<"send" | "review" | "sealed">("send");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [sealed, setSealed] = useState<{ url: string; amountNano: bigint; handle: string | null } | null>(null);
+  const [records, setRecords] = useState<TgClaimRecord[]>([]);
+  const [corrupt, setCorrupt] = useState(false);
+  const [statuses, setStatuses] = useState<Record<string, Status>>({});
+  const seedRef = useRef<Uint8Array | null>(null);
+
+  const refreshRecords = useCallback(() => {
+    const s = readTgClaimState(localStorage);
+    if (s.kind === "corrupt") { setCorrupt(true); setRecords([]); return; }
+    setCorrupt(false); setRecords(s.records);
+  }, []);
+
+  useEffect(() => {
+    refreshRecords();
+    void (async () => {
+      try {
+        const m = await loadMainnet();
+        const r = await m.getMultichainAddresses();
+        if (r.kind === "ok") { setSender(tonTestnetForm(r.addresses.ton)); setSenderNote(""); }
+        else setSenderNote(r.kind === "no-phrase" ? "TON needs a recovery-phrase wallet. This private-key wallet has no TON address." : "Unlock your wallet first, then come back here.");
+      } catch { setSenderNote("Unlock your wallet first, then come back here."); }
+    })();
+  }, [refreshRecords]);
+
+  const amountNano = parseGramAmount(amount);
+  const plan = (() => {
+    if (!amountNano || !sender) return null;
+    try { return planTonClaimFunding(seedRef.current ?? new Uint8Array(32), "testnet", amountNano, { from: sender }); }
+    catch { return null; }
+  })();
+
+  function toReview() {
+    setError(null);
+    if (!sender) return setError(senderNote || "Unlock your wallet first.");
+    if (!amountNano) return setError("Pick an amount first.");
+    try { planTonClaimFunding(new Uint8Array(32), "testnet", amountNano, { from: sender }); }
+    catch (e) { return setError(e instanceof Error ? e.message : "Pick an amount first."); }
+    seedRef.current = newTonClaimSeed();
+    setStep("review");
+  }
+
+  async function seal() {
+    if (!sender || !amountNano || busy) return;
+    setBusy(true); setError(null);
+    try {
+      const result = await createTgClaimLink(
+        { amountNano, handle, note, senderAddress: sender },
+        {
+          store: localStorage, seal: sealSecret, seed: seedRef.current ?? undefined,
+          signFunding: async (args) => (await loadMainnet()).signTonClaimFunding(args),
+        },
+      );
+      setSealed({ url: result.url, amountNano, handle: result.record.handle });
+      setNotice(result.status === "unknown" ? "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again." : null);
+      setStep("sealed"); refreshRecords();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Nothing was sent.");
+      refreshRecords();
+    } finally { setBusy(false); }
+  }
+
+  async function refreshStatuses() {
+    // Sequential, on tap only. A failed/429 read never fakes a status.
+    for (const rec of records) {
+      if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
+      try {
+        const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
+        const st = deriveTonClaimStatus(state);
+        const label: Status = st.kind === "waiting" ? "Waiting" : rec.funding === "confirmed" ? "Claimed" : "Pending";
+        setStatuses((s) => ({ ...s, [rec.id]: label }));
+      } catch { setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
+    }
+  }
+
+  async function copyAgain(rec: TgClaimRecord) {
+    setError(null);
+    try {
+      const fragment = await openSecret(rec);
+      if (!decodeTonClaimFragment(fragment)) throw new Error("This saved link could not be opened.");
+      await copyText(tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment)));
+      setNotice("Copied. Paste it in a private DM only.");
+    } catch (e) { setError(e instanceof Error ? e.message : "Copy failed."); }
+  }
+
+  async function takeBack(rec: TgClaimRecord) {
+    if (busy) return;
+    setBusy(true); setError(null);
+    try {
+      const secret = decodeTonClaimFragment(await openSecret(rec));
+      if (!secret || secret.network !== "testnet") throw new Error("This saved link could not be opened.");
+      const result = await executeTonClaimSweep({ seed: secret.seed, recipient: rec.senderAddress });
+      if (result.status === "confirmed") { markTgTakenBack(localStorage, rec.id); setNotice("Taken back. Testnet GRAM is back in your wallet."); }
+      else setNotice("Take-back sent, not confirmed yet. Tap Refresh status in a minute — don't tap take-back again.");
+      refreshRecords();
+    } catch (e) { setError(e instanceof Error ? e.message : "Nothing was sent."); }
+    finally { setBusy(false); }
+  }
+
+  return (
+    <>
+      <PageBar title="Claim GRAM" />
+      <div className="px-4 pb-10" data-testid="tg-claim-gram-page">
+        <div className={`${panel} mt-4`}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-extrabold">Seal GRAM in a link</h2>
+              <p className="mt-1 text-sm text-pretty text-muted">DM it to one person. They claim it to their wallet.</p>
+            </div>
+            <span className="shrink-0 rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-2.5 py-1 font-mono text-[10px] font-bold tracking-widest text-[#e0b86a]">TESTNET</span>
+          </div>
+          <ClaimEnvelope state={step === "sealed" ? "sealed" : "open"} className="mx-auto mt-2 w-full max-w-65" />
+          <p className="text-center text-xs text-muted">Testnet GRAM has no value. Mainnet is not open yet.</p>
+          {sender ? (
+            <p className="mt-3 text-xs break-all text-muted">Your testnet sender: <span className="font-mono">{sender}</span>{" "}
+              <button type="button" className="min-h-11 font-bold text-[#e0b86a] underline" onClick={() => void copyText(sender).then(() => setNotice("Testnet address copied. Get faucet GRAM to it."))}>Copy for faucet</button>
+            </p>
+          ) : <p className="mt-3 text-sm text-muted">{senderNote}</p>}
+        </div>
+
+        {step === "send" ? (
+          <div className={`${panel} mt-4`}>
+            <p className="text-xs font-bold tracking-wide text-muted uppercase">Amount · testnet GRAM</p>
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              {TON_CLAIM_PRESETS_GRAM.map((p) => (
+                <button key={p} type="button" onClick={() => setAmount(String(p))}
+                  className={`min-h-12 rounded-control border px-1 text-sm font-bold ${amount === String(p) ? "border-[#e0b86a] bg-[#e0b86a]/15 text-[#e0b86a]" : "border-line"}`}>{p} GRAM</button>
+              ))}
+            </div>
+            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-amount">Custom amount (0.1–24.95)</label>
+            <input id="tg-claim-amount" inputMode="decimal" autoComplete="off" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="1" className={inputCls} />
+            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-handle">Telegram @username (optional, label only)</label>
+            <input id="tg-claim-handle" autoComplete="off" autoCapitalize="none" spellCheck={false} value={handle} onChange={(e) => setHandle(e.target.value)} placeholder="@username" className={inputCls} />
+            <label className="mt-3 block text-xs font-bold text-muted" htmlFor="tg-claim-note">Note to yourself (optional, stays on this phone)</label>
+            <input id="tg-claim-note" autoComplete="off" maxLength={80} value={note} onChange={(e) => setNote(e.target.value)} className={inputCls} />
+            <p className="mt-3 text-xs text-pretty text-muted">Anyone with the link can claim it · {TON_CLAIM_CAP_GRAM} GRAM beta cap · 0.5% fee on top · Private DM only.</p>
+            <PrimaryButton className="mt-4 w-full" onClick={toReview}>Review</PrimaryButton>
+          </div>
+        ) : null}
+
+        {step === "review" && plan ? (
+          <div className={`${panel} mt-4`}>
+            <h3 className="text-base font-extrabold">Before you seal</h3>
+            <dl className="mt-3 space-y-2 text-sm">
+              <div className="flex justify-between gap-3"><dt className="text-muted">They claim</dt><dd className="font-bold">{formatGram(plan.amountNano)} testnet GRAM</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">Claim reserve (network fee)</dt><dd>{formatGram(plan.feeReserveNano)} GRAM</dd></div>
+              <div className="flex justify-between gap-3"><dt className="text-muted">SolPortal fee 0.5% on top</dt><dd>{formatGram(plan.feeNano)} GRAM</dd></div>
+              <div className="flex justify-between gap-3 border-t border-line pt-2"><dt className="font-bold">You pay</dt><dd className="font-bold">{formatGram(plan.totalNano)} GRAM + network fee</dd></div>
+            </dl>
+            <p className="mt-3 text-sm text-pretty">Anyone with this link can claim it. The @username is only a label. Fee is kept if you take it back.</p>
+            <p className="mt-2 text-xs text-pretty text-muted">{TG_CLAIM_SAVED_DISCLOSURE}</p>
+            {!TON_CLAIM_FEE_WALLET ? <p className="mt-3 text-sm text-[#e0b86a]">Testnet sealing opens once the fee wallet is pinned. Nothing can be sent yet.</p> : null}
+            <PrimaryButton className="mt-4 w-full" disabled={busy || !TON_CLAIM_FEE_WALLET} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it"}</PrimaryButton>
+            <GhostButton className="mt-2 w-full" disabled={busy} onClick={() => setStep("send")}>Back</GhostButton>
+          </div>
+        ) : null}
+
+        {step === "sealed" && sealed ? (
+          <div className={`${panel} mt-4`}>
+            <h3 className="text-base font-extrabold">{formatGram(sealed.amountNano)} testnet GRAM sealed{sealed.handle ? ` for ${sealed.handle}` : ""}</h3>
+            <ol className="mt-3 space-y-2 text-sm">
+              <li><strong>1</strong> Copy the DM message</li>
+              <li><strong>2</strong> Open their chat{sealed.handle ? ` (${sealed.handle})` : ""}</li>
+              <li><strong>3</strong> Paste in a private DM</li>
+            </ol>
+            <PrimaryButton className="mt-4 w-full" onClick={() => void copyText(tgClaimDmText(sealed.amountNano, sealed.url)).then(() => setNotice("Copied. Paste it in a private DM only.")).catch(() => setError("Copy failed. Try again."))}>
+              <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
+            </PrimaryButton>
+            <GhostButton className="mt-2 w-full" onClick={() => { setStep("send"); setSealed(null); seedRef.current = null; }}>Make another</GhostButton>
+          </div>
+        ) : null}
+
+        {error ? <p className="mt-3 text-sm text-danger" role="alert">{error}</p> : null}
+        {notice ? <p className="mt-3 text-sm text-[#e0b86a]">{notice}</p> : null}
+
+        <div className={`${panel} mt-4`}>
+          <div className="flex items-center justify-between gap-3">
+            <h3 className="text-base font-extrabold">Your Dispatches</h3>
+            <button type="button" className="flex min-h-11 items-center gap-1 text-sm font-bold text-[#e0b86a]" onClick={() => void refreshStatuses()}>
+              <RefreshCw className="size-4" aria-hidden /> Refresh status
+            </button>
+          </div>
+          {corrupt ? <p className="mt-2 text-sm text-danger">Saved GRAM claim links in this Telegram could not be read. They were left exactly as they are.</p>
+          : !records.length ? <p className="mt-2 text-sm text-muted">No GRAM dispatches yet.</p>
+          : (
+            <ul className="mt-2 divide-y divide-line">
+              {records.map((rec) => (
+                <li key={rec.id} className="py-3">
+                  <p className="text-sm font-bold">{formatGram(BigInt(rec.amountNano))} testnet GRAM{rec.handle ? ` · ${rec.handle}` : ""}</p>
+                  <p className="mt-0.5 text-xs text-muted">{statuses[rec.id] ?? (rec.takenBack ? "Taken back" : rec.funding === "pending" ? "Pending" : "Waiting")} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    <GhostButton className="min-h-11 px-3 text-sm" onClick={() => void copyAgain(rec)}>Copy DM again</GhostButton>
+                    {!rec.takenBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back</GhostButton> : null}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

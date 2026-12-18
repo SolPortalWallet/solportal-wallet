@@ -1,0 +1,143 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tonTestnetForm } from "./ton-claim-sender.ts";
+import { assertTgClaimStoreWritable, checkTgHandle, readTgClaimState, TG_CLAIM_LINKS_KEY } from "./ton-claim-store.ts";
+import { tonClaimAddress } from "./ton-claim-link.ts";
+import { signTonClaimFundingWithKey } from "./mainnet-multichain.ts";
+
+const FEE = tonClaimAddress(new Uint8Array(32).fill(7), "testnet");
+function memStore(initial: Record<string, string> = {}) {
+  const map = new Map(Object.entries(initial));
+  return {
+    map,
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  };
+}
+const seal = async () => ({ kind: "device" as const, blob: { iv: "aXY=", ct: "Y3Q=" } });
+const sender = tonClaimAddress(new Uint8Array(32).fill(9), "testnet");
+
+describe("tg claim sender pure", () => {
+  it("parses/formats GRAM exact, refuses excess precision", () => {
+    assert.equal(parseGramAmount("1.5"), 1_500_000_000n);
+    assert.equal(parseGramAmount("0.000000001"), 1n);
+    assert.equal(parseGramAmount("1.0000000001"), null);
+    assert.equal(parseGramAmount("-1"), null);
+    assert.equal(formatGram(1_500_000_000n), "1.5");
+    assert.match(tgClaimDmText(1_000_000_000n, "https://x/claim-ton#t1tAAA"), /anyone with this link can claim it/);
+  });
+  it("handle label validated, reserved refused", () => {
+    assert.deepEqual(checkTgHandle("@valid_name"), { ok: true, handle: "@valid_name" });
+    assert.equal(checkTgHandle("@telegram").ok, false);
+    assert.equal(checkTgHandle("@ab").ok, false);
+    assert.deepEqual(checkTgHandle(""), { ok: true, handle: null });
+  });
+  it("testnet form flips flag, same account", () => {
+    const t = tonTestnetForm(sender);
+    assert.equal(t, sender);
+  });
+});
+
+describe("tg claim store", () => {
+  it("canary refuses silent-drop storage", () => {
+    const drop = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
+    assert.throws(() => assertTgClaimStoreWritable(drop), /can't save/);
+  });
+  it("corrupt preserved, reads corrupt", () => {
+    const s = memStore({ [TG_CLAIM_LINKS_KEY]: "{nope" });
+    assert.equal(readTgClaimState(s).kind, "corrupt");
+    assert.throws(() => assertTgClaimStoreWritable(s), /could not be read/);
+    assert.equal(s.map.get(TG_CLAIM_LINKS_KEY), "{nope");
+  });
+});
+
+describe("createTgClaimLink", () => {
+  const base = { amountNano: 1_000_000_000n, handle: "@friend_name", note: "", senderAddress: sender };
+  it("fee unpinned refuses before pending record (no junk)", async () => {
+    const store = memStore();
+    await assert.rejects(createTgClaimLink(base, {
+      store, seal, seed: new Uint8Array(32).fill(3),
+      signFunding: async () => { throw new Error("must not sign"); },
+    }), /fee wallet not pinned/);
+    assert.equal(readTgClaimState(store).kind, "empty");
+  });
+  it("pending before signing, confirmed marks funding, legs exact in confirm", async () => {
+    const store = memStore();
+    let pendingAtSign = false;
+    const api = async (body: Record<string, unknown>) => {
+      if (body.action === "state") return { state: "active", balanceNano: "5000000000", lastLt: "10", seqno: 4, syncUtime: null };
+      if (body.action === "fee") return { feeNano: "10000000" };
+      if (body.action === "broadcast") return { outcome: "accepted" };
+      if (body.action === "confirm") return { txs: [{ lt: "11", hash: "h", inBodyHash: "bh", outs: [
+        { destination: tonClaimAddress(new Uint8Array(32).fill(3), "testnet"), valueNano: "1050000000" },
+        { destination: FEE, valueNano: "5000000" },
+      ] }] };
+      throw new Error("bad action");
+    };
+    const r = await createTgClaimLink(base, {
+      store, seal, api, seed: new Uint8Array(32).fill(3), pins: { feeWallet: FEE }, sleep: async () => {},
+      signFunding: async (args) => {
+        const s = readTgClaimState(store);
+        pendingAtSign = s.kind !== "corrupt" && s.records[0]?.funding === "pending";
+        assert.equal(args.legs.length, 2);
+        assert.equal(args.legs[0]!.valueNano, 1_050_000_000n);
+        return { boc: "b", estimateBody: "e", bodyHash: "bh", initCode: null, initData: null, from: sender };
+      },
+    });
+    assert.equal(pendingAtSign, true);
+    assert.equal(r.status, "confirmed");
+    assert.match(r.url, /^https:\/\/app\.solportalwallet\.com\/claim-ton#t1t/);
+    const s = readTgClaimState(store);
+    assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "confirmed");
+  });
+  it("ambiguous broadcast stays pending unknown, never resent", async () => {
+    const store = memStore();
+    let broadcasts = 0;
+    const api = async (body: Record<string, unknown>) => {
+      if (body.action === "state") return { state: "active", balanceNano: "5000000000", lastLt: "10", seqno: 4, syncUtime: null };
+      if (body.action === "fee") return { feeNano: "10000000" };
+      if (body.action === "broadcast") { broadcasts++; return { outcome: "unknown" }; }
+      return { txs: [] };
+    };
+    const r = await createTgClaimLink(base, {
+      store, seal, api, seed: new Uint8Array(32).fill(4), pins: { feeWallet: FEE }, sleep: async () => {}, polls: 2,
+      signFunding: async () => ({ boc: "b", estimateBody: "e", bodyHash: "bh", initCode: null, initData: null, from: sender }),
+    });
+    assert.equal(r.status, "unknown");
+    assert.equal(broadcasts, 1);
+    const s = readTgClaimState(store);
+    assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "pending");
+  });
+  it("over-cap and min refused", async () => {
+    const store = memStore();
+    await assert.rejects(createTgClaimLink({ ...base, amountNano: 25_000_000_000n }, {
+      store, seal, pins: { feeWallet: FEE }, signFunding: async () => { throw new Error("no"); },
+    }), /beta limit/);
+    await assert.rejects(createTgClaimLink({ ...base, amountNano: 50_000_000n }, {
+      store, seal, pins: { feeWallet: FEE }, signFunding: async () => { throw new Error("no"); },
+    }), /start at 0.1/);
+  });
+});
+
+describe("funding signer", () => {
+  const key = new Uint8Array(32).fill(11);
+  const dest = tonClaimAddress(new Uint8Array(32).fill(3), "testnet");
+  it("signs 2 testnet legs, from is testnet form", async () => {
+    const signed = await signTonClaimFundingWithKey(key, {
+      legs: [{ to: dest, valueNano: 1_050_000_000n, bounce: false }, { to: FEE, valueNano: 5_000_000n, bounce: false }],
+      seqno: 0, validUntil: Math.floor(Date.now() / 1000) + 120, deploy: true,
+    });
+    assert.ok(signed.boc.length > 10);
+    assert.notEqual(signed.from, dest);
+  });
+  it("refuses mainnet leg, bounce, over-cap total, 1 leg", async () => {
+    const soon = Math.floor(Date.now() / 1000) + 120;
+    const mainDest = tonClaimAddress(new Uint8Array(32).fill(3), "mainnet");
+    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: mainDest, valueNano: 1n, bounce: false }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /testnet-only/);
+    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 1n, bounce: true }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /changed since review/);
+    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 26_000_000_000n, bounce: false }, { to: FEE, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /beta limit/);
+    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [{ to: dest, valueNano: 1n, bounce: false }], seqno: 0, validUntil: soon, deploy: false }), /changed since review/);
+  });
+});

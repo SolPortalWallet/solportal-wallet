@@ -1,0 +1,149 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * "My GRAM dispatches": sender's Telegram claim links, this device only.
+ * Testnet only in slice 3. Secret always sealed (vault or device key), never
+ * plain, never Telegram CloudStorage. Corrupt top level preserved verbatim;
+ * invalid entries preserved undisplayed (same rule as claim-store.ts).
+ */
+import { parseTonFriendlyAddress } from "./ton-address-codec.ts";
+import { TON_CLAIM_CAP_NANO, TON_CLAIM_MIN_AMOUNT_NANO } from "./ton-claim-link.ts";
+
+export const TG_CLAIM_LINKS_KEY = "solportal.tg-claim-links.v1";
+export const TG_CLAIM_CANARY_KEY = "solportal.tg-claim-links.canary.v1";
+export const TG_CLAIM_STORE_CORRUPT_MESSAGE =
+  "Saved GRAM claim links in this Telegram could not be read, so nothing was changed. The saved data was left exactly as it is.";
+export const TG_CLAIM_SAVED_DISCLOSURE =
+  "Saved only in this Telegram on this phone. Lose this phone or clear Telegram and take-back is gone — the link still works for whoever holds it.";
+
+export type TgSealedBlob = { iv: string; ct: string };
+export type TgClaimSecret = { kind: "sealed"; blob: TgSealedBlob } | { kind: "device"; blob: TgSealedBlob };
+
+export type TgClaimRecord = {
+  v: 1;
+  id: string;
+  network: "testnet";
+  amountNano: string;
+  handle: string | null;
+  note: string | null;
+  createdAt: number;
+  claimAddress: string;
+  /** Review-snapshot sender (testnet form). Take-back sweeps only here. */
+  senderAddress: string;
+  funding: "pending" | "confirmed";
+  takenBack: boolean;
+  secret: TgClaimSecret;
+};
+
+type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+const RESERVED_HANDLES = new Set(["telegram", "wallet", "support", "admin", "solportalwallet", "solportal", "ton", "gram"]);
+
+/** Telegram username label: validated or blocked, label only, never a recipient lock. */
+export function checkTgHandle(value: string): { ok: true; handle: string | null } | { ok: false; error: string } {
+  const v = value.trim().replace(/^@/, "");
+  if (!v) return { ok: true, handle: null };
+  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(v)) return { ok: false, error: "Telegram usernames are 5–32 letters, numbers or underscores, starting with a letter." };
+  if (RESERVED_HANDLES.has(v.toLowerCase())) return { ok: false, error: "That name looks official. Use their real @username, or leave it blank." };
+  return { ok: true, handle: `@${v}` };
+}
+
+function isRecord(x: unknown): x is Record<string, unknown> {
+  return typeof x === "object" && x !== null && !Array.isArray(x);
+}
+function testnetAddress(x: unknown): x is string {
+  if (typeof x !== "string") return false;
+  const p = parseTonFriendlyAddress(x);
+  return Boolean(p && p.testOnly && !p.bounceable && p.address === x);
+}
+function validSecret(s: unknown): s is TgClaimSecret {
+  if (!isRecord(s) || (s.kind !== "sealed" && s.kind !== "device") || !isRecord(s.blob)) return false;
+  const { iv, ct } = s.blob;
+  return typeof iv === "string" && iv.length > 0 && iv.length <= 128 && BASE64.test(iv) &&
+    typeof ct === "string" && ct.length > 0 && ct.length <= 512 && BASE64.test(ct);
+}
+export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
+  if (!isRecord(x) || x.v !== 1 || x.network !== "testnet") return false;
+  if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
+  if (typeof x.amountNano !== "string" || !/^\d{1,20}$/.test(x.amountNano)) return false;
+  const amount = BigInt(x.amountNano);
+  if (amount < TON_CLAIM_MIN_AMOUNT_NANO || amount > TON_CLAIM_CAP_NANO) return false;
+  if (x.handle !== null && (typeof x.handle !== "string" || !checkTgHandle(x.handle).ok || checkTgHandle(x.handle as string).ok === false)) return false;
+  if (typeof x.handle === "string") { const c = checkTgHandle(x.handle); if (!c.ok || c.handle !== x.handle) return false; }
+  if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;
+  if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
+  if (!testnetAddress(x.claimAddress) || !testnetAddress(x.senderAddress)) return false;
+  if (x.funding !== "pending" && x.funding !== "confirmed") return false;
+  if (typeof x.takenBack !== "boolean") return false;
+  return validSecret(x.secret);
+}
+
+type Raw = { kind: "empty" | "ok"; entries: unknown[] } | { kind: "corrupt" };
+function readRaw(store: KV): Raw {
+  let raw: string | null;
+  try { raw = store.getItem(TG_CLAIM_LINKS_KEY); } catch { return { kind: "corrupt" }; }
+  if (!raw) return { kind: "empty", entries: [] };
+  let list: unknown;
+  try { list = JSON.parse(raw); } catch { return { kind: "corrupt" }; }
+  if (!Array.isArray(list)) return { kind: "corrupt" };
+  return list.length ? { kind: "ok", entries: list } : { kind: "empty", entries: [] };
+}
+export function readTgClaimState(store: KV): { kind: "empty" | "ok"; records: TgClaimRecord[] } | { kind: "corrupt" } {
+  const raw = readRaw(store);
+  if (raw.kind === "corrupt") return raw;
+  const seen = new Set<string>();
+  const records: TgClaimRecord[] = [];
+  for (const e of raw.entries) {
+    if (!validTgClaimRecord(e) || seen.has(e.id)) continue;
+    seen.add(e.id);
+    records.push(e);
+  }
+  return { kind: raw.kind, records };
+}
+
+/**
+ * Writability canary before money moves: write a probe, read it back exact,
+ * remove it. Telegram webview storage partitions can silently drop writes;
+ * a failed canary refuses creation instead of funding an unsaved link.
+ */
+export function assertTgClaimStoreWritable(store: KV): void {
+  if (readRaw(store).kind === "corrupt") throw new Error(TG_CLAIM_STORE_CORRUPT_MESSAGE);
+  const probe = `canary-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  try {
+    store.setItem(TG_CLAIM_CANARY_KEY, probe);
+    if (store.getItem(TG_CLAIM_CANARY_KEY) !== probe) throw new Error("mismatch");
+    store.removeItem(TG_CLAIM_CANARY_KEY);
+  } catch {
+    try { store.removeItem(TG_CLAIM_CANARY_KEY); } catch { /* probe only */ }
+    throw new Error("This Telegram can't save the claim link on this phone, so nothing was sent. Open SolPortal in Telegram and try again.");
+  }
+}
+
+function write(store: KV, entries: unknown[]): void {
+  const text = JSON.stringify(entries);
+  store.setItem(TG_CLAIM_LINKS_KEY, text);
+  let back: string | null;
+  try { back = store.getItem(TG_CLAIM_LINKS_KEY); } catch { back = null; }
+  if (back !== text) throw new Error("Saved GRAM claim links could not be verified on this phone, so the change was not trusted.");
+}
+function writable(store: KV): unknown[] {
+  const raw = readRaw(store);
+  if (raw.kind === "corrupt") throw new Error(TG_CLAIM_STORE_CORRUPT_MESSAGE);
+  return raw.entries;
+}
+function trustedIndex(entries: unknown[], id: string): number {
+  return entries.findIndex((e) => validTgClaimRecord(e) && e.id === id);
+}
+export function addTgClaimLink(store: KV, rec: TgClaimRecord): void {
+  if (!validTgClaimRecord(rec)) throw new Error("This GRAM claim link record could not be saved.");
+  const entries = writable(store);
+  const at = trustedIndex(entries, rec.id);
+  write(store, [rec, ...entries.filter((_, i) => i !== at)]);
+}
+function update(store: KV, id: string, patch: Partial<TgClaimRecord>): void {
+  const entries = writable(store);
+  const at = trustedIndex(entries, id);
+  if (at < 0) return;
+  write(store, entries.map((e, i) => (i === at ? { ...(e as TgClaimRecord), ...patch } : e)));
+}
+export function markTgFundingConfirmed(store: KV, id: string): void { update(store, id, { funding: "confirmed" }); }
+export function markTgTakenBack(store: KV, id: string): void { update(store, id, { takenBack: true }); }
