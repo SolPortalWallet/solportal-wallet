@@ -19,8 +19,8 @@
  * transaction is confirmed.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
-import { Copy, Link2, RefreshCw, Send, Share2, Undo2 } from "lucide-react";
+import { PublicKey, TransactionMessage, VersionedTransaction, type Connection, type Keypair } from "@solana/web3.js";
+import { ChevronRight, Copy, ExternalLink, Link2, RefreshCw, Send, Share2, Undo2, X } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
 import { GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedInsetTray, } from "@/components/vela/ui";
 import { MainnetUnlock } from "@/components/vela/mainnet-ui";
@@ -72,6 +72,7 @@ import {
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, claimRequestPostOnXUrl, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
 import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
+import { claimProofText, classifyClaimTxs, solscanTxUrl, type ClaimAccountTx } from "@/lib/vela/claim-proof";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useTelegramMode } from "@/lib/telegram/mode";
@@ -412,6 +413,9 @@ function ClaimLinksSender() {
   const [made, setMade] = useState<Made | null>(null);
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
+  const [detail, setDetail] = useState<ClaimLinkRecord | null>(null);
+  const [proof, setProof] = useState<{ kind: "loading" } | { kind: "ready"; funding: string | null; sweep: string | null } | { kind: "error" }>({ kind: "loading" });
+  const detailSeq = useRef(0);
   const [storeCorrupt, setStoreCorrupt] = useState(false);
   const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
   // Per-link check counter: only the newest check of a link may write its row (a check started
@@ -633,7 +637,7 @@ function ClaimLinksSender() {
       // Only a confirmed funding marks the record confirmed; a send error above stays pending,
       // because landing can be ambiguous. A failed mark never hides the link just made.
       try {
-        markFundingConfirmed(localStorage, rec.id);
+        markFundingConfirmed(localStorage, rec.id, signature);
       } catch {
         /* the record stays pending; its row re-reads the chain */
       }
@@ -693,7 +697,7 @@ function ClaimLinksSender() {
         sig = await conn.sendRawTransaction(prepared.raw, { skipPreflight: false, maxRetries: 3 });
         await (await devnetLib()).confirmDevnet(sig);
       }
-      markTakenBack(localStorage, r.id);
+      markTakenBack(localStorage, r.id, sig);
       loadLinks();
       setToast("Taken back to your wallet");
       void sig;
@@ -701,6 +705,56 @@ function ClaimLinksSender() {
       setToast(await mainnetErrText(e));
     } finally {
       setBusy(null);
+    }
+  }
+
+  /**
+   * Detail sheet proof: saved signatures first; older records look the claim account's
+   * transactions up on-chain (public address only, secret never leaves the device) and
+   * classify them in claim-proof.ts before anything is labelled funding or claim.
+   */
+  async function openDetail(r: ClaimLinkRecord) {
+    const seq = ++detailSeq.current;
+    setDetail(r);
+    const stored = { funding: r.fundingSignature ?? null, sweep: r.sweepSignature ?? null };
+    const swept = r.takenBack || status[r.id]?.kind === "empty";
+    if (stored.funding && (stored.sweep || !swept)) {
+      setProof({ kind: "ready", ...stored });
+      return;
+    }
+    setProof({ kind: "loading" });
+    try {
+      const conn = await connFor(r.network);
+      const sigs = await conn.getSignaturesForAddress(new PublicKey(r.claimAddress), { limit: 10 }, "confirmed");
+      const oldestFirst = [...sigs].reverse();
+      const txs: ClaimAccountTx[] = await Promise.all(
+        oldestFirst.map(async (info) => {
+          const base: ClaimAccountTx = { signature: info.signature, failed: info.err != null, claimSigned: false, preLamports: null, postLamports: null };
+          if (base.failed) return base;
+          const landed = await conn.getTransaction(info.signature, { commitment: "confirmed", maxSupportedTransactionVersion: 0 }).catch(() => null);
+          if (!landed?.meta) return { ...base, failed: true };
+          const message = landed.transaction.message;
+          const keys = [
+            ...message.staticAccountKeys.map((k) => k.toBase58()),
+            ...(landed.meta.loadedAddresses?.writable.map((k) => k.toBase58()) ?? []),
+            ...(landed.meta.loadedAddresses?.readonly.map((k) => k.toBase58()) ?? []),
+          ];
+          const at = keys.indexOf(r.claimAddress);
+          if (at < 0) return { ...base, failed: true };
+          return {
+            ...base,
+            failed: landed.meta.err != null,
+            claimSigned: at < message.header.numRequiredSignatures,
+            preLamports: landed.meta.preBalances[at] ?? null,
+            postLamports: landed.meta.postBalances[at] ?? null,
+          };
+        }),
+      );
+      if (detailSeq.current !== seq) return;
+      const found = classifyClaimTxs(txs);
+      setProof({ kind: "ready", funding: stored.funding ?? found.funding, sweep: stored.sweep ?? found.sweep });
+    } catch {
+      if (detailSeq.current === seq) setProof({ kind: "error" });
     }
   }
 
@@ -1203,7 +1257,13 @@ function ClaimLinksSender() {
                 const actions = claimRowActions(s);
                 const reminder = claimTakeBackReminder(r.createdAt, Date.now(), s?.kind === "unclaimed");
                 return (
-                  <li key={r.id} className="flex items-center gap-3 border-b border-line/70 px-3.5 py-3 last:border-b-0">
+                  <li key={r.id} className="flex items-center gap-1 border-b border-line/70 px-3.5 py-2 last:border-b-0">
+                    <button
+                      type="button"
+                      aria-label={`Details and proof for ${r.amount} ${r.token}, ${label}`}
+                      className="flex min-h-11 min-w-0 flex-1 items-center gap-3 text-left"
+                      onClick={() => void openDetail(r)}
+                    >
                     <Link2 className="size-5 shrink-0 text-muted" aria-hidden />
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-medium">
@@ -1217,6 +1277,8 @@ function ClaimLinksSender() {
                       </span>
                       {reminder ? <span className="mt-0.5 block text-xs font-medium text-[#e0b86a]">{reminder}</span> : null}
                     </span>
+                    <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden />
+                    </button>
                     {actions.retry ? (
                       <button
                         type="button"
@@ -1251,6 +1313,80 @@ function ClaimLinksSender() {
         </section>) : null}
         {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
+
+      {detail ? (
+        <div className="fixed inset-0 z-50 flex items-end bg-black/60" role="dialog" aria-modal="true" aria-label="Dispatch details and proof" onClick={() => setDetail(null)}>
+          <div className={`${engravedGoldCard} max-h-[88dvh] w-full overflow-y-auto rounded-b-none p-5 pb-[max(env(safe-area-inset-bottom),1.25rem)]`} onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="font-mono text-[11px] tracking-[0.18em] text-[#e0b86a] uppercase">Dispatch proof</p>
+                <p className="mt-1 text-xl font-semibold" style={SERIF}>{detail.amount} {detail.token}</p>
+                <p className="mt-0.5 text-sm text-muted">
+                  {detail.takenBack ? "RECALLED · " : ""}{claimRowLabel(status[detail.id], detail.takenBack)}
+                  {detail.network === "devnet" ? " · devnet" : " · mainnet beta"}
+                </p>
+                {detail.handle ? <p className="mt-0.5 truncate text-sm text-muted">Labelled for {detail.handle}</p> : null}
+                {detail.note ? <p className="mt-0.5 truncate text-sm text-muted">{detail.note}</p> : null}
+                <p className="mt-0.5 text-xs text-muted">Made {new Date(detail.createdAt).toLocaleString()}</p>
+              </div>
+              <button type="button" aria-label="Close details" className="-m-1 grid size-11 shrink-0 place-items-center text-muted" onClick={() => setDetail(null)}>
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            {proof.kind === "loading" ? <p className="mt-4 text-sm text-muted" aria-live="polite">Finding transactions…</p> : null}
+            {proof.kind === "error" ? <p className="mt-4 text-sm text-danger">Couldn&apos;t load transactions. Check your connection and tap the row again.</p> : null}
+            {proof.kind === "ready" ? (
+              <div className="mt-4 space-y-3">
+                {([
+                  { label: "Sealed (funding) transaction", sig: proof.funding, missing: "Sealed transaction not found yet." },
+                  {
+                    label: detail.takenBack ? "Taken-back transaction" : "Claim transaction",
+                    sig: proof.sweep,
+                    missing: detail.takenBack || status[detail.id]?.kind === "empty" ? "Claim transaction not found yet." : "Not claimed yet.",
+                  },
+                ] as const).map((row) => {
+                  const url = solscanTxUrl(detail.network, row.sig);
+                  return (
+                    <div key={row.label} className={`${engravedInsetTray} p-3`}>
+                      <p className="text-xs font-medium tracking-wide text-muted uppercase">{row.label}</p>
+                      {url ? (
+                        <div className="mt-2 flex gap-2">
+                          <a href={url} target="_blank" rel="noreferrer" className="flex h-11 flex-1 items-center justify-center gap-1.5 rounded-control border border-[#e0b86a]/70 text-sm font-semibold text-[#e0b86a]">
+                            View on Solscan <ExternalLink className="size-4" aria-hidden />
+                          </a>
+                          <button type="button" className="flex h-11 items-center gap-1.5 rounded-control border border-line px-3 text-sm" onClick={() => void copy(url, "Solscan link", "Solscan link copied")}>
+                            <Copy className="size-4" aria-hidden /> Copy link
+                          </button>
+                        </div>
+                      ) : (
+                        <p className="mt-1 text-sm text-muted">{row.missing}</p>
+                      )}
+                    </div>
+                  );
+                })}
+                {(() => {
+                  const text = claimProofText({
+                    amount: detail.amount,
+                    token: detail.token,
+                    network: detail.network,
+                    statusLabel: detail.takenBack ? "Taken back" : status[detail.id]?.kind === "empty" ? "Claimed" : status[detail.id]?.kind === "unclaimed" ? "Waiting to be claimed" : "Sealed",
+                    handle: detail.handle,
+                    fundingSignature: proof.funding,
+                    sweepSignature: proof.sweep,
+                    sweepLabel: detail.takenBack ? "Taken-back transaction" : "Claim transaction",
+                  });
+                  return text ? (
+                    <button type="button" className={stampedPrimary} onClick={() => void copy(text, "Proof", "Proof copied")}>
+                      <Copy className="mr-2 size-4" aria-hidden /> Copy proof
+                    </button>
+                  ) : null;
+                })()}
+                <p className="text-center text-xs text-muted">Proof shows the money moved. The label is not identity proof — anyone holding the private link could claim it.</p>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
       {fallbackUi}
     </div>
   );
