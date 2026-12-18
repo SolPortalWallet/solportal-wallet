@@ -176,11 +176,11 @@ describe("TON claim sweep builder", () => {
     const s = await buildTonClaimSweep(base);
     assert.equal(s.from, "0QA6xoMpJbMNH28q2WDOqbbKK1AIMQrUOHMmwSvPDOgx3K2k");
     assert.equal(s.to, recip);
-    assert.equal(s.bodyHash, "28eb60ec0e945bcc72e8013c36e2bdd0b0d272a5a7cd21a41bdb8874c9372de8");
-    assert.ok(s.boc.startsWith("te6cckECFwEAA6gAA+OIAHWNBlJLZho+3lWywZ1TbZRWoBBiFahw5k2CV54Z0GO4EZZtFqSbvSUcM9i/92iPxlzm8IIU5zPBLHUB3CV0s640NbcV2UeSzpIGOS4hz+je1E5gbiCNWuhDUYYPkaCy5qCFNTRjLWk6TwAAAAAAFBABFRYBFP8A9KQT9LzyyAsCAgEgAxACAUgEBwLm0AHQ0wMhcbCSXwTgItdJwSCSXwTgAtMfIYIQcGx1Z70ighBkc3RyvbCSXwXgA/pAMCD6RAHIygfL/8nQ7UTQgQFA1yH0BDBcgQEI9ApvoTGzkl8H4AXTP8glghBwbHVnupI4MOMNA4IQZHN0crqSXwbjDQUGAHgB+gD0BDD4J28iMFAKoSG+8uBQghBwbHVngx6xcIAYUATLBSbPFlj6Ahn0AMtpF8sfUmDLPyDJgED7AAYAilAEgQEI9Fkw7UTQgQFA1yDIAc8W9ADJ7VQBcrCOI4IQZHN0coMesXCAGFAFywVQA88WI/oCE8tqyx/LP8mAQPsAkl8D4gIBIAgPAgEgCQ4CAVgKCwA9sp37UTQgQFA1yH0BDACyMoHy//J0AGBAQj0Cm+hMYAIBIAwNABmtznaiaEAga5Drhf/AABmvHfaiaEAQa5DrhY/AABG4yX7UTQ1wsfgAWb0kK29qJoQICga5D6AhhHDUCAhHpJN9KZEM5pA+n/mDeBKAG3gQFImHFZ8xhAT48oMI1xgg0x/TH9MfAvgju/Jk7UTQ0x/TH9P/9ATRUUO68qFRUbryogX5AVQQZPkQ8qP4ACSkyMsfUkDLH1Iwy/9SEPQAye1U+A8B0wchwACfbFGTINdKltMH1AL7AOgw4CHAAeMAIcAC4wABwAORMOMNA6TIyx8Syx/L/xESExQAbtIH+gDU1CL5AAXIygcVy//J0Hd0gBjIywXLAiLPFlAF+gIUy2sSzMzJc/sAyEAUgQEI9FHypwIAcIEBCNcY+gDTP8hUIEeBAQj0UfKnghBub3RlcHSAGMjLBcsCUAbPFlAE+gIUy2oSyx/LP8lz+wACAGyBAQjXGPoA0z8wUiSBAQj0WfKnghBkc3RycHSAGMjLBcsCUAXPFlAD+gITy2rLHxLLP8lz+wAACvQAye1UAFEAAAAAKamjGXm1Vi6P5lT5QHixEuipi6eQH4U65pW+1+DjkQutBJZkQABgQgB0tTqkZH5IcmIDB7YZiMXNcUjLYfa9OpVqQhzFfjH3vQAAAAAAAAAAAAAAAAAAYB5Elg=="));
+    assert.equal(s.bodyHash, "f7b567ffb261fa0b1569fbd99da1afc88a01b9ff63d060231ef49e1b917b4a9a");
+    assert.ok(s.boc.startsWith("te6cckECFwEAA6gAA+OIAHWNBlJLZho+3lWywZ1TbZRWoBBiFahw5k2CV54Z0GO4EY9JsUiItH5TbLNuUPn0oZiIHDzUeBEXXJkF71hNfHesTj62tb7SFlcQ"));
   });
 
-  it("decodes as deploy+sweep: external, StateInit, mode 160, bounce=false, valid signature", async () => {
+  it("decodes as deploy+sweep: external, StateInit, mode 128 no-destroy, bounce=false, valid signature", async () => {
     const ton = await import("@ton/core");
     const s = await buildTonClaimSweep(base);
     const msg = ton.loadMessage(ton.Cell.fromBoc(Buffer.from(s.boc, "base64"))[0]!.beginParse());
@@ -194,7 +194,7 @@ describe("TON claim sweep builder", () => {
     assert.equal(body.loadUint(32), NOW + 120);
     assert.equal(body.loadUint(32), 0); // seqno
     assert.equal(body.loadUint(8), 0); // opcode
-    assert.equal(body.loadUint(8), 160); // 128 carry-all + 32 destroy
+    assert.equal(body.loadUint(8), 128); // carry-all, NO +32 destroy: seqno stays advanced, sweep cannot replay
     const internal = ton.loadMessageRelaxed(body.loadRef().beginParse());
     assert.equal(internal.info.type, "internal");
     if (internal.info.type === "internal") {
@@ -209,7 +209,7 @@ describe("TON claim sweep builder", () => {
       .storeUint(NOW + 120, 32)
       .storeUint(0, 32)
       .storeUint(0, 8)
-      .storeUint(160, 8)
+      .storeUint(128, 8)
       .storeRef(ton.beginCell().store(ton.storeMessageRelaxed(internal)))
       .endCell();
     assert.ok(ed25519.verify(Uint8Array.from(signature), rebuilt.hash(), ed25519.getPublicKey(SEED)));
@@ -413,7 +413,7 @@ describe("TON claim sweep BoC guard", () => {
     await assert.rejects(guardTonClaimSweepBoc(s.estimateBody, expected), /changed since review/);
   });
 
-  it("refuses mode +2, bounce=true, nonzero value and tampered signature mutations", async () => {
+  it("refuses destroy mode 160, mode +2, bounce=true, nonzero value and tampered signature mutations", async () => {
     const ton = await import("@ton/core");
     const pub = ed25519.getPublicKey(SEED);
     const mutate = async (mode: number, bounce: boolean, value: bigint, signSeed = SEED) => {
@@ -436,10 +436,12 @@ describe("TON claim sweep BoC guard", () => {
         .toBoc()
         .toString("base64");
     };
-    await guardTonClaimSweepBoc(await mutate(160, false, 0n), expected);
-    await assert.rejects(guardTonClaimSweepBoc(await mutate(162, false, 0n), expected), /changed since review/);
-    await assert.rejects(guardTonClaimSweepBoc(await mutate(160, true, 0n), expected), /changed since review/);
-    await assert.rejects(guardTonClaimSweepBoc(await mutate(160, false, 1n), expected), /changed since review/);
-    await assert.rejects(guardTonClaimSweepBoc(await mutate(160, false, 0n, RECIP_SEED), expected), /changed since review/);
+    await guardTonClaimSweepBoc(await mutate(128, false, 0n), expected);
+    // +32 destroy would reset seqno to 0 and reopen in-window replay: refused even correctly signed.
+    await assert.rejects(guardTonClaimSweepBoc(await mutate(160, false, 0n), expected), /changed since review/);
+    await assert.rejects(guardTonClaimSweepBoc(await mutate(130, false, 0n), expected), /changed since review/);
+    await assert.rejects(guardTonClaimSweepBoc(await mutate(128, true, 0n), expected), /changed since review/);
+    await assert.rejects(guardTonClaimSweepBoc(await mutate(128, false, 1n), expected), /changed since review/);
+    await assert.rejects(guardTonClaimSweepBoc(await mutate(128, false, 0n, RECIP_SEED), expected), /changed since review/);
   });
 });

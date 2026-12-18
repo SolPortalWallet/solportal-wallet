@@ -50,7 +50,7 @@ const result = (r: { json: unknown } | null): Record<string, unknown> | null => 
 };
 const nano = (v: unknown) => (typeof v === "string" && /^\d{1,40}$/.test(v) ? v : typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? String(v) : null);
 
-/** Raw account states kept distinct: nonexist is never-funded OR claimed-and-destroyed. */
+/** Raw account states kept distinct: nonexist is never-funded (sweeps no longer destroy). */
 export type TonClaimAccountState = "active" | "uninit" | "nonexist" | "frozen";
 function rawState(v: unknown): TonClaimAccountState | null {
   return v === "active" || v === "uninit" || v === "nonexist" || v === "frozen" ? v : v === "uninitialized" ? "uninit" : null;
