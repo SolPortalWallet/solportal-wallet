@@ -20,9 +20,11 @@ const req = (body: unknown) => new Request("https://app.solportalwallet.com/api/
 });
 afterEach(() => setRateStore(null));
 
-function fake(over: { state?: string; balance?: string; status?: number; sendOk?: boolean } = {}) {
+function fake(over: { state?: string; balance?: string; status?: number; sendOk?: boolean; walletId?: number } = {}) {
   const urls: string[] = [];
-  const fetchFn = (async (url: string) => {
+  const headers: Record<string, string>[] = [];
+  const fetchFn = (async (url: string, init?: { headers?: Record<string, string> }) => {
+    headers.push(init?.headers ?? {});
     const u = String(url);
     urls.push(u);
     if (over.status) return new Response(JSON.stringify({ ok: false }), { status: over.status });
@@ -30,14 +32,14 @@ function fake(over: { state?: string; balance?: string; status?: number; sendOk?
     if (u.includes("getAddressInformation"))
       return json({ ok: true, result: { state: over.state ?? "uninit", balance: over.balance ?? "1050000000", last_transaction_id: { lt: "42" }, sync_utime: NOW } });
     if (u.includes("getWalletInformation"))
-      return json({ ok: true, result: { wallet: true, wallet_id: 698983193, wallet_type: "v4 r2", seqno: 2 } });
+      return json({ ok: true, result: { wallet: true, wallet_id: over.walletId ?? 698983193, wallet_type: "v4 r2", seqno: 2 } });
     if (u.includes("estimateFee"))
       return json({ ok: true, result: { source_fees: { in_fwd_fee: "1000000", storage_fee: "0", gas_fee: "3000000", fwd_fee: "1000000" } } });
     if (u.includes("sendBoc")) return json({ ok: over.sendOk ?? true, result: {} });
     if (u.includes("getTransactions")) return json({ ok: true, result: [] });
     return json({ ok: false });
   }) as unknown as typeof fetch;
-  return { urls, deps: { fetch: fetchFn, env: {}, sleep: async () => {} } };
+  return { urls, headers, deps: { fetch: fetchFn, env: {}, sleep: async () => {} } };
 }
 
 describe("ton-claim-testnet proxy", () => {
@@ -116,5 +118,34 @@ describe("ton-claim-testnet proxy", () => {
     assert.equal(j.windowComplete, false);
     const down = await handleTonClaimTestnet(req({ action: "state", address: ADDR }), fake({ status: 503 }).deps);
     assert.equal(down.status, 502);
+  });
+
+  it("mainnet key never sent to testnet host; testnet key sent exactly; pacing keys off testnet only", async () => {
+    setRateStore(new FakeRateStore());
+    // Only mainnet key in env: no X-API-Key upstream, read succeeds, pacing sleeps.
+    let sleeps = 0;
+    const f = fake({ state: "active" });
+    const res = await handleTonClaimTestnet(req({ action: "state", address: ADDR }),
+      { ...f.deps, env: { TONCENTER_API_KEY: "mainnet-key" }, sleep: async () => { sleeps++; } });
+    assert.equal(res.status, 200);
+    assert.ok(f.headers.every((h) => !("X-API-Key" in h)), "mainnet key leaked to testnet host");
+    assert.ok(sleeps >= 1, "anonymous pacing must sleep despite mainnet key present");
+    // Testnet key set: header carries exactly it, no pacing sleep.
+    sleeps = 0;
+    const g = fake({ state: "active" });
+    const res2 = await handleTonClaimTestnet(req({ action: "state", address: ADDR }),
+      { ...g.deps, env: { TONCENTER_API_KEY: "mainnet-key", TONCENTER_TESTNET_API_KEY: " testnet-key " }, sleep: async () => { sleeps++; } });
+    assert.equal(res2.status, 200);
+    assert.ok(g.headers.every((h) => h["X-API-Key"] === "testnet-key"));
+    assert.equal(sleeps, 0);
+  });
+
+  it("seqno accepts claim 193 and sender 194, refuses main/other wallet ids", async () => {
+    setRateStore(new FakeRateStore());
+    for (const [id, ok] of [[698983193, true], [698983194, true], [698983192, false], [698983191, false], [42, false]] as const) {
+      const res = await handleTonClaimTestnet(req({ action: "state", address: ADDR }), fake({ state: "active", walletId: id }).deps);
+      assert.equal(res.status, ok ? 200 : 502, `wallet_id ${id}`);
+      if (ok) assert.equal(((await res.json()) as { seqno?: number }).seqno, 2);
+    }
   });
 });
