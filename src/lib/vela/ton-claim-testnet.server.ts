@@ -16,7 +16,7 @@ import { TONCENTER_COST, toncenterBudgetOps } from "@/lib/upstream-budget.server
 import { pacedToncenterFetch } from "@/lib/toncenter-pacing.server";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { clientIp } from "@/lib/vela/xchain.server";
-import { parseTonFriendlyAddress, TON_CLAIM_SUBWALLET } from "@/lib/vela/ton-address-codec";
+import { parseTonFriendlyAddress, TON_CLAIM_SUBWALLET, TON_CLAIM_TESTNET_SENDER_SUBWALLET } from "@/lib/vela/ton-address-codec";
 import { broadcastOutcome, isUnsignedTonBody, parseLandedTxs } from "@/lib/vela/ton-send.server";
 import { TON_BROADCAST_NOT_SENT, TON_CONFIRM_LIMIT, tonWindowComplete } from "@/lib/vela/ton-send";
 
@@ -29,7 +29,9 @@ export type TonClaimTestnetDeps = { fetch?: typeof fetch; now?: number; env?: No
 
 async function testnet(deps: TonClaimTestnetDeps, path: string, body?: unknown): Promise<{ status: number; json: unknown } | null> {
   const f = deps.fetch ?? fetch;
-  const key = (deps.env ?? process.env).TONCENTER_API_KEY?.trim();
+  // Toncenter keys are per-network: the mainnet TONCENTER_API_KEY 403s here
+  // ("Network not allowed"). Testnet key only, never fall back; unset = anonymous 1 rps.
+  const key = (deps.env ?? process.env).TONCENTER_TESTNET_API_KEY?.trim();
   try {
     const res = await f(`https://testnet.toncenter.com/api/v2/${path}`, {
       method: body === undefined ? "GET" : "POST",
@@ -74,7 +76,9 @@ async function seqnoOf(deps: TonClaimTestnetDeps, address: string, state: TonCla
   if (state !== "active") return 0;
   const r = result(await testnet(deps, `getWalletInformation?address=${encodeURIComponent(address)}`));
   if (!r || r.wallet !== true) return null;
-  if (typeof r.wallet_id === "number" && r.wallet_id !== TON_CLAIM_SUBWALLET.testnet) return null;
+  // Claim account (193) and dedicated testnet sender (194) both read seqno here;
+  // mainnet claim (192), main wallet (191) and anything else refuse.
+  if (typeof r.wallet_id === "number" && r.wallet_id !== TON_CLAIM_SUBWALLET.testnet && r.wallet_id !== TON_CLAIM_TESTNET_SENDER_SUBWALLET) return null;
   if (typeof r.wallet_type === "string" && !/v4/i.test(r.wallet_type)) return null;
   return typeof r.seqno === "number" && Number.isSafeInteger(r.seqno) && r.seqno >= 0 ? r.seqno : null;
 }
@@ -181,7 +185,9 @@ export async function handleTonClaimTestnet(request: Request, deps: TonClaimTest
   const readDeps: TonClaimTestnetDeps = action === "state"
     ? {
         ...deps,
-        fetch: pacedToncenterFetch(deps, Date.now() + 24_000, {
+        // Pacing keys off the testnet key only: a mainnet key in env must not
+        // skip anonymous-tier spacing on the testnet host.
+        fetch: pacedToncenterFetch({ ...deps, env: { TONCENTER_API_KEY: (deps.env ?? process.env).TONCENTER_TESTNET_API_KEY } }, Date.now() + 24_000, {
           retries: 2,
           onRetry: async () => (await getRateStore().consume(Date.now(), toncenterBudgetOps("read", TONCENTER_COST.retry, process.env, ip))).ok,
         }),
