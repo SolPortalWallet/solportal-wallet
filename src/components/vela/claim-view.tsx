@@ -31,6 +31,8 @@ import { BrandBadge, GhostButton, engravedGhostButton, engravedGoldButton, engra
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
+import { useCopy } from "@/components/vela/copy-fallback";
+import { claimReturnSlipMessage } from "@/lib/vela/claim-presentation";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
@@ -82,18 +84,37 @@ function assertClaimTerms(network: ClaimNetwork): void {
 const stampedPrimary = `flex h-12 w-full items-center justify-center rounded-control px-4 text-base ${engravedGoldButton}`;
 
 /** Finished engraved state: one plain title, one next step, never a flat paragraph. */
-function ClaimState({ title, children, testId }: { title: string; children: ReactNode; testId?: string }) {
+function ClaimState({ title, children, testId, plate }: { title: string; children: ReactNode; testId?: string; plate?: "empty" | "recalled" | "undeliverable" }) {
   return (
     <section className={`${engravedGoldCard} mt-6 p-5`} data-testid={testId}>
+      {plate ? <ClaimEnvelope state={plate} className="mx-auto w-full max-w-[320px]" /> : null}
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <p className={engravedKicker}>Sealed claim link</p>
           <p className="mt-2 text-base font-semibold">{title}</p>
           <div className="mt-1 text-sm text-pretty text-muted">{children}</div>
         </div>
-        <ClaimArt />
+        {plate ? null : <ClaimArt />}
       </div>
     </section>
+  );
+}
+
+/** No dead end: ask again (Return Slip, secret-free), seal your own, or request. */
+function DeadEndDoors() {
+  const { copy, fallbackUi } = useCopy();
+  return (
+    <div className="mt-4">
+      <button type="button" className={stampedPrimary} data-testid="claim-ask-another"
+        onClick={() => void copy(claimReturnSlipMessage(), "Ask for another", "Copied — paste it back to the sender")}>
+        Ask for another
+      </button>
+      <div className="mt-2 grid grid-cols-2 gap-2">
+        <a href="/claim-links" className="flex h-11 items-center justify-center rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]">Seal your own</a>
+        <a href="/claim-links#request" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Request SOL</a>
+      </div>
+      {fallbackUi}
+    </div>
   );
 }
 
@@ -108,15 +129,6 @@ function EnvelopeHero({ stamp }: { stamp: string }) {
     <div className="relative mt-6" data-testid="claim-receiver-hero">
       <img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope sealed with a gold flame wax seal" className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]" draggable={false} />
       <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{stamp}</span>
-    </div>
-  );
-}
-
-function OwnCta() {
-  return (
-    <div className="mt-4 grid grid-cols-2 gap-2">
-      <a href="/claim-links" className="flex h-11 items-center justify-center rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]">Seal your own</a>
-      <a href="/claim-links" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Request SOL</a>
     </div>
   );
 }
@@ -294,7 +306,7 @@ export function ClaimView() {
   const net: ClaimNetwork = network ?? "devnet";
 
   return (
-    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }}>
+    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }} data-testid="claim-lifeboat">
       <BrandBadge label />
       <h1 className="mt-6 font-serif text-3xl font-semibold tracking-tight">{phase.kind === "empty" ? "This envelope is empty." : phase.kind === "invalid" ? "This link didn't arrive whole." : "Someone sealed SOL for you."}</h1>
       <p className="mt-1 text-sm text-muted">
@@ -305,14 +317,14 @@ export function ClaimView() {
       {phase.kind === "invalid" ? (
         <><EnvelopeHero stamp="UNDELIVERABLE" /><ClaimState title="This link is missing its claim code">
           <p>Ask the sender for the full link.</p>
-          <OwnCta />
+          <DeadEndDoors />
         </ClaimState></>
       ) : null}
       {phase.kind === "blocked" ? (
-        <ClaimState title="Not available here yet">{CLAIM_DEVNET_ONLY_MESSAGE} This link can&apos;t be claimed here yet.</ClaimState>
+        <ClaimState title="Not available here yet">{CLAIM_DEVNET_ONLY_MESSAGE} This link can&apos;t be claimed here yet.<DeadEndDoors /></ClaimState>
       ) : null}
       {phase.kind === "empty" ? (
-        <><EnvelopeHero stamp="NO LONGER SEALED" /><ClaimState title="Already claimed, or taken back">The sender took this back before it was claimed, or someone already opened it. Nothing is left in this envelope.<OwnCta /></ClaimState></>
+        <><EnvelopeHero stamp="EMPTY" /><ClaimState title="Already claimed, or taken back">The sender took this back before it was claimed, or someone already opened it. Nothing is left in this envelope.<DeadEndDoors /></ClaimState></>
       ) : null}
       {phase.kind === "dust" ? (
         <ClaimState title="Too little left to claim" testId="claim-dust">
@@ -493,15 +505,16 @@ export function ClaimView() {
           <a href={solscan(phase.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">
             View on Solscan
           </a>
-          <button type="button" className={`${stampedPrimary} mt-4`} onClick={() => window.location.assign("/")}>
+          <a href="/claim-links" className={`${stampedPrimary} mt-4`}>Send one back</a>
+          <button type="button" className="mt-2 flex h-11 w-full items-center justify-center rounded-control border border-line text-sm font-semibold" onClick={() => window.location.assign("/")}>
             Open SolPortal
           </button>
         </section>
       ) : null}
 
       <p className="mt-8 text-xs text-muted">
-        The link is the key: whoever has it can claim. SolPortal never sees it. <a href="/terms.html" className="underline">Terms</a> ·{" "}
-        <a href="/privacy.html" className="underline">Privacy</a>
+        {phase.kind === "ready" || phase.kind === "loading" || phase.kind === "error" ? "The link is the key: whoever has it can claim. SolPortal never sees it. " : "SolPortal never sees the link. "}
+        <a href="/terms.html" className="underline">Terms</a> · <a href="/privacy.html" className="underline">Privacy</a>
       </p>
     </main>
   );

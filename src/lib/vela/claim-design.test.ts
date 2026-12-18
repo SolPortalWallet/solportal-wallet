@@ -30,7 +30,7 @@ test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => 
   assert.match(page, /0\.5 SOL beta cap/);
   assert.match(page, /0\.5% fee on top/);
   assert.match(page, /CLAIM_ENVELOPE_DATA_URL/);
-  assert.match(page, /Before you sew\./);
+  assert.match(page, /Before you sew \{formatRaw\(review\.plan\.amountRaw/);
   assert.match(page, /SolPortal fee 0\.5%/);
   assert.match(page, /Fee kept if you take it back\./);
   assert.match(page, /Share the picture/);
@@ -64,7 +64,7 @@ test("legacy devnet rows and receiver links keep working", () => {
   // Receiver never defaults to a devnet label before the link is parsed (Joe screenshot 2026-12-18).
   assert.match(view, /useState<ClaimNetwork \| null>\(null\)/);
   assert.match(view, /Solana mainnet · real SOL · beta\./);
-  assert.match(view, /NO LONGER SEALED/);
+  assert.match(view, /stamp="EMPTY"/);
   assert.match(view, /Seal your own/);
   assert.match(view, /devnetWalletHint/);
 });
@@ -76,8 +76,9 @@ test("Copy DM message is clipboard-only, never rendered or shared", () => {
   );
   assert.match(page, /Copy DM message/);
   assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);
-  assert.match(page, /Send it in a private DM to one person\. Never post it publicly/);
-  assert.match(page, /Group DMs count as public to everyone in them\./);
+  assert.match(page, /Anyone with the link can claim it\. Private DM only/);
+  assert.match(page, /group DMs count as public\./);
+  assert.match(page, /Paste in a private DM/);
   assert.ok(!/twitter\.com\/intent|x\.com\/intent/.test(page), "no share intent");
   assert.match(page, /navigator\.share\(\{ files: \[file\] \}\)/, "share picture shares a file only");
   assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a link");
@@ -180,4 +181,31 @@ test("recipient no-wallet order: paste, create, then connect", () => {
   const connect = view.indexOf('(["SolPortal", "Phantom", "Solflare"] as const).map');
   assert.ok(paste > 0 && create > paste && connect > create, "paste first, create second, connect below");
   assert.match(view, /Wallet app not opening\? Copy your address and paste it here — no need to leave X\./);
+});
+
+test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat", () => {
+  const envelope = read("../../components/vela/claim-envelope.tsx");
+  const linksRoute = read("../../routes/claim-links.tsx");
+  // Plate family: empty + request-open exist; request has no wax, open seat un-pressed.
+  assert.match(envelope, /"empty" \| "request-open"/);
+  assert.match(envelope, /"EMPTY" : "UNDELIVERABLE"/);
+  assert.match(envelope, />REQUEST</);
+  assert.match(page, /state="request-open"/);
+  assert.ok(!/EnvelopePhoto amountLabel=\{req/.test(page), "request never shows the sealed photo");
+  // Payer headline = ask, no tabs/card on payer view.
+  assert.match(page, /claimAskHeadline\(requestFrom\.handle, requestFrom\.amount, requestFrom\.token\)/);
+  assert.match(page, /!\(requestFrom && tab === "send"\)/);
+  // Request buttons never grey out; a tap nudges instead.
+  assert.ok(!/[^a-]disabled=\{!reqUrl\}/.test(page));
+  assert.match(page, /Pick an amount first\./);
+  // Dead ends get doors; claimed sends one back; scary footer only while claimable.
+  assert.match(view, /data-testid="claim-ask-another"/);
+  assert.match(view, /Send one back/);
+  assert.match(view, /phase\.kind === "ready" \|\| phase\.kind === "loading"/);
+  // Lifeboat inline first paint on both routes; browser room named; copy preflight.
+  assert.match(view, /data-testid="claim-lifeboat"/);
+  assert.match(linksRoute, /data-testid="claim-links-lifeboat"/);
+  assert.match(page, /claimBrowserRoom\(navigator\.userAgent/);
+  assert.match(page, /data-testid="claim-copy-check"/);
+  assert.match(page, /SolPortal copy check/);
 });

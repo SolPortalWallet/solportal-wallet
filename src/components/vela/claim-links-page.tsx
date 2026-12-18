@@ -69,6 +69,7 @@ import {
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
 import { buildClaimRequestUrl, claimRequestMessage, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
+import { claimAskHeadline, claimBrowserRoom } from "@/lib/vela/claim-presentation";
 import { formatFollowers, normalizeXSearchQuery, type XUserSuggestion } from "@/lib/vela/x-user-search";
 import { privateImageSrc } from "@/lib/vela/private-image";
 import { useTelegramMode } from "@/lib/telegram/mode";
@@ -168,13 +169,13 @@ function ClaimHero({ token, amountLabel }: { token: ClaimToken; amountLabel: str
   return (
     <section className="pt-2" data-testid="claim-hero">
       <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
-      <h2 style={SERIF} className="mt-3 text-center text-[40px] leading-[1.08] font-normal text-balance text-[#f3ead8]">
+      <h2 style={SERIF} className="mt-2 text-center text-[34px] leading-[1.08] font-normal text-balance text-[#f3ead8]">
         Seal <em className="text-[#e0b86a]">{token}</em> in a link.
       </h2>
       <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-muted">
         DM it to one person. Anyone with the link can claim it.
       </p>
-      <EnvelopePhoto amountLabel={amountLabel} className="mx-auto mt-1 w-full max-w-[352px]" />
+      <EnvelopePhoto amountLabel={amountLabel} className="mx-auto mt-1 w-full max-w-[248px]" />
     </section>
   );
 }
@@ -387,6 +388,8 @@ function ClaimLinksSender() {
   const [reqAmount, setReqAmount] = useState("");
   const [reqHandle, setReqHandle] = useState("");
   const [reqNote, setReqNote] = useState("");
+  const [reqNudge, setReqNudge] = useState(false);
+  const [copyChecked, setCopyChecked] = useState<null | boolean>(null);
   const [token, setToken] = useState<ClaimToken>("SOL");
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
@@ -427,7 +430,8 @@ function ClaimLinksSender() {
       if (live) setDevnetKp(d.loadKeypair());
     });
     loadLinks();
-    const decoded = decodeClaimRequestHash(window.location.hash);
+    if (window.location.hash === "#request") setTab("request");
+    const decoded = window.location.hash === "#request" ? { kind: "none" as const } : decodeClaimRequestHash(window.location.hash);
     if (decoded.kind === "ok") {
       setRequestFrom(decoded.request);
       setToken(decoded.request.token);
@@ -692,11 +696,12 @@ function ClaimLinksSender() {
     catch (e) { setError(e instanceof Error ? `${e.message} If no wallet opens here, open this page in Safari or Chrome.` : "Couldn't connect that wallet."); }
     finally { setConnecting(null); }
   }
+  const browserRoom = typeof navigator !== "undefined" ? claimBrowserRoom(navigator.userAgent, Boolean((window as { Telegram?: unknown }).Telegram)) : "this browser";
   const externalConnect = (
     <section className="mt-2" data-testid="claim-connect-wallet">
       <LedgerRule left="Fund it from" />
       <p className="mt-3 text-sm text-pretty text-muted">Seal it from a wallet you already have.</p>
-      <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in this browser.</p>
+      <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p>
       {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
         detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
           <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
@@ -717,8 +722,8 @@ function ClaimLinksSender() {
     <div className="pb-10">
       <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
-        {!review && !made && tab === "send" ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
-        {!review && !made ? (
+        {!review && !made && tab === "send" && !requestFrom ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
+        {!review && !made && !(requestFrom && tab === "send") ? (
           <div className="mx-auto mt-1 grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Send or request">
             {(["send", "request"] as const).map((t) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
@@ -734,7 +739,7 @@ function ClaimLinksSender() {
               <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
               <h2 style={SERIF} className="mt-3 text-center text-[36px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em> by DM.</h2>
               <p className="mx-auto mt-2 max-w-72 text-center text-sm text-muted">Share the request. They seal it and DM the claim link back. No address either way.</p>
-              <EnvelopePhoto amountLabel={req ? `${req.amount} ${req.token}` : null} className="mx-auto mt-1 w-full max-w-[352px]" />
+              <div className="relative mx-auto mt-1 w-full max-w-[300px]"><ClaimEnvelope state="request-open" className="w-full" />{req ? <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{req.amount} {req.token}</span> : null}</div>
               <LedgerRule left="Amount" right={<span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Request token">
                 {(["SOL", "USDC"] as const).map((t) => (
                   <button key={t} type="button" role="radio" aria-checked={reqToken === t} onClick={() => { setReqToken(t); setReqAmount(""); }}
@@ -742,26 +747,26 @@ function ClaimLinksSender() {
                 ))}</span>} />
               <div className="mt-3 grid grid-cols-4 gap-2" aria-label={`${reqToken} request presets`}>
                 {claimPresets(reqToken).map((preset) => (
-                  <button key={preset.label} type="button" aria-pressed={reqAmount === preset.value} onClick={() => setReqAmount(preset.value)}
+                  <button key={preset.label} type="button" aria-pressed={reqAmount === preset.value} onClick={() => { setReqAmount(preset.value); setReqNudge(false); }}
                     className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === preset.value ? engravedGoldButton : engravedGhostButton}`}>{preset.label}</button>
                 ))}
               </div>
               <label className="mt-3 block text-xs text-muted" htmlFor="request-amount">Or custom amount ({reqToken})</label>
               <input id="request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
-                onChange={(e) => setReqAmount(e.target.value.replace(",", "."))} placeholder="0.00"
+                onChange={(e) => { setReqAmount(e.target.value.replace(",", ".")); setReqNudge(false); }} placeholder="0.00"
                 className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
               <XHandleSearchField id="request-handle" label="Search X name — your handle (optional, shows on the request; search sends what you type to X)"
                 value={reqHandle} onChange={setReqHandle} placeholder="@you" />
               <label className="mt-3 block text-xs text-muted" htmlFor="request-note">Note (optional, plain words, no links)</label>
               <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
                 placeholder="Bar tab" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
-              {reqAmount && !req ? <p className="mt-2 text-xs text-danger">Check the amount (0.5 SOL beta cap), handle and note.</p> : null}
-              <button type="button" disabled={!reqUrl} className={`${stampedPrimary} mt-4 ${!reqUrl ? "grayscale opacity-40 saturate-0" : ""}`}
-                onClick={() => reqUrl && void copy(reqUrl, "Your request link", "Request link copied")}>
+              {(reqAmount && !req) || reqNudge ? <p className="mt-2 text-xs text-danger">{reqAmount ? "Check the amount (0.5 SOL beta cap), handle and note." : "Pick an amount first."}</p> : null}
+              <button type="button" aria-disabled={!reqUrl} className={`${stampedPrimary} mt-4`}
+                onClick={() => { if (!reqUrl) return setReqNudge(true); setReqNudge(false); void copy(reqUrl, "Your request link", "Request link copied"); }}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy request link
               </button>
-              <button type="button" disabled={!req || !reqUrl} className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd] ${!req ? "grayscale opacity-40 saturate-0" : ""}`}
-                onClick={() => req && reqUrl && void copy(claimRequestMessage(req, reqUrl), "Your request message", "Message copied")}>
+              <button type="button" aria-disabled={!req || !reqUrl} className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                onClick={() => { if (!req || !reqUrl) return setReqNudge(true); setReqNudge(false); void copy(claimRequestMessage(req, reqUrl), "Your request message", "Message copied"); }}>
                 <Copy className="mr-2 size-4" aria-hidden /> Copy request message
               </button>
               <p className="mt-3 text-center text-xs text-pretty text-muted">Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it.</p>
@@ -769,10 +774,14 @@ function ClaimLinksSender() {
           );
         })() : null}
         {requestFrom && tab === "send" && !review && !made ? (
-          <div className={`${engravedGoldCard} mt-4 p-4`} data-testid="claim-request-from">
-            <p className="text-sm font-semibold">{requestFrom.handle ?? "Someone"} asks for {requestFrom.amount} {requestFrom.token}{requestFrom.note ? ` — ${requestFrom.note}` : ""}</p>
-            <p className="mt-1 text-sm text-pretty text-muted">The handle isn't verified — anyone can make a request link. Match it against who actually messaged you. Seal it below, then DM the claim link back to them yourself. Nothing sends on its own.</p>
-          </div>
+          <section className="pt-2 text-center" data-testid="claim-request-from">
+            <p className="font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Open request</p>
+            <h2 style={SERIF} className="mt-3 text-[36px] leading-[1.1] font-normal text-balance text-[#f3ead8]">{claimAskHeadline(requestFrom.handle, requestFrom.amount, requestFrom.token)}</h2>
+            {requestFrom.note ? <p className="mt-2 text-sm text-pretty text-muted">“{requestFrom.note}”</p> : null}
+            <ClaimEnvelope state="request-open" className="mx-auto mt-1 w-full max-w-[300px]" />
+            <p className="mx-auto max-w-80 text-sm text-pretty text-muted">Handle isn't verified — match it to who messaged you. Seal it below, DM the claim link back yourself. Nothing sends on its own.</p>
+            <button type="button" className="mt-2 text-sm text-accent underline" onClick={() => setTab("request")}>Make your own request instead</button>
+          </section>
         ) : null}
 
         {storeCorrupt ? (
@@ -802,38 +811,44 @@ function ClaimLinksSender() {
               <span>Solana mainnet · beta{made.handle ? ` · for ${made.handle}` : ""}</span>
               <span>Waiting</span>
             </div>
-            <p className="mt-3 text-sm text-pretty text-muted">
-              Anyone with this link can claim it, so it is never shown on screen. Copy it and send it in a private message to{" "}
-              {made.handle ?? "the person you mean"}.
-            </p>
-            <div className="mt-4">
-              <button type="button" className={stampedPrimary} onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
-                <Copy className="mr-2 size-4" aria-hidden /> Copy link
-              </button>
-              <button
-                type="button"
-                className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
-                onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
-              >
-                <Copy className="mr-2 size-4" aria-hidden /> Copy DM message
-              </button>
-              {xProfileUrl(made.handle) ? (
-                <a
-                  href={xProfileUrl(made.handle)!}
-                  target="_blank"
-                  rel="noreferrer"
-                  className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+            <ol className="mt-4 space-y-2">
+              <li className="flex items-center gap-3">
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">1</span>
+                <button
+                  type="button"
+                  className={`${stampedPrimary} flex-1`}
+                  onClick={() => void copy(claimCopyMessage(made.amount, made.token, made.url), "Your claim message", "Message copied", { sensitive: true })}
                 >
-                  Open {made.handle} on X
-                </a>
+                  <Copy className="mr-2 size-4" aria-hidden /> Copy DM message
+                </button>
+              </li>
+              {xProfileUrl(made.handle) ? (
+                <li className="flex items-center gap-3">
+                  <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">2</span>
+                  <a
+                    href={xProfileUrl(made.handle)!}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={`${stampedPrimary} flex-1 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd]`}
+                  >
+                    Open {made.handle} on X
+                  </a>
+                </li>
               ) : null}
-              <p className="mt-2 text-xs text-pretty text-muted">Copy the message and open their X. Send it in a private DM to one person. Never post it publicly — anyone with the link can claim it. Group DMs count as public to everyone in them.</p>
-            </div>
+              <li className="flex items-center gap-3">
+                <span aria-hidden className="grid size-8 shrink-0 place-items-center rounded-full border border-[#e0b86a]/70 font-mono text-sm font-bold text-[#e0b86a]">{made.handle ? 3 : 2}</span>
+                <p className="flex-1 text-base font-semibold text-[#f3ead8]">Paste in a private DM{made.handle ? ` to ${made.handle}` : ""}</p>
+              </li>
+            </ol>
+            <p className="mt-3 text-center text-xs text-pretty text-muted">Anyone with the link can claim it. Private DM only — group DMs count as public.</p>
+            <button type="button" className="mt-2 block w-full text-center text-sm text-accent underline" onClick={() => void copy(made.url, "Your claim link", "Claim link copied", { sensitive: true })}>
+              Copy link only
+            </button>
             <div className="mt-5 border-t border-line/60 pt-4">
               <button type="button" className="flex h-11 w-full items-center justify-center rounded-control border border-line text-sm text-muted" onClick={() => void sharePicture()}>
                 <Share2 className="mr-2 size-4" aria-hidden /> Share the picture
               </button>
-              <p className="mt-2 text-center text-xs text-muted">Safe to post. The link stays private.</p>
+              <p className="mt-2 text-center text-xs text-muted">Public picture — safe to post. The private link above stays in one DM.</p>
             </div>
             <a href={explorer(made.network, made.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-xs text-accent underline">
               View the funding transaction
@@ -860,8 +875,8 @@ function ClaimLinksSender() {
           </div>
         ) : review ? (
           <section className="pt-2">
-            <EnvelopePhoto amountLabel={`${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token}`} className="mx-auto w-full max-w-[300px] opacity-90" />
-            <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Before you sew.</h2>
+            <ClaimEnvelope state="open" className="mx-auto w-full max-w-[240px]" />
+            <h2 style={SERIF} className="mt-1 text-[32px] font-normal text-[#f3ead8]">Before you sew {formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token} shut.</h2>
             <dl className="mt-3 space-y-2 border-t border-[#e0b86a]/25 pt-3 text-sm">
               <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{external && !keypair ? `${external.name} · ` : "SolPortal wallet · "}{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
@@ -895,11 +910,14 @@ function ClaimLinksSender() {
                 </>
               ) : null}
             </dl>
-            {review.handle ? (
-              <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">For {review.handle} — check spelling. Anyone with the link can claim.</p>
-            ) : null}
-            <p className="mt-2 text-xs text-muted">Fee kept if you take it back.</p>
-            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in this browser.</p> : null}
+            <p className="mt-3 text-sm text-pretty text-[#f3e3bd]">{review.handle ? `For ${review.handle} — check spelling. ` : ""}Anyone with the link can claim it. Fee kept if you take it back.</p>
+            <button type="button" className="mt-3 text-sm text-accent underline" data-testid="claim-copy-check"
+              onClick={() => void copy("SolPortal copy check", "Copy check").then((ok) => setCopyChecked(ok))}>
+              Test copy in {browserRoom}
+            </button>
+            {copyChecked === true ? <p className="mt-1 text-xs text-muted">Copy works here — the sealed link will copy after you sew.</p> : null}
+            {copyChecked === false ? <p className="mt-1 text-xs text-danger">Copy is blocked here. Open this page in Safari or Chrome before sealing, so the link is not trapped.</p> : null}
+            {external && !keypair ? <p className="mt-1 text-xs text-pretty text-muted">Saved copy and take-back live only in {browserRoom}. Open this page in the same browser to take a link back.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             {busy === "send" ? <p className="mt-2 text-sm text-muted">Confirm in your wallet. Nothing is sealed until you approve.</p> : null}
             <button
@@ -911,7 +929,7 @@ function ClaimLinksSender() {
             >
               {busy === "send" ? "Sewing…" : !review.sim.ok ? (review.sim.funds ? "Add SOL to continue" : "Create link unavailable") : `Sew ${formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} ${review.plan.token} shut`}
             </button>
-            <Honesty />
+            <p className="mt-3 text-center text-xs text-muted">0.5 SOL beta cap · Private DM only.</p>
             <GhostButton type="button" plain className="mt-2" onClick={reset} disabled={busy !== null}>
               Back
             </GhostButton>
