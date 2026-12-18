@@ -32,7 +32,7 @@ function text(value: string, o: { x?: number; right?: number; cy: number; size: 
 }
 const svgUri = (svg: string) => `data:image/svg+xml;base64,${Buffer.from(svg).toString("base64")}`;
 
-function card(o: { address: string | null; date?: string | null; mark: string; under: string | null; title: string; findings: string; findingsColor: string; counts: string; checks: ReturnType<typeof cardModel>["checks"] }): El {
+function card(o: { address: string | null; date?: string | null; mark: string; under: string | null; title: string; findings: string; findingsColor: string; counts: string; checks: ReturnType<typeof cardModel>["checks"]; pills?: string[] }): El {
   const m = DRAGON_MEDAL;
   const titleSize = o.title.length <= 14 ? 58 : o.title.length <= 22 ? 48 : 42;
   return h("div", { style: { position: "relative", width: OG_W, height: OG_H, display: "flex", background: "#090705" } },
@@ -49,7 +49,10 @@ function card(o: { address: string | null; date?: string | null; mark: string; u
     o.under ? text(o.under, { x: m.cx - 60, cy: m.cy + DRAGON_SCORE_DY, size: 23, weight: 700, color: CARD_GOLD, width: 120, center: true }) : null,
     text(o.title, { x: DRAGON_COPY_X, cy: 422, size: titleSize, weight: 700, color: "#f6e7c4", width: 860 }),
     text(o.findings, { x: DRAGON_COPY_X, cy: 474, size: 32, weight: 600, color: o.findingsColor, width: 860 }),
-    text(o.counts, { x: DRAGON_COPY_X, cy: 510, size: 25, weight: 500, color: CARD_MUTED, width: 860 }),
+    o.pills
+      ? h("div", { style: { position: "absolute", left: DRAGON_COPY_X, top: 492, height: 36, display: "flex", gap: 12 } },
+          o.pills.map((pill) => h("div", { style: { height: 36, padding: "0 16px", display: "flex", alignItems: "center", borderRadius: 18, background: "rgba(224,184,106,0.08)", border: `2px solid ${CARD_GOLD}`, color: "#f6e7c4", fontFamily: SANS, fontSize: 22, fontWeight: 600 } }, pill)))
+      : text(o.counts, { x: DRAGON_COPY_X, cy: 510, size: 25, weight: 500, color: CARD_MUTED, width: 860 }),
     text(CARD_DISCLAIMER, { x: DRAGON_COPY_X, cy: 544, size: 22, weight: 400, color: CARD_MUTED }),
     text(XRAY_SITE_URL, { right: 46, cy: 544, size: 23, weight: 500, color: CARD_GOLD, font: MONO }),
   );
@@ -64,7 +67,7 @@ export function gradeCardElement(s: XrayShareSummary): El {
 export function fallbackCardElement(): El {
   return card({ address: null, mark: "?", under: null, title: "X-ray any Solana wallet",
     findings: "Delegates · spam tokens · wasted rent", findingsColor: CARD_MUTED,
-    counts: "No wallet connect", checks: [] });
+    counts: "", checks: [], pills: ["Read-only", "No signing", "No connect"] });
 }
 
 let fontCache: Array<{ name: string; data: ArrayBuffer; weight: 400 | 500 | 600 | 700; style: "normal" }> | null = null;

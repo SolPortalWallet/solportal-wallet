@@ -37,6 +37,18 @@ describe("password field: one component, passwords only", () => {
     assert.equal(ext.join("").match(/<PasswordField/g)?.length, 4);
     assert.equal(web.join("").match(/autoComplete="(?:new|current)-password"/g)?.length, 13, "no autoComplete dropped");
     assert.match(web[1]!, /ref=\{passwordRef\}/, "unlock focus ref still wired");
+    // iOS Keychain pairing (Joe 2026-12-18): a lone password field reads as sign-up
+    // and iOS offers "Use Strong Password?" instead of filling the saved password.
+    // Every web password group carries the fixed non-secret username half, and every
+    // field is named. Unlock/current stays current-password; create/change new stays new.
+    for (const src of web) assert.match(src, /<PasswordUsername \/>/, "username pairing present");
+    assert.match(read(WEB), /name="username"[\s\S]*autoComplete="username"[\s\S]*value="solportal-wallet"/);
+    assert.equal(web.join("").match(/name="(?:password|current-password|new-password|confirm-password)"/g)?.length, 12, "every web password field named except the knowledge-only reveal gate");
+    assert.equal(ext.join("").match(/autoComplete="(?:new|current)-password"/g)?.length, 4, "extension semantics pinned");
+    assert.match(web[1]!, /data-testid="unlock-turn-on-faceid"/, "locked card offers Face ID setup when not enrolled");
+    assert.match(web[1]!, /faceSetupCandidate = Boolean\(info\?\.keyring && !info\.faceId\) && !bio/, "setup only when web Face ID not enrolled, never in Telegram");
+    assert.match(web[1]!, /stage === "unlock" && faceSetupCandidate && face\?\.ok/, "setup button gated on stage + support");
+    assert.match(web[1]!, /requestFaceIdSetup\(\);[\s\S]*setMore\("mainnet"\)/, "setup tap navigates where the offer mounts");
   });
 
   it("both twins: hidden default, per-field, button eye, every re-hide, nothing logged or stored", () => {

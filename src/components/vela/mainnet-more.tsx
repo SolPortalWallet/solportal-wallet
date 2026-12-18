@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ExternalLink, FlaskConical, Globe, KeyRound, Layers, Lock, RefreshCw, ScanFace, ShieldAlert, ShieldCheck } from "lucide-react";
 import { formatAmt, formatUsd, formatWhen, shortAddr } from "@/lib/vela/format";
-import { CAP_LAMPORTS, formatSol, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
+import { CAP_LAMPORTS, formatSol, IDLE_LOCK_MIN, MAINNET_BETA_CAP_SOL, MAINNET_DAPP_CAP_SOL, MAINNET_SEND_CAP_SOL, MAINNET_SWAP_CAP_SOL, RENT_EXEMPT_MIN_LAMPORTS } from "@/lib/vela/mainnet-core";
 import { normalizeAmountInput, SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS, swapSolBudget, swapSolBudgetMessage } from "@/lib/vela/mainnet-swap";
 import type { PreparedSwap, SwapAccountState } from "@/lib/vela/mainnet-swap-client";
 import {
@@ -539,8 +539,6 @@ export function MainnetSitesPage() {
 }
 
 /* ---------------- Recovery & security ---------------- */
-
-const IDLE_LOCK_MIN = 15;
 
 export function MainnetSecurityPage() {
   const net = useWalletNetwork();

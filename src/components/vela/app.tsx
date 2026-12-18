@@ -96,6 +96,17 @@ export function VelaApp() {
   // iOS can leave the window scrolled after the keyboard closes, pushing the back bar under the status bar.
   useEffect(() => installShellScrollReset(), []);
 
+  // Hide the bottom nav while the iOS keyboard is open — otherwise it ghosts above the keys.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const check = () => setKeyboardOpen(vv.height < window.innerHeight * 0.75);
+    check();
+    vv.addEventListener("resize", check);
+    return () => vv.removeEventListener("resize", check);
+  }, []);
+
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 2400);
@@ -117,7 +128,7 @@ export function VelaApp() {
             <Onboarding />
           )}
         </div>
-        {inApp && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
+        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
         {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
         {!telegram || inApp ? <Sheets /> : null}
         <UpdateBar />

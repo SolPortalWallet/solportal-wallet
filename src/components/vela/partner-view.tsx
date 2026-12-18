@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Copy, ExternalLink, RefreshCw } from "lucide-react";
 import { openedInTelegram, telegramWebApp } from "@/lib/telegram/mini-app";
 import { PARTNER_LOGIN_KEY, loginFromLocation, telegramLoginUrl, type LoginPayload } from "@/lib/vela/partner-login";
-import type { MonthStats, PartnerStats } from "@/lib/vela/partner-stats";
+import { claimFeesLabel, type MonthStats, type PartnerStats } from "@/lib/vela/partner-stats";
 import { GhostButton } from "@/components/vela/ui";
 
 const GOLD = "#e0b86a";
@@ -177,6 +177,7 @@ function MonthCard({ title, m }: { title: string; m: MonthStats }) {
     ["Swaps completed", String(m.swapsCompleted)],
     ["Volume (completed)", usd(m.volumeUsd)],
     ["Est. earnings", usd(m.earningsUsd)],
+    ["Claim fees earned", claimFeesLabel(m)],
   ];
   return (
     <div className="rounded-card border border-line bg-surface p-4">

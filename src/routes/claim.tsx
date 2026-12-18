@@ -4,7 +4,7 @@ import { ClaimView } from "@/components/vela/claim-view";
 import { CLAIM_OG_PATH } from "@/lib/vela/claim-design";
 
 const TITLE = "Claim · SolPortal";
-const DESCRIPTION = "Open to claim SOL or USDC. Anyone with the link can claim it.";
+const DESCRIPTION = "Seal SOL in a link, DM it privately, they claim it. Anyone with the link can claim it, so private DM only. Beta cap 0.5 SOL.";
 
 export const Route = createFileRoute("/claim")({
   head: () => ({
@@ -16,14 +16,14 @@ export const Route = createFileRoute("/claim")({
       { name: "referrer", content: "no-referrer" },
       // Keep this route's generic card instead of the app-wide preview.
       { name: "share-card", content: "route" },
-      { property: "og:title", content: "You've got a SolPortal claim link" },
+      { property: "og:title", content: "Send SOL by DM" },
       { property: "og:description", content: DESCRIPTION },
       // One generic sealed-envelope card for every link: no amount, sender, handle or secret.
       { property: "og:image", content: `https://app.solportalwallet.com${CLAIM_OG_PATH}` },
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "SolPortal claim link" },
+      { property: "og:image:alt", content: "Seal SOL in a link. DM it to one person." },
       { name: "twitter:card", content: "summary_large_image" },
       { name: "twitter:image", content: `https://app.solportalwallet.com${CLAIM_OG_PATH}` },
     ],

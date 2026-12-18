@@ -66,6 +66,7 @@ import { Route as ApiTokenCheckRouteImport } from './routes/api/token-check'
 import { Route as ApiTokenLinksRouteImport } from './routes/api/token-links'
 import { Route as ApiTokenSearchRouteImport } from './routes/api/token-search'
 import { Route as ApiTonBalanceHistoryRouteImport } from './routes/api/ton-balance-history'
+import { Route as ApiTonClaimTestnetRouteImport } from './routes/api/ton-claim-testnet'
 import { Route as ApiTonConnectManifestRouteImport } from './routes/api/ton-connect-manifest'
 import { Route as ApiTonHistoryRouteImport } from './routes/api/ton-history'
 import { Route as ApiTonJettonsRouteImport } from './routes/api/ton-jettons'
@@ -80,9 +81,11 @@ import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
+import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/claim-fee'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
+import { Route as ApiXUserSearchRouteImport } from './routes/api/x/user-search'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
 import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
 import { Route as ApiXchainStatusRouteImport } from './routes/api/xchain/status'
@@ -377,6 +380,11 @@ const ApiTonBalanceHistoryRoute = ApiTonBalanceHistoryRouteImport.update({
   path: '/api/ton-balance-history',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiTonClaimTestnetRoute = ApiTonClaimTestnetRouteImport.update({
+  id: '/api/ton-claim-testnet',
+  path: '/api/ton-claim-testnet',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiTonConnectManifestRoute = ApiTonConnectManifestRouteImport.update({
   id: '/api/ton-connect-manifest',
   path: '/api/ton-connect-manifest',
@@ -447,6 +455,11 @@ const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   path: '/api/cron/checkup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPartnerClaimFeeRoute = ApiPartnerClaimFeeRouteImport.update({
+  id: '/api/partner/claim-fee',
+  path: '/api/partner/claim-fee',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPartnerConfigRoute = ApiPartnerConfigRouteImport.update({
   id: '/api/partner/config',
   path: '/api/partner/config',
@@ -460,6 +473,11 @@ const ApiPartnerLinkStatsRoute = ApiPartnerLinkStatsRouteImport.update({
 const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
   id: '/api/partner/stats',
   path: '/api/partner/stats',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiXUserSearchRoute = ApiXUserSearchRouteImport.update({
+  id: '/api/x/user-search',
+  path: '/api/x/user-search',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiXchainAdminRoute = ApiXchainAdminRouteImport.update({
@@ -551,6 +569,7 @@ export interface FileRoutesByFullPath {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
+  '/api/ton-claim-testnet': typeof ApiTonClaimTestnetRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -565,9 +584,11 @@ export interface FileRoutesByFullPath {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -633,6 +654,7 @@ export interface FileRoutesByTo {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
+  '/api/ton-claim-testnet': typeof ApiTonClaimTestnetRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -647,9 +669,11 @@ export interface FileRoutesByTo {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -716,6 +740,7 @@ export interface FileRoutesById {
   '/api/token-links': typeof ApiTokenLinksRoute
   '/api/token-search': typeof ApiTokenSearchRoute
   '/api/ton-balance-history': typeof ApiTonBalanceHistoryRoute
+  '/api/ton-claim-testnet': typeof ApiTonClaimTestnetRoute
   '/api/ton-connect-manifest': typeof ApiTonConnectManifestRoute
   '/api/ton-history': typeof ApiTonHistoryRoute
   '/api/ton-jettons': typeof ApiTonJettonsRoute
@@ -730,9 +755,11 @@ export interface FileRoutesById {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -800,6 +827,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
+    | '/api/ton-claim-testnet'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -814,9 +842,11 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -882,6 +912,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
+    | '/api/ton-claim-testnet'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -896,9 +927,11 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -964,6 +997,7 @@ export interface FileRouteTypes {
     | '/api/token-links'
     | '/api/token-search'
     | '/api/ton-balance-history'
+    | '/api/ton-claim-testnet'
     | '/api/ton-connect-manifest'
     | '/api/ton-history'
     | '/api/ton-jettons'
@@ -978,9 +1012,11 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim_/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -1047,6 +1083,7 @@ export interface RootRouteChildren {
   ApiTokenLinksRoute: typeof ApiTokenLinksRoute
   ApiTokenSearchRoute: typeof ApiTokenSearchRoute
   ApiTonBalanceHistoryRoute: typeof ApiTonBalanceHistoryRoute
+  ApiTonClaimTestnetRoute: typeof ApiTonClaimTestnetRoute
   ApiTonConnectManifestRoute: typeof ApiTonConnectManifestRoute
   ApiTonHistoryRoute: typeof ApiTonHistoryRoute
   ApiTonJettonsRoute: typeof ApiTonJettonsRoute
@@ -1061,9 +1098,11 @@ export interface RootRouteChildren {
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
+  ApiPartnerClaimFeeRoute: typeof ApiPartnerClaimFeeRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
+  ApiXUserSearchRoute: typeof ApiXUserSearchRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
   ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
   ApiXchainStatusRoute: typeof ApiXchainStatusRoute
@@ -1473,6 +1512,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiTonBalanceHistoryRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/ton-claim-testnet': {
+      id: '/api/ton-claim-testnet'
+      path: '/api/ton-claim-testnet'
+      fullPath: '/api/ton-claim-testnet'
+      preLoaderRoute: typeof ApiTonClaimTestnetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/ton-connect-manifest': {
       id: '/api/ton-connect-manifest'
       path: '/api/ton-connect-manifest'
@@ -1571,6 +1617,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronCheckupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/partner/claim-fee': {
+      id: '/api/partner/claim-fee'
+      path: '/api/partner/claim-fee'
+      fullPath: '/api/partner/claim-fee'
+      preLoaderRoute: typeof ApiPartnerClaimFeeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/partner/config': {
       id: '/api/partner/config'
       path: '/api/partner/config'
@@ -1590,6 +1643,13 @@ declare module '@tanstack/react-router' {
       path: '/api/partner/stats'
       fullPath: '/api/partner/stats'
       preLoaderRoute: typeof ApiPartnerStatsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/x/user-search': {
+      id: '/api/x/user-search'
+      path: '/api/x/user-search'
+      fullPath: '/api/x/user-search'
+      preLoaderRoute: typeof ApiXUserSearchRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/xchain/admin': {
@@ -1695,6 +1755,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiTokenLinksRoute: ApiTokenLinksRoute,
   ApiTokenSearchRoute: ApiTokenSearchRoute,
   ApiTonBalanceHistoryRoute: ApiTonBalanceHistoryRoute,
+  ApiTonClaimTestnetRoute: ApiTonClaimTestnetRoute,
   ApiTonConnectManifestRoute: ApiTonConnectManifestRoute,
   ApiTonHistoryRoute: ApiTonHistoryRoute,
   ApiTonJettonsRoute: ApiTonJettonsRoute,
@@ -1709,9 +1770,11 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
+  ApiPartnerClaimFeeRoute: ApiPartnerClaimFeeRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
+  ApiXUserSearchRoute: ApiXUserSearchRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
   ApiXchainQuoteRoute: ApiXchainQuoteRoute,
   ApiXchainStatusRoute: ApiXchainStatusRoute,

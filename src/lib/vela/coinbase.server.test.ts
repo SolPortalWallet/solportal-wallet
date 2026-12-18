@@ -329,6 +329,46 @@ test("client builds its own message and refuses a server message that differs", 
   await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST }, { ...deps, fetch: fake({ message: "sign this instead" }) }));
 });
 
+test("client single-flight: concurrent starts share one challenge, signature and session", async () => {
+  const expiresAt = 1_800_000_060_000;
+  let challenges = 0;
+  let sessions = 0;
+  let signs = 0;
+  let nonceSeq = 0;
+  const fake = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    await new Promise((r) => setTimeout(r, 5));
+    if (body.action === "challenge") {
+      challenges++;
+      return Response.json({ nonce: String(++nonceSeq).padStart(64, "c"), expiresAt });
+    }
+    sessions++;
+    return Response.json({ url: "https://pay.coinbase.com/buy?x=1" });
+  }) as typeof fetch;
+  const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => (signs++, ed25519.sign(m, seed(7))) };
+  const [a, b] = await Promise.all([startCoinbaseBuy({ address: ME, host: HOST }, deps), startCoinbaseBuy({ address: ME, host: HOST }, deps)]);
+  assert.equal(a, "https://pay.coinbase.com/buy?x=1");
+  assert.equal(b, a);
+  assert.deepEqual([challenges, signs, sessions], [1, 1, 1], "duplicate never reaches the single-use nonce");
+  // Sequential retry after settle is a fresh run with a fresh nonce.
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, deps), a);
+  assert.deepEqual([challenges, signs, sessions], [2, 2, 2]);
+});
+
+test("client single-flight: failure clears the flight so retry works", async () => {
+  const expiresAt = 1_800_000_060_000;
+  let fail = true;
+  const fake = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    if (body.action === "challenge") return Response.json({ nonce: "d".repeat(64), expiresAt });
+    return fail ? Response.json({}, { status: 401 }) : Response.json({ url: "https://pay.coinbase.com/buy?x=2" });
+  }) as typeof fetch;
+  const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => ed25519.sign(m, seed(7)) };
+  await assert.rejects(startCoinbaseBuy({ address: ME, host: HOST }, deps));
+  fail = false;
+  assert.equal(await startCoinbaseBuy({ address: ME, host: HOST }, deps), "https://pay.coinbase.com/buy?x=2");
+});
+
 test("gate: web Mainnet only, no Telegram, practice or watch-only", () => {
   const ok = { network: "mainnet" as const, telegram: false, address: ME, unlocked: true, watchOnly: false };
   assert.equal(coinbaseGate(ok), "ok");

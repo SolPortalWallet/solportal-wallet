@@ -4,7 +4,7 @@
  *
  * The link secret is sealed with the SolPortal vault (mainnet.sealDeviceData: AES-GCM under a key
  * derived from the unlocked master key), so viewing or taking back a link needs the app unlocked.
- * Mainnet links are ALWAYS sealed. A devnet link made on a device with no SolPortal password yet
+ * Mainnet links are ALWAYS sealed (SolPortal password, or device key for outside-wallet senders). A devnet link made on a device with no SolPortal password yet
  * is kept unsealed, like the devnet wallet key itself (devnet SOL has no value).
  *
  * Corrupt storage is preserved, never "repaired" by overwriting it (audit M6): a top level that
@@ -16,12 +16,13 @@
  */
 import { PublicKey } from "@solana/web3.js";
 import { decodeClaimFragment, tokenDecimals, type ClaimNetwork, type ClaimToken } from "@/lib/vela/claim-link";
+import { validTxSignature } from "@/lib/vela/claim-proof";
 
 export const CLAIM_LINKS_KEY = "solportal.claim-links.v1";
 export const CLAIM_STORE_CORRUPT_MESSAGE = "Saved claim links on this device could not be read, so nothing was changed. The saved data was left exactly as it is.";
 
 export type SealedBlob = { iv: string; ct: string };
-export type StoredClaimSecret = { kind: "sealed"; blob: SealedBlob } | { kind: "plain"; fragment: string };
+export type StoredClaimSecret = { kind: "sealed"; blob: SealedBlob } | { kind: "device"; blob: SealedBlob } | { kind: "plain"; fragment: string };
 
 export type ClaimLinkRecord = {
   v: 1;
@@ -45,6 +46,9 @@ export type ClaimLinkRecord = {
    * ambiguous. Absent on legacy records, which are never rewritten to guess.
    */
   funding?: "pending" | "confirmed";
+  /** Confirmed funding / take-back transaction signatures, for the detail sheet's Solscan proof. */
+  fundingSignature?: string;
+  sweepSignature?: string;
   secret: StoredClaimSecret;
 };
 
@@ -67,7 +71,7 @@ const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
 function validSecret(secret: unknown, network: ClaimNetwork): secret is StoredClaimSecret {
   if (!isRecord(secret)) return false;
-  if (secret.kind === "sealed") {
+  if (secret.kind === "sealed" || secret.kind === "device") {
     const blob = secret.blob;
     return (
       isRecord(blob) &&
@@ -127,7 +131,12 @@ function trusted(entries: unknown[]): ClaimLinkRecord[] {
   for (const entry of entries) {
     if (!validClaimLink(entry) || seen.has(entry.id)) continue;
     seen.add(entry.id);
-    out.push(entry);
+    // A corrupted display-only proof signature is dropped, never a reason to hide the
+    // whole record (and its Copy / Take back) from the sender.
+    const clean = { ...entry };
+    if (!validTxSignature(clean.fundingSignature)) delete clean.fundingSignature;
+    if (!validTxSignature(clean.sweepSignature)) delete clean.sweepSignature;
+    out.push(clean);
   }
   return out;
 }
@@ -173,7 +182,7 @@ function trustedIndex(entries: unknown[], id: string): number {
 }
 
 export function addClaimLink(store: KV, rec: ClaimLinkRecord): void {
-  if (rec.network === "mainnet" && rec.secret.kind !== "sealed") throw new Error("A mainnet claim link must be sealed with your SolPortal password.");
+  if (rec.network === "mainnet" && rec.secret.kind === "plain") throw new Error("A mainnet claim link must be sealed on this device.");
   if (!validClaimLink(rec)) throw new Error("This claim link record could not be saved.");
   const entries = writableEntries(store);
   // A retry of the same link replaces its own trusted entry; unknowns and duplicates ride along.
@@ -188,13 +197,15 @@ function updateClaimLink(store: KV, id: string, patch: Partial<ClaimLinkRecord>)
   write(store, entries.map((e, i) => (i === at ? { ...(e as ClaimLinkRecord), ...patch } : e)));
 }
 
-export function markTakenBack(store: KV, id: string): void {
-  updateClaimLink(store, id, { takenBack: true });
+export function markTakenBack(store: KV, id: string, sweepSignature?: string): void {
+  const sig = validTxSignature(sweepSignature);
+  updateClaimLink(store, id, sig ? { takenBack: true, sweepSignature: sig } : { takenBack: true });
 }
 
 /** Only a confirmed funding success marks a record confirmed; errors leave it pending. */
-export function markFundingConfirmed(store: KV, id: string): void {
-  updateClaimLink(store, id, { funding: "confirmed" });
+export function markFundingConfirmed(store: KV, id: string, fundingSignature?: string): void {
+  const sig = validTxSignature(fundingSignature);
+  updateClaimLink(store, id, sig ? { funding: "confirmed", fundingSignature: sig } : { funding: "confirmed" });
 }
 
 export function removeClaimLink(store: KV, id: string): void {

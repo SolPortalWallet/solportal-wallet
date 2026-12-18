@@ -41,6 +41,8 @@ import { MAINNET_BETA_CAP_SOL } from "../../../extension/src/shared/networks.ts"
 import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 import { NEW_STANDARD_TOKEN_ACCOUNT_RENT_LAMPORTS, SYSTEM_ACCOUNT_RENT_LAMPORTS } from "@/lib/vela/rent";
+import { DEFAULT_FEE_WALLET } from "@/lib/vela/fee-wallet";
+import { partnerFeeShareRaw, pinnedPartnerWallet, resolveClaimPartnerSplit, type ClaimPartnerSplit } from "@/lib/vela/partner-wallets";
 
 if (typeof globalThis !== "undefined" && !(globalThis as { Buffer?: unknown }).Buffer) {
   (globalThis as { Buffer?: unknown }).Buffer = Buffer;
@@ -225,6 +227,15 @@ export function checkClaimAmount(input: { network: ClaimNetwork; token: ClaimTok
 
 export type Priority = { microLamports: number; units: number };
 
+/** SolPortal fee on a claim link: 0.5% on top, same token. Receiver gets the full amount. */
+export const CLAIM_FEE_BPS = 50;
+
+/** Exact fee in raw units, rounded up so it never rounds short. */
+export function claimFeeRaw(amountRaw: bigint): bigint {
+  if (amountRaw <= 0n) return 0n;
+  return (amountRaw * BigInt(CLAIM_FEE_BPS) + 9_999n) / 10_000n;
+}
+
 export type FundPlan = {
   network: ClaimNetwork;
   token: ClaimToken;
@@ -233,11 +244,47 @@ export type FundPlan = {
   claimAddress: string;
   amountRaw: bigint;
   lamports: number;
+  /** 0.5% fee on top, same token. Never taken from the link; total never changes with a split. */
+  feeRaw: bigint;
+  feeWallet: string;
+  /**
+   * Referral split snapshot, resolved at Review from the device's first-touch
+   * partner ref and the code-pinned wallet map (partner-wallets.ts), or null
+   * for no split. The partner leg is half of feeRaw (floor); SolPortal keeps
+   * the remainder. Never re-read at sign time: the guard re-derives the
+   * pinned wallet from the map and refuses any plan that disagrees.
+   */
+  partner: ClaimPartnerSplit | null;
 };
 
-export function fundPlan(input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint }, mainnetEnabled: boolean = claimLinksMainnetEnabled()): FundPlan {
+/**
+ * Builds the funding plan shown at Review. `partnerRef` is the sender device's
+ * first-touch partner ref code (partner-ref.ts), or null; it only ever selects
+ * a code-pinned wallet from partner-wallets.ts — an unknown ref, a self-send
+ * or a share that rounds to 0 all mean no split and 100% of the fee to
+ * SolPortal. `partnerWallets` exists for tests; production always uses the
+ * pinned map.
+ */
+export function fundPlan(
+  input: { network: ClaimNetwork; token: ClaimToken; from: string; claimAddress: string; amountRaw: bigint; partnerRef?: string | null },
+  mainnetEnabled: boolean = claimLinksMainnetEnabled(),
+  partnerWallets?: Readonly<Record<string, string>>,
+): FundPlan {
   assertClaimNetworkAllowed(input.network, mainnetEnabled);
-  return { ...input, lamports: fundingLamports(input.token, input.amountRaw) };
+  const feeRaw = claimFeeRaw(input.amountRaw);
+  const { partnerRef, ...rest } = input;
+  return {
+    ...rest,
+    lamports: fundingLamports(input.token, input.amountRaw),
+    feeRaw,
+    feeWallet: DEFAULT_FEE_WALLET,
+    partner: resolveClaimPartnerSplit({ ref: partnerRef ?? null, from: input.from, feeRaw }, partnerWallets),
+  };
+}
+
+/** SolPortal's leg of the fee: the whole fee, less the partner's half when split. */
+export function solportalFeeRaw(plan: FundPlan): bigint {
+  return plan.feeRaw - (plan.partner?.partnerFeeRaw ?? 0n);
 }
 
 /**
@@ -247,14 +294,44 @@ export function fundPlan(input: { network: ClaimNetwork; token: ClaimToken; from
  * (0 for SOL), and the network/priority fee is named separately: it is part of what the sender
  * pays, never part of the link's value or its cap.
  */
-export function fundingReview(plan: FundPlan, networkFeeLamports: number): { linkSolLamports: number; claimTokenRentLamports: number; networkFeeLamports: number; totalSenderSolLamports: number } {
+export function fundingReview(
+  plan: FundPlan,
+  networkFeeLamports: number,
+): {
+  linkSolLamports: number;
+  claimTokenRentLamports: number;
+  feeRaw: bigint;
+  feeSolLamports: number;
+  feeTokenRentLamports: number;
+  /** True when half the fee goes to the sender's referral partner. Total fee is unchanged. */
+  partnerSplit: boolean;
+  partnerFeeRaw: bigint;
+  /** Extra USDC token-account rent for the partner leg (0 for SOL or no split), counted in the total. */
+  partnerTokenRentLamports: number;
+  networkFeeLamports: number;
+  totalSenderSolLamports: number;
+} {
   if (!Number.isFinite(networkFeeLamports) || networkFeeLamports < 0) throw new Error("The network fee could not be read.");
   const claimTokenRentLamports = plan.token === "USDC" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  const feeSolLamports = plan.token === "SOL" ? Number(plan.feeRaw) : 0;
+  // USDC fee account rent is charged only if that account is new; counted in the total either way,
+  // same as the claim token rent above, so the total never understates.
+  const feeTokenRentLamports = plan.token === "USDC" ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
+  // A split USDC fee needs the partner's USDC account too: same rent rule, counted either way,
+  // so a split review total is never understated. A SOL split adds no rent.
+  const partnerTokenRentLamports = plan.token === "USDC" && plan.partner ? TOKEN_ACCOUNT_RENT_LAMPORTS : 0;
   return {
     linkSolLamports: plan.lamports,
     claimTokenRentLamports,
+    feeRaw: plan.feeRaw,
+    feeSolLamports,
+    feeTokenRentLamports,
+    partnerSplit: plan.partner !== null,
+    partnerFeeRaw: plan.partner?.partnerFeeRaw ?? 0n,
+    partnerTokenRentLamports,
     networkFeeLamports,
-    totalSenderSolLamports: plan.lamports + claimTokenRentLamports + networkFeeLamports,
+    totalSenderSolLamports:
+      plan.lamports + claimTokenRentLamports + feeSolLamports + feeTokenRentLamports + partnerTokenRentLamports + networkFeeLamports,
   };
 }
 
@@ -316,14 +393,30 @@ export function buildFundTx(plan: FundPlan, priority: Priority | null, blockhash
     tx.add(ComputeBudgetProgram.setComputeUnitLimit({ units: priority.units }), ComputeBudgetProgram.setComputeUnitPrice({ microLamports: priority.microLamports }));
   }
   tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: claim, lamports: plan.lamports }));
-  if (plan.token === "USDC") {
+  if (plan.token === "SOL") {
+    tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: new PublicKey(plan.feeWallet), lamports: Number(solportalFeeRaw(plan)) }));
+    if (plan.partner) {
+      tx.add(SystemProgram.transfer({ fromPubkey: from, toPubkey: new PublicKey(plan.partner.wallet), lamports: Number(plan.partner.partnerFeeRaw) }));
+    }
+  } else {
     const mint = new PublicKey(USDC_MINTS[plan.network]);
     const src = getAssociatedTokenAddressSync(mint, from);
     const dst = getAssociatedTokenAddressSync(mint, claim);
+    const feeDst = getAssociatedTokenAddressSync(mint, new PublicKey(plan.feeWallet));
     tx.add(
       createAssociatedTokenAccountIdempotentInstruction(from, dst, claim, mint),
       createTransferCheckedInstruction(src, mint, dst, from, plan.amountRaw, USDC_DECIMALS),
+      createAssociatedTokenAccountIdempotentInstruction(from, feeDst, new PublicKey(plan.feeWallet), mint),
+      createTransferCheckedInstruction(src, mint, feeDst, from, solportalFeeRaw(plan), USDC_DECIMALS),
     );
+    if (plan.partner) {
+      const partnerWallet = new PublicKey(plan.partner.wallet);
+      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
+      tx.add(
+        createAssociatedTokenAccountIdempotentInstruction(from, partnerDst, partnerWallet, mint),
+        createTransferCheckedInstruction(src, mint, partnerDst, from, plan.partner.partnerFeeRaw, USDC_DECIMALS),
+      );
+    }
   }
   return tx;
 }
@@ -336,7 +429,13 @@ const COMPUTE_BUDGET_ID = ComputeBudgetProgram.programId.toBase58();
  * account, and for USDC exactly one idempotent token-account create + one checked transfer of the
  * expected amount into the one-time account's USDC account. Plus the 0.5 SOL beta cap. Throws to abort.
  */
-export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundPlan, solPriceUsd: number | null, mainnetEnabled: boolean = claimLinksMainnetEnabled()): void {
+export function checkFundInstructions(
+  ixs: TransactionInstruction[],
+  plan: FundPlan,
+  solPriceUsd: number | null,
+  mainnetEnabled: boolean = claimLinksMainnetEnabled(),
+  partnerWallets?: Readonly<Record<string, string>>,
+): void {
   const fail = (why: string): never => {
     throw new Error(`${why} Nothing was sent.`);
   };
@@ -344,8 +443,29 @@ export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundP
   const cap = checkClaimAmount({ network: plan.network, token: plan.token, amountRaw: plan.amountRaw, solPriceUsd, mainnetEnabled });
   if (!cap.ok) fail(cap.reason);
   assertPriorityWithinCap(readComputeBudget(ixs.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data }))), SEND_PRIORITY_MAX_LAMPORTS);
+  if (plan.feeWallet !== DEFAULT_FEE_WALLET || plan.feeRaw !== claimFeeRaw(plan.amountRaw)) fail("The SolPortal fee changed since review.");
+  // Referral split: the guard re-derives it from the code-pinned map and never
+  // trusts the plan's copy. A plan naming a partner the map doesn't pin for
+  // that ref, a different wallet, a different share, or a self-send all fail.
+  // No partner in the plan is always safe (100% SolPortal), so it needs no ref.
+  if (plan.partner) {
+    const pinned = pinnedPartnerWallet(plan.partner.ref, partnerWallets);
+    const expected = resolveClaimPartnerSplit({ ref: plan.partner.ref, from: plan.from, feeRaw: plan.feeRaw }, partnerWallets);
+    if (
+      !pinned ||
+      !expected ||
+      plan.partner.wallet !== pinned ||
+      expected.wallet !== plan.partner.wallet ||
+      expected.ref !== plan.partner.ref ||
+      plan.partner.partnerFeeRaw !== partnerFeeShareRaw(plan.feeRaw) ||
+      plan.partner.partnerFeeRaw <= 0n ||
+      solportalFeeRaw(plan) + plan.partner.partnerFeeRaw !== plan.feeRaw
+    ) {
+      fail("The referral partner share changed since review.");
+    }
+  }
   const rest = ixs.filter((ix) => ix.programId.toBase58() !== COMPUTE_BUDGET_ID);
-  const want = plan.token === "SOL" ? 1 : 3;
+  const want = plan.token === "SOL" ? (plan.partner ? 3 : 2) : plan.partner ? 7 : 5;
   if (rest.length !== want) fail("Unexpected instructions in the claim link transaction.");
   const from = new PublicKey(plan.from);
   const claim = new PublicKey(plan.claimAddress);
@@ -354,6 +474,19 @@ export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundP
   if (!t.keys[0]?.pubkey.equals(from) || !t.keys[1]?.pubkey.equals(claim)) fail("The SOL transfer doesn't go to this claim link.");
   if (Number(t.data.readBigUInt64LE(4)) !== plan.lamports) fail("The SOL amount changed since review.");
   if (plan.network === "mainnet" && plan.token === "SOL" && plan.lamports > CLAIM_CAP_LAMPORTS) fail(OVER_CLAIM_CAP_MESSAGE);
+  if (plan.token === "SOL") {
+    const fee = rest[1]!;
+    if (!fee.programId.equals(SystemProgram.programId) || fee.data.length !== 12 || fee.data.readUInt32LE(0) !== 2) fail("Expected the SolPortal fee transfer.");
+    if (!fee.keys[0]?.pubkey.equals(from) || !fee.keys[1]?.pubkey.equals(new PublicKey(DEFAULT_FEE_WALLET))) fail("The SolPortal fee doesn't go to SolPortal.");
+    if (fee.data.readBigUInt64LE(4) !== solportalFeeRaw(plan)) fail("The SolPortal fee changed since review.");
+    if (plan.partner) {
+      const partnerLeg = rest[2]!;
+      if (!partnerLeg.programId.equals(SystemProgram.programId) || partnerLeg.data.length !== 12 || partnerLeg.data.readUInt32LE(0) !== 2) fail("Expected the referral partner fee transfer.");
+      if (!partnerLeg.keys[0]?.pubkey.equals(from) || !partnerLeg.keys[1]?.pubkey.equals(new PublicKey(plan.partner.wallet))) fail("The referral partner share doesn't go to the partner.");
+      if (partnerLeg.data.readBigUInt64LE(4) !== plan.partner.partnerFeeRaw) fail("The referral partner share changed since review.");
+      if (fee.data.readBigUInt64LE(4) + partnerLeg.data.readBigUInt64LE(4) !== plan.feeRaw) fail("The SolPortal fee changed since review.");
+    }
+  }
   if (plan.token === "USDC") {
     const mint = new PublicKey(USDC_MINTS[plan.network]);
     const dst = getAssociatedTokenAddressSync(mint, claim);
@@ -365,6 +498,29 @@ export function checkFundInstructions(ixs: TransactionInstruction[], plan: FundP
     if (!xfer.programId.equals(TOKEN_PROGRAM_ID) || xfer.data[0] !== 12 || xfer.data.length !== 10) fail("Expected a USDC transfer to the claim link.");
     if (!xfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !xfer.keys[1]?.pubkey.equals(mint) || !xfer.keys[2]?.pubkey.equals(dst) || !xfer.keys[3]?.pubkey.equals(from)) fail("The USDC transfer doesn't go to this claim link.");
     if (xfer.data.readBigUInt64LE(1) !== plan.amountRaw || xfer.data[9] !== USDC_DECIMALS) fail("The USDC amount changed since review.");
+    const feeWallet = new PublicKey(DEFAULT_FEE_WALLET);
+    const feeDst = getAssociatedTokenAddressSync(mint, feeWallet);
+    const feeCreate = rest[3]!;
+    if (!feeCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || feeCreate.data.length !== 1 || feeCreate.data[0] !== 1 || !feeCreate.keys[0]?.pubkey.equals(from) || !feeCreate.keys[1]?.pubkey.equals(feeDst) || !feeCreate.keys[2]?.pubkey.equals(feeWallet) || !feeCreate.keys[3]?.pubkey.equals(mint)) {
+      fail("Unexpected fee token account in the claim link transaction.");
+    }
+    const feeXfer = rest[4]!;
+    if (!feeXfer.programId.equals(TOKEN_PROGRAM_ID) || feeXfer.data[0] !== 12 || feeXfer.data.length !== 10) fail("Expected the SolPortal fee transfer.");
+    if (!feeXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !feeXfer.keys[1]?.pubkey.equals(mint) || !feeXfer.keys[2]?.pubkey.equals(feeDst) || !feeXfer.keys[3]?.pubkey.equals(from)) fail("The SolPortal fee doesn't go to SolPortal.");
+    if (feeXfer.data.readBigUInt64LE(1) !== solportalFeeRaw(plan) || feeXfer.data[9] !== USDC_DECIMALS) fail("The SolPortal fee changed since review.");
+    if (plan.partner) {
+      const partnerWallet = new PublicKey(plan.partner.wallet);
+      const partnerDst = getAssociatedTokenAddressSync(mint, partnerWallet);
+      const partnerCreate = rest[5]!;
+      if (!partnerCreate.programId.equals(ASSOCIATED_TOKEN_PROGRAM_ID) || partnerCreate.data.length !== 1 || partnerCreate.data[0] !== 1 || !partnerCreate.keys[0]?.pubkey.equals(from) || !partnerCreate.keys[1]?.pubkey.equals(partnerDst) || !partnerCreate.keys[2]?.pubkey.equals(partnerWallet) || !partnerCreate.keys[3]?.pubkey.equals(mint)) {
+        fail("Unexpected partner token account in the claim link transaction.");
+      }
+      const partnerXfer = rest[6]!;
+      if (!partnerXfer.programId.equals(TOKEN_PROGRAM_ID) || partnerXfer.data[0] !== 12 || partnerXfer.data.length !== 10) fail("Expected the referral partner fee transfer.");
+      if (!partnerXfer.keys[0]?.pubkey.equals(getAssociatedTokenAddressSync(mint, from)) || !partnerXfer.keys[1]?.pubkey.equals(mint) || !partnerXfer.keys[2]?.pubkey.equals(partnerDst) || !partnerXfer.keys[3]?.pubkey.equals(from)) fail("The referral partner share doesn't go to the partner.");
+      if (partnerXfer.data.readBigUInt64LE(1) !== plan.partner.partnerFeeRaw || partnerXfer.data[9] !== USDC_DECIMALS) fail("The referral partner share changed since review.");
+      if (feeXfer.data.readBigUInt64LE(1) + partnerXfer.data.readBigUInt64LE(1) !== plan.feeRaw) fail("The SolPortal fee changed since review.");
+    }
   }
 }
 

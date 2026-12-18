@@ -180,14 +180,25 @@ describe("x-ray share card layout", () => {
     assert.ok("Issuer control found · partly checked".length * 19 < 860);
   });
 
+  it("bare fallback: dragon ? with trust pills, no grade; signed cards carry no pills", () => {
+    const bare = texts(fallbackCardElement()).map((t) => t.text);
+    for (const want of ["?", "X-ray any Solana wallet", "Read-only", "No signing", "No connect"])
+      assert.ok(bare.includes(want), `missing "${want}"`);
+    assert.ok(!bare.some((t) => /^(A\+|A|B|C|D|F)$/.test(t)), "bare card must never show a grade");
+    const signed = texts(gradeCardElement(CLEAN)).map((t) => t.text);
+    assert.ok(!signed.some((t) => ["Read-only", "No signing", "No connect"].includes(t)), "signed grade card unchanged by bare-card pills");
+  });
+
   it("makes no claims the card can't back", () => {
     for (const el of [gradeCardElement(CLEAN), gradeCardElement(LOW), fallbackCardElement()]) {
       const joined = texts(el)
         .map((t) => t.text)
         .join(" ")
         .toLowerCase();
-      for (const banned of ["free sol", "audited", "only", "first", "no data", "free"])
+      for (const banned of ["free sol", "audited", "first", "no data", "free"])
         assert.ok(!joined.includes(banned), `card says "${banned}"`);
+      // Exclusivity "only" is banned; the "Read-only" trust pill is a different claim.
+      assert.ok(!/(?<![\w-])only(?!\w)/.test(joined), `card says "only"`);
     }
   });
 

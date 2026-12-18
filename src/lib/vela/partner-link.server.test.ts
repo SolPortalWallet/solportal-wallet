@@ -120,7 +120,7 @@ describe("partner stats link", () => {
     assert.equal(res.headers.get("referrer-policy"), "no-referrer");
     const body = await res.json();
     assert.equal(body.stats.ref, "shaq");
-    assert.deepEqual(body.stats.thisMonth, { month: "2026-12", swapsStarted: 2, swapsCompleted: 1, volumeUsd: 31, earningsUsd: 0.09 });
+    assert.deepEqual(body.stats.thisMonth, { month: "2026-12", swapsStarted: 2, swapsCompleted: 1, volumeUsd: 31, earningsUsd: 0.09, claimFees: { month: "2026-12", claims: 0, solRaw: "0", usdcRaw: "0" } });
     const text = JSON.stringify(body);
     for (const leak of ["gameb", "TXS1", "TXB1", "OWNER_", "SUB_", "999", SHAQ_KEY, sha(SHAQ_KEY)]) assert.ok(!text.includes(leak), leak);
 

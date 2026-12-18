@@ -36,7 +36,6 @@ import {
   Palette,
   Radar,
   ShieldCheck,
-  Sparkles,
   Trash2,
   WalletCards,
   ScanLine,
@@ -45,7 +44,8 @@ import {
   UserPlus,
 } from "lucide-react";
 import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
-import { claimLinksMainnetEnabled, referralLinksEnabled } from "@/lib/vela/claim-flags";
+import { referralLinksEnabled } from "@/lib/vela/claim-flags";
+import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { loadKeypair } from "@/lib/vela/devnet";
 import { type TxIntent } from "@/lib/vela/provider";
 import { priorityFeeSol, useVela } from "@/lib/vela/store";
@@ -233,7 +233,7 @@ function MoreRoot() {
 
   return (
     <div className="pb-10">
-      <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg/85 px-5 backdrop-blur-md">
+      <div className="sticky top-0 z-20 flex h-14 items-center justify-between bg-bg px-5">
         <h1 className="text-xl font-semibold tracking-tight">More</h1>
         {buyNetwork === "mainnet" ? (
           <span className="rounded-full border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 py-1.5 font-mono text-[10px] font-semibold tracking-widest text-[#e0b86a] uppercase">Mainnet</span>
@@ -297,7 +297,7 @@ function MoreRoot() {
               {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} /> : null}
               {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} /> : null}
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
-              {show.solanaExtras ? <SolanaToolCard art="wrapped.webp" icon={Sparkles} title="Wallet Wrapped 2026" subtitle="Your year on Solana, as a card to share" onClick={() => window.location.assign("/wrapped")} /> : null}
+              {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle="Send SOL by DM — no address needed" onClick={() => setMore("claim-links")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
@@ -316,13 +316,6 @@ function MoreRoot() {
             onClick={() => setMore("activity")}
           />
           <SettingsRow art="collectibles" icon={Images} tone="rose" title="Collectibles" subtitle={watching ? "NFTs in the watched wallet" : buyNetwork === "mainnet" ? "Your Mainnet Wallet's NFTs" : "NFTs for this wallet"} value={!watching && buyNetwork !== "mainnet" && wallet && nfts.length ? nfts.length : undefined} onClick={() => setMore("collectibles")} />
-          <SettingsRow
-            art="claimlinks" icon={Send}
-            tone="emerald"
-            title="Claim links"
-            subtitle={claimLinksMainnetEnabled() ? "Send SOL or USDC with a link (beta)" : "Send test SOL or USDC with a link (devnet)"}
-            onClick={() => setMore("claim-links")}
-          />
           </>
           ) : null}
           {show.invite && referralLinksEnabled() ? (
@@ -487,8 +480,8 @@ function MoreRoot() {
  * copy and tap with or without it, a minimum height that can grow so narrow
  * phones and enlarged text never clip, plain gold icon if art cannot load.
  */
-function SolanaToolCard({ art, icon: Icon, title, subtitle, onClick, wide = false }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void; wide?: boolean }) {
-  const src = `/more-art/${art}`;
+function SolanaToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick, wide = false }: { art?: string; artSrc?: string; icon: IconType; title: string; subtitle: string; onClick: () => void; wide?: boolean }) {
+  const src = artSrc ?? `/more-art/${art}`;
   const image = useRetryingImage(src);
   const emblem = image.failed ? (
     <span aria-hidden className="grid size-[4.5rem] shrink-0 place-items-center rounded-2xl border border-[#e0b86a]/40 bg-black/40 text-[#e0b86a]"><Icon className="size-9" aria-hidden /></span>

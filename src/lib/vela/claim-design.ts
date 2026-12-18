@@ -15,11 +15,13 @@ export type ClaimPreset = { label: string; value: string };
 export function claimPresets(token: ClaimToken): readonly ClaimPreset[] {
   return token === "USDC"
     ? [
+        { label: "$1", value: "1" },
         { label: "$5", value: "5" },
         { label: "$10", value: "10" },
         { label: "$25", value: "25" },
       ]
     : [
+        { label: "0.01 SOL", value: "0.01" },
         { label: "0.05 SOL", value: "0.05" },
         { label: "0.1 SOL", value: "0.1" },
         { label: "0.25 SOL", value: "0.25" },
@@ -52,7 +54,7 @@ export function claimRowAge(createdAt: number, now: number): string {
  * straight to the sensitive clipboard path — never rendered, toasted or shared.
  */
 export function claimCopyMessage(amount: string, token: ClaimToken, url: string): string {
-  return `I sent you ${amount} ${token} 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
+  return `I sent you ${amount} ${token} on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
 }
 
 /** Only a link the chain still shows unclaimed gets the reminder. */
@@ -61,4 +63,4 @@ export function claimTakeBackReminder(createdAt: number, now: number, unclaimed:
 }
 
 /** Same generic preview for every claim link. No amount, sender, handle or secret can ride it. */
-export const CLAIM_OG_PATH = "/api/claim/og?v=1";
+export const CLAIM_OG_PATH = "/api/claim/og?v=4";

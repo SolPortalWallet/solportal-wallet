@@ -35,9 +35,10 @@ test("M1: the ready card is sealed — the bearer URL is never rendered, titled 
   const card = slice(page, 'data-testid="claim-sealed-ready"', "Make another");
   assert.match(card, /Sealed claim link/);
   assert.match(card, /\{made\.amount\} \{made\.token\}/);
-  assert.match(card, /Anyone with this link can claim it, so it is never shown on screen/);
+  assert.match(card, /Anyone with the link can claim it\. Private DM only/);
   assert.match(card, /View the funding transaction/);
-  assert.ok(!/Reveal|Show link|shareText|Share2|break-all/.test(card), "no reveal, no share, no URL box");
+  assert.ok(!/Reveal|Show link|shareText|break-all/.test(card), "no reveal, no URL box");
+  assert.match(card, /Share the picture/, "public zone shares a picture only");
 });
 
 test("M1: every claim copy path is sensitive; invite and address copy are untouched", () => {
@@ -62,11 +63,11 @@ test("M1: the sensitive fallback cannot render or share the text — it is never
 });
 
 test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect, paste and claim", () => {
-  assert.match(view, /network === "mainnet" && terms\.acked !== true/);
+  assert.match(view, /net === "mainnet" && terms\.acked !== true/);
   const ready = slice(view, "Sealed claim link", "Where should it go?");
   assert.ok(ready.indexOf("<ExternalTermsGate") < ready.indexOf("dest ?"), "gate before any destination or create door");
   assert.match(view, /function assertClaimTerms\(network: ClaimNetwork\): void \{\n\s+if \(network === "mainnet"\) assertExternalTerms\(\);/);
-  assert.match(slice(view, "async function connectTo", "function changeDest"), /assertClaimTerms\(network\)/);
+  assert.match(slice(view, "async function connectTo", "function changeDest"), /assertClaimTerms\(secretRef\.current\?\.network \?\? "mainnet"\)/);
   assert.match(slice(view, "async function acceptPastedAddress", "async function claimTo"), /assertClaimTerms\(secret\.network\)/);
   const claim = slice(view, "async function claimTo", "const summary =");
   assert.ok(claim.indexOf("assertClaimTerms(secret.network)") < claim.indexOf("prepareSweep("), "assert before preparation");
@@ -81,8 +82,9 @@ test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect,
 });
 
 test("M2: Terms are conditional, Privacy names the records, and the version moved", () => {
-  assert.equal(TERMS_VERSION, "2026-12-16.1");
-  assert.match(terms, /Version 2026-12-16\.1/);
+  assert.equal(TERMS_VERSION, "2026-12-18.1");
+  assert.match(terms, /Version 2026-12-18\.1/);
+  assert.match(terms, /Claim links:<\/strong> <strong>0\.5%<\/strong> fee on top, same token\. The receiver gets the full amount\. The fee is kept if you take the link back\./);
   assert.match(terms, /0\.5 SOL of value SolPortal will place in a mainnet claim link, where mainnet claim links are offered/);
   assert.match(terms, /recoverable token-account rent placed in the link count toward the link cap, and the sender's network and priority fees are separate/);
   assert.match(terms, /Claim links are devnet practice unless the app expressly offers mainnet claim links; availability is shown in the app and may be unavailable/);
@@ -107,7 +109,7 @@ test("sender: corrupt store refuses before funding, pending then confirmed, fres
   assert.ok(confirm.indexOf("capPriceFresh(review.priceUpdatedAt)") < confirm.indexOf("addClaimLink("), "stale review never funds");
   assert.match(confirm, /plan\.token === "USDC" && !capPriceFresh/);
   assert.match(confirm, /funding: "pending",/);
-  assert.ok(confirm.indexOf("addClaimLink(") < confirm.indexOf("markFundingConfirmed(localStorage, rec.id)"));
+  assert.ok(confirm.indexOf("addClaimLink(") < confirm.indexOf("markFundingConfirmed(localStorage, rec.id, signature)"));
   assert.ok(confirm.indexOf("signAndSendVersioned") < confirm.indexOf("markFundingConfirmed"), "confirmed only after mainnet send confirms");
   assert.match(page, /data-testid="claim-store-corrupt"/);
   assert.match(page, /Nothing was deleted or overwritten/);
@@ -129,11 +131,8 @@ test("receiver: dust, exact detail, changed holdings refresh, pasted-address che
   assert.match(view, /data-testid="claim-off-curve"/);
   assert.match(view, /Use it anyway/);
   assert.match(view, /h-11 shrink-0 rounded-control border border-line px-4/, "44px Change target");
-  for (const src of [view, page]) {
-    assert.match(src, /\/more-art\/claimlinks\.webp/);
-    assert.match(src, /onError=\{\(e\) => \(e\.currentTarget\.style\.display = "none"\)\}/, "failed art leaves readable text");
-  }
-  assert.ok(!/animate-|confetti/.test(view), "still art, no animation");
+  for (const src of [view, page]) assert.match(src, /ClaimEnvelope/, "stitched envelope art, no image to fail");
+  assert.ok(!/animate-|confetti/.test(view), "motion lives in CSS, reduced-motion off");
 });
 
 test("no cash-out promise anywhere on the claim surfaces", () => {

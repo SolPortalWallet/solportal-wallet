@@ -14,24 +14,40 @@ const ogRoute = read("../../routes/api/claim_.og.ts");
 const og = read("./claim-og.server.ts");
 
 test("presets are plain field values inside the existing checks", () => {
-  assert.deepEqual(claimPresets("USDC").map((p) => p.value), ["5", "10", "25"]);
-  assert.deepEqual(claimPresets("SOL").map((p) => p.value), ["0.05", "0.1", "0.25"]);
-  assert.match(page, /onClick=\{\(\) => setAmount\(preset\.value\)\}/);
-  assert.equal(page.match(/preset\.value/g)?.length, 3, "pressed state twice and the field fill only");
+  assert.deepEqual(claimPresets("USDC").map((p) => p.value), ["1", "5", "10", "25"]);
+  assert.deepEqual(claimPresets("SOL").map((p) => p.value), ["0.01", "0.05", "0.1", "0.25"]);
+  assert.match(page, /onClick=\{\(\) => \{ setAmount\(preset\.value\); setCustom\(false\); \}\}/);
+  assert.equal(page.match(/preset\.value/g)?.length, 6, "send + request presets: pressed state twice and the field fill only, each");
+  assert.match(page, /validateClaimRequest\(\{ token: reqToken/);
   assert.match(page, /checkClaimAmount\(\{ network, token, amountRaw, solPriceUsd: solPrice, mainnetEnabled: mainnetOn \}\)/);
 });
 
-test("first screen is a sealed gold envelope, mainnet beta only, no dragon", () => {
+test("first screen is The Sealed Dispatch, mainnet beta only, no dragon", () => {
   assert.match(page, /data-testid="claim-hero"/);
-  assert.match(page, /Send SOL or USDC with a sealed link\./);
-  assert.match(page, /"0\.5 SOL beta cap"/);
-  assert.match(page, /Mainnet · beta/);
-  assert.match(page, /\/more-art\/claimlinks\.webp/);
-  assert.match(page, /No links yet/);
+  assert.match(page, /SolPortal Dispatch/);
+  assert.match(page, /Seal <em className="text-\[#e0b86a\]">\{token\}<\/em> in a link\./);
+  assert.match(page, /DM it to one person\. Anyone with the link can claim it\./);
+  assert.match(page, /0\.5 SOL beta cap/);
+  assert.match(page, /0\.5% fee on top/);
+  assert.match(page, /CLAIM_ENVELOPE_DATA_URL/);
+  assert.match(page, /Before you sew \{formatRaw\(review\.plan\.amountRaw/);
+  assert.match(page, /SolPortal fee 0\.5%/);
+  assert.match(page, /Fee kept if you take it back\./);
+  assert.match(page, /Share the picture/);
+  assert.match(page, /Sealed\. This link is the money\./);
+  assert.match(page, /RECALLED/);
+  assert.ok(!/Alex K|Choose who can open/.test(page), "no fake recipient picker");
+  assert.match(view, /data-testid="claim-pull-thread"/);
+  assert.match(view, /Pull the thread/);
+  assert.match(view, /Someone sealed this for you/);
+  assert.match(page, /No dispatches yet/);
   for (const src of [page, view, og]) assert.ok(!/portal-dragon|dragon/i.test(src), "no dragon on claim links");
   assert.ok(!/Devnet \(test SOL\)|Make a test wallet|Get test SOL|setNetwork/.test(page), "no testnet sender or toggle");
   assert.match(page, /const network: ClaimNetwork = "mainnet";/);
-  assert.match(page, /Who's it for\? \(optional, stays on your phone\)/);
+  assert.match(page, /search sends what you type to X; recents stay on your phone/);
+  assert.ok(!/Who's it for|Who&apos;s it for/.test(page), "Search X name is a visible feature, not hidden");
+  assert.equal(page.match(/Search X name/g)?.length, 3, "Search X name on Send + Request (+ component doc)");
+  assert.ok(!/<details/.test(page), "handle field never collapsed");
 });
 
 test("legacy devnet rows and receiver links keep working", () => {
@@ -40,22 +56,32 @@ test("legacy devnet rows and receiver links keep working", () => {
   assert.match(page, /prepareSweep\(conn, r\.network, secret\.seed, to\)/);
   assert.match(page, /confirmDevnet\(sig\)/);
   assert.match(page, /devnetKp\?\.publicKey\.toBase58\(\) \?\? vault\?\.address/);
-  assert.ok(!/removeClaimLink|deleteClaimLink|localStorage\.removeItem/.test(page));
+  assert.ok(!/removeClaimLink|deleteClaimLink/.test(page));
+  // The only removal on this page is the device-only recent-handles list, never a saved link.
+  assert.deepEqual(page.match(/localStorage\.removeItem\(([^)]+)\)/g), ["localStorage.removeItem(CLAIM_RECENT_HANDLES_KEY)"]);
   // Already-shared devnet receiver links still claim on devnet.
   assert.match(view, /Solana devnet · test SOL with no value\./);
+  // Receiver never defaults to a devnet label before the link is parsed (Joe screenshot 2026-12-18).
+  assert.match(view, /useState<ClaimNetwork \| null>\(null\)/);
+  assert.match(view, /Solana mainnet · real SOL · beta\./);
+  assert.match(view, /stamp="EMPTY"/);
+  assert.match(view, /Seal your own/);
   assert.match(view, /devnetWalletHint/);
 });
 
-test("Copy message for X is clipboard-only, never rendered or shared", () => {
+test("Copy DM message is clipboard-only, never rendered or shared", () => {
   assert.equal(
     claimCopyMessage("0.001", "SOL", "https://example.invalid/claim#x"),
-    "I sent you 0.001 SOL 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
+    "I sent you 0.001 SOL on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: https://example.invalid/claim#x",
   );
-  assert.match(page, /Copy message for X/);
+  assert.match(page, /Copy DM message/);
   assert.match(page, /copy\(claimCopyMessage\(made\.amount, made\.token, made\.url\), "Your claim message", "Message copied", \{ sensitive: true \}\)/);
-  assert.match(page, /Send it in a private DM to one person\. Never post it publicly/);
-  assert.match(page, /Group DMs count as public to everyone in them\./);
-  assert.ok(!/twitter\.com\/intent|x\.com\/intent|navigator\.share/.test(page), "no share intent");
+  assert.match(page, /Anyone with the link can claim it\. Private DM only/);
+  assert.match(page, /group DMs count as public\./);
+  assert.match(page, /Paste in a private DM/);
+  assert.ok(!/twitter\.com\/intent|x\.com\/intent/.test(page), "no share intent");
+  assert.match(page, /navigator\.share\(\{ files: \[file\] \}\)/, "share picture shares a file only");
+  assert.ok(!/navigator\.share\(\{[^}]*url/.test(page), "share never carries a link");
   assert.ok(!/I sent you/.test(page), "template text is never rendered on the ready card");
 });
 
@@ -73,7 +99,7 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 });
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
-  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=1");
+  assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=4");
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);
@@ -81,9 +107,9 @@ test("generic sealed-envelope preview takes no input and carries nothing persona
   assert.match(route, /"share-card", content: "route"/);
   assert.ok(!/searchParams|request\.url|headers/.test(ogRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "the request is never read");
   assert.match(og, /export function claimCardElement\(\): OgElement/);
-  assert.match(og, /SolPortal claim link/);
+  assert.match(og, /OG_W/);
   assert.match(og, /OG_ENVELOPE_DATA_URL/);
-  assert.match(route, /Open to claim SOL or USDC\. Anyone with the link can claim it\./);
+  assert.match(route, /Anyone with the link can claim it, so private DM only\. Beta cap 0\.5 SOL\./); assert.match(route, /Send SOL by DM/);
   assert.ok(!/amount|handle|sender|secret|fragment|address/i.test(og.replace(/\/\*\*[\s\S]*?\*\//g, "")), "no personal field in code");
 });
 
@@ -155,4 +181,47 @@ test("recipient no-wallet order: paste, create, then connect", () => {
   const connect = view.indexOf('(["SolPortal", "Phantom", "Solflare"] as const).map');
   assert.ok(paste > 0 && create > paste && connect > create, "paste first, create second, connect below");
   assert.match(view, /Wallet app not opening\? Copy your address and paste it here — no need to leave X\./);
+});
+
+test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat", () => {
+  const envelope = read("../../components/vela/claim-envelope.tsx");
+  const linksRoute = read("../../routes/claim-links.tsx");
+  // Plate family: empty + request-open exist; request has no wax, open seat un-pressed.
+  assert.match(envelope, /"empty" \| "request-open"/);
+  assert.match(envelope, /"EMPTY" : "UNDELIVERABLE"/);
+  assert.match(envelope, />REQUEST</);
+  assert.match(envelope, /"request-open"/);
+  assert.match(page, /<EnvelopePhoto request/, "request uses the photo envelope with a REQUEST stamp, never plain sealed");
+  assert.match(page, />REQUEST<\/span>/, "REQUEST stamp renders on the photo itself");
+  assert.match(page, /Post on X/);
+  assert.match(page, /Send privately/);
+  assert.match(page, /navigator\.share/);
+  assert.ok(page.indexOf("Let them pay me directly") < page.indexOf("request-handle"), "direct toggle above optional fields");
+  assert.ok(!/Copy request link|Copy request message/.test(page), "copy buttons replaced by send actions");
+  // Payer headline = ask, no tabs/card on payer view.
+  assert.match(page, /claimAskHeadline\(requestFrom\.handle, requestFrom\.amount, requestFrom\.token\)/);
+  assert.match(page, /!\(requestFrom && tab === "send"\)/);
+  // Request buttons never grey out; a tap nudges instead.
+  assert.ok(!/[^a-]disabled=\{!reqUrl\}/.test(page));
+  assert.match(page, /Pick an amount first\./);
+  // Dead ends get doors; claimed sends one back; scary footer only while claimable.
+  assert.match(view, /data-testid="claim-ask-another"/);
+  assert.match(view, /Send one back/);
+  assert.match(view, /phase\.kind === "ready" \|\| phase\.kind === "loading"/);
+  // Lifeboat inline first paint on both routes; browser room named; copy preflight.
+  assert.match(view, /data-testid="claim-lifeboat"/);
+  assert.match(linksRoute, /data-testid="claim-links-lifeboat"/);
+  assert.match(page, /claimBrowserRoom\(navigator\.userAgent/);
+  assert.match(page, /data-testid="claim-copy-check"/);
+  assert.match(page, /SolPortal copy check/);
+});
+
+test("direct-pay request: opt-in default off, payer exact review, no fee", () => {
+  const page = readFileSync(new URL("../../components/vela/claim-links-page.tsx", import.meta.url), "utf8");
+  assert.match(page, /useState\(false\)/);
+  assert.match(page, /Let them pay me directly/);
+  assert.match(page, /your address is public forever/);
+  assert.match(page, /No SolPortal fee on direct pay/);
+  assert.match(page, /directReview\.to/);
+  assert.match(page, /prepareTransfer\(sender, requestFrom\.address/);
 });

@@ -8,6 +8,7 @@
  * estimated from the quote at swap creation. SolPortal's own fee is not part of it.
  */
 import { summarizeMonth, type SwapRecord } from "@/lib/vela/xchain";
+import { claimFeesFor, formatRawAmount, type ClaimFeeRecord, type MonthClaimFees } from "@/lib/vela/claim-fee-aggregate";
 
 export const BOT_LINK = "https://t.me/SolPortalWalletbot";
 export const APP_LINK = "https://app.solportalwallet.com";
@@ -18,6 +19,8 @@ export type MonthStats = {
   swapsCompleted: number;
   volumeUsd: number;
   earningsUsd: number;
+  /** Claim-link fee split earnings, verified on-chain (claim-fee-stats.ts). */
+  claimFees: MonthClaimFees;
 };
 
 export type PartnerStats = {
@@ -33,7 +36,7 @@ export function partnerLinks(ref: string): PartnerStats["links"] {
 }
 
 /** One ref's numbers for one month. Records for other refs are ignored. */
-export function monthStatsFor(ref: string, month: string, records: SwapRecord[]): MonthStats {
+export function monthStatsFor(ref: string, month: string, records: SwapRecord[], claimFeeRecords: ClaimFeeRecord[] = []): MonthStats {
   const own = records.filter((r) => r.ref === ref);
   const t = summarizeMonth(own).refs.find((x) => x.ref === ref);
   return {
@@ -42,7 +45,16 @@ export function monthStatsFor(ref: string, month: string, records: SwapRecord[])
     swapsCompleted: t?.completedSwaps ?? 0,
     volumeUsd: t?.completedVolumeUsd ?? 0,
     earningsUsd: t?.subFeeUsd ?? 0,
+    claimFees: claimFeesFor(ref, month, claimFeeRecords),
   };
+}
+
+/** "0.00125 SOL + 0.5 USDC" — only the tokens actually earned; "0" when none. */
+export function claimFeesLabel(m: MonthStats): string {
+  const parts: string[] = [];
+  if (BigInt(m.claimFees.solRaw) > 0n) parts.push(`${formatRawAmount(BigInt(m.claimFees.solRaw), 9)} SOL`);
+  if (BigInt(m.claimFees.usdcRaw) > 0n) parts.push(`${formatRawAmount(BigInt(m.claimFees.usdcRaw), 6)} USDC`);
+  return parts.length ? parts.join(" + ") : "0";
 }
 
 const usd = (n: number) => `$${n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -59,6 +71,7 @@ function block(label: string, m: MonthStats): string {
     `• Swaps completed: ${m.swapsCompleted}`,
     `• Volume (completed): ${usd(m.volumeUsd)}`,
     `• Est. earnings: ${usd(m.earningsUsd)}`,
+    `• Claim fees earned: ${claimFeesLabel(m)} (${m.claimFees.claims} claim link${m.claimFees.claims === 1 ? "" : "s"})`,
   ].join("\n");
 }
 
@@ -75,7 +88,7 @@ export function partnerMessage(s: PartnerStats): string {
     "",
     block("Last month", s.lastMonth),
     "",
-    "Months are UTC. Earnings are your Sub-Partner Fee on completed swaps, estimated from quotes; Instaswap's Partners Dashboard is final.",
+    "Months are UTC. Earnings are your Sub-Partner Fee on completed swaps, estimated from quotes; Instaswap's Partners Dashboard is final. Claim fees are paid to your wallet in the claim transaction itself.",
   ].join("\n");
 }
 
