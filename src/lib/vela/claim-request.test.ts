@@ -12,7 +12,9 @@ test("request round-trips through the fragment", () => {
   const req = validateClaimRequest({ token: "SOL", amount: "0.1", handle: "@friend", note: "bar tab" });
   assert.ok(req);
   const url = buildClaimRequestUrl(req);
-  assert.ok(url.startsWith("https://app.solportalwallet.com/claim-links#request&"));
+  assert.ok(url.startsWith("https://app.solportalwallet.com/claim-links?v=4&request=1#request&"));
+  const query = url.slice(url.indexOf("?"), url.indexOf("#"));
+  assert.equal(query, "?v=4&request=1"); // no amount/handle/note in query/OG
   const decoded = decodeClaimRequestHash(new URL(url).hash);
   assert.deepEqual(decoded, { kind: "ok", request: req });
   assert.match(claimRequestMessage(req, url), /0\.1 SOL/);
