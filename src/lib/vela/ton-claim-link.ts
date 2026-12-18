@@ -405,6 +405,11 @@ export function buildTonClaimFundingLegs(plan: TonClaimFundingPlan, pins: TonCla
   if (plan.feeNano !== tonClaimFeeNano(plan.amountNano)) throw new Error("The SolPortal fee changed since review.");
   if (plan.placedNano !== plan.amountNano + plan.feeReserveNano || plan.placedNano > TON_CLAIM_CAP_NANO)
     throw new Error(OVER_TON_CLAIM_CAP_MESSAGE);
+  if (plan.amountNano <= 0n || plan.feeReserveNano !== TON_CLAIM_FEE_RESERVE_NANO)
+    throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
+  const destParsed = parseTonFriendlyAddress(plan.destination);
+  if (!destParsed || destParsed.bounceable || destParsed.testOnly !== (plan.network === "testnet"))
+    throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   const legs: TonClaimFundingLeg[] = [{ to: plan.destination, valueNano: plan.placedNano, bounce: false }];
   let partnerFeeNano = 0n;
   if (plan.partner) {
@@ -613,9 +618,11 @@ export async function guardTonClaimSweepBoc(
   const now = expected.nowSeconds ?? Math.floor(Date.now() / 1000);
   const check = checkTonClaimRecipient(expected.recipient, expected.network);
   if (!check.ok) fail();
+  if (expected.deploy && expected.seqno !== 0) fail();
   const pub = ed25519.getPublicKey(expected.seed);
   const subwallet = TON_CLAIM_SUBWALLET[expected.network];
   const accountId = tonV4R2AccountId(pub, subwallet);
+  if ((check as { recipient: TonClaimRecipient }).recipient.accountId.every((b, i) => b === accountId[i])) fail();
 
   const g = globalThis as { Buffer?: unknown };
   if (!g.Buffer) g.Buffer = Buffer;
