@@ -16,8 +16,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { tonClaimAddress } from "@/lib/vela/ton-claim-link";
-import { executeTonClaimSweep, readTonClaimStatus } from "@/lib/vela/ton-claim-engine";
+// Engine + address derivation load on pull/claim only: statically importing
+// them would drag ton-v4r2 (keystore chunk) into this startup route.
 import {
   CLAIM_UNKNOWN_SENTENCE,
   EMPTY_SENTENCE,
@@ -105,6 +105,7 @@ export function TonClaimReceiverView() {
   const [typing, setTyping] = useState(false);
   const claimOnceRef = useRef<(() => Promise<void>) | null>(null);
   const unknownToRef = useRef<string | null>(null);
+  const claimAddressRef = useRef<string>("");
 
   useEffect(() => {
     // Scrub first (head guard already did; takeClaimFragment is the fallback),
@@ -125,6 +126,11 @@ export function TonClaimReceiverView() {
     setPhase({ kind: "checking" });
     setClaimError(null);
     try {
+      const [{ readTonClaimStatus }, { tonClaimAddress }] = await Promise.all([
+        import("@/lib/vela/ton-claim-engine"),
+        import("@/lib/vela/ton-claim-link"),
+      ]);
+      claimAddressRef.current = tonClaimAddress(seed, "testnet");
       const { status } = await readTonClaimStatus(seed);
       // After an unconfirmed claim, "still waiting" may mean it hasn't landed
       // yet — never bounce back to a fresh claim form (no rebroadcast).
@@ -138,10 +144,8 @@ export function TonClaimReceiverView() {
   }
 
   function toConfirm(balanceNano: bigint) {
-    const seed = seedRef.current;
-    if (!seed) return;
-    const claimAddress = tonClaimAddress(seed, "testnet");
-    const check = checkTonClaimReceiverAddress(address, claimAddress);
+    if (!seedRef.current) return;
+    const check = checkTonClaimReceiverAddress(address, claimAddressRef.current);
     if (!check.ok) {
       setAddrError(check.error);
       if (/seed phrase/i.test(check.error)) setAddress("");
@@ -161,6 +165,7 @@ export function TonClaimReceiverView() {
         setPhase({ kind: "claiming", balanceNano, address: to });
         setClaimError(null);
         try {
+          const { executeTonClaimSweep } = await import("@/lib/vela/ton-claim-engine");
           const result = await executeTonClaimSweep({ seed, recipient: to });
           if (result.status === "confirmed") {
             hapticSuccess();

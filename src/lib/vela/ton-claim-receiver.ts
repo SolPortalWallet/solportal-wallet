@@ -14,8 +14,9 @@ import {
   TON_CLAIM_FEE_RESERVE_NANO,
   checkTonClaimRecipient,
   decodeTonClaimFragment,
-} from "./ton-claim-link.ts";
-import { parseTonFriendlyAddress, sameTonAccount } from "./ton-address-codec.ts";
+  parseTonFriendlyAddress,
+  sameTonAccount,
+} from "./ton-address-codec.ts";
 
 /** Generic GRAM envelope preview. Versioned; identical for every link. */
 export const TON_CLAIM_OG_PATH = "/api/claim-ton/og?v=1";

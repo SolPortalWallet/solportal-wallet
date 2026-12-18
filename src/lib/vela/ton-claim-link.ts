@@ -41,6 +41,10 @@ import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
 import {
+  TON_CLAIM_FEE_RESERVE_NANO,
+  checkTonClaimRecipient,
+  decodeTonClaimFragment,
+  seedToBase64Url,
   TON_CLAIM_FEE_WALLETS,
   TON_CLAIM_SUBWALLET,
   tonClaimFeeWallet,
@@ -50,9 +54,12 @@ import {
   tonAddressCrc16,
   tonFriendlyAddress,
   type TonClaimNetwork,
+  type TonClaimRecipient,
+  type TonClaimSecret,
 } from "./ton-address-codec.ts";
 
-export { TON_CLAIM_SUBWALLET, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export { TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_SUBWALLET, checkTonClaimRecipient, decodeTonClaimFragment, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export type { TonClaimRecipient, TonClaimSecret } from "./ton-address-codec.ts";
 export type { TonClaimNetwork, TonFriendlyAddress } from "./ton-address-codec.ts";
 
 export const TON_CLAIM_ORIGIN = "https://app.solportalwallet.com";
@@ -60,7 +67,6 @@ export const TON_CLAIM_CAP_GRAM = 25;
 export const TON_CLAIM_CAP_NANO = BigInt(TON_CLAIM_CAP_GRAM) * 1_000_000_000n;
 export const TON_CLAIM_PRESETS_GRAM = [1, 5, 10, 20] as const;
 /** Extra GRAM inside every link so the claim's deploy+sweep pays its own network fee. */
-export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM; live testnet measurement still Joe-gated (slice 2 verdict only)
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
 /** Smallest link amount: below this the 0.05 reserve dwarfs the gift and dust links confuse. */
@@ -84,8 +90,6 @@ export function assertTonClaimNetworkAllowed(network: TonClaimNetwork, mainnetEn
 
 const NET_LETTER: Record<TonClaimNetwork, string> = { mainnet: "m", testnet: "t" };
 
-export type TonClaimSecret = { network: TonClaimNetwork; seed: Uint8Array };
-
 /** New random 32-byte one-time seed (Web Crypto). */
 export function newTonClaimSeed(): Uint8Array {
   const seed = new Uint8Array(32);
@@ -93,35 +97,11 @@ export function newTonClaimSeed(): Uint8Array {
   return seed;
 }
 
-function seedToBase64Url(seed: Uint8Array): string {
-  let bin = "";
-  for (const b of seed) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 /** Fragment payload, "t1" + network letter + base64url(seed). Refuses mainnet unless enabled. */
 export function encodeTonClaimFragment(secret: TonClaimSecret, mainnetEnabled = false): string {
   assertTonClaimNetworkAllowed(secret.network, mainnetEnabled);
   if (secret.seed.length !== 32) throw new Error("Claim seed must be 32 bytes.");
   return `t1${NET_LETTER[secret.network]}${seedToBase64Url(secret.seed)}`;
-}
-
-/** Parses a fragment payload (with or without "#"). Null for anything malformed or non-canonical. */
-export function decodeTonClaimFragment(fragment: string | null | undefined): TonClaimSecret | null {
-  if (typeof fragment !== "string") return null;
-  const f = fragment.trim().replace(/^#/, "");
-  const m = /^t1([mt])([A-Za-z0-9_-]{43})$/.exec(f);
-  if (!m) return null;
-  let seed: Uint8Array;
-  try {
-    const bin = atob(m[2]!.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 32) return null;
-    seed = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-  if (seedToBase64Url(seed) !== m[2]) return null; // canonical form only (trailing-bit malleability refused)
-  return { network: m[1] === "m" ? "mainnet" : "testnet", seed };
 }
 
 /** Full link. The secret goes ONLY in the fragment — never a query, never Telegram startapp. */
@@ -407,54 +387,6 @@ export function guardTonClaimFundingLegs(
 }
 
 /* ---------------- recipient ---------------- */
-
-export type TonClaimRecipient = {
-  /** Normalized non-bounceable friendly form for `network` (the form the sweep signs). */
-  address: string;
-  /** Raw 32-byte account id. */
-  accountId: Uint8Array;
-};
-
-/**
- * The address a claim sweeps to. Friendly form only, workchain 0, checksum checked, and
- * the testnet flag must match the link's network exactly. Bounceable input is accepted
- * but normalized to non-bounceable: the sweep always sends bounce=false so a brand-new
- * undeployed wallet can receive and nothing can bounce back into the destroyed account.
- */
-export function checkTonClaimRecipient(
-  value: unknown,
-  network: TonClaimNetwork,
-): { ok: true; recipient: TonClaimRecipient } | { ok: false; error: string } {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (!v) return { ok: false, error: "Enter the TON address to claim to." };
-  if (/^-?\d+:[0-9a-fA-F]{64}$/.test(v))
-    return { ok: false, error: "Use the full TON address (EQ… or UQ…), not the raw form." };
-  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v))
-    return { ok: false, error: "Use the full TON address (EQ… or UQ…), not the raw form." };
-  let bytes: Uint8Array;
-  try {
-    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 36) return { ok: false, error: "That isn't a valid TON address." };
-    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return { ok: false, error: "That isn't a valid TON address." };
-  }
-  const crc = tonAddressCrc16(bytes.subarray(0, 34));
-  if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35])
-    return { ok: false, error: "That TON address has a typo (checksum failed). Copy it again from your wallet." };
-  if (bytes[1] !== 0x00) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
-  const parsed = parseTonFriendlyAddress(v);
-  if (!parsed) return { ok: false, error: "That isn't a valid TON address." };
-  if (parsed.testOnly !== (network === "testnet"))
-    return {
-      ok: false,
-      error:
-        network === "testnet"
-          ? "That's a mainnet TON address. This is a testnet claim link — use a testnet address."
-          : "That's a TON testnet address. Use your mainnet TON address.",
-    };
-  return { ok: true, recipient: { address: parsed.address, accountId: parsed.accountId } };
-}
 
 /* ---------------- sweep (deploy + carry-all + destroy) ---------------- */
 
