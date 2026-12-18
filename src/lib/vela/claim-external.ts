@@ -37,5 +37,6 @@ export function verifyFundedTxMessage(message: VersionedTransaction["message"], 
   if (message.header.numRequiredSignatures !== 1) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
   if (message.addressTableLookups.length) throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it.");
   const ixs = TransactionMessage.decompile(message).instructions.filter((ix) => ix.programId.toBase58() !== LIGHTHOUSE);
-  checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled);
+  try { checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled); }
+  catch { throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it."); }
 }

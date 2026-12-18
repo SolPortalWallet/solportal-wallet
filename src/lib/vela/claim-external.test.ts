@@ -55,7 +55,7 @@ test("signAndSend acceptance: funded holdings but fee-omitted tx is not accepted
   const good = buildFundTx(plan, null, BH, 100, true);
   assert.doesNotThrow(() => verifyFundedTxMessage(good.compileMessage(), plan, 200, true));
   const noFee = buildFundTx({ ...plan, feeRaw: 0n }, null, BH, 100, true);
-  assert.throws(() => verifyFundedTxMessage(noFee.compileMessage(), plan, 200, true), /fee/);
+  assert.throws(() => verifyFundedTxMessage(noFee.compileMessage(), plan, 200, true), /couldn.t be verified/);
   const wrongPayer = buildFundTx({ ...plan, from: Keypair.generate().publicKey.toBase58() }, null, BH, 100, true);
   assert.throws(() => verifyFundedTxMessage(wrongPayer.compileMessage(), plan, 200, true), /couldn't be verified/);
   void from;
