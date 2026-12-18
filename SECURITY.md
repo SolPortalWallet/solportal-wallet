@@ -36,7 +36,7 @@ SolPortal is a non-custodial Solana wallet. It ships as a web app / PWA at `app.
 | Encryption (web app / PWA / Telegram) | A random 256-bit master key seals each wallet secret with AES-256-GCM (wallet address bound as associated data). The master key is stored only wrapped: by your password (the same PBKDF2 600k + AES-GCM format) and, if you turn it on, by a Face ID / passkey WebAuthn PRF output (HKDF-SHA256 + AES-GCM) | `src/lib/vela/mainnet-keyring.ts:5-10`, `:84`, `:231`, `:760-776` |
 | Where it is stored | Extension: `chrome.storage.local`. Web app: the browser's `localStorage` for that site (inside Telegram, the Telegram in-app browser's storage on your device) | `extension/src/background/index.ts:148`, `src/lib/vela/mainnet.ts:211` |
 | While unlocked | Web app: the decrypted key and master key are held in memory only and wiped on lock. Extension: the decrypted key is kept in `chrome.storage.session` (held in memory by the browser, not written to disk, restricted to the extension's own trusted pages) | `src/lib/vela/mainnet.ts:599-606`, `extension/src/background/index.ts:137`, `:168` |
-| Auto-lock | 15 minutes of inactivity in both the web app and the extension | `src/lib/vela/mainnet.ts:97`, `extension/src/shared/protocol.ts:7` |
+| Auto-lock | 30 minutes of inactivity in the web app / Telegram; 15 minutes in the extension | `src/lib/vela/mainnet-core.ts:47`, `extension/src/shared/protocol.ts:8` |
 | Revealing a secret | Needs your password, with a lockout after repeated wrong tries | `src/lib/vela/mainnet-keyring.ts:438-485` |
 | Devnet wallet | Devnet only, test SOL with no value. A raw keypair (no phrase), held in memory only for the page load and never written to storage; a reload starts a fresh wallet, and any pre-#191 plaintext record is deleted unread. Not a Mainnet key | `src/lib/vela/devnet.ts` |
 | Sandbox (Playground) demo phrase | Separate from devnet. A demo phrase, not a Mainnet key, sealed with AES-GCM-256 under a non-extractable per-browser key in IndexedDB where IndexedDB/WebCrypto are available; if they are unavailable the old plain-text local storage is kept so the sandbox still works | `src/lib/vela/sandbox-phrase-seal.ts` |
@@ -147,7 +147,7 @@ That covers 544 packages (361 production). `npm audit` only finds *known, publis
 | Transactions signed only on device | Done |
 | Server-built transactions checked before signing | Done for swaps and the external-wallet Incinerator |
 | Per-transaction Mainnet limits | Done (1 / 2 / 0.5 / 0.5 SOL) |
-| Auto-lock after inactivity | Done (15 minutes) |
+| Auto-lock after inactivity | Done (30 minutes web app/Telegram, 15 minutes extension) |
 | Server API keys kept server-side only | Done (`src/lib/rpc-proxy.server.ts:1-8`) |
 | RPC proxy method allowlist and rate limits | Done |
 | Wallet CSP, HSTS, frame blocking | Done (Observatory A+) |

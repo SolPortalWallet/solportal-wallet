@@ -25,12 +25,12 @@ const mem = new Map<string, string>();
 };
 
 // Fake window/document capturing exactly what watchIdle registers.
-type Handler = () => void;
+type Handler = (event: { isTrusted: boolean }) => void;
 const windowHandlers = new Map<string, Array<{ fn: Handler; opts?: unknown }>>();
-const documentHandlers = new Map<string, Handler[]>();
+const documentHandlers = new Map<string, Array<() => void>>();
 const doc = {
   visibilityState: "visible" as string,
-  addEventListener: (type: string, fn: Handler) => void documentHandlers.set(type, [...(documentHandlers.get(type) ?? []), fn]),
+  addEventListener: (type: string, fn: () => void) => void documentHandlers.set(type, [...(documentHandlers.get(type) ?? []), fn]),
 };
 (globalThis as { window?: unknown }).window = {
   location: { hostname: "app.solportalwallet.com" },
@@ -43,8 +43,8 @@ const doc = {
 const m = await import("@/lib/vela/mainnet");
 m.setAcked();
 
-const fire = (type: string) => {
-  for (const h of windowHandlers.get(type) ?? []) h.fn();
+const fire = (type: string, isTrusted = true) => {
+  for (const h of windowHandlers.get(type) ?? []) h.fn({ isTrusted });
 };
 const fireVisibility = () => {
   for (const fn of documentHandlers.get("visibilitychange") ?? []) fn();
@@ -154,6 +154,22 @@ test("activity is throttled: a burst counts once, next second counts again", () 
   // Lock fires 30 min after the accepted tap (t0+500), not the throttled one (t0+1000).
   now = t0 + 500 + IDLE_LOCK_MS + 1;
   assert.equal(m.lockIfIdle(), true, "throttled tap did not move lastActive");
+  assert.equal(alive(), false);
+});
+
+test("synthetic (untrusted) events never reset the timer or consume the throttle", () => {
+  unlock();
+  now += 29 * MIN;
+  fire("pointerdown", false); // script-dispatched: isTrusted=false
+  fire("keydown", false);
+  fire("pointerdown"); // real tap at the same instant still counts (no throttle stamp eaten)
+  now += 29 * MIN;
+  assert.equal(m.lockIfIdle(), false, "real tap reset the timer");
+  assert.ok(alive());
+  fire("pointerdown", false);
+  fire("keydown", false);
+  now += 2 * MIN; // 31 min since the last real activity
+  assert.equal(m.lockIfIdle(), true, "synthetic events did not keep the session alive");
   assert.equal(alive(), false);
 });
 

@@ -714,9 +714,12 @@ function watchIdle(): void {
   // before any component can stopPropagation it; passive so scrolling/taps never wait on it.
   // touch() itself no-ops while locked, so locked-screen taps can never extend a session.
   // Throttled: continuous tapping updates lastActive at most once a second, which can make
-  // the lock fire at most that second early relative to the very last tap.
+  // the lock fire at most that second early relative to the very last tap. Only trusted
+  // (real user) events count: a script dispatching synthetic pointerdown/keydown events
+  // must not be able to keep an unlocked session alive.
   if (typeof window.addEventListener === "function") {
-    const markActivity = () => {
+    const markActivity = (event: Event) => {
+      if (!event.isTrusted) return;
       const now = Date.now();
       if (now - lastActivityTouch < ACTIVITY_THROTTLE_MS) return;
       lastActivityTouch = now;
