@@ -110,7 +110,8 @@ export default function TonClaimGramPage() {
   const [faucetCopy, setFaucetCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [sealed, setSealed] = useState<{ id: string; url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
   const [refreshing, setRefreshing] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
+  const copied = copyState === "copied";
   const [typing, setTyping] = useState(false);
   const amountRef = useRef<HTMLInputElement>(null);
   const [refreshNotice, setRefreshNotice] = useState<string | null>(null);
@@ -126,7 +127,7 @@ export default function TonClaimGramPage() {
   const clearSealedIf = useCallback((id: string) => {
     if (sealedRef.current?.id !== id) return false;
     sealedRef.current = null;
-    setSealed(null); setCopied(false); setStep("send");
+    setSealed(null); setCopyState("idle"); setStep("send");
     setAmount(""); setHandle(""); setNote("");
     return true;
   }, []);
@@ -184,7 +185,7 @@ export default function TonClaimGramPage() {
           ? "TON rate-limited that seal, so it may not have landed. Wait a minute, tap Refresh status — don't seal it again yet."
           : "Sent, but not confirmed yet. Check Your Dispatches in a minute — don't seal it again."
         : null);
-      setCopied(false); setStep("sealed"); refreshRecords();
+      setCopyState("idle"); setStep("sealed"); refreshRecords();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Nothing was sent.");
       refreshRecords();
@@ -233,7 +234,7 @@ export default function TonClaimGramPage() {
   }
 
   function copyAgain(rec: TgClaimRecord) {
-    copyGenRef.current++; setCopied(false); // clipboard is about to hold a different DM — re-lock Send
+    const gen = ++copyGenRef.current; setCopyState("idle"); // clipboard is about to hold a different DM — re-lock Send
     setError(null);
     // copyTextLater must start synchronously in the tap (iOS/Telegram webview
     // clipboard window); unsealing happens inside the pending ClipboardItem.
@@ -246,6 +247,7 @@ export default function TonClaimGramPage() {
       return tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment));
     });
     void pending.then((result) => {
+      if (copyGenRef.current !== gen) return; // a newer copy owns the clipboard
       if (result.ok) { setFaucetCopy("idle"); setNotice("Copied. Paste it in a private DM only."); return; }
       setNotice(null);
       if (result.text === null) setError(result.error instanceof Error ? result.error.message : "Copy failed.");
@@ -273,7 +275,7 @@ export default function TonClaimGramPage() {
 
   const senderView = tgClaimSenderView(amountNano, Boolean(sender));
   const reviewView = plan ? tgClaimReviewView(plan) : null;
-  const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied }) : null;
+  const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied, copyState }) : null;
   const checkedHandle = checkTgHandle(handle);
   const reviewHandle = checkedHandle.ok ? checkedHandle.handle : null;
   const customActive = amount !== "" && !TON_CLAIM_PRESETS_GRAM.some((p) => amount === String(p));
@@ -335,7 +337,7 @@ export default function TonClaimGramPage() {
                 <span className="min-w-0 truncate">Faucet sender <span className="font-mono">{sender.slice(0, 6)}…{sender.slice(-6)}</span></span>
                 <button type="button" className="min-h-11 shrink-0 font-bold text-[#e0b86a]"
                   onClick={() => {
-                    copyGenRef.current++; setCopied(false);
+                    copyGenRef.current++; setCopyState("idle");
                     const pending = copyTextNow(sender); // synchronous start, inside the tap
                     void pending.then((ok) => {
                       setFaucetCopy(ok ? "copied" : "failed");
@@ -441,11 +443,12 @@ export default function TonClaimGramPage() {
                 const gen = ++copyGenRef.current;
                 const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
                 void pending.then((ok) => {
-                  if (ok && copyGenRef.current === gen) { setCopied(true); setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); }
-                  else if (!ok) { setCopied(false); setNotice(null); setError("Copy failed. Tap 1 · Copy DM again."); }
+                  if (ok && copyGenRef.current === gen) { setCopyState("copied"); setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); }
+                  else if (!ok && copyGenRef.current === gen) { setCopyState("failed"); setNotice(null); setError("Copy failed. Tap the Copy DM button again."); }
+                  // A stale failure must not re-lock Send or overwrite a newer copy.
                   // ok but a newer copy owns the clipboard: stay locked, no error.
                 });
-              }}>1 · Copy DM</GoldButton>
+              }}>{sealedView.copyLabel}</GoldButton>
             </div>
             {sealedView.redirect ? (
               <div className="mt-2">
@@ -458,7 +461,7 @@ export default function TonClaimGramPage() {
               </div>
             ) : null}
             {!sealed.confirmed ? <p className="mt-2 text-center text-xs text-[#b3a78d]">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
-            <button type="button" onClick={() => { setStep("send"); setSealed(null); setCopied(false); seedRef.current = null; setError(null); }}
+            <button type="button" onClick={() => { setStep("send"); setSealed(null); setCopyState("idle"); seedRef.current = null; setError(null); }}
               className="mt-3 min-h-11 w-full text-sm font-bold text-[#b3a78d]">Make another · Your dispatches ↓</button>
           </section>
         ) : null}

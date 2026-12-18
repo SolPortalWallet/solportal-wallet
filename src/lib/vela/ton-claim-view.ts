@@ -89,12 +89,28 @@ export function tgClaimDmRedirect(handle: string | null): string | null {
   return `https://t.me/${checked.handle.slice(1)}`;
 }
 
+export type TgClaimCopyState = "idle" | "copied" | "failed";
+
+/**
+ * On-button Copy DM feedback. The notice under the sealed card sits below
+ * the fold on a phone, so the button itself must say what the tap did —
+ * and it stays tappable: every tap re-copies (Joe, 2026-12-18: "Doesn't
+ * let me copy again after first one" was invisible feedback, not a lock).
+ */
+export function tgClaimCopyLabel(state: TgClaimCopyState, confirmed: boolean): string {
+  if (!confirmed) return "1 · Copy DM";
+  if (state === "copied") return "Copied ✓ — tap to copy again";
+  if (state === "failed") return "Copy failed — tap again";
+  return "1 · Copy DM";
+}
+
 export type TgClaimSealedView = {
   headline: string;
   denomination: string;
   /** WAITING stamp only on confirmed funding — chain presses the seal. */
   stamp: "WAITING" | "PENDING";
   copyEnabled: boolean;
+  copyLabel: string;
   sendEnabled: boolean;
   redirect: string | null;
 };
@@ -104,6 +120,7 @@ export function tgClaimSealedView(args: {
   handle: string | null;
   confirmed: boolean;
   copied: boolean;
+  copyState?: TgClaimCopyState;
 }): TgClaimSealedView {
   const redirect = tgClaimDmRedirect(args.handle);
   return {
@@ -111,6 +128,7 @@ export function tgClaimSealedView(args: {
     denomination: `${formatGram(args.amountNano)} GRAM`,
     stamp: args.confirmed ? "WAITING" : "PENDING",
     copyEnabled: args.confirmed,
+    copyLabel: tgClaimCopyLabel(args.copyState ?? (args.copied ? "copied" : "idle"), args.confirmed),
     // Send unlocks only after a real clipboard success, and only with a
     // valid labelled username to open.
     sendEnabled: args.confirmed && args.copied && redirect !== null,

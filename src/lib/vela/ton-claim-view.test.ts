@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { planTonClaimFunding } from "./ton-claim-link.ts";
 import { parseGramAmount } from "./ton-claim-sender.ts";
-import { tgClaimAmountState, tgClaimDmRedirect, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "./ton-claim-view.ts";
+import { tgClaimAmountState, tgClaimCopyLabel, tgClaimDmRedirect, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "./ton-claim-view.ts";
 
 const SENDER = "0QDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyHWm";
 
@@ -65,10 +65,36 @@ test("sealed: WAITING/copy only confirmed, send only after copy + handle", () =>
 test("page binds Send lock to clipboard + record lifecycle (review M1)", () => {
   const page = readFileSync(new URL("../../components/vela/ton-claim-gram-page.tsx", import.meta.url), "utf8");
   // Any other in-app copy re-locks Send; terminal outcomes clear the card.
-  assert.ok(page.includes("setCopied(false); // clipboard is about to hold a different DM"));
+  assert.ok(page.includes('setCopyState("idle"); // clipboard is about to hold a different DM'));
   assert.ok(page.includes("clearSealedIf(rec.id)"));
   assert.ok(page.includes("sealedRef.current?.id !== id"));
   assert.ok(page.includes("copyGenRef.current === gen"));
   assert.ok(page.includes('label === "Claimed" || label === "Not sent"'));
   assert.ok(!page.includes("shown at seal"));
+});
+
+test("copy label: on-button feedback, repeatable, never faked before confirm", () => {
+  assert.equal(tgClaimCopyLabel("idle", true), "1 · Copy DM");
+  assert.equal(tgClaimCopyLabel("copied", true), "Copied ✓ — tap to copy again");
+  assert.equal(tgClaimCopyLabel("failed", true), "Copy failed — tap again");
+  // Unconfirmed funding never shows copied/failed, whatever state says.
+  for (const st of ["idle", "copied", "failed"] as const)
+    assert.equal(tgClaimCopyLabel(st, false), "1 · Copy DM");
+  const base = { amountNano: parseGramAmount("1")!, handle: "@some_user", confirmed: true };
+  assert.equal(tgClaimSealedView({ ...base, copied: true, copyState: "copied" }).copyLabel, "Copied ✓ — tap to copy again");
+  assert.equal(tgClaimSealedView({ ...base, copied: false, copyState: "failed" }).copyLabel, "Copy failed — tap again");
+  assert.equal(tgClaimSealedView({ ...base, copied: false, copyState: "failed" }).sendEnabled, false);
+  // Copy stays enabled in every state once confirmed — tap again re-copies.
+  for (const st of ["idle", "copied", "failed"] as const)
+    assert.equal(tgClaimSealedView({ ...base, copied: st === "copied", copyState: st }).copyEnabled, true);
+});
+
+test("page: stale copy failure cannot re-lock Send or overwrite label", () => {
+  const page = readFileSync(new URL("../../components/vela/ton-claim-gram-page.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes('else if (!ok && copyGenRef.current === gen) { setCopyState("failed")'));
+  assert.ok(page.includes("{sealedView.copyLabel}"));
+  // Every clipboard-ownership change resets the label to idle.
+  assert.ok((page.match(/setCopyState\("idle"\)/g) ?? []).length >= 5);
+  // Bearer link still never rendered as text.
+  assert.ok(!page.includes("{sealed.url}"));
 });
