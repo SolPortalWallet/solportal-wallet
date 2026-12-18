@@ -1,8 +1,9 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /** Exact verification of a funding tx signed by an outside wallet, before SolPortal lands it. */
-import { PublicKey, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, PublicKey, SystemProgram, TransactionMessage, VersionedTransaction } from "@solana/web3.js";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { checkFundInstructions, type FundPlan } from "@/lib/vela/claim-link";
+import { assertPriorityWithinCap, readComputeBudget, SEND_PRIORITY_MAX_LAMPORTS } from "@/lib/vela/priority-fee";
 const LIGHTHOUSE = "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95";
 export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, solPriceUsd: number | null, expectedBlockhash: string, mainnetEnabled?: boolean): VersionedTransaction {
   let tx: VersionedTransaction;
@@ -39,4 +40,32 @@ export function verifyFundedTxMessage(message: VersionedTransaction["message"], 
   const ixs = TransactionMessage.decompile(message).instructions.filter((ix) => ix.programId.toBase58() !== LIGHTHOUSE);
   try { checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled); }
   catch { throw new Error("Funding couldn't be verified. Your saved link is kept below — check its status before sending it."); }
+}
+
+/** Direct-pay: exact verification of a plain SOL transfer signed by an outside wallet. */
+export function verifyExternalTransferSigned(signed: Uint8Array, want: { from: string; to: string; lamports: number }, expectedBlockhash: string): VersionedTransaction {
+  let tx: VersionedTransaction;
+  try { tx = VersionedTransaction.deserialize(signed); } catch { throw new Error("Your wallet returned something that isn't a transaction. Nothing was sent."); }
+  verifyTransferMessage(tx.message, want, expectedBlockhash);
+  const from = new PublicKey(want.from);
+  const sig = tx.signatures[0];
+  if (!sig || sig.every((b) => b === 0) || !ed25519.verify(sig, tx.message.serialize(), from.toBytes())) throw new Error("Your wallet didn't sign this transaction. Nothing was sent.");
+  return tx;
+}
+export function verifyTransferMessage(message: VersionedTransaction["message"], want: { from: string; to: string; lamports: number }, expectedBlockhash?: string): void {
+  const from = new PublicKey(want.from); const to = new PublicKey(want.to);
+  if (!message.staticAccountKeys[0]?.equals(from)) throw new Error("Your wallet changed who pays. Nothing was sent.");
+  if (message.header.numRequiredSignatures !== 1) throw new Error("Your wallet added another signer. Nothing was sent.");
+  if (expectedBlockhash && message.recentBlockhash !== expectedBlockhash) throw new Error("Your wallet changed the transaction. Nothing was sent.");
+  if (message.addressTableLookups.length) throw new Error("Your wallet changed the transaction in a way SolPortal can't check. Nothing was sent.");
+  const ixs = TransactionMessage.decompile(message).instructions.filter((ix) => ix.programId.toBase58() !== LIGHTHOUSE);
+  assertPriorityWithinCap(readComputeBudget(ixs.map((ix) => ({ programId: ix.programId.toBase58(), data: ix.data }))), SEND_PRIORITY_MAX_LAMPORTS);
+  let transfers = 0;
+  for (const ix of ixs) {
+    if (ix.programId.equals(ComputeBudgetProgram.programId) && (ix.data[0] === 2 || ix.data[0] === 3)) continue;
+    if (!ix.programId.equals(SystemProgram.programId) || ix.data.length < 12 || ix.data.readUInt32LE(0) !== 2) throw new Error("Only the reviewed SOL payment is allowed. Nothing was sent.");
+    if (!ix.keys[0]?.pubkey.equals(from) || !ix.keys[1]?.pubkey.equals(to) || Number(ix.data.readBigUInt64LE(4)) !== want.lamports) throw new Error("Your wallet changed the payment. Nothing was sent.");
+    transfers++;
+  }
+  if (transfers !== 1) throw new Error("Only the reviewed SOL payment is allowed. Nothing was sent.");
 }

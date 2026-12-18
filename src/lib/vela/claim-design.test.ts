@@ -209,3 +209,13 @@ test("top upgrades: no dead ends, payer headline, request never sealed, lifeboat
   assert.match(page, /data-testid="claim-copy-check"/);
   assert.match(page, /SolPortal copy check/);
 });
+
+test("direct-pay request: opt-in default off, payer exact review, no fee", () => {
+  const page = readFileSync(new URL("../../components/vela/claim-links-page.tsx", import.meta.url), "utf8");
+  assert.match(page, /useState\(false\)/);
+  assert.match(page, /Let them pay me directly/);
+  assert.match(page, /your address is public forever/);
+  assert.match(page, /No SolPortal fee on direct pay/);
+  assert.match(page, /directReview\.to/);
+  assert.match(page, /prepareTransfer\(sender, requestFrom\.address/);
+});

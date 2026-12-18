@@ -2,7 +2,7 @@
 /**
  * Request links, pure half: "ask for SOL, they seal it, DM it back."
  *
- * A request link carries ONLY amount/token/optional note/@handle, encoded in
+ * A request link carries ONLY amount/token/optional note/@handle and an opt-in direct-pay address, encoded in
  * the URL fragment so it never reaches a server. No secret, no wallet
  * address, no tracking. It proves nothing about who made it — anyone can
  * craft one naming any handle — so the payer screen must say check the
@@ -17,6 +17,7 @@
  */
 import { CLAIM_CAP_LAMPORTS, SWEEP_FEE_RESERVE_LAMPORTS, parseAmountRaw, tokenDecimals, type ClaimToken } from "@/lib/vela/claim-link";
 import { parseXHandle } from "@/lib/vela/claim-x-handle";
+import { base58Decode, base58Encode } from "@/lib/vela/crypto";
 
 export const CLAIM_REQUEST_NOTE_MAX = 80;
 
@@ -26,7 +27,21 @@ export type ClaimRequest = {
   amount: string;
   handle: string | null;
   note: string | null;
+  /** Opt-in direct-pay recipient (fragment-only, public to link holders), or null = seal-and-DM. */
+  address: string | null;
 };
+
+/** Canonical Solana address: base58 decoding to exactly 32 bytes, re-encodes identically. */
+export function cleanSolanaAddress(input: string | null | undefined): string | null | "invalid" {
+  const raw = (input ?? "").trim();
+  if (!raw) return null;
+  if (raw.length < 32 || raw.length > 44) return "invalid";
+  try {
+    const bytes = base58Decode(raw);
+    if (bytes.length !== 32 || base58Encode(bytes) !== raw) return "invalid";
+    return raw;
+  } catch { return "invalid"; }
+}
 
 const AMOUNT_RE = /^(?:0|[1-9]\d*)(?:\.\d+)?$/;
 /** Notes are plain words for a human. Anything link-shaped is phishing surface. */
@@ -45,6 +60,7 @@ export function validateClaimRequest(input: {
   amount: string | null | undefined;
   handle?: string | null;
   note?: string | null;
+  address?: string | null;
 }): ClaimRequest | null {
   const token = input.token === "SOL" || input.token === "USDC" ? input.token : null;
   if (!token) return null;
@@ -59,7 +75,11 @@ export function validateClaimRequest(input: {
   if (handleParsed.kind === "invalid") return null;
   const note = cleanRequestNote(input.note);
   if (note === "invalid") return null;
-  return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note };
+  const address = cleanSolanaAddress(input.address);
+  if (address === "invalid") return null;
+  // Direct pay is SOL-only (no guarded USDC send path yet); a USDC address would mislead.
+  if (address && token !== "SOL") return null;
+  return { token, amount, handle: handleParsed.kind === "ok" ? handleParsed.handle : null, note, address };
 }
 
 /** Shareable request link. Amount/handle/note stay fragment-only; the generic
@@ -69,6 +89,7 @@ export function buildClaimRequestUrl(req: ClaimRequest, origin = "https://app.so
   const params = new URLSearchParams({ token: req.token, amount: req.amount });
   if (req.handle) params.set("handle", req.handle.slice(1));
   if (req.note) params.set("note", req.note);
+  if (req.address) params.set("to", req.address);
   return `${origin}/claim-links?v=4&request=1#request&${params.toString()}`;
 }
 
@@ -81,7 +102,7 @@ export function decodeClaimRequestHash(hash: string | null | undefined): ClaimRe
   if (raw !== "request" && !raw.startsWith("request&")) return { kind: "none" };
   const params = new URLSearchParams(raw.slice("request".length).replace(/^&/, ""));
   // Duplicate keys are a smuggling smell: reject rather than pick one.
-  for (const key of ["token", "amount", "handle", "note"]) {
+  for (const key of ["token", "amount", "handle", "note", "to"]) {
     if (params.getAll(key).length > 1) return { kind: "invalid" };
   }
   const request = validateClaimRequest({
@@ -89,6 +110,7 @@ export function decodeClaimRequestHash(hash: string | null | undefined): ClaimRe
     amount: params.get("amount"),
     handle: params.get("handle"),
     note: params.get("note"),
+    address: params.get("to"),
   });
   return request ? { kind: "ok", request } : { kind: "invalid" };
 }
@@ -97,5 +119,6 @@ export function decodeClaimRequestHash(hash: string | null | undefined): ClaimRe
 export function claimRequestMessage(req: ClaimRequest, url: string): string {
   const who = req.handle ? ` ${req.handle}` : "";
   const note = req.note ? ` — ${req.note}` : "";
+  if (req.address) return `Request${who}: ${req.amount} ${req.token}${note}. Tap to pay me directly 📩 ${url}`;
   return `Request${who}: ${req.amount} ${req.token}${note}. Seal it in a claim link and DM it back, no address needed 📩 ${url}`;
 }
