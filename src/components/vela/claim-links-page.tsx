@@ -68,6 +68,7 @@ import {
   recentHandleSuggestions,
   xProfileUrl,
 } from "@/lib/vela/claim-x-handle";
+import { buildClaimRequestUrl, claimRequestMessage, decodeClaimRequestHash, validateClaimRequest, type ClaimRequest } from "@/lib/vela/claim-request";
 import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
@@ -316,6 +317,12 @@ function ClaimLinksSender() {
   const referralAddress = useReferralAddress();
   // Sender is mainnet-only; saved devnet rows below keep their own network.
   const network: ClaimNetwork = "mainnet";
+  const [tab, setTab] = useState<"send" | "request">("send");
+  const [requestFrom, setRequestFrom] = useState<ClaimRequest | null>(null);
+  const [reqToken, setReqToken] = useState<ClaimToken>("SOL");
+  const [reqAmount, setReqAmount] = useState("");
+  const [reqHandle, setReqHandle] = useState("");
+  const [reqNote, setReqNote] = useState("");
   const [token, setToken] = useState<ClaimToken>("SOL");
   const [amount, setAmount] = useState("");
   const [custom, setCustom] = useState(false);
@@ -356,6 +363,16 @@ function ClaimLinksSender() {
       if (live) setDevnetKp(d.loadKeypair());
     });
     loadLinks();
+    const decoded = decodeClaimRequestHash(window.location.hash);
+    if (decoded.kind === "ok") {
+      setRequestFrom(decoded.request);
+      setToken(decoded.request.token);
+      setAmount(decoded.request.amount);
+      setCustom(true);
+      if (decoded.request.handle) setHandle(decoded.request.handle);
+    } else if (decoded.kind === "invalid") {
+      setError("That request link isn't valid. Nothing was filled in — check it with the person who sent it.");
+    }
     try {
       setRecentHandles(parseRecentHandles(localStorage.getItem(CLAIM_RECENT_HANDLES_KEY)));
     } catch {
@@ -636,7 +653,64 @@ function ClaimLinksSender() {
     <div className="pb-10">
       <PageBar title="Claim links" right={<span className="font-mono text-[10px] tracking-widest text-muted uppercase">Beta</span>} />
       <div className="px-4">
-        {!review && !made ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
+        {!review && !made && tab === "send" ? <ClaimHero token={token} amountLabel={amountRaw ? `${formatRaw(amountRaw, tokenDecimals(token))} ${token}` : null} /> : null}
+        {!review && !made ? (
+          <div className="mx-auto mt-1 grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Send or request">
+            {(["send", "request"] as const).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
+                className={`h-10 rounded-full text-sm capitalize ${tab === t ? engravedGoldButton : "text-muted"}`}>{t}</button>
+            ))}
+          </div>
+        ) : null}
+        {tab === "request" && !review && !made ? (() => {
+          const req = validateClaimRequest({ token: reqToken, amount: reqAmount, handle: reqHandle, note: reqNote });
+          const reqUrl = req ? buildClaimRequestUrl(req, window.location.origin) : null;
+          return (
+            <section className="pt-2" data-testid="claim-request">
+              <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">SolPortal Dispatch</p>
+              <h2 style={SERIF} className="mt-3 text-center text-[36px] leading-[1.08] font-normal text-[#f3ead8]">Ask for <em className="text-[#e0b86a]">{reqToken}</em> by DM.</h2>
+              <p className="mx-auto mt-2 max-w-72 text-center text-sm text-muted">Share the request. They seal it and DM the claim link back. No address either way.</p>
+              <EnvelopePhoto amountLabel={req ? `${req.amount} ${req.token}` : null} className="mx-auto mt-1 w-full max-w-[352px]" />
+              <LedgerRule left="Amount" right={<span className="flex items-center gap-2 text-sm" role="radiogroup" aria-label="Request token">
+                {(["SOL", "USDC"] as const).map((t) => (
+                  <button key={t} type="button" role="radio" aria-checked={reqToken === t} onClick={() => { setReqToken(t); setReqAmount(""); }}
+                    className={reqToken === t ? "font-semibold text-[#f3e3bd] underline decoration-[#e0b86a] underline-offset-4" : "text-muted"}>{t}</button>
+                ))}</span>} />
+              <div className="mt-3 grid grid-cols-4 gap-2" aria-label={`${reqToken} request presets`}>
+                {claimPresets(reqToken).map((preset) => (
+                  <button key={preset.label} type="button" aria-pressed={reqAmount === preset.value} onClick={() => setReqAmount(preset.value)}
+                    className={`h-12 rounded-control text-sm tabular-nums ${reqAmount === preset.value ? engravedGoldButton : engravedGhostButton}`}>{preset.label}</button>
+                ))}
+              </div>
+              <label className="mt-3 block text-xs text-muted" htmlFor="request-amount">Or custom amount ({reqToken})</label>
+              <input id="request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
+                onChange={(e) => setReqAmount(e.target.value.replace(",", "."))} placeholder="0.00"
+                className={`${engravedInsetTray} mt-1 h-12 w-full px-3 text-lg tabular-nums`} />
+              <label className="mt-3 block text-xs text-muted" htmlFor="request-handle">Your X handle (optional, shows on the request)</label>
+              <input id="request-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqHandle}
+                onChange={(e) => setReqHandle(e.target.value)} placeholder="@you" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              <label className="mt-3 block text-xs text-muted" htmlFor="request-note">Note (optional, plain words, no links)</label>
+              <input id="request-note" autoComplete="off" maxLength={80} value={reqNote} onChange={(e) => setReqNote(e.target.value)}
+                placeholder="Bar tab" className={`${engravedInsetTray} mt-1 h-11 w-full px-3`} />
+              {reqAmount && !req ? <p className="mt-2 text-xs text-danger">Check the amount (0.5 SOL beta cap), handle and note.</p> : null}
+              <button type="button" disabled={!reqUrl} className={`${stampedPrimary} mt-4 ${!reqUrl ? "grayscale opacity-40 saturate-0" : ""}`}
+                onClick={() => reqUrl && void copy(reqUrl, "Your request link", "Request link copied")}>
+                <Copy className="mr-2 size-4" aria-hidden /> Copy request link
+              </button>
+              <button type="button" disabled={!req || !reqUrl} className={`${stampedPrimary} mt-2 !bg-none border border-[#e0b86a]/70 !text-[#f3e3bd] ${!req ? "grayscale opacity-40 saturate-0" : ""}`}
+                onClick={() => req && reqUrl && void copy(claimRequestMessage(req, reqUrl), "Your request message", "Message copied")}>
+                <Copy className="mr-2 size-4" aria-hidden /> Copy request message
+              </button>
+              <p className="mt-3 text-center text-xs text-pretty text-muted">Safe to post — no secret in it. You get paid only when they DM the sealed claim link back and you claim it.</p>
+            </section>
+          );
+        })() : null}
+        {requestFrom && tab === "send" && !review && !made ? (
+          <div className={`${engravedGoldCard} mt-4 p-4`} data-testid="claim-request-from">
+            <p className="text-sm font-semibold">{requestFrom.handle ?? "Someone"} asks for {requestFrom.amount} {requestFrom.token}{requestFrom.note ? ` — ${requestFrom.note}` : ""}</p>
+            <p className="mt-1 text-sm text-pretty text-muted">Check the handle — anyone can make a request link. Seal it below, then DM the claim link back to them yourself. Nothing sends on its own.</p>
+          </div>
+        ) : null}
 
         {storeCorrupt ? (
           <div className={`${engravedGoldCard} mt-4 border-danger/50 p-5`} role="alert" data-testid="claim-store-corrupt">
@@ -648,14 +722,14 @@ function ClaimLinksSender() {
           </div>
         ) : null}
 
-        {!mainnetOn ? (
+        {!mainnetOn && tab === "send" ? (
           <section className="mt-4" data-testid="claim-mainnet-unavailable">
             <h2 style={SERIF} className="text-xl text-[#f3ead8]">Claim links aren&apos;t available yet</h2>
             <p className="mt-1 text-sm text-pretty text-muted">New mainnet claim links are paused right now. Links you already saved below are untouched.</p>
           </section>
         ) : null}
 
-        {made ? (
+        {tab === "request" && !made && !review ? null : made ? (
           <section className="pt-2" data-testid="claim-sealed-ready">
             <p className="text-center font-mono text-[11px] tracking-[0.32em] text-[#e0b86a] uppercase">Sealed claim link</p>
             <h2 style={SERIF} className="mt-3 text-center text-[34px] leading-tight font-normal text-[#f3ead8]">Sealed. This link is the money.</h2>
@@ -905,7 +979,7 @@ function ClaimLinksSender() {
         )}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}
 
-        <section className="mt-6">
+        {tab === "send" ? (<section className="mt-6">
           <h2 className="mb-2 px-1 font-mono text-[11px] tracking-[0.14em] text-muted uppercase">Your dispatches</h2>
           {links.length === 0 ? (
             <div className={`${engravedGoldCard} flex items-center gap-4 p-5`} data-testid="claim-links-empty">
@@ -970,8 +1044,7 @@ function ClaimLinksSender() {
               })}
             </ul>
           )}
-        </section>
-
+        </section>) : null}
         {referralsOn ? <InviteCard address={referralAddress} /> : null}
       </div>
       {fallbackUi}
