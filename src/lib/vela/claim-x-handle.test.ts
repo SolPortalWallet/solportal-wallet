@@ -81,7 +81,7 @@ test("page wiring: invalid blocks sealing, review names the handle, sealed opens
   assert.match(page, /parseXHandle\(handle\)/);
   assert.match(page, /handleParsed\.kind === "invalid"/);
   assert.match(page, /Use an X handle like @friend\./);
-  assert.match(page, /check spelling\. Anyone with the link can claim\./);
+  assert.match(page, /check spelling\. ` : ""\}Anyone with the link can claim it\./);
   assert.match(page, /Copy DM message/);
   assert.match(page, /xProfileUrl\(made\.handle\)/);
   assert.match(page, /Open \{made\.handle\} on X/);

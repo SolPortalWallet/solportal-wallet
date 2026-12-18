@@ -51,7 +51,7 @@ export const Route = createFileRoute("/claim-links")({
     };
   },
   component: () => (
-    <main className="safe-page-top mx-auto min-h-dvh max-w-md">
+    <main className="safe-page-top mx-auto min-h-dvh max-w-md" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }} data-testid="claim-links-lifeboat">
       <ClaimLinksPage />
     </main>
   ),
