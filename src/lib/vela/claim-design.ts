@@ -15,11 +15,13 @@ export type ClaimPreset = { label: string; value: string };
 export function claimPresets(token: ClaimToken): readonly ClaimPreset[] {
   return token === "USDC"
     ? [
+        { label: "$1", value: "1" },
         { label: "$5", value: "5" },
         { label: "$10", value: "10" },
         { label: "$25", value: "25" },
       ]
     : [
+        { label: "0.01 SOL", value: "0.01" },
         { label: "0.05 SOL", value: "0.05" },
         { label: "0.1 SOL", value: "0.1" },
         { label: "0.25 SOL", value: "0.25" },

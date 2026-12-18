@@ -37,7 +37,8 @@ test("M1: the ready card is sealed — the bearer URL is never rendered, titled 
   assert.match(card, /\{made\.amount\} \{made\.token\}/);
   assert.match(card, /Anyone with this link can claim it, so it is never shown on screen/);
   assert.match(card, /View the funding transaction/);
-  assert.ok(!/Reveal|Show link|shareText|Share2|break-all/.test(card), "no reveal, no share, no URL box");
+  assert.ok(!/Reveal|Show link|shareText|break-all/.test(card), "no reveal, no URL box");
+  assert.match(card, /Share the picture/, "public zone shares a picture only");
 });
 
 test("M1: every claim copy path is sensitive; invite and address copy are untouched", () => {
@@ -81,8 +82,9 @@ test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect,
 });
 
 test("M2: Terms are conditional, Privacy names the records, and the version moved", () => {
-  assert.equal(TERMS_VERSION, "2026-12-16.1");
-  assert.match(terms, /Version 2026-12-16\.1/);
+  assert.equal(TERMS_VERSION, "2026-12-18.1");
+  assert.match(terms, /Version 2026-12-18\.1/);
+  assert.match(terms, /Claim links:<\/strong> <strong>0\.5%<\/strong> fee on top, same token\. The receiver gets the full amount\. The fee is kept if you take the link back\./);
   assert.match(terms, /0\.5 SOL of value SolPortal will place in a mainnet claim link, where mainnet claim links are offered/);
   assert.match(terms, /recoverable token-account rent placed in the link count toward the link cap, and the sender's network and priority fees are separate/);
   assert.match(terms, /Claim links are devnet practice unless the app expressly offers mainnet claim links; availability is shown in the app and may be unavailable/);
