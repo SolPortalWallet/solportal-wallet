@@ -21,6 +21,7 @@ import {
   TG_CLAIM_SAVED_DISCLOSURE, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
+import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
 
 const panel = "rounded-card border-2 border-[#e0b86a]/55 bg-[linear-gradient(135deg,#1d1a14_0%,#15130f_55%,#262014_100%)] p-4";
 const inputCls = "mt-1 h-12 w-full rounded-control border border-line bg-bg px-3 text-base";
@@ -36,9 +37,6 @@ async function openSecret(rec: TgClaimRecord): Promise<string> {
   if (!m.deviceSealReady()) throw new Error("Unlock SolPortal to open this link.");
   return m.openDeviceData(rec.secret.blob);
 }
-async function copyText(text: string): Promise<void> {
-  await navigator.clipboard.writeText(text);
-}
 
 type Status = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed" | "Not sent";
 
@@ -52,6 +50,7 @@ export default function TonClaimGramPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [faucetCopy, setFaucetCopy] = useState<"idle" | "copied" | "failed">("idle");
   const [sealed, setSealed] = useState<{ url: string; amountNano: bigint; handle: string | null; confirmed: boolean } | null>(null);
   const [records, setRecords] = useState<TgClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
@@ -125,17 +124,24 @@ export default function TonClaimGramPage() {
     }
   }
 
-  async function copyAgain(rec: TgClaimRecord) {
+  function copyAgain(rec: TgClaimRecord) {
     setError(null);
-    try {
+    // copyTextLater must start synchronously in the tap (iOS/Telegram webview
+    // clipboard window); unsealing happens inside the pending ClipboardItem.
+    const pending = copyTextLater(async () => {
       if (rec.network !== "testnet" || rec.funding !== "confirmed") throw new Error("This link was not confirmed funded, so it can't be copied.");
       const fragment = await openSecret(rec);
       const secret = decodeTonClaimFragment(fragment);
       if (!secret || secret.network !== "testnet" || tonClaimAddress(secret.seed, "testnet") !== rec.claimAddress)
         throw new Error("This saved link could not be opened.");
-      await copyText(tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment)));
-      setNotice("Copied. Paste it in a private DM only.");
-    } catch (e) { setError(e instanceof Error ? e.message : "Copy failed."); }
+      return tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment));
+    });
+    void pending.then((result) => {
+      if (result.ok) { setFaucetCopy("idle"); setNotice("Copied. Paste it in a private DM only."); return; }
+      setNotice(null);
+      if (result.text === null) setError(result.error instanceof Error ? result.error.message : "Copy failed.");
+      else setError("Copy failed. Tap Copy DM again.");
+    });
   }
 
   async function takeBack(rec: TgClaimRecord) {
@@ -170,9 +176,20 @@ export default function TonClaimGramPage() {
           <ClaimEnvelope state={step === "sealed" ? "sealed" : "open"} className="mx-auto mt-2 w-full max-w-65" />
           <p className="text-center text-xs text-muted">Testnet GRAM has no value. Mainnet is not open yet.</p>
           {sender ? (
-            <p className="mt-3 text-xs break-all text-muted">Your testnet sender: <span className="font-mono">{sender}</span>{" "}
-              <button type="button" className="min-h-11 font-bold text-[#e0b86a] underline" onClick={() => void copyText(sender).then(() => setNotice("Testnet address copied. Get faucet GRAM to it."))}>Copy for faucet</button>
-            </p>
+            <>
+              <p className="mt-3 text-xs break-all text-muted">Your testnet sender: <span className="font-mono select-all">{sender}</span></p>
+              <button type="button" className="mt-2 flex min-h-11 w-full items-center justify-center gap-2 rounded-control border border-[#e0b86a]/60 bg-[#e0b86a]/10 px-3 text-sm font-bold text-[#e0b86a]"
+                onClick={() => {
+                  const pending = copyTextNow(sender); // synchronous start, inside the tap
+                  void pending.then((ok) => {
+                    setFaucetCopy(ok ? "copied" : "failed");
+                    if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
+                  });
+                }}>
+                <Copy className="size-4" aria-hidden />
+                {faucetCopy === "copied" ? "Copied — paste it in the faucet" : faucetCopy === "failed" ? "Copy failed — long-press the address above" : "Copy for faucet"}
+              </button>
+            </>
           ) : <p className="mt-3 text-sm text-muted">{senderNote}</p>}
         </div>
 
@@ -221,7 +238,10 @@ export default function TonClaimGramPage() {
               <li><strong>2</strong> Open their chat{sealed.handle ? ` (${sealed.handle})` : ""}</li>
               <li><strong>3</strong> Paste in a private DM</li>
             </ol>
-            <PrimaryButton className="mt-4 w-full" disabled={!sealed.confirmed} onClick={() => void copyText(tgClaimDmText(sealed.amountNano, sealed.url)).then(() => setNotice("Copied. Paste it in a private DM only.")).catch(() => setError("Copy failed. Try again."))}>
+            <PrimaryButton className="mt-4 w-full" disabled={!sealed.confirmed} onClick={() => {
+              const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
+              void pending.then((ok) => { if (ok) { setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); } else { setNotice(null); setError("Copy failed. Tap 1 · Copy DM message again."); } });
+            }}>
               <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
             </PrimaryButton>
             {!sealed.confirmed ? <p className="mt-2 text-xs text-muted">Copy opens once funding confirms. Check Your Dispatches in a minute.</p> : null}
@@ -249,7 +269,7 @@ export default function TonClaimGramPage() {
                   <p className="mt-0.5 text-xs text-muted">{statuses[rec.id] ?? (rec.takenBack ? "Taken back" : rec.funding === "failed" ? "Not sent" : rec.funding === "pending" ? "Pending" : "Waiting")} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
                   {rec.funding === "confirmed" ? (
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <GhostButton className="min-h-11 px-3 text-sm" onClick={() => void copyAgain(rec)}>Copy DM again</GhostButton>
+                    <GhostButton className="min-h-11 px-3 text-sm" onClick={() => copyAgain(rec)}>Copy DM again</GhostButton>
                     {!rec.takenBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back to your testnet sender</GhostButton> : null}
                   </div>) : null}
                 </li>
