@@ -18,3 +18,9 @@ export function verifyExternalFundSigned(signed: Uint8Array, plan: FundPlan, sol
   checkFundInstructions(ixs, plan, solPriceUsd, mainnetEnabled);
   return tx;
 }
+
+/** signAndSend fallback: funded only when amount AND SOL reserve/rent are present. */
+export function externalFunded(holdings: { lamports: number; usdcRaw: bigint }, plan: FundPlan): boolean {
+  if (holdings.lamports < plan.lamports) return false;
+  return plan.token === "SOL" || holdings.usdcRaw >= plan.amountRaw;
+}

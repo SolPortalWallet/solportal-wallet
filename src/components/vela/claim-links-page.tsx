@@ -65,7 +65,7 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 import { connectWallet, disconnectWallet, walletSigner, watchWallets, type ConnectedWallet, type DetectedWallet } from "@/lib/vela/external-wallets";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
-import { verifyExternalFundSigned } from "@/lib/vela/claim-external";
+import { externalFunded, verifyExternalFundSigned } from "@/lib/vela/claim-external";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { base58Encode } from "@/lib/vela/crypto";
 
@@ -443,7 +443,7 @@ function ClaimLinksSender() {
           const raw = await signer.signAndSend(wire);
           signature = await m.awaitWalletSent(base58Encode(raw), lastValidBlockHeight);
           const holdings = await readClaimHoldings(conn, plan.network, plan.claimAddress, mainnetOn);
-          const funded = plan.token === "SOL" ? holdings.lamports >= plan.lamports : holdings.usdcRaw >= plan.amountRaw;
+          const funded = externalFunded(holdings, plan);
           if (!funded) throw new Error("Funding couldn't be verified yet. Your saved link is kept below — check its status before sending it.");
         } else throw new Error("This wallet can't sign Solana transactions here. Nothing was sent.");
       } else {
@@ -523,6 +523,7 @@ function ClaimLinksSender() {
     <section className={`${engravedGoldCard} mt-4 p-5`} data-testid="claim-connect-wallet">
       <h2 className="text-base font-semibold">Connect another wallet</h2>
       <p className="mt-1 text-sm text-pretty text-muted">Already have Phantom, Solflare or Backpack? Fund the link from there — no SolPortal wallet needed.</p>
+      <p className="mt-2 text-xs text-pretty text-muted">Honest trade-off: with no SolPortal password, your saved copy and take-back live only in this browser. Anyone using this browser can copy or take back an unclaimed link, and clearing browser data loses take-back. Send the link promptly, and use a SolPortal wallet for anything you need to guard longer.</p>
       {terms.acked === false ? <ExternalTermsGate onAccept={terms.accept} /> : terms.acked ? (
         detected.length ? <div className="mt-3 grid gap-2">{detected.map((w) => (
           <button key={w.name} type="button" disabled={connecting !== null} onClick={() => void connectExternal(w)} className={`${stampedPrimary} disabled:opacity-40`}>
@@ -629,6 +630,7 @@ function ClaimLinksSender() {
           <section className={`${engravedGoldCard} mt-4 p-5`}>
             <h2 className="text-base font-semibold">Review</h2>
             <dl className="mt-2 space-y-1 text-sm">
+              <div className="flex justify-between gap-3"><dt className="text-muted">From</dt><dd className="min-w-0 truncate tabular-nums">{review.plan.from.slice(0,4)}…{review.plan.from.slice(-4)}{external && !keypair ? ` (${external.name})` : ""}</dd></div>
               <div className="flex justify-between gap-3"><dt className="text-muted">Link holds</dt><dd className="tabular-nums">{formatRaw(review.plan.amountRaw, tokenDecimals(review.plan.token))} {review.plan.token}</dd></div>
               {reviewTotals ? (
                 <>
@@ -650,6 +652,7 @@ function ClaimLinksSender() {
                 </>
               ) : null}
             </dl>
+            {external && !keypair ? <p className="mt-3 text-xs text-pretty text-muted">Saved copy and take-back will live only in this browser — clearing browser data loses take-back.</p> : null}
             <p className={`mt-3 text-xs ${review.sim.ok ? "text-muted" : "text-danger"}`}>{review.sim.ok ? "Simulation passed." : review.sim.error}</p>
             <button
               type="button"

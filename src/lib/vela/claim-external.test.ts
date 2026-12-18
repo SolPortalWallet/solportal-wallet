@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Keypair } from "@solana/web3.js";
 import { buildFundTx, fundPlan } from "./claim-link.ts";
-import { verifyExternalFundSigned } from "./claim-external.ts";
+import { externalFunded, verifyExternalFundSigned } from "./claim-external.ts";
 import { openWithDeviceKey, sealWithDeviceKey } from "./claim-device-seal.ts";
 import { addClaimLink, readClaimLinks, type ClaimLinkRecord } from "./claim-store.ts";
 
@@ -39,4 +39,12 @@ test("mainnet device-sealed record stores; plain mainnet refused", () => {
   const rec: ClaimLinkRecord = { v:1, id:addr, network:"mainnet", token:"SOL", amount:"0.1", handle:null, note:null, createdAt:1700000000000, claimAddress:addr, ref:null, takenBack:false, funding:"pending", secret:{ kind:"device", blob:{ iv:"aXY=", ct:"Y3Q=" } } };
   addClaimLink(store, rec); assert.equal(readClaimLinks(store).length, 1);
   assert.throws(() => addClaimLink(store, { ...rec, id: Keypair.generate().publicKey.toBase58(), secret:{ kind:"plain", fragment:"x" } }));
+});
+
+test("signAndSend funded check requires SOL reserve for USDC too", () => {
+  const from = Keypair.generate(); const claim = Keypair.generate();
+  const plan = fundPlan({ network:"mainnet", token:"USDC", from: from.publicKey.toBase58(), claimAddress: claim.publicKey.toBase58(), amountRaw: 1000000n }, true);
+  assert.equal(externalFunded({ lamports: plan.lamports - 1, usdcRaw: plan.amountRaw }, plan), false);
+  assert.equal(externalFunded({ lamports: plan.lamports, usdcRaw: plan.amountRaw - 1n }, plan), false);
+  assert.equal(externalFunded({ lamports: plan.lamports, usdcRaw: plan.amountRaw }, plan), true);
 });
