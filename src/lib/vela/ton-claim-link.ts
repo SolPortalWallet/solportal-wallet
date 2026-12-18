@@ -22,9 +22,9 @@
  *
  * Money rules mirror Solana exactly: 0.5% fee on top (ceil), receiver gets the full
  * amount, fee kept on take-back, referral partner earns half the fee (floor) from a
- * code-pinned TON partner map that ships EMPTY/inert. The TON fee wallet is not pinned
- * yet (Joe confirms it in a later reviewed PR), so building funding legs refuses until
- * it is — never invented, never a Solana address reused on TON.
+ * code-pinned TON partner map that ships EMPTY/inert. The TON fee wallet is pinned
+ * per network in ton-address-codec.ts (Joe-confirmed 2026-12-18, same raw account
+ * both forms) — never a Solana address reused on TON. Mainnet stays refused.
  *
  * Cap: at most TON_CLAIM_CAP_GRAM (25 GRAM) PLACED per link including the fee reserve
  * that pays the claim's deploy+sweep network fee. The cap is a creation rule, not a
@@ -41,8 +41,9 @@ import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
 import {
-  TON_CLAIM_FEE_WALLET,
+  TON_CLAIM_FEE_WALLETS,
   TON_CLAIM_SUBWALLET,
+  tonClaimFeeWallet,
   parseTonFriendlyAddress,
   sameTonAccount,
   tonAccountRawKey,
@@ -159,11 +160,12 @@ export function tonClaimFeeNano(amountNano: bigint): bigint {
 }
 
 /**
- * Code-pinned TON fee wallet. NOT pinned yet: Joe confirms his TON fee address in a small
- * reviewed PR before any funding leg can be built. Until then legs refuse (fail closed) —
- * never invent one and never reuse the Solana fee wallet on TON.
+ * Code-pinned TON fee wallet, per-network forms of one raw account
+ * (ton-address-codec.ts). Re-exported for callers; selection is always by
+ * network via tonClaimFeeWallet — a single mainnet string would fail the
+ * testnet network-flag check on every seal.
  */
-export { TON_CLAIM_FEE_WALLET };
+export { TON_CLAIM_FEE_WALLETS, tonClaimFeeWallet };
 
 /**
  * ref code -> partner TON wallet, code-pinned like partner-wallets.ts (Solana). Ships
@@ -192,7 +194,7 @@ export function pinnedTonClaimPartnerWallet(
   ref: string | null | undefined,
   network: TonClaimNetwork,
   map: Readonly<Record<string, string>> = TON_CLAIM_PARTNER_WALLETS,
-  feeWallet: string | null = TON_CLAIM_FEE_WALLET,
+  feeWallet: string | null = tonClaimFeeWallet(network),
 ): string | null {
   const code = parseTonRefCode(ref);
   if (!code || !Object.hasOwn(map, code)) return null;
@@ -231,7 +233,7 @@ export function tonClaimPartnerShareNano(feeNano: bigint): bigint {
 export function resolveTonClaimPartnerSplit(
   input: { ref: string | null | undefined; from: string | null; feeNano: bigint; network: TonClaimNetwork },
   map: Readonly<Record<string, string>> = TON_CLAIM_PARTNER_WALLETS,
-  feeWallet: string | null = TON_CLAIM_FEE_WALLET,
+  feeWallet: string | null = tonClaimFeeWallet(input.network),
 ): TonClaimPartnerSplit | null {
   const code = parseTonRefCode(input.ref);
   if (!code) return null;
@@ -312,7 +314,7 @@ export function planTonClaimFunding(
     partner: resolveTonClaimPartnerSplit(
       { ref: options.partnerRef ?? null, from, feeNano, network },
       options.partnerWallets ?? TON_CLAIM_PARTNER_WALLETS,
-      options.feeWallet !== undefined ? options.feeWallet : TON_CLAIM_FEE_WALLET,
+      options.feeWallet !== undefined ? options.feeWallet : tonClaimFeeWallet(network),
     ),
     totalNano: placedNano + feeNano,
   };
@@ -328,6 +330,8 @@ export type TonClaimFundingLeg = {
 
 export type TonClaimPins = {
   feeWallet?: string | null;
+  /** Mainnet stays refused unless a future reviewed slice passes this. */
+  mainnetEnabled?: boolean;
   partnerWallets?: Readonly<Record<string, string>>;
   /** When given, the plan destination must re-derive from this seed (slice-2 Low). */
   seed?: Uint8Array;
@@ -335,12 +339,15 @@ export type TonClaimPins = {
 
 /**
  * The exact internal-message legs the sender signs, in order: claim funding, SolPortal
- * fee leg, partner leg when split. Refuses until the TON fee wallet is pinned, and
- * re-derives the partner pin instead of trusting the plan — a plan naming any other
- * partner wallet, share or fee total cannot become legs.
+ * fee leg, partner leg when split. Mainnet plans refuse (the pinned mainnet fee
+ * form does not open mainnet), the fee leg pays the pinned wallet in the plan
+ * network's form, and the partner pin is re-derived instead of trusting the
+ * plan — a plan naming any other partner wallet, share or fee total cannot
+ * become legs.
  */
 export function buildTonClaimFundingLegs(plan: TonClaimFundingPlan, pins: TonClaimPins = {}): TonClaimFundingLeg[] {
-  const feeWallet = pins.feeWallet !== undefined ? pins.feeWallet : TON_CLAIM_FEE_WALLET;
+  assertTonClaimNetworkAllowed(plan.network, pins.mainnetEnabled ?? false);
+  const feeWallet = pins.feeWallet !== undefined ? pins.feeWallet : tonClaimFeeWallet(plan.network);
   if (!feeWallet) throw new Error("GRAM claim links are not open yet (fee wallet not pinned).");
   const feeParsed = parseTonFriendlyAddress(feeWallet);
   if (!feeParsed || feeParsed.testOnly !== (plan.network === "testnet"))

@@ -12,13 +12,13 @@ import { GhostButton, PrimaryButton } from "@/components/vela/ui";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
 import {
-  TON_CLAIM_CAP_GRAM, TON_CLAIM_FEE_WALLET, TON_CLAIM_PRESETS_GRAM,
+  TON_CLAIM_CAP_GRAM, TON_CLAIM_PRESETS_GRAM,
   buildTonClaimUrl, decodeTonClaimFragment, newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
 } from "@/lib/vela/ton-claim-link";
 import { deriveTonClaimStatus, executeTonClaimSweep, tonClaimTestnetApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
-import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText } from "@/lib/vela/ton-claim-sender";
+import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimRefreshOutcome } from "@/lib/vela/ton-claim-sender";
 import {
-  TG_CLAIM_SAVED_DISCLOSURE, markTgTakenBack, readTgClaimState, type TgClaimRecord,
+  TG_CLAIM_SAVED_DISCLOSURE, markTgFundingConfirmed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
@@ -112,16 +112,21 @@ export default function TonClaimGramPage() {
 
   async function refreshStatuses() {
     // Sequential, on tap only. A failed/429 read never fakes a status.
+    // A pending record the chain proves funded is marked confirmed here, or
+    // Copy DM again / Take back stay blocked after an ambiguous broadcast.
+    let confirmedAny = false;
     for (const rec of records) {
       if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
       if (rec.funding === "failed") { setStatuses((s) => ({ ...s, [rec.id]: "Not sent" })); continue; }
       try {
         const state = (await tonClaimTestnetApi({ action: "state", address: rec.claimAddress })) as TonClaimState;
-        const st = deriveTonClaimStatus(state);
-        const label: Status = st.kind === "waiting" ? "Waiting" : rec.funding === "confirmed" ? "Claimed" : "Pending";
+        const outcome = tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state));
+        if (outcome.confirm) { markTgFundingConfirmed(localStorage, rec.id); confirmedAny = true; }
+        const label: Status = outcome.label;
         setStatuses((s) => ({ ...s, [rec.id]: label }));
       } catch { setStatuses((s) => ({ ...s, [rec.id]: "Check failed" })); }
     }
+    if (confirmedAny) refreshRecords();
   }
 
   function copyAgain(rec: TgClaimRecord) {
@@ -224,8 +229,7 @@ export default function TonClaimGramPage() {
             </dl>
             <p className="mt-3 text-sm text-pretty">Anyone with this link can claim it. The @username is only a label. Fee is kept if you take it back.</p>
             <p className="mt-2 text-xs text-pretty text-muted">{TG_CLAIM_SAVED_DISCLOSURE}</p>
-            {!TON_CLAIM_FEE_WALLET ? <p className="mt-3 text-sm text-[#e0b86a]">Testnet sealing opens once the fee wallet is pinned. Nothing can be sent yet.</p> : null}
-            <PrimaryButton className="mt-4 w-full" disabled={busy || !TON_CLAIM_FEE_WALLET} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it"}</PrimaryButton>
+            <PrimaryButton className="mt-4 w-full" disabled={busy} onClick={() => void seal()}>{busy ? "Sealing… wallet approval + confirming, usually under a minute" : "Seal it"}</PrimaryButton>
             <GhostButton className="mt-2 w-full" disabled={busy} onClick={() => { setStep("send"); setError(null); }}>Back</GhostButton>
           </div>
         ) : null}

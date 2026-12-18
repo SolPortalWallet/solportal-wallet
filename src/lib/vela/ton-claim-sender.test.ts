@@ -2,9 +2,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { readFileSync } from "node:fs";
-import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tonTestnetForm } from "./ton-claim-sender.ts";
+import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimRefreshOutcome, tonTestnetForm } from "./ton-claim-sender.ts";
 import { assertTgClaimStoreWritable, checkTgHandle, readTgClaimState, TG_CLAIM_LINKS_KEY } from "./ton-claim-store.ts";
-import { tonClaimAddress } from "./ton-claim-link.ts";
+import { TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_FEE_WALLETS, tonClaimAddress } from "./ton-claim-link.ts";
+import { TON_CLAIM_TESTNET_SENDER_SUBWALLET, tonFriendlyAddress } from "./ton-address-codec.ts";
+import { TON_V4_SUBWALLET, tonV4R2AccountId } from "./ton-v4r2.ts";
+import { ed25519 } from "@noble/curves/ed25519.js";
+import { Buffer } from "buffer";
 import { signTonClaimFundingWithKey } from "./mainnet-multichain.ts";
 
 const FEE = tonClaimAddress(new Uint8Array(32).fill(7), "testnet");
@@ -59,6 +63,16 @@ describe("tg claim sender pure", () => {
     ]) assert.ok(page.includes(pin), pin);
     // copyAgain must not be async: an await before the clipboard call ends the tap window.
     assert.ok(!/async function copyAgain/.test(page));
+    // Seal is enabled now the fee wallet is pinned; testnet wording stays exact.
+    assert.ok(!page.includes("TON_CLAIM_FEE_WALLET"), "no fee-pin gate left on the page");
+    assert.ok(!page.includes("sealing opens once"), "gate copy removed");
+    assert.ok(page.includes('disabled={busy} onClick={() => void seal()}'), "Seal enabled");
+    assert.ok(page.includes("Testnet GRAM has no value. Mainnet is not open yet."));
+    assert.ok(page.includes(">TESTNET</span>"));
+    // Pending reconciliation wired: outcome helper + mark confirmed + refresh.
+    for (const pin of ["tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state))",
+      "markTgFundingConfirmed(localStorage, rec.id)", "if (confirmedAny) refreshRecords();"])
+      assert.ok(page.includes(pin), pin);
     assert.match(page, /function copyAgain\(rec: TgClaimRecord\) \{/);
   });
   it("handle label validated, reserved refused", () => {
@@ -88,10 +102,10 @@ describe("tg claim store", () => {
 
 describe("createTgClaimLink", () => {
   const base = { amountNano: 1_000_000_000n, handle: "@friend_name", note: "", senderAddress: sender };
-  it("fee unpinned refuses before pending record (no junk)", async () => {
+  it("explicit feeWallet:null pin override refuses before pending record (no junk)", async () => {
     const store = memStore();
     await assert.rejects(createTgClaimLink(base, {
-      store, seal, seed: new Uint8Array(32).fill(3),
+      store, seal, seed: new Uint8Array(32).fill(3), pins: { feeWallet: null },
       signFunding: async () => { throw new Error("must not sign"); },
     }), /fee wallet not pinned/);
     assert.equal(readTgClaimState(store).kind, "empty");
@@ -124,6 +138,27 @@ describe("createTgClaimLink", () => {
     assert.match(r.url, /^https:\/\/app\.solportalwallet\.com\/claim-ton#t1t/);
     const s = readTgClaimState(store);
     assert.equal(s.kind !== "corrupt" && s.records[0]?.funding, "confirmed");
+  });
+  it("default production pin: legs pay the pinned testnet fee wallet", async () => {
+    const store = memStore();
+    const api = async (body: Record<string, unknown>) => {
+      if (body.action === "state") return { state: "active", balanceNano: "5000000000", lastLt: "10", seqno: 4, syncUtime: null };
+      if (body.action === "fee") return { feeNano: "10000000" };
+      if (body.action === "broadcast") return { outcome: "accepted" };
+      if (body.action === "confirm") return { txs: [{ lt: "11", hash: "h", inBodyHash: "bh", outs: [
+        { destination: tonClaimAddress(new Uint8Array(32).fill(6), "testnet"), valueNano: "1050000000" },
+        { destination: TON_CLAIM_FEE_WALLETS.testnet, valueNano: "5000000" },
+      ] }] };
+      throw new Error("bad action");
+    };
+    const r = await createTgClaimLink(base, {
+      store, seal, api, seed: new Uint8Array(32).fill(6), sleep: async () => {},
+      signFunding: async (args) => {
+        assert.deepEqual(args.legs[1], { to: TON_CLAIM_FEE_WALLETS.testnet, valueNano: 5_000_000n, bounce: false });
+        return { boc: "b", estimateBody: "e", bodyHash: "bh", initCode: null, initData: null, from: sender };
+      },
+    });
+    assert.equal(r.status, "confirmed");
   });
   it("ambiguous broadcast stays pending unknown, never resent", async () => {
     const store = memStore();
@@ -164,14 +199,126 @@ describe("createTgClaimLink", () => {
   });
 });
 
+describe("pending reconciliation (must-fix A)", () => {
+  const amount = 100_000_000n; // 0.1 GRAM
+  const placed = amount + TON_CLAIM_FEE_RESERVE_NANO;
+  const rec = (funding: "pending" | "confirmed" | "failed", takenBack = false) =>
+    ({ funding, takenBack, amountNano: amount.toString() });
+  const waiting = (balanceNano: bigint) => ({ kind: "waiting" as const, balanceNano, deploy: true, seqno: 0, lastLt: "1" });
+  it("pending + exact placed (or more) confirms; dust below stays Pending", () => {
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed)), { confirm: true, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed + 1n)), { confirm: true, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(placed - 1n)), { confirm: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(1n)), { confirm: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), waiting(amount)), { confirm: false, label: "Pending" });
+  });
+  it("empty/frozen pending stays Pending, never failed from a read", () => {
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "empty" }), { confirm: false, label: "Pending" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending"), { kind: "frozen", balanceNano: placed }),
+      { confirm: false, label: "Pending" });
+  });
+  it("failed/taken-back untouched even when funded; confirmed labels unchanged", () => {
+    assert.deepEqual(tgClaimRefreshOutcome(rec("failed"), waiting(placed)), { confirm: false, label: "Not sent" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed", true), waiting(placed)), { confirm: false, label: "Taken back" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("pending", true), waiting(placed)), { confirm: false, label: "Taken back" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), waiting(placed)), { confirm: false, label: "Waiting" });
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), { kind: "empty" }), { confirm: false, label: "Claimed" });
+  });
+});
+
 describe("funding signer", () => {
   const key = new Uint8Array(32).fill(11);
   const dest = tonClaimAddress(new Uint8Array(32).fill(3), "testnet");
-  it("refuses entirely while fee wallet unpinned (not a live oracle)", async () => {
+  const pin = TON_CLAIM_FEE_WALLETS.testnet;
+  const pub = ed25519.getPublicKey(key);
+  const senderAddr = tonFriendlyAddress(tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET), { testOnly: true });
+  const mainTestnet = tonFriendlyAddress(tonV4R2AccountId(pub, TON_V4_SUBWALLET), { testOnly: true });
+  const legs = (claimTo = dest, feeTo = pin, partnerTo?: string) => [
+    { to: claimTo, valueNano: 1_050_000_000n, bounce: false },
+    { to: feeTo, valueNano: 5_000_000n, bounce: false },
+    ...(partnerTo ? [{ to: partnerTo, valueNano: 2_500_000n, bounce: false }] : []),
+  ];
+  it("signs exact legs incl. pinned fee leg: BoC decodes, from is testnet sender, mode 1, expiry bound", async () => {
     const soon = Math.floor(Date.now() / 1000) + 120;
-    await assert.rejects(signTonClaimFundingWithKey(key, {
-      legs: [{ to: dest, valueNano: 1_050_000_000n, bounce: false }, { to: FEE, valueNano: 5_000_000n, bounce: false }],
-      seqno: 0, validUntil: soon, deploy: true,
-    }), /not open yet/);
+    const signed = await signTonClaimFundingWithKey(key, { legs: legs(), seqno: 0, validUntil: soon, deploy: true });
+    assert.equal(signed.from, senderAddr);
+    const ton = await import("@ton/core");
+    const msg = ton.loadMessage(ton.Cell.fromBoc(Buffer.from(signed.boc, "base64"))[0]!.beginParse());
+    assert.equal(msg.info.type, "external-in");
+    if (msg.info.type === "external-in")
+      assert.equal(msg.info.dest.toString({ testOnly: true, bounceable: false }), senderAddr);
+    assert.ok(msg.init?.code && msg.init?.data, "deploy carries StateInit");
+    const body = msg.body.beginParse();
+    body.loadBuffer(64);
+    assert.equal(body.loadUint(32), TON_CLAIM_TESTNET_SENDER_SUBWALLET);
+    assert.equal(body.loadUint(32), soon);
+    assert.equal(body.loadUint(32), 0);
+    assert.equal(body.loadUint(8), 0);
+    const want = [{ to: dest, valueNano: 1_050_000_000n }, { to: pin, valueNano: 5_000_000n }];
+    for (const w of want) {
+      assert.equal(body.loadUint(8), 1, "mode 1, no ignore-errors");
+      const internal = ton.loadMessageRelaxed(body.loadRef().beginParse());
+      assert.equal(internal.info.type, "internal");
+      if (internal.info.type === "internal") {
+        assert.equal(internal.info.bounce, false);
+        assert.equal(internal.info.value.coins, w.valueNano);
+        assert.equal(internal.info.dest.toString({ testOnly: true, bounceable: false }), w.to);
+      }
+    }
+    // Partner leg signs too when it pays neither pin, main nor sender.
+    const partner = tonClaimAddress(new Uint8Array(32).fill(21), "testnet");
+    const three = await signTonClaimFundingWithKey(key, { legs: legs(dest, pin, partner), seqno: 1, validUntil: soon, deploy: false });
+    assert.equal(three.from, senderAddr);
+    await assert.rejects(signTonClaimFundingWithKey(key,
+      { legs: legs(), seqno: 0, validUntil: soon + 10_000, deploy: true }), /expiry/);
+  });
+  it("refuses wrong fee account, fee leg to claim, claim/partner to pin or main account", async () => {
+    const soon = Math.floor(Date.now() / 1000) + 120;
+    const partner = tonClaimAddress(new Uint8Array(32).fill(21), "testnet");
+    for (const bad of [
+      legs(dest, FEE),               // wrong fee account
+      legs(dest, dest),              // fee leg to claim address
+      legs(pin, pin),                // claim leg to fee wallet
+      legs(mainTestnet, pin),        // claim leg to main account
+      legs(dest, pin, pin),          // partner leg to fee wallet
+      legs(dest, pin, mainTestnet),  // partner leg to main account
+      legs(dest, pin, dest),         // partner leg to claim address
+      legs(dest, pin, partner).slice(0, 1), // one leg only
+    ]) await assert.rejects(signTonClaimFundingWithKey(key,
+      { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
+  });
+  it("refuses mainnet-flagged and bounceable legs in any position, incl. pin forms", async () => {
+    const soon = Math.floor(Date.now() / 1000) + 120;
+    const ton = await import("@ton/core");
+    const form = (a: string, testOnly: boolean, bounceable: boolean) =>
+      ton.Address.parse(a).toString({ testOnly, bounceable });
+    for (const bad of [
+      legs(form(dest, false, false), pin),                    // mainnet claim leg
+      legs(dest, TON_CLAIM_FEE_WALLETS.mainnet),              // UQ pin form
+      legs(dest, form(pin, false, true)),                     // EQ pin form
+      legs(dest, form(pin, true, true)),                      // bounceable testnet pin form
+      legs(form(dest, true, true), pin),                      // bounceable claim leg
+    ]) await assert.rejects(signTonClaimFundingWithKey(key,
+      { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /testnet-only/);
+  });
+  it("refuses over-cap total, bounce=true, zero value and any leg funding the sender in any form", async () => {
+    const soon = Math.floor(Date.now() / 1000) + 120;
+    const ton = await import("@ton/core");
+    const form = (a: string, testOnly: boolean, bounceable: boolean) =>
+      ton.Address.parse(a).toString({ testOnly, bounceable });
+    await assert.rejects(signTonClaimFundingWithKey(key, { legs: [
+      { to: dest, valueNano: 25_000_000_000n, bounce: false },
+      { to: pin, valueNano: 125_000_000n, bounce: false },
+    ], seqno: 0, validUntil: soon, deploy: true }), /beta limit/);
+    for (const bad of [
+      [{ to: dest, valueNano: 1_050_000_000n, bounce: true }, { to: pin, valueNano: 5_000_000n, bounce: false }],
+      [{ to: dest, valueNano: 0n, bounce: false }, { to: pin, valueNano: 5_000_000n, bounce: false }],
+      legs(senderAddr, pin),
+      legs(dest, pin, senderAddr),
+    ]) await assert.rejects(signTonClaimFundingWithKey(key,
+      { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
+    for (const bad of [legs(form(senderAddr, false, false), pin), legs(form(senderAddr, true, true), pin)])
+      await assert.rejects(signTonClaimFundingWithKey(key,
+        { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /testnet-only/);
   });
 });

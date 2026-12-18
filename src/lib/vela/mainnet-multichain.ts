@@ -31,7 +31,7 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
-import { TON_CLAIM_FEE_WALLET, TON_CLAIM_TESTNET_SENDER_SUBWALLET } from "./ton-address-codec.ts";
+import { TON_CLAIM_TESTNET_SENDER_SUBWALLET, parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused } from "./ton-address-codec.ts";
 
 export { TON_V4_SUBWALLET, tonFriendlyAddress, tonV4R2AccountId };
 import {
@@ -252,11 +252,15 @@ export type TonClaimFundingArgs = {
  * mutated caller cannot widen it. Sender is a dedicated testnet subwallet
  * account (never the main wallet account): TON bodies carry no chain id, so
  * signing from the main account would be replayable on mainnet at equal
- * seqno. Refuses entirely while the fee wallet is unpinned, so the signer
- * is not a live oracle before the pin lands.
+ * seqno. The fee leg is bound to the pinned fee wallet's raw account
+ * (tonClaimFundingDestRefused): claim/partner legs may pay neither the fee
+ * account nor this key's main wallet account, no leg may fund the sender,
+ * and the fee leg is the one exact exemption from the main-account refusal
+ * (the pin may be Joe's main TON account). Friendly-form flags stay strict:
+ * every leg testnet-flagged and non-bounceable, so EQ/UQ/kQ forms of the
+ * pin refuse on flag even though the raw account matches.
  */
 export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
-  if (!TON_CLAIM_FEE_WALLET) throw new Error("GRAM claim links are not open yet. Nothing was sent.");
   if (!Array.isArray(args.legs) || args.legs.length < 2 || args.legs.length > 3)
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   let total = 0n;
@@ -281,8 +285,14 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
   });
   const pub = ed25519.getPublicKey(privateKey);
   const accountId = tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET);
-  if (dests.some((d) => d.equals(ton.Address.parse(tonFriendlyAddress(accountId)))))
-    throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
+  const feeParsed = parseTonFriendlyAddress(tonClaimFeeWallet("testnet"));
+  if (!feeParsed) throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
+  if (tonClaimFundingDestRefused(
+    dests.map((d) => tonAccountRawKey(new Uint8Array(d.hash))),
+    tonAccountRawKey(feeParsed.accountId),
+    tonAccountRawKey(accountId),
+    tonAccountRawKey(tonV4R2AccountId(pub, TON_V4_SUBWALLET)),
+  )) throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   const from = tonFriendlyAddress(accountId, { testOnly: true });
   const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
   const data = ton.beginCell().storeUint(0, 32).storeUint(TON_CLAIM_TESTNET_SENDER_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
