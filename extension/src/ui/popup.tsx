@@ -84,14 +84,14 @@ function Onboarding({ onDone, network }: { onDone: () => void; network: Network 
       )}
       <div className="card">
         <p className="engraved">Password</p>
-        <PasswordField placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField name="new-password" autoComplete="new-password" placeholder="At least 12 characters" value={pw} onChange={(e) => setPw(e.target.value)} />
         {pw && (
           <p className="muted" data-testid="password-strength">
             Strength: {passwordStrength(pw).label}
             {passwordStrength(pw).hint ? ` · ${passwordStrength(pw).hint}` : ""}
           </p>
         )}
-        <PasswordField placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
+        <PasswordField name="confirm-password" autoComplete="new-password" placeholder="Confirm password" value={pw2} style={{ marginTop: 8 }} onChange={(e) => setPw2(e.target.value)} />
         <p className="muted">Encrypts the wallet on this device (AES-GCM, PBKDF2 600k).</p>
       </div>
       {error && <div className="err">{error}</div>}
@@ -134,7 +134,7 @@ function Unlock({ onDone, onReset, network, address }: { onDone: () => void; onR
     <Shell network={network}>
       <form className="card" onSubmit={submit}>
         <p className="engraved">Locked</p>
-        <PasswordField autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <PasswordField name="password" autoComplete="current-password" autoFocus placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
         {error && <p className="err">{error}</p>}
         <button style={{ marginTop: 10, width: "100%" }} disabled={busy || !pw}>{busy ? "Unlocking…" : "Unlock"}</button>
       </form>

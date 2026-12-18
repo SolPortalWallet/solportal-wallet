@@ -15,7 +15,8 @@ import { ForgotPassword } from "@/components/vela/mainnet-recover";
 import { useTelegramBiometric } from "@/lib/telegram/use-biometric";
 import { biometricLabel } from "@/lib/telegram/biometric";
 import { canOfferTelegramFaceIdSetup, shouldClearUnlockPassword } from "@/lib/vela/unlock-password";
-import { PasswordField } from "@/components/vela/password-field";
+import { PasswordField, PasswordUsername } from "@/components/vela/password-field";
+import { requestFaceIdSetup } from "@/lib/vela/mainnet-intent";
 import { PRIVACY_URL, TERMS_URL } from "../../../extension/src/shared/networks.ts";
 
 /** Shared mainnet pieces: badge, engraved card, swipe-to-confirm, inline unlock and the network pill. */
@@ -264,6 +265,7 @@ export function MainnetUnlock({
   offerTelegramFaceIdSetup?: boolean;
 }) {
   const setToast = useVela((state) => state.setToast);
+  const setMore = useVela((state) => state.setMore);
   const [info, setInfo] = useState<UnlockInfo | null>(null);
   const [face, setFace] = useState<FaceIdSupport | null>(null);
   const [password, setPassword] = useState("");
@@ -313,9 +315,10 @@ export function MainnetUnlock({
   // A verified Telegram launch with biometrics never also shows the WebAuthn button:
   // passkeys don't exist there, and two Face ID buttons would fight.
   const faceOn = Boolean(info?.keyring && info.faceId) && !tgFaceOn && !bio;
+  const faceSetupCandidate = Boolean(info?.keyring && !info.faceId) && !bio;
   useEffect(() => {
-    if (faceOn) void faceIdSupport().then(setFace);
-  }, [faceOn]);
+    if (faceOn || faceSetupCandidate) void faceIdSupport().then(setFace);
+  }, [faceOn, faceSetupCandidate]);
 
   if (!info) return null;
   if (!info.acked)
@@ -489,11 +492,13 @@ export function MainnetUnlock({
             <p className="mt-3 text-center text-[11px] tracking-wide text-muted uppercase">or use your password</p>
           </div>
         ) : null}
-        <form onSubmit={(e) => void submit(e)} className="mt-3">
+        <form method="post" onSubmit={(e) => void submit(e)} className="mt-3">
+          <PasswordUsername />
           <label className="block">
             <span className="mb-1 block text-xs font-medium text-muted">{label}</span>
             <PasswordField
               ref={passwordRef}
+              name="password"
               autoComplete="current-password"
               aria-label={label}
               value={password}
@@ -519,6 +524,21 @@ export function MainnetUnlock({
                   : "Unlock"}
           </button>
         </form>
+        {stage === "unlock" && faceSetupCandidate && face?.ok ? (
+          <button
+            type="button"
+            data-testid="unlock-turn-on-faceid"
+            disabled={busy !== null}
+            onClick={() => {
+              requestFaceIdSetup();
+              setToast("Unlock with your SolPortal password — Face ID setup is next.");
+              setMore("mainnet");
+            }}
+            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-control border border-[#e0b86a]/50 px-4 text-sm font-semibold text-[#e0b86a] disabled:opacity-45"
+          >
+            <ScanFace className="size-4" aria-hidden /> Turn on Face ID
+          </button>
+        ) : null}
         {faceSetupReady ? (
           <div className="mt-3">
             <button
@@ -555,7 +575,7 @@ export function MainnetUnlock({
         {stage === "set" ? (
           <p className="mt-2 text-[11px] text-pretty text-muted">Nothing is deleted: each wallet's current encrypted copy stays on this device as a backup.</p>
         ) : null}
-        {note ? <p className="mt-2 text-xs text-muted">{note}</p> : null}
+        {note ? <p className="mt-2 text-xs text-muted" aria-live="polite">{note}</p> : null}
         {error ? (
           <p className="mt-2 text-sm text-danger" role="alert">
             {error}
