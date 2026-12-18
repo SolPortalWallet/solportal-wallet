@@ -83,6 +83,7 @@ import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
+import { Route as ApiXUserSearchRouteImport } from './routes/api/x/user-search'
 import { Route as ApiXchainAdminRouteImport } from './routes/api/xchain/admin'
 import { Route as ApiXchainQuoteRouteImport } from './routes/api/xchain/quote'
 import { Route as ApiXchainStatusRouteImport } from './routes/api/xchain/status'
@@ -462,6 +463,11 @@ const ApiPartnerStatsRoute = ApiPartnerStatsRouteImport.update({
   path: '/api/partner/stats',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiXUserSearchRoute = ApiXUserSearchRouteImport.update({
+  id: '/api/x/user-search',
+  path: '/api/x/user-search',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiXchainAdminRoute = ApiXchainAdminRouteImport.update({
   id: '/api/xchain/admin',
   path: '/api/xchain/admin',
@@ -568,6 +574,7 @@ export interface FileRoutesByFullPath {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -650,6 +657,7 @@ export interface FileRoutesByTo {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -733,6 +741,7 @@ export interface FileRoutesById {
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
+  '/api/x/user-search': typeof ApiXUserSearchRoute
   '/api/xchain/admin': typeof ApiXchainAdminRoute
   '/api/xchain/quote': typeof ApiXchainQuoteRoute
   '/api/xchain/status': typeof ApiXchainStatusRoute
@@ -817,6 +826,7 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -899,6 +909,7 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -981,6 +992,7 @@ export interface FileRouteTypes {
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
+    | '/api/x/user-search'
     | '/api/xchain/admin'
     | '/api/xchain/quote'
     | '/api/xchain/status'
@@ -1064,6 +1076,7 @@ export interface RootRouteChildren {
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
+  ApiXUserSearchRoute: typeof ApiXUserSearchRoute
   ApiXchainAdminRoute: typeof ApiXchainAdminRoute
   ApiXchainQuoteRoute: typeof ApiXchainQuoteRoute
   ApiXchainStatusRoute: typeof ApiXchainStatusRoute
@@ -1592,6 +1605,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPartnerStatsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/x/user-search': {
+      id: '/api/x/user-search'
+      path: '/api/x/user-search'
+      fullPath: '/api/x/user-search'
+      preLoaderRoute: typeof ApiXUserSearchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/xchain/admin': {
       id: '/api/xchain/admin'
       path: '/api/xchain/admin'
@@ -1712,6 +1732,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,
+  ApiXUserSearchRoute: ApiXUserSearchRoute,
   ApiXchainAdminRoute: ApiXchainAdminRoute,
   ApiXchainQuoteRoute: ApiXchainQuoteRoute,
   ApiXchainStatusRoute: ApiXchainStatusRoute,
