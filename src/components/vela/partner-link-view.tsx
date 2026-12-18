@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useState } from "react";
 import { PARTNER_KEY_HEADER, partnerKeyFromHash } from "@/lib/vela/partner-link";
-import type { MonthStats, PartnerStats } from "@/lib/vela/partner-stats";
+import { claimFeesLabel, type MonthStats, type PartnerStats } from "@/lib/vela/partner-stats";
 
 type View = { kind: "loading" } | { kind: "stats"; stats: PartnerStats } | { kind: "error"; message: string };
 
@@ -100,6 +100,7 @@ function Month({ title, m }: { title: string; m: MonthStats }) {
         <StatCard label="Swaps started" value={String(m.swapsStarted)} />
         <StatCard label="Volume (completed swaps)" value={usd(m.volumeUsd)} />
         <StatCard label="Estimated earnings" value={usd(m.earningsUsd)} />
+        <StatCard label="Claim fees earned" value={claimFeesLabel(m)} />
       </div>
     </section>
   );

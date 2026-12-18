@@ -440,11 +440,14 @@ test("fundingReview itemises link SOL, claim token rent, network fee, and total 
     feeRaw: 25_000n,
     feeSolLamports: 0,
     feeTokenRentLamports: TOKEN_ACCOUNT_RENT_LAMPORTS,
+    partnerSplit: false,
+    partnerFeeRaw: 0n,
+    partnerTokenRentLamports: 0,
     networkFeeLamports: 8_000,
     totalSenderSolLamports: 3 * TOKEN_ACCOUNT_RENT_LAMPORTS + SWEEP_FEE_RESERVE_LAMPORTS + 8_000,
   });
   const sol = fundPlan({ network: "mainnet", token: "SOL", from: SENDER, claimAddress: claim, amountRaw: 100_000_000n });
-  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, feeRaw: 500_000n, feeSolLamports: 500_000, feeTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_515_000 });
+  assert.deepEqual(fundingReview(sol, 5_000), { linkSolLamports: 100_010_000, claimTokenRentLamports: 0, feeRaw: 500_000n, feeSolLamports: 500_000, feeTokenRentLamports: 0, partnerSplit: false, partnerFeeRaw: 0n, partnerTokenRentLamports: 0, networkFeeLamports: 5_000, totalSenderSolLamports: 100_515_000 });
   assert.throws(() => fundingReview(sol, Number.NaN), /network fee/);
 });
 

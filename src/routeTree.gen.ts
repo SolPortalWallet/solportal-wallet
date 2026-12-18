@@ -80,6 +80,7 @@ import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
+import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/claim-fee'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
 import { Route as ApiPartnerStatsRouteImport } from './routes/api/partner/stats'
@@ -448,6 +449,11 @@ const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   path: '/api/cron/checkup',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiPartnerClaimFeeRoute = ApiPartnerClaimFeeRouteImport.update({
+  id: '/api/partner/claim-fee',
+  path: '/api/partner/claim-fee',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPartnerConfigRoute = ApiPartnerConfigRouteImport.update({
   id: '/api/partner/config',
   path: '/api/partner/config',
@@ -571,6 +577,7 @@ export interface FileRoutesByFullPath {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
@@ -654,6 +661,7 @@ export interface FileRoutesByTo {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
@@ -738,6 +746,7 @@ export interface FileRoutesById {
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
   '/api/partner/stats': typeof ApiPartnerStatsRoute
@@ -823,6 +832,7 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
@@ -906,6 +916,7 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
@@ -989,6 +1000,7 @@ export interface FileRouteTypes {
     | '/api/checkup/token'
     | '/api/claim_/og'
     | '/api/cron/checkup'
+    | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
     | '/api/partner/stats'
@@ -1073,6 +1085,7 @@ export interface RootRouteChildren {
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
+  ApiPartnerClaimFeeRoute: typeof ApiPartnerClaimFeeRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
   ApiPartnerStatsRoute: typeof ApiPartnerStatsRoute
@@ -1584,6 +1597,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiCronCheckupRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/partner/claim-fee': {
+      id: '/api/partner/claim-fee'
+      path: '/api/partner/claim-fee'
+      fullPath: '/api/partner/claim-fee'
+      preLoaderRoute: typeof ApiPartnerClaimFeeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/partner/config': {
       id: '/api/partner/config'
       path: '/api/partner/config'
@@ -1729,6 +1749,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
+  ApiPartnerClaimFeeRoute: ApiPartnerClaimFeeRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
   ApiPartnerStatsRoute: ApiPartnerStatsRoute,

@@ -13,6 +13,7 @@ import { getRateStore } from "@/lib/rate-store";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { verifyTelegramInitData } from "@/lib/telegram/verify-init-data.server";
 import { monthStatsFor, partnerLinks, type PartnerStats } from "@/lib/vela/partner-stats";
+import { getClaimFeeStore } from "@/lib/vela/claim-fee-stats.server";
 
 export function parsePartnerMap(raw: string | undefined): Map<number, string> {
   const out = new Map<number, string>();
@@ -47,8 +48,9 @@ export async function statsForRef(ref: string, now = Date.now()): Promise<Partne
   const thisM = monthKey(now);
   const lastM = previousMonth(thisM);
   const ledger = getLedger();
-  const [a, b] = await Promise.all([ledger.month(thisM), ledger.month(lastM)]);
-  return { ref, links: partnerLinks(ref), thisMonth: monthStatsFor(ref, thisM, a), lastMonth: monthStatsFor(ref, lastM, b) };
+  const claimFees = getClaimFeeStore();
+  const [a, b, ca, cb] = await Promise.all([ledger.month(thisM), ledger.month(lastM), claimFees.month(thisM), claimFees.month(lastM)]);
+  return { ref, links: partnerLinks(ref), thisMonth: monthStatsFor(ref, thisM, a, ca), lastMonth: monthStatsFor(ref, lastM, b, cb) };
 }
 
 /* ---------------- Telegram Login Widget ---------------- */
