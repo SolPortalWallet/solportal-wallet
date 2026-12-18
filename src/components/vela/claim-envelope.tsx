@@ -3,17 +3,19 @@
  * Pull the Thread: the claim link as a black matte envelope sewn shut with
  * gold thread. Presentation only — no amount, handle or secret is ever drawn
  * into the art, so every state is screenshot-safe.
- * States: open (sender, flap up), sealed (stitches sew on mount), opened
- * (receiver pulled the thread / claimed), recalled (take-back cut it).
+ * Plate family: open (sender, flap up, seal seat un-pressed), sealed
+ * (pressed wax only after a confirmed tx), opened (thread pulled), recalled
+ * (take-back cut it), empty (nothing left, EMPTY stamp), request-open (an
+ * ask, never sealed — no wax at all).
  */
-export type ClaimEnvelopeState = "open" | "sealed" | "opened" | "recalled";
+export type ClaimEnvelopeState = "open" | "sealed" | "opened" | "recalled" | "empty" | "request-open" | "undeliverable";
 
 const STITCHES = [0, 1, 2, 3, 4, 5, 6];
 
 export function ClaimEnvelope({ state, className = "" }: { state: ClaimEnvelopeState; className?: string }) {
   const sewn = state === "sealed" || state === "recalled";
   return (
-    <svg viewBox="0 0 320 220" role="img" aria-label={state === "sealed" ? "Sealed envelope" : state === "opened" ? "Opened envelope" : state === "recalled" ? "Recalled envelope" : "Envelope ready to seal"} className={className} data-testid={`claim-envelope-${state}`}>
+    <svg viewBox="0 0 320 220" role="img" aria-label={state === "sealed" ? "Sealed envelope" : state === "opened" ? "Opened envelope" : state === "recalled" ? "Recalled envelope" : state === "empty" ? "Empty envelope" : state === "undeliverable" ? "Undeliverable envelope" : state === "request-open" ? "Open request envelope" : "Envelope ready to seal"} className={className} data-testid={`claim-envelope-${state}`}>
       <defs>
         <linearGradient id="claim-env-body" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#241d14" />
@@ -32,7 +34,7 @@ export function ClaimEnvelope({ state, className = "" }: { state: ClaimEnvelopeS
       <path d="M30 62 L160 140 L290 62" fill="none" stroke="#e0b86a" strokeOpacity="0.28" />
       <path d="M30 194 L128 118 M290 194 L192 118" fill="none" stroke="#e0b86a" strokeOpacity="0.16" />
       {/* flap: up when open/opened, folded when sealed/recalled */}
-      {state === "open" || state === "opened" ? (
+      {state === "open" || state === "opened" || state === "empty" || state === "request-open" || state === "undeliverable" ? (
         <path d="M30 54 L160 6 L290 54 L160 92 Z" fill="#1c160f" stroke="#e0b86a" strokeOpacity="0.5" className="claim-flap-open" />
       ) : (
         <path d="M30 52 L290 52 L160 138 Z" fill="#1e1810" stroke="#e0b86a" strokeOpacity="0.55" />
@@ -65,14 +67,41 @@ export function ClaimEnvelope({ state, className = "" }: { state: ClaimEnvelopeS
             return <circle key={i} cx={x} cy={y} r="2.4" fill="#e0b86a" opacity="0.55" />;
           })
         : null}
-      {/* wax seal */}
-      <circle cx="160" cy={sewn ? 132 : 118} r="24" fill="url(#claim-env-wax)" stroke="#6e5322" className={state === "sealed" ? "claim-wax-press" : undefined} />
-      <circle cx="160" cy={sewn ? 132 : 118} r="17" fill="none" stroke="#6e5322" strokeOpacity="0.7" />
-      <path d={`M148 ${sewn ? 126 : 112} h24 M150 ${sewn ? 133 : 119} h20 M152 ${sewn ? 140 : 126} h16`} stroke="#5c451d" strokeWidth="3.4" strokeLinecap="round" />
-      {/* loose thread */}
-      {state !== "recalled" ? (
-        <path d="M182 142 C 214 168, 244 150, 262 184 C 272 202, 258 212, 240 208" fill="none" stroke="#e0b86a" strokeWidth="2.4" strokeLinecap="round" className={state === "sealed" ? "claim-thread-sway" : undefined} />
+      {/* wax: pressed only when sealed/recalled; open shows the un-pressed
+          seat, request-open has no wax (an ask is never sealed), empty and
+          opened show the broken halves. */}
+      {state === "request-open" ? (
+        <g transform="rotate(-6 160 118)">
+          <rect x="104" y="102" width="112" height="32" rx="4" fill="none" stroke="#e0b86a" strokeWidth="2.2" strokeDasharray="5 4" />
+          <text x="160" y="124" textAnchor="middle" fontFamily="monospace" fontSize="15" fontWeight="700" letterSpacing="3" fill="#e0b86a">REQUEST</text>
+        </g>
+      ) : state === "open" ? (
+        <>
+          <circle cx="160" cy="118" r="24" fill="none" stroke="#e0b86a" strokeOpacity="0.55" strokeDasharray="4 5" />
+          <circle cx="160" cy="118" r="17" fill="none" stroke="#e0b86a" strokeOpacity="0.35" />
+        </>
+      ) : state === "empty" || state === "opened" || state === "undeliverable" ? (
+        <>
+          <path d="M160 94 a24 24 0 0 0 0 48 l-6 -12 8 -10 -8 -12 Z" fill="url(#claim-env-wax)" stroke="#6e5322" opacity="0.85" />
+          <path d="M166 96 a24 24 0 0 1 2 44 l-8 -12 8 -10 -8 -12 Z" fill="url(#claim-env-wax)" stroke="#6e5322" opacity="0.6" />
+        </>
       ) : (
+        <>
+          <circle cx="160" cy="132" r="24" fill="url(#claim-env-wax)" stroke="#6e5322" className={state === "sealed" ? "claim-wax-press" : undefined} />
+          <circle cx="160" cy="132" r="17" fill="none" stroke="#6e5322" strokeOpacity="0.7" />
+          <path d="M148 126 h24 M150 133 h20 M152 140 h16" stroke="#5c451d" strokeWidth="3.4" strokeLinecap="round" />
+        </>
+      )}
+      {state === "empty" || state === "undeliverable" ? (
+        <g transform="rotate(-9 160 76)">
+          <rect x="104" y="60" width="112" height="32" rx="4" fill="none" stroke="#c96a5a" strokeWidth="2.4" />
+          <text x="160" y="82" textAnchor="middle" fontFamily="monospace" fontSize={state === "empty" ? 17 : 11} fontWeight="700" letterSpacing={state === "empty" ? 5 : 2} fill="#c96a5a">{state === "empty" ? "EMPTY" : "UNDELIVERABLE"}</text>
+        </g>
+      ) : null}
+      {/* loose thread */}
+      {state !== "recalled" && state !== "empty" && state !== "request-open" && state !== "undeliverable" ? (
+        <path d="M182 142 C 214 168, 244 150, 262 184 C 272 202, 258 212, 240 208" fill="none" stroke="#e0b86a" strokeWidth="2.4" strokeLinecap="round" className={state === "sealed" ? "claim-thread-sway" : undefined} />
+      ) : state === "recalled" ? (
         <>
           <path d="M182 142 C 196 154, 202 160, 208 172" fill="none" stroke="#e0b86a" strokeWidth="2.4" strokeLinecap="round" />
           <path d="M236 196 C 248 188, 258 190, 266 200" fill="none" stroke="#e0b86a" strokeWidth="2.4" strokeLinecap="round" opacity="0.7" />
@@ -83,7 +112,7 @@ export function ClaimEnvelope({ state, className = "" }: { state: ClaimEnvelopeS
             </text>
           </g>
         </>
-      )}
+      ) : null}
     </svg>
   );
 }

@@ -35,7 +35,7 @@ test("M1: the ready card is sealed — the bearer URL is never rendered, titled 
   const card = slice(page, 'data-testid="claim-sealed-ready"', "Make another");
   assert.match(card, /Sealed claim link/);
   assert.match(card, /\{made\.amount\} \{made\.token\}/);
-  assert.match(card, /Anyone with this link can claim it, so it is never shown on screen/);
+  assert.match(card, /Anyone with the link can claim it\. Private DM only/);
   assert.match(card, /View the funding transaction/);
   assert.ok(!/Reveal|Show link|shareText|break-all/.test(card), "no reveal, no URL box");
   assert.match(card, /Share the picture/, "public zone shares a picture only");
