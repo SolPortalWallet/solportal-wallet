@@ -137,7 +137,8 @@ export default function TonClaimGramPage() {
       return tgClaimDmText(BigInt(rec.amountNano), buildTonClaimUrl(fragment));
     });
     void pending.then((result) => {
-      if (result.ok) { setNotice("Copied. Paste it in a private DM only."); return; }
+      if (result.ok) { setFaucetCopy("idle"); setNotice("Copied. Paste it in a private DM only."); return; }
+      setNotice(null);
       if (result.text === null) setError(result.error instanceof Error ? result.error.message : "Copy failed.");
       else setError("Copy failed. Tap Copy DM again.");
     });
@@ -182,7 +183,7 @@ export default function TonClaimGramPage() {
                   const pending = copyTextNow(sender); // synchronous start, inside the tap
                   void pending.then((ok) => {
                     setFaucetCopy(ok ? "copied" : "failed");
-                    if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); }
+                    if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
                   });
                 }}>
                 <Copy className="size-4" aria-hidden />
@@ -239,7 +240,7 @@ export default function TonClaimGramPage() {
             </ol>
             <PrimaryButton className="mt-4 w-full" disabled={!sealed.confirmed} onClick={() => {
               const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
-              void pending.then((ok) => { if (ok) { setError(null); setNotice("Copied. Paste it in a private DM only."); } else setError("Copy failed. Tap 1 · Copy DM message again."); });
+              void pending.then((ok) => { if (ok) { setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); } else { setNotice(null); setError("Copy failed. Tap 1 · Copy DM message again."); } });
             }}>
               <Copy className="mr-2 inline size-4" aria-hidden />1 · Copy DM message
             </PrimaryButton>
