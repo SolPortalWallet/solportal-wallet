@@ -30,6 +30,7 @@ import type { ReactNode } from "react";
 import { BrandBadge, GhostButton, engravedGhostButton, engravedGoldButton, engravedGoldCard, engravedKicker } from "@/components/vela/ui";
 import { ExternalTermsGate } from "@/components/vela/external-terms-gate";
 import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
@@ -101,9 +102,28 @@ function ClaimArt() {
   return <ClaimEnvelope state="opened" className="w-20 shrink-0" />;
 }
 
+/** Photo envelope hero with a state stamp. Generic art only — no amount/secret. */
+function EnvelopeHero({ stamp }: { stamp: string }) {
+  return (
+    <div className="relative mt-6" data-testid="claim-receiver-hero">
+      <img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope sealed with a gold flame wax seal" className="w-full [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]" draggable={false} />
+      <span aria-hidden className="absolute bottom-[13%] left-[6%] -rotate-6 border border-dashed border-[#e0b86a]/80 bg-black/55 px-2.5 py-1.5 font-mono text-xs font-bold tracking-widest text-[#f3e3bd]">{stamp}</span>
+    </div>
+  );
+}
+
+function OwnCta() {
+  return (
+    <div className="mt-4 grid grid-cols-2 gap-2">
+      <a href="/claim-links" className="flex h-11 items-center justify-center rounded-control border border-[#e0b86a]/70 px-3 text-sm font-semibold text-[#e0b86a]">Seal your own</a>
+      <a href="/claim-links" className="flex h-11 items-center justify-center rounded-control border border-line px-3 text-sm font-semibold">Request SOL</a>
+    </div>
+  );
+}
+
 export function ClaimView() {
   const secretRef = useRef<ClaimSecret | null>(null);
-  const [network, setNetwork] = useState<ClaimNetwork>("devnet");
+  const [network, setNetwork] = useState<ClaimNetwork | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: "loading" });
   const [mine, setMine] = useState<{ address: string; label: string } | null>(null);
   const [other, setOther] = useState("");
@@ -167,7 +187,7 @@ export function ClaimView() {
     if (busy || connecting) return;
     setErr(null);
     try {
-      assertClaimTerms(network);
+      assertClaimTerms(secretRef.current?.network ?? "mainnet");
     } catch (e) {
       return setErr(e instanceof Error ? e.message : "Accept the current Terms of Service first.");
     }
@@ -271,27 +291,28 @@ export function ClaimView() {
 
   const summary = phase.kind === "ready" ? claimSummary(phase.holdings) : null;
   const solscan = (sig: string) => `https://solscan.io/tx/${sig}${network === "devnet" ? "?cluster=devnet" : ""}`;
+  const net: ClaimNetwork = network ?? "devnet";
 
   return (
-    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8">
+    <main className="safe-page-top mx-auto min-h-dvh max-w-md px-5 pb-8" style={{ background: "radial-gradient(circle at 50% 18%, #1a1409 0%, #000 72%)", color: "#f5ead2", minHeight: "100dvh" }}>
       <BrandBadge label />
-      <h1 className="mt-6 text-2xl font-semibold tracking-tight">Claim your crypto</h1>
+      <h1 className="mt-6 font-serif text-3xl font-semibold tracking-tight">{phase.kind === "empty" ? "This envelope is empty." : phase.kind === "invalid" ? "This link didn't arrive whole." : "Someone sealed SOL for you."}</h1>
       <p className="mt-1 text-sm text-muted">
-        {phase.kind === "invalid" ? "Solana · claim links are in beta." : phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · claim links are in beta." : "Solana devnet · test SOL with no value."}
+        {phase.kind === "invalid" || network === null ? "Solana · claim links are in beta." : phase.kind === "blocked" ? "Claim links are devnet test only right now." : network === "mainnet" ? "Solana mainnet · real SOL · beta." : "Solana devnet · test SOL with no value."}
       </p>
 
-      {phase.kind === "loading" ? <ClaimState title="Checking the link…">Reading what this link holds from the chain.</ClaimState> : null}
+      {phase.kind === "loading" ? <><EnvelopeHero stamp="SOL INSIDE" /><ClaimState title="Checking the seal…">Reading what this link holds from the chain.</ClaimState></> : null}
       {phase.kind === "invalid" ? (
-        <ClaimState title="This link is missing its claim code">
+        <><EnvelopeHero stamp="UNDELIVERABLE" /><ClaimState title="This link is missing its claim code">
           <p>Ask the sender for the full link.</p>
-          <a href="/claim-links" className="mt-3 block text-sm text-accent underline">Want to send one instead?</a>
-        </ClaimState>
+          <OwnCta />
+        </ClaimState></>
       ) : null}
       {phase.kind === "blocked" ? (
         <ClaimState title="Not available here yet">{CLAIM_DEVNET_ONLY_MESSAGE} This link can&apos;t be claimed here yet.</ClaimState>
       ) : null}
       {phase.kind === "empty" ? (
-        <ClaimState title="This link is empty">It was already claimed, or the sender took it back.</ClaimState>
+        <><EnvelopeHero stamp="NO LONGER SEALED" /><ClaimState title="Already claimed, or taken back">The sender took this back before it was claimed, or someone already opened it. Nothing is left in this envelope.<OwnCta /></ClaimState></>
       ) : null}
       {phase.kind === "dust" ? (
         <ClaimState title="Too little left to claim" testId="claim-dust">
@@ -313,7 +334,7 @@ export function ClaimView() {
           <div className="relative -mx-5 -mt-5 mb-5 flex h-44 items-center justify-center overflow-hidden bg-[radial-gradient(circle_at_50%_42%,rgba(224,184,106,0.34),rgba(64,45,18,0.55)_42%,#100e0a_78%)]">
             <div aria-hidden className="absolute size-56 rounded-full border border-[#e0b86a]/25" />
             <div aria-hidden className="absolute size-40 rounded-full border border-[#e0b86a]/35" />
-<ClaimEnvelope state={pulled ? "opened" : "sealed"} className="relative w-64 max-w-[86%]" />
+<img src={CLAIM_ENVELOPE_DATA_URL} alt="Black envelope sealed with a gold flame wax seal" className="relative w-80 max-w-[92%] [mask-image:radial-gradient(ellipse_88%_88%_at_50%_50%,black_60%,transparent_98%)]" draggable={false} />
           </div>
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
@@ -333,7 +354,7 @@ export function ClaimView() {
                 Pull the thread
               </button>
             </>
-          ) : network === "mainnet" && terms.acked !== true ? (
+          ) : net === "mainnet" && terms.acked !== true ? (
             terms.acked === null ? (
               <p className="mt-5 text-sm text-muted">Checking…</p>
             ) : (
@@ -359,7 +380,7 @@ export function ClaimView() {
                   Change
                 </button>
               </div>
-              {network === "devnet" && (dest.source === "Phantom" || dest.source === "Solflare" || (dest.source === "SolPortal" && dest.wallet)) ? (
+              {net === "devnet" && (dest.source === "Phantom" || dest.source === "Solflare" || (dest.source === "SolPortal" && dest.wallet)) ? (
                 <p className="mt-2 text-xs text-muted">{devnetWalletHint(dest.source)}</p>
               ) : null}
               <button type="button" className={`${stampedPrimary} mt-4`} disabled={busy} onClick={() => void claimTo(dest.address)}>
@@ -369,7 +390,7 @@ export function ClaimView() {
           ) : (
             <>
               <p className="mt-5 text-sm text-muted">Where should it go?</p>
-              {network === "devnet" ? <p className="mt-1 text-xs text-muted">This is devnet test SOL. Your wallet must be set to devnet to see it.</p> : null}
+              {net === "devnet" ? <p className="mt-1 text-xs text-muted">This is devnet test SOL. Your wallet must be set to devnet to see it.</p> : null}
               <details className="mt-4" open>
                 <summary className="cursor-pointer py-3 text-sm text-muted">Paste your Solana address</summary>
                 <input
@@ -422,7 +443,7 @@ export function ClaimView() {
                     Create a SolPortal wallet
                   </button>
                   <p className="mt-2 text-xs text-muted">It opens in a new tab. Keep this tab open, then come back and tap below.</p>
-                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(network)}>
+                  <GhostButton type="button" className="mt-2" onClick={() => void readMine(net)}>
                     I made my wallet
                   </GhostButton>
                 </div>
