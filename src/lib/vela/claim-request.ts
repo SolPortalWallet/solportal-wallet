@@ -122,3 +122,13 @@ export function claimRequestMessage(req: ClaimRequest, url: string): string {
   if (req.address) return `Request${who}: ${req.amount} ${req.token}${note}. Tap to pay me directly 📩 ${url}`;
   return `Request${who}: ${req.amount} ${req.token}${note}. Seal it in a claim link and DM it back, no address needed 📩 ${url}`;
 }
+
+/** Public-post intent for a request. Requests carry no secret, so posting is
+ * safe; the whole message (link included) is encoded into a fixed X intent
+ * host — nothing user-typed can change the destination. */
+export function claimRequestPostOnXUrl(req: ClaimRequest, url: string): string {
+  // Refuse anything that is not a request link — a bearer claim URL must
+  // never ride a public post intent, even if a future caller passes one.
+  if (!url.includes("/claim-links?v=4&request=1#request&")) throw new Error("Not a request link.");
+  return `https://x.com/intent/post?text=${encodeURIComponent(claimRequestMessage(req, url))}`;
+}
