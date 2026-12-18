@@ -40,6 +40,8 @@ export type ClaimLinkRecord = {
   /** Referral code the link carried, if any (public). */
   ref: string | null;
   takenBack: boolean;
+  /** New charity records only; legacy absent means false and is never rewritten to guess. */
+  charity?: boolean;
   /**
    * New records only: "pending" from the moment the link is saved before funding, "confirmed"
    * only on a confirmed funding success. A send error stays pending, because landing can be
@@ -100,6 +102,7 @@ function validClaimLink(x: unknown): x is ClaimLinkRecord {
   if (!canonicalAddress(x.claimAddress)) return false;
   if (x.ref !== null && (typeof x.ref !== "string" || !/^sp-[a-z2-7]{10}$/.test(x.ref))) return false;
   if (typeof x.takenBack !== "boolean") return false;
+  if (x.charity !== undefined && (typeof x.charity !== "boolean" || (x.charity && x.network !== "mainnet"))) return false;
   if (x.funding !== undefined && x.funding !== "pending" && x.funding !== "confirmed") return false;
   return validSecret(x.secret, x.network);
 }

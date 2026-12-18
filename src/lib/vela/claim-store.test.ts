@@ -81,7 +81,7 @@ test("corrupt top level: preserved byte for byte, every write refuses, creation 
 });
 
 test("invalid and unknown entries are preserved verbatim on writes and never displayed", () => {
-  const mainnetPlain = { ...sealedRecord(), secret: { kind: "plain", fragment: encodeClaimFragment({ network: "mainnet", seed: newClaimSeed() }, true) } };
+  const mainnetPlain = { ...sealedRecord(), secret: { kind: "plain", fragment: encodeClaimFragment({ network: "mainnet", seed: newClaimSeed(), charity: false }, true) } };
   const unknown = { v: 99, future: { nested: [1, 2, 3] }, note: "from a newer build" };
   const good = sealedRecord();
   const store = memStore(JSON.stringify([unknown, mainnetPlain, "a string", null, good]));
@@ -118,7 +118,7 @@ test("strict validation: bad address, amount, handle, note, ref, time, funding, 
     ...sealedRecord(),
     network: "devnet",
     claimAddress: claimKeypair(seed).publicKey.toBase58(),
-    secret: { kind: "plain", fragment: encodeClaimFragment({ network: "devnet", seed }) },
+    secret: { kind: "plain", fragment: encodeClaimFragment({ network: "devnet", seed, charity: false }) },
   };
   const bads: unknown[] = [
     { ...sealedRecord(), claimAddress: "not an address" },
@@ -133,7 +133,7 @@ test("strict validation: bad address, amount, handle, note, ref, time, funding, 
     { ...sealedRecord(), funding: "landed" },
     { ...sealedRecord(), takenBack: "yes" },
     { ...sealedRecord(), secret: { kind: "sealed", blob: { iv: "not base64!", ct: "Y3Q=" } } },
-    { ...devnet, secret: { kind: "plain", fragment: encodeClaimFragment({ network: "mainnet", seed }, true) } },
+    { ...devnet, secret: { kind: "plain", fragment: encodeClaimFragment({ network: "mainnet", seed, charity: false }, true) } },
     { ...devnet, secret: { kind: "plain", fragment: "c1dgarbage" } },
   ];
   const store = memStore(JSON.stringify([...bads, devnet]));
@@ -182,4 +182,18 @@ test("proof signatures persist when valid, junk never saved, corrupted stored si
   assert.equal(shown.length, 1);
   assert.equal(shown[0]!.fundingSignature, undefined);
   assert.equal(store3.raw(), JSON.stringify([tampered]));
+});
+
+test("charity record: mainnet boolean only; legacy absent stays plain; corrupt values untrusted", () => {
+  const store = memStore();
+  addClaimLink(store, { ...sealedRecord(), charity: true });
+  assert.equal(readClaimLinks(store)[0]!.charity, true);
+  const legacy = memStore(JSON.stringify([sealedRecord()]));
+  assert.equal(readClaimLinks(legacy)[0]!.charity, undefined);
+  for (const bad of [{ ...sealedRecord(), charity: "yes" }, { ...sealedRecord(), network: "devnet", charity: true }]) {
+    const raw = JSON.stringify([bad]);
+    const corrupt = memStore(raw);
+    assert.equal(readClaimLinks(corrupt).length, 0);
+    assert.equal(corrupt.raw(), raw, "corrupt bytes preserved, never rewritten");
+  }
 });

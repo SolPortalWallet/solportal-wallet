@@ -89,7 +89,7 @@ test("connect fails cleanly when the wallet shares no account", async () => {
 });
 
 test("no browse deep link exists: the bearer secret never rides in a third-party URL (audit A-M2)", () => {
-  const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() }, false);
+  const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed(), charity: false }, false);
   // The only outside wallet URLs left are the bare official download pages.
   for (const url of Object.values(WALLET_DOWNLOAD_URLS)) {
     assert.ok(!url.includes(fragment) && !url.includes(encodeURIComponent(fragment)) && !url.includes("#") && !url.includes("?"), url);
@@ -131,7 +131,7 @@ afterEach(() => {
 });
 
 test("secret never goes to fetch or the console during discover and connect", async () => {
-  const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed() }, false);
+  const fragment = encodeClaimFragment({ network: "devnet", seed: newClaimSeed(), charity: false }, false);
   const { wallet } = fakeWallet("Phantom", ["solana:devnet"]);
   const picked = pickClaimWallets([wallet]);
   await connectForAddress(picked.Phantom!);

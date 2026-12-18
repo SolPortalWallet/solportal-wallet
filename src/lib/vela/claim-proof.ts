@@ -92,6 +92,7 @@ export type ClaimProofTextInput = {
   sweepSignature: string | null;
   /** Wording for the sweep line, e.g. "Claim transaction" / "Taken-back transaction". */
   sweepLabel: string;
+  charity?: boolean;
 };
 
 /**
@@ -111,6 +112,7 @@ export function claimProofText(input: ClaimProofTextInput): string | null {
     `SolPortal claim link — ${input.amount} ${input.token} · ${input.statusLabel}${input.network === "devnet" ? " · devnet" : ""}`,
   ];
   if (input.handle) lines.push(`Labelled for ${input.handle} (label only — anyone holding the private link could claim it)`);
+  if (input.charity) lines.push("Charity on close: sender added 0.0003 SOL for the public charity pool, paid when the link closes through SolPortal, less if it was drained");
   const fundingUrl = solscanTxUrl(input.network, input.fundingSignature);
   if (fundingUrl) lines.push(`Sealed (funding) transaction: ${fundingUrl}`);
   const sweepUrl = solscanTxUrl(input.network, input.sweepSignature);

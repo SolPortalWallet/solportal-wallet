@@ -36,7 +36,7 @@ import { claimReturnSlipMessage } from "@/lib/vela/claim-presentation";
 import { assertExternalTerms } from "@/lib/vela/terms-ack";
 import { useExternalTerms } from "@/lib/vela/use-external-terms";
 import { takeClaimFragment } from "@/lib/vela/claim-scrub";
-import { CLAIM_DEVNET_ONLY_MESSAGE, claimDust, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, formatRaw, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
+import { CLAIM_CHARITY_POOL, CLAIM_DEVNET_ONLY_MESSAGE, claimDust, claimKeypair, claimNetworkAllowed, claimSummary, decodeClaimFragment, formatRaw, sweepCharityLamports, type ClaimHoldings, type ClaimNetwork, type ClaimSecret } from "@/lib/vela/claim-link";
 import { checkPastedDestination, prepareSweep, readClaimHoldings } from "@/lib/vela/claim-client";
 import { loadMainnet, mainnetErrText } from "@/lib/vela/mainnet-lazy";
 import {
@@ -60,7 +60,7 @@ type Phase =
   | { kind: "ready"; holdings: ClaimHoldings }
   | { kind: "dust"; holdings: ClaimHoldings }
   | { kind: "empty" }
-  | { kind: "done"; signature: string; to: string }
+  | { kind: "done"; signature: string; to: string; charityLamports: number }
   | { kind: "error"; message: string };
 
 async function connFor(network: ClaimNetwork) {
@@ -169,7 +169,7 @@ export function ClaimView() {
     try {
       const h = await readClaimHoldings(await connFor(secret.network), secret.network, claimKeypair(secret.seed).publicKey.toBase58());
       // Dust first: too little to pay its own fee is never "ready" and never falsely empty.
-      setPhase(claimDust(h) ? { kind: "dust", holdings: h } : claimSummary(h) ? { kind: "ready", holdings: h } : { kind: "empty" });
+      setPhase(claimDust(h, secret.charity) ? { kind: "dust", holdings: h } : claimSummary(h, secret.charity) ? { kind: "ready", holdings: h } : { kind: "empty" });
     } catch (e) {
       setPhase({ kind: "error", message: await mainnetErrText(e) });
     }
@@ -255,7 +255,7 @@ export function ClaimView() {
     setPasteBusy(true);
     try {
       const claimAddress = claimKeypair(secret.seed).publicKey.toBase58();
-      const { offCurve } = await checkPastedDestination(await connFor(secret.network), address, claimAddress);
+      const { offCurve } = await checkPastedDestination(await connFor(secret.network), address, claimAddress, secret.charity);
       if (offCurve) setOffCurvePaste(address);
       else setDest({ address, label: "this address", source: "paste", wallet: null });
     } catch (e) {
@@ -280,7 +280,8 @@ export function ClaimView() {
     setErr(null);
     try {
       const conn = await connFor(secret.network);
-      const prepared = await prepareSweep(conn, secret.network, secret.seed, to.trim(), undefined, expected);
+      if (secret.charity && to.trim() === CLAIM_CHARITY_POOL) throw new Error("Pick a wallet address, not the charity pool, to receive this. Nothing was sent.");
+      const prepared = await prepareSweep(conn, secret.network, secret.seed, to.trim(), undefined, expected, secret.charity);
       if (!prepared.sim.ok) throw new Error(prepared.sim.error);
       let signature: string;
       if (secret.network === "mainnet") signature = await (await loadMainnet()).landSigned(prepared.raw, prepared.lastValidBlockHeight);
@@ -288,7 +289,7 @@ export function ClaimView() {
         signature = await conn.sendRawTransaction(prepared.raw, { skipPreflight: false, maxRetries: 3 });
         await (await import("@/lib/vela/devnet")).confirmDevnet(signature);
       }
-      setPhase({ kind: "done", signature, to: to.trim() });
+      setPhase({ kind: "done", signature, to: to.trim(), charityLamports: sweepCharityLamports(prepared.plan) });
     } catch (e) {
       const raw = e instanceof Error ? e.message : "";
       if (/This link changed/.test(raw)) {
@@ -301,7 +302,7 @@ export function ClaimView() {
     }
   }
 
-  const summary = phase.kind === "ready" ? claimSummary(phase.holdings) : null;
+  const summary = phase.kind === "ready" ? claimSummary(phase.holdings, secretRef.current?.charity === true) : null;
   const solscan = (sig: string) => `https://solscan.io/tx/${sig}${network === "devnet" ? "?cluster=devnet" : ""}`;
   const net: ClaimNetwork = network ?? "devnet";
 
@@ -502,6 +503,7 @@ export function ClaimView() {
             <ClaimArt />
           </div>
           <p className="mt-1 text-sm text-muted break-all">Sent to {phase.to}</p>
+          {phase.charityLamports > 0 ? <p className="mt-1 text-sm text-muted">{formatRaw(BigInt(phase.charityLamports), 9)} SOL went to the charity pool.</p> : null}
           <a href={solscan(phase.signature)} target="_blank" rel="noreferrer" className="mt-3 block text-sm text-accent underline">
             View on Solscan
           </a>

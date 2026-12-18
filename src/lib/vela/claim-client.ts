@@ -6,6 +6,7 @@
  */
 import { PublicKey, VersionedTransaction, type Connection } from "@solana/web3.js";
 import {
+  CLAIM_CHARITY_POOL,
   USDC_MINTS,
   TOKEN_ACCOUNT_RENT_LAMPORTS,
   assertClaimNetworkAllowed,
@@ -91,7 +92,7 @@ export async function receiverHasUsdcAccount(rpc: Rpc, network: ClaimNetwork, to
  * the SOL). An off-curve address is reported, not blocked: legitimate smart wallets are off-curve,
  * so the UI warns and the person decides.
  */
-export async function checkPastedDestination(rpc: Rpc, to: string, claimAddress: string): Promise<{ offCurve: boolean }> {
+export async function checkPastedDestination(rpc: Rpc, to: string, claimAddress: string, charity = false): Promise<{ offCurve: boolean; lamports: number }> {
   let dest: PublicKey;
   try {
     dest = new PublicKey(to);
@@ -100,6 +101,7 @@ export async function checkPastedDestination(rpc: Rpc, to: string, claimAddress:
   }
   if (dest.toBase58() !== to) throw new Error("Enter a valid Solana address.");
   if (dest.toBase58() === claimAddress) throw new Error("Pick a different address to receive this.");
+  if (charity && dest.toBase58() === CLAIM_CHARITY_POOL) throw new Error("Pick a wallet address, not the charity pool, to receive this. Nothing was sent.");
   const [info] = await rpc.getMultipleAccountsInfo([dest], "confirmed");
   if (info && (info.owner.equals(TOKEN_PROGRAM_ID) || info.owner.equals(TOKEN_2022_PROGRAM_ID))) {
     const standard = info.owner.equals(TOKEN_PROGRAM_ID) ? info.data.length === TOKEN_ACCOUNT_SIZE : info.data.length >= TOKEN_ACCOUNT_SIZE;
@@ -108,7 +110,7 @@ export async function checkPastedDestination(rpc: Rpc, to: string, claimAddress:
       throw new Error("That is a token account, not a wallet address. Paste the wallet address instead. Nothing was sent.");
     }
   }
-  return { offCurve: !PublicKey.isOnCurve(dest.toBuffer()) };
+  return { offCurve: !PublicKey.isOnCurve(dest.toBuffer()), lamports: info?.lamports ?? 0 };
 }
 
 export type PreparedSweep = {
@@ -125,22 +127,24 @@ export type PreparedSweep = {
  * exactly, or nothing is signed and the screen must be refreshed for a new tap. The destination
  * token-account refusal runs here too, so no caller can skip it.
  */
-export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8Array, to: string, mainnetEnabled?: boolean, expected?: ClaimHoldings): Promise<PreparedSweep> {
+export async function prepareSweep(rpc: Rpc, network: ClaimNetwork, seed: Uint8Array, to: string, mainnetEnabled?: boolean, expected?: ClaimHoldings, charity = false): Promise<PreparedSweep> {
   // Devnet-only unless VITE_CLAIM_LINKS_MAINNET: refuse before any RPC call.
   assertClaimNetworkAllowed(network, mainnetEnabled);
   const kp = claimKeypair(seed);
   const claimAddress = kp.publicKey.toBase58();
-  await checkPastedDestination(rpc, to, claimAddress);
-  const [holdings, receiverAta, rent] = await Promise.all([
+  if (charity && network !== "mainnet") throw new Error("Charity claim links are mainnet-only. Nothing was sent.");
+  const dest = await checkPastedDestination(rpc, to, claimAddress, charity);
+  const [holdings, receiverAta, rent, poolInfo] = await Promise.all([
     readClaimHoldings(rpc, network, claimAddress, mainnetEnabled),
     receiverUsdcAta(rpc, network, to),
     rpc.getMinimumBalanceForRentExemption(165).catch(() => TOKEN_ACCOUNT_RENT_LAMPORTS),
+    charity ? rpc.getMultipleAccountsInfo([new PublicKey(CLAIM_CHARITY_POOL)], "confirmed").then(([i]) => i) : Promise.resolve(null),
   ]);
   if (expected && holdingsChanged(expected, holdings)) {
     throw new Error("This link changed since you saw it. Check the new amount and try again. Nothing was sent.");
   }
   if (holdingsEmpty(holdings)) throw new Error("This link is empty. It was already claimed or taken back.");
-  const plan: SweepPlan = { network, claimAddress, to, holdings, receiverAta, tokenRentLamports: rent };
+  const plan: SweepPlan = { network, claimAddress, to, charity, holdings, receiverAta, tokenRentLamports: rent, ...(charity ? { poolLamports: poolInfo?.lamports ?? 0, destLamports: dest.lamports } : {}) };
   const { blockhash, lastValidBlockHeight } = await rpc.getLatestBlockhash("confirmed");
   const tx = buildSweepTx(plan, blockhash, lastValidBlockHeight, mainnetEnabled);
   checkSweepTx(tx, plan, mainnetEnabled);
