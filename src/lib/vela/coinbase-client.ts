@@ -25,8 +25,28 @@ async function post(doFetch: typeof fetch, body: unknown): Promise<{ ok: boolean
   return { ok: res.ok, status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
 }
 
+/**
+ * Single flight per address+host, module-level so it survives component remounts.
+ * The server nonce is single-use by design: a duplicate concurrent run (double-tap,
+ * remount, racing overlay) would replay it, get a correct 401, and that error would
+ * overwrite the successful session. Concurrent callers share one run instead.
+ * Cleared on settle, so a genuine retry after failure starts fresh.
+ */
+const inFlight = new Map<string, Promise<string>>();
+
 /** One challenge, one signature, one single-use Coinbase URL. Throws plain words only. */
-export async function startCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
+export function startCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
+  const key = `${input.host}\n${input.address}`;
+  const existing = inFlight.get(key);
+  if (existing) return existing;
+  const run = runCoinbaseBuy(input, deps).finally(() => {
+    if (inFlight.get(key) === run) inFlight.delete(key);
+  });
+  inFlight.set(key, run);
+  return run;
+}
+
+async function runCoinbaseBuy(input: { address: string; host: string }, deps: CoinbaseClientDeps): Promise<string> {
   const doFetch = deps.fetch ?? globalThis.fetch;
   const now = (deps.now ?? Date.now)();
   const challenge = await post(doFetch, { action: "challenge", address: input.address });
