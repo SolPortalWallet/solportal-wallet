@@ -254,7 +254,7 @@ describe("crawler head", () => {
     assert.equal(SHARE_CARD_VERSION, "4");
   });
   it("bare page points at the static dragon card, byte-identical to the og fallback", async () => {
-    assert.equal(XRAY_PAGE_OG_PATH, "/og/xray.png?v=3");
+    assert.equal(XRAY_PAGE_OG_PATH, "/og/xray.png?v=4");
     const route = readFileSync(new URL("../../routes/xray.tsx", import.meta.url), "utf8");
     assert.match(route, /const OG_IMAGE = `\$\{SITE\}\$\{XRAY_PAGE_OG_PATH\}`/);
     // The bare link has no wallet: the static image must be the "?" dragon, never a stale grade medal.
