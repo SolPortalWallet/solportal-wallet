@@ -38,6 +38,14 @@ export const MIN_PASSWORD = 12;
 /** Passwords set before round 2 may be 8-11 characters; they keep working for unlock and migration. */
 export const LEGACY_MIN_PASSWORD = 8;
 export const LAMPORTS = 1_000_000_000;
+/**
+ * Idle auto-lock: an unlocked session locks after this long with no use. Single source of
+ * truth — the session code (mainnet.ts) and every user-facing mention derive from these, so
+ * copy can never promise a different timeout than the lock enforces. It lives in this light
+ * module (not mainnet.ts) so startup UI can read it without pulling in the keystore chunk.
+ */
+export const IDLE_LOCK_MIN = 30;
+export const IDLE_LOCK_MS = IDLE_LOCK_MIN * 60 * 1000;
 /** Step-3 fallback for a 0-byte system account. Pages ask the RPC first where they can. */
 export const RENT_EXEMPT_MIN_LAMPORTS = SYSTEM_ACCOUNT_RENT_LAMPORTS;
 /** Base fee for one signature; the page asks getFeeForMessage and falls back to this. */
