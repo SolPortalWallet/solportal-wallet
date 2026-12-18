@@ -109,7 +109,7 @@ test("sender: corrupt store refuses before funding, pending then confirmed, fres
   assert.ok(confirm.indexOf("capPriceFresh(review.priceUpdatedAt)") < confirm.indexOf("addClaimLink("), "stale review never funds");
   assert.match(confirm, /plan\.token === "USDC" && !capPriceFresh/);
   assert.match(confirm, /funding: "pending",/);
-  assert.ok(confirm.indexOf("addClaimLink(") < confirm.indexOf("markFundingConfirmed(localStorage, rec.id)"));
+  assert.ok(confirm.indexOf("addClaimLink(") < confirm.indexOf("markFundingConfirmed(localStorage, rec.id, signature)"));
   assert.ok(confirm.indexOf("signAndSendVersioned") < confirm.indexOf("markFundingConfirmed"), "confirmed only after mainnet send confirms");
   assert.match(page, /data-testid="claim-store-corrupt"/);
   assert.match(page, /Nothing was deleted or overwritten/);
