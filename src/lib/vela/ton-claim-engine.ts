@@ -157,7 +157,7 @@ export async function executeTonClaimSweep(
       if (i) await sleep(2_500);
       const confirm = (await api({ action: "confirm", address, baselineLt: status.lastLt }).catch(() => null)) as
         { txs?: TonLandedTx[] } | null;
-      const tx = confirm?.txs?.find((t) => t.inBodyHash === signed.bodyHash &&
+      const tx = confirm?.txs?.find((t) => /^\d+$/.test(t.lt) && BigInt(t.lt) > BigInt(status.lastLt || "0") && t.inBodyHash === signed.bodyHash &&
         t.outs.some((o) => tonAddressIdentity(o.destination) === want));
       if (tx) return { status: "confirmed", hash: tx.hash, lt: tx.lt, bodyHash: signed.bodyHash };
     }

@@ -48,7 +48,7 @@ export const TON_CLAIM_CAP_GRAM = 25;
 export const TON_CLAIM_CAP_NANO = BigInt(TON_CLAIM_CAP_GRAM) * 1_000_000_000n;
 export const TON_CLAIM_PRESETS_GRAM = [1, 5, 10, 20] as const;
 /** Extra GRAM inside every link so the claim's deploy+sweep pays its own network fee. */
-export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM, measured on testnet in slice 2
+export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM; live testnet measurement still Joe-gated (slice 2 verdict only)
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
 /** Smallest link amount: below this the 0.05 reserve dwarfs the gift and dust links confuse. */
@@ -410,7 +410,7 @@ export function buildTonClaimFundingLegs(plan: TonClaimFundingPlan, pins: TonCla
   if (plan.feeNano !== tonClaimFeeNano(plan.amountNano)) throw new Error("The SolPortal fee changed since review.");
   if (plan.placedNano !== plan.amountNano + plan.feeReserveNano || plan.placedNano > TON_CLAIM_CAP_NANO)
     throw new Error(OVER_TON_CLAIM_CAP_MESSAGE);
-  if (plan.amountNano <= 0n || plan.feeReserveNano !== TON_CLAIM_FEE_RESERVE_NANO)
+  if (plan.amountNano < TON_CLAIM_MIN_AMOUNT_NANO || plan.feeReserveNano !== TON_CLAIM_FEE_RESERVE_NANO)
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   if (pins.seed && !sameTonAccount(plan.destination, tonClaimAddress(pins.seed, plan.network)))
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");

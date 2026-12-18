@@ -166,7 +166,7 @@ export async function handleTonClaimTestnet(request: Request, deps: TonClaimTest
   const now = deps.now ?? Date.now();
   const ip = clientIp(request);
   const rate = await getRateStore().consume(now, [
-    { key: "tonclaimtestnet:global", limit: 120, windowMs: 60_000 },
+    { key: "tonclaimtestnet:global", limit: 60, windowMs: 60_000 },
     { key: `tonclaimtestnet:${ip}`, limit: 30, windowMs: 60_000 },
     ...toncenterBudgetOps("read", cost, process.env, ip),
   ]);
