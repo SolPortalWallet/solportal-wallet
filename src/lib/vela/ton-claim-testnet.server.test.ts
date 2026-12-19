@@ -3,7 +3,7 @@
 import { afterEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { FakeRateStore, setRateStore } from "../rate-store.ts";
-import { handleTonClaimTestnet } from "./ton-claim-testnet.server.ts";
+import { handleTonClaimMainnet, handleTonClaimTestnet } from "./ton-claim-testnet.server.ts";
 import { buildTonClaimSweep, tonClaimAddress } from "./ton-claim-link.ts";
 import { TON_BROADCAST_NOT_SENT } from "./ton-send.ts";
 
@@ -123,6 +123,14 @@ describe("ton-claim-testnet proxy", () => {
     assert.equal(j.windowComplete, false);
     assert.equal(f.urls.length, 1, "confirm must not also read account+seqno");
     assert.ok(f.urls[0]!.includes("getTransactions"));
+    // archival=true both networks (2026-12-18: non-archival 500s whole-read
+    // across a history gap, landed seals/sends read unknown).
+    assert.ok(f.urls[0]!.includes("limit=100&archival=true"), f.urls[0]);
+    const g = fake();
+    const main = await handleTonClaimMainnet(req({ action: "confirm", address: MAINNET, baselineLt: "42" }), g.deps);
+    assert.equal(main.status, 200);
+    assert.ok(g.urls[0]!.startsWith("https://toncenter.com/api/v2/getTransactions"), g.urls[0]);
+    assert.ok(g.urls[0]!.includes("limit=100&archival=true"), g.urls[0]);
     const down = await handleTonClaimTestnet(req({ action: "state", address: ADDR }), fake({ status: 503 }).deps);
     assert.equal(down.status, 502);
   });
