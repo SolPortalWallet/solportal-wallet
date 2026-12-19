@@ -8,7 +8,8 @@ import {
   tonClaimRequestUrl, validateTonClaimRequest,
 } from "./ton-claim-request.ts";
 import { TON_CLAIM_MAX_AMOUNT_NANO, TON_CLAIM_MIN_AMOUNT_NANO } from "./ton-claim-link.ts";
-import { checkTgHandle } from "./ton-claim-store.ts";
+import { addTgClaimLink, checkTgHandle, isReservedTgHandle, readTgClaimState, validTgClaimRecord } from "./ton-claim-store.ts";
+import { tonClaimAddress } from "./ton-claim-link.ts";
 import { cleanRequestNote } from "./claim-request.ts";
 import { formatGram, parseGramAmount } from "./ton-claim-sender.ts";
 
@@ -64,7 +65,7 @@ test("amount bounds: under min and 9.95 + 1 nano rejected whole", () => {
 });
 
 test("handle and note attacks rejected whole", () => {
-  for (const h of ["telegram", "solportalwallet", "ab", "1abcde", "a b c d e", "valid-name"]) {
+  for (const h of ["ab", "1abcde", "a b c d e", "valid-name"]) {
     assert.equal(decodeTonClaimRequestStartParam(payloadOf(`{"a":"100000000","h":"${h}"}`)).kind, "invalid", h);
   }
   for (const n of ["visit evil.com", "dm @victim", "a/b", "x".repeat(81)]) {
@@ -120,4 +121,43 @@ test("intent holder is consume-once; invalid never prefills", () => {
   setTonClaimRequestIntent({ kind: "invalid" });
   assert.deepEqual(takeTonClaimRequestIntent(), { kind: "invalid" });
   assert.deepEqual(takeTonClaimRequestIntent(), { kind: "none" });
+});
+
+test("name release: reserved only for verified owner; decode accepts with flag", () => {
+  assert.equal(checkTgHandle("@solportalwallet").ok, false);
+  assert.equal(checkTgHandle("@solportalwallet", { verifiedUsername: null }).ok, false);
+  assert.equal(checkTgHandle("@solportalwallet", { verifiedUsername: "some_one" }).ok, false);
+  assert.deepEqual(checkTgHandle("@SolPortalWallet", { verifiedUsername: "solportalwallet" }), { ok: true, handle: "@SolPortalWallet" });
+  assert.equal(checkRequestHandle("@solportalwallet", { verifiedUsername: "@SOLPORTALWALLET" }).ok, true);
+  for (const bad of ["solportalwallet!", "a".repeat(40), "1solportalwallet", "sol portalwallet"]) {
+    assert.equal(checkTgHandle("@solportalwallet", { verifiedUsername: bad }).ok, false, bad);
+  }
+  assert.equal(validateTonClaimRequest({ amountNano: 100_000_000n, handle: "@solportalwallet" }), null);
+  const req = validateTonClaimRequest({ amountNano: 100_000_000n, handle: "@solportalwallet", verifiedUsername: "solportalwallet" })!;
+  assert.ok(req);
+  // Payer decode/share accept (policy A); banner flag via isReserved.
+  assert.deepEqual(decodeTonClaimRequestStartParam(encodeTonClaimRequestPayload(req)), { kind: "ok", request: req });
+  assert.match(tonClaimRequestMessage(req, tonClaimRequestUrl(req)), /@solportalwallet/);
+  assert.equal(isReservedTgHandle(req.handle), true);
+  assert.equal(isReservedTgHandle("@some_one"), false);
+  // Non-owner payer sealing the request-prefilled reserved label passes;
+  // editing to a different reserved name stays blocked.
+  assert.equal(checkTgHandle("@solportalwallet", { verifiedUsername: "payer_one", allowReservedHandle: "@solportalwallet" }).ok, true);
+  assert.equal(checkTgHandle("@support", { verifiedUsername: "payer_one", allowReservedHandle: "@solportalwallet" }).ok, false);
+});
+
+test("reserved record round-trips own-device store (Dispatches/take-back visible)", () => {
+  const claimAddress = tonClaimAddress(new Uint8Array(32), "mainnet");
+  const senderAddress = tonClaimAddress(new Uint8Array(32).fill(7), "mainnet");
+  const rec = { v: 1 as const, id: claimAddress, network: "mainnet" as const, amountNano: "100000000",
+    handle: "@solportalwallet", note: null, createdAt: 1, claimAddress, senderAddress,
+    funding: "confirmed" as const, takenBack: false,
+    secret: { kind: "device" as const, blob: { iv: "aXY=", ct: "Y3Q=" } } };
+  assert.equal(validTgClaimRecord(rec), true);
+  const kv = new Map<string, string>();
+  const store = { getItem: (k: string) => kv.get(k) ?? null, setItem: (k: string, v: string) => { kv.set(k, v); }, removeItem: (k: string) => { kv.delete(k); } };
+  addTgClaimLink(store, rec);
+  const state = readTgClaimState(store);
+  assert.equal(state.kind, "ok");
+  if (state.kind === "ok") assert.equal(state.records[0]?.handle, "@solportalwallet");
 });

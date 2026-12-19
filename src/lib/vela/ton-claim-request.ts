@@ -45,11 +45,23 @@ export type TonClaimRequest = {
 /** Mirrors checkTgHandle's reserved set (pinned in tests). */
 const RESERVED_HANDLES = new Set(["telegram", "wallet", "support", "admin", "solportalwallet", "solportal", "ton", "gram", "solportalwalletbot", "walletbot", "tonkeeper", "mytonwallet"]);
 
-export function checkRequestHandle(value: string): { ok: true; handle: string | null } | { ok: false; error: string } {
+const HANDLE_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+export function isReservedRequestHandle(handle: string | null): boolean {
+  return Boolean(handle && RESERVED_HANDLES.has(handle.trim().replace(/^@/, "").toLowerCase()));
+}
+/** Creation: reserved only for the verified launch username itself.
+ *  Decode/share (allowReserved): a payload can't prove its creator, so a
+ *  format-valid reserved name prefills with a stronger payer banner —
+ *  never an auto-DM (redirect stays verified-own only in ton-claim-view). */
+export function checkRequestHandle(value: string, opts?: { verifiedUsername?: string | null; allowReserved?: boolean }): { ok: true; handle: string | null } | { ok: false; error: string } {
   const v = value.trim().replace(/^@/, "");
   if (!v) return { ok: true, handle: null };
-  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(v)) return { ok: false, error: "Telegram usernames are 5–32 letters, numbers or underscores, starting with a letter." };
-  if (RESERVED_HANDLES.has(v.toLowerCase())) return { ok: false, error: "That name looks official. Use your real @username, or leave it blank." };
+  if (!HANDLE_RE.test(v)) return { ok: false, error: "Telegram usernames are 5–32 letters, numbers or underscores, starting with a letter." };
+  if (RESERVED_HANDLES.has(v.toLowerCase()) && !opts?.allowReserved) {
+    const verified = typeof opts?.verifiedUsername === "string" ? opts.verifiedUsername.trim().replace(/^@/, "") : "";
+    if (!(HANDLE_RE.test(verified) && verified.toLowerCase() === v.toLowerCase()))
+      return { ok: false, error: "That name looks official. If it's yours, reopen SolPortal from Telegram so we can check it — or leave it blank." };
+  }
   return { ok: true, handle: `@${v}` };
 }
 
@@ -83,11 +95,13 @@ export function validateTonClaimRequest(input: {
   amountNano: bigint | null | undefined;
   handle?: string | null;
   note?: string | null;
+  verifiedUsername?: string | null;
+  allowReserved?: boolean;
 }): TonClaimRequest | null {
   const amountNano = input.amountNano;
   if (typeof amountNano !== "bigint") return null;
   if (amountNano < TON_REQUEST_MIN_NANO || amountNano > TON_REQUEST_MAX_NANO) return null;
-  const checked = checkRequestHandle(input.handle ?? "");
+  const checked = checkRequestHandle(input.handle ?? "", { verifiedUsername: input.verifiedUsername, allowReserved: input.allowReserved });
   if (!checked.ok) return null;
   const note = cleanTonRequestNote(input.note);
   if (note === "invalid") return null;
@@ -154,6 +168,7 @@ export function decodeTonClaimRequestStartParam(value: unknown): TonClaimRequest
     amountNano: BigInt(body.a),
     handle: typeof body.h === "string" ? body.h : null,
     note: typeof body.n === "string" ? body.n : null,
+    allowReserved: true,
   });
   if (!request) return { kind: "invalid" };
   // Canonical round-trip: a payload our encoder would never emit (note
@@ -174,7 +189,7 @@ export function tonClaimRequestMessage(req: TonClaimRequest, url: string): strin
   // Exactness, not prefix: the URL must be exactly this validated
   // request's link, so nothing extra (a bearer claim URL in a second
   // param, an unvalidated note/handle) can ride a public share.
-  const valid = validateTonClaimRequest({ amountNano: req.amountNano, handle: req.handle, note: req.note });
+  const valid = validateTonClaimRequest({ amountNano: req.amountNano, handle: req.handle, note: req.note, allowReserved: true });
   if (!valid || valid.handle !== req.handle || valid.note !== req.note || url !== tonClaimRequestUrl(valid))
     throw new Error("Not a request link.");
   const who = req.handle ? ` ${req.handle}` : "";

@@ -13,6 +13,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Copy, RefreshCw } from "lucide-react";
 import { PageBar } from "@/components/vela/more-ui";
+import { useVerifiedTelegramLaunch } from "@/lib/telegram/mode";
 import { GhostButton } from "@/components/vela/ui";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
 import { loadMainnet } from "@/lib/vela/mainnet-lazy";
@@ -23,7 +24,7 @@ import {
 import { deriveTonClaimStatus, executeTonClaimSweep, readTonClaimSwitches, tonClaimApi, type TonClaimState } from "@/lib/vela/ton-claim-engine";
 import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimRefreshOutcome } from "@/lib/vela/ton-claim-sender";
 import {
-  TG_CLAIM_SAVED_DISCLOSURE, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
+  TG_CLAIM_SAVED_DISCLOSURE, checkTgHandle, isReservedTgHandle, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
 import { tgClaimDispatchView, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView, type TgClaimCopyState } from "@/lib/vela/ton-claim-view";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
@@ -135,6 +136,15 @@ export default function TonClaimGramPage() {
   const seedRef = useRef<Uint8Array | null>(null);
   const sealedRef = useRef<typeof sealed>(null);
   const copyGenRef = useRef(0);
+  // Server-verified launch username only (never initDataUnsafe): releases
+  // a reserved name for its real owner and prefills Request once.
+  const verifiedUsername = useVerifiedTelegramLaunch()?.user?.username ?? null;
+  const reqPrefilledRef = useRef(false);
+  useEffect(() => {
+    if (reqPrefilledRef.current || !verifiedUsername) return;
+    reqPrefilledRef.current = true;
+    if (typeof verifiedUsername === "string" && checkTgHandle(verifiedUsername, { verifiedUsername }).ok) if (typeof verifiedUsername === "string" && checkTgHandle(verifiedUsername, { verifiedUsername }).ok) setReqHandle((cur) => cur || `@${verifiedUsername.replace(/^@/, "")}`);
+  }, [verifiedUsername]);
   useEffect(() => { sealedRef.current = sealed; }, [sealed]);
   // Clear the sealed card only if it is still the live one (stale async
   // completions must never wipe a newer dispatch or yank the step).
@@ -147,6 +157,8 @@ export default function TonClaimGramPage() {
     return true;
   }, []);
   const refreshingRef = useRef(false);
+  const allowReservedHandle = requestBanner && requestBanner !== "invalid" && requestBanner.handle &&
+    handle.trim().replace(/^@/, "").toLowerCase() === requestBanner.handle.slice(1).toLowerCase() ? requestBanner.handle : null;
 
   const refreshRecords = useCallback(() => {
     const s = readTgClaimState(localStorage);
@@ -211,7 +223,7 @@ export default function TonClaimGramPage() {
     setError(null);
     if (!sender) return setError(senderNote || "Unlock your wallet first.");
     if (!amountNano) return setError("Pick an amount first.");
-    const checked = checkTgHandle(handle);
+    const checked = checkTgHandle(handle, { verifiedUsername, allowReservedHandle });
     if (!checked.ok) return setError(checked.error);
     try { planTonClaimFunding(new Uint8Array(32), "mainnet", amountNano, { from: sender, mainnetEnabled: true }); }
     catch (e) { return setError(e instanceof Error ? e.message : "Pick an amount first."); }
@@ -224,7 +236,7 @@ export default function TonClaimGramPage() {
     setBusy(true); setError(null);
     try {
       const result = await createTgClaimLink(
-        { amountNano, handle, note, senderAddress: sender, network: "mainnet" },
+        { amountNano, handle, note, senderAddress: sender, network: "mainnet", verifiedUsername, allowReservedHandle },
         {
           store: localStorage, seal: sealSecret, seed: seedRef.current ?? undefined,
           signFunding: async (args) => (await loadMainnet()).signTonClaimFunding(args),
@@ -332,9 +344,9 @@ export default function TonClaimGramPage() {
   }
 
   const reqAmountNano = parseGramAmount(reqAmount);
-  const reqChecked = checkTgHandle(reqHandle);
+  const reqChecked = checkTgHandle(reqHandle, { verifiedUsername });
   const reqNoteClean = cleanTonRequestNote(reqNote);
-  const request = reqAmountNano ? validateTonClaimRequest({ amountNano: reqAmountNano, handle: reqHandle, note: reqNote }) : null;
+  const request = reqAmountNano ? validateTonClaimRequest({ amountNano: reqAmountNano, handle: reqHandle, note: reqNote, verifiedUsername }) : null;
   const reqError = !reqAmount ? null
     : !reqAmountNano ? "Pick an amount first."
     : reqAmountNano < 100_000_000n ? "Requests start at 0.1 GRAM."
@@ -358,22 +370,22 @@ export default function TonClaimGramPage() {
 
   const senderView = tgClaimSenderView(amountNano, Boolean(sender) && !sealPaused, "mainnet");
   const reviewView = plan ? tgClaimReviewView(plan) : null;
-  const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied, copyState, network: "mainnet" }) : null;
-  const checkedHandle = checkTgHandle(handle);
+  const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied, copyState, network: "mainnet", verifiedUsername }) : null;
+  const checkedHandle = checkTgHandle(handle, { verifiedUsername, allowReservedHandle });
   const reviewHandle = checkedHandle.ok ? checkedHandle.handle : null;
   const customActive = amount !== "" && !TON_CLAIM_PRESETS_GRAM.some((p) => amount === String(p));
 
   return (
     <>
       <PageBar title={step === "review" ? "Review" : "Claim GRAM"}
-        right={<span className="font-mono text-[11px] font-bold tracking-[0.2em] text-[#e0b86a]">BETA · 10 MAX</span>} />
+        right={<span className="font-mono text-[10px] tracking-widest whitespace-nowrap text-muted uppercase">Beta</span>} />
       <div className="px-4 pb-10" data-testid="tg-claim-gram-page">
         {step === "send" ? (
-          <div className="mt-4 grid grid-cols-2 gap-2" role="tablist" aria-label="Send or request GRAM">
+          <div className="mx-auto mt-4 grid max-w-72 grid-cols-2 rounded-full border border-[#e0b86a]/40 p-1" role="tablist" aria-label="Send or request GRAM">
             {(["send", "request"] as const).map((t) => (
               <button key={t} type="button" role="tab" aria-selected={tab === t}
                 onClick={() => { setTab(t); setError(null); }}
-                className={`min-h-12 rounded-xl border text-base font-bold capitalize ${tab === t ? "border-[#e0b86a] bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "border-[#e0b86a]/40 text-[#f3ead8]"}`}>
+                className={`h-11 rounded-full text-sm font-bold capitalize ${tab === t ? "bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "text-[#b3a78d]"}`}>
                 {t === "send" ? "Send" : "Request"}
               </button>
             ))}
@@ -396,7 +408,7 @@ export default function TonClaimGramPage() {
               <p className="mt-4 border border-dashed border-[#e0b86a]/60 px-3 py-2 text-center text-sm" role="status">
                 Request{requestBanner.handle ? <> naming <strong className="text-[#e0b86a]">{requestBanner.handle}</strong></> : null}: {formatGram(requestBanner.amountNano)} GRAM
                 {requestBanner.note ? <> — {requestBanner.note}</> : null}. Label only — anyone can make a request naming any @username.
-                Check it&apos;s really them before you seal, then DM the claim link back privately.
+                {isReservedTgHandle(requestBanner.handle) ? "That name looks official — make sure this request really came from them before you seal. " : "Check it&apos;s really them before you seal. "}Then DM the claim link back privately.
               </p>
             ) : null}
             <div className="mt-4"><EnvelopeBand denomination={senderView.denomination} collapsed={typing} /></div>
@@ -606,7 +618,7 @@ export default function TonClaimGramPage() {
             ) : null}
             <ol className="mt-4 space-y-2.5 text-sm">
               <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full bg-[#e0b86a] font-bold text-[#241a08]">1</span> Copy DM</li>
-              <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-bold text-[#e0b86a]">2</span> {sealed.handle ? "Tap Send in Telegram private message" : "Open their chat"}</li>
+              <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-bold text-[#e0b86a]">2</span> {sealed.handle && sealedView.redirect ? "Tap Send in Telegram private message" : sealed.handle ? `Open ${sealed.handle} chat yourself` : "Open their chat"}</li>
               <li className="flex items-center gap-3"><span className="grid size-7 shrink-0 place-items-center rounded-full border border-[#e0b86a]/60 font-bold text-[#e0b86a]">3</span> Paste in private DM only</li>
             </ol>
             <div className="mt-5">

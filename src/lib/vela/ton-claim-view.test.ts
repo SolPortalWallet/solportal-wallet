@@ -47,6 +47,9 @@ test("DM redirect is payload-free and refuses blank/invalid/reserved", () => {
   assert.equal(tgClaimDmRedirect("@ab"), null);
   assert.equal(tgClaimDmRedirect("@telegram"), null);
   assert.equal(tgClaimDmRedirect("@solportalwallet"), null);
+  assert.equal(tgClaimDmRedirect("@solportalwallet", "some_one"), null);
+  assert.equal(tgClaimDmRedirect("@solportalwallet", "solportalwallet"), "https://t.me/solportalwallet");
+  assert.equal(tgClaimDmRedirect("@support", "solportalwallet"), null);
   assert.equal(tgClaimDmRedirect("@x?text=secret"), null);
   assert.equal(tgClaimDmRedirect("@user#claim"), null);
   assert.ok(!tgClaimDmRedirect("@some_user")!.includes("?"));

@@ -79,11 +79,11 @@ let creating = false;
  * "unknown" = broadcast may have landed; record stays pending, never resent.
  */
 export async function createTgClaimLink(
-  input: { amountNano: bigint; handle: string; note: string; senderAddress: string; network?: TonClaimNetwork },
+  input: { amountNano: bigint; handle: string; note: string; senderAddress: string; network?: TonClaimNetwork; verifiedUsername?: string | null; allowReservedHandle?: string | null },
   deps: CreateTgClaimDeps,
 ): Promise<CreateTgClaimResult> {
   if (creating) throw new Error("A GRAM claim link is already being made. Nothing was sent.");
-  const handle = checkTgHandle(input.handle);
+  const handle = checkTgHandle(input.handle, { verifiedUsername: input.verifiedUsername, allowReservedHandle: input.allowReservedHandle });
   if (!handle.ok) throw new Error(handle.error);
   const network: TonClaimNetwork = input.network ?? "testnet";
   const parsedSender = parseTonFriendlyAddress(input.senderAddress);
