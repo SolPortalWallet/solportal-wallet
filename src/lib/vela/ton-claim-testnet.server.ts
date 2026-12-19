@@ -282,7 +282,10 @@ export async function handleTonClaim(network: TonClaimNetwork, request: Request,
   }
   if (action === "confirm" && address) {
     // Clients only read txs: one upstream call, not account+seqno+txs.
-    const raw = await upstream(network, readDeps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
+    // archival=true for the same reason as ton-send confirm: a sender
+    // subwallet that ages into a history gap would otherwise 500 every
+    // confirm read (lt not in db) and landed seals would read unknown.
+    const raw = await upstream(network, readDeps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=true`);
     const txs = await parseLandedTxs(raw?.json);
     const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
     const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;
