@@ -342,10 +342,11 @@ describe("funding signer", () => {
         assert.equal(internal.info.dest.toString({ testOnly: true, bounceable: false }), w.to);
       }
     }
-    // Partner leg signs too when it pays neither pin, main nor sender.
+    // A third (partner) leg refuses while the partner map is empty/inert:
+    // activation must teach the signer the pin+share in the same PR.
     const partner = tonClaimAddress(new Uint8Array(32).fill(21), "testnet");
-    const three = await signTonClaimFundingWithKey(key, { legs: legs(dest, pin, partner), seqno: 1, validUntil: soon, deploy: false });
-    assert.equal(three.from, senderAddr);
+    await assert.rejects(signTonClaimFundingWithKey(key,
+      { legs: legs(dest, pin, partner), seqno: 1, validUntil: soon, deploy: false }), /changed since review/);
     await assert.rejects(signTonClaimFundingWithKey(key,
       { legs: legs(), seqno: 0, validUntil: soon + 10_000, deploy: true }), /expiry/);
   });

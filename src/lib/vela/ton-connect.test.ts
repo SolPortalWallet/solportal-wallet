@@ -2,13 +2,15 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  TON_CONNECT_FEATURES, TON_CONNECT_FIRST_EVENT_ID, TonConnectError, buildConnectEvent, connectErrorEvent, disconnectEvent,
+  TON_CONNECT_FEATURES, TON_CONNECT_FIRST_EVENT_ID, TON_CONNECT_MAX_PENDING_APPROVALS, TonConnectError, buildConnectEvent, connectErrorEvent, createKeyedSerialChain, disconnectEvent,
   packTonConnectStartParam, parseSendTransaction, parseTonConnectParams, parseTonConnectRpc,
   pruneTonConnectSessions, rpcError, rpcIdIsFresh, rpcResult, signedValidUntil, tonConnectLaunchFromSignedStartParam,
+  tonConnectRpcAcceptance,
   tonConnectPlatform, tonProofDomain, unpackTonConnectStartParam, validateTonConnectManifest,
   type TonConnectSession,
 } from "./ton-connect.ts";
 import { decryptTonConnectMessage, encryptTonConnectMessage, newTonConnectKeyPair } from "./ton-connect-crypto.ts";
+import { requireVerifiedTelegramLaunch } from "./mainnet.ts";
 import { newMasterKey, openBlob, sealBlob } from "./mainnet-keyring.ts";
 
 const ID = "a".repeat(64);
@@ -130,6 +132,63 @@ describe("TON Connect events, RPC and sendTransaction structure", () => {
     assert.ok(rpcIdIsFresh("9", "10"));
     assert.ok(!rpcIdIsFresh("10", "10"));
     assert.ok(!rpcIdIsFresh("10", "9"));
+  });
+
+  it("acceptance: duplicate drops, flood caps at 4 queued + 1 active, disconnect bypasses", async () => {
+    const rpc = (method: string, id: number) => ({ method, params: [], id: String(id) });
+    const decide = (lastRpcId: string | null, method: string, id: number, pendingApprovals = 0) =>
+      tonConnectRpcAcceptance({ lastRpcId, rpc: rpc(method, id), pendingApprovals });
+    assert.equal(decide(null, "sendTransaction", 1), "queue");
+    assert.equal(decide("1", "sendTransaction", 1), "drop", "same id twice");
+    assert.equal(decide("5", "sendTransaction", 4), "drop", "older id after newer");
+    assert.equal(decide("5", "disconnect", 5), "drop", "stale disconnect still drops");
+    assert.equal(decide(null, "sendTransaction", 1, TON_CONNECT_MAX_PENDING_APPROVALS - 1), "queue");
+    assert.equal(decide(null, "sendTransaction", 1, TON_CONNECT_MAX_PENDING_APPROVALS), "refuse-busy");
+    assert.equal(decide(null, "signData", 1, 99), "refuse-busy");
+    assert.equal(decide(null, "disconnect", 1, 99), "disconnect", "never capped");
+    assert.equal(decide(null, "signMessage", 1, 99), "refuse-unsupported", "no queue slot for junk");
+
+    // Host pattern: serialized check -> persist -> queue. Two concurrent
+    // deliveries of one id queue exactly one approval; a flood queues the
+    // cap and refuses the rest; disconnect during the flood still lands.
+    const serial = createKeyedSerialChain();
+    let lastRpcId: string | null = null;
+    const queued: string[] = [];
+    const refused: string[] = [];
+    let disconnected = false;
+    const accept = (method: string, id: number) => serial("session", async () => {
+      const decision = tonConnectRpcAcceptance({
+        lastRpcId, rpc: rpc(method, id), pendingApprovals: queued.length,
+      });
+      if (decision === "drop") return;
+      await new Promise((r) => setTimeout(r, 1)); // persist window the race lived in
+      lastRpcId = String(id);
+      if (decision === "queue") queued.push(String(id));
+      else if (decision === "disconnect") disconnected = true;
+      else refused.push(String(id));
+    });
+    await Promise.all([accept("sendTransaction", 1), accept("sendTransaction", 1)]);
+    assert.deepEqual(queued, ["1"], "one approval for one id, delivered twice at once");
+    await Promise.all(Array.from({ length: 20 }, (_, i) => accept("sendTransaction", i + 2)));
+    assert.equal(queued.length, TON_CONNECT_MAX_PENDING_APPROVALS, "flood bounded");
+    assert.equal(refused.length, 20 - (TON_CONNECT_MAX_PENDING_APPROVALS - 1));
+    await accept("disconnect", 100);
+    assert.ok(disconnected, "disconnect processed during flood");
+    assert.equal(lastRpcId, "100", "ids never regress");
+    // A failed task does not poison the chain for the next delivery.
+    await assert.rejects(serial("session", async () => { throw new Error("persist failed"); }));
+    await accept("sendTransaction", 101);
+    assert.equal(lastRpcId, "101");
+  });
+
+  it("verified-launch gate: only verified passes, every other verdict refuses", async () => {
+    const launch = (state: string) => async () => ({ state, user: null, startParam: null }) as never;
+    await requireVerifiedTelegramLaunch("no", launch("verified"));
+    for (const state of ["absent", "invalid", "unavailable"])
+      await assert.rejects(requireVerifiedTelegramLaunch("inside Telegram only", launch(state)), /inside Telegram only/, state);
+    await assert.rejects(
+      requireVerifiedTelegramLaunch("inside Telegram only", async () => { throw new Error("auth down"); }),
+      /inside Telegram only/, "throwing verdict refuses, never proceeds");
   });
 
   const tx = (v: unknown) => () => parseSendTransaction([JSON.stringify(v)], OWN, 1000);

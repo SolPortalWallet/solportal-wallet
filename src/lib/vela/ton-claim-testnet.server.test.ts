@@ -18,6 +18,11 @@ const req = (body: unknown) => new Request("https://app.solportalwallet.com/api/
   headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "x-forwarded-for": "203.0.113.9" },
   body: JSON.stringify(body),
 });
+const reqIp = (body: unknown, ip: string) => new Request("https://app.solportalwallet.com/api/ton-claim-testnet", {
+  method: "POST",
+  headers: { "content-type": "application/json", "sec-fetch-site": "same-origin", "x-forwarded-for": ip },
+  body: JSON.stringify(body),
+});
 afterEach(() => setRateStore(null));
 
 function fake(over: { state?: string; balance?: string; status?: number; sendOk?: boolean; walletId?: number } = {}) {
@@ -181,6 +186,35 @@ describe("ton-claim-testnet proxy", () => {
     assert.equal(res2.status, 200);
     assert.ok(g.headers.every((h) => h["X-API-Key"] === "testnet-key"));
     assert.equal(sleeps, 0);
+  });
+
+  it("status reads cannot starve broadcasts: own per-IP bucket, no global", async () => {
+    const store = new FakeRateStore(); setRateStore(store);
+    const f = fake();
+    const deps = { ...f.deps, now: NOW * 1000 };
+    // 30 status reads each from 2 IPs, both networks: 120 reads, all 200,
+    // zero upstream calls — under the old shared bucket this filled the
+    // global 60/min twice over and take-backs 429'd.
+    for (const ip of ["203.0.113.1", "203.0.113.2"])
+      for (let i = 0; i < 30; i++) {
+        assert.equal((await handleTonClaimTestnet(reqIp({ action: "status" }, ip), deps)).status, 200);
+        assert.equal((await handleTonClaimMainnet(reqIp({ action: "status" }, ip), deps)).status, 200);
+      }
+    assert.equal(f.urls.length, 0, "status never calls upstream");
+    const statusOps = store.calls.flatMap((c) => c.ops ?? []).filter((o) => o.key.includes(":status:"));
+    assert.ok(statusOps.length > 0 && statusOps.every((o) => !o.key.includes("global")));
+    // 31st status read from one IP in the minute 429s; another IP unaffected.
+    assert.equal((await handleTonClaimTestnet(reqIp({ action: "status" }, "203.0.113.1"), deps)).status, 429);
+    assert.equal((await handleTonClaimTestnet(reqIp({ action: "status" }, "203.0.113.3"), deps)).status, 200);
+    // A take-back broadcast from a third IP still reaches upstream.
+    const signed = await buildTonClaimSweep({ seed: SEED, network: "testnet", recipient: RECIP, seqno: 0, validUntil: NOW + 120, deploy: true, nowSeconds: NOW });
+    const res = await handleTonClaimTestnet(reqIp({ action: "broadcast", boc: signed.boc, purpose: "takeback" }, "203.0.113.3"), deps);
+    assert.deepEqual(await res.json(), { outcome: "accepted" });
+    // Strict schema / first-party / exact pause booleans unchanged.
+    assert.equal((await handleTonClaimTestnet(reqIp({ action: "status", address: ADDR }, "203.0.113.4"), deps)).status, 400);
+    const paused = await handleTonClaimTestnet(reqIp({ action: "status" }, "203.0.113.4"),
+      { ...deps, env: { TON_CLAIM_SEAL_PAUSED: "1", TON_CLAIM_CLAIM_PAUSED: "true" } });
+    assert.deepEqual(await paused.json(), { sealPaused: true, claimPaused: true });
   });
 
   it("seqno accepts claim 193 and sender 194, refuses main/other wallet ids", async () => {

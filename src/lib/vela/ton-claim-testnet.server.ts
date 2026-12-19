@@ -207,6 +207,20 @@ export async function handleTonClaim(network: TonClaimNetwork, request: Request,
     return json({ error: "Bad request." }, 400);
   }
 
+  // Status is two env booleans, no upstream call: it gets its OWN per-IP
+  // bucket and never touches the shared global/upstream budget, so status
+  // reads cannot starve seals/claims/take-backs (2026-12-19 Medium). No
+  // global status bucket at any size — that re-creates the bug smaller.
+  // Residual, named: state/fee/confirm/broadcast still share the global
+  // 60/min bucket; that generic-relay design item is parked, not solved here.
+  if (action === "status") {
+    const rate = await getRateStore().consume(deps.now ?? Date.now(), [
+      { key: `tonclaim${network}:status:${clientIp(request)}`, limit: 30, windowMs: 60_000 },
+    ]);
+    if (!rate.ok) return json({ error: "Too many TON requests. Wait a minute." }, 429);
+    return json({ sealPaused: switches.sealPaused, claimPaused: switches.claimPaused });
+  }
+
   // Kill switches, before budget/upstream so a paused broadcast is provably
   // not sent. Seal is recognised by sender-subwallet wallet_id (label cannot
   // dodge it); a sweep labelled claim pauses, take-back NEVER pauses. A
@@ -253,9 +267,6 @@ export async function handleTonClaim(network: TonClaimNetwork, request: Request,
       }
     : deps;
 
-  if (action === "status") {
-    return json({ sealPaused: switches.sealPaused, claimPaused: switches.claimPaused });
-  }
   if (action === "state" && address) {
     const own = await account(network, readDeps, address);
     if (!own) return json({ error: "Couldn't read the claim account. Try again." }, 502);

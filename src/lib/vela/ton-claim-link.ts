@@ -42,7 +42,9 @@ import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
 import {
+  TON_CLAIM_FEE_BPS,
   TON_CLAIM_FEE_RESERVE_NANO,
+  TON_CLAIM_MIN_AMOUNT_NANO,
   checkTonClaimRecipient,
   decodeTonClaimFragment,
   seedToBase64Url,
@@ -59,7 +61,7 @@ import {
   type TonClaimSecret,
 } from "./ton-address-codec.ts";
 
-export { TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_SUBWALLET, checkTonClaimRecipient, decodeTonClaimFragment, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export { TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, TON_CLAIM_SUBWALLET, checkTonClaimRecipient, decodeTonClaimFragment, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
 export type { TonClaimRecipient, TonClaimSecret } from "./ton-address-codec.ts";
 export type { TonClaimNetwork, TonFriendlyAddress } from "./ton-address-codec.ts";
 
@@ -70,8 +72,6 @@ export const TON_CLAIM_PRESETS_GRAM = [0.1, 1, 5, 9] as const;
 /** Extra GRAM inside every link so the claim's deploy+sweep pays its own network fee. */
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
-/** Smallest link amount: below this the 0.05 reserve dwarfs the gift and dust links confuse. */
-export const TON_CLAIM_MIN_AMOUNT_NANO = 100_000_000n; // 0.1 GRAM
 export const OVER_TON_CLAIM_CAP_MESSAGE = `Over the beta limit for claim links (${TON_CLAIM_CAP_GRAM} GRAM per link).`;
 export const TON_CLAIM_TESTNET_ONLY_MESSAGE = "GRAM claim links are testnet-only for now.";
 /** Carry-all-balance WITHOUT destroy: account stays active, seqno advanced, old sweep cannot replay. */
@@ -132,9 +132,6 @@ export function takeTonClaimFragment(url: string): { secret: TonClaimSecret; scr
 }
 
 /* ---------------- fee + referral split (pinned, inert until Joe pins) ---------------- */
-
-/** SolPortal fee on a GRAM claim link: 0.5% on top, same token. Receiver gets the full amount. */
-export const TON_CLAIM_FEE_BPS = 50;
 
 /** Exact fee in nanotons, rounded up so it never rounds short. */
 export function tonClaimFeeNano(amountNano: bigint): bigint {
