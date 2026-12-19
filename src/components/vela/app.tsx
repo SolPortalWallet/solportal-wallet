@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { BarChart3, Compass, Ellipsis, ArrowLeftRight, Wallet } from "lucide-react";
 import { BrowserView } from "@/components/vela/browser-view";
 import { ExploreView } from "@/components/vela/explore-view";
@@ -17,6 +17,7 @@ import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
 import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
+import { decodeTonClaimRequestStartParam, setTonClaimRequestIntent } from "@/lib/vela/ton-claim-request";
 import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
 import { engravedGoldButton } from "@/components/vela/ui";
@@ -41,6 +42,7 @@ export function VelaApp() {
   const watchAddress = useVela((state) => state.watchAddress);
   const tab = useVela((state) => state.tab);
   const setTab = useVela((state) => state.setTab);
+  const setMore = useVela((state) => state.setMore);
   const toast = useVela((state) => state.toast);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
@@ -88,6 +90,23 @@ export function VelaApp() {
     setTab("market");
   }, [coinIntent, coinConsumed, inApp, coinWallet, setTab]);
   const coinLinkId = coinDelivered && !coinConsumed && coinWallet === "ready" ? coinIntent : null;
+
+  // GRAM request link (lib/vela/ton-claim-request.ts): public amount/@label/
+  // note from the signed, server-verified start_param only — the unsigned
+  // copy is never read. Waits through set up without consuming, then opens
+  // Claim GRAM once; the page takes the intent from memory and prefills.
+  // Nothing is stored, tracked, quoted or signed by opening it.
+  const requestIntent = useMemo(
+    () => (telegram && telegramSigning ? decodeTonClaimRequestStartParam(telegramSigning.startParam) : { kind: "none" as const }),
+    [telegram, telegramSigning],
+  );
+  const requestNavigated = useRef(false);
+  useEffect(() => {
+    if (requestNavigated.current || requestIntent.kind === "none" || !inApp) return;
+    requestNavigated.current = true;
+    setTonClaimRequestIntent(requestIntent);
+    setMore("tg-claim-gram");
+  }, [requestIntent, inApp, setMore]);
 
   useEffect(() => {
     void useVela.persist.rehydrate();

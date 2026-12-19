@@ -28,6 +28,10 @@ import {
 import { tgClaimDispatchView, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView, type TgClaimCopyState } from "@/lib/vela/ton-claim-view";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
+import {
+  cleanTonRequestNote, takeTonClaimRequestIntent, tonClaimRequestMessage, tonClaimRequestUrl,
+  validateTonClaimRequest, type TonClaimRequest,
+} from "@/lib/vela/ton-claim-request";
 
 const panel = "rounded-card border-2 border-[#e0b86a]/55 bg-[linear-gradient(135deg,#1d1a14_0%,#15130f_55%,#262014_100%)] p-4";
 const SERIF = { fontFamily: "Georgia, 'Times New Roman', serif" } as const;
@@ -107,6 +111,12 @@ export default function TonClaimGramPage() {
   const [handle, setHandle] = useState("");
   const [note, setNote] = useState("");
   const [step, setStep] = useState<"send" | "review" | "sealed">("send");
+  const [tab, setTab] = useState<"send" | "request">("send");
+  const [reqAmount, setReqAmount] = useState("");
+  const [reqHandle, setReqHandle] = useState("");
+  const [reqNote, setReqNote] = useState("");
+  const [reqCopy, setReqCopy] = useState<"idle" | "post" | "link" | "failed">("idle");
+  const [requestBanner, setRequestBanner] = useState<TonClaimRequest | "invalid" | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -160,6 +170,24 @@ export default function TonClaimGramPage() {
       } catch { setSenderNote("Unlock your wallet first, then come back here."); }
     })();
   }, [refreshRecords]);
+
+  // Payer prefill from a public request link (app.tsx verified the signed
+  // launch; intent is memory-only, consume-once). Prefill only — Review
+  // and Seal stay the payer's taps, exact total shown as always.
+  const intentTakenRef = useRef(false);
+  useEffect(() => {
+    if (intentTakenRef.current) return;
+    intentTakenRef.current = true;
+    const intent = takeTonClaimRequestIntent();
+    if (intent.kind === "ok") {
+      setTab("send"); setStep("send");
+      setAmount(formatGram(intent.request.amountNano));
+      setHandle(intent.request.handle ?? "");
+      setRequestBanner(intent.request);
+    } else if (intent.kind === "invalid") {
+      setRequestBanner("invalid");
+    }
+  }, []);
 
   // Auto-refresh once on open so a claimed row flips without a tap
   // (Joe 2026-12-18: claimed 6:31 row still said Waiting). Sequential chain
@@ -303,6 +331,31 @@ export default function TonClaimGramPage() {
     finally { setBusy(false); }
   }
 
+  const reqAmountNano = parseGramAmount(reqAmount);
+  const reqChecked = checkTgHandle(reqHandle);
+  const reqNoteClean = cleanTonRequestNote(reqNote);
+  const request = reqAmountNano ? validateTonClaimRequest({ amountNano: reqAmountNano, handle: reqHandle, note: reqNote }) : null;
+  const reqError = !reqAmount ? null
+    : !reqAmountNano ? "Pick an amount first."
+    : reqAmountNano < 100_000_000n ? "Requests start at 0.1 GRAM."
+    : reqAmountNano > 9_950_000_000n ? "Over the beta limit for claim links (10 GRAM per link)."
+    : !reqChecked.ok ? reqChecked.error
+    : reqNoteClean === "invalid" ? "Note must be plain words, 80 characters max, no links."
+    : !request ? "That request is too long. Shorten the note."
+    : null;
+  function copyRequest(kind: "post" | "link") {
+    if (!request) return;
+    const url = tonClaimRequestUrl(request);
+    const text = kind === "post" ? tonClaimRequestMessage(request, url) : url;
+    const gen = ++copyGenRef.current; setCopyState("idle");
+    const pending = copyTextNow(text); // synchronous start, inside the tap
+    void pending.then((ok) => {
+      if (copyGenRef.current !== gen) return;
+      setReqCopy(ok ? kind : "failed");
+      if (ok) { setError(null); setNotice("Copied. Post it anywhere — a request link is public and safe to share."); }
+    });
+  }
+
   const senderView = tgClaimSenderView(amountNano, Boolean(sender) && !sealPaused, "mainnet");
   const reviewView = plan ? tgClaimReviewView(plan) : null;
   const sealedView = sealed ? tgClaimSealedView({ amountNano: sealed.amountNano, handle: sealed.handle, confirmed: sealed.confirmed, copied, copyState, network: "mainnet" }) : null;
@@ -316,6 +369,17 @@ export default function TonClaimGramPage() {
         right={<span className="font-mono text-[11px] font-bold tracking-[0.2em] text-[#e0b86a]">BETA · 10 MAX</span>} />
       <div className="px-4 pb-10" data-testid="tg-claim-gram-page">
         {step === "send" ? (
+          <div className="mt-4 grid grid-cols-2 gap-2" role="tablist" aria-label="Send or request GRAM">
+            {(["send", "request"] as const).map((t) => (
+              <button key={t} type="button" role="tab" aria-selected={tab === t}
+                onClick={() => { setTab(t); setError(null); }}
+                className={`min-h-12 rounded-xl border text-base font-bold capitalize ${tab === t ? "border-[#e0b86a] bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "border-[#e0b86a]/40 text-[#f3ead8]"}`}>
+                {t === "send" ? "Send" : "Request"}
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {step === "send" && tab === "send" ? (
           <section className={`${STAGE} mt-4`}>
             <Eyebrow>SolPortal Dispatch</Eyebrow>
             <h2 style={SERIF} className="mt-2 text-center text-[32px] leading-[1.1] font-normal text-balance">
@@ -324,6 +388,17 @@ export default function TonClaimGramPage() {
             <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-[#b3a78d]">
               DM it to one person. No address needed from you — they paste their TON address to claim. Real GRAM, beta cap 10 per link.
             </p>
+            {requestBanner === "invalid" ? (
+              <p className="mt-4 border border-dashed border-[#e0b86a]/60 px-3 py-2 text-center text-sm" role="alert">
+                That request link could not be read, so nothing was filled in. Seal a GRAM link below like normal.
+              </p>
+            ) : requestBanner ? (
+              <p className="mt-4 border border-dashed border-[#e0b86a]/60 px-3 py-2 text-center text-sm" role="status">
+                Request{requestBanner.handle ? <> from <strong className="text-[#e0b86a]">{requestBanner.handle}</strong></> : null}: {formatGram(requestBanner.amountNano)} GRAM
+                {requestBanner.note ? <> — {requestBanner.note}</> : null}. Label only — anyone can make a request naming any @username.
+                Check it&apos;s really them before you seal, then DM the claim link back privately.
+              </p>
+            ) : null}
             <div className="mt-4"><EnvelopeBand denomination={senderView.denomination} collapsed={typing} /></div>
 
             <div className="mt-4 grid grid-cols-5 gap-2" role="group" aria-label="Amount in GRAM">
@@ -389,6 +464,68 @@ export default function TonClaimGramPage() {
             {sealPaused ? <p className="mt-4 text-center text-sm font-bold text-[#e0b86a]" role="status">Sealing is paused right now. Your dispatches below can still be taken back.</p> : null}
             <div className="mt-5"><GoldButton disabled={!senderView.ctaEnabled} onClick={toReview}>{sealPaused ? "Sealing paused" : senderView.ctaLabel}</GoldButton></div>
             <p className="mt-3 text-center text-xs text-pretty text-[#b3a78d]">Anyone with the link can claim it · Real GRAM · Private DM only.</p>
+          </section>
+        ) : null}
+
+        {step === "send" && tab === "request" ? (
+          <section className={`${STAGE} mt-4`}>
+            <Eyebrow>SolPortal Dispatch</Eyebrow>
+            <h2 style={SERIF} className="mt-2 text-center text-[32px] leading-[1.1] font-normal text-balance">
+              Ask for <em className="text-[#e0b86a]">GRAM</em> in public.
+            </h2>
+            <p className="mx-auto mt-2 max-w-72 text-center text-sm text-pretty text-[#b3a78d]">
+              Post the request link anywhere. Whoever pays seals GRAM in a claim link and DMs it back to you — no address posted.
+            </p>
+            <div className="mt-4"><EnvelopeBand denomination={reqAmountNano ? `${formatGram(reqAmountNano)} GRAM` : "REQUEST"} collapsed={typing} /></div>
+
+            <div className="mt-4 grid grid-cols-5 gap-2" role="group" aria-label="Request amount in GRAM">
+              {TON_CLAIM_PRESETS_GRAM.map((preset) => (
+                <button key={preset} type="button" aria-pressed={reqAmount === String(preset)}
+                  onClick={() => { setReqAmount(String(preset)); setReqCopy("idle"); setError(null); }}
+                  className={`min-h-12 rounded-xl border text-base font-bold ${reqAmount === String(preset) ? "border-[#e0b86a] bg-[linear-gradient(180deg,#f0d49a,#e0b86a)] text-[#241a08]" : "border-[#e0b86a]/40 text-[#f3ead8]"}`}>
+                  {preset}
+                </button>
+              ))}
+              <button type="button" aria-pressed={reqAmount !== "" && !TON_CLAIM_PRESETS_GRAM.some((preset) => reqAmount === String(preset))}
+                onClick={() => document.getElementById("tg-request-amount")?.focus()}
+                className="min-h-12 rounded-xl border border-[#e0b86a]/40 text-sm font-bold text-[#f3ead8]">
+                Custom
+              </button>
+            </div>
+
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-request-amount">Custom amount (0.1–9.95 GRAM)</label>
+            <input id="tg-request-amount" inputMode="decimal" autoComplete="off" value={reqAmount}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setReqAmount(e.target.value); setReqCopy("idle"); setError(null); }} placeholder="1" className={inputCls} />
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-request-handle">Your @username</label>
+            <input id="tg-request-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqHandle}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setReqHandle(e.target.value); setReqCopy("idle"); setError(null); }} placeholder="@username" className={inputCls} />
+            <p className="mt-1 text-xs text-[#b3a78d]">Label only — so they know who to DM the claim link back to.</p>
+            <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-request-note">Note (optional, public — anyone with the link sees it)</label>
+            <input id="tg-request-note" autoComplete="off" maxLength={80} value={reqNote}
+              onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+              onChange={(e) => { setReqNote(e.target.value); setReqCopy("idle"); setError(null); }} className={inputCls} />
+
+            {request ? (
+              <p className="mt-4 text-center text-sm font-semibold" role="status">
+                Request {formatGram(request.amountNano)} GRAM{request.handle ? ` · ${request.handle}` : ""} — payer seals it, you claim it.
+              </p>
+            ) : null}
+            {reqError ? <p className="mt-3 text-center text-sm text-danger" role="alert">{reqError}</p> : null}
+            <div className="mt-5">
+              <GoldButton disabled={!request} onClick={() => copyRequest("post")}>
+                {reqCopy === "post" ? "Copied ✓ — post it anywhere" : reqCopy === "failed" ? "Copy failed — tap again" : "Copy request post"}
+              </GoldButton>
+            </div>
+            <div className="mt-2">
+              <OutlineButton disabled={!request} onClick={() => copyRequest("link")}>
+                {reqCopy === "link" ? "Link copied ✓" : "Copy link only"}
+              </OutlineButton>
+            </div>
+            <p className="mt-3 text-center text-xs text-pretty text-[#b3a78d]">
+              Request links are public and safe to post. Claim links are the opposite — private DM only, anyone with one can claim it.
+            </p>
           </section>
         ) : null}
 
