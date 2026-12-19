@@ -30,12 +30,14 @@ const RECIP_MAINNET = tonFriendlyAddress(RECIP_ID, { testOnly: false });
 const SEED_PHRASE = "legal winner thank year wave sausage worth useful legal winner thank yellow";
 
 describe("ton claim receiver fragment", () => {
-  it("canonical t1t opens the gate; t1m refused as mainnet, never converted", () => {
+  it("canonical t1t and t1m open their own gates, never converted", () => {
     const cls = classifyTonClaimFragment(FRAG);
     assert.equal(cls.kind, "testnet");
     if (cls.kind === "testnet") assert.deepEqual([...cls.seed], [...SEED]);
-    assert.equal(classifyTonClaimFragment(`t1m${FRAG.slice(3)}`).kind, "mainnet");
-    assert.equal(classifyTonClaimFragment("t1m").kind, "mainnet");
+    const main = classifyTonClaimFragment(`t1m${FRAG.slice(3)}`);
+    assert.equal(main.kind, "mainnet");
+    if (main.kind === "mainnet") assert.deepEqual([...main.seed], [...SEED]);
+    assert.equal(classifyTonClaimFragment("t1m").kind, "malformed");
   });
 
   it("malformed / non-canonical / bare are their own states", () => {
@@ -109,12 +111,12 @@ describe("ton claim receiver lifeboat", () => {
     assert.equal(looksSeedShaped(RECIP_TESTNET), false);
   });
 
-  it("foreign hosts, mainnet links and junk refused plainly", () => {
+  it("foreign hosts and junk refused plainly; mainnet lifeboat opens as mainnet", () => {
     assert.equal(parseLifeboatPaste(`https://evil.example/claim-ton#${FRAG}`).ok, false);
     assert.equal(parseLifeboatPaste(`http://app.solportalwallet.com/claim-ton#${FRAG}`).ok, false);
     const main = parseLifeboatPaste(`https://app.solportalwallet.com/claim-ton#t1m${FRAG.slice(3)}`);
-    assert.equal(main.ok, false);
-    if (!main.ok) assert.match(main.error, /mainnet claim link.*testnet-only/);
+    assert.equal(main.ok, true);
+    if (main.ok) assert.equal(main.network, "mainnet");
     assert.equal(parseLifeboatPaste("not a link").ok, false);
     assert.equal(parseLifeboatPaste("https://app.solportalwallet.com/claim-ton").ok, false);
   });
@@ -206,22 +208,23 @@ describe("ton claim OG banner", () => {
   const og = readFileSync(new URL("./ton-claim-og.server.ts", import.meta.url), "utf8");
 
   it("route head carries the generic GRAM card, noindex, no-referrer, share-card marker", () => {
-    assert.equal(TON_CLAIM_OG_PATH, "/api/claim-ton/og?v=1");
+    assert.equal(TON_CLAIM_OG_PATH, "/api/claim-ton/og?v=2");
     assert.match(route, /og:image/);
     assert.match(route, /TON_CLAIM_OG_PATH/);
     assert.match(route, /noindex/);
     assert.match(route, /no-referrer/);
     assert.match(route, /"share-card", content: "route"/);
     assert.match(route, /Anyone with the link can claim it, so private DM only/);
-    assert.match(route, /Testnet — no real value\. Beta cap 25 GRAM/);
+    assert.match(route, /Real GRAM, beta cap 10 GRAM per link/);
     assert.ok(!/Seal SOL|0\.5 SOL/.test(route), "GRAM link never wears SOL wording");
   });
 
-  it("og handler takes no input and the card stamps testnet truth", () => {
+  it("og handler takes no input and the card stamps beta truth", () => {
     assert.ok(!/searchParams|request\.url|headers/.test(ogRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "the request is never read");
     assert.match(og, /export function tonClaimCardElement\(\): OgElement/);
     assert.match(og, /Seal GRAM/);
-    assert.match(og, /TESTNET · NOT REAL GRAM/);
+    assert.match(og, /REAL GRAM · BETA · 10 MAX/);
+    assert.ok(!/TESTNET/.test(og));
     assert.ok(!/Seal SOL/.test(og));
   });
 });

@@ -56,10 +56,10 @@ describe("tg claim sender pure", () => {
     assert.ok(!/async function copyText\(/.test(page), "old await-then-copy helper is gone");
     for (const pin of [
       "const pending = copyTextNow(sender); // synchronous start, inside the tap",
-      "const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap",
+      'const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url, "mainnet")); // synchronous start, inside the tap',
       "const pending = copyTextLater(async () => {",
       "Copy failed — long-press the address above",
-      "Copied — paste it in the faucet",
+      "Copied — send GRAM to it",
     ]) assert.ok(page.includes(pin), pin);
     // copyAgain must not be async: an await before the clipboard call ends the tap window.
     assert.ok(!/async function copyAgain/.test(page));
@@ -67,8 +67,10 @@ describe("tg claim sender pure", () => {
     assert.ok(!page.includes("TON_CLAIM_FEE_WALLET"), "no fee-pin gate left on the page");
     assert.ok(!page.includes("sealing opens once"), "gate copy removed");
     assert.ok(page.includes('disabled={busy} onClick={() => void seal()}'), "Seal enabled");
-    assert.ok(page.includes("Testnet GRAM has no value. Mainnet is not open yet."));
-    assert.ok(page.includes(">TESTNET</span>"));
+    assert.ok(page.includes("Seal <em"));
+    assert.ok(page.includes("in a DM."));
+    assert.ok(!page.includes("TESTNET · NOT REAL GRAM"));
+    assert.ok(page.includes("10 GRAM MAX"));
     // Pending reconciliation wired: outcome helper + mark confirmed + refresh.
     for (const pin of ["tgClaimRefreshOutcome(rec, deriveTonClaimStatus(state))",
       "markTgFundingConfirmed(localStorage, rec.id)", "markTgFundingFailed(localStorage, rec.id)",
@@ -374,7 +376,7 @@ describe("funding signer", () => {
       legs(dest, form(pin, true, true)),                      // bounceable testnet pin form
       legs(form(dest, true, true), pin),                      // bounceable claim leg
     ]) await assert.rejects(signTonClaimFundingWithKey(key,
-      { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /testnet-only/);
+      { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
   });
   it("refuses over-cap total, bounce=true, zero value and any leg funding the sender in any form", async () => {
     const soon = Math.floor(Date.now() / 1000) + 120;
@@ -394,6 +396,6 @@ describe("funding signer", () => {
       { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
     for (const bad of [legs(form(senderAddr, false, false), pin), legs(form(senderAddr, true, true), pin)])
       await assert.rejects(signTonClaimFundingWithKey(key,
-        { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /testnet-only/);
+        { legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
   });
 });

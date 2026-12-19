@@ -1,10 +1,11 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * GRAM claim slice 3 sender orchestration (testnet only): canary → legs
+ * GRAM claim sender orchestration, one network at a time: canary → legs
  * (fee leg to the pinned wallet) → pending record BEFORE signing → sign exact
  * legs → fee check → one broadcast → confirm by body hash + every leg.
- * Ambiguous broadcast stays pending, never resent. Mainnet refused: every
- * address/plan here is testnet-flagged and planTonClaimFunding refuses mainnet.
+ * Ambiguous broadcast stays pending, never resent. The network is named by
+ * the caller; sender/plan/fragment/record/route all follow it, and a
+ * wrong-network sender address is refused, never converted.
  */
 import {
   TON_CLAIM_FEE_RESERVE_NANO,
@@ -12,12 +13,12 @@ import {
   newTonClaimSeed, planTonClaimFunding, tonClaimAddress,
   type TonClaimFundingLeg, type TonClaimFundingPlan, type TonClaimPins,
 } from "./ton-claim-link.ts";
-import { tonClaimTestnetApi, type TonClaimApi, type TonClaimState, type TonClaimStatus } from "./ton-claim-engine.ts";
+import { tonClaimApi, type TonClaimApi, type TonClaimState, type TonClaimStatus } from "./ton-claim-engine.ts";
 import {
   addTgClaimLink, assertTgClaimStoreWritable, checkTgHandle, markTgClaimBroadcast, markTgFundingConfirmed, markTgFundingFailed,
   type TgClaimRecord, type TgClaimSecret,
 } from "./ton-claim-store.ts";
-import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress } from "./ton-address-codec.ts";
+import { parseTonFriendlyAddress, sameTonAccount, tonFriendlyAddress, type TonClaimNetwork } from "./ton-address-codec.ts";
 import { tonValidUntil, type TonLandedTx } from "./ton-send.ts";
 import { tonAddressIdentity } from "./ton-parse.ts";
 
@@ -43,6 +44,7 @@ export function tonTestnetForm(address: string): string | null {
 }
 
 export type TonClaimFundingSignArgs = {
+  network: TonClaimNetwork;
   legs: TonClaimFundingLeg[];
   seqno: number;
   validUntil: number;
@@ -72,38 +74,44 @@ const sleepReal = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 let creating = false;
 
 /**
- * Create one testnet GRAM claim link. Throws only pre-broadcast / explicit
+ * Create one GRAM claim link on the named network. Throws only pre-broadcast / explicit
  * refusal (nothing sent, and if a pending record was saved it stays visible).
  * "unknown" = broadcast may have landed; record stays pending, never resent.
  */
 export async function createTgClaimLink(
-  input: { amountNano: bigint; handle: string; note: string; senderAddress: string },
+  input: { amountNano: bigint; handle: string; note: string; senderAddress: string; network?: TonClaimNetwork },
   deps: CreateTgClaimDeps,
 ): Promise<CreateTgClaimResult> {
   if (creating) throw new Error("A GRAM claim link is already being made. Nothing was sent.");
   const handle = checkTgHandle(input.handle);
   if (!handle.ok) throw new Error(handle.error);
-  const sender = tonTestnetForm(input.senderAddress);
+  const network: TonClaimNetwork = input.network ?? "testnet";
+  const parsedSender = parseTonFriendlyAddress(input.senderAddress);
+  // Mainnet sender must arrive mainnet-flagged (dedicated sender account);
+  // testnet keeps the legacy same-account testnet-form derivation.
+  const sender = network === "mainnet"
+    ? (parsedSender && !parsedSender.testOnly && !parsedSender.bounceable ? parsedSender.address : null)
+    : tonTestnetForm(input.senderAddress);
   if (!sender) throw new Error("Unlock your TON wallet first. Nothing was sent.");
   const note = input.note.trim().slice(0, 80) || null;
   assertTgClaimStoreWritable(deps.store);
   const seed = deps.seed ?? newTonClaimSeed();
-  const plan = planTonClaimFunding(seed, "testnet", input.amountNano, { from: sender });
+  const plan = planTonClaimFunding(seed, network, input.amountNano, { from: sender, mainnetEnabled: network === "mainnet" });
   // Legs first: refuse-until-pinned must not leave a junk pending record.
-  const legs = buildTonClaimFundingLegs(plan, { ...deps.pins, seed });
-  guardTonClaimFundingLegs(legs, plan, { ...deps.pins, seed });
-  const fragment = encodeTonClaimFragment({ network: "testnet", seed });
+  const legs = buildTonClaimFundingLegs(plan, { ...deps.pins, seed, mainnetEnabled: network === "mainnet" });
+  guardTonClaimFundingLegs(legs, plan, { ...deps.pins, seed, mainnetEnabled: network === "mainnet" });
+  const fragment = encodeTonClaimFragment({ network, seed }, network === "mainnet");
   const url = buildTonClaimUrl(fragment);
-  const claimAddress = tonClaimAddress(seed, "testnet");
+  const claimAddress = tonClaimAddress(seed, network);
   const secret = await deps.seal(fragment, claimAddress);
   const record: TgClaimRecord = {
-    v: 1, id: claimAddress, network: "testnet", amountNano: input.amountNano.toString(),
+    v: 1, id: claimAddress, network, amountNano: input.amountNano.toString(),
     handle: handle.handle, note, createdAt: Date.now(), claimAddress, senderAddress: sender,
     funding: "pending", takenBack: false, secret,
   };
   creating = true;
   let broadcastAttempted = false;
-  const api = deps.api ?? tonClaimTestnetApi;
+  const api = deps.api ?? tonClaimApi(network);
   const sleep = deps.sleep ?? sleepReal;
   const nowSeconds = deps.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   try {
@@ -113,16 +121,16 @@ export async function createTgClaimLink(
     if (state.state === "frozen") throw new Error("This TON account is frozen, so it can't send. Nothing was sent.");
     const balance = /^\d{1,40}$/.test(state.balanceNano) ? BigInt(state.balanceNano) : null;
     if (balance === null || balance < plan.totalNano + 100_000_000n)
-      throw new Error(`Not enough testnet GRAM. You need about ${formatGram(plan.totalNano + 100_000_000n)} testnet GRAM (link + fee + network). Nothing was sent.`);
+      throw new Error(`Not enough ${network === "testnet" ? "testnet " : ""}GRAM in the claim sender. You need about ${formatGram(plan.totalNano + 100_000_000n)} GRAM (link + fee + network). Nothing was sent.`);
     // Chain-anchored expiry: refuses >60s device/chain clock disagreement, so a
     // fast phone clock can't make a still-valid message look expired later.
     const validUntil = tonValidUntil(typeof state.syncUtime === "number" ? state.syncUtime : null, nowSeconds());
-    const signed = await deps.signFunding({ legs, seqno: state.seqno, validUntil, deploy: state.state !== "active" });
+    const signed = await deps.signFunding({ network, legs, seqno: state.seqno, validUntil, deploy: state.state !== "active" });
     if (!sameTonAccount(signed.from, sender)) throw new Error("Wallet mismatch. Nothing was sent.");
     let feeNano: bigint | null = null;
     for (let attempt = 0; attempt < 3 && feeNano === null; attempt++) {
       if (attempt) await sleep(1_100);
-      const fee = (await api({ action: "fee", address: sender, body: signed.estimateBody, initCode: signed.initCode, initData: signed.initData }).catch(() => null)) as { feeNano?: unknown } | null;
+      const fee = (await api({ action: "fee", address: sender, body: signed.estimateBody, initCode: signed.initCode, initData: signed.initData, purpose: "seal" }).catch(() => null)) as { feeNano?: unknown } | null;
       if (typeof fee?.feeNano === "string" && /^\d{1,40}$/.test(fee.feeNano)) feeNano = BigInt(fee.feeNano);
     }
     if (feeNano === null) throw new Error("Couldn't check the TON network fee, so nothing was sent. Try again in a minute.");
@@ -133,7 +141,7 @@ export async function createTgClaimLink(
     markTgClaimBroadcast(deps.store, record.id, validUntil, broadcastAt);
     record.validUntil = validUntil; record.broadcastAt = broadcastAt;
     broadcastAttempted = true;
-    const broadcast = (await api({ action: "broadcast", boc: signed.boc }).catch(() => null)) as { outcome?: unknown; code?: unknown } | null;
+    const broadcast = (await api({ action: "broadcast", boc: signed.boc, purpose: "seal" }).catch(() => null)) as { outcome?: unknown; code?: unknown } | null;
     if (broadcast?.outcome === "not_sent") throw new Error("Too many TON requests right now. Nothing was sent — wait a minute, then try again.");
     if (broadcast?.outcome === "rejected") throw new Error("TON refused the message. Nothing was sent.");
     const polls = Math.min(Math.max(deps.polls ?? 12, 1), 40);
@@ -164,8 +172,8 @@ export async function createTgClaimLink(
 }
 
 /** Copy text for the sealed DM. Warning word-for-word basic. */
-export function tgClaimDmText(amountNano: bigint, url: string): string {
-  return `I sent you ${formatGram(amountNano)} testnet GRAM on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
+export function tgClaimDmText(amountNano: bigint, url: string, network: TonClaimNetwork = "testnet"): string {
+  return `I sent you ${formatGram(amountNano)} ${network === "testnet" ? "testnet " : ""}GRAM on SolPortal 🧧 Claim it here — anyone with this link can claim it, so don't forward it: ${url}`;
 }
 
 /**

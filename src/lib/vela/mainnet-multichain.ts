@@ -31,7 +31,7 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
-import { TON_CLAIM_TESTNET_SENDER_SUBWALLET, parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused } from "./ton-address-codec.ts";
+import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, type TonClaimNetwork } from "./ton-address-codec.ts";
 
 export { TON_V4_SUBWALLET, tonFriendlyAddress, tonV4R2AccountId };
 import {
@@ -231,11 +231,13 @@ export async function signTonTransferFromPhrase(phrase: string, args: TonTransfe
   } finally { seed.fill(0); }
 }
 
-/* ---------------- GRAM claim funding (slice 3, testnet only) ---------------- */
+/* ---------------- GRAM claim funding (dedicated sender per network) ---------------- */
 
 /** One funding leg as guarded by ton-claim-link.ts before it reaches the signer. */
 export type TonClaimFundingLegArg = { to: string; valueNano: bigint; bounce: boolean };
 export type TonClaimFundingArgs = {
+  /** Defaults to testnet for legacy callers; mainnet must be named explicitly. */
+  network?: TonClaimNetwork;
   legs: TonClaimFundingLegArg[];
   seqno: number;
   validUntil: number;
@@ -245,14 +247,15 @@ export type TonClaimFundingArgs = {
 /**
  * Sign the exact GRAM claim funding legs (claim + fee [+ partner]) as one v4
  * message, mode 1 per leg (pay gas separately, NO ignore-errors bit, so an
- * action failure is not silently swallowed). Testnet only: every leg must be
- * testnet-flagged, bounce=false, 2-3 legs, total within the 25 GRAM placed
+ * action failure is not silently swallowed). Every leg must carry the named
+ * network's flag (mainnet legs unflagged, testnet legs testnet-flagged —
+ * never converted), bounce=false, 2-3 legs, total within the 10 GRAM placed
  * cap plus its 0.5% fee. The caller guards legs against the reviewed plan
  * (guardTonClaimFundingLegs); this signer re-checks shape/cap/network so a
- * mutated caller cannot widen it. Sender is a dedicated testnet subwallet
- * account (never the main wallet account): TON bodies carry no chain id, so
- * signing from the main account would be replayable on mainnet at equal
- * seqno. The fee leg is bound to the pinned fee wallet's raw account
+ * mutated caller cannot widen it. Sender is the dedicated per-network
+ * subwallet account (never the main wallet account): TON bodies carry no
+ * chain id, so distinct sender accounts per network keep a signed body from
+ * being replayable across networks at equal seqno. The fee leg is bound to the pinned fee wallet's raw account
  * (tonClaimFundingDestRefused): claim/partner legs may pay neither the fee
  * account nor this key's main wallet account, no leg may fund the sender,
  * and the fee leg is the one exact exemption from the main-account refusal
@@ -269,8 +272,9 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
       throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
     total += leg.valueNano;
   }
-  // 25 GRAM placed cap + 0.5% fee on at most 24.95 GRAM, rounded up.
-  if (total > 25_000_000_000n + 124_750_000n) throw new Error("Over the beta limit for claim links (25 GRAM per link).");
+  const network: TonClaimNetwork = args.network ?? "testnet";
+  // 10 GRAM placed cap + 0.5% fee on at most 9.95 GRAM, rounded up.
+  if (total > 10_000_000_000n + 49_750_000n) throw new Error("Over the beta limit for claim links (10 GRAM per link).");
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   const g = globalThis as { Buffer?: unknown };
@@ -279,13 +283,14 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
   const dests = args.legs.map((leg) => {
     let f;
     try { f = ton.Address.parseFriendly(leg.to.trim()); } catch { throw new Error("The GRAM claim funding changed since review. Nothing was sent."); }
-    if (!f.isTestOnly || f.isBounceable || f.address.workChain !== 0)
-      throw new Error("GRAM claim links are testnet-only for now. Nothing was sent.");
+    if (f.isTestOnly !== (network === "testnet") || f.isBounceable || f.address.workChain !== 0)
+      throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
     return f.address;
   });
   const pub = ed25519.getPublicKey(privateKey);
-  const accountId = tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET);
-  const feeParsed = parseTonFriendlyAddress(tonClaimFeeWallet("testnet"));
+  const senderSubwallet = tonClaimSenderSubwallet(network);
+  const accountId = tonV4R2AccountId(pub, senderSubwallet);
+  const feeParsed = parseTonFriendlyAddress(tonClaimFeeWallet(network));
   if (!feeParsed) throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   if (tonClaimFundingDestRefused(
     dests.map((d) => tonAccountRawKey(new Uint8Array(d.hash))),
@@ -293,12 +298,12 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
     tonAccountRawKey(accountId),
     tonAccountRawKey(tonV4R2AccountId(pub, TON_V4_SUBWALLET)),
   )) throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
-  const from = tonFriendlyAddress(accountId, { testOnly: true });
+  const from = tonFriendlyAddress(accountId, { testOnly: network === "testnet" });
   const code = ton.Cell.fromBoc(Buffer.from(V4R2_CODE_BOC, "base64"))[0]!;
-  const data = ton.beginCell().storeUint(0, 32).storeUint(TON_CLAIM_TESTNET_SENDER_SUBWALLET, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
+  const data = ton.beginCell().storeUint(0, 32).storeUint(senderSubwallet, 32).storeBuffer(Buffer.from(pub)).storeBit(0).endCell();
   const init = args.deploy ? { code, data } : undefined;
   const signing = ton.beginCell()
-    .storeUint(TON_CLAIM_TESTNET_SENDER_SUBWALLET, 32)
+    .storeUint(senderSubwallet, 32)
     .storeUint(args.validUntil, 32)
     .storeUint(args.seqno, 32)
     .storeUint(0, 8);
@@ -332,8 +337,8 @@ export async function signTonClaimFundingFromPhrase(phrase: string, args: TonCla
 
 /* ---------------- USDT jetton sending (TEP-74, jettons PR A) ---------------- */
 
-/** Dedicated testnet claim sender address for a phrase (faucet target). */
-export function tonClaimTestnetSenderAddressFromPhrase(phrase: string): string {
+/** Dedicated claim sender address for a phrase on `network` (funding target). */
+export function tonClaimSenderAddressFromPhrase(phrase: string, network: TonClaimNetwork): string {
   const normalized = normalizePhrase(phrase);
   if (!validateMnemonic(normalized, wordlist)) throw new Error("Invalid recovery phrase");
   const seed = mnemonicToSeedSync(normalized, "");
@@ -341,9 +346,14 @@ export function tonClaimTestnetSenderAddressFromPhrase(phrase: string): string {
     const node = Slip10.fromMasterSeed(hex(seed)).derive(TON_PATH);
     try {
       const pub = ed25519.getPublicKey(node.privateKey);
-      return tonFriendlyAddress(tonV4R2AccountId(pub, TON_CLAIM_TESTNET_SENDER_SUBWALLET), { testOnly: true });
+      return tonFriendlyAddress(tonV4R2AccountId(pub, tonClaimSenderSubwallet(network)), { testOnly: network === "testnet" });
     } finally { node.privateKey.fill(0); }
   } finally { seed.fill(0); }
+}
+
+/** Dedicated testnet claim sender address for a phrase (faucet target). */
+export function tonClaimTestnetSenderAddressFromPhrase(phrase: string): string {
+  return tonClaimSenderAddressFromPhrase(phrase, "testnet");
 }
 
 export type TonJettonArgs = {

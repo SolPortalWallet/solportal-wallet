@@ -1,12 +1,14 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
  * "My GRAM dispatches": sender's Telegram claim links, this device only.
- * Testnet only in slice 3. Secret always sealed (vault or device key), never
+ * Every record is network-tagged and its addresses must carry that
+ * network's flag — a testnet row can never render or act as mainnet.
+ * Secret always sealed (vault or device key), never
  * plain, never Telegram CloudStorage. Corrupt top level preserved verbatim;
  * invalid entries preserved undisplayed (same rule as claim-store.ts).
  */
-import { parseTonFriendlyAddress } from "./ton-address-codec.ts";
-import { TON_CLAIM_CAP_NANO, TON_CLAIM_MIN_AMOUNT_NANO } from "./ton-claim-link.ts";
+import { parseTonFriendlyAddress, type TonClaimNetwork } from "./ton-address-codec.ts";
+import { TON_CLAIM_MAX_AMOUNT_NANO, TON_CLAIM_MIN_AMOUNT_NANO } from "./ton-claim-link.ts";
 
 export const TG_CLAIM_LINKS_KEY = "solportal.tg-claim-links.v1";
 export const TG_CLAIM_CANARY_KEY = "solportal.tg-claim-links.canary.v1";
@@ -21,13 +23,13 @@ export type TgClaimSecret = { kind: "sealed"; blob: TgSealedBlob } | { kind: "de
 export type TgClaimRecord = {
   v: 1;
   id: string;
-  network: "testnet";
+  network: TonClaimNetwork;
   amountNano: string;
   handle: string | null;
   note: string | null;
   createdAt: number;
   claimAddress: string;
-  /** Review-snapshot sender (testnet form). Take-back sweeps only here. */
+  /** Review-snapshot sender (record network form). Take-back sweeps only here. */
   senderAddress: string;
   funding: "pending" | "confirmed" | "failed";
   takenBack: boolean;
@@ -55,11 +57,14 @@ export function checkTgHandle(value: string): { ok: true; handle: string | null 
 function isRecord(x: unknown): x is Record<string, unknown> {
   return typeof x === "object" && x !== null && !Array.isArray(x);
 }
-function testnetAddress(x: unknown): x is string {
+function networkAddress(x: unknown, network: TonClaimNetwork): x is string {
   if (typeof x !== "string") return false;
   const p = parseTonFriendlyAddress(x);
-  return Boolean(p && p.testOnly && !p.bounceable && p.address === x);
+  return Boolean(p && p.testOnly === (network === "testnet") && !p.bounceable && p.address === x);
 }
+/** Legacy testnet links were sealed under the old 25 GRAM placed cap; they
+ *  must stay readable/take-backable even though new seals cap at 10. */
+const LEGACY_TESTNET_MAX_AMOUNT_NANO = 24_950_000_000n;
 function validSecret(s: unknown): s is TgClaimSecret {
   if (!isRecord(s) || (s.kind !== "sealed" && s.kind !== "device") || !isRecord(s.blob)) return false;
   const { iv, ct } = s.blob;
@@ -67,16 +72,17 @@ function validSecret(s: unknown): s is TgClaimSecret {
     typeof ct === "string" && ct.length > 0 && ct.length <= 512 && BASE64.test(ct);
 }
 export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
-  if (!isRecord(x) || x.v !== 1 || x.network !== "testnet") return false;
+  if (!isRecord(x) || x.v !== 1 || (x.network !== "testnet" && x.network !== "mainnet")) return false;
   if (typeof x.id !== "string" || !x.id || x.id.length > 128) return false;
   if (typeof x.amountNano !== "string" || !/^\d{1,20}$/.test(x.amountNano)) return false;
   const amount = BigInt(x.amountNano);
-  if (amount < TON_CLAIM_MIN_AMOUNT_NANO || amount > TON_CLAIM_CAP_NANO) return false;
+  const maxAmount = x.network === "testnet" ? LEGACY_TESTNET_MAX_AMOUNT_NANO : TON_CLAIM_MAX_AMOUNT_NANO;
+  if (amount < TON_CLAIM_MIN_AMOUNT_NANO || amount > maxAmount) return false;
   if (x.handle !== null && (typeof x.handle !== "string" || !checkTgHandle(x.handle).ok || checkTgHandle(x.handle as string).ok === false)) return false;
   if (typeof x.handle === "string") { const c = checkTgHandle(x.handle); if (!c.ok || c.handle !== x.handle) return false; }
   if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;
   if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
-  if (!testnetAddress(x.claimAddress) || !testnetAddress(x.senderAddress)) return false;
+  if (!networkAddress(x.claimAddress, x.network) || !networkAddress(x.senderAddress, x.network)) return false;
   if (x.id !== x.claimAddress) return false;
   if (x.funding !== "pending" && x.funding !== "confirmed" && x.funding !== "failed") return false;
   if (typeof x.takenBack !== "boolean") return false;

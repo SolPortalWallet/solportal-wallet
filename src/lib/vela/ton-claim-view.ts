@@ -13,6 +13,9 @@ import {
 } from "./ton-claim-link.ts";
 import { formatGram } from "./ton-claim-sender.ts";
 import { checkTgHandle } from "./ton-claim-store.ts";
+import type { TonClaimNetwork } from "./ton-address-codec.ts";
+
+const unit = (network: TonClaimNetwork) => (network === "testnet" ? "testnet GRAM" : "GRAM");
 
 export type TgClaimAmountState = "none" | "too-small" | "over-cap" | "ok";
 
@@ -33,14 +36,14 @@ export type TgClaimSenderView = {
   ctaEnabled: boolean;
 };
 
-export function tgClaimSenderView(amountNano: bigint | null, senderReady: boolean): TgClaimSenderView {
+export function tgClaimSenderView(amountNano: bigint | null, senderReady: boolean, network: TonClaimNetwork = "mainnet"): TgClaimSenderView {
   const state = tgClaimAmountState(amountNano);
   if (state !== "ok" || amountNano === null) {
     return {
       state,
       denomination: "GRAM",
-      mathLine: state === "too-small" ? "Claim links start at 0.1 testnet GRAM."
-        : state === "over-cap" ? "Over the beta limit — 24.95 testnet GRAM max they can get."
+      mathLine: state === "too-small" ? `Claim links start at 0.1 ${unit(network)}.`
+        : state === "over-cap" ? `Over the beta limit — 9.95 ${unit(network)} max they can get.`
         : null,
       ctaLabel: state === "none" ? "Choose an amount" : "Fix the amount",
       ctaEnabled: false,
@@ -50,8 +53,8 @@ export function tgClaimSenderView(amountNano: bigint | null, senderReady: boolea
   return {
     state,
     denomination: `${formatGram(amountNano)} GRAM`,
-    mathLine: `They get ${formatGram(amountNano)} · You send ${formatGram(total)} testnet GRAM + network fee`,
-    ctaLabel: senderReady ? `Review ${formatGram(amountNano)} testnet GRAM` : "Checking sender…",
+    mathLine: `They get ${formatGram(amountNano)} · You send ${formatGram(total)} ${unit(network)} + network fee`,
+    ctaLabel: senderReady ? `Review ${formatGram(amountNano)} ${unit(network)}` : "Checking sender…",
     ctaEnabled: senderReady,
   };
 }
@@ -73,7 +76,7 @@ export function tgClaimReviewView(plan: TonClaimFundingPlan): TgClaimReviewView 
     reserve: `+${formatGram(plan.feeReserveNano)}`,
     placed: formatGram(plan.placedNano),
     placedPct: Math.min(100, Number((plan.placedNano * 100n) / TON_CLAIM_CAP_NANO)),
-    youSend: `${formatGram(plan.totalNano)} testnet GRAM + network fee`,
+    youSend: `${formatGram(plan.totalNano)} ${unit(plan.network)} + network fee`,
   };
 }
 
@@ -121,10 +124,11 @@ export function tgClaimSealedView(args: {
   confirmed: boolean;
   copied: boolean;
   copyState?: TgClaimCopyState;
+  network?: TonClaimNetwork;
 }): TgClaimSealedView {
   const redirect = tgClaimDmRedirect(args.handle);
   return {
-    headline: `${formatGram(args.amountNano)} testnet GRAM sealed.`,
+    headline: `${formatGram(args.amountNano)} ${unit(args.network ?? "mainnet")} sealed.`,
     denomination: `${formatGram(args.amountNano)} GRAM`,
     stamp: args.confirmed ? "WAITING" : "PENDING",
     copyEnabled: args.confirmed,

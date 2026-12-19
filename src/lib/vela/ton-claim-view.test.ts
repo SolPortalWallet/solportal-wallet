@@ -12,15 +12,16 @@ test("amount states: none, .1 parses to ok, min and cap edges", () => {
   assert.equal(tgClaimAmountState(null), "none");
   assert.equal(tgClaimAmountState(parseGramAmount(".1")), "ok");
   assert.equal(tgClaimAmountState(parseGramAmount("0.09")), "too-small");
-  assert.equal(tgClaimAmountState(parseGramAmount("24.95")), "ok");
+  assert.equal(tgClaimAmountState(parseGramAmount("9.95")), "ok");
+  assert.equal(tgClaimAmountState(parseGramAmount("9.950000001")), "over-cap");
   assert.equal(tgClaimAmountState(parseGramAmount("24.96")), "over-cap");
   assert.equal(tgClaimAmountState(parseGramAmount("25")), "over-cap");
 });
 
 test("sender math: they get full, fee+reserve on top, network never faked exact", () => {
   const v = tgClaimSenderView(parseGramAmount("5"), true);
-  assert.equal(v.mathLine, "They get 5 · You send 5.075 testnet GRAM + network fee");
-  assert.equal(v.ctaLabel, "Review 5 testnet GRAM");
+  assert.equal(v.mathLine, "They get 5 · You send 5.075 GRAM + network fee");
+  assert.equal(v.ctaLabel, "Review 5 GRAM");
   assert.equal(v.ctaEnabled, true);
   assert.equal(tgClaimSenderView(parseGramAmount("5"), false).ctaEnabled, false);
   assert.equal(tgClaimSenderView(null, true).ctaLabel, "Choose an amount");
@@ -33,7 +34,7 @@ test("review view sums visibly from the real plan", () => {
   assert.equal(v.fee, "+0.025");
   assert.equal(v.reserve, "+0.05");
   assert.equal(v.placed, "5.05");
-  assert.equal(v.placedPct, 20);
+  assert.equal(v.placedPct, 50);
   assert.equal(v.youSend, "5.075 testnet GRAM + network fee");
   // placed + fee = total, exactly the plan's debit before network fees
   assert.equal(plan.placedNano + plan.feeNano, plan.totalNano);
@@ -59,7 +60,7 @@ test("sealed: WAITING/copy only confirmed, send only after copy + handle", () =>
   assert.equal(tgClaimSealedView({ ...base, confirmed: true, copied: false }).sendEnabled, false);
   assert.equal(tgClaimSealedView({ ...base, confirmed: true, copied: true }).sendEnabled, true);
   assert.equal(tgClaimSealedView({ amountNano: base.amountNano, handle: null, confirmed: true, copied: true }).sendEnabled, false);
-  assert.equal(tgClaimSealedView({ ...base, confirmed: true, copied: true }).headline, "1 testnet GRAM sealed.");
+  assert.equal(tgClaimSealedView({ ...base, confirmed: true, copied: true }).headline, "1 GRAM sealed.");
 });
 
 test("page binds Send lock to clipboard + record lifecycle (review M1)", () => {
