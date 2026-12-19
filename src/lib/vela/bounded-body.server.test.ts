@@ -147,8 +147,10 @@ describe("bounded routes", () => {
     assert.match((await res.json()).error, /too long/);
     assert.equal((await handleSupport(post("/api/support", "null", "198.51.100.22"))).status, 400);
     // 60 full chat rounds of 500-character lines plus the largest fields.
-    const transcript = Array.from({ length: 60 }, () => `User: ${"q".repeat(500)}\nBot: ${"a".repeat(300)}`).join("\n");
-    const legit = JSON.stringify({ question: "w".repeat(2000), contact: "e".repeat(200), topic: "Swap", wallet: "1".repeat(44), transcript, website: "" });
+    // Spaced words, not one long run: a 500-char unbroken run is now refused as secret-shaped.
+    const line = (word: string, n: number) => Array.from({ length: n }, () => word).join(" ");
+    const transcript = Array.from({ length: 60 }, () => `User: ${line("question", 55)}\nBot: ${line("answer", 45)}`).join("\n");
+    const legit = JSON.stringify({ question: line("hmm", 380), contact: "me@example.test", topic: "Swap", wallet: "1".repeat(44), transcript, website: "" });
     assert.ok(new TextEncoder().encode(legit).byteLength < SUPPORT_MAX_BODY_BYTES);
     assert.equal((await handleSupport(post("/api/support", legit, "198.51.100.23"))).status, 200);
     assert.equal(sent.length, 1);

@@ -690,3 +690,69 @@ describe("/api/xchain quote: busy-route retry", () => {
     assert.equal(u.swapCalls(), 1, "swap-lite is called once only");
   });
 });
+
+describe("xchain replay + status cache guard (Medium fixes)", () => {
+  beforeEach(() => {
+    setRateStore(new MemoryRateStore());
+    ledger = new MemoryLedger();
+    setLedger(ledger);
+    clearXchainCaches();
+  });
+  afterEach(() => {
+    setRateStore(null);
+    resetRateStoreCache();
+    setLedger(null);
+  });
+
+  const rec = (state: string) => ({
+    id: "SWAP1234", ref: null, amountSol: 0.5, depositUsd: null, feeUsd: null, affiliateUsd: null,
+    estimatedOut: 52.5, createdAt: 1, state, updatedAt: 1,
+  }) as never;
+
+  it("attack: replayed webhook cannot roll complete back; still 200s for sender retries", async () => {
+    await ledger.put(rec("complete"));
+    const res = await handleWebhook(hook({ txid: "SWAP1234", state: "awaiting_deposit" }), { env, now: 50 });
+    assert.equal(res.status, 200);
+    assert.equal((await ledger.get("SWAP1234"))!.state, "complete");
+    await handleWebhook(hook({ txid: "SWAP1234", state: "refund" }), { env, now: 60 });
+    assert.equal((await ledger.get("SWAP1234"))!.state, "complete");
+  });
+
+  it("attack: Redis ledger setState refuses backward moves too", async () => {
+    const store = new Map<string, string>();
+    const fake = {
+      get: async (k: string) => store.get(k) ?? null,
+      set: async (k: string, v: string) => { store.set(k, v); return "OK"; },
+      sadd: async () => 1,
+      smembers: async () => [],
+      mget: async () => [],
+      expire: async () => 1,
+    };
+    const redisLedger = new RedisLedger(fake as never);
+    await redisLedger.put(rec("swapping"));
+    await redisLedger.setState("SWAP1234", "deposit_detected", 50, "webhook");
+    assert.equal((await redisLedger.get("SWAP1234"))!.state, "swapping");
+    await redisLedger.setState("SWAP1234", "complete", 60, "webhook");
+    assert.equal((await redisLedger.get("SWAP1234"))!.state, "complete");
+  });
+
+  it("normal: failed -> refund webhook sequence still lands", async () => {
+    await ledger.put(rec("failed"));
+    await handleWebhook(hook({ txid: "SWAP1234", state: "refund" }), { env, now: 50 });
+    assert.equal((await ledger.get("SWAP1234"))!.state, "refund");
+  });
+
+  it("attack: cached status needs first-party headers; with them it serves without upstream", async () => {
+    await ledger.put(rec("swapping"));
+    const { calls, f } = upstream({ "/status-lite": { json: { state: "swapping", expected_output: 52.5 } } });
+    const first = await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env, now: 100 });
+    assert.equal(first.status, 200);
+    const upstreamCalls = calls.length;
+    const bare = await handleStatus(get("/api/xchain/status?id=SWAP1234", {}), { fetch: f, env, now: 101 });
+    assert.equal(bare.status, 403);
+    assert.ok(!(await bare.text()).includes("swapping"));
+    const cached = await handleStatus(get("/api/xchain/status?id=SWAP1234"), { fetch: f, env, now: 102 });
+    assert.equal(cached.status, 200);
+    assert.equal(calls.length, upstreamCalls, "cache hit makes no upstream call");
+  });
+});

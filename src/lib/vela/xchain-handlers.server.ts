@@ -83,6 +83,7 @@ import {
   type Upstream,
 } from "@/lib/vela/xchain.server";
 import { getRateStore } from "@/lib/rate-store";
+import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { XCHAIN_MAX_SERVICE_FEE, XCHAIN_OUT_TOLERANCE, checkTonToSolOrder, checkXchainOrder, serviceFeeFraction } from "@/lib/vela/xchain-guard";
 import { validateRecipient } from "@/lib/vela/mainnet-core";
 import { strictRecipientCheck } from "@/lib/vela/chain-address.server";
@@ -537,7 +538,12 @@ export async function handleStatus(request: Request, deps: Deps = {}): Promise<R
   if (!isSwapId(id)) return json({ error: "Bad swap id." }, 400);
   const now = deps.now ?? Date.now();
   const hit = statusCache.get(id);
-  if (hit && now - hit.at < (isFinalState(hit.status.state) ? 300_000 : STATUS_TTL_MS)) return json({ status: hit.status });
+  if (hit && now - hit.at < (isFinalState(hit.status.state) ? 300_000 : STATUS_TTL_MS)) {
+    // Cache hits still need the first-party check; only the rate consume is skipped,
+    // so a bare swap id cannot read cached state/amounts from outside the app.
+    if (!isFirstPartyBrowserRequest(request)) return json({ error: "This endpoint is only for the SolPortal app." }, 403);
+    return json({ status: hit.status });
+  }
   const denied = await guardXchain(request, "status", deps.now);
   if (denied) return denied;
   const rec = await getLedger()

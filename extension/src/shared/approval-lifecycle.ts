@@ -42,3 +42,52 @@ export class ApprovalClaims {
     return this.held.has(id);
   }
 }
+
+/** Approval-spam caps: one hostile connected site must not stack windows. */
+export const MAX_PENDING_APPROVALS = 3;
+export const MAX_PENDING_PER_ORIGIN = 1;
+export const APPROVAL_TOO_MANY_MESSAGE =
+  "Too many pending SolPortal requests. Decide or close the open request first, then ask the site to send it again.";
+
+export type PendingLike = {
+  id: string;
+  origin: string;
+  tabId: number;
+  /** Canonical method+params fingerprint, built by the caller. */
+  fingerprint: string;
+  createdAt: unknown;
+  claimed?: boolean;
+};
+
+export type PendingAdmission = {
+  admit: boolean;
+  /** Unclaimed expired pendings to reject/close before deciding. */
+  sweepIds: string[];
+  reason: "ok" | "duplicate" | "origin-cap" | "total-cap";
+};
+
+/**
+ * Pure admission rule for a new dApp approval. Expired unclaimed pendings are
+ * swept first (freeing their slots); claimed (being decided) pendings are never
+ * swept and never count against the caps. Then: identical origin+tab+request
+ * already pending is a duplicate, at most 1 unclaimed per origin, at most 3
+ * unclaimed total.
+ */
+export function pendingAdmission(
+  pendings: readonly PendingLike[],
+  candidate: Pick<PendingLike, "origin" | "tabId" | "fingerprint">,
+  now: number = Date.now(),
+): PendingAdmission {
+  const sweepIds: string[] = [];
+  const live: PendingLike[] = [];
+  for (const p of pendings) {
+    if (!p.claimed && approvalExpired(p.createdAt, now)) sweepIds.push(p.id);
+    else if (!p.claimed) live.push(p);
+  }
+  if (live.some((p) => p.origin === candidate.origin && p.tabId === candidate.tabId && p.fingerprint === candidate.fingerprint))
+    return { admit: false, sweepIds, reason: "duplicate" };
+  if (live.filter((p) => p.origin === candidate.origin).length >= MAX_PENDING_PER_ORIGIN)
+    return { admit: false, sweepIds, reason: "origin-cap" };
+  if (live.length >= MAX_PENDING_APPROVALS) return { admit: false, sweepIds, reason: "total-cap" };
+  return { admit: true, sweepIds, reason: "ok" };
+}

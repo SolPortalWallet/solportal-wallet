@@ -735,6 +735,24 @@ export function isFinalState(s: XchainState): boolean {
   return s === "complete" || s === "failed" || s === "refund" || s === "expired";
 }
 
+/**
+ * Forward-only ledger rule: a replayed webhook or stale poll can never move a swap
+ * backward. Rank awaiting_deposit < deposit_detected < swapping; complete/refund/
+ * expired are sticky (no exit, no final-to-different-final); failed may still go to
+ * refund/expired (docs: failed = expired unfunded OR deposit being refunded).
+ * Same-state is idempotent. Unknown is never a transition target.
+ */
+export function canTransitionState(from: XchainState, to: XchainState): boolean {
+  if (to === "unknown") return false;
+  if (from === to) return true;
+  if (from === "unknown") return true;
+  if (from === "failed") return to === "refund" || to === "expired";
+  if (from === "complete" || from === "refund" || from === "expired") return false;
+  if (to === "complete" || to === "failed" || to === "refund" || to === "expired") return true;
+  const rank = (x: XchainState) => (XCHAIN_STEPS as readonly string[]).indexOf(x);
+  return rank(to) > rank(from);
+}
+
 export type XchainStatus = {
   id: string;
   state: XchainState;

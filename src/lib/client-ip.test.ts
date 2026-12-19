@@ -2,7 +2,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
-  MemoryRateStore,
   RedisRateStore,
   clientIp,
   createRateStore,
@@ -100,7 +99,7 @@ describe("production fail-closed (L-01)", () => {
     const orig = console.warn;
     console.warn = (...a: unknown[]) => void warns.push(a.join(" "));
     try {
-      assert.ok(createRateStore({ NODE_ENV: "production" }) instanceof MemoryRateStore);
+      assert.equal(createRateStore({ NODE_ENV: "production" }).backend, "unavailable", "production without Redis denies, never per-instance memory");
       createRateStore({ NODE_ENV: "production" });
       createRateStore({ NODE_ENV: "development" });
     } finally {

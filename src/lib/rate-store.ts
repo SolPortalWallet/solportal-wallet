@@ -8,7 +8,9 @@
  * KV_REST_API_URL/KV_REST_API_TOKEN (used first). UPSTASH_REDIS_REST_URL/TOKEN
  * are accepted as a secondary pair. The client is constructed with
  * `new Redis({ url, token })` — never Redis.fromEnv(), and never the
- * read-only token. With no pair set, limits are in-memory first-hit windows.
+ * read-only token. With no pair set outside production, limits are in-memory
+ * first-hit windows; in production a missing/half pair denies (UnavailableRateStore)
+ * instead of silently degrading global ceilings to per-instance memory.
  * Configured Redis that errors or exceeds RATE_STORE_TIMEOUT_MS fails closed
  * by default; RATE_STORE_FAIL_OPEN=1 allows the memory fallback only outside
  * production (see RedisRateStore).
@@ -37,7 +39,7 @@ export type RateResult = {
 };
 
 export interface RateStore {
-  readonly backend: "memory" | "redis";
+  readonly backend: "memory" | "redis" | "unavailable";
   consume(now: number, ops: RateConsume[]): Promise<RateResult>;
   peek(now: number, ops: RateConsume[]): Promise<RateResult>;
   reset(prefix?: string): void;
@@ -182,6 +184,22 @@ export class FakeRateStore implements RateStore {
     this.calls.push({ method: "reset", prefix });
     this.inner.reset(prefix);
   }
+}
+
+/**
+ * Production with no Redis pair configured: deny like a Redis outage instead of
+ * silently counting per instance. Same denial shape consumers already handle;
+ * backend "unavailable" also keeps Coinbase's backend === "redis" refusal closed.
+ */
+export class UnavailableRateStore implements RateStore {
+  readonly backend = "unavailable" as const;
+  async consume(): Promise<RateResult> {
+    return denied("redis-unavailable", 5);
+  }
+  async peek(): Promise<RateResult> {
+    return denied("redis-unavailable", 5);
+  }
+  reset(): void {}
 }
 
 const LUA = `
@@ -422,19 +440,33 @@ let warnedMissingRedis = false;
 export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): RateStore {
   const creds = redisCredentials(env);
   if (creds) {
-    return new RedisRateStore({
-      redis: new Redis({ url: creds.url, token: creds.token }),
-      timeoutMs: RATE_STORE_TIMEOUT_MS,
-      prefix: RATE_STORE_PREFIX,
-      env,
-    });
+    try {
+      return new RedisRateStore({
+        redis: new Redis({ url: creds.url, token: creds.token }),
+        timeoutMs: RATE_STORE_TIMEOUT_MS,
+        prefix: RATE_STORE_PREFIX,
+        env,
+      });
+    } catch {
+      // Malformed URL (e.g. a rediss:// value in the REST URL name): same fail-loud
+      // path as a missing pair below, never a 500 with the value in the log.
+      if (!warnedMissingRedis) {
+        warnedMissingRedis = true;
+        console.warn("[rate-store] WARNING: shared Redis URL is malformed in the KV/Upstash env names; check the values in Vercel");
+      }
+      return isProductionEnv(env) ? new UnavailableRateStore() : new MemoryRateStore();
+    }
   }
-  if (isProductionEnv(env) && !warnedMissingRedis) {
-    warnedMissingRedis = true;
-    // Names only, never values: without shared Redis every instance counts alone.
-    console.warn(
-      "[rate-store] WARNING: shared Redis is not configured in production (set KV_REST_API_URL/KV_REST_API_TOKEN or UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN); rate limits are per-instance memory only",
-    );
+  if (isProductionEnv(env)) {
+    if (!warnedMissingRedis) {
+      warnedMissingRedis = true;
+      // Names only, never values. Fail loud: quota routes deny until the pair is set,
+      // rather than global ceilings silently becoming per-instance memory counts.
+      console.warn(
+        "[rate-store] WARNING: shared Redis is not configured in production (set KV_REST_API_URL/KV_REST_API_TOKEN or UPSTASH_REDIS_REST_URL/UPSTASH_REDIS_REST_TOKEN); quota routes are denied until it is",
+      );
+    }
+    return new UnavailableRateStore();
   }
   return new MemoryRateStore();
 }
