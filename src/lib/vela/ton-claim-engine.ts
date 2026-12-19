@@ -60,7 +60,7 @@ export function tonClaimApi(network: TonClaimNetwork): TonClaimApi {
     method: "POST", cache: "no-store", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
   });
   const j = (await res.json().catch(() => null)) as { error?: string; code?: unknown; outcome?: unknown } | null;
-  if (body.action === "broadcast" && res.status === 429 && j?.code === TON_BROADCAST_NOT_SENT && j?.outcome === "not_sent")
+  if (body.action === "broadcast" && (res.status === 429 || res.status === 503) && j?.code === TON_BROADCAST_NOT_SENT && j?.outcome === "not_sent")
     return { outcome: "not_sent" };
   if (!res.ok || !j || j.outcome === "not_sent") throw new Error(j?.error ?? "TON didn't answer. Nothing was sent.");
   return j;

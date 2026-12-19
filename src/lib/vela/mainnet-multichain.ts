@@ -275,6 +275,11 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
   const network: TonClaimNetwork = args.network ?? "testnet";
   // 10 GRAM placed cap + 0.5% fee on at most 9.95 GRAM, rounded up.
   if (total > 10_000_000_000n + 49_750_000n) throw new Error("Over the beta limit for claim links (10 GRAM per link).");
+  // Leg split bound too, not just total: claim leg at most 10 placed, fee
+  // legs together at most the max 0.5% fee.
+  if (args.legs[0]!.valueNano > 10_000_000_000n ||
+      args.legs.slice(1).reduce((a, l) => a + l.valueNano, 0n) > 49_750_000n)
+    throw new Error("Over the beta limit for claim links (10 GRAM per link).");
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   const g = globalThis as { Buffer?: unknown };

@@ -374,7 +374,7 @@ export default function TonClaimGramPage() {
                     void pending.then((ok) => {
                       if (copyGenRef.current !== gen) return; // a newer copy owns the clipboard
                       setFaucetCopy(ok ? "copied" : "failed"); if (ok) setDispatchCopy({});
-                      if (ok) { setError(null); setNotice("Claim sender address copied. Send GRAM to it from your main TON account, then seal."); } else setNotice(null);
+                      if (ok) { setError(null); setNotice("Claim sender address copied. Send only what you plan to seal (link + fee + a little network) from your main TON account — extra GRAM sits in the claim sender."); } else setNotice(null);
                     });
                   }}>
                   <Copy className="mr-1 inline size-4" aria-hidden />

@@ -17,6 +17,7 @@ import { validTgClaimRecord } from "./ton-claim-store.ts";
 import { checkTonClaimReceiverAddress } from "./ton-claim-receiver.ts";
 import { signTonClaimFundingWithKey } from "./mainnet-multichain.ts";
 import { TON_BROADCAST_NOT_SENT } from "./ton-send.ts";
+import { tonClaimApi } from "./ton-claim-engine.ts";
 
 const SEED = Uint8Array.from({ length: 32 }, (_, i) => i + 1);
 const NOW = 1_800_000_000;
@@ -195,6 +196,21 @@ describe("kill switches", () => {
     const open = await handleTonClaimMainnet(req({ action: "broadcast", boc: signed.boc, purpose: "seal" }),
       { fetch: f.fetchFn, env: {}, sleep: async () => {} });
     assert.equal(open.status, 200);
+  });
+});
+
+describe("paused broadcast client mapping", () => {
+  it("503 not_sent maps to provably-not-sent, never ambiguous unknown", async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      error: "Claim links are paused right now. Nothing was sent.",
+      code: TON_BROADCAST_NOT_SENT, outcome: "not_sent",
+    }), { status: 503, headers: { "content-type": "application/json" } })) as typeof fetch;
+    try {
+      assert.deepEqual(
+        await tonClaimApi("mainnet")({ action: "broadcast", boc: "AAAA", purpose: "claim" }),
+        { outcome: "not_sent" });
+    } finally { globalThis.fetch = realFetch; }
   });
 });
 
