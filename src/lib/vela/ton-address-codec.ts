@@ -164,6 +164,10 @@ export function sameTonAccount(a: string, b: string): boolean {
  * re-exports these unchanged; behavior is identical.
  */
 export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM; live testnet measurement still Joe-gated (slice 2 verdict only)
+/** Smallest link amount; in the light codec so the signer exact-split check shares it. */
+export const TON_CLAIM_MIN_AMOUNT_NANO = 100_000_000n; // 0.1 GRAM
+/** SolPortal fee on a GRAM claim link: 0.5% on top. Light codec so signer + plan share it. */
+export const TON_CLAIM_FEE_BPS = 50;
 
 export type TonClaimSecret = { network: TonClaimNetwork; seed: Uint8Array };
 

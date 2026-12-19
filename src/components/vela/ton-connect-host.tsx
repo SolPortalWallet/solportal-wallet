@@ -23,7 +23,8 @@ import { formatTon, tonAddressIdentity } from "@/lib/vela/ton-parse";
 import { formatUsdt } from "@/lib/vela/ton-jetton";
 import {
   TON_CONNECT_FIRST_EVENT_ID, TON_CONNECT_MAX_SESSIONS, TON_CONNECT_UNPROVEN_DOMAIN, TonConnectError, buildConnectEvent, connectErrorEvent,
-  parseSendTransaction, parseSignData, parseTonConnectRpc, rpcError, rpcIdIsFresh, rpcResult, tonConnectIdentity,
+  createKeyedSerialChain, parseSendTransaction, parseSignData, parseTonConnectRpc, rpcError, rpcResult, tonConnectIdentity,
+  tonConnectRpcAcceptance,
   tonConnectLaunchFromSignedStartParam, tonConnectLaunchStep, tonConnectPlatform, usdtTonSheetLines,
   type TonConnectLaunch, type TonConnectManifest, type TonConnectRpc, type TonConnectSession,
   type TonConnectSignDataRequest, type TonConnectTxRequest,
@@ -91,6 +92,17 @@ export function TonConnectHost() {
   walletRef.current = wallet;
   const queue = useRef<{ walletClientId: string; rpc: TonConnectRpc }[]>([]);
   const pumping = useRef(false);
+  const activeApproval = useRef(0);
+  const reservedApprovals = useRef(0);
+  // Whole-list persist is serialized globally with the snapshot read inside
+  // the chain: two sessions accepting at once must not last-writer-wins
+  // each other's lastRpcId advance (or resurrect a disconnected session).
+  const persistSerial = useRef(createKeyedSerialChain());
+  const stateVersion = useRef(0);
+  // Acceptance (freshness check -> persist -> queue/refuse) is serialized
+  // per session: a duplicate delivery re-reads lastRpcId after the first
+  // persist lands and drops, instead of queueing a second approval.
+  const acceptSerial = useRef(createKeyedSerialChain());
   const handled = useRef(false);
 
   /* Wallet state, from the one session every screen reads. */
@@ -118,17 +130,27 @@ export function TonConnectHost() {
   useEffect(() => {
     if (wallet.kind !== "ok") { setSessions([]); setLoadedFor(null); return; }
     let live = true;
-    const load = () => void loadTonConnectSessions().then((s) => { if (live) { setSessions(s); setLoadedFor(wallet.sol); } });
+    const load = () => {
+      const version = stateVersion.current;
+      void loadTonConnectSessions().then((s) => {
+        // A persist that landed while this decrypt was in flight is fresher.
+        if (live && stateVersion.current === version) { setSessions(s); setLoadedFor(wallet.sol); }
+      });
+    };
     load();
     window.addEventListener(TON_CONNECT_SESSIONS_EVENT, load);
     return () => { live = false; window.removeEventListener(TON_CONNECT_SESSIONS_EVENT, load); };
   }, [wallet]);
 
-  async function persist(next: TonConnectSession[]) {
-    const kept = await saveTonConnectSessions(next);
-    setSessions(kept);
-    sessionsRef.current = kept;
-    return kept;
+  function persist(update: (current: TonConnectSession[]) => TonConnectSession[]) {
+    return persistSerial.current("sessions", async () => {
+      stateVersion.current++;
+      const kept = await saveTonConnectSessions(update(sessionsRef.current));
+      sessionsRef.current = kept;
+      setSessions(kept);
+      stateVersion.current++;
+      return kept;
+    });
   }
   const currentSessions = () => {
     const w = walletRef.current;
@@ -141,8 +163,9 @@ export function TonConnectHost() {
     if (!session) return;
     const reply = (value: unknown) => postSessionMessage(session, value).catch(() => {});
     if (rpc.method === "disconnect") {
+      queue.current = queue.current.filter((q) => q.walletClientId !== walletClientId);
+      await persist((cur) => cur.filter((s) => s.walletClientId !== walletClientId));
       await reply(rpcResult(rpc.id, {}));
-      await persist(sessionsRef.current.filter((s) => s.walletClientId !== walletClientId));
       setToast(`${session.manifest.name} disconnected`);
       return;
     }
@@ -215,6 +238,10 @@ export function TonConnectHost() {
     setPendingTx((p) => (p ? { ...p, phase: "sending" } : p));
     let note: string;
     try {
+      // Disconnect now bypasses the queue, so it can land under this sheet:
+      // a disconnected session must not sign (same recheck as signData).
+      if (!currentSessions().some((x) => x.walletClientId === walletClientId))
+        throw new TonConnectError(100, "That app is no longer connected to this wallet. Nothing was sent.");
       const { boc, outcome } = await executeTonConnectTx({ tonAddress: session.tonAddress, request, decoded });
       await reply(rpcResult(rpc.id, boc));
       note = outcome === "accepted"
@@ -236,7 +263,9 @@ export function TonConnectHost() {
         for (;;) {
           const item = queue.current.shift();
           if (!item) break;
-          await handleRpc(item.walletClientId, item.rpc).catch(() => {});
+          activeApproval.current++;
+          try { await handleRpc(item.walletClientId, item.rpc); } catch { /* sheet errors reply inside */ }
+          activeApproval.current--;
         }
       } finally { pumping.current = false; }
     })();
@@ -252,17 +281,49 @@ export function TonConnectHost() {
       const session = sessionsRef.current.find((s) => s.walletClientId === id);
       if (!session) return [];
       return [subscribeTonConnectSession(session, (value, lastEventId) => {
-        void (async () => {
+        const rpc = parseTonConnectRpc(value);
+        if (!rpc) return;
+        void acceptSerial.current(id, async () => {
           const live = sessionsRef.current.find((s) => s.walletClientId === id);
-          const rpc = parseTonConnectRpc(value);
-          if (!live || !rpc || !rpcIdIsFresh(live.lastRpcId, rpc.id)) return; // replay or gone
+          if (!live) return;
+          const decision = tonConnectRpcAcceptance({
+            lastRpcId: live.lastRpcId, rpc,
+            pendingApprovals: queue.current.length + activeApproval.current + reservedApprovals.current,
+          });
+          if (decision === "drop") return; // replay or stale: never a second approval
+          // Reserve the cap slot synchronously, before the persist await, so
+          // concurrent sessions cannot all read the same pending count.
+          if (decision === "queue") reservedApprovals.current++;
           // Persist the id when accepted for processing, before any sheet: a redelivery
-          // after a crash or reconnect must never become a second approval.
-          await persist(sessionsRef.current.map((s) => s.walletClientId === id
-            ? { ...s, lastRpcId: rpc.id, lastEventId: lastEventId ?? s.lastEventId, lastUsedAt: Date.now() } : s));
-          queue.current.push({ walletClientId: id, rpc });
-          pump();
-        })();
+          // after a crash or reconnect must never become a second approval. Refusals
+          // persist too (retry means a new id); a persist failure queues nothing and
+          // does not advance the id in memory, so redelivery may retry once.
+          try {
+            await persist((cur) => cur.map((s) => s.walletClientId === id
+              ? { ...s, lastRpcId: rpc.id, lastEventId: lastEventId ?? s.lastEventId, lastUsedAt: Date.now() } : s));
+          } catch (e) {
+            if (decision === "queue") reservedApprovals.current--;
+            throw e;
+          }
+          const reply = (v: unknown) => postSessionMessage(live, v).catch(() => {});
+          if (decision === "disconnect") {
+            // Never capped, never queued behind approval sheets. Removal
+            // lands before the reply, and its queued approvals are purged
+            // so they stop holding cap slots.
+            queue.current = queue.current.filter((q) => q.walletClientId !== id);
+            await persist((cur) => cur.filter((s) => s.walletClientId !== id));
+            await reply(rpcResult(rpc.id, {}));
+            setToast(`${live.manifest.name} disconnected`);
+          } else if (decision === "refuse-busy") {
+            await reply(rpcError(rpc.id, 0, "Too many requests. Nothing was sent."));
+          } else if (decision === "refuse-unsupported") {
+            await reply(rpcError(rpc.id, 400, "SolPortal beta doesn't do that yet. Plain GRAM, comments, USDT transfers and plain-text signing only."));
+          } else {
+            queue.current.push({ walletClientId: id, rpc });
+            reservedApprovals.current--;
+            pump();
+          }
+        }).catch(() => {});
       })];
     });
     return () => closes.forEach((c) => c());
@@ -329,19 +390,19 @@ export function TonConnectHost() {
         ? await m.signTonProof({ domain: signingDomain, payload: p.proofPayload, timestamp: Math.floor(Date.now() / 1000) })
         : null;
       const proofError = p.proofPayload !== null && !signingDomain ? TON_CONNECT_UNPROVEN_DOMAIN : null;
-      const others = sessionsRef.current.filter((s) => s.dAppId !== p.dAppId && !(s.solAddress === wallet.sol && s.tonAddress === wallet.ton && s.manifestUrl === p.manifestUrl));
-      if (others.length >= TON_CONNECT_MAX_SESSIONS) throw new TonConnectError(0, `SolPortal beta keeps at most ${TON_CONNECT_MAX_SESSIONS} connected apps. Disconnect one first.`);
+      const othersOf = (cur: TonConnectSession[]) => cur.filter((s) => s.dAppId !== p.dAppId && !(s.solAddress === wallet.sol && s.tonAddress === wallet.ton && s.manifestUrl === p.manifestUrl));
+      if (othersOf(sessionsRef.current).length >= TON_CONNECT_MAX_SESSIONS) throw new TonConnectError(0, `SolPortal beta keeps at most ${TON_CONNECT_MAX_SESSIONS} connected apps. Disconnect one first.`);
       const session: TonConnectSession = {
         v: 1, walletClientId: p.keyPair.clientId, sessionSecretB64: b64Of(p.keyPair.secretKey), dAppId: p.dAppId,
         manifestUrl: p.manifestUrl, manifestFinalUrl: p.manifestFinalUrl, manifest: p.manifest, solAddress: wallet.sol, tonAddress: wallet.ton,
         lastRpcId: null, nextEventId: TON_CONNECT_FIRST_EVENT_ID + 1, lastEventId: null, createdAt: Date.now(), lastUsedAt: Date.now(),
       };
-      await persist([...others, session]);
+      await persist((cur) => [...othersOf(cur), session]);
       const platform = tonConnectPlatform(new URLSearchParams(window.location.hash.replace(/^#/, "")).get("tgWebAppPlatform"));
       try {
         await postSessionMessage(session, buildConnectEvent({ id: TON_CONNECT_FIRST_EVENT_ID, account, proof, proofError, unknownItems: p.unknownItems, platform }));
       } catch (e) {
-        await persist(others);
+        await persist((cur) => cur.filter((s) => s.walletClientId !== session.walletClientId));
         throw e;
       }
       setPendingConnect(null);

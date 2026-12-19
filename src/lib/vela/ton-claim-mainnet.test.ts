@@ -79,6 +79,31 @@ describe("mainnet cap 10 placed", () => {
       network: "mainnet", seqno: 0, validUntil: soon, deploy: true,
       legs: [legs[0]!, { ...legs[1]!, valueNano: 49_750_001n }],
     }), /beta limit/);
+    // Exact split (2026-12-19): 0.1 amount signs (placed 0.15, fee 500,000);
+    // shaved/inflated fee, under-minimum amount and any third leg refuse.
+    const exact = [
+      { to: MAIN_ADDR, valueNano: 150_000_000n, bounce: false },
+      { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 500_000n, bounce: false },
+    ];
+    assert.ok((await signTonClaimFundingWithKey(key,
+      { network: "mainnet", legs: exact, seqno: 0, validUntil: soon, deploy: true })).from.startsWith("UQ"));
+    // Non-divisible amount: ceil fee (100,000,001 -> 500,001) signs exact.
+    assert.ok((await signTonClaimFundingWithKey(key, { network: "mainnet", seqno: 0, validUntil: soon, deploy: true, legs: [
+      { to: MAIN_ADDR, valueNano: 150_000_001n, bounce: false },
+      { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 500_001n, bounce: false },
+    ] })).from.startsWith("UQ"));
+    for (const bad of [
+      [{ to: MAIN_ADDR, valueNano: 10_000_000_000n, bounce: false },
+       { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 1n, bounce: false }], // 1-nano fee
+      [exact[0]!, { ...exact[1]!, valueNano: 499_999n }], // fee 1 under exact
+      [exact[0]!, { ...exact[1]!, valueNano: 500_001n }], // fee 1 over exact
+      [{ to: MAIN_ADDR, valueNano: 149_999_999n, bounce: false },
+       { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 500_000n, bounce: false }], // amount under 0.1 min
+      [...exact, { to: MAIN_RECIP, valueNano: 250_000n, bounce: false }], // third-leg divert
+      [{ to: MAIN_ADDR, valueNano: 1_050_000_000n, bounce: false },
+       { to: TON_CLAIM_FEE_WALLETS.mainnet, valueNano: 500_000n, bounce: false }], // fee exact for a different amount
+    ]) await assert.rejects(signTonClaimFundingWithKey(key,
+      { network: "mainnet", legs: bad, seqno: 0, validUntil: soon, deploy: true }), /changed since review/);
     // Testnet legs on mainnet, and mainnet legs on testnet, both refuse.
     await assert.rejects(signTonClaimFundingWithKey(key, {
       network: "mainnet", seqno: 0, validUntil: soon, deploy: true,

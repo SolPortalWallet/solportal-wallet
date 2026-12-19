@@ -31,7 +31,7 @@ import { normalizePhrase } from "../../../extension/src/shared/phrase.ts";
 import { assertTonSendCap, assertUsdtSendCap, checkTonComment, TON_COMMENT_MAX_BYTES, TON_SEND_CAP_NANO, TON_SEND_CAP_TON, USDT_GAS_NANO, USDT_SEND_CAP, USDT_SEND_CAP_UNITS } from "./mainnet-core.ts";
 import { derivePinnedJettonWallet, deriveTsTonJettonWallet, deriveUsdtJettonWallet } from "./ton-usdt-wallet.ts";
 import { TON_V4_SUBWALLET, V4R2_CODE_BOC, tonFriendlyAddress, tonV4R2AccountId } from "./ton-v4r2.ts";
-import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, type TonClaimNetwork } from "./ton-address-codec.ts";
+import { parseTonFriendlyAddress, tonAccountRawKey, tonClaimFeeWallet, tonClaimFundingDestRefused, tonClaimSenderSubwallet, TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, type TonClaimNetwork } from "./ton-address-codec.ts";
 
 export { TON_V4_SUBWALLET, tonFriendlyAddress, tonV4R2AccountId };
 import {
@@ -245,7 +245,7 @@ export type TonClaimFundingArgs = {
 };
 
 /**
- * Sign the exact GRAM claim funding legs (claim + fee [+ partner]) as one v4
+ * Sign the exact GRAM claim funding legs (claim + fee) as one v4
  * message, mode 1 per leg (pay gas separately, NO ignore-errors bit, so an
  * action failure is not silently swallowed). Every leg must carry the named
  * network's flag (mainnet legs unflagged, testnet legs testnet-flagged —
@@ -264,7 +264,11 @@ export type TonClaimFundingArgs = {
  * pin refuse on flag even though the raw account matches.
  */
 export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
-  if (!Array.isArray(args.legs) || args.legs.length < 2 || args.legs.length > 3)
+  // Exactly 2 legs while the partner map is empty/inert: a third leg could
+  // only divert value to an arbitrary address. Partner activation must move
+  // the pin into the light codec and teach this signer dest+share in the
+  // same reviewed PR — until then a 3-leg seal fails closed, nothing sent.
+  if (!Array.isArray(args.legs) || args.legs.length !== 2)
     throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   let total = 0n;
   for (const leg of args.legs) {
@@ -280,6 +284,14 @@ export async function signTonClaimFundingWithKey(privateKey: Uint8Array, args: T
   if (args.legs[0]!.valueNano > 10_000_000_000n ||
       args.legs.slice(1).reduce((a, l) => a + l.valueNano, 0n) > 49_750_000n)
     throw new Error("Over the beta limit for claim links (10 GRAM per link).");
+  // Exact split, not just bounds (2026-12-19 Medium): leg0 is amount + the
+  // 0.05 reserve, amount at least the 0.1 minimum, and the fee leg is
+  // exactly ceil(0.5% of amount) — a mutated caller cannot shave the fee
+  // to 1 nano or inflate the placed amount past what review showed.
+  const amountNano = args.legs[0]!.valueNano - TON_CLAIM_FEE_RESERVE_NANO;
+  const exactFeeNano = (amountNano * BigInt(TON_CLAIM_FEE_BPS) + 9_999n) / 10_000n;
+  if (amountNano < TON_CLAIM_MIN_AMOUNT_NANO || args.legs[1]!.valueNano !== exactFeeNano)
+    throw new Error("The GRAM claim funding changed since review. Nothing was sent.");
   if (!Number.isSafeInteger(args.seqno) || args.seqno < 0 || args.seqno > 0xffffffff) throw new Error("Bad wallet seqno.");
   assertTonExpiry(args.validUntil);
   const g = globalThis as { Buffer?: unknown };

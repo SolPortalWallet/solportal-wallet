@@ -892,8 +892,24 @@ function stillActive(address: string): void {
   if (getSession()?.publicKey.toBase58() !== address) throw new Error("The wallet changed while signing. Nothing was sent.");
 }
 
+/**
+ * Telegram-only signing gate, re-checked at the session signer (defence in
+ * depth: the host mounts only on a verified launch, but no mount/exec
+ * regression may reach a signer). Honest limit: telegramLaunch() is this
+ * page load's cached server verdict, not a fresh initData verification at
+ * signing time — that design item stays parked.
+ */
+export async function requireVerifiedTelegramLaunch(
+  message: string,
+  getLaunch: typeof telegramLaunch = telegramLaunch,
+): Promise<void> {
+  const launch = await getLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state)) throw new Error(message);
+}
+
 /** Public TON Connect account for the unlocked phrase wallet. */
 export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { solAddress: string }> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was shared.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const account = await sealedTonConnectAccount(mk, sealed);
   stillActive(address);
@@ -902,6 +918,7 @@ export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { sol
 
 /** Sign one ton_proof for the unlocked phrase wallet only. */
 export async function signTonProof(args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const proof = await sealedSignTonProof(mk, sealed, args);
   stillActive(address);
@@ -910,6 +927,7 @@ export async function signTonProof(args: { domain: string; payload: string; time
 
 /** Sign one SignData text request for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnectText(args: { domain: string; text: string; timestamp: number; expectedAddress: string }): Promise<TonSignDataTextReply> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignTonConnectText(mk, sealed, args);
   stillActive(address);
@@ -929,9 +947,7 @@ export { decodeTonConnectMessages };
  * phrase-wallet gates as native TON.
  */
 export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignDedustTrade(mk, sealed, args);
   stillActive(address);
@@ -940,9 +956,7 @@ export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedu
 
 /** STON.fi twin: identical verified-Telegram + unlocked phrase-wallet gates. */
 export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignStonfiTrade(mk, sealed, args);
   stillActive(address);
@@ -954,9 +968,7 @@ export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedu
  * re-checked here at the session signer, then the unlocked phrase-wallet gates.
  */
 export async function signGramStaking(args: GramStakingArgs): Promise<SignedGramStaking> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM staking is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM staking is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignGramStaking(mk, sealed, args);
   stillActive(address);
@@ -965,6 +977,7 @@ export async function signGramStaking(args: GramStakingArgs): Promise<SignedGram
 
 /** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignTonConnect(mk, sealed, args);
   stillActive(address);
