@@ -85,9 +85,9 @@ export function tgClaimReviewView(plan: TonClaimFundingPlan): TgClaimReviewView 
  * never rides this URL (no ?text=, no fragment). Null for blank/invalid/
  * reserved handles — then there is no Send button at all.
  */
-export function tgClaimDmRedirect(handle: string | null): string | null {
+export function tgClaimDmRedirect(handle: string | null, verifiedUsername?: string | null): string | null {
   if (!handle) return null;
-  const checked = checkTgHandle(handle);
+  const checked = checkTgHandle(handle, { verifiedUsername });
   if (!checked.ok || !checked.handle) return null;
   return `https://t.me/${checked.handle.slice(1)}`;
 }
@@ -125,8 +125,9 @@ export function tgClaimSealedView(args: {
   copied: boolean;
   copyState?: TgClaimCopyState;
   network?: TonClaimNetwork;
+  verifiedUsername?: string | null;
 }): TgClaimSealedView {
-  const redirect = tgClaimDmRedirect(args.handle);
+  const redirect = tgClaimDmRedirect(args.handle, args.verifiedUsername);
   return {
     headline: `${formatGram(args.amountNano)} ${unit(args.network ?? "mainnet")} sealed.`,
     denomination: `${formatGram(args.amountNano)} GRAM`,

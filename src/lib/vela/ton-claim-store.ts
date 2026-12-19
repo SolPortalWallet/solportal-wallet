@@ -45,12 +45,26 @@ type KV = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 const RESERVED_HANDLES = new Set(["telegram", "wallet", "support", "admin", "solportalwallet", "solportal", "ton", "gram", "solportalwalletbot", "walletbot", "tonkeeper", "mytonwallet"]);
 
-/** Telegram username label: validated or blocked, label only, never a recipient lock. */
-export function checkTgHandle(value: string): { ok: true; handle: string | null } | { ok: false; error: string } {
+const HANDLE_RE = /^[A-Za-z][A-Za-z0-9_]{4,31}$/;
+export function isReservedTgHandle(handle: string | null): boolean {
+  return Boolean(handle && RESERVED_HANDLES.has(handle.trim().replace(/^@/, "").toLowerCase()));
+}
+/** Reserved passes only for the server-verified launch username itself
+ *  (format-checked here; never typed input/initDataUnsafe as proof), or
+ *  on internal read paths (allowReserved: own-device record validation —
+ *  creation was the gate). Label only, never a recipient lock. */
+export function checkTgHandle(value: string, opts?: { verifiedUsername?: string | null; allowReserved?: boolean; allowReservedHandle?: string | null }): { ok: true; handle: string | null } | { ok: false; error: string } {
   const v = value.trim().replace(/^@/, "");
   if (!v) return { ok: true, handle: null };
-  if (!/^[A-Za-z][A-Za-z0-9_]{4,31}$/.test(v)) return { ok: false, error: "Telegram usernames are 5–32 letters, numbers or underscores, starting with a letter." };
-  if (RESERVED_HANDLES.has(v.toLowerCase())) return { ok: false, error: "That name looks official. Use their real @username, or leave it blank." };
+  if (!HANDLE_RE.test(v)) return { ok: false, error: "Telegram usernames are 5–32 letters, numbers or underscores, starting with a letter." };
+  if (RESERVED_HANDLES.has(v.toLowerCase()) && !opts?.allowReserved) {
+    const verified = typeof opts?.verifiedUsername === "string" ? opts.verifiedUsername.trim().replace(/^@/, "") : "";
+    // Payer sealing a request-prefilled reserved label: allowance bound to
+    // that exact handle only — editing to another reserved name blocks.
+    const allowed = typeof opts?.allowReservedHandle === "string" ? opts.allowReservedHandle.trim().replace(/^@/, "") : "";
+    if (!((HANDLE_RE.test(verified) && verified.toLowerCase() === v.toLowerCase()) || (HANDLE_RE.test(allowed) && allowed.toLowerCase() === v.toLowerCase())))
+      return { ok: false, error: "That name looks official. If it's yours, reopen SolPortal from Telegram so we can check it — or leave it blank." };
+  }
   return { ok: true, handle: `@${v}` };
 }
 
@@ -78,8 +92,8 @@ export function validTgClaimRecord(x: unknown): x is TgClaimRecord {
   const amount = BigInt(x.amountNano);
   const maxAmount = x.network === "testnet" ? LEGACY_TESTNET_MAX_AMOUNT_NANO : TON_CLAIM_MAX_AMOUNT_NANO;
   if (amount < TON_CLAIM_MIN_AMOUNT_NANO || amount > maxAmount) return false;
-  if (x.handle !== null && (typeof x.handle !== "string" || !checkTgHandle(x.handle).ok || checkTgHandle(x.handle as string).ok === false)) return false;
-  if (typeof x.handle === "string") { const c = checkTgHandle(x.handle); if (!c.ok || c.handle !== x.handle) return false; }
+  if (x.handle !== null && typeof x.handle !== "string") return false;
+  if (typeof x.handle === "string") { const c = checkTgHandle(x.handle, { allowReserved: true }); if (!c.ok || c.handle !== x.handle) return false; }
   if (x.note !== null && (typeof x.note !== "string" || x.note.length > 80)) return false;
   if (typeof x.createdAt !== "number" || !Number.isFinite(x.createdAt) || x.createdAt <= 0) return false;
   if (!networkAddress(x.claimAddress, x.network) || !networkAddress(x.senderAddress, x.network)) return false;
