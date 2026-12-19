@@ -296,6 +296,8 @@ describe("pending reconciliation (must-fix A)", () => {
     assert.deepEqual(tgClaimRefreshOutcome(rec("pending", true), empty(), later), { confirm: false, fail: false, label: "Taken back" });
     assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), waiting(placed), later), { confirm: false, fail: false, label: "Waiting" });
     assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), empty(), later), { confirm: false, fail: false, label: "Claimed" });
+    // Frozen is unknown, never Claimed.
+    assert.deepEqual(tgClaimRefreshOutcome(rec("confirmed"), { kind: "frozen", balanceNano: placed }, later), { confirm: false, fail: false, label: "Check failed" });
   });
 });
 

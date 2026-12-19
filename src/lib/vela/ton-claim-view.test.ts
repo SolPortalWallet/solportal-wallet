@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { planTonClaimFunding } from "./ton-claim-link.ts";
 import { parseGramAmount } from "./ton-claim-sender.ts";
-import { tgClaimAmountState, tgClaimCopyLabel, tgClaimDmRedirect, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "./ton-claim-view.ts";
+import { tgClaimAmountState, tgClaimCopyLabel, tgClaimDispatchView, tgClaimDmRedirect, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "./ton-claim-view.ts";
 
 const SENDER = "0QDB0QRydaKliXRALz8h1kKA3Ghu0RVfp--ExBpPq0HWyHWm";
 
@@ -97,4 +97,32 @@ test("page: stale copy failure cannot re-lock Send or overwrite label", () => {
   assert.ok((page.match(/setCopyState\("idle"\)/g) ?? []).length >= 5);
   // Bearer link still never rendered as text.
   assert.ok(!page.includes("{sealed.url}"));
+});
+
+test("dispatch rows: terminal hides Copy/Take back, live row shows both with Copied feedback", () => {
+  const live = { funding: "confirmed" as const, takenBack: false };
+  assert.deepEqual(tgClaimDispatchView(live, "Waiting"), { label: "Waiting", terminal: false, showCopy: true, showTakeBack: true, copyLabel: "Copy DM again" });
+  assert.equal(tgClaimDispatchView(live, "Waiting", "copied").copyLabel, "Copied \u2713 \u2014 tap to copy again");
+  assert.equal(tgClaimDispatchView(live, "Waiting", "failed").copyLabel, "Copy failed \u2014 tap again");
+  for (const st of ["Claimed", "Taken back", "Not sent"] as const) {
+    const row = tgClaimDispatchView(live, st, "copied");
+    assert.equal(row.terminal, true, st); assert.equal(row.showCopy, false, st); assert.equal(row.showTakeBack, false, st);
+  }
+  // Stored terminal facts win even before any refresh status arrives.
+  assert.equal(tgClaimDispatchView({ funding: "confirmed", takenBack: true }, undefined).terminal, true);
+  assert.equal(tgClaimDispatchView({ funding: "failed", takenBack: false }, undefined).label, "Not sent");
+  // Stale refresh status never resurrects a stored terminal row.
+  for (const stale of ["Waiting", "Check failed"] as const) {
+    assert.equal(tgClaimDispatchView({ funding: "confirmed", takenBack: true }, stale).terminal, true, stale);
+    assert.equal(tgClaimDispatchView({ funding: "confirmed", takenBack: true }, stale).showCopy, false, stale);
+    assert.equal(tgClaimDispatchView({ funding: "failed", takenBack: false }, stale).terminal, true, stale);
+  }
+  assert.equal(tgClaimDispatchView({ funding: "pending", takenBack: false }, undefined).showCopy, false);
+  // Check failed is not terminal: copy/take-back stay available.
+  assert.equal(tgClaimDispatchView(live, "Check failed").showCopy, true);
+  const page = readFileSync(new URL("../../components/vela/ton-claim-gram-page.tsx", import.meta.url), "utf8");
+  assert.ok(page.includes("tgClaimDispatchView(rec, statuses[rec.id]).terminal"), "copyAgain refuses terminal");
+  assert.ok(page.includes("autoRefreshedRef"), "auto-refresh on open");
+  assert.ok(page.includes("void refreshStatuses(records)"), "auto-refresh flips claimed without tap");
+  assert.ok(page.includes('setDispatchCopy({ [rec.id]: "copied" })'), "dispatch button shows Copied itself");
 });

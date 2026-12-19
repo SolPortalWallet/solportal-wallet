@@ -24,7 +24,7 @@ import { createTgClaimLink, formatGram, parseGramAmount, tgClaimDmText, tgClaimR
 import {
   TG_CLAIM_SAVED_DISCLOSURE, checkTgHandle, markTgFundingConfirmed, markTgFundingFailed, markTgTakenBack, readTgClaimState, type TgClaimRecord,
 } from "@/lib/vela/ton-claim-store";
-import { tgClaimReviewView, tgClaimSealedView, tgClaimSenderView } from "@/lib/vela/ton-claim-view";
+import { tgClaimDispatchView, tgClaimReviewView, tgClaimSealedView, tgClaimSenderView, type TgClaimCopyState } from "@/lib/vela/ton-claim-view";
 import { openClaimFragmentDevice, sealClaimFragmentDevice } from "@/lib/vela/claim-device-seal";
 import { copyTextLater, copyTextNow } from "@/lib/vela/copy-text";
 
@@ -118,6 +118,7 @@ export default function TonClaimGramPage() {
   const [records, setRecords] = useState<TgClaimRecord[]>([]);
   const [corrupt, setCorrupt] = useState(false);
   const [statuses, setStatuses] = useState<Record<string, Status>>({});
+  const [dispatchCopy, setDispatchCopy] = useState<Record<string, TgClaimCopyState>>({});
   const seedRef = useRef<Uint8Array | null>(null);
   const sealedRef = useRef<typeof sealed>(null);
   const copyGenRef = useRef(0);
@@ -149,6 +150,17 @@ export default function TonClaimGramPage() {
       } catch { setSenderNote("Unlock your wallet first, then come back here."); }
     })();
   }, [refreshRecords]);
+
+  // Auto-refresh once on open so a claimed row flips without a tap
+  // (Joe 2026-12-18: claimed 6:31 row still said Waiting). Sequential chain
+  // reads reuse the tap path; terminal rows label locally, no read.
+  const autoRefreshedRef = useRef(false);
+  useEffect(() => {
+    if (autoRefreshedRef.current || !records.length) return;
+    autoRefreshedRef.current = true;
+    void refreshStatuses(records);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [records]);
 
   const amountNano = parseGramAmount(amount);
   const plan = (() => {
@@ -193,18 +205,18 @@ export default function TonClaimGramPage() {
     } finally { setBusy(false); }
   }
 
-  async function refreshStatuses() {
-    // Sequential, on tap only, with visible feedback every tap: Checking…
+  async function refreshStatuses(list: TgClaimRecord[] = records) {
+    // Sequential, on tap or once on open, with visible feedback: Checking…
     // while running, then a result notice. A failed/429 read never fakes a
     // status and never marks a record failed. Pending + funded confirms;
     // pending + empty + expired marks Not sent (see tgClaimRefreshOutcome).
     if (refreshingRef.current || busy) return;
-    if (!records.length) { setRefreshNotice("No dispatches to check."); return; }
+    if (!list.length) { setRefreshNotice("No dispatches to check."); return; }
     refreshingRef.current = true;
     setRefreshing(true); setRefreshNotice(null);
     let changed = false, checkFailed = 0, stillPending = 0, waiting = 0, notSent = 0, claimedCleared = false;
     try {
-      for (const rec of records) {
+      for (const rec of list) {
         if (rec.takenBack) { setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); continue; }
         if (rec.funding === "failed") { setStatuses((s) => ({ ...s, [rec.id]: "Not sent" })); continue; }
         try {
@@ -217,6 +229,7 @@ export default function TonClaimGramPage() {
           if (outcome.fail && markTgFundingFailed(localStorage, rec.id)) { changed = true; notSent++; }
           if (outcome.label === "Pending") stillPending++;
           if (outcome.label === "Waiting") waiting++;
+          if (outcome.label === "Check failed") checkFailed++;
           const label: Status = outcome.label;
           if ((label === "Claimed" || label === "Not sent") && clearSealedIf(rec.id) && label === "Claimed") claimedCleared = true;
           setStatuses((s) => ({ ...s, [rec.id]: label }));
@@ -235,6 +248,10 @@ export default function TonClaimGramPage() {
   }
 
   function copyAgain(rec: TgClaimRecord) {
+    // Terminal rows are dead links: refuse before touching the clipboard.
+    if (tgClaimDispatchView(rec, statuses[rec.id]).terminal) {
+      setNotice(null); setError("That link is finished, so there is nothing to copy."); return;
+    }
     const gen = ++copyGenRef.current; setCopyState("idle"); // clipboard is about to hold a different DM — re-lock Send
     setError(null);
     // copyTextLater must start synchronously in the tap (iOS/Telegram webview
@@ -249,7 +266,8 @@ export default function TonClaimGramPage() {
     });
     void pending.then((result) => {
       if (copyGenRef.current !== gen) return; // a newer copy owns the clipboard
-      if (result.ok) { setFaucetCopy("idle"); setNotice("Copied. Paste it in a private DM only."); return; }
+      if (result.ok) { setFaucetCopy("idle"); setDispatchCopy({ [rec.id]: "copied" }); setNotice("Copied. Paste it in a private DM only."); return; }
+      setDispatchCopy({ [rec.id]: "failed" });
       setNotice(null);
       if (result.text === null) setError(result.error instanceof Error ? result.error.message : "Copy failed.");
       else setError("Copy failed. Tap Copy DM again.");
@@ -267,7 +285,7 @@ export default function TonClaimGramPage() {
         throw new Error("This saved link could not be opened.");
       const result = await executeTonClaimSweep({ seed: secret.seed, recipient: sender });
       clearSealedIf(rec.id);
-      if (result.status === "confirmed") { markTgTakenBack(localStorage, rec.id); setNotice("Taken back. Testnet GRAM is back in your wallet."); }
+      if (result.status === "confirmed") { markTgTakenBack(localStorage, rec.id); setStatuses((s) => ({ ...s, [rec.id]: "Taken back" })); setNotice("Taken back. Testnet GRAM is back in your wallet."); }
       else setNotice("Take-back sent, not confirmed yet. Tap Refresh status in a minute — don't tap take-back again.");
       refreshRecords();
     } catch (e) { setError(e instanceof Error ? e.message : "Nothing was sent."); }
@@ -342,7 +360,7 @@ export default function TonClaimGramPage() {
                     const pending = copyTextNow(sender); // synchronous start, inside the tap
                     void pending.then((ok) => {
                       if (copyGenRef.current !== gen) return; // a newer copy owns the clipboard
-                      setFaucetCopy(ok ? "copied" : "failed");
+                      setFaucetCopy(ok ? "copied" : "failed"); if (ok) setDispatchCopy({});
                       if (ok) { setError(null); setNotice("Testnet address copied. Get faucet GRAM to it."); } else setNotice(null);
                     });
                   }}>
@@ -445,7 +463,7 @@ export default function TonClaimGramPage() {
                 const gen = ++copyGenRef.current;
                 const pending = copyTextNow(tgClaimDmText(sealed.amountNano, sealed.url)); // synchronous start, inside the tap
                 void pending.then((ok) => {
-                  if (ok && copyGenRef.current === gen) { setCopyState("copied"); setFaucetCopy("idle"); setError(null); setNotice("Copied. Paste it in a private DM only."); }
+                  if (ok && copyGenRef.current === gen) { setCopyState("copied"); setFaucetCopy("idle"); setDispatchCopy({}); setError(null); setNotice("Copied. Paste it in a private DM only."); }
                   else if (!ok && copyGenRef.current === gen) { setCopyState("failed"); setNotice(null); setError("Copy failed. Tap the Copy DM button again."); }
                   // A stale failure must not re-lock Send or overwrite a newer copy.
                   // ok but a newer copy owns the clipboard: stay locked, no error.
@@ -483,17 +501,20 @@ export default function TonClaimGramPage() {
           : !records.length ? <p className="mt-2 text-sm text-muted">No GRAM dispatches yet.</p>
           : (
             <ul className="mt-2 divide-y divide-line">
-              {records.map((rec) => (
+              {records.map((rec) => {
+                const row = tgClaimDispatchView(rec, statuses[rec.id], dispatchCopy[rec.id] ?? "idle");
+                return (
                 <li key={rec.id} className="py-3">
                   <p className="text-sm font-bold">{formatGram(BigInt(rec.amountNano))} testnet GRAM{rec.handle ? ` · ${rec.handle}` : ""}</p>
-                  <p className="mt-0.5 text-xs text-muted">{statuses[rec.id] ?? (rec.takenBack ? "Taken back" : rec.funding === "failed" ? "Not sent" : rec.funding === "pending" ? "Pending" : "Waiting")} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
-                  {rec.funding === "confirmed" ? (
+                  <p className="mt-0.5 text-xs text-muted">{row.label} · made {new Date(rec.createdAt).toLocaleString()}{rec.note ? ` · ${rec.note}` : ""}</p>
+                  {row.showCopy || row.showTakeBack ? (
                   <div className="mt-2 flex flex-wrap gap-2">
-                    <GhostButton className="min-h-11 px-3 text-sm" onClick={() => copyAgain(rec)}>Copy DM again</GhostButton>
-                    {!rec.takenBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back to your testnet sender</GhostButton> : null}
+                    {row.showCopy ? <GhostButton className="min-h-11 px-3 text-sm" onClick={() => copyAgain(rec)}>{row.copyLabel}</GhostButton> : null}
+                    {row.showTakeBack ? <GhostButton className="min-h-11 px-3 text-sm" disabled={busy} onClick={() => void takeBack(rec)}>Take back to your testnet sender</GhostButton> : null}
                   </div>) : null}
                 </li>
-              ))}
+                );
+              })}
             </ul>
           )}
         </div>

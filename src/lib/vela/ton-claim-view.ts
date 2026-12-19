@@ -135,3 +135,32 @@ export function tgClaimSealedView(args: {
     redirect,
   };
 }
+
+export type TgClaimDispatchStatus = "Pending" | "Waiting" | "Claimed" | "Taken back" | "Check failed" | "Not sent";
+
+/**
+ * Dispatch row view: terminal rows (Claimed / Taken back / Not sent) are dead
+ * links — no Copy DM again, no Take back. Copying a dead bearer link only
+ * confuses (Joe screenshot 2026-12-18: Taken back row still offered Copy).
+ */
+export function tgClaimDispatchView(
+  rec: { funding: "pending" | "confirmed" | "failed"; takenBack: boolean },
+  status: TgClaimDispatchStatus | undefined,
+  copyState: TgClaimCopyState = "idle",
+): { label: TgClaimDispatchStatus; terminal: boolean; showCopy: boolean; showTakeBack: boolean; copyLabel: string } {
+  // Stored terminal facts win over any stale refresh status: a refresh that
+  // read pre-sweep state must never resurrect Copy/Take back on a dead row.
+  const label: TgClaimDispatchStatus = rec.takenBack ? "Taken back"
+    : rec.funding === "failed" ? "Not sent"
+    : status ?? (rec.funding === "pending" ? "Pending" : "Waiting");
+  const terminal = label === "Claimed" || label === "Taken back" || label === "Not sent";
+  const live = rec.funding === "confirmed" && !terminal;
+  return {
+    label,
+    terminal,
+    showCopy: live,
+    showTakeBack: live,
+    copyLabel: copyState === "copied" ? "Copied ✓ — tap to copy again"
+      : copyState === "failed" ? "Copy failed — tap again" : "Copy DM again",
+  };
+}

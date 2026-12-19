@@ -185,7 +185,7 @@ export function tgClaimDmText(amountNano: bigint, url: string): string {
 export type TgClaimRefreshOutcome = {
   confirm: boolean;
   fail: boolean;
-  label: "Pending" | "Waiting" | "Claimed" | "Taken back" | "Not sent";
+  label: "Pending" | "Waiting" | "Claimed" | "Taken back" | "Not sent" | "Check failed";
 };
 export function tgClaimRefreshOutcome(
   rec: Pick<TgClaimRecord, "funding" | "takenBack" | "amountNano" | "createdAt" | "validUntil" | "broadcastAt">,
@@ -194,8 +194,11 @@ export function tgClaimRefreshOutcome(
 ): TgClaimRefreshOutcome {
   if (rec.takenBack) return { confirm: false, fail: false, label: "Taken back" };
   if (rec.funding === "failed") return { confirm: false, fail: false, label: "Not sent" };
-  if (rec.funding === "confirmed")
+  if (rec.funding === "confirmed") {
+    // Frozen is unknown, never Claimed: only a proved empty account is terminal.
+    if (status.kind === "frozen") return { confirm: false, fail: false, label: "Check failed" };
     return { confirm: false, fail: false, label: status.kind === "waiting" ? "Waiting" : "Claimed" };
+  }
   // Funded and already swept before sender confirmation: active + 0 + seqno>=1
   // is terminal Claimed (no-destroy sweep), never Pending forever / Not sent.
   if (status.kind === "empty" && status.accountState === "active" && status.seqno >= 1)
