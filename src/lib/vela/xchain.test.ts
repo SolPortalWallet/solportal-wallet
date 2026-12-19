@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import {
   NO_REF,
+  canTransitionState,
   classifyXchainQuoteFailure,
   formatXchainMinimumSol,
   isFinalState,
@@ -297,5 +298,27 @@ describe("quote failures that are about the amount", () => {
     assert.equal(classifyXchainQuoteFailure("0.001", 400, { error: "Invalid recipient address", reason: "bad_address" }), null);
     assert.equal(classifyXchainQuoteFailure("0.5", 200, { estimatedOut: 0, ...MIN }), null, "no estimate, but the amount is over the minimum");
     assert.equal(classifyXchainQuoteFailure("0.001", 200, { estimatedOut: 0 }), null, "no evidence it was the amount");
+  });
+});
+
+
+describe("canTransitionState forward-only ledger rule", () => {
+  it("attack: replayed/stale states never move a swap backward", () => {
+    assert.equal(canTransitionState("complete", "awaiting_deposit"), false);
+    assert.equal(canTransitionState("swapping", "deposit_detected"), false);
+    assert.equal(canTransitionState("refund", "complete"), false);
+    assert.equal(canTransitionState("expired", "swapping"), false);
+    assert.equal(canTransitionState("complete", "refund"), false);
+    assert.equal(canTransitionState("swapping", "unknown"), false);
+  });
+  it("normal: forward path, same-state and failed->refund/expired still work", () => {
+    assert.equal(canTransitionState("awaiting_deposit", "deposit_detected"), true);
+    assert.equal(canTransitionState("deposit_detected", "swapping"), true);
+    assert.equal(canTransitionState("swapping", "complete"), true);
+    assert.equal(canTransitionState("awaiting_deposit", "expired"), true);
+    assert.equal(canTransitionState("failed", "refund"), true);
+    assert.equal(canTransitionState("failed", "expired"), true);
+    assert.equal(canTransitionState("complete", "complete"), true);
+    assert.equal(canTransitionState("failed", "complete"), false);
   });
 });

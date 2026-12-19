@@ -19,7 +19,7 @@ import { isIP } from "node:net";
 import { Redis } from "@upstash/redis";
 import { isFirstPartyBrowserRequest } from "@/lib/api-guard.server";
 import { clientIp, getRateStore, rawClientIp, redisCredentials } from "@/lib/rate-store";
-import { INSTASWAP_API, monthKey, type SwapRecord, type XchainState } from "@/lib/vela/xchain";
+import { INSTASWAP_API, canTransitionState, monthKey, type SwapRecord, type XchainState } from "@/lib/vela/xchain";
 
 export function affiliateId(env: NodeJS.Dict<string> = process.env): string | null {
   const v = env.INSTASWAP_AFFILIATE_ID?.trim();
@@ -236,7 +236,8 @@ export class MemoryLedger implements Ledger {
   }
   async setState(id: string, state: XchainState, now: number, source: "poll" | "webhook" = "poll") {
     const r = this.recs.get(id);
-    if (r) this.recs.set(id, { ...r, state, updatedAt: now, stateSource: source });
+    // Forward-only: a replayed webhook / stale poll cannot roll the ledger back.
+    if (r && canTransitionState(r.state, state)) this.recs.set(id, { ...r, state, updatedAt: now, stateSource: source });
   }
   async month(month: string) {
     return [...this.recs.values()].filter((r) => monthKey(r.createdAt) === month).map((r) => ({ ...r }));
@@ -261,7 +262,7 @@ export class RedisLedger implements Ledger {
   }
   async setState(id: string, state: XchainState, now: number, source: "poll" | "webhook" = "poll") {
     const rec = await this.get(id);
-    if (!rec || rec.state === state) return;
+    if (!rec || rec.state === state || !canTransitionState(rec.state, state)) return;
     await this.redis.set(REC_PREFIX + id, JSON.stringify({ ...rec, state, updatedAt: now, stateSource: source }), { ex: TTL_SEC });
   }
   async month(month: string) {
