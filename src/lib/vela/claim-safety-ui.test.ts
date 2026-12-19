@@ -83,7 +83,7 @@ test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect,
 
 test("M2: Terms are conditional, Privacy names the records, and the version moved", () => {
   assert.equal(TERMS_VERSION, "2026-12-18.3");
-  assert.match(terms, /Version 2026-12-18\.2/);
+  assert.match(terms, /Version 2026-12-18\.3/);
   assert.match(terms, /GRAM claim-link cap is 10 GRAM placed per link including the 0\.05 GRAM claim reserve/);
   assert.match(terms, /Claim links:<\/strong> <strong>0\.5%<\/strong> fee on top, same token\. The receiver gets the full amount\. The fee is kept if you take the link back\./);
   assert.match(terms, /0\.5 SOL of value SolPortal will place in a mainnet claim link, where mainnet claim links are offered/);

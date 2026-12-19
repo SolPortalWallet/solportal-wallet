@@ -171,7 +171,12 @@ export function tonClaimRequestUrl(req: TonClaimRequest): string {
 /** Copy-ready public text. Refuses anything that is not a request link —
  * a bearer claim URL must never ride a public share, even by caller error. */
 export function tonClaimRequestMessage(req: TonClaimRequest, url: string): string {
-  if (!url.startsWith("https://t.me/SolPortalWalletbot?startapp=req1_")) throw new Error("Not a request link.");
+  // Exactness, not prefix: the URL must be exactly this validated
+  // request's link, so nothing extra (a bearer claim URL in a second
+  // param, an unvalidated note/handle) can ride a public share.
+  const valid = validateTonClaimRequest({ amountNano: req.amountNano, handle: req.handle, note: req.note });
+  if (!valid || valid.handle !== req.handle || valid.note !== req.note || url !== tonClaimRequestUrl(valid))
+    throw new Error("Not a request link.");
   const who = req.handle ? ` ${req.handle}` : "";
   const note = req.note ? ` — ${req.note}` : "";
   return `SolPortal request${who}: ${formatRequestGram(req.amountNano)} GRAM${note}. Tap, seal it, DM it back, no address needed 📩 ${url}`;

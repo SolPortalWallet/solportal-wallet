@@ -394,7 +394,7 @@ export default function TonClaimGramPage() {
               </p>
             ) : requestBanner ? (
               <p className="mt-4 border border-dashed border-[#e0b86a]/60 px-3 py-2 text-center text-sm" role="status">
-                Request{requestBanner.handle ? <> from <strong className="text-[#e0b86a]">{requestBanner.handle}</strong></> : null}: {formatGram(requestBanner.amountNano)} GRAM
+                Request{requestBanner.handle ? <> naming <strong className="text-[#e0b86a]">{requestBanner.handle}</strong></> : null}: {formatGram(requestBanner.amountNano)} GRAM
                 {requestBanner.note ? <> — {requestBanner.note}</> : null}. Label only — anyone can make a request naming any @username.
                 Check it&apos;s really them before you seal, then DM the claim link back privately.
               </p>
@@ -501,7 +501,7 @@ export default function TonClaimGramPage() {
             <input id="tg-request-handle" autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} value={reqHandle}
               onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
               onChange={(e) => { setReqHandle(e.target.value); setReqCopy("idle"); setError(null); }} placeholder="@username" className={inputCls} />
-            <p className="mt-1 text-xs text-[#b3a78d]">Label only — so they know who to DM the claim link back to.</p>
+            <p className="mt-1 text-xs text-[#b3a78d]">Label only — double-check the spelling: they will DM the claim link to this exact name.</p>
             <label className="mt-4 block text-xs font-bold text-[#b3a78d]" htmlFor="tg-request-note">Note (optional, public — anyone with the link sees it)</label>
             <input id="tg-request-note" autoComplete="off" maxLength={80} value={reqNote}
               onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}

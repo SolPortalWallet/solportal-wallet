@@ -108,6 +108,8 @@ test("share text carries amount/handle and refuses bearer claim URLs", () => {
   assert.match(msg, /SolPortal request @some_one: 1 GRAM — thanks\. Tap, seal it, DM it back, no address needed 📩 https:\/\/t\.me\/SolPortalWalletbot\?startapp=req1_/);
   assert.throws(() => tonClaimRequestMessage(req, "https://app.solportalwallet.com/claim-ton#t1mSECRET"));
   assert.throws(() => tonClaimRequestMessage(req, "https://t.me/SolPortalWalletbot?startapp=coin_fish"));
+  assert.throws(() => tonClaimRequestMessage(req, tonClaimRequestUrl(req) + "&x=https://app.solportalwallet.com/claim-ton#t1mSECRET"));
+  assert.throws(() => tonClaimRequestMessage({ amountNano: 1_000_000_000n, handle: "@some_one", note: "see evil.com" }, tonClaimRequestUrl(req)));
 });
 
 test("intent holder is consume-once; invalid never prefills", () => {
