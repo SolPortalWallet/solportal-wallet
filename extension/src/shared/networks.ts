@@ -53,7 +53,7 @@ export const MAINNET_SEND_CAP_SOL = 1;
  */
 export const MAINNET_BETA_CAP_SOL = MAINNET_DAPP_CAP_SOL;
 /** Version of the Terms of Service a user must accept (clickwrap) before using Mainnet. Bump to ask everyone again. */
-export const TERMS_VERSION = "2026-12-18.2";
+export const TERMS_VERSION = "2026-12-18.3";
 /** Mainnet needs the current Terms, including for a wallet already left on mainnet. Devnet never prompts. */
 export function mainnetTermsPrompt(network: Network, acceptedCurrent: boolean): boolean {
   return network === "mainnet" && !acceptedCurrent;
