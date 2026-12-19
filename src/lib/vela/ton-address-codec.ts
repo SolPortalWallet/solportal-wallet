@@ -23,11 +23,25 @@ export const TON_CLAIM_SUBWALLET: Readonly<Record<TonClaimNetwork, number>> = Ob
 export const TON_CLAIM_TESTNET_SENDER_SUBWALLET = 698983194;
 
 /**
+ * Mainnet claim SENDER wallet_id, dedicated like the testnet one and distinct
+ * from the main account (698983191) and the mainnet claim account
+ * (698983192): a signed mainnet funding body can only ever move what was
+ * funded into this one account, and the 10 GRAM placed cap binds it alone.
+ */
+export const TON_CLAIM_MAINNET_SENDER_SUBWALLET = 698983195;
+
+/** Dedicated claim-sender subwallet id per network. */
+export function tonClaimSenderSubwallet(network: TonClaimNetwork): number {
+  return network === "mainnet"
+    ? TON_CLAIM_MAINNET_SENDER_SUBWALLET
+    : TON_CLAIM_TESTNET_SENDER_SUBWALLET;
+}
+
+/**
  * Pinned SolPortal TON fee wallet, Joe-confirmed 2026-12-18. Both entries are
  * the SAME raw account in per-network friendly form (mainnet non-bounceable
  * UQ…, testnet-flagged 0Q…): pinning only the mainnet string would make every
  * testnet seal throw on the network-flag check. The mainnet form existing
- * does NOT open mainnet — plan, signer and route refusals stay testnet-only.
  * Never reuse the Solana fee wallet on TON.
  */
 export const TON_CLAIM_FEE_WALLETS: Readonly<Record<TonClaimNetwork, string>> = Object.freeze({

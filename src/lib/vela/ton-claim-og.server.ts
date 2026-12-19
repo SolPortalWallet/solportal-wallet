@@ -4,7 +4,7 @@
  * link, so a DM preview shows the banner instead of a plain grey domain.
  * The secret is in the URL fragment and never reaches a server; this module
  * takes no input at all, so nothing personal can be rendered into the image.
- * Testnet truth is stamped on the card — the SOL card is never reused here.
+ * Beta truth is stamped on the card — the SOL card is never reused here.
  */
 import { TON_CLAIM_OG_ENVELOPE_DATA_URL } from "@/lib/vela/ton-claim-og-assets";
 import { OG_CACHE_SIGNED, OG_H, OG_W, ogElement as h, ogText as text, renderCardPng, type OgElement } from "@/lib/vela/xray-og.server";
@@ -21,7 +21,7 @@ export function tonClaimCardElement(): OgElement {
     }),
     text("SOLPORTAL DISPATCH", { x: 56, cy: 78, size: 26, weight: 700, color: GOLD, letterSpacing: 4 }),
     text("Seal GRAM", { x: 54, cy: 196, size: 92, weight: 700, color: CREAM }),
-    text("in a link.", { x: 54, cy: 302, size: 92, weight: 700, color: GOLD }),
+    text("in a DM.", { x: 54, cy: 302, size: 92, weight: 700, color: GOLD }),
     text("DM it to one person.", { x: 56, cy: 402, size: 38, weight: 500, color: CREAM }),
     h("div", {
       style: {
@@ -30,7 +30,7 @@ export function tonClaimCardElement(): OgElement {
         fontFamily: "IBM Plex Mono", fontSize: 26, fontWeight: 700, letterSpacing: 3,
         transform: "rotate(-2deg)",
       },
-    }, "TESTNET · NOT REAL GRAM"),
+    }, "REAL GRAM · BETA · 10 MAX"),
     text("Anyone with the link can claim it · Private DM only",
       { x: 56, cy: 584, size: 24, weight: 400, color: MUTED }),
   );

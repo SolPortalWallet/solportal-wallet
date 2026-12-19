@@ -5,7 +5,7 @@ import { TON_CLAIM_OG_PATH } from "@/lib/vela/ton-claim-receiver";
 
 const TITLE = "Claim GRAM · SolPortal";
 const DESCRIPTION =
-  "Seal testnet GRAM in a link, DM it privately, they claim it. Anyone with the link can claim it, so private DM only. Testnet — no real value. Beta cap 25 GRAM.";
+  "Seal GRAM in a DM, they claim it to their TON address. Anyone with the link can claim it, so private DM only. Real GRAM, beta cap 10 GRAM per link.";
 
 export const Route = createFileRoute("/claim-ton")({
   head: () => ({
@@ -17,16 +17,16 @@ export const Route = createFileRoute("/claim-ton")({
       { name: "referrer", content: "no-referrer" },
       // Keep this route's generic card instead of the app-wide preview.
       { name: "share-card", content: "route" },
-      { property: "og:title", content: "Seal GRAM in a link" },
+      { property: "og:title", content: "Seal GRAM in a DM" },
       { property: "og:description", content: DESCRIPTION },
       // One generic sealed-envelope card for every link: no amount, sender, handle or secret.
       { property: "og:image", content: `https://app.solportalwallet.com${TON_CLAIM_OG_PATH}` },
       { property: "og:image:type", content: "image/png" },
       { property: "og:image:width", content: "1200" },
       { property: "og:image:height", content: "630" },
-      { property: "og:image:alt", content: "Seal GRAM in a link. DM it to one person. Testnet — not real GRAM." },
+      { property: "og:image:alt", content: "Seal GRAM in a DM. One person claims it. Real GRAM, beta." },
       { name: "twitter:card", content: "summary_large_image" },
-      { name: "twitter:title", content: "Seal GRAM in a link" },
+      { name: "twitter:title", content: "Seal GRAM in a DM" },
       { name: "twitter:description", content: DESCRIPTION },
       { name: "twitter:image", content: `https://app.solportalwallet.com${TON_CLAIM_OG_PATH}` },
     ],

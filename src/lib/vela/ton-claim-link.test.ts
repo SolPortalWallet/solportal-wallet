@@ -124,8 +124,8 @@ describe("TON claim account and funding plan", () => {
   });
 
   it("refuses over-cap incl. reserve, zero, negative and mainnet funding", () => {
-    assert.throws(() => planTonClaimFunding(SEED, "testnet", TON_CLAIM_MAX_AMOUNT_NANO + 1n), /25 GRAM per link/);
-    assert.throws(() => planTonClaimFunding(SEED, "testnet", TON_CLAIM_CAP_NANO), /25 GRAM per link/);
+    assert.throws(() => planTonClaimFunding(SEED, "testnet", TON_CLAIM_MAX_AMOUNT_NANO + 1n), /10 GRAM per link/);
+    assert.throws(() => planTonClaimFunding(SEED, "testnet", TON_CLAIM_CAP_NANO), /10 GRAM per link/);
     assert.throws(() => planTonClaimFunding(SEED, "testnet", 0n), /above zero/);
     assert.throws(() => planTonClaimFunding(SEED, "testnet", -1n), /above zero/);
     assert.throws(() => planTonClaimFunding(SEED, "mainnet", 1_000_000_000n), /testnet-only/);

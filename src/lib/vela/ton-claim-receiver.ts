@@ -1,12 +1,13 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * GRAM claim receiver (TESTNET only): pure decisions for /claim-ton.
+ * GRAM claim receiver: pure decisions for /claim-ton, per fragment network.
  *
  * The bearer secret arrives in the fragment, is lifted out of the address bar
  * by the head guard (claim-scrub.ts) before anything else runs, and lives in
  * page memory only — never query, startapp, server, logs, analytics, OG or
- * clipboard readback. Mainnet fragments (t1m…) are refused in plain words and
- * never converted. Amount truth comes from chain after the pull, never the
+ * clipboard readback. The fragment's network letter (t1m mainnet, t1t
+ * testnet) decides route, address form and explorer — never converted.
+ * Amount truth comes from chain after the pull, never the
  * link. Paste-address everywhere in v1: claim-to-my-wallet would pull the
  * keystore onto the bearer page, so it stays out until separately reviewed.
  */
@@ -19,26 +20,24 @@ import {
 } from "./ton-address-codec.ts";
 
 /** Generic GRAM envelope preview. Versioned; identical for every link. */
-export const TON_CLAIM_OG_PATH = "/api/claim-ton/og?v=1";
+export const TON_CLAIM_OG_PATH = "/api/claim-ton/og?v=2";
 
 export type TonClaimFragmentClass =
   | { kind: "testnet"; seed: Uint8Array }
-  | { kind: "mainnet" }
+  | { kind: "mainnet"; seed: Uint8Array }
   | { kind: "malformed" }
   | { kind: "none" };
 
 /**
- * Strict fragment classification. Only a canonical t1t… payload opens the
- * gate; t1m… is a mainnet link and is refused as itself (never converted,
- * never checked on chain); anything else present is malformed.
+ * Strict fragment classification. Only a canonical t1t/t1m payload opens
+ * the gate, on its own network; anything else present is malformed.
  */
 export function classifyTonClaimFragment(fragment: string | null | undefined): TonClaimFragmentClass {
   if (typeof fragment !== "string" || fragment.trim() === "") return { kind: "none" };
   const f = fragment.trim().replace(/^#/, "");
-  if (/^t1m/.test(f)) return { kind: "mainnet" };
   const secret = decodeTonClaimFragment(f);
-  if (!secret || secret.network !== "testnet") return { kind: "malformed" };
-  return { kind: "testnet", seed: secret.seed };
+  if (!secret) return { kind: "malformed" };
+  return { kind: secret.network, seed: secret.seed };
 }
 
 /**
@@ -78,33 +77,37 @@ export const SEED_REFUSAL =
   "That looks like a seed phrase or private key. Never paste that here — SolPortal never asks for it. It was cleared.";
 
 /**
- * Receiver address check: testnet friendly form only. Mainnet-form, raw and
- * self (the claim account itself) are refused and never auto-converted.
+ * Receiver address check: the link network's friendly form only. The other
+ * network's form, raw and self are refused and never auto-converted.
  */
 export function checkTonClaimReceiverAddress(
   value: unknown,
   claimAddress: string,
+  network: "mainnet" | "testnet" = "testnet",
 ): { ok: true; address: string } | { ok: false; error: string } {
   const v = typeof value === "string" ? value.trim() : "";
-  if (!v) return { ok: false, error: "Paste the TON testnet address it should land at." };
+  const form = network === "testnet" ? "testnet address (kQ… or 0Q…)" : "mainnet address (EQ… or UQ…)";
+  if (!v) return { ok: false, error: `Paste the TON ${form} it should land at.` };
   if (looksSeedShaped(v)) return { ok: false, error: SEED_REFUSAL };
   if (/^-?\d+:[0-9a-fA-F]{64}$/.test(v))
-    return { ok: false, error: "Use the full testnet address (kQ… or 0Q…), not the raw form." };
+    return { ok: false, error: `Use the full ${form}, not the raw form.` };
   if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v))
-    return { ok: false, error: "Use the full testnet address (kQ… or 0Q…). Copy it again from your wallet." };
+    return { ok: false, error: `Use the full ${form}. Copy it again from your wallet.` };
   const parsed = parseTonFriendlyAddress(v);
   if (!parsed) return { ok: false, error: "That address has a typo (checksum failed). Copy it again from your wallet." };
-  if (!parsed.testOnly)
-    return { ok: false, error: "That's a mainnet TON address. This is a testnet claim link — use a testnet address (kQ… or 0Q…). It won't be converted." };
+  if (parsed.testOnly !== (network === "testnet"))
+    return { ok: false, error: network === "testnet"
+      ? "That's a mainnet TON address. This is a testnet claim link — use a testnet address (kQ… or 0Q…). It won't be converted."
+      : "That's a testnet TON address. This is a real GRAM claim link — use a mainnet address (EQ… or UQ…). It won't be converted." };
   if (claimAddress && sameTonAccount(parsed.address, claimAddress))
-    return { ok: false, error: "That's the claim link's own address. Paste your wallet's testnet address instead." };
-  const check = checkTonClaimRecipient(v, "testnet");
+    return { ok: false, error: `That's the claim link's own address. Paste your wallet's ${form} instead.` };
+  const check = checkTonClaimRecipient(v, network);
   if (!check.ok) return { ok: false, error: check.error };
   return { ok: true, address: check.recipient.address };
 }
 
 export type LifeboatResult =
-  | { ok: true; seed: Uint8Array }
+  | { ok: true; seed: Uint8Array; network: "mainnet" | "testnet" }
   | { ok: false; error: string };
 
 /**
@@ -132,20 +135,17 @@ export function parseLifeboatPaste(value: string): LifeboatResult {
     if (!fragment) return { ok: false, error: "That link is missing its claim part. Copy the whole link from your DM." };
   }
   const cls = classifyTonClaimFragment(fragment);
-  if (cls.kind === "testnet") return { ok: true, seed: cls.seed };
-  if (cls.kind === "mainnet") return { ok: false, error: MAINNET_REFUSAL };
+  if (cls.kind === "testnet" || cls.kind === "mainnet") return { ok: true, seed: cls.seed, network: cls.kind };
   return { ok: false, error: MALFORMED_REFUSAL };
 }
 
 /** Plain state sentences. Stamps don't guess; empty ≠ not checked. */
-export const MAINNET_REFUSAL =
-  "This is a mainnet claim link. GRAM claim links are testnet-only for now, so it can't be opened here. Nothing was checked or sent.";
 export const MALFORMED_REFUSAL =
   "This claim link isn't readable — part of it may have been cut off in the DM. Ask the sender to copy it again. Nothing was checked or sent.";
 export const EMPTY_SENTENCE =
   "This link is empty. It may have already been claimed, or the sender took it back — can't tell from the link alone.";
 export const FROZEN_SENTENCE =
-  "This claim account is frozen on testnet, so it can't be claimed. Ask the sender to check it.";
+  "This claim account is frozen, so it can't be claimed. Ask the sender to check it.";
 export const NOT_CHECKED_SENTENCE =
   "TON didn't answer, so this link was not checked. That doesn't mean it's empty or invalid — wait a minute and pull again.";
 export const RATE_LIMITED_SENTENCE =
@@ -162,10 +162,10 @@ export function classifyTonClaimReadError(err: unknown): { stamp: "NOT CHECKED";
   };
 }
 
-/** Explorer link only for a proved tx hash (64 lowercase hex), testnet host pinned. */
-export function tonClaimExplorerUrl(hash: unknown): string | null {
+/** Explorer link only for a proved tx hash (64 lowercase hex), host pinned per network. */
+export function tonClaimExplorerUrl(hash: unknown, network: "mainnet" | "testnet" = "testnet"): string | null {
   if (typeof hash !== "string" || !/^[0-9a-f]{64}$/.test(hash)) return null;
-  return `https://testnet.tonviewer.com/transaction/${hash}`;
+  return `https://${network === "testnet" ? "testnet." : ""}tonviewer.com/transaction/${hash}`;
 }
 
 /** Truncated address for confirm/claimed screens. Full form never rendered. */

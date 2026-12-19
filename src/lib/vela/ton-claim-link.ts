@@ -1,9 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram GRAM claim links, slices 0+1: pure policy + crypto core only. NOT wired into any
- * UI, route, store or broadcast path yet, and mainnet is refused in code unless a caller
- * passes mainnetEnabled (nothing does). Testnet-first: sender/receiver UI and a phone
- * testnet proof come before any mainnet flag exists. GRAM only — no USDC/USDT in v1
+ * Telegram GRAM claim links: policy + crypto core. Mainnet is refused in
+ * code unless a caller passes mainnetEnabled — only the reviewed mainnet
+ * sender/receiver paths do, explicitly, per network. GRAM only — no USDC/USDT in v1
  * (there is no native USDC on TON; USDT is a later slice).
  *
  * Same bearer model as Solana claim links (claim-link.ts): the sender's device makes a
@@ -24,9 +23,9 @@
  * amount, fee kept on take-back, referral partner earns half the fee (floor) from a
  * code-pinned TON partner map that ships EMPTY/inert. The TON fee wallet is pinned
  * per network in ton-address-codec.ts (Joe-confirmed 2026-12-18, same raw account
- * both forms) — never a Solana address reused on TON. Mainnet stays refused.
+ * both forms) — never a Solana address reused on TON.
  *
- * Cap: at most TON_CLAIM_CAP_GRAM (25 GRAM) PLACED per link including the fee reserve
+ * Cap: at most TON_CLAIM_CAP_GRAM (10 GRAM) PLACED per link including the fee reserve
  * that pays the claim's deploy+sweep network fee. The cap is a creation rule, not a
  * recovery rule: GRAM someone later tops a link up with still sweeps in full.
  *
@@ -65,9 +64,9 @@ export type { TonClaimRecipient, TonClaimSecret } from "./ton-address-codec.ts";
 export type { TonClaimNetwork, TonFriendlyAddress } from "./ton-address-codec.ts";
 
 export const TON_CLAIM_ORIGIN = "https://app.solportalwallet.com";
-export const TON_CLAIM_CAP_GRAM = 25;
+export const TON_CLAIM_CAP_GRAM = 10;
 export const TON_CLAIM_CAP_NANO = BigInt(TON_CLAIM_CAP_GRAM) * 1_000_000_000n;
-export const TON_CLAIM_PRESETS_GRAM = [1, 5, 10, 20] as const;
+export const TON_CLAIM_PRESETS_GRAM = [0.1, 1, 5, 9] as const;
 /** Extra GRAM inside every link so the claim's deploy+sweep pays its own network fee. */
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
@@ -271,7 +270,7 @@ export type TonClaimFundingOptions = {
 
 /**
  * Funding plan for one link. Refuses mainnet (unless enabled), zero/negative amounts and
- * anything whose amount + reserve would place over the 25 GRAM cap.
+ * anything whose amount + reserve would place over the 10 GRAM cap.
  */
 export function planTonClaimFunding(
   seed: Uint8Array,
@@ -314,7 +313,7 @@ export type TonClaimFundingLeg = {
 
 export type TonClaimPins = {
   feeWallet?: string | null;
-  /** Mainnet stays refused unless a future reviewed slice passes this. */
+  /** Mainnet stays refused unless the reviewed mainnet path passes this. */
   mainnetEnabled?: boolean;
   partnerWallets?: Readonly<Record<string, string>>;
   /** When given, the plan destination must re-derive from this seed (slice-2 Low). */
@@ -323,8 +322,8 @@ export type TonClaimPins = {
 
 /**
  * The exact internal-message legs the sender signs, in order: claim funding, SolPortal
- * fee leg, partner leg when split. Mainnet plans refuse (the pinned mainnet fee
- * form does not open mainnet), the fee leg pays the pinned wallet in the plan
+ * fee leg, partner leg when split. Mainnet plans refuse without the explicit
+ * mainnetEnabled pin, the fee leg pays the pinned wallet in the plan
  * network's form, and the partner pin is re-derived instead of trusting the
  * plan — a plan naming any other partner wallet, share or fee total cannot
  * become legs.

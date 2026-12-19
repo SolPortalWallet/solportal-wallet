@@ -60,7 +60,7 @@ import {
   sealedSignTonProof,
   sealedTonConnectAccount,
   sealedSignTonClaimFunding,
-  sealedTonClaimTestnetSenderAddress,
+  sealedTonClaimSenderAddress,
   sealedSignTonTransfer,
   disableTelegramFaceId,
   enableTelegramFaceId,
@@ -845,7 +845,7 @@ export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonT
   return signed;
 }
 
-/** Sign GRAM claim funding (testnet only) for the unlocked phrase wallet. Same gates as native TON. */
+/** Sign GRAM claim funding for the unlocked phrase wallet. Same gates as native TON. */
 export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignTonClaimFunding(mk, sealed, args);
@@ -853,10 +853,10 @@ export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<Si
   return signed;
 }
 
-/** Dedicated testnet claim sender address for the unlocked phrase wallet. */
-export async function tonClaimTestnetSenderAddress(): Promise<string> {
+/** Dedicated claim sender address for the unlocked phrase wallet. */
+export async function tonClaimSenderAddress(network: "mainnet" | "testnet"): Promise<string> {
   const { mk, sealed, address } = unlockedPhraseWallet();
-  const sender = await sealedTonClaimTestnetSenderAddress(mk, sealed);
+  const sender = await sealedTonClaimSenderAddress(mk, sealed, network);
   stillActive(address);
   return sender;
 }
