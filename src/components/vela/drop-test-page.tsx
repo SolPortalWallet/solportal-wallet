@@ -79,7 +79,7 @@ export function DropTestPageView({
             lineHeight: 1.35,
           }}
         >
-          TEST ONLY — no prize. Only trust app.solportalwallet.com.
+          TEST ONLY — no prize. Only trust giveaway.solportalwallet.com. SolPortal will never ask for a recovery phrase to enter.
         </div>
 
         <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "28px 0 8px", fontSize: 13 }}>SOLPORTAL DISPATCH</p>

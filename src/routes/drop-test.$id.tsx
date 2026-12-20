@@ -10,7 +10,7 @@ import {
   type DropTestSnapshot,
 } from "@/lib/vela/drop-test";
 
-const SITE = "https://app.solportalwallet.com";
+const SITE = "https://giveaway.solportalwallet.com";
 
 type PageData = {
   enabled: boolean;

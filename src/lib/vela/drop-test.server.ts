@@ -22,8 +22,12 @@ import {
   DROP_TEST_IP_COUNTED_LIMIT,
   DROP_TEST_RANGE_MAX,
   DROP_TEST_RANGE_MIN,
+  DROP_TEST_PREVIEW_ALIAS_ORIGIN,
   DROP_TEST_SIGNAL_TTL_SEC,
+  GIVEAWAY_ORIGIN,
   dropTestCommitment,
+  dropTestMode,
+  type DropTestMode,
   dropTestRulesHash,
   isDropTestId,
   isDropTestIdempotencyKey,
@@ -62,6 +66,9 @@ export type DropTestConfig = {
   secretKey: string;
   seedToken: string;
   fakeVerifier: boolean;
+  mode: DropTestMode;
+  /** Pinned success-link origin for this mode; never request origin. */
+  linkOrigin: string;
 };
 
 export type DropTestEntryResult = {
@@ -120,19 +127,35 @@ function trim(env: NodeJS.Dict<string> | NodeJS.ProcessEnv, key: string): string
  * Flag-off by default. Preview (or a local non-production server) only:
  * production refuses even when every test variable is present.
  */
-export function dropTestConfig(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): DropTestConfig | null {
-  if (trim(env, "DROP_TEST_ENABLED") !== "1") return null;
-  if (trim(env, "RATE_STORE_FAIL_OPEN") === "1") return null;
-  const vercel = trim(env, "VERCEL_ENV");
-  if (vercel ? vercel !== "preview" : trim(env, "NODE_ENV") === "production") return null;
+export function dropTestConfig(
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+  hostname?: string | null,
+): DropTestConfig | null {
+  const mode = dropTestMode(env as Record<string, string | undefined>, hostname);
+  if (!mode) return null;
   // The fake verifier is a local logic/visual seam only; it can never arm a
-  // hosted Preview run.
-  const fakeVerifier = !vercel && trim(env, "DROP_TEST_FAKE_TURNSTILE") === "1";
+  // hosted Preview or giveaway-host run.
+  const fakeVerifier = mode === "local" && trim(env, "DROP_TEST_FAKE_TURNSTILE") === "1";
   const siteKey = trim(env, "DROP_TEST_TURNSTILE_SITE_KEY") || (fakeVerifier ? "fake-site-key" : "");
   const secretKey = trim(env, "DROP_TEST_TURNSTILE_SECRET_KEY") || (fakeVerifier ? "fake-secret-key" : "");
   const seedToken = trim(env, "DROP_TEST_SEED_TOKEN");
   if (!siteKey || !secretKey || seedToken.length < 24) return null;
-  return { siteKey, secretKey, seedToken, fakeVerifier };
+  return {
+    siteKey,
+    secretKey,
+    seedToken,
+    fakeVerifier,
+    mode,
+    linkOrigin: mode === "giveaway" ? GIVEAWAY_ORIGIN : DROP_TEST_PREVIEW_ALIAS_ORIGIN,
+  };
+}
+
+function requestHostname(request: Request): string | null {
+  try {
+    return new URL(request.url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 function keys(id: string) {
@@ -586,7 +609,7 @@ export async function verifyDropTestTurnstile(
 }
 
 export async function handleDropTestSeed(request: Request, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config) return notFound();
   const now = deps.now ?? Date.now();
   const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
@@ -632,11 +655,12 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   } catch {
     return unavailable();
   }
-  return json({ ok: true, id, path: `/drop-test/${id}`, snapshot: publicDropTestSnapshot(record, now) }, 201);
+  const path = `/drop-test/${id}`;
+  return json({ ok: true, id, path, url: config.linkOrigin + path, snapshot: publicDropTestSnapshot(record, now) }, 201);
 }
 
 export async function handleDropTestCounter(request: Request, id: string, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config || !isDropTestId(id)) return notFound();
   const now = deps.now ?? Date.now();
   // Bucket before the snapshot read: a query-busted counter URL cannot
@@ -667,7 +691,7 @@ export async function handleDropTestCounter(request: Request, id: string, deps: 
 }
 
 export async function handleDropTestEntry(request: Request, id: string, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config || !isDropTestId(id)) return notFound();
   if (!firstParty(request)) return json({ error: "forbidden" }, 403);
   const body = await readJson(request);
@@ -734,7 +758,10 @@ export async function getDropTestPageData(
   id: string,
   deps: DropTestDeps = {},
 ): Promise<{ enabled: boolean; siteKey: string | null; fakeVerifier: boolean; snapshot: DropTestSnapshot | null; error: string | null }> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(
+    deps.env ?? process.env,
+    deps.request ? requestHostname(deps.request) : null,
+  );
   if (!config || !isDropTestId(id)) {
     return { enabled: false, siteKey: null, fakeVerifier: false, snapshot: null, error: null };
   }

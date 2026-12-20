@@ -7,8 +7,8 @@ import { renderDropTestOg } from "@/lib/vela/drop-test-og.server";
  * GET /api/drop-test/og → one generic test-only preview.
  * The request is never read for personalisation; flag-off/production 404.
  */
-export async function handleDropTestOg(): Promise<Response> {
-  if (!dropTestConfig()) {
+export async function handleDropTestOg(hostname: string | null = null): Promise<Response> {
+  if (!dropTestConfig(process.env, hostname)) {
     return Response.json(
       { error: "not-found" },
       { status: 404, headers: { "cache-control": "no-store", "x-robots-tag": "noindex, nofollow" } },
@@ -20,7 +20,15 @@ export async function handleDropTestOg(): Promise<Response> {
 export const Route = createFileRoute("/api/drop-test_/og")({
   server: {
     handlers: {
-      GET: () => handleDropTestOg(),
+      GET: ({ request }) => {
+        let hostname: string | null = null;
+        try {
+          hostname = new URL(request.url).hostname;
+        } catch {
+          hostname = null;
+        }
+        return handleDropTestOg(hostname);
+      },
     },
   },
 });

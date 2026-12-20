@@ -179,3 +179,15 @@ test("alias origin is the exact Turnstile branch host, no temp-host input", () =
   assert.doesNotMatch(route, /window\.location\.origin|location\.host|location\.href/);
   assert.match(route, /setTestUrl\(result\.url\)/);
 });
+
+test("giveaway pinned origin accepted, arbitrary success URL refused", async () => {
+  const good = createDropTestSeeder(async () =>
+    jsonResponse(201, { ok: true, id: ID, path: `/drop-test/${ID}`, url: `https://giveaway.solportalwallet.com/drop-test/${ID}`, snapshot: { expiresAt: 1 } }),
+  );
+  const ok = await good(TOKEN);
+  assert.equal(ok.ok && ok.url, `https://giveaway.solportalwallet.com/drop-test/${ID}`);
+  const evil = createDropTestSeeder(async () =>
+    jsonResponse(201, { ok: true, id: ID, path: `/drop-test/${ID}`, url: `https://evil.example/drop-test/${ID}`, snapshot: { expiresAt: 1 } }),
+  );
+  assert.equal((await evil(TOKEN)).ok, false);
+});
