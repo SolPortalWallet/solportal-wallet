@@ -32,7 +32,7 @@ import {
   type DropTestEntryResult,
   type DropTestStore,
 } from "./drop-test.server.ts";
-import { MemoryRateStore, UnavailableRateStore } from "../rate-store.ts";
+import { MemoryRateStore, UnavailableRateStore, type RateStore } from "../rate-store.ts";
 
 const NOW = 1_800_000_000_000;
 const ENV = {
@@ -786,7 +786,7 @@ describe("drop-test config and handlers", () => {
       { DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" },
       { DROP_TEST_REDIS_REST_API_TOKEN: "x" },
     ]) {
-      const rate = dropRateStore({ env });
+      const rate: RateStore = dropRateStore({ env });
       assert.ok(rate instanceof UnavailableRateStore, "partial pair must not use shared wallet rate store");
       const denied = await rate.consume(NOW, [{ key: "k", limit: 1, windowMs: 60_000 }]);
       assert.equal(denied.ok, false);
