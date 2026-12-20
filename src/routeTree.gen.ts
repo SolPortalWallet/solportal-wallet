@@ -79,12 +79,15 @@ import { Route as ApiTransakSessionRouteImport } from './routes/api/transak-sess
 import { Route as ApiVersionRouteImport } from './routes/api/version'
 import { Route as ApiWalletRouteImport } from './routes/api/wallet'
 import { Route as ApiXrayRouteImport } from './routes/api/xray'
+import { Route as DropTestIdRouteImport } from './routes/drop-test.$id'
 import { Route as PartnerLinkRouteImport } from './routes/partner_.link'
 import { Route as ApiCheckupTokenRouteImport } from './routes/api/checkup/token'
 import { Route as ApiClaimLinksOgRouteImport } from './routes/api/claim-links_.og'
 import { Route as ApiClaimTonOgRouteImport } from './routes/api/claim-ton_.og'
 import { Route as ApiClaimOgRouteImport } from './routes/api/claim_.og'
 import { Route as ApiCronCheckupRouteImport } from './routes/api/cron/checkup'
+import { Route as ApiDropTestSeedRouteImport } from './routes/api/drop-test.seed'
+import { Route as ApiDropTestOgRouteImport } from './routes/api/drop-test_.og'
 import { Route as ApiPartnerClaimFeeRouteImport } from './routes/api/partner/claim-fee'
 import { Route as ApiPartnerConfigRouteImport } from './routes/api/partner/config'
 import { Route as ApiPartnerLinkStatsRouteImport } from './routes/api/partner/link-stats'
@@ -96,6 +99,8 @@ import { Route as ApiXchainStatusRouteImport } from './routes/api/xchain/status'
 import { Route as ApiXchainSwapRouteImport } from './routes/api/xchain/swap'
 import { Route as ApiXchainWebhookRouteImport } from './routes/api/xchain/webhook'
 import { Route as ApiXrayOgRouteImport } from './routes/api/xray_.og'
+import { Route as ApiDropTestIdCounterRouteImport } from './routes/api/drop-test.$id.counter'
+import { Route as ApiDropTestIdEntryRouteImport } from './routes/api/drop-test.$id.entry'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -449,6 +454,11 @@ const ApiXrayRoute = ApiXrayRouteImport.update({
   path: '/api/xray',
   getParentRoute: () => rootRouteImport,
 } as any)
+const DropTestIdRoute = DropTestIdRouteImport.update({
+  id: '/drop-test/$id',
+  path: '/drop-test/$id',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PartnerLinkRoute = PartnerLinkRouteImport.update({
   id: '/partner_/link',
   path: '/partner/link',
@@ -477,6 +487,16 @@ const ApiClaimOgRoute = ApiClaimOgRouteImport.update({
 const ApiCronCheckupRoute = ApiCronCheckupRouteImport.update({
   id: '/api/cron/checkup',
   path: '/api/cron/checkup',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDropTestSeedRoute = ApiDropTestSeedRouteImport.update({
+  id: '/api/drop-test/seed',
+  path: '/api/drop-test/seed',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDropTestOgRoute = ApiDropTestOgRouteImport.update({
+  id: '/api/drop-test_/og',
+  path: '/api/drop-test/og',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiPartnerClaimFeeRoute = ApiPartnerClaimFeeRouteImport.update({
@@ -532,6 +552,16 @@ const ApiXchainWebhookRoute = ApiXchainWebhookRouteImport.update({
 const ApiXrayOgRoute = ApiXrayOgRouteImport.update({
   id: '/api/xray_/og',
   path: '/api/xray/og',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDropTestIdCounterRoute = ApiDropTestIdCounterRouteImport.update({
+  id: '/api/drop-test/$id/counter',
+  path: '/api/drop-test/$id/counter',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiDropTestIdEntryRoute = ApiDropTestIdEntryRouteImport.update({
+  id: '/api/drop-test/$id/entry',
+  path: '/api/drop-test/$id/entry',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -606,12 +636,15 @@ export interface FileRoutesByFullPath {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/drop-test/$id': typeof DropTestIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/drop-test/seed': typeof ApiDropTestSeedRoute
+  '/api/drop-test/og': typeof ApiDropTestOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -623,6 +656,8 @@ export interface FileRoutesByFullPath {
   '/api/xchain/swap': typeof ApiXchainSwapRoute
   '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray/og': typeof ApiXrayOgRoute
+  '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
+  '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -695,12 +730,15 @@ export interface FileRoutesByTo {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/drop-test/$id': typeof DropTestIdRoute
   '/partner/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton/og': typeof ApiClaimTonOgRoute
   '/api/claim/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/drop-test/seed': typeof ApiDropTestSeedRoute
+  '/api/drop-test/og': typeof ApiDropTestOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -712,6 +750,8 @@ export interface FileRoutesByTo {
   '/api/xchain/swap': typeof ApiXchainSwapRoute
   '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray/og': typeof ApiXrayOgRoute
+  '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
+  '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -785,12 +825,15 @@ export interface FileRoutesById {
   '/api/version': typeof ApiVersionRoute
   '/api/wallet': typeof ApiWalletRoute
   '/api/xray': typeof ApiXrayRoute
+  '/drop-test/$id': typeof DropTestIdRoute
   '/partner_/link': typeof PartnerLinkRoute
   '/api/checkup/token': typeof ApiCheckupTokenRoute
   '/api/claim-links_/og': typeof ApiClaimLinksOgRoute
   '/api/claim-ton_/og': typeof ApiClaimTonOgRoute
   '/api/claim_/og': typeof ApiClaimOgRoute
   '/api/cron/checkup': typeof ApiCronCheckupRoute
+  '/api/drop-test/seed': typeof ApiDropTestSeedRoute
+  '/api/drop-test_/og': typeof ApiDropTestOgRoute
   '/api/partner/claim-fee': typeof ApiPartnerClaimFeeRoute
   '/api/partner/config': typeof ApiPartnerConfigRoute
   '/api/partner/link-stats': typeof ApiPartnerLinkStatsRoute
@@ -802,6 +845,8 @@ export interface FileRoutesById {
   '/api/xchain/swap': typeof ApiXchainSwapRoute
   '/api/xchain/webhook': typeof ApiXchainWebhookRoute
   '/api/xray_/og': typeof ApiXrayOgRoute
+  '/api/drop-test/$id/counter': typeof ApiDropTestIdCounterRoute
+  '/api/drop-test/$id/entry': typeof ApiDropTestIdEntryRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -876,12 +921,15 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/drop-test/$id'
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/drop-test/seed'
+    | '/api/drop-test/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -893,6 +941,8 @@ export interface FileRouteTypes {
     | '/api/xchain/swap'
     | '/api/xchain/webhook'
     | '/api/xray/og'
+    | '/api/drop-test/$id/counter'
+    | '/api/drop-test/$id/entry'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -965,12 +1015,15 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/drop-test/$id'
     | '/partner/link'
     | '/api/checkup/token'
     | '/api/claim-links/og'
     | '/api/claim-ton/og'
     | '/api/claim/og'
     | '/api/cron/checkup'
+    | '/api/drop-test/seed'
+    | '/api/drop-test/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -982,6 +1035,8 @@ export interface FileRouteTypes {
     | '/api/xchain/swap'
     | '/api/xchain/webhook'
     | '/api/xray/og'
+    | '/api/drop-test/$id/counter'
+    | '/api/drop-test/$id/entry'
   id:
     | '__root__'
     | '/'
@@ -1054,12 +1109,15 @@ export interface FileRouteTypes {
     | '/api/version'
     | '/api/wallet'
     | '/api/xray'
+    | '/drop-test/$id'
     | '/partner_/link'
     | '/api/checkup/token'
     | '/api/claim-links_/og'
     | '/api/claim-ton_/og'
     | '/api/claim_/og'
     | '/api/cron/checkup'
+    | '/api/drop-test/seed'
+    | '/api/drop-test_/og'
     | '/api/partner/claim-fee'
     | '/api/partner/config'
     | '/api/partner/link-stats'
@@ -1071,6 +1129,8 @@ export interface FileRouteTypes {
     | '/api/xchain/swap'
     | '/api/xchain/webhook'
     | '/api/xray_/og'
+    | '/api/drop-test/$id/counter'
+    | '/api/drop-test/$id/entry'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -1144,12 +1204,15 @@ export interface RootRouteChildren {
   ApiVersionRoute: typeof ApiVersionRoute
   ApiWalletRoute: typeof ApiWalletRoute
   ApiXrayRoute: typeof ApiXrayRoute
+  DropTestIdRoute: typeof DropTestIdRoute
   PartnerLinkRoute: typeof PartnerLinkRoute
   ApiCheckupTokenRoute: typeof ApiCheckupTokenRoute
   ApiClaimLinksOgRoute: typeof ApiClaimLinksOgRoute
   ApiClaimTonOgRoute: typeof ApiClaimTonOgRoute
   ApiClaimOgRoute: typeof ApiClaimOgRoute
   ApiCronCheckupRoute: typeof ApiCronCheckupRoute
+  ApiDropTestSeedRoute: typeof ApiDropTestSeedRoute
+  ApiDropTestOgRoute: typeof ApiDropTestOgRoute
   ApiPartnerClaimFeeRoute: typeof ApiPartnerClaimFeeRoute
   ApiPartnerConfigRoute: typeof ApiPartnerConfigRoute
   ApiPartnerLinkStatsRoute: typeof ApiPartnerLinkStatsRoute
@@ -1161,6 +1224,8 @@ export interface RootRouteChildren {
   ApiXchainSwapRoute: typeof ApiXchainSwapRoute
   ApiXchainWebhookRoute: typeof ApiXchainWebhookRoute
   ApiXrayOgRoute: typeof ApiXrayOgRoute
+  ApiDropTestIdCounterRoute: typeof ApiDropTestIdCounterRoute
+  ApiDropTestIdEntryRoute: typeof ApiDropTestIdEntryRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -1655,6 +1720,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/drop-test/$id': {
+      id: '/drop-test/$id'
+      path: '/drop-test/$id'
+      fullPath: '/drop-test/$id'
+      preLoaderRoute: typeof DropTestIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/partner_/link': {
       id: '/partner_/link'
       path: '/partner/link'
@@ -1695,6 +1767,20 @@ declare module '@tanstack/react-router' {
       path: '/api/cron/checkup'
       fullPath: '/api/cron/checkup'
       preLoaderRoute: typeof ApiCronCheckupRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/drop-test/seed': {
+      id: '/api/drop-test/seed'
+      path: '/api/drop-test/seed'
+      fullPath: '/api/drop-test/seed'
+      preLoaderRoute: typeof ApiDropTestSeedRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/drop-test_/og': {
+      id: '/api/drop-test_/og'
+      path: '/api/drop-test/og'
+      fullPath: '/api/drop-test/og'
+      preLoaderRoute: typeof ApiDropTestOgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/partner/claim-fee': {
@@ -1774,6 +1860,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiXrayOgRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/drop-test/$id/counter': {
+      id: '/api/drop-test/$id/counter'
+      path: '/api/drop-test/$id/counter'
+      fullPath: '/api/drop-test/$id/counter'
+      preLoaderRoute: typeof ApiDropTestIdCounterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/drop-test/$id/entry': {
+      id: '/api/drop-test/$id/entry'
+      path: '/api/drop-test/$id/entry'
+      fullPath: '/api/drop-test/$id/entry'
+      preLoaderRoute: typeof ApiDropTestIdEntryRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -1848,12 +1948,15 @@ const rootRouteChildren: RootRouteChildren = {
   ApiVersionRoute: ApiVersionRoute,
   ApiWalletRoute: ApiWalletRoute,
   ApiXrayRoute: ApiXrayRoute,
+  DropTestIdRoute: DropTestIdRoute,
   PartnerLinkRoute: PartnerLinkRoute,
   ApiCheckupTokenRoute: ApiCheckupTokenRoute,
   ApiClaimLinksOgRoute: ApiClaimLinksOgRoute,
   ApiClaimTonOgRoute: ApiClaimTonOgRoute,
   ApiClaimOgRoute: ApiClaimOgRoute,
   ApiCronCheckupRoute: ApiCronCheckupRoute,
+  ApiDropTestSeedRoute: ApiDropTestSeedRoute,
+  ApiDropTestOgRoute: ApiDropTestOgRoute,
   ApiPartnerClaimFeeRoute: ApiPartnerClaimFeeRoute,
   ApiPartnerConfigRoute: ApiPartnerConfigRoute,
   ApiPartnerLinkStatsRoute: ApiPartnerLinkStatsRoute,
@@ -1865,6 +1968,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiXchainSwapRoute: ApiXchainSwapRoute,
   ApiXchainWebhookRoute: ApiXchainWebhookRoute,
   ApiXrayOgRoute: ApiXrayOgRoute,
+  ApiDropTestIdCounterRoute: ApiDropTestIdCounterRoute,
+  ApiDropTestIdEntryRoute: ApiDropTestIdEntryRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

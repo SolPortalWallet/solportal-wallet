@@ -106,6 +106,24 @@ test("the server sends the document CSP with the nonce the router rendered", () 
   assert.match(nonceModule, /\.server\(\(\)[^=]*=>\s*generateCspNonce\(\)\)/);
   const server = read("src/server.ts");
   assert.match(server, /ctx\.router\.options\.ssr\?\.nonce/);
-  assert.match(server, /responseHeaders\.set\("Content-Security-Policy", documentContentSecurityPolicy\(nonce\)\)/);
+  assert.match(server, /responseHeaders\.set\("Content-Security-Policy", documentContentSecurityPolicy\(nonce, \{ turnstile \}\)\)/);
   assert.match(server, /createStartHandler\(handler\)/);
+});
+
+test("document CSP: Turnstile allowance only when explicitly requested for the fake-counter test", () => {
+  const nonce = generateCspNonce();
+  const plain = documentContentSecurityPolicy(nonce);
+  assert.doesNotMatch(plain, /challenges\.cloudflare\.com/);
+  const turnstile = documentContentSecurityPolicy(nonce, { turnstile: true });
+  assert.deepEqual(directiveOf(turnstile, "script-src"), ["'self'", `'nonce-${nonce}'`, "https://challenges.cloudflare.com"]);
+  assert.ok(directiveOf(turnstile, "connect-src").includes("https://challenges.cloudflare.com"));
+  assert.ok(directiveOf(turnstile, "frame-src").includes("https://challenges.cloudflare.com"));
+  for (const name of Object.keys(CSP_DIRECTIVES)) {
+    if (["script-src", "connect-src", "frame-src"].includes(name)) continue;
+    assert.deepEqual(directiveOf(turnstile, name), directive(name), name);
+  }
+  const server = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
+  assert.match(server, /drop-test/);
+  assert.match(server, /DROP_TEST_ENABLED/);
+  assert.match(server, /VERCEL_ENV === "preview"/);
 });
