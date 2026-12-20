@@ -8,6 +8,9 @@
  * disclosed 30-50 mystery range, never an exact public final click.
  */
 import { sha256 } from "@noble/hashes/sha2.js";
+import { dropTestCommitmentHex, verifyDropTestCommitmentHex } from "./drop-test-commitment.ts";
+
+export { dropTestCommitmentPreimage } from "./drop-test-commitment.ts";
 
 export const DROP_TEST_PRESET = 50;
 export const DROP_TEST_RANGE_MIN = 30;
@@ -15,6 +18,10 @@ export const DROP_TEST_RANGE_MAX = 50;
 export const DROP_TEST_ENTRY_CAP = 100;
 export const DROP_TEST_EXPIRY_MS = 10 * 60_000;
 export const DROP_TEST_CLAIM_WINDOW_MS = 2 * 60_000;
+/** Stage A harness bounds: seed-token-only, TEST ONLY, never a real prize. */
+export const DROP_TEST_HARNESS_WINNING_MIN = 1;
+export const DROP_TEST_HARNESS_CLAIM_WINDOW_MIN_MS = 60_000;
+export const DROP_TEST_HARNESS_CLAIM_WINDOW_MAX_MS = 30 * 60_000;
 export const DROP_TEST_SIGNAL_TTL_SEC = 24 * 60 * 60;
 /**
  * Per-preset modeled command budget: preset x 36 worst-path entry weight x
@@ -29,12 +36,30 @@ export const DROP_TEST_COMMAND_BUDGET = dropTestCommandBudget();
 export const DROP_TEST_IP_COUNTED_LIMIT = 3;
 export const DROP_TEST_IP_ATTEMPT_LIMIT = 20;
 export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=1";
+export {
+  GIVEAWAY_HOST,
+  GIVEAWAY_ORIGIN,
+  DROP_TEST_PREVIEW_ALIAS_ORIGIN,
+  dropTestMode,
+  type DropTestMode,
+} from "./drop-test-host.ts";
 export const DROP_TEST_TITLE = "SolPortal Public Drop Fake Counter — Test Only, No Prize";
 export const DROP_TEST_DESCRIPTION =
   "Closed SolPortal fake-counter test only. No prize, no wallet connect, and no fee. One eligible entry opens it between 30 and 50 entries. Closed test.";
 
 export const DROP_TEST_RULES =
   "solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation";
+
+/**
+ * Rules text bound into rulesHash. The harness variant binds the claim
+ * window and the deterministic-seed flag, but never the winning entry
+ * value itself: a public rules hash containing it could be brute-forced
+ * over 1..50. The commitment already binds winningEntry + salt.
+ */
+export function dropTestRules(claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS, harness = false): string {
+  if (!harness && claimWindowMs === DROP_TEST_CLAIM_WINDOW_MS) return DROP_TEST_RULES;
+  return `solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=${claimWindowMs}|harness=${harness ? 1 : 0}|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation`;
+}
 
 export type DropTestState = "open" | "opened" | "expired" | "claimed-sim" | "unclaimed-rollover";
 
@@ -49,6 +74,9 @@ export type DropTestSnapshot = {
   createdAt: number;
   expiresAt: number;
   claimDeadline: number | null;
+  claimWindowMs: number;
+  /** True only for a seed-token deterministic Stage A harness drop. */
+  harness: boolean;
   commitment: string;
   rulesHash: string;
   /** Revealed only in a terminal state, so testers can recompute the commitment. */
@@ -79,23 +107,36 @@ export function isDropTestWinningEntry(value: unknown): value is number {
   return Number.isInteger(value) && (value as number) >= DROP_TEST_RANGE_MIN && (value as number) <= DROP_TEST_RANGE_MAX;
 }
 
+/** Harness-only deterministic winner; default seeds stay random 30-50. */
+export function isDropTestHarnessWinningEntry(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= DROP_TEST_HARNESS_WINNING_MIN &&
+    (value as number) <= DROP_TEST_RANGE_MAX
+  );
+}
+
+export function isDropTestHarnessClaimWindowMs(value: unknown): value is number {
+  return (
+    Number.isInteger(value) &&
+    (value as number) >= DROP_TEST_HARNESS_CLAIM_WINDOW_MIN_MS &&
+    (value as number) <= DROP_TEST_HARNESS_CLAIM_WINDOW_MAX_MS
+  );
+}
+
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-export function dropTestRulesHash(): string {
-  return hex(sha256(new TextEncoder().encode(DROP_TEST_RULES)));
-}
-
-export function dropTestCommitmentPreimage(id: string, winningEntry: number, salt: string, rulesHash: string): string {
-  return `solportal-drop-test-commitment-v1|${id}|${winningEntry}|${salt}|${rulesHash}`;
+export function dropTestRulesHash(claimWindowMs: number = DROP_TEST_CLAIM_WINDOW_MS, harness = false): string {
+  return hex(sha256(new TextEncoder().encode(dropTestRules(claimWindowMs, harness))));
 }
 
 export function dropTestCommitment(id: string, winningEntry: number, salt: string, rulesHash = dropTestRulesHash()): string {
-  if (!isDropTestId(id) || !isDropTestWinningEntry(winningEntry) || !SALT_RE.test(salt)) {
+  if (!isDropTestId(id) || !isDropTestHarnessWinningEntry(winningEntry) || !SALT_RE.test(salt)) {
     throw new Error("invalid drop-test commitment input");
   }
-  return hex(sha256(new TextEncoder().encode(dropTestCommitmentPreimage(id, winningEntry, salt, rulesHash))));
+  return dropTestCommitmentHex(id, winningEntry, salt, rulesHash);
 }
 
 export function verifyDropTestCommitment(
@@ -105,8 +146,7 @@ export function verifyDropTestCommitment(
   commitment: string,
   rulesHash = dropTestRulesHash(),
 ): boolean {
-  if (!isDropTestId(id) || !isDropTestWinningEntry(winningEntry) || !SALT_RE.test(salt)) return false;
-  return dropTestCommitment(id, winningEntry, salt, rulesHash) === commitment;
+  return verifyDropTestCommitmentHex(id, winningEntry, salt, commitment, rulesHash);
 }
 
 /** Time-only transitions. Entry counting itself is atomic in the server Lua script. */
@@ -130,6 +170,8 @@ export function publicDropTestSnapshot(internal: DropTestInternalState, now: num
     createdAt: internal.createdAt,
     expiresAt: internal.expiresAt,
     claimDeadline: internal.claimDeadline,
+    claimWindowMs: internal.claimWindowMs,
+    harness: internal.harness,
     commitment: internal.commitment,
     rulesHash: internal.rulesHash,
     reveal: terminal ? { winningEntry: internal.winningEntry, salt: internal.salt } : null,

@@ -15,6 +15,7 @@ import {
 import { createServerEntry } from "@tanstack/react-start/server-entry";
 import { documentContentSecurityPolicy, isValidCspNonce } from "../scripts/security-headers.mjs";
 import { isPartnerLinkPath } from "@/lib/vela/partner-link";
+import { dropTestMode } from "@/lib/vela/drop-test-host";
 
 const handler = defineHandlerCallback((ctx) => {
   const nonce = ctx.router.options.ssr?.nonce;
@@ -23,14 +24,14 @@ const handler = defineHandlerCallback((ctx) => {
   // API routes never reach this handler, so their own caching is untouched.
   ctx.responseHeaders.set("Cache-Control", "no-store");
   if (isValidCspNonce(nonce)) {
-    // Turnstile script allowance only for the flag-on, non-production
-    // fake-counter test document. Production and every other route keep the
-    // strict self+nonce policy.
+    // Turnstile script allowance only when the full drop-test arming
+    // predicate passes for this exact host (Preview, local, or production
+    // on giveaway.solportalwallet.com only). Wallet/marketing origins and
+    // every other route keep the strict self+nonce policy.
     const url = new URL(ctx.request.url);
     const turnstile =
       /^\/drop-test\/[A-Za-z0-9_-]{22,64}$/.test(url.pathname) &&
-      process.env.DROP_TEST_ENABLED?.trim() === "1" &&
-      (process.env.VERCEL_ENV ? process.env.VERCEL_ENV === "preview" : process.env.NODE_ENV !== "production");
+      dropTestMode(process.env, url.hostname) !== null;
     ctx.responseHeaders.set("Content-Security-Policy", documentContentSecurityPolicy(nonce, { turnstile }));
   }
   if (isPartnerLinkPath(ctx.request.url) || /^\/drop-test-seed\/?$/.test(new URL(ctx.request.url).pathname)) {
