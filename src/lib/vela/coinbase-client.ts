@@ -68,6 +68,13 @@ async function runCoinbaseBuy(input: { address: string; host: string }, deps: Co
   const signature = await deps.sign(new TextEncoder().encode(message));
   const session = await post(doFetch, { action: "session", address: input.address, nonce, signature: b64(signature) });
   if (!session.ok || !isCoinbaseOnrampUrl(session.body.url)) {
+    // The server sends this code only after the wallet signature verifies, so naming
+    // the staging test list here tells the signer about its own wallet only. Without
+    // it a reviewer whose wallet is not allowlisted sees the same "isn't available"
+    // as a real outage and reports the integration broken (CDP, 2026-12-19).
+    if (session.body.error === "coinbase-not-allowlisted") {
+      throw new Error("This wallet is not on the Coinbase staging test list yet. Send us this wallet's public address and we will add it for the review.");
+    }
     throw new Error(session.status === 429 ? "Too many tries. Wait a few minutes." : "Coinbase Buy isn't available right now.");
   }
   return session.body.url;

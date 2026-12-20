@@ -29,6 +29,14 @@
  * Vercel's trusted x-vercel-forwarded-for only — never the caller-influencable
  * x-forwarded-for/x-real-ip the rate-limit reader falls back to. Absent or invalid fails
  * closed before Coinbase is called; the IP is never logged or returned to the browser.
+ *
+ * Failure diagnosis (2026-12-19, CDP re-test still saw the generic unavailable message
+ * after the duplicate-session fix): every challenge/session failure logs one coarse
+ * reason name to the private server log, deduped per instance, never a value. The one
+ * failure a caller may learn about itself is the staging allowlist: that code is
+ * returned only after the wallet signature verifies, so it tells a signer about its
+ * own wallet only, and the reviewer stops mistaking a test-list refusal for an outage.
+ * Every other refusal stays generic.
  */
 import { createHash, createPrivateKey, randomBytes as nodeRandomBytes, sign as nodeSign } from "node:crypto";
 import { isIP } from "node:net";
@@ -77,6 +85,7 @@ export type CoinbaseDeps = {
   redis?: RedisLike | null;
   rateStore?: RateStore | null;
   logStatusReason?: (reason: CoinbaseStatusReason) => void;
+  logFailureReason?: (reason: CoinbaseFailureReason) => void;
   randomBytes?: (n: number) => Uint8Array;
 };
 
@@ -149,16 +158,49 @@ export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): Coinbase
  * endpoint hammered in a loop cannot flood the log, and a changed gate logs again under its new
  * name. Exported for tests.
  */
-export function coinbaseStatusLogger(write: (line: string) => void = (line) => console.warn(line)): (reason: CoinbaseStatusReason) => void {
-  const seen = new Set<CoinbaseStatusReason>();
+function reasonLogger<R extends string>(kind: string, write: (line: string) => void = (line) => console.warn(line)): (reason: R) => void {
+  const seen = new Set<R>();
   return (reason) => {
     if (seen.has(reason)) return;
     seen.add(reason);
-    write(`[coinbase] staging status reason=${reason}`);
+    write(`[coinbase] staging ${kind} reason=${reason}`);
   };
 }
 
+export function coinbaseStatusLogger(write?: (line: string) => void): (reason: CoinbaseStatusReason) => void {
+  return reasonLogger("status", write);
+}
+
 const logStatusReason = coinbaseStatusLogger();
+
+/**
+ * Why a challenge/session failed, for the private server log only. Coarse gate names,
+ * never a value, address, IP, upstream body or exception, deduped per instance like the
+ * status logger so a hammered endpoint cannot flood the log. Joe reads one line in the
+ * Vercel log and knows which wire is loose instead of guessing from the generic
+ * "isn't available" the browser shows for every failure.
+ */
+export type CoinbaseFailureReason =
+  | "challenge-config"
+  | "challenge-rate"
+  | "challenge-redis"
+  | "session-config"
+  | "session-client-ip"
+  | "session-binding"
+  | "session-signature"
+  | "session-not-allowlisted"
+  | "session-rate"
+  | "session-upstream-4xx"
+  | "session-upstream-429"
+  | "session-upstream-5xx"
+  | "session-bad-url"
+  | "session-error";
+
+export function coinbaseFailureLogger(write?: (line: string) => void): (reason: CoinbaseFailureReason) => void {
+  return reasonLogger("failure", write);
+}
+
+const logFailureReason = coinbaseFailureLogger();
 
 let redisCached: RedisLike | null = null;
 
@@ -346,10 +388,11 @@ export function handleCoinbaseStatus(deps: CoinbaseDeps = {}): Response {
 type Binding = { address: string; host: string; purpose: string; asset: string; network: string; exp: number };
 
 async function challenge(request: Request, raw: Record<string, unknown> | null, deps: CoinbaseDeps, at: { origin: string; host: string }): Promise<Response> {
+  const log = deps.logFailureReason ?? logFailureReason;
   const cfg = coinbaseConfig(deps.env);
   const redis = redisFor(deps);
   const store = rateStoreFor(deps);
-  if (!cfg || !redis || !store) return unavailable(at.origin);
+  if (!cfg || !redis || !store) { log("challenge-config"); return unavailable(at.origin); }
   const body = strictBody(raw, ["action", "address"]);
   const address = canonicalSolanaAddress(body?.address);
   if (!body || !address) return json({ error: "bad-request" }, 400, at.origin);
@@ -359,24 +402,26 @@ async function challenge(request: Request, raw: Record<string, unknown> | null, 
       { key: `coinbase:ch:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.challengePerIp, windowMs: COINBASE_LIMITS.challengeWindowMs },
       { key: `coinbase:ch:pair:${hash(`${clientIp(request)}\n${address}`)}`, limit: COINBASE_LIMITS.challengePerIpAddress, windowMs: COINBASE_LIMITS.challengeWindowMs },
     ]);
-    if (!limited.ok) return json({ error: "slow-down" }, 429, at.origin);
+    if (!limited.ok) { log("challenge-rate"); return json({ error: "slow-down" }, 429, at.origin); }
     const nonce = Buffer.from((deps.randomBytes ?? nodeRandomBytes)(32)).toString("hex");
     const exp = now + COINBASE_CHALLENGE_TTL_MS;
     const binding: Binding = { address, host: at.host, purpose: COINBASE_PURPOSE, asset: COINBASE_ASSET, network: COINBASE_NETWORK, exp };
     const ok = await withTimeout(redis.set(NONCE_PREFIX + hash(nonce), JSON.stringify(binding), { nx: true, px: COINBASE_CHALLENGE_TTL_MS }), REDIS_TIMEOUT_MS);
-    if (ok !== "OK") return unavailable(at.origin);
+    if (ok !== "OK") { log("challenge-redis"); return unavailable(at.origin); }
     // Nonce and expiry only. Never text to sign.
     return json({ nonce, expiresAt: exp }, 200, at.origin);
   } catch {
+    log("challenge-redis");
     return unavailable(at.origin);
   }
 }
 
 async function session(request: Request, raw: Record<string, unknown> | null, deps: CoinbaseDeps, at: { origin: string; host: string }): Promise<Response> {
+  const log = deps.logFailureReason ?? logFailureReason;
   const cfg = coinbaseConfig(deps.env);
   const redis = redisFor(deps);
   const store = rateStoreFor(deps);
-  if (!cfg || !redis || !store) return unavailable(at.origin);
+  if (!cfg || !redis || !store) { log("session-config"); return unavailable(at.origin); }
   const body = strictBody(raw, ["action", "address", "nonce", "signature"]);
   const address = canonicalSolanaAddress(body?.address);
   const nonce = typeof body?.nonce === "string" && COINBASE_NONCE_RE.test(body.nonce) ? body.nonce : null;
@@ -388,7 +433,7 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
   // consumed: absent/invalid fails closed with no Coinbase call and the challenge
   // stays spendable until expiry if a well-formed request follows.
   const ip = trustedCoinbaseClientIp(request);
-  if (!ip) return unavailable(at.origin);
+  if (!ip) { log("session-client-ip"); return unavailable(at.origin); }
   const now = (deps.now ?? Date.now)();
   let binding: Binding | null;
   try {
@@ -397,6 +442,7 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
     const raw = await withTimeout(redis.getdel(NONCE_PREFIX + hash(nonce)), REDIS_TIMEOUT_MS);
     binding = (typeof raw === "string" ? JSON.parse(raw) : raw) as Binding | null;
   } catch {
+    log("session-error");
     return unavailable(at.origin);
   }
   if (
@@ -409,6 +455,7 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
     typeof binding.exp !== "number" ||
     binding.exp <= now
   ) {
+    log("session-binding");
     return refused(at.origin);
   }
   const message = new TextEncoder().encode(coinbaseAuthMessage({ host: at.host, address, nonce, expiresAt: binding.exp }));
@@ -418,16 +465,21 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
   } catch {
     verified = false;
   }
-  if (!verified) return refused(at.origin);
-  // Staging seatbelt, after the proof: only allowlisted wallets mint in Preview.
-  if (!cfg.allowlist.includes(address)) return refused(at.origin);
+  if (!verified) { log("session-signature"); return refused(at.origin); }
+  // Staging seatbelt, after the proof: only allowlisted wallets mint in Preview. The
+  // distinct code is safe here and only here: the signature already verified, so the
+  // caller learns about its own wallet, never anyone else's.
+  if (!cfg.allowlist.includes(address)) {
+    log("session-not-allowlisted");
+    return json({ error: "coinbase-not-allowlisted" }, 401, at.origin);
+  }
   try {
     const limited = await store.consume(now, [
       { key: `coinbase:se:addr:${hash(address)}`, limit: COINBASE_LIMITS.sessionPerAddress, windowMs: COINBASE_LIMITS.sessionWindowMs },
       { key: `coinbase:se:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.sessionPerIp, windowMs: COINBASE_LIMITS.sessionWindowMs },
       { key: "coinbase:se:global", limit: COINBASE_LIMITS.globalPerDay, windowMs: COINBASE_LIMITS.dayMs },
     ]);
-    if (!limited.ok) return json({ error: "slow-down" }, 429, at.origin);
+    if (!limited.ok) { log("session-rate"); return json({ error: "slow-down" }, 429, at.origin); }
     const res = await (deps.fetch ?? globalThis.fetch)(COINBASE_SESSION_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${buildCdpJwt(cfg, now, deps.randomBytes)}`, "content-type": "application/json", accept: "application/json" },
@@ -444,12 +496,18 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
       redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-    if (!res.ok) return json({ error: "coinbase-error" }, 502, at.origin);
+    if (!res.ok) {
+      // Status class only in the log; the upstream body never leaves this function.
+      log(res.status === 429 ? "session-upstream-429" : res.status >= 500 ? "session-upstream-5xx" : "session-upstream-4xx");
+      return json({ error: "coinbase-error" }, 502, at.origin);
+    }
     const text = await boundedText(res.body, MAX_UPSTREAM_BYTES);
     const out = (text ? (JSON.parse(text) as unknown) : null) as { session?: { onrampUrl?: unknown } } | null;
     const url = out?.session?.onrampUrl;
-    return isCoinbaseOnrampUrl(url) ? json({ url }, 200, at.origin) : json({ error: "coinbase-error" }, 502, at.origin);
+    if (!isCoinbaseOnrampUrl(url)) { log("session-bad-url"); return json({ error: "coinbase-error" }, 502, at.origin); }
+    return json({ url }, 200, at.origin);
   } catch {
+    log("session-error");
     return json({ error: "coinbase-error" }, 502, at.origin);
   }
 }
