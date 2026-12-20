@@ -11,6 +11,7 @@ import {
   mapLimited,
   normalizeSpark24h,
   parseGeckoOhlcv,
+  parseGeckoTokenPools,
   parseGeckoTopPools,
   spark429CooldownMs,
   type GeckoPoolRef,
@@ -39,7 +40,10 @@ import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.serve
  * tried, and a sparse top pool blanked the row even when the next proven
  * pool had a full day; fetchFresh now cascades up to three proven pools,
  * transient failures stop the cascade as retryMs, and only all-pools-sparse
- * is a remembered miss. No synthetic, interpolated,
+ * is a remembered miss. Same day, SOL/USDC stayed dashed: their top_pools
+ * list has exactly one spoof-liquidity pool, so an all-sparse cascade now
+ * falls back to side-proven, volume/reserve-screened pool discovery.
+ * No synthetic, interpolated,
  * inverted or other-side series is ever built; a mint without enough real
  * closes for its own proven side of its pool stays blank.
  */
@@ -262,25 +266,59 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Pro
     // stops the cascade and stays retryMs — burning the next pool into a rate
     // limit or a spent budget helps no one. Only when every proven pool
     // answered sparse (or a hard non-transient refusal) is it a remembered miss.
-    for (const ref of pools[mint]!) {
-      // The mint's OWN side of THIS pool — `base` hardcoded here drew the other coin for quote mints.
+    const tried = new Set<string>();
+    const tryRefs = async (refs: GeckoPoolRef[]): Promise<MintResult | null> => {
+      for (const ref of refs) {
+        if (tried.has(ref.pool)) continue;
+        tried.add(ref.pool);
+        // The mint's OWN side of THIS pool — `base` hardcoded here drew the other coin for quote mints.
+        const res = await getJson(
+          `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+          deadline,
+          deps,
+          ip,
+        );
+        if (!res.ok) {
+          if (res.transient) return { points: [], transient: true, waitMs: res.waitMs };
+          continue; // this pool hard-refused (e.g. gone): the next proven pool may still answer
+        }
+        const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
+        if (points.length < 2) continue; // sparse real data: try the next proven pool
+        // Promote the pool that actually drew, so the next refresh does not
+        // re-burn budget on the known-sparse pools ahead of it.
+        poolCache.set(mint, { at: now(), value: [ref, ...pools[mint]!.filter((r) => r.pool !== ref.pool)] });
+        if (deps.store) await deps.store.set(mint, points).catch(() => {});
+        return { points, transient: false, waitMs: 0 };
+      }
+      return null;
+    };
+    const cascaded = await tryRefs(pools[mint]!);
+    if (cascaded) return settle(mint, cascaded);
+    // Discovery fallback (2026-12-20 phone, SOL/USDC still dashed after the
+    // cascade): top_pools can return a single spoof-liquidity pool, leaving
+    // the cascade nothing to fall through to. Only on an all-sparse cascade,
+    // walk the token's pool list (two pages — the real SOL/USDC pool sat on
+    // page 2 for USDC) for side-proven candidates that clear the
+    // volume/reserve spoof floor, at most three more OHLCV attempts, every
+    // call on the same shared budget. Transient discovery stays retryMs;
+    // no candidate anywhere is the remembered miss.
+    let discoveryAttempts = 0;
+    for (let page = 1; page <= 2 && discoveryAttempts < 3; page += 1) {
       const res = await getJson(
-        `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+        `${GECKO}/tokens/${encodeURIComponent(mint)}/pools?page=${page}&include=base_token,quote_token`,
         deadline,
         deps,
         ip,
       );
       if (!res.ok) {
         if (res.transient) return settle(mint, { points: [], transient: true, waitMs: res.waitMs });
-        continue; // this pool hard-refused (e.g. gone): the next proven pool may still answer
+        continue;
       }
-      const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
-      if (points.length < 2) continue; // sparse real data: try the next proven pool
-      // Promote the pool that actually drew, so the next refresh does not
-      // re-burn budget on the known-sparse pools ahead of it.
-      poolCache.set(mint, { at: now(), value: [ref, ...pools[mint]!.filter((r) => r.pool !== ref.pool)] });
-      if (deps.store) await deps.store.set(mint, points).catch(() => {});
-      return settle(mint, { points, transient: false, waitMs: 0 });
+      const candidates = parseGeckoTokenPools(res.body, mint).filter((r) => !tried.has(r.pool)).slice(0, 3 - discoveryAttempts);
+      if (!candidates.length) continue;
+      discoveryAttempts += candidates.length;
+      const found = await tryRefs(candidates);
+      if (found) return settle(mint, found);
     }
     settle(mint, { points: [], transient: false, waitMs: 0 });
   });

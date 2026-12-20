@@ -10,6 +10,7 @@ import {
   isRetryableStatus,
   mapLimited,
   parseGeckoOhlcv,
+  parseGeckoTokenPools,
   parseGeckoTopPools,
   normalizeSpark24h,
   spark429CooldownMs,
@@ -126,6 +127,31 @@ describe("sparkline helpers", () => {
         { pool: "ThirdPool", side: "base" },
       ],
     });
+  });
+
+  it("discovery parser screens spoof-liquidity pools by volume/reserve and ranks by volume", () => {
+    const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const pool = (id: string, base: string, quote: string, reserve: string, volume: string) => ({
+      id: `solana_${id}`, type: "pool",
+      attributes: { address: id, reserve_in_usd: reserve, volume_usd: { h24: volume } },
+      relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } } },
+    });
+    const payload = {
+      data: [
+        pool("SpoofPool", BONK, SOL, "1988322936", "4358223"), // live shape: ratio 0.0022
+        pool("RealPool", SOL, USDC, "15060502", "35027054"), // live shape: ratio 2.33
+        pool("QuotePool", USDC, SOL, "3951255", "641738"),
+        pool("UnprovenPool", USDC, BONK, "1000000", "900000"), // SOL on neither side
+        pool("NoVolumePool", SOL, USDC, "1000000", "0"),
+        pool("DustPool", SOL, USDC, "100", "50"), // ratio passes, absolute floors reject
+      ],
+      included: [],
+    };
+    assert.deepEqual(parseGeckoTokenPools(payload, SOL), [
+      { pool: "RealPool", side: "base" },
+      { pool: "QuotePool", side: "quote" },
+    ]);
+    assert.deepEqual(parseGeckoTokenPools(null, SOL), []);
   });
 
   it("parses GeckoTerminal OHLCV closes oldest first", () => {
