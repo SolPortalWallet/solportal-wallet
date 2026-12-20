@@ -29,6 +29,8 @@ import {
   dropTestMode,
   type DropTestMode,
   dropTestRulesHash,
+  isDropTestHarnessClaimWindowMs,
+  isDropTestHarnessWinningEntry,
   isDropTestId,
   isDropTestIdempotencyKey,
   publicDropTestSnapshot,
@@ -95,11 +97,14 @@ export interface DropTestStore {
   claim(args: { id: string; now: number; cookieHash: string }): Promise<DropTestClaimResult>;
 }
 
+export type DropTestTurnstileAction = "drop-test-entry" | "drop-test-claim";
+
 export type DropTestVerifier = (args: {
   token: string;
   ip: string;
   hostname: string;
   idempotencyKey: string;
+  action: DropTestTurnstileAction;
   config: DropTestConfig;
 }) => Promise<boolean>;
 
@@ -177,7 +182,8 @@ redis.call("HSET", KEYS[1],
   "id", ARGV[1], "state", ARGV[2], "count", ARGV[3],
   "winningEntry", ARGV[4], "salt", ARGV[5], "commitment", ARGV[6],
   "rulesHash", ARGV[7], "createdAt", ARGV[8], "expiresAt", ARGV[9],
-  "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14])
+  "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14],
+  "claimWindowMs", ARGV[15], "harness", ARGV[16])
 redis.call("PEXPIRE", KEYS[1], ARGV[12])
 redis.call("SET", KEYS[2], "0", "PX", ARGV[12])
 redis.call("LPUSH", KEYS[3], ARGV[13])
@@ -226,7 +232,7 @@ local now = tonumber(ARGV[1])
 local cookieHash = ARGV[2]
 local ipHash = ARGV[3]
 local idemKey = ARGV[4]
-local claimWindowMs = tonumber(ARGV[5])
+local claimWindowMs = tonumber(redis.call("HGET", KEYS[1], "claimWindowMs") or ARGV[5])
 local entryCap = tonumber(ARGV[6])
 local ipCountedLimit = tonumber(ARGV[7])
 local ipAttemptLimit = tonumber(ARGV[8])
@@ -354,6 +360,8 @@ function parseInternal(raw: unknown): DropTestInternalState | null {
     createdAt,
     expiresAt,
     claimDeadline: claimDeadlineRaw > 0 ? claimDeadlineRaw : null,
+    claimWindowMs: Number(fields.get("claimWindowMs")) > 0 ? Number(fields.get("claimWindowMs")) : DROP_TEST_CLAIM_WINDOW_MS,
+    harness: fields.get("harness") === "1",
     commitment: fields.get("commitment") ?? "",
     rulesHash: fields.get("rulesHash") ?? "",
     winningEntry,
@@ -400,6 +408,8 @@ export class RedisDropTestStore implements DropTestStore {
       SIGNAL_TTL_MS,
       `seed|${record.createdAt}`,
       record.ipSalt,
+      record.claimWindowMs,
+      record.harness ? 1 : 0,
     ]));
     return Number(raw) === 1;
   }
@@ -602,7 +612,7 @@ export async function verifyDropTestTurnstile(
     }));
     if (!response.ok) return false;
     const out = (await response.json().catch(() => null)) as { success?: unknown; action?: unknown; hostname?: unknown } | null;
-    return out?.success === true && out.action === "drop-test-entry" && out.hostname === args.hostname;
+    return out?.success === true && out.action === args.action && out.hostname === args.hostname;
   } catch {
     return false;
   }
@@ -623,15 +633,33 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   }
   if (!sameSecret(request.headers.get("x-drop-test-seed-token"), config.seedToken)) return notFound();
   const body = await readJson(request);
-  if (!body || Object.keys(body).length !== 0) return json({ error: "invalid-request" }, 400);
+  if (!body) return json({ error: "invalid-request" }, 400);
+  // Stage A harness params are seed-token-only (checked above) and TEST
+  // ONLY. Unknown keys, out-of-bound values, or a harness winner without
+  // the operator token can never seed. Defaults stay random 30-50 / 2 min.
+  const seedKeys = Object.keys(body);
+  if (seedKeys.some((key) => key !== "winningEntry" && key !== "claimWindowMs")) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  const harnessWinningEntry = body.winningEntry;
+  const harnessClaimWindowMs = body.claimWindowMs;
+  if (harnessWinningEntry !== undefined && !isDropTestHarnessWinningEntry(harnessWinningEntry)) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  if (harnessClaimWindowMs !== undefined && !isDropTestHarnessClaimWindowMs(harnessClaimWindowMs)) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  const harness = harnessWinningEntry !== undefined || harnessClaimWindowMs !== undefined;
+  const claimWindowMs = harnessClaimWindowMs ?? DROP_TEST_CLAIM_WINDOW_MS;
   const store = storeFor(deps);
   if (!store) return unavailable();
   const bytes = deps.randomBytes ?? randomBytes;
   const id = Buffer.from(bytes(24)).toString("base64url");
   const salt = Buffer.from(bytes(24)).toString("base64url");
   const ipSalt = Buffer.from(bytes(24)).toString("base64url");
-  const winningEntry = deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
-  const rulesHash = dropTestRulesHash();
+  const winningEntry =
+    harnessWinningEntry ?? deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
+  const rulesHash = dropTestRulesHash(claimWindowMs, harness);
   const record: DropTestInternalState = {
     id,
     state: "open",
@@ -643,6 +671,8 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
     createdAt: now,
     expiresAt: now + DROP_TEST_EXPIRY_MS,
     claimDeadline: null,
+    claimWindowMs,
+    harness,
     commitment: dropTestCommitment(id, winningEntry, salt, rulesHash),
     rulesHash,
     winningEntry,
@@ -716,6 +746,19 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
   try {
     if (action === "claim") {
       if (!existingCookie) return json({ ok: true, outcome: "not-winner", state: "opened", count: 0 });
+      // Claim gets the same action-bound Turnstile gate as entry, so a
+      // copied winner cookie alone cannot script-race the fake claim.
+      const claimToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : "";
+      const claimVerifier = deps.verifier ?? ((args) => verifyDropTestTurnstile(args, deps.fetch ?? fetch));
+      const claimVerified = await claimVerifier({
+        token: claimToken,
+        ip: clientIp(request),
+        hostname: new URL(request.url).hostname,
+        idempotencyKey,
+        action: "drop-test-claim",
+        config,
+      });
+      if (!claimVerified) return json({ ok: false, outcome: "turnstile-failed" }, 403);
       const result = await store.claim({ id, now, cookieHash });
       if (result.outcome === "not-found") return notFound();
       if (result.outcome === "paused-budget") return json({ ok: false, ...result }, 503);
@@ -736,6 +779,7 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
       ip,
       hostname: new URL(request.url).hostname,
       idempotencyKey,
+      action: "drop-test-entry",
       config,
     });
     if (!verified) return json({ ok: false, outcome: "turnstile-failed" }, 403);
