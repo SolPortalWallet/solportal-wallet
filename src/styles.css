@@ -179,6 +179,29 @@
   background-size: 160px 160px;
 }
 
+/* Buy page: engraved gold portal rings at a fixed, contained scale.
+   Capped in px (not vw) so the backdrop never blows up into a solid gold
+   field on wide viewports or screenshot thumbnails; fades out before the
+   controls so text contrast stays on the dark surface. */
+.buy-portal-bg {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+}
+
+.buy-portal-bg::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background:
+    radial-gradient(420px 420px at 50% 10%, rgb(224 184 106 / 0.16), transparent 62%),
+    repeating-radial-gradient(circle at 50% 10%, rgb(224 184 106 / 0.1) 0 1px, transparent 1px 34px);
+  mask-image: radial-gradient(ellipse 90% 55% at 50% 10%, #000 20%, transparent 78%);
+  -webkit-mask-image: radial-gradient(ellipse 90% 55% at 50% 10%, #000 20%, transparent 78%);
+}
+
 @keyframes atmosphere-drift {
   from {
     transform: translate3d(0, 0, 0) scale(1);
