@@ -77,14 +77,24 @@ export function generateCspNonce() {
 }
 
 /** The edge directives with script-src narrowed to our own origin plus this document's nonce. */
-export function documentCspDirectives(nonce) {
+export function documentCspDirectives(nonce, options = {}) {
   if (!isValidCspNonce(nonce)) throw new Error("invalid CSP nonce");
-  return { ...CSP_DIRECTIVES, "script-src": ["'self'", `'nonce-${nonce}'`] };
+  const directives = { ...CSP_DIRECTIVES, "script-src": ["'self'", `'nonce-${nonce}'`] };
+  if (options.turnstile) {
+    // Closed Public Drop fake-counter test only (src/server.ts gates this to
+    // the flag-on Preview/local /drop-test document). Turnstile's script,
+    // iframe and verification calls all live on challenges.cloudflare.com;
+    // no other document gets the allowance.
+    directives["script-src"] = [...directives["script-src"], "https://challenges.cloudflare.com"];
+    directives["connect-src"] = [...CSP_DIRECTIVES["connect-src"], "https://challenges.cloudflare.com"];
+    directives["frame-src"] = [...CSP_DIRECTIVES["frame-src"], "https://challenges.cloudflare.com"];
+  }
+  return directives;
 }
 
 /** The Content-Security-Policy for one server-rendered HTML document. */
-export function documentContentSecurityPolicy(nonce) {
-  return contentSecurityPolicy(documentCspDirectives(nonce));
+export function documentContentSecurityPolicy(nonce, options = {}) {
+  return contentSecurityPolicy(documentCspDirectives(nonce, options));
 }
 
 export const PERMISSIONS_POLICY = [
