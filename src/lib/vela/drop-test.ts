@@ -23,7 +23,16 @@ export const DROP_TEST_HARNESS_WINNING_MIN = 1;
 export const DROP_TEST_HARNESS_CLAIM_WINDOW_MIN_MS = 60_000;
 export const DROP_TEST_HARNESS_CLAIM_WINDOW_MAX_MS = 30 * 60_000;
 export const DROP_TEST_SIGNAL_TTL_SEC = 24 * 60 * 60;
-export const DROP_TEST_COMMAND_BUDGET = 5_000;
+/**
+ * Per-preset modeled command budget: preset x 36 worst-path entry weight x
+ * 3 attempts headroom. Snapshot/counter reads are budget-exempt (edge
+ * cached, rate-bucketed) so polling alone can never pause a healthy drop.
+ * Preset 50 = 5,400. Presets above 100 stay gated until measured delta.
+ */
+export function dropTestCommandBudget(preset: number = DROP_TEST_PRESET): number {
+  return preset * 36 * 3;
+}
+export const DROP_TEST_COMMAND_BUDGET = dropTestCommandBudget();
 export const DROP_TEST_IP_COUNTED_LIMIT = 3;
 export const DROP_TEST_IP_ATTEMPT_LIMIT = 20;
 export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=1";
