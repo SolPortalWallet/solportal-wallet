@@ -8,6 +8,7 @@ import {
   decideDropTestEntry,
   dropTestCommitment,
   dropTestKillReasons,
+  dropTestCommandBudget,
   publicDropTestSnapshot,
   verifyDropTestCommitment,
   type DropTestInternalState,
@@ -19,6 +20,7 @@ import {
   DROP_TEST_SNAPSHOT_WEIGHT,
   DROP_TEST_ENTRY_LUA,
   DROP_TEST_SNAPSHOT_LUA,
+  dropRedisCredentials,
   dropTestConfig,
   getDropTestPageData,
   handleDropTestCounter,
@@ -99,8 +101,7 @@ class FakeDropTestStore implements DropTestStore {
     return this.locked(() => {
       this.snapshotReads += 1;
       if (!this.record) return null;
-      if (this.budget + DROP_TEST_SNAPSHOT_WEIGHT > 5_000) return "paused-budget" as const;
-      this.budget += DROP_TEST_SNAPSHOT_WEIGHT;
+      // Snapshot reads are budget-exempt in the load lane.
       if (this.record.state === "open" && now >= this.record.expiresAt) this.record.state = "expired";
       if (this.record.state === "opened" && this.record.claimDeadline !== null && now >= this.record.claimDeadline) {
         this.record.state = "unclaimed-rollover";
@@ -175,7 +176,7 @@ class FakeDropTestStore implements DropTestStore {
   async claim(args: { id: string; now: number; cookieHash: string }): Promise<DropTestClaimResult> {
     return this.locked(() => {
       if (!this.record) return { outcome: "not-found", state: "not-found", count: 0 };
-      if (this.budget + DROP_TEST_CLAIM_WEIGHT > 5_000) {
+      if (this.budget + DROP_TEST_CLAIM_WEIGHT > 5_400) {
         return { outcome: "paused-budget", state: this.record.state, count: this.record.count };
       }
       this.budget += DROP_TEST_CLAIM_WEIGHT;
@@ -339,7 +340,7 @@ describe("drop-test pure rules", () => {
     assert.equal(decideDropTestEntry({ ...base, ipCounted: 2 }).outcome, "counted", "shared NAT humans under limit count");
     assert.equal(decideDropTestEntry({ ...base, ipCounted: 3 }).outcome, "duplicate-ip");
     assert.equal(decideDropTestEntry({ ...base, ipAttempts: 20 }).outcome, "rate-limited-ip");
-    assert.equal(decideDropTestEntry({ ...base, commandBudgetUsed: 5_001 }).outcome, "paused-budget");
+    assert.equal(decideDropTestEntry({ ...base, commandBudgetUsed: 5_401 }).outcome, "paused-budget");
     assert.equal(decideDropTestEntry({ ...base, count: 100 }).outcome, "cap-reached");
     assert.equal(decideDropTestEntry({ ...base, now: NOW + 600_000 }).outcome, "closed-expired");
     assert.equal(decideDropTestEntry({ ...base, count: 29 }).outcome, "winner");
@@ -354,7 +355,7 @@ describe("drop-test pure rules", () => {
         sharedNatHumansBlocked: 1,
         turnstilePassRateByWebview: { x: 0.8 },
         burstWinners: 2,
-        redisCommands: 5_001,
+        redisCommands: 5_401,
         commitmentVerified: false,
         cloneWarningUnderstood: false,
         disputesResolvable: false,
@@ -397,7 +398,7 @@ describe("drop-test config and handlers", () => {
         rateStore: new MemoryRateStore(),
       });
       assert.equal(response.status, 200);
-      assert.match(response.headers.get("cache-control") ?? "", /s-maxage=2/);
+      assert.match(response.headers.get("cache-control") ?? "", /s-maxage=5/);
       assert.equal(((await response.json()) as { snapshot: { count: number } }).snapshot.count, 0);
     }
   });
@@ -572,17 +573,17 @@ describe("drop-test config and handlers", () => {
     assert.equal(store.snapshotReads, 60, "bucket denial happens before the snapshot Redis read");
   });
 
-  it("M1: snapshot and claim pause on the modeled budget", async () => {
+  it("M1: snapshot budget-exempt, claim pauses on per-preset budget", async () => {
     const { store, id } = await seededStore(30);
-    store.budget = 5_000 - DROP_TEST_SNAPSHOT_WEIGHT + 1;
+    store.budget = 999_999;
     const counter = await handleDropTestCounter(request(`/api/drop-test/${id}/counter`), id, {
       env: ENV,
       now: NOW,
       store,
       rateStore: new MemoryRateStore(),
     });
-    assert.equal(counter.status, 503);
-    assert.equal(((await counter.json()) as { error: string }).error, "paused-budget");
+    assert.equal(counter.status, 200, "snapshot reads are budget-exempt, polling cannot pause a healthy drop");
+    assert.match(counter.headers.get("cache-control") ?? "", /s-maxage=5/);
 
     const second = await seededStore(30);
     let winnerCookie = "";
@@ -594,7 +595,7 @@ describe("drop-test config and handlers", () => {
         ip: `192.0.4.${i + 1}`,
       });
     }
-    second.store.budget = 5_000 - DROP_TEST_CLAIM_WEIGHT + 1;
+    second.store.budget = 5_400 - DROP_TEST_CLAIM_WEIGHT + 1;
     const claim = await handleDropTestEntry(
       request(`/api/drop-test/${second.id}/entry`, {
         method: "POST",
@@ -752,7 +753,7 @@ describe("drop-test config and handlers", () => {
     assert.match(server, /drop-test:seed:global/);
     assert.match(server, /createHmac\("sha256", ipSalt\)/);
     assert.doesNotMatch(server, /createHmac\("sha256", salt\)/);
-    assert.match(DROP_TEST_SNAPSHOT_LUA, /paused-budget/);
+    assert.doesNotMatch(DROP_TEST_SNAPSHOT_LUA, /paused-budget/, "snapshot Lua is budget-exempt");
     assert.match(DROP_TEST_CLAIM_LUA, /paused-budget/);
     assert.doesNotMatch(server, /MemoryRateStore|memory fallback.*count|localStorage/);
     const page = readFileSync(new URL("../../routes/drop-test.$id.tsx", import.meta.url), "utf8");
@@ -765,5 +766,17 @@ describe("drop-test config and handlers", () => {
     assert.doesNotMatch(page, /wallet connect|private key|recovery phrase/i);
     const ogRoute = readFileSync(new URL("../../routes/api/drop-test_.og.ts", import.meta.url), "utf8");
     assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|request\.url/);
+  });
+
+  it("load: per-preset budget math and isolated Redis pair fail-closed", () => {
+    assert.equal(dropTestCommandBudget(50), 5_400);
+    assert.equal(dropTestCommandBudget(100), 10_800);
+    assert.equal(dropRedisCredentials({}), null);
+    assert.equal(dropRedisCredentials({ DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" }), "partial");
+    assert.equal(dropRedisCredentials({ DROP_TEST_REDIS_REST_API_TOKEN: "x" }), "partial");
+    assert.deepEqual(
+      dropRedisCredentials({ DROP_TEST_REDIS_REST_API_URL: "https://example.invalid", DROP_TEST_REDIS_REST_API_TOKEN: "x" }),
+      { url: "https://example.invalid", token: "x" },
+    );
   });
 });

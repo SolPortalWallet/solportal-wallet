@@ -11,7 +11,7 @@
  */
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
-import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import { clientIp, createRateStore, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import {
   DROP_TEST_CLAIM_WINDOW_MS,
@@ -188,12 +188,10 @@ local now = tonumber(ARGV[1])
 local weight = tonumber(ARGV[2])
 local budgetLimit = tonumber(ARGV[3])
 if redis.call("EXISTS", KEYS[1]) == 0 then return {} end
-local budget = tonumber(redis.call("GET", KEYS[7]) or "0")
-if budget + weight > budgetLimit then return {"paused-budget"} end
+-- Snapshot reads are budget-exempt: edge cache + rate buckets bound them,
+-- and charging polling against the entry budget paused healthy drops.
 local state = transition(now)
 if not state then return {} end
-redis.call("INCRBY", KEYS[7], weight)
-redis.call("PEXPIRE", KEYS[7], ${SIGNAL_TTL_MS})
 return redis.call("HGETALL", KEYS[1])
 `;
 
@@ -453,9 +451,27 @@ export class RedisDropTestStore implements DropTestStore {
   }
 }
 
+/**
+ * Isolated drop Redis pair. When either name is set, both must be present
+ * and valid; a partial pair fails closed instead of silently falling back
+ * to the wallet's shared store. Unset pair keeps the shared store for the
+ * closed Preview test until Joe provisions the second database.
+ */
+export function dropRedisCredentials(
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+): { url: string; token: string } | null | "partial" {
+  const url = trim(env, "DROP_TEST_REDIS_REST_API_URL");
+  const token = trim(env, "DROP_TEST_REDIS_REST_API_TOKEN");
+  if (!url && !token) return null;
+  if (!url || !token) return "partial";
+  return { url, token };
+}
+
 function storeFor(deps: DropTestDeps): DropTestStore | null {
   if (deps.store !== undefined) return deps.store;
-  const creds = redisCredentials(deps.env ?? process.env);
+  const isolated = dropRedisCredentials(deps.env ?? process.env);
+  if (isolated === "partial") return null;
+  const creds = isolated ?? redisCredentials(deps.env ?? process.env);
   if (!creds) return null;
   try {
     return new RedisDropTestStore(new Redis({ url: creds.url, token: creds.token }) as RedisEvalClient);
@@ -541,6 +557,19 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
  * invalid-token entry floods are bounded before they can burn shared quota.
  * Returns a denial response, or null when the request may proceed.
  */
+function dropRateStore(deps: DropTestDeps): RateStore {
+  if (deps.rateStore) return deps.rateStore;
+  const env = deps.env ?? process.env;
+  const isolated = dropRedisCredentials(env);
+  if (isolated && isolated !== "partial") {
+    return createRateStore(
+      { ...env, KV_REST_API_URL: isolated.url, KV_REST_API_TOKEN: isolated.token },
+      REDIS_TIMEOUT_MS,
+    );
+  }
+  return getRateStore(REDIS_TIMEOUT_MS);
+}
+
 async function guardDropRate(
   deps: DropTestDeps,
   now: number,
@@ -549,9 +578,16 @@ async function guardDropRate(
   ip: string,
 ): Promise<Response | null> {
   const limits = DROP_TEST_RATE_LIMITS[surface];
-  const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
+  const rate = await dropRateStore(deps).consume(now, [
     { key: `drop-test:rate:${surface}:ip:${hash(ip)}`, limit: limits.ip, windowMs: 60_000 },
     { key: `drop-test:rate:${surface}:global:${id}`, limit: limits.global, windowMs: 60_000 },
+    // Hourly flood ceiling across all drops: entry/claim pause first,
+    // reads keep a higher ceiling so the counter stays honest.
+    {
+      key: `drop-test:rate:hourly:${surface === "entry" || surface === "claim" ? "write" : "read"}`,
+      limit: surface === "entry" || surface === "claim" ? 1_000 : 10_000,
+      windowMs: 60 * 60_000,
+    },
   ]);
   if (rate.ok) return null;
   return rate.failedKey === "redis-unavailable"
@@ -589,7 +625,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   const config = dropTestConfig(deps.env ?? process.env);
   if (!config) return notFound();
   const now = deps.now ?? Date.now();
-  const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
+  const rate = await dropRateStore(deps).consume(now, [
     { key: `drop-test:seed:${hash(clientIp(request))}`, limit: 5, windowMs: 10 * 60_000 },
     { key: "drop-test:seed:global", limit: 20, windowMs: 10 * 60_000 },
   ]);
@@ -655,7 +691,7 @@ export async function handleDropTestCounter(request: Request, id: string, deps: 
         headers: {
           // Generic counter only: no cookie, winner identity, salt, or secret
           // before a terminal reveal. Edge cache absorbs polling.
-          "cache-control": "public, max-age=0, s-maxage=2, stale-while-revalidate=5",
+          "cache-control": "public, max-age=0, s-maxage=5, stale-while-revalidate=10",
           "referrer-policy": "no-referrer",
           "x-robots-tag": "noindex, nofollow",
         },
