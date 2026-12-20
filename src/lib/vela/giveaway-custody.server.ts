@@ -1,0 +1,174 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Giveaway custody server primitives, flag-off. Envelope encryption:
+ * per-drop AES-256-GCM data key wrapped by a server master key from env.
+ * Ciphertext may live in Redis; keys never do. Master key in env is the
+ * disclosed beta residual (no KMS/card). Nothing here is wired to a route,
+ * sender UI, or mainnet transaction.
+ */
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
+import {
+  GIVEAWAY_AGGREGATE_CAP_LAMPORTS,
+  GIVEAWAY_MAX_CONCURRENT_DROPS,
+  canDecryptGiveaway,
+  type GiveawayCustodyState,
+} from "@/lib/vela/giveaway-custody";
+
+export type GiveawayEnvelope = {
+  /** base64url AES-256-GCM ciphertext of the bearer secret. */
+  ciphertext: string;
+  iv: string;
+  tag: string;
+  /** Per-drop data key wrapped with the master key, base64url. */
+  wrappedKey: string;
+  wrapIv: string;
+  wrapTag: string;
+};
+
+function masterKey(env: NodeJS.Dict<string> | NodeJS.ProcessEnv): Buffer | null {
+  const raw = typeof env.GIVEAWAY_CUSTODY_MASTER_KEY === "string" ? env.GIVEAWAY_CUSTODY_MASTER_KEY.trim() : "";
+  if (!raw) return null;
+  try {
+    const key = Buffer.from(raw, "base64url");
+    return key.length === 32 ? key : null;
+  } catch {
+    return null;
+  }
+}
+
+export function giveawayCustodyEnabled(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): boolean {
+  // Separate explicit flag plus a valid master key; default off, and fee
+  // collection additionally requires attorney clearance outside this code.
+  return env.GIVEAWAY_CUSTODY_ENABLED?.trim() === "1" && masterKey(env) !== null;
+}
+
+function encryptWith(key: Buffer, plaintext: Buffer, aad: string): { ciphertext: Buffer; iv: Buffer; tag: Buffer } {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(Buffer.from(aad));
+  const ciphertext = Buffer.concat([cipher.update(plaintext), cipher.final()]);
+  return { ciphertext, iv, tag: cipher.getAuthTag() };
+}
+
+function decryptWith(key: Buffer, ciphertext: Buffer, iv: Buffer, tag: Buffer, aad: string): Buffer {
+  const decipher = createDecipheriv("aes-256-gcm", key, iv);
+  decipher.setAAD(Buffer.from(aad));
+  decipher.setAuthTag(tag);
+  return Buffer.concat([decipher.update(ciphertext), decipher.final()]);
+}
+
+const b64 = (buf: Buffer) => buf.toString("base64url");
+const unb64 = (value: string) => Buffer.from(value, "base64url");
+
+export function sealGiveawaySecret(
+  dropId: string,
+  secret: string,
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+): GiveawayEnvelope | null {
+  const master = masterKey(env);
+  if (!master || !dropId || !secret) return null;
+  const dataKey = randomBytes(32);
+  const body = encryptWith(dataKey, Buffer.from(secret), `solportal.giveaway.v1:${dropId}`);
+  const wrapped = encryptWith(master, dataKey, `solportal.giveaway.wrap.v1:${dropId}`);
+  return {
+    ciphertext: b64(body.ciphertext),
+    iv: b64(body.iv),
+    tag: b64(body.tag),
+    wrappedKey: b64(wrapped.ciphertext),
+    wrapIv: b64(wrapped.iv),
+    wrapTag: b64(wrapped.tag),
+  };
+}
+
+/**
+ * Reveal exactly once from the opened state. Any other state, missing key,
+ * or tampered envelope returns null and reveals nothing. Callers must move
+ * state opened -> revealed atomically before calling, and audit the decrypt
+ * (drop id, time, state) without ever logging the secret.
+ */
+export function revealGiveawaySecret(
+  dropId: string,
+  envelope: GiveawayEnvelope,
+  state: GiveawayCustodyState,
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+): string | null {
+  if (!canDecryptGiveaway(state)) return null;
+  const master = masterKey(env);
+  if (!master) return null;
+  try {
+    const dataKey = decryptWith(
+      master,
+      unb64(envelope.wrappedKey),
+      unb64(envelope.wrapIv),
+      unb64(envelope.wrapTag),
+      `solportal.giveaway.wrap.v1:${dropId}`,
+    );
+    if (dataKey.length !== 32) return null;
+    return decryptWith(
+      dataKey,
+      unb64(envelope.ciphertext),
+      unb64(envelope.iv),
+      unb64(envelope.tag),
+      `solportal.giveaway.v1:${dropId}`,
+    ).toString();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Atomic aggregate reservation. Separate giveaway: prefix, never claim or
+ * send buckets. Reserve fails closed above the 0.5 SOL aggregate cap or
+ * the concurrent-drop cap; release is idempotent per drop id.
+ */
+export const GIVEAWAY_RESERVE_LUA = `
+local dropId = ARGV[1]
+local prize = tonumber(ARGV[2])
+local aggregateCap = tonumber(ARGV[3])
+local maxDrops = tonumber(ARGV[4])
+if redis.call("HEXISTS", KEYS[2], dropId) == 1 then return {"duplicate", 0, 0} end
+local drops = redis.call("HLEN", KEYS[2])
+local aggregate = tonumber(redis.call("GET", KEYS[1]) or "0")
+if drops >= maxDrops then return {"too-many-drops", aggregate, drops} end
+if aggregate + prize > aggregateCap then return {"aggregate-cap", aggregate, drops} end
+redis.call("INCRBY", KEYS[1], prize)
+redis.call("HSET", KEYS[2], dropId, prize)
+return {"reserved", aggregate + prize, drops + 1}
+`;
+
+export const GIVEAWAY_RELEASE_LUA = `
+local dropId = ARGV[1]
+local prize = tonumber(redis.call("HGET", KEYS[2], dropId) or "0")
+if prize == 0 then return {"not-reserved", tonumber(redis.call("GET", KEYS[1]) or "0")} end
+redis.call("HDEL", KEYS[2], dropId)
+local aggregate = redis.call("DECRBY", KEYS[1], prize)
+if aggregate < 0 then redis.call("SET", KEYS[1], 0); aggregate = 0 end
+return {"released", aggregate}
+`;
+
+export const GIVEAWAY_AGGREGATE_KEY = "giveaway:custody:aggregate-lamports";
+export const GIVEAWAY_DROPS_KEY = "giveaway:custody:drops";
+
+export type GiveawayReserveResult = {
+  outcome: "reserved" | "duplicate" | "aggregate-cap" | "too-many-drops";
+  aggregateLamports: number;
+  drops: number;
+};
+
+export async function reserveGiveawayCustody(
+  evalRedis: (script: string, keys: string[], args: (string | number)[]) => Promise<unknown>,
+  dropId: string,
+  prizeLamports: bigint,
+): Promise<GiveawayReserveResult> {
+  const raw = await evalRedis(
+    GIVEAWAY_RESERVE_LUA,
+    [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY],
+    [dropId, Number(prizeLamports), Number(GIVEAWAY_AGGREGATE_CAP_LAMPORTS), GIVEAWAY_MAX_CONCURRENT_DROPS],
+  );
+  const row = Array.isArray(raw) ? raw : [];
+  return {
+    outcome: String(row[0] ?? "aggregate-cap") as GiveawayReserveResult["outcome"],
+    aggregateLamports: Number(row[1] ?? 0),
+    drops: Number(row[2] ?? 0),
+  };
+}
