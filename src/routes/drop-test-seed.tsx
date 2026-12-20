@@ -59,7 +59,7 @@ function DropTestSeedRoute() {
     setCopied(false);
     void seederRef.current!(token).then((result) => {
       if (result.ok) {
-        setTestUrl(`${window.location.origin}${result.path}`);
+        setTestUrl(result.url);
         setExpiresAt(result.expiresAt);
         setPhase("seeded");
         setMessage(null);
