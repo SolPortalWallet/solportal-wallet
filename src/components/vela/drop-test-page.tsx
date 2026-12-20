@@ -193,6 +193,17 @@ export function DropTestPageView({
                   <p style={{ color: FG, overflowWrap: "anywhere", lineHeight: 1.45 }}>
                     Reveal: winning entry {snapshot.reveal.winningEntry}, salt <code>{snapshot.reveal.salt}</code>.
                   </p>
+                  {verifyResult ? (
+                    <p
+                      role="status"
+                      aria-live="polite"
+                      style={{ color: verifyResult === "match" ? GOLD : "#ff9d8a", fontWeight: 800, lineHeight: 1.45 }}
+                    >
+                      {verifyResult === "match"
+                        ? "Commitment match. The winning entry was not moved."
+                        : "Commitment mismatch. Do not trust this drop."}
+                    </p>
+                  ) : null}
                   <button
                     type="button"
                     style={{ ...buttonStyle(false), minHeight: 48, fontSize: 16 }}
@@ -210,15 +221,12 @@ export function DropTestPageView({
                       )
                     }
                   >
-                    Verify commitment
+                    {verifyResult === "match"
+                      ? "Commitment match ✓"
+                      : verifyResult === "mismatch"
+                        ? "Commitment mismatch"
+                        : "Verify commitment"}
                   </button>
-                  {verifyResult ? (
-                    <p role="status" style={{ color: verifyResult === "match" ? GOLD : "#ff9d8a", fontWeight: 800, lineHeight: 1.45 }}>
-                      {verifyResult === "match"
-                        ? "Commitment match. The winning entry was not moved."
-                        : "Commitment mismatch. Do not trust this drop."}
-                    </p>
-                  ) : null}
                 </>
               ) : null}
             </section>
