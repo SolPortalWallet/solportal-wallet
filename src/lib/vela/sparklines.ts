@@ -96,18 +96,27 @@ export async function mapLimited<T, R>(items: readonly T[], limit: number, fn: (
 
 export type GeckoPoolRef = { pool: string; side: "base" | "quote" };
 
+/** Proven top pools kept per mint for the sparse-pool cascade (each extra pool is one upstream call). */
+export const SPARK_MAX_POOLS = 3;
+/** Top-pool entries scanned per mint, so a huge unproven list cannot make the parser walk it all. */
+export const SPARK_MAX_POOL_SCAN = 10;
+
 /** GeckoTerminal ids look like "solana_<address>". */
 const idAddress = (id: string | null): string | null => (id ? (id.includes("_") ? id.slice(id.indexOf("_") + 1) || null : id) : null);
 
 /**
- * GeckoTerminal `tokens/multi/...?include=top_pools`: mint -> its top pool and which side of that
- * pool the mint is, read from the included pool's base_token / quote_token relationships (an
- * included token's own address wins over the address inside its id). OHLCV is per side, so asking
- * for `token=base` when the mint is the quote draws the OTHER coin. A mint whose side cannot be
- * proven — pool not included, relationships missing, mint on neither or both sides — is left out:
- * blank beats wrong.
+ * GeckoTerminal `tokens/multi/...?include=top_pools`: mint -> its proven top pools (in
+ * GeckoTerminal's order, at most SPARK_MAX_POOLS) and which side of each pool the mint is, read
+ * from the included pool's base_token / quote_token relationships (an included token's own
+ * address wins over the address inside its id). OHLCV is per side, so asking for `token=base`
+ * when the mint is the quote draws the OTHER coin. A pool whose side cannot be proven — pool not
+ * included, relationships missing, mint on neither or both sides — is skipped, never guessed:
+ * blank beats wrong. More than the first pool is kept because a sparse/new/spoof-like top pool
+ * can fail the real-data floor while the next proven pool has a full day of candles (Joe's
+ * 2026-12-20 screenshots: SOL/BTC/USDC/JitoSOL/BONK flat, ETH/USDT/JUP drawn); the server
+ * cascades in this order until a series clears the floor.
  */
-export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRef> {
+export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRef[]> {
   const included = new Map<string, Rec>();
   for (const item of arr(rec(payload)?.included)) {
     const row = rec(item);
@@ -118,18 +127,26 @@ export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRe
     const id = str(rec(rec(rec(pool.relationships)?.[key])?.data)?.id);
     return str(rec(included.get(id ?? "")?.attributes)?.address) ?? idAddress(id);
   };
-  const out: Record<string, GeckoPoolRef> = {};
+  const out: Record<string, GeckoPoolRef[]> = {};
   for (const item of arr(rec(payload)?.data)) {
     const token = rec(item);
     const mint = str(rec(token?.attributes)?.address);
-    const poolId = str(rec(arr(rec(rec(rec(token?.relationships)?.top_pools))?.data)[0])?.id);
-    const pool = poolId ? included.get(poolId) : undefined;
-    const address = str(rec(pool?.attributes)?.address) ?? idAddress(poolId);
-    if (!mint || !pool || !address) continue;
-    const isBase = sideMint(pool, "base_token") === mint;
-    const isQuote = sideMint(pool, "quote_token") === mint;
-    if (isBase === isQuote) continue; // neither side, or impossibly both: unproven
-    out[mint] = { pool: address, side: isBase ? "base" : "quote" };
+    if (!mint) continue;
+    const refs: GeckoPoolRef[] = [];
+    const seen = new Set<string>();
+    for (const entry of arr(rec(rec(rec(token?.relationships)?.top_pools))?.data).slice(0, SPARK_MAX_POOL_SCAN)) {
+      if (refs.length >= SPARK_MAX_POOLS) break;
+      const poolId = str(rec(entry)?.id);
+      const pool = poolId ? included.get(poolId) : undefined;
+      const address = str(rec(pool?.attributes)?.address) ?? idAddress(poolId);
+      if (!pool || !address || seen.has(address)) continue;
+      const isBase = sideMint(pool, "base_token") === mint;
+      const isQuote = sideMint(pool, "quote_token") === mint;
+      if (isBase === isQuote) continue; // neither side, or impossibly both: unproven
+      seen.add(address);
+      refs.push({ pool: address, side: isBase ? "base" : "quote" });
+    }
+    if (refs.length) out[mint] = refs;
   }
   return out;
 }

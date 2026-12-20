@@ -73,9 +73,9 @@ describe("sparkline helpers", () => {
       id: `solana_${id}`, type: "pool", attributes: { address: id },
       relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } } },
     });
-    const token = (mint: string, poolId?: string) => ({
+    const token = (mint: string, poolId?: string | string[]) => ({
       attributes: { address: mint },
-      relationships: { top_pools: { data: poolId ? [{ id: `solana_${poolId}` }] : [] } },
+      relationships: { top_pools: { data: (Array.isArray(poolId) ? poolId : poolId ? [poolId] : []).map((id) => ({ id: `solana_${id}` })) } },
     });
     const payload = {
       data: [
@@ -90,11 +90,42 @@ describe("sparkline helpers", () => {
       included: [pool("PoolA", SOL, USDC), pool("PoolC", SOL, USDC), pool("PoolD", "BothMint", "BothMint")],
     };
     assert.deepEqual(parseGeckoTopPools(payload), {
-      [SOL]: { pool: "PoolA", side: "base" },
-      [USDC]: { pool: "PoolA", side: "quote" },
+      [SOL]: [{ pool: "PoolA", side: "base" }],
+      [USDC]: [{ pool: "PoolA", side: "quote" }],
     });
     assert.deepEqual(parseGeckoTopPools(null), {});
     assert.deepEqual(parseGeckoTopPools({ data: [token(SOL, "PoolA")] }), {}); // no included at all
+  });
+
+  it("keeps up to three proven top pools in order, skipping unproven and duplicate pools", () => {
+    const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+    const pool = (id: string, base: string, quote: string) => ({
+      id: `solana_${id}`, type: "pool", attributes: { address: id },
+      relationships: { base_token: { data: { id: `solana_${base}` } }, quote_token: { data: { id: `solana_${quote}` } } },
+    });
+    const token = (mint: string, poolIds: string[]) => ({
+      attributes: { address: mint },
+      relationships: { top_pools: { data: poolIds.map((id) => ({ id: `solana_${id}` })) } },
+    });
+    const payload = {
+      // SparsePool first (the 2026-12-20 flat-graph shape), then an unproven
+      // pool, a duplicate, and two proven pools; the cap stops at three.
+      data: [token(SOL, ["SparsePool", "UnprovenPool", "SparsePool", "QuotePool", "ThirdPool", "FourthPool"])],
+      included: [
+        pool("SparsePool", SOL, USDC),
+        pool("UnprovenPool", USDC, BONK), // SOL on neither side
+        pool("QuotePool", USDC, SOL), // SOL is quote here: side must flip per pool
+        pool("ThirdPool", SOL, BONK),
+        pool("FourthPool", SOL, USDC),
+      ],
+    };
+    assert.deepEqual(parseGeckoTopPools(payload), {
+      [SOL]: [
+        { pool: "SparsePool", side: "base" },
+        { pool: "QuotePool", side: "quote" },
+        { pool: "ThirdPool", side: "base" },
+      ],
+    });
   });
 
   it("parses GeckoTerminal OHLCV closes oldest first", () => {

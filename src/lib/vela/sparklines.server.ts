@@ -34,7 +34,12 @@ import { noteBudgetDenial, upstreamBudgetOps } from "@/lib/upstream-budget.serve
  * tier together, only a real empty/sparse 200 is remembered as a miss, and a
  * 429, budget denial, timeout or 5xx is reported as retryMs so the client
  * asks again instead of leaving a blank. A 429 is never retried upstream: it
- * puts this instance's chart calls in cooldown. No synthetic, interpolated,
+ * puts this instance's chart calls in cooldown. 2026-12-20: SOL/BTC/USDC/
+ * JitoSOL/BONK were flat while ETH/USDT/JUP drew — only top_pools[0] was
+ * tried, and a sparse top pool blanked the row even when the next proven
+ * pool had a full day; fetchFresh now cascades up to three proven pools,
+ * transient failures stop the cascade as retryMs, and only all-pools-sparse
+ * is a remembered miss. No synthetic, interpolated,
  * inverted or other-side series is ever built; a mint without enough real
  * closes for its own proven side of its pool stays blank.
  */
@@ -43,7 +48,8 @@ const GECKO = "https://api.geckoterminal.com/api/v2/networks/solana";
 export const SOLANA_GECKO_BASE = GECKO;
 export const SOL_SPARK_TTL_MS = 60 * 60_000;
 const MISS_TTL_MS = 10 * 60_000;
-const POOL_TTL_MS = 60 * 60_000;
+/** Proven pool refs outlive one series TTL so a promoted winner (below) is still first next refresh. */
+const POOL_TTL_MS = 2 * 60 * 60_000;
 const GECKO_CONCURRENCY = 3;
 const MAX_ATTEMPTS = 3;
 /** Whole-request budget so the route answers well inside a serverless timeout. */
@@ -66,7 +72,7 @@ export type SolSparkResult = { sparks: Record<string, SparkPoint[]>; retryMs: nu
 
 type Entry = { at: number; points: SparkPoint[] };
 const seriesCache = new Map<string, Entry>();
-const poolCache = new Map<string, { at: number; value: GeckoPoolRef }>();
+const poolCache = new Map<string, { at: number; value: GeckoPoolRef[] }>();
 let geckoCooldownUntil = 0;
 const inflight = new Map<string, Promise<MintResult>>();
 
@@ -222,9 +228,9 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Pro
     out.set(mint, r.points.length >= 2 ? r : { ...r, points: before, transient: r.transient && before.length < 2 });
   };
 
-  // Pool + proven side, batched; a transient lookup failure is retryable for
+  // Proven pools + sides, batched; a transient lookup failure is retryable for
   // the whole group, never a remembered "no pool".
-  const pools: Record<string, GeckoPoolRef> = {};
+  const pools: Record<string, GeckoPoolRef[]> = {};
   const missing: string[] = [];
   for (const mint of mints) {
     const hit = poolCache.get(mint);
@@ -239,28 +245,44 @@ async function fetchFresh(mints: string[], deps: SolSparkDeps, ip?: string): Pro
     }
     const found = parseGeckoTopPools(res.body);
     for (const mint of group) {
-      const pool = found[mint];
-      if (pool) {
-        poolCache.set(mint, { at: now(), value: pool });
-        pools[mint] = pool;
+      const refs = found[mint];
+      if (refs?.length) {
+        poolCache.set(mint, { at: now(), value: refs });
+        pools[mint] = refs;
       } else settle(mint, { points: [], transient: false, waitMs: 0 }); // answered: no proven pool/side
     }
   }
 
-  const withPool = mints.filter((mint) => pools[mint] && !out.has(mint));
+  const withPool = mints.filter((mint) => pools[mint]?.length && !out.has(mint));
   await mapLimited(withPool, GECKO_CONCURRENCY, async (mint) => {
-    const ref = pools[mint]!;
-    // The mint's OWN side of the pool — `base` hardcoded here drew the other coin for quote mints.
-    const res = await getJson(
-      `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
-      deadline,
-      deps,
-      ip,
-    );
-    if (!res.ok) return settle(mint, { points: [], transient: res.transient, waitMs: res.waitMs });
-    const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
-    if (points.length >= 2 && deps.store) await deps.store.set(mint, points).catch(() => {});
-    settle(mint, { points, transient: false, waitMs: 0 });
+    // Cascade the proven pools in order: a sparse top pool (real 200, too few
+    // closes for the floor) falls through to the next pool instead of blanking
+    // the row for the miss window. Every attempt reserves from the same shared
+    // budget inside getJson. A transient failure (429/budget/5xx/deadline)
+    // stops the cascade and stays retryMs — burning the next pool into a rate
+    // limit or a spent budget helps no one. Only when every proven pool
+    // answered sparse (or a hard non-transient refusal) is it a remembered miss.
+    for (const ref of pools[mint]!) {
+      // The mint's OWN side of THIS pool — `base` hardcoded here drew the other coin for quote mints.
+      const res = await getJson(
+        `${GECKO}/pools/${encodeURIComponent(ref.pool)}/ohlcv/minute?aggregate=15&limit=${SPARK_CANDLES}&currency=usd&token=${ref.side}`,
+        deadline,
+        deps,
+        ip,
+      );
+      if (!res.ok) {
+        if (res.transient) return settle(mint, { points: [], transient: true, waitMs: res.waitMs });
+        continue; // this pool hard-refused (e.g. gone): the next proven pool may still answer
+      }
+      const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
+      if (points.length < 2) continue; // sparse real data: try the next proven pool
+      // Promote the pool that actually drew, so the next refresh does not
+      // re-burn budget on the known-sparse pools ahead of it.
+      poolCache.set(mint, { at: now(), value: [ref, ...pools[mint]!.filter((r) => r.pool !== ref.pool)] });
+      if (deps.store) await deps.store.set(mint, points).catch(() => {});
+      return settle(mint, { points, transient: false, waitMs: 0 });
+    }
+    settle(mint, { points: [], transient: false, waitMs: 0 });
   });
   for (const mint of mints) if (!out.has(mint)) settle(mint, { points: [], transient: true, waitMs: 5_000 });
   return out;

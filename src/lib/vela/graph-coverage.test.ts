@@ -20,6 +20,18 @@ const poolsBody = (mints: string[]) => ({
     relationships: { base_token: { data: { id: `solana_${m}` } }, quote_token: { data: { id: "solana_Other" } } },
   })),
 });
+/** One mint, several top pools; `quotePools` put the mint on the quote side. */
+const multiPoolsBody = (mint: string, pools: string[], quotePools: string[] = []) => ({
+  data: [{ attributes: { address: mint }, relationships: { top_pools: { data: pools.map((p) => ({ id: `solana_${p}` })) } } }],
+  included: pools.map((p) => ({
+    id: `solana_${p}`,
+    type: "pool",
+    attributes: { address: p },
+    relationships: quotePools.includes(p)
+      ? { base_token: { data: { id: "solana_Other" } }, quote_token: { data: { id: `solana_${mint}` } } }
+      : { base_token: { data: { id: `solana_${mint}` } }, quote_token: { data: { id: "solana_Other" } } },
+  })),
+});
 const candles = (hours = 24) => ({
   data: { attributes: { ohlcv_list: Array.from({ length: hours }, (_, i) => [(NOW - (hours - i) * H) / 1000, 1, 1, 1, 1 + i / 100, 5]) } },
 });
@@ -70,6 +82,84 @@ describe("solana graph delivery", () => {
     clearSolSparkCache();
     const denied = await loadSparklinesDetailed([JUP], deps(async () => ({ status: 200, body: poolsBody([JUP]) }), { reserve: async () => 12_000 }));
     assert.equal(denied.retryMs, 12_000);
+  });
+
+  it("pool cascade: a sparse top pool falls through to the next proven pool, own side each time", async () => {
+    const urls: string[] = [];
+    const d = deps(async (url) => {
+      urls.push(url);
+      if (url.includes("tokens/multi")) return { status: 200, body: multiPoolsBody(JUP, ["SparsePool", "DensePool"], ["DensePool"]) };
+      return { status: 200, body: url.includes("/pools/SparsePool/") ? candles(4) : candles() };
+    });
+    const r = await loadSparklinesDetailed([JUP], d);
+    assert.equal(r.retryMs, 0);
+    assert.ok(r.sparks[JUP]!.length >= 12);
+    assert.deepEqual(urls.map((u) => u.split("/networks/solana/")[1]), [
+      `tokens/multi/${JUP}?include=top_pools`,
+      "pools/SparsePool/ohlcv/minute?aggregate=15&limit=96&currency=usd&token=base",
+      "pools/DensePool/ohlcv/minute?aggregate=15&limit=96&currency=usd&token=quote",
+    ]);
+  });
+
+  it("pool cascade: all pools sparse is one remembered miss, not a retry", async () => {
+    let calls = 0;
+    const d = deps(async (url) => {
+      calls += 1;
+      return { status: 200, body: url.includes("tokens/multi") ? multiPoolsBody(JUP, ["SparseA", "SparseB"]) : candles(4) };
+    });
+    assert.deepEqual(await loadSparklinesDetailed([JUP], d), { sparks: {}, retryMs: 0 });
+    assert.equal(calls, 3); // pool lookup + both pools tried
+    assert.deepEqual(await loadSparklinesDetailed([JUP], d), { sparks: {}, retryMs: 0 });
+    assert.equal(calls, 3); // remembered miss: no new upstream call
+  });
+
+  it("pool cascade: a 429 on the first pool stops the cascade and stays transient", async () => {
+    const urls: string[] = [];
+    const d = deps(async (url) => {
+      urls.push(url);
+      if (url.includes("tokens/multi")) return { status: 200, body: multiPoolsBody(JUP, ["FirstPool", "SecondPool"]) };
+      return { status: 429, body: null, retryAfter: "30" };
+    });
+    const r = await loadSparklinesDetailed([JUP], d);
+    assert.deepEqual(r.sparks, {});
+    assert.equal(r.retryMs, 30_000);
+    assert.equal(urls.filter((u) => u.includes("/pools/")).length, 1); // second pool never burned
+  });
+
+  it("pool cascade: budget denial mid-cascade stays transient, never a remembered miss", async () => {
+    let reserves = 0;
+    const urls: string[] = [];
+    const d = deps(
+      async (url) => {
+        urls.push(url);
+        return { status: 200, body: url.includes("tokens/multi") ? multiPoolsBody(JUP, ["SparsePool", "DensePool"]) : candles(4) };
+      },
+      { reserve: async () => (++reserves <= 2 ? 0 : 12_000) }, // lookup + first pool allowed, second denied
+    );
+    const r = await loadSparklinesDetailed([JUP], d);
+    assert.deepEqual(r.sparks, {});
+    assert.equal(r.retryMs, 12_000);
+    assert.equal(urls.filter((u) => u.includes("/pools/")).length, 1);
+  });
+
+  it("pool cascade: a hard-refused pool falls through, and the winning pool is promoted for next refresh", async () => {
+    let clock = NOW;
+    const urls: string[] = [];
+    const d = deps(
+      async (url) => {
+        urls.push(url);
+        if (url.includes("tokens/multi")) return { status: 200, body: multiPoolsBody(JUP, ["GonePool", "DensePool"]) };
+        if (url.includes("/pools/GonePool/")) return { status: 404, body: null };
+        return { status: 200, body: { data: { attributes: { ohlcv_list: Array.from({ length: 24 }, (_, i) => [(clock - (24 - i) * H) / 1000, 1, 1, 1, 1 + i / 100, 5]) } } } };
+      },
+      { now: () => clock },
+    );
+    assert.ok((await loadSparklinesDetailed([JUP], d)).sparks[JUP]!.length >= 12);
+    clock += 61 * 60_000; // series TTL passed, promoted pool refs still warm
+    urls.length = 0;
+    assert.ok((await loadSparklinesDetailed([JUP], d)).sparks[JUP]!.length >= 12);
+    assert.equal(urls.length, 1); // no lookup, no re-burn on the refused pool
+    assert.ok(urls[0]!.includes("/pools/DensePool/"));
   });
 
   it("per-IP misses: one IP cannot take the shared minute, hits free, other IP keeps headroom", async () => {
