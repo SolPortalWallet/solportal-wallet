@@ -11,7 +11,7 @@
  */
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
-import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import { UnavailableRateStore, clientIp, createRateStore, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import {
   DROP_TEST_CLAIM_WINDOW_MS,
@@ -22,9 +22,15 @@ import {
   DROP_TEST_IP_COUNTED_LIMIT,
   DROP_TEST_RANGE_MAX,
   DROP_TEST_RANGE_MIN,
+  DROP_TEST_PREVIEW_ALIAS_ORIGIN,
   DROP_TEST_SIGNAL_TTL_SEC,
+  GIVEAWAY_ORIGIN,
   dropTestCommitment,
+  dropTestMode,
+  type DropTestMode,
   dropTestRulesHash,
+  isDropTestHarnessClaimWindowMs,
+  isDropTestHarnessWinningEntry,
   isDropTestId,
   isDropTestIdempotencyKey,
   publicDropTestSnapshot,
@@ -62,6 +68,9 @@ export type DropTestConfig = {
   secretKey: string;
   seedToken: string;
   fakeVerifier: boolean;
+  mode: DropTestMode;
+  /** Pinned success-link origin for this mode; never request origin. */
+  linkOrigin: string;
 };
 
 export type DropTestEntryResult = {
@@ -88,11 +97,14 @@ export interface DropTestStore {
   claim(args: { id: string; now: number; cookieHash: string }): Promise<DropTestClaimResult>;
 }
 
+export type DropTestTurnstileAction = "drop-test-entry" | "drop-test-claim";
+
 export type DropTestVerifier = (args: {
   token: string;
   ip: string;
   hostname: string;
   idempotencyKey: string;
+  action: DropTestTurnstileAction;
   config: DropTestConfig;
 }) => Promise<boolean>;
 
@@ -120,19 +132,35 @@ function trim(env: NodeJS.Dict<string> | NodeJS.ProcessEnv, key: string): string
  * Flag-off by default. Preview (or a local non-production server) only:
  * production refuses even when every test variable is present.
  */
-export function dropTestConfig(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): DropTestConfig | null {
-  if (trim(env, "DROP_TEST_ENABLED") !== "1") return null;
-  if (trim(env, "RATE_STORE_FAIL_OPEN") === "1") return null;
-  const vercel = trim(env, "VERCEL_ENV");
-  if (vercel ? vercel !== "preview" : trim(env, "NODE_ENV") === "production") return null;
+export function dropTestConfig(
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+  hostname?: string | null,
+): DropTestConfig | null {
+  const mode = dropTestMode(env as Record<string, string | undefined>, hostname);
+  if (!mode) return null;
   // The fake verifier is a local logic/visual seam only; it can never arm a
-  // hosted Preview run.
-  const fakeVerifier = !vercel && trim(env, "DROP_TEST_FAKE_TURNSTILE") === "1";
+  // hosted Preview or giveaway-host run.
+  const fakeVerifier = mode === "local" && trim(env, "DROP_TEST_FAKE_TURNSTILE") === "1";
   const siteKey = trim(env, "DROP_TEST_TURNSTILE_SITE_KEY") || (fakeVerifier ? "fake-site-key" : "");
   const secretKey = trim(env, "DROP_TEST_TURNSTILE_SECRET_KEY") || (fakeVerifier ? "fake-secret-key" : "");
   const seedToken = trim(env, "DROP_TEST_SEED_TOKEN");
   if (!siteKey || !secretKey || seedToken.length < 24) return null;
-  return { siteKey, secretKey, seedToken, fakeVerifier };
+  return {
+    siteKey,
+    secretKey,
+    seedToken,
+    fakeVerifier,
+    mode,
+    linkOrigin: mode === "giveaway" ? GIVEAWAY_ORIGIN : DROP_TEST_PREVIEW_ALIAS_ORIGIN,
+  };
+}
+
+function requestHostname(request: Request): string | null {
+  try {
+    return new URL(request.url).hostname;
+  } catch {
+    return null;
+  }
 }
 
 function keys(id: string) {
@@ -154,7 +182,8 @@ redis.call("HSET", KEYS[1],
   "id", ARGV[1], "state", ARGV[2], "count", ARGV[3],
   "winningEntry", ARGV[4], "salt", ARGV[5], "commitment", ARGV[6],
   "rulesHash", ARGV[7], "createdAt", ARGV[8], "expiresAt", ARGV[9],
-  "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14])
+  "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14],
+  "claimWindowMs", ARGV[15], "harness", ARGV[16])
 redis.call("PEXPIRE", KEYS[1], ARGV[12])
 redis.call("SET", KEYS[2], "0", "PX", ARGV[12])
 redis.call("LPUSH", KEYS[3], ARGV[13])
@@ -188,12 +217,10 @@ local now = tonumber(ARGV[1])
 local weight = tonumber(ARGV[2])
 local budgetLimit = tonumber(ARGV[3])
 if redis.call("EXISTS", KEYS[1]) == 0 then return {} end
-local budget = tonumber(redis.call("GET", KEYS[7]) or "0")
-if budget + weight > budgetLimit then return {"paused-budget"} end
+-- Snapshot reads are budget-exempt: edge cache + rate buckets bound them,
+-- and charging polling against the entry budget paused healthy drops.
 local state = transition(now)
 if not state then return {} end
-redis.call("INCRBY", KEYS[7], weight)
-redis.call("PEXPIRE", KEYS[7], ${SIGNAL_TTL_MS})
 return redis.call("HGETALL", KEYS[1])
 `;
 
@@ -203,7 +230,7 @@ local now = tonumber(ARGV[1])
 local cookieHash = ARGV[2]
 local ipHash = ARGV[3]
 local idemKey = ARGV[4]
-local claimWindowMs = tonumber(ARGV[5])
+local claimWindowMs = tonumber(redis.call("HGET", KEYS[1], "claimWindowMs") or ARGV[5])
 local entryCap = tonumber(ARGV[6])
 local ipCountedLimit = tonumber(ARGV[7])
 local ipAttemptLimit = tonumber(ARGV[8])
@@ -331,6 +358,8 @@ function parseInternal(raw: unknown): DropTestInternalState | null {
     createdAt,
     expiresAt,
     claimDeadline: claimDeadlineRaw > 0 ? claimDeadlineRaw : null,
+    claimWindowMs: Number(fields.get("claimWindowMs")) > 0 ? Number(fields.get("claimWindowMs")) : DROP_TEST_CLAIM_WINDOW_MS,
+    harness: fields.get("harness") === "1",
     commitment: fields.get("commitment") ?? "",
     rulesHash: fields.get("rulesHash") ?? "",
     winningEntry,
@@ -377,6 +406,8 @@ export class RedisDropTestStore implements DropTestStore {
       SIGNAL_TTL_MS,
       `seed|${record.createdAt}`,
       record.ipSalt,
+      record.claimWindowMs,
+      record.harness ? 1 : 0,
     ]));
     return Number(raw) === 1;
   }
@@ -453,9 +484,27 @@ export class RedisDropTestStore implements DropTestStore {
   }
 }
 
+/**
+ * Isolated drop Redis pair. When either name is set, both must be present
+ * and valid; a partial pair fails closed instead of silently falling back
+ * to the wallet's shared store. Unset pair keeps the shared store for the
+ * closed Preview test until Joe provisions the second database.
+ */
+export function dropRedisCredentials(
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+): { url: string; token: string } | null | "partial" {
+  const url = trim(env, "DROP_TEST_REDIS_REST_API_URL");
+  const token = trim(env, "DROP_TEST_REDIS_REST_API_TOKEN");
+  if (!url && !token) return null;
+  if (!url || !token) return "partial";
+  return { url, token };
+}
+
 function storeFor(deps: DropTestDeps): DropTestStore | null {
   if (deps.store !== undefined) return deps.store;
-  const creds = redisCredentials(deps.env ?? process.env);
+  const isolated = dropRedisCredentials(deps.env ?? process.env);
+  if (isolated === "partial") return null;
+  const creds = isolated ?? redisCredentials(deps.env ?? process.env);
   if (!creds) return null;
   try {
     return new RedisDropTestStore(new Redis({ url: creds.url, token: creds.token }) as RedisEvalClient);
@@ -541,6 +590,23 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
  * invalid-token entry floods are bounded before they can burn shared quota.
  * Returns a denial response, or null when the request may proceed.
  */
+export function dropRateStore(deps: DropTestDeps): RateStore {
+  if (deps.rateStore) return deps.rateStore;
+  const env = deps.env ?? process.env;
+  const isolated = dropRedisCredentials(env);
+  // Partial isolated pair fails closed: never fall back to the wallet's
+  // shared rate store, or guard/seed rate burn hits shared quota exactly
+  // when isolation was intended (review #409 M1).
+  if (isolated === "partial") return new UnavailableRateStore();
+  if (isolated) {
+    return createRateStore(
+      { ...env, KV_REST_API_URL: isolated.url, KV_REST_API_TOKEN: isolated.token },
+      REDIS_TIMEOUT_MS,
+    );
+  }
+  return getRateStore(REDIS_TIMEOUT_MS);
+}
+
 async function guardDropRate(
   deps: DropTestDeps,
   now: number,
@@ -549,9 +615,16 @@ async function guardDropRate(
   ip: string,
 ): Promise<Response | null> {
   const limits = DROP_TEST_RATE_LIMITS[surface];
-  const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
+  const rate = await dropRateStore(deps).consume(now, [
     { key: `drop-test:rate:${surface}:ip:${hash(ip)}`, limit: limits.ip, windowMs: 60_000 },
     { key: `drop-test:rate:${surface}:global:${id}`, limit: limits.global, windowMs: 60_000 },
+    // Hourly flood ceiling across all drops: entry/claim pause first,
+    // reads keep a higher ceiling so the counter stays honest.
+    {
+      key: `drop-test:rate:hourly:${surface === "entry" || surface === "claim" ? "write" : "read"}`,
+      limit: surface === "entry" || surface === "claim" ? 1_000 : 10_000,
+      windowMs: 60 * 60_000,
+    },
   ]);
   if (rate.ok) return null;
   return rate.failedKey === "redis-unavailable"
@@ -579,17 +652,17 @@ export async function verifyDropTestTurnstile(
     }));
     if (!response.ok) return false;
     const out = (await response.json().catch(() => null)) as { success?: unknown; action?: unknown; hostname?: unknown } | null;
-    return out?.success === true && out.action === "drop-test-entry" && out.hostname === args.hostname;
+    return out?.success === true && out.action === args.action && out.hostname === args.hostname;
   } catch {
     return false;
   }
 }
 
 export async function handleDropTestSeed(request: Request, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config) return notFound();
   const now = deps.now ?? Date.now();
-  const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
+  const rate = await dropRateStore(deps).consume(now, [
     { key: `drop-test:seed:${hash(clientIp(request))}`, limit: 5, windowMs: 10 * 60_000 },
     { key: "drop-test:seed:global", limit: 20, windowMs: 10 * 60_000 },
   ]);
@@ -600,15 +673,33 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   }
   if (!sameSecret(request.headers.get("x-drop-test-seed-token"), config.seedToken)) return notFound();
   const body = await readJson(request);
-  if (!body || Object.keys(body).length !== 0) return json({ error: "invalid-request" }, 400);
+  if (!body) return json({ error: "invalid-request" }, 400);
+  // Stage A harness params are seed-token-only (checked above) and TEST
+  // ONLY. Unknown keys, out-of-bound values, or a harness winner without
+  // the operator token can never seed. Defaults stay random 30-50 / 2 min.
+  const seedKeys = Object.keys(body);
+  if (seedKeys.some((key) => key !== "winningEntry" && key !== "claimWindowMs")) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  const harnessWinningEntry = body.winningEntry;
+  const harnessClaimWindowMs = body.claimWindowMs;
+  if (harnessWinningEntry !== undefined && !isDropTestHarnessWinningEntry(harnessWinningEntry)) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  if (harnessClaimWindowMs !== undefined && !isDropTestHarnessClaimWindowMs(harnessClaimWindowMs)) {
+    return json({ error: "invalid-request" }, 400);
+  }
+  const harness = harnessWinningEntry !== undefined || harnessClaimWindowMs !== undefined;
+  const claimWindowMs = harnessClaimWindowMs ?? DROP_TEST_CLAIM_WINDOW_MS;
   const store = storeFor(deps);
   if (!store) return unavailable();
   const bytes = deps.randomBytes ?? randomBytes;
   const id = Buffer.from(bytes(24)).toString("base64url");
   const salt = Buffer.from(bytes(24)).toString("base64url");
   const ipSalt = Buffer.from(bytes(24)).toString("base64url");
-  const winningEntry = deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
-  const rulesHash = dropTestRulesHash();
+  const winningEntry =
+    harnessWinningEntry ?? deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
+  const rulesHash = dropTestRulesHash(claimWindowMs, harness);
   const record: DropTestInternalState = {
     id,
     state: "open",
@@ -620,6 +711,8 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
     createdAt: now,
     expiresAt: now + DROP_TEST_EXPIRY_MS,
     claimDeadline: null,
+    claimWindowMs,
+    harness,
     commitment: dropTestCommitment(id, winningEntry, salt, rulesHash),
     rulesHash,
     winningEntry,
@@ -632,11 +725,12 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   } catch {
     return unavailable();
   }
-  return json({ ok: true, id, path: `/drop-test/${id}`, snapshot: publicDropTestSnapshot(record, now) }, 201);
+  const path = `/drop-test/${id}`;
+  return json({ ok: true, id, path, url: config.linkOrigin + path, snapshot: publicDropTestSnapshot(record, now) }, 201);
 }
 
 export async function handleDropTestCounter(request: Request, id: string, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config || !isDropTestId(id)) return notFound();
   const now = deps.now ?? Date.now();
   // Bucket before the snapshot read: a query-busted counter URL cannot
@@ -655,7 +749,7 @@ export async function handleDropTestCounter(request: Request, id: string, deps: 
         headers: {
           // Generic counter only: no cookie, winner identity, salt, or secret
           // before a terminal reveal. Edge cache absorbs polling.
-          "cache-control": "public, max-age=0, s-maxage=2, stale-while-revalidate=5",
+          "cache-control": "public, max-age=0, s-maxage=5, stale-while-revalidate=10",
           "referrer-policy": "no-referrer",
           "x-robots-tag": "noindex, nofollow",
         },
@@ -667,7 +761,7 @@ export async function handleDropTestCounter(request: Request, id: string, deps: 
 }
 
 export async function handleDropTestEntry(request: Request, id: string, deps: DropTestDeps = {}): Promise<Response> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(deps.env ?? process.env, requestHostname(request));
   if (!config || !isDropTestId(id)) return notFound();
   if (!firstParty(request)) return json({ error: "forbidden" }, 403);
   const body = await readJson(request);
@@ -692,6 +786,19 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
   try {
     if (action === "claim") {
       if (!existingCookie) return json({ ok: true, outcome: "not-winner", state: "opened", count: 0 });
+      // Claim gets the same action-bound Turnstile gate as entry, so a
+      // copied winner cookie alone cannot script-race the fake claim.
+      const claimToken = typeof body?.turnstileToken === "string" ? body.turnstileToken : "";
+      const claimVerifier = deps.verifier ?? ((args) => verifyDropTestTurnstile(args, deps.fetch ?? fetch));
+      const claimVerified = await claimVerifier({
+        token: claimToken,
+        ip: clientIp(request),
+        hostname: new URL(request.url).hostname,
+        idempotencyKey,
+        action: "drop-test-claim",
+        config,
+      });
+      if (!claimVerified) return json({ ok: false, outcome: "turnstile-failed" }, 403);
       const result = await store.claim({ id, now, cookieHash });
       if (result.outcome === "not-found") return notFound();
       if (result.outcome === "paused-budget") return json({ ok: false, ...result }, 503);
@@ -712,6 +819,7 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
       ip,
       hostname: new URL(request.url).hostname,
       idempotencyKey,
+      action: "drop-test-entry",
       config,
     });
     if (!verified) return json({ ok: false, outcome: "turnstile-failed" }, 403);
@@ -734,7 +842,10 @@ export async function getDropTestPageData(
   id: string,
   deps: DropTestDeps = {},
 ): Promise<{ enabled: boolean; siteKey: string | null; fakeVerifier: boolean; snapshot: DropTestSnapshot | null; error: string | null }> {
-  const config = dropTestConfig(deps.env ?? process.env);
+  const config = dropTestConfig(
+    deps.env ?? process.env,
+    deps.request ? requestHostname(deps.request) : null,
+  );
   if (!config || !isDropTestId(id)) {
     return { enabled: false, siteKey: null, fakeVerifier: false, snapshot: null, error: null };
   }

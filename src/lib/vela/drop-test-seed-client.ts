@@ -9,7 +9,7 @@
  * 404 for a wrong token and a disabled test, so this client must not invent
  * an oracle that distinguishes them.
  */
-import { isDropTestId } from "./drop-test.ts";
+import { DROP_TEST_PREVIEW_ALIAS_ORIGIN, GIVEAWAY_ORIGIN, isDropTestId } from "./drop-test.ts";
 
 /**
  * Test-only canonical host for the closed fake-counter run: the exact
@@ -18,8 +18,8 @@ import { isDropTestId } from "./drop-test.ts";
  * because Turnstile rejects it. Delete with the fake-counter harness;
  * never generalize into the real product.
  */
-export const DROP_TEST_ALIAS_ORIGIN =
-  "https://solportal-wallet-git-test-public-f607b3-joes-projects-ed2853fe.vercel.app";
+export const DROP_TEST_ALIAS_ORIGIN = DROP_TEST_PREVIEW_ALIAS_ORIGIN;
+export const DROP_TEST_GIVEAWAY_ORIGIN = GIVEAWAY_ORIGIN;
 
 export type DropTestSeedSuccess = {
   ok: true;
@@ -52,6 +52,13 @@ function parseSuccess(body: unknown): DropTestSeedSuccess | null {
   if (record.ok !== true || !isDropTestId(record.id)) return null;
   const path = `/drop-test/${record.id}`;
   if (record.path !== path) return null;
+  // Success link must be one of the two pinned origins, never a temporary
+  // deployment host or a server-echoed arbitrary URL.
+  const url =
+    record.url === DROP_TEST_ALIAS_ORIGIN + path || record.url === GIVEAWAY_ORIGIN + path
+      ? record.url
+      : DROP_TEST_ALIAS_ORIGIN + path;
+  if (record.url !== undefined && record.url !== url) return null;
   const snapshot =
     record.snapshot && typeof record.snapshot === "object" && !Array.isArray(record.snapshot)
       ? (record.snapshot as Record<string, unknown>)
@@ -60,7 +67,7 @@ function parseSuccess(body: unknown): DropTestSeedSuccess | null {
     snapshot && typeof snapshot.expiresAt === "number" && Number.isFinite(snapshot.expiresAt)
       ? snapshot.expiresAt
       : null;
-  return { ok: true, id: record.id, path, url: DROP_TEST_ALIAS_ORIGIN + path, expiresAt };
+  return { ok: true, id: record.id, path, url, expiresAt };
 }
 
 /**

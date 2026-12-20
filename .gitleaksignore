@@ -13,3 +13,7 @@ ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-
 # src/lib/vela/drop-test.test.ts). Not a secret; fixture rewritten runtime-built so later commits scan clean.
 8d1674c00ef4f9682c5b4028e46c1f48921e78c9:src/lib/vela/drop-test.test.ts:generic-api-key:589
 8d1674c00ef4f9682c5b4028e46c1f48921e78c9:src/lib/vela/drop-test.test.ts:generic-api-key:590
+# Giveaway Stage A harness test fixture (fake idempotency key literal in
+# src/lib/vela/drop-test.test.ts, first #407 commit). Not a secret; fixture
+# renamed in the head commit so the tree scans clean, history needs baseline.
+1623718d539634beeec3d756bfa033877525e8d8:src/lib/vela/drop-test.test.ts:generic-api-key:798

@@ -10,7 +10,7 @@ import {
   type DropTestSnapshot,
 } from "@/lib/vela/drop-test";
 
-const SITE = "https://app.solportalwallet.com";
+const SITE = "https://giveaway.solportalwallet.com";
 
 type PageData = {
   enabled: boolean;
@@ -79,6 +79,7 @@ type TurnstileApi = {
     },
   ) => string;
   reset: (widgetId?: string) => void;
+  remove?: (widgetId?: string) => void;
 };
 
 declare global {
@@ -164,6 +165,8 @@ function DropTestRoute() {
     };
   }, [initial.enabled, refresh]);
 
+  const turnstileAction = snapshot?.state === "opened" ? "drop-test-claim" : "drop-test-entry";
+
   useEffect(() => {
     if (!initial.enabled || initial.fakeVerifier || !initial.siteKey || !widgetRef.current) return;
     let cancelled = false;
@@ -171,7 +174,7 @@ function DropTestRoute() {
       if (cancelled || !widgetRef.current || !window.turnstile || widgetIdRef.current) return;
       widgetIdRef.current = window.turnstile.render(widgetRef.current, {
         sitekey: initial.siteKey!,
-        action: "drop-test-entry",
+        action: turnstileAction,
         callback: (value) => setToken(value),
         "expired-callback": () => setToken(null),
         "error-callback": () => {
@@ -197,8 +200,13 @@ function DropTestRoute() {
     }
     return () => {
       cancelled = true;
+      // Entry and claim tokens are action-bound: tear the widget down when
+      // the state flips so the claim token is minted for drop-test-claim.
+      if (widgetIdRef.current) window.turnstile?.remove?.(widgetIdRef.current);
+      widgetIdRef.current = null;
+      setToken(null);
     };
-  }, [initial.enabled, initial.fakeVerifier, initial.siteKey]);
+  }, [initial.enabled, initial.fakeVerifier, initial.siteKey, turnstileAction, snapshot?.state]);
 
   const post = useCallback(
     async (action: "enter" | "claim") => {
@@ -251,7 +259,11 @@ function DropTestRoute() {
           setMessage("This browser did not open it, so it cannot fake-claim.");
         } else if (outcome === "turnstile-failed") {
           setPhase("turnstile-fail");
-          setMessage("Anti-bot check did not pass. Nothing was counted.");
+          setMessage(
+            action === "claim"
+              ? "Anti-bot check did not pass. Nothing was claimed."
+              : "Anti-bot check did not pass. Nothing was counted.",
+          );
         } else if (outcome === "rate-limited-ip") {
           setPhase("error");
           setMessage("Too many attempts from this network. Nothing extra was counted.");
@@ -288,6 +300,7 @@ function DropTestRoute() {
       phase={phase}
       message={message}
       canEnter={Boolean(token)}
+      canClaim={Boolean(token)}
       fakeVerifier={initial.fakeVerifier}
       turnstileSlot={
         initial.enabled && !initial.fakeVerifier ? (

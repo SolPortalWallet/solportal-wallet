@@ -1,6 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import type { DropTestSnapshot } from "@/lib/vela/drop-test";
+import { verifyDropTestCommitmentHex } from "@/lib/vela/drop-test-commitment";
 
 export type DropTestPhase =
   | "idle"
@@ -38,6 +39,7 @@ export function DropTestPageView({
   phase,
   message,
   canEnter,
+  canClaim,
   fakeVerifier,
   turnstileSlot,
   onEnter,
@@ -49,11 +51,13 @@ export function DropTestPageView({
   phase: DropTestPhase;
   message: string | null;
   canEnter: boolean;
+  canClaim?: boolean;
   fakeVerifier: boolean;
   turnstileSlot?: ReactNode;
   onEnter: () => void;
   onClaim: () => void;
 }) {
+  const [verifyResult, setVerifyResult] = useState<"match" | "mismatch" | null>(null);
   const terminal = snapshot?.state === "expired" || snapshot?.state === "claimed-sim" || snapshot?.state === "unclaimed-rollover";
   const progress = snapshot ? Math.min(100, (snapshot.count / snapshot.rangeMax) * 100) : 0;
   return (
@@ -79,13 +83,15 @@ export function DropTestPageView({
             lineHeight: 1.35,
           }}
         >
-          TEST ONLY — no prize. Only trust app.solportalwallet.com.
+          TEST ONLY — no prize. Only trust giveaway.solportalwallet.com. SolPortal will never ask for a recovery phrase to enter.
         </div>
 
         <p style={{ color: GOLD, letterSpacing: 3, fontWeight: 800, margin: "28px 0 8px", fontSize: 13 }}>SOLPORTAL DISPATCH</p>
         <h1 style={{ fontSize: 42, lineHeight: 1.02, margin: "0 0 12px" }}>Public Drop fake counter</h1>
         <p style={{ color: MUTED, fontSize: 18, lineHeight: 1.45, margin: "0 0 22px" }}>
-          Free to enter. One entry per person. It opens on one eligible entry between 30 and 50 entries.
+          {snapshot?.harness
+            ? "Free to enter. One entry per person. Closed harness drop: the test winner was set by the operator seed for proof only."
+            : "Free to enter. One entry per person. It opens on one eligible entry between 30 and 50 entries."}
         </p>
 
         {!enabled ? (
@@ -113,7 +119,7 @@ export function DropTestPageView({
                 <div style={{ textAlign: "right", color: MUTED, lineHeight: 1.4 }}>
                   Opens by
                   <div style={{ color: FG, fontSize: 34, fontWeight: 900 }}>50</div>
-                  Range 30–50
+                  {snapshot.harness ? "Harness test" : "Range 30–50"}
                 </div>
               </div>
               <div aria-hidden="true" style={{ height: 12, borderRadius: 999, background: "rgba(255,255,255,0.12)", margin: "20px 0 14px", overflow: "hidden" }}>
@@ -154,9 +160,21 @@ export function DropTestPageView({
             ) : null}
 
             {snapshot.state === "opened" ? (
-              <button type="button" onClick={onClaim} disabled={phase === "entering"} style={{ ...buttonStyle(phase === "entering"), marginTop: 18 }}>
-                {phase === "entering" ? "Checking…" : "Fake-claim if you opened it"}
-              </button>
+              <section style={{ marginTop: 18 }} aria-label="Fake claim">
+                {turnstileSlot}
+                {fakeVerifier ? <p style={{ color: MUTED }}>Local fake verifier is on for this test build.</p> : null}
+                <button
+                  type="button"
+                  onClick={onClaim}
+                  disabled={phase === "entering" || canClaim === false}
+                  style={buttonStyle(phase === "entering" || canClaim === false)}
+                >
+                  {phase === "entering" ? "Checking…" : "Fake-claim if you opened it"}
+                </button>
+                <p style={{ color: MUTED, lineHeight: 1.45 }}>
+                  Claim from the same browser that entered. A different browser cannot fake-claim for the winner.
+                </p>
+              </section>
             ) : null}
 
             <section style={{ ...cardStyle, marginTop: 18 }} aria-label="Test rules">
@@ -171,9 +189,37 @@ export function DropTestPageView({
                 Commitment: <code>{snapshot.commitment.slice(0, 24)}…</code>
               </p>
               {terminal && snapshot.reveal ? (
-                <p style={{ color: FG, overflowWrap: "anywhere", lineHeight: 1.45 }}>
-                  Reveal: winning entry {snapshot.reveal.winningEntry}, salt <code>{snapshot.reveal.salt}</code>. Recompute the commitment to verify the range was not moved.
-                </p>
+                <>
+                  <p style={{ color: FG, overflowWrap: "anywhere", lineHeight: 1.45 }}>
+                    Reveal: winning entry {snapshot.reveal.winningEntry}, salt <code>{snapshot.reveal.salt}</code>.
+                  </p>
+                  <button
+                    type="button"
+                    style={{ ...buttonStyle(false), minHeight: 48, fontSize: 16 }}
+                    onClick={() =>
+                      setVerifyResult(
+                        verifyDropTestCommitmentHex(
+                          snapshot.id,
+                          snapshot.reveal!.winningEntry,
+                          snapshot.reveal!.salt,
+                          snapshot.commitment,
+                          snapshot.rulesHash,
+                        )
+                          ? "match"
+                          : "mismatch",
+                      )
+                    }
+                  >
+                    Verify commitment
+                  </button>
+                  {verifyResult ? (
+                    <p role="status" style={{ color: verifyResult === "match" ? GOLD : "#ff9d8a", fontWeight: 800, lineHeight: 1.45 }}>
+                      {verifyResult === "match"
+                        ? "Commitment match. The winning entry was not moved."
+                        : "Commitment mismatch. Do not trust this drop."}
+                    </p>
+                  ) : null}
+                </>
               ) : null}
             </section>
           </>

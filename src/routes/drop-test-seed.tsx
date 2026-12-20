@@ -18,7 +18,14 @@ import { createDropTestSeeder } from "@/lib/vela/drop-test-seed-client";
  */
 const getSeedPageEnabled = createServerFn({ method: "GET" }).handler(async (): Promise<boolean> => {
   const { dropTestConfig } = await import("@/lib/vela/drop-test.server");
-  return dropTestConfig() !== null;
+  const { getRequest } = await import("@tanstack/react-start/server");
+  let hostname: string | null = null;
+  try {
+    hostname = new URL(getRequest().url).hostname;
+  } catch {
+    hostname = null;
+  }
+  return dropTestConfig(process.env, hostname) !== null;
 });
 
 export const Route = createFileRoute("/drop-test-seed")({

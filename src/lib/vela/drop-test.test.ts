@@ -8,6 +8,7 @@ import {
   decideDropTestEntry,
   dropTestCommitment,
   dropTestKillReasons,
+  dropTestCommandBudget,
   publicDropTestSnapshot,
   verifyDropTestCommitment,
   type DropTestInternalState,
@@ -19,6 +20,8 @@ import {
   DROP_TEST_SNAPSHOT_WEIGHT,
   DROP_TEST_ENTRY_LUA,
   DROP_TEST_SNAPSHOT_LUA,
+  dropRateStore,
+  dropRedisCredentials,
   dropTestConfig,
   getDropTestPageData,
   handleDropTestCounter,
@@ -29,7 +32,7 @@ import {
   type DropTestEntryResult,
   type DropTestStore,
 } from "./drop-test.server.ts";
-import { MemoryRateStore } from "../rate-store.ts";
+import { MemoryRateStore, type RateStore } from "../rate-store.ts";
 
 const NOW = 1_800_000_000_000;
 const ENV = {
@@ -58,6 +61,8 @@ function internal(overrides: Partial<DropTestInternalState> = {}): DropTestInter
     createdAt: NOW,
     expiresAt: NOW + 600_000,
     claimDeadline: null,
+    claimWindowMs: 120_000,
+    harness: false,
     commitment: dropTestCommitment(id, 30, salt),
     rulesHash: "rules",
     winningEntry: 30,
@@ -99,8 +104,7 @@ class FakeDropTestStore implements DropTestStore {
     return this.locked(() => {
       this.snapshotReads += 1;
       if (!this.record) return null;
-      if (this.budget + DROP_TEST_SNAPSHOT_WEIGHT > 5_000) return "paused-budget" as const;
-      this.budget += DROP_TEST_SNAPSHOT_WEIGHT;
+      // Snapshot reads are budget-exempt in the load lane.
       if (this.record.state === "open" && now >= this.record.expiresAt) this.record.state = "expired";
       if (this.record.state === "opened" && this.record.claimDeadline !== null && now >= this.record.claimDeadline) {
         this.record.state = "unclaimed-rollover";
@@ -154,7 +158,7 @@ class FakeDropTestStore implements DropTestStore {
         this.ipCounted.set(args.ipHash, (this.ipCounted.get(args.ipHash) ?? 0) + 1);
         if (decision.outcome === "winner") {
           this.record.winnerHash = args.cookieHash;
-          this.record.claimDeadline = args.now + 120_000;
+          this.record.claimDeadline = args.now + this.record.claimWindowMs;
         }
       }
       const result: DropTestEntryResult = {
@@ -175,7 +179,7 @@ class FakeDropTestStore implements DropTestStore {
   async claim(args: { id: string; now: number; cookieHash: string }): Promise<DropTestClaimResult> {
     return this.locked(() => {
       if (!this.record) return { outcome: "not-found", state: "not-found", count: 0 };
-      if (this.budget + DROP_TEST_CLAIM_WEIGHT > 5_000) {
+      if (this.budget + DROP_TEST_CLAIM_WEIGHT > 5_400) {
         return { outcome: "paused-budget", state: this.record.state, count: this.record.count };
       }
       this.budget += DROP_TEST_CLAIM_WEIGHT;
@@ -204,14 +208,17 @@ function request(path: string, init: RequestInit = {}, ip = "203.0.113.10"): Req
   });
 }
 
-async function seededStore(winningEntry = 30): Promise<{ store: FakeDropTestStore; id: string }> {
+async function seededStore(
+  winningEntry = 30,
+  seedBody: Record<string, unknown> = {},
+): Promise<{ store: FakeDropTestStore; id: string }> {
   const store = new FakeDropTestStore();
   let counter = 0;
   const response = await handleDropTestSeed(
     request("/api/drop-test/seed", {
       method: "POST",
       headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(seedBody),
     }),
     {
       env: ENV,
@@ -339,7 +346,7 @@ describe("drop-test pure rules", () => {
     assert.equal(decideDropTestEntry({ ...base, ipCounted: 2 }).outcome, "counted", "shared NAT humans under limit count");
     assert.equal(decideDropTestEntry({ ...base, ipCounted: 3 }).outcome, "duplicate-ip");
     assert.equal(decideDropTestEntry({ ...base, ipAttempts: 20 }).outcome, "rate-limited-ip");
-    assert.equal(decideDropTestEntry({ ...base, commandBudgetUsed: 5_001 }).outcome, "paused-budget");
+    assert.equal(decideDropTestEntry({ ...base, commandBudgetUsed: 5_401 }).outcome, "paused-budget");
     assert.equal(decideDropTestEntry({ ...base, count: 100 }).outcome, "cap-reached");
     assert.equal(decideDropTestEntry({ ...base, now: NOW + 600_000 }).outcome, "closed-expired");
     assert.equal(decideDropTestEntry({ ...base, count: 29 }).outcome, "winner");
@@ -354,7 +361,7 @@ describe("drop-test pure rules", () => {
         sharedNatHumansBlocked: 1,
         turnstilePassRateByWebview: { x: 0.8 },
         burstWinners: 2,
-        redisCommands: 5_001,
+        redisCommands: 5_401,
         commitmentVerified: false,
         cloneWarningUnderstood: false,
         disputesResolvable: false,
@@ -372,7 +379,16 @@ describe("drop-test pure rules", () => {
 describe("drop-test config and handlers", () => {
   it("flag-off, production and fake-Preview all refuse", () => {
     assert.equal(dropTestConfig({ ...ENV, DROP_TEST_ENABLED: "0" }), null);
-    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }), null, "production without exact giveaway host refuses");
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "app.solportalwallet.com"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "solportalwallet.com"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "giveaway.solportalwallet.com.evil.example"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production", DROP_TEST_FAKE_TURNSTILE: "1" }, "giveaway.solportalwallet.com")?.fakeVerifier, false);
+    const giveaway = dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "giveaway.solportalwallet.com");
+    assert.equal(giveaway?.mode, "giveaway");
+    assert.equal(giveaway?.linkOrigin, "https://giveaway.solportalwallet.com");
+    assert.equal(dropTestConfig(ENV, "anything.example")?.mode, "preview");
+    assert.equal(dropTestConfig({ ...ENV, DROP_TEST_ENABLED: "0", VERCEL_ENV: "production" }, "giveaway.solportalwallet.com"), null, "kill switch flag-off refuses giveaway host");
     assert.equal(dropTestConfig({ ...ENV, RATE_STORE_FAIL_OPEN: "1" }), null);
     assert.equal(dropTestConfig({ ...ENV, DROP_TEST_FAKE_TURNSTILE: "1" })?.fakeVerifier, false, "fake verifier never arms Preview");
     assert.equal(dropTestConfig({ DROP_TEST_ENABLED: "1", DROP_TEST_FAKE_TURNSTILE: "1", DROP_TEST_SEED_TOKEN: ENV.DROP_TEST_SEED_TOKEN })?.fakeVerifier, true);
@@ -397,7 +413,7 @@ describe("drop-test config and handlers", () => {
         rateStore: new MemoryRateStore(),
       });
       assert.equal(response.status, 200);
-      assert.match(response.headers.get("cache-control") ?? "", /s-maxage=2/);
+      assert.match(response.headers.get("cache-control") ?? "", /s-maxage=5/);
       assert.equal(((await response.json()) as { snapshot: { count: number } }).snapshot.count, 0);
     }
   });
@@ -466,7 +482,7 @@ describe("drop-test config and handlers", () => {
         request(`/api/drop-test/${id}/entry`, {
           method: "POST",
           headers: { "content-type": "application/json", cookie: `sp_drop_test=${cookie}` },
-          body: JSON.stringify({ action: "claim", idempotencyKey: `claim-${cookie.slice(7, 15)}-1234567890` }),
+          body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: `claim-${cookie.slice(7, 15)}-1234567890` }),
         }),
         id,
         { env: ENV, now, store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -512,7 +528,7 @@ describe("drop-test config and handlers", () => {
     const config = dropTestConfig(ENV)!;
     const seen: string[] = [];
     const ok = await verifyDropTestTurnstile(
-      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", action: "drop-test-entry", config },
       async (_url, init) => {
         seen.push(String(init?.body));
         return Response.json({ success: true, action: "drop-test-entry", hostname: "preview.example" });
@@ -521,7 +537,7 @@ describe("drop-test config and handlers", () => {
     assert.equal(ok, true);
     assert.match(seen[0]!, /idempotency_key=idem-aaaaaaaaaaaa/);
     const wrongHost = await verifyDropTestTurnstile(
-      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", action: "drop-test-entry", config },
       async () => Response.json({ success: true, action: "drop-test-entry", hostname: "evil.example" }),
     );
     assert.equal(wrongHost, false);
@@ -572,17 +588,17 @@ describe("drop-test config and handlers", () => {
     assert.equal(store.snapshotReads, 60, "bucket denial happens before the snapshot Redis read");
   });
 
-  it("M1: snapshot and claim pause on the modeled budget", async () => {
+  it("M1: snapshot budget-exempt, claim pauses on per-preset budget", async () => {
     const { store, id } = await seededStore(30);
-    store.budget = 5_000 - DROP_TEST_SNAPSHOT_WEIGHT + 1;
+    store.budget = 999_999;
     const counter = await handleDropTestCounter(request(`/api/drop-test/${id}/counter`), id, {
       env: ENV,
       now: NOW,
       store,
       rateStore: new MemoryRateStore(),
     });
-    assert.equal(counter.status, 503);
-    assert.equal(((await counter.json()) as { error: string }).error, "paused-budget");
+    assert.equal(counter.status, 200, "snapshot reads are budget-exempt, polling cannot pause a healthy drop");
+    assert.match(counter.headers.get("cache-control") ?? "", /s-maxage=5/);
 
     const second = await seededStore(30);
     let winnerCookie = "";
@@ -594,12 +610,12 @@ describe("drop-test config and handlers", () => {
         ip: `192.0.4.${i + 1}`,
       });
     }
-    second.store.budget = 5_000 - DROP_TEST_CLAIM_WEIGHT + 1;
+    second.store.budget = 5_400 - DROP_TEST_CLAIM_WEIGHT + 1;
     const claim = await handleDropTestEntry(
       request(`/api/drop-test/${second.id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
-        body: JSON.stringify({ action: "claim", idempotencyKey: "claim-budget-1234567890" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: "claim-budget-1234567890" }),
       }),
       second.id,
       { env: ENV, now: NOW, store: second.store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -695,7 +711,7 @@ describe("drop-test config and handlers", () => {
       request(`/api/drop-test/${id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: jar.headerFor(`/api/drop-test/${id}/entry`)! },
-        body: JSON.stringify({ action: "claim", idempotencyKey: "claim-win-reload-123456" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: "claim-win-reload-123456" }),
       }, "203.0.113.71"),
       id,
       { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -752,7 +768,7 @@ describe("drop-test config and handlers", () => {
     assert.match(server, /drop-test:seed:global/);
     assert.match(server, /createHmac\("sha256", ipSalt\)/);
     assert.doesNotMatch(server, /createHmac\("sha256", salt\)/);
-    assert.match(DROP_TEST_SNAPSHOT_LUA, /paused-budget/);
+    assert.doesNotMatch(DROP_TEST_SNAPSHOT_LUA, /paused-budget/, "snapshot Lua is budget-exempt");
     assert.match(DROP_TEST_CLAIM_LUA, /paused-budget/);
     assert.doesNotMatch(server, /MemoryRateStore|memory fallback.*count|localStorage/);
     const page = readFileSync(new URL("../../routes/drop-test.$id.tsx", import.meta.url), "utf8");
@@ -764,6 +780,174 @@ describe("drop-test config and handlers", () => {
     assert.doesNotMatch(page, /idempotencyKey: crypto\.randomUUID\(\)/);
     assert.doesNotMatch(page, /wallet connect|private key|recovery phrase/i);
     const ogRoute = readFileSync(new URL("../../routes/api/drop-test_.og.ts", import.meta.url), "utf8");
-    assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|request\.url/);
+    assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|params\.id/);
+    assert.match(ogRoute, /new URL\(request\.url\)\.hostname/, "OG host gate reads hostname only, never id/count");
+  });
+
+  it("hosting: crawler counter reads count zero; giveaway seed link pinned", async () => {
+    const { store, id } = await seededStore(50);
+    for (const ua of ["Twitterbot/1.0", "TelegramBot (like TwitterBot)", "facebookexternalhit/1.1"]) {
+      const res = await handleDropTestCounter(
+        request(`/api/drop-test/${id}/counter`, { headers: { "user-agent": ua } }),
+        id,
+        { env: ENV, now: NOW, store, rateStore: new MemoryRateStore() },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(((await res.json()) as { snapshot: { count: number } }).snapshot.count, 0);
+    }
+    assert.equal(store.record?.count, 0, "preview/crawler reads never count");
+    const prodStore = new FakeDropTestStore();
+    const seeded = await handleDropTestSeed(
+      new Request("https://giveaway.solportalwallet.com/api/drop-test/seed", {
+        method: "POST",
+        headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.20" },
+        body: "{}",
+      }),
+      { env: { ...ENV, VERCEL_ENV: "production" }, now: NOW, store: prodStore, rateStore: new MemoryRateStore() },
+    );
+    assert.equal(seeded.status, 201);
+    const body = (await seeded.json()) as { id: string; url: string };
+    assert.equal(body.url, `https://giveaway.solportalwallet.com/drop-test/${body.id}`);
+    const appHost = await handleDropTestSeed(
+      new Request("https://app.solportalwallet.com/api/drop-test/seed", {
+        method: "POST",
+        headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.21" },
+        body: "{}",
+      }),
+      { env: { ...ENV, VERCEL_ENV: "production" }, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+    );
+    assert.equal(appHost.status, 404, "wallet origin refuses in production even with seed token");
+  });
+
+  it("Stage A harness: deterministic winner 3, claim window bound, verify match/tamper", async () => {
+    const { store, id } = await seededStore(30, { winningEntry: 3, claimWindowMs: 900_000 });
+    assert.equal(store.record?.winningEntry, 3, "seed-token harness winner overrides random");
+    assert.equal(store.record?.harness, true);
+    assert.equal(store.record?.claimWindowMs, 900_000);
+    const snap0 = publicDropTestSnapshot(store.record!, NOW);
+    assert.equal(snap0.harness, true);
+    assert.equal(snap0.reveal, null, "harness winner never revealed before terminal");
+    let winnerCookie = "";
+    for (let i = 0; i < 3; i++) {
+      winnerCookie = `cookie-harness-${i}-1234567890abcd12`;
+      const res = await enter(store, id, { cookie: winnerCookie, key: `idem-h-${i}-12345678`, ip: `192.0.5.${i + 1}` });
+      const body = (await res.json()) as { outcome: string; ordinal: number };
+      assert.equal(body.outcome, i === 2 ? "winner" : "counted");
+      assert.equal(body.ordinal, i + 1);
+    }
+    assert.equal(store.record?.state, "opened");
+    assert.equal(store.record?.claimDeadline, NOW + 900_000, "harness claim window applied");
+    // Claim Turnstile failure claims nothing.
+    const failClaim = await handleDropTestEntry(
+      request(`/api/drop-test/${id}/entry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
+        body: JSON.stringify({ action: "claim", turnstileToken: "bad", idempotencyKey: "claim-fail-00000001" }),
+      }),
+      id,
+      { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
+    );
+    assert.equal(failClaim.status, 403);
+    assert.equal(((await failClaim.json()) as { outcome: string }).outcome, "turnstile-failed");
+    assert.equal(store.record?.state, "opened", "failed claim Turnstile consumes nothing");
+    const goodClaim = await handleDropTestEntry(
+      request(`/api/drop-test/${id}/entry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
+        body: JSON.stringify({ action: "claim", turnstileToken: "good", idempotencyKey: "claim-good-00000001" }),
+      }),
+      id,
+      { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
+    );
+    assert.equal(((await goodClaim.json()) as { outcome: string }).outcome, "claimed-sim");
+    const terminal = publicDropTestSnapshot(store.record!, NOW);
+    assert.deepEqual(terminal.reveal, { winningEntry: 3, salt: store.record!.salt });
+    assert.equal(
+      verifyDropTestCommitment(id, 3, store.record!.salt, terminal.commitment, terminal.rulesHash),
+      true,
+      "verify-button recomputation matches",
+    );
+    assert.equal(
+      verifyDropTestCommitment(id, 3, "tampered-salt-1234567890", terminal.commitment, terminal.rulesHash),
+      false,
+      "tampered salt mismatches",
+    );
+    assert.equal(
+      verifyDropTestCommitment(id, 4, store.record!.salt, terminal.commitment, terminal.rulesHash),
+      false,
+      "moved winner mismatches",
+    );
+  });
+
+  it("Stage A harness params are seed-token-only and bounded; defaults unchanged", async () => {
+    const noToken = await handleDropTestSeed(
+      request("/api/drop-test/seed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ winningEntry: 1, claimWindowMs: 900_000 }),
+      }),
+      { env: ENV, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+    );
+    assert.equal(noToken.status, 404, "harness seed without operator token refused");
+    for (const bad of [{ winningEntry: 0 }, { winningEntry: 51 }, { winningEntry: 2.5 }, { claimWindowMs: 1_000 }, { claimWindowMs: 3_600_000 }, { prize: 1 }]) {
+      const res = await handleDropTestSeed(
+        request("/api/drop-test/seed", {
+          method: "POST",
+          headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json" },
+          body: JSON.stringify(bad),
+        }),
+        { env: ENV, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+      );
+      assert.equal(res.status, 400, `bounded harness seed rejects ${JSON.stringify(bad)}`);
+    }
+    const plain = await seededStore(30);
+    assert.equal(plain.store.record?.harness, false);
+    assert.equal(plain.store.record?.claimWindowMs, 120_000, "default claim window unchanged");
+    assert.equal(plain.store.record?.winningEntry, 30);
+  });
+
+  it("claim Siteverify binds drop-test-claim action", async () => {
+    const config = dropTestConfig(ENV)!;
+    const entryTokenOnClaim = await verifyDropTestTurnstile(
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-claim-aaaaaaaa", action: "drop-test-claim", config },
+      async () => Response.json({ success: true, action: "drop-test-entry", hostname: "preview.example" }),
+    );
+    assert.equal(entryTokenOnClaim, false, "entry-action token cannot claim");
+    const claimToken = await verifyDropTestTurnstile(
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-claim-aaaaaaaa", action: "drop-test-claim", config },
+      async () => Response.json({ success: true, action: "drop-test-claim", hostname: "preview.example" }),
+    );
+    assert.equal(claimToken, true);
+  });
+
+  it("load: per-preset budget math and isolated Redis pair fail-closed", () => {
+    assert.equal(dropTestCommandBudget(50), 5_400);
+    assert.equal(dropTestCommandBudget(100), 10_800);
+    assert.equal(dropRedisCredentials({}), null);
+    assert.equal(dropRedisCredentials({ DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" }), "partial");
+    assert.equal(dropRedisCredentials({ DROP_TEST_REDIS_REST_API_TOKEN: "x" }), "partial");
+    assert.deepEqual(
+      dropRedisCredentials({ DROP_TEST_REDIS_REST_API_URL: "https://example.invalid", DROP_TEST_REDIS_REST_API_TOKEN: "x" }),
+      { url: "https://example.invalid", token: "x" },
+    );
+  });
+
+  it("load: partial isolated pair rate store is unavailable, never shared fallback", async () => {
+    for (const env of [
+      { DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" },
+      { DROP_TEST_REDIS_REST_API_TOKEN: "x" },
+    ]) {
+      const rate: RateStore = dropRateStore({ env });
+      assert.equal(rate.backend, "unavailable", "partial pair must not use shared wallet rate store");
+      const denied = await rate.consume(NOW, [{ key: "k", limit: 1, windowMs: 60_000 }]);
+      assert.equal(denied.ok, false);
+      assert.equal(denied.failedKey, "redis-unavailable");
+    }
+    // Seed surface fails closed 503 on a partial pair before any store read.
+    const seeded = await handleDropTestSeed(
+      request("/api/drop-test/seed", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+      { env: { ...ENV, DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" }, now: NOW },
+    );
+    assert.equal(seeded.status, 503);
   });
 });
