@@ -10,6 +10,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import {
   GIVEAWAY_AGGREGATE_CAP_LAMPORTS,
   GIVEAWAY_MAX_CONCURRENT_DROPS,
+  GIVEAWAY_MAX_PRIZE_LAMPORTS,
+  GIVEAWAY_MIN_PRIZE_LAMPORTS,
   canDecryptGiveaway,
   type GiveawayCustodyState,
 } from "@/lib/vela/giveaway-custody";
@@ -65,6 +67,9 @@ export function sealGiveawaySecret(
   secret: string,
   env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
 ): GiveawayEnvelope | null {
+  // Enabled flag gates the primitive itself, not just caller discipline:
+  // flag-off seals nothing even with a valid master key present (#410 M1).
+  if (!giveawayCustodyEnabled(env)) return null;
   const master = masterKey(env);
   if (!master || !dropId || !secret) return null;
   const dataKey = randomBytes(32);
@@ -93,6 +98,7 @@ export function revealGiveawaySecret(
   env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
 ): string | null {
   if (!canDecryptGiveaway(state)) return null;
+  if (!giveawayCustodyEnabled(env)) return null;
   const master = masterKey(env);
   if (!master) return null;
   try {
@@ -126,6 +132,10 @@ local dropId = ARGV[1]
 local prize = tonumber(ARGV[2])
 local aggregateCap = tonumber(ARGV[3])
 local maxDrops = tonumber(ARGV[4])
+local minPrize = tonumber(ARGV[5])
+local maxPrize = tonumber(ARGV[6])
+if type(dropId) ~= "string" or #dropId ~= 32 or string.match(dropId, "^[A-Za-z0-9_%-]+$") == nil then return {"invalid", 0, 0} end
+if prize == nil or prize < minPrize or prize > maxPrize then return {"invalid", 0, 0} end
 if redis.call("HEXISTS", KEYS[2], dropId) == 1 then return {"duplicate", 0, 0} end
 local drops = redis.call("HLEN", KEYS[2])
 local aggregate = tonumber(redis.call("GET", KEYS[1]) or "0")
@@ -150,20 +160,41 @@ export const GIVEAWAY_AGGREGATE_KEY = "giveaway:custody:aggregate-lamports";
 export const GIVEAWAY_DROPS_KEY = "giveaway:custody:drops";
 
 export type GiveawayReserveResult = {
-  outcome: "reserved" | "duplicate" | "aggregate-cap" | "too-many-drops";
+  outcome: "reserved" | "duplicate" | "aggregate-cap" | "too-many-drops" | "invalid";
   aggregateLamports: number;
   drops: number;
 };
+
+/** Real drop ids are 24 random bytes base64url: exactly 32 chars. */
+export function isGiveawayDropId(value: unknown): value is string {
+  return typeof value === "string" && /^[A-Za-z0-9_-]{32}$/.test(value);
+}
 
 export async function reserveGiveawayCustody(
   evalRedis: (script: string, keys: string[], args: (string | number)[]) => Promise<unknown>,
   dropId: string,
   prizeLamports: bigint,
 ): Promise<GiveawayReserveResult> {
+  // Validate bounds/id in TS before Redis and again in Lua (#410 M2): a
+  // negative or oversize prize must never create aggregate headroom.
+  if (
+    !isGiveawayDropId(dropId) ||
+    prizeLamports < GIVEAWAY_MIN_PRIZE_LAMPORTS ||
+    prizeLamports > GIVEAWAY_MAX_PRIZE_LAMPORTS
+  ) {
+    return { outcome: "invalid", aggregateLamports: 0, drops: 0 };
+  }
   const raw = await evalRedis(
     GIVEAWAY_RESERVE_LUA,
     [GIVEAWAY_AGGREGATE_KEY, GIVEAWAY_DROPS_KEY],
-    [dropId, Number(prizeLamports), Number(GIVEAWAY_AGGREGATE_CAP_LAMPORTS), GIVEAWAY_MAX_CONCURRENT_DROPS],
+    [
+      dropId,
+      Number(prizeLamports),
+      Number(GIVEAWAY_AGGREGATE_CAP_LAMPORTS),
+      GIVEAWAY_MAX_CONCURRENT_DROPS,
+      Number(GIVEAWAY_MIN_PRIZE_LAMPORTS),
+      Number(GIVEAWAY_MAX_PRIZE_LAMPORTS),
+    ],
   );
   const row = Array.isArray(raw) ? raw : [];
   return {
