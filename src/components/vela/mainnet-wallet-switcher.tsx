@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Check, ChevronDown, Lock, Plus } from "lucide-react";
 import { MAX_MAINNET_WALLETS, type MainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { onSessionChange, readActiveWallet, readWallets, securityState, switchWallet, type SecurityState } from "@/lib/vela/mainnet";
@@ -36,7 +36,25 @@ export function WalletSwitcher({
   onDone?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const telegram = useTelegramMode();
+  // The open list must not strand itself over the screen: an outside tap or
+  // Escape closes it (picking a wallet or Add already did).
+  useEffect(() => {
+    if (!open) return;
+    const onPointer = (event: PointerEvent) => {
+      if (rootRef.current && !rootRef.current.contains(event.target as Node)) setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
   const full = wallets.length >= MAX_MAINNET_WALLETS;
   // Before the one-password setup has run, a new wallet would have nothing to be sealed under.
   const addBlocked = !sec.keyring;
@@ -79,7 +97,7 @@ export function WalletSwitcher({
   }
   if (variant === "pill") {
     return (
-      <div className="relative w-full min-w-0" data-testid="wallet-switcher">
+      <div ref={rootRef} className="relative w-full min-w-0" data-testid="wallet-switcher">
         <button
           type="button"
           aria-expanded={open}
@@ -102,7 +120,7 @@ export function WalletSwitcher({
     );
   }
   return (
-    <div className="relative" data-testid="wallet-switcher">
+    <div ref={rootRef} className="relative" data-testid="wallet-switcher">
       <button
         type="button"
         aria-expanded={open}

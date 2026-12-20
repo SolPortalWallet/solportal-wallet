@@ -59,7 +59,7 @@ export function CoinbaseBuyPage() {
   }
 
   return (
-    <div>
+    <div className="buy-portal-bg">
       <PageBar title="Buy" />
       <div className="px-5 pt-4 pb-8">
         <div className="rounded-card border border-line bg-surface px-4 py-6 text-center">
