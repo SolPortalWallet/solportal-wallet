@@ -377,7 +377,16 @@ describe("drop-test pure rules", () => {
 describe("drop-test config and handlers", () => {
   it("flag-off, production and fake-Preview all refuse", () => {
     assert.equal(dropTestConfig({ ...ENV, DROP_TEST_ENABLED: "0" }), null);
-    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }), null, "production without exact giveaway host refuses");
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "app.solportalwallet.com"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "solportalwallet.com"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "giveaway.solportalwallet.com.evil.example"), null);
+    assert.equal(dropTestConfig({ ...ENV, VERCEL_ENV: "production", DROP_TEST_FAKE_TURNSTILE: "1" }, "giveaway.solportalwallet.com")?.fakeVerifier, false);
+    const giveaway = dropTestConfig({ ...ENV, VERCEL_ENV: "production" }, "giveaway.solportalwallet.com");
+    assert.equal(giveaway?.mode, "giveaway");
+    assert.equal(giveaway?.linkOrigin, "https://giveaway.solportalwallet.com");
+    assert.equal(dropTestConfig(ENV, "anything.example")?.mode, "preview");
+    assert.equal(dropTestConfig({ ...ENV, DROP_TEST_ENABLED: "0", VERCEL_ENV: "production" }, "giveaway.solportalwallet.com"), null, "kill switch flag-off refuses giveaway host");
     assert.equal(dropTestConfig({ ...ENV, RATE_STORE_FAIL_OPEN: "1" }), null);
     assert.equal(dropTestConfig({ ...ENV, DROP_TEST_FAKE_TURNSTILE: "1" })?.fakeVerifier, false, "fake verifier never arms Preview");
     assert.equal(dropTestConfig({ DROP_TEST_ENABLED: "1", DROP_TEST_FAKE_TURNSTILE: "1", DROP_TEST_SEED_TOKEN: ENV.DROP_TEST_SEED_TOKEN })?.fakeVerifier, true);
@@ -769,7 +778,43 @@ describe("drop-test config and handlers", () => {
     assert.doesNotMatch(page, /idempotencyKey: crypto\.randomUUID\(\)/);
     assert.doesNotMatch(page, /wallet connect|private key|recovery phrase/i);
     const ogRoute = readFileSync(new URL("../../routes/api/drop-test_.og.ts", import.meta.url), "utf8");
-    assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|request\.url/);
+    assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|params\.id/);
+    assert.match(ogRoute, /new URL\(request\.url\)\.hostname/, "OG host gate reads hostname only, never id/count");
+  });
+
+  it("hosting: crawler counter reads count zero; giveaway seed link pinned", async () => {
+    const { store, id } = await seededStore(50);
+    for (const ua of ["Twitterbot/1.0", "TelegramBot (like TwitterBot)", "facebookexternalhit/1.1"]) {
+      const res = await handleDropTestCounter(
+        request(`/api/drop-test/${id}/counter`, { headers: { "user-agent": ua } }),
+        id,
+        { env: ENV, now: NOW, store, rateStore: new MemoryRateStore() },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(((await res.json()) as { snapshot: { count: number } }).snapshot.count, 0);
+    }
+    assert.equal(store.record?.count, 0, "preview/crawler reads never count");
+    const prodStore = new FakeDropTestStore();
+    const seeded = await handleDropTestSeed(
+      new Request("https://giveaway.solportalwallet.com/api/drop-test/seed", {
+        method: "POST",
+        headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.20" },
+        body: "{}",
+      }),
+      { env: { ...ENV, VERCEL_ENV: "production" }, now: NOW, store: prodStore, rateStore: new MemoryRateStore() },
+    );
+    assert.equal(seeded.status, 201);
+    const body = (await seeded.json()) as { id: string; url: string };
+    assert.equal(body.url, `https://giveaway.solportalwallet.com/drop-test/${body.id}`);
+    const appHost = await handleDropTestSeed(
+      new Request("https://app.solportalwallet.com/api/drop-test/seed", {
+        method: "POST",
+        headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json", "x-vercel-forwarded-for": "203.0.113.21" },
+        body: "{}",
+      }),
+      { env: { ...ENV, VERCEL_ENV: "production" }, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+    );
+    assert.equal(appHost.status, 404, "wallet origin refuses in production even with seed token");
   });
 
   it("Stage A harness: deterministic winner 3, claim window bound, verify match/tamper", async () => {

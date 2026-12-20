@@ -124,6 +124,6 @@ test("document CSP: Turnstile allowance only when explicitly requested for the f
   }
   const server = readFileSync(new URL("../src/server.ts", import.meta.url), "utf8");
   assert.match(server, /drop-test/);
-  assert.match(server, /DROP_TEST_ENABLED/);
-  assert.match(server, /VERCEL_ENV === "preview"/);
+  assert.match(server, /dropTestMode\(process\.env, url\.hostname\)/);
+  assert.doesNotMatch(server, /VERCEL_ENV === "preview"/, "CSP uses shared dropTestMode predicate, not a partial env copy");
 });

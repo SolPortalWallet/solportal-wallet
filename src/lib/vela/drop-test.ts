@@ -27,6 +27,13 @@ export const DROP_TEST_COMMAND_BUDGET = 5_000;
 export const DROP_TEST_IP_COUNTED_LIMIT = 3;
 export const DROP_TEST_IP_ATTEMPT_LIMIT = 20;
 export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=1";
+export {
+  GIVEAWAY_HOST,
+  GIVEAWAY_ORIGIN,
+  DROP_TEST_PREVIEW_ALIAS_ORIGIN,
+  dropTestMode,
+  type DropTestMode,
+} from "./drop-test-host.ts";
 export const DROP_TEST_TITLE = "SolPortal Public Drop Fake Counter — Test Only, No Prize";
 export const DROP_TEST_DESCRIPTION =
   "Closed SolPortal fake-counter test only. No prize, no wallet connect, and no fee. One eligible entry opens it between 30 and 50 entries. Closed test.";
