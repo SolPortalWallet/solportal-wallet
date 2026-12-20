@@ -4,13 +4,15 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { CLAIM_OG_PATH, claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "./claim-design.ts";
+import { CLAIM_LINKS_OG_PATH, CLAIM_OG_PATH, claimCopyMessage, claimPresets, claimRowAge, claimTakeBackReminder } from "./claim-design.ts";
 
 const read = (rel: string) => readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
 const page = read("../../components/vela/claim-links-page.tsx");
 const view = read("../../components/vela/claim-view.tsx");
 const route = read("../../routes/claim.tsx");
 const ogRoute = read("../../routes/api/claim_.og.ts");
+const senderRoute = read("../../routes/claim-links.tsx");
+const senderOgRoute = read("../../routes/api/claim-links_.og.ts");
 const og = read("./claim-og.server.ts");
 
 test("presets are plain field values inside the existing checks", () => {
@@ -100,6 +102,13 @@ test("row age is a local reminder, never expiry or auto-return", () => {
 
 test("generic sealed-envelope preview takes no input and carries nothing personal", () => {
   assert.equal(CLAIM_OG_PATH, "/api/claim/og?v=4");
+  assert.equal(CLAIM_LINKS_OG_PATH, "/api/claim-links/og?v=1");
+  assert.match(senderRoute, /CLAIM_LINKS_OG_PATH/);
+  assert.ok(!/\bCLAIM_OG_PATH\b/.test(senderRoute), "sender preview is separate from receiver");
+  assert.match(route, /\bCLAIM_OG_PATH\b/);
+  assert.ok(!/searchParams|request\.url|headers/.test(senderOgRoute.replace(/\/\*[\s\S]*?\*\//g, "")), "sender preview request is never read");
+  assert.match(og, /export function claimLinksCardElement\(\): OgElement/);
+  assert.match(og, /CLAIM_LINKS_SOLOMON_DATA_URL/);
   assert.match(route, /og:image/);
   assert.match(route, /"1200"/);
   assert.match(route, /noindex/);
