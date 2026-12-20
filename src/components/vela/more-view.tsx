@@ -758,9 +758,9 @@ function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-play
   );
 }
 
-function SubPage({ title, children }: { title: string; children: ReactNode }) {
+function SubPage({ title, children, backdrop }: { title: string; children: ReactNode; backdrop?: boolean }) {
   return (
-    <div>
+    <div className={backdrop ? "buy-portal-bg" : undefined}>
       <PageBar title={title} />
       <div className="px-5 pt-4 pb-8">{children}</div>
     </div>
@@ -1127,7 +1127,7 @@ function BuyPage() {
   const { ready, network } = useWalletNetwork();
   const transak = useTransakTest();
   const coinbase = useCoinbaseStaging();
-  if (!ready) return <SubPage title="Buy">{null}</SubPage>;
+  if (!ready) return <SubPage title="Buy" backdrop>{null}</SubPage>;
   // Coinbase staging only: the server says enabled in Preview with its env set, never in production.
   if (network === "mainnet" && coinbase) return <CoinbaseBuyPage />;
   const mode = buyMode(network, MOONPAY_KEY, transak === true);
@@ -1138,7 +1138,7 @@ function BuyPage() {
 /** Mainnet: no approved card partner yet, so nothing opens and nothing is charged. */
 function BuyComingSoon() {
   return (
-    <SubPage title="Buy">
+    <SubPage title="Buy" backdrop>
       <div className="rounded-card border border-line bg-surface px-4 py-6 text-center">
         <IconTile icon={CreditCard} tone="emerald" size="lg" />
         <p className="mt-3 text-lg font-semibold">Buy coming soon</p>
@@ -1203,7 +1203,7 @@ function DevnetBuyPage({ mode }: { mode: BuyMode }) {
   }
 
   return (
-    <SubPage title="Buy">
+    <SubPage title="Buy" backdrop>
       <p className="text-sm text-pretty text-muted">
         On iOS the live purchase has to open outside the in-app purchase flow. Apple does not allow buying crypto with IAP.
       </p>
