@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { createFileRoute } from "@tanstack/react-router";
 import ClaimLinksPage from "@/components/vela/claim-links-page";
-import { CLAIM_OG_PATH } from "@/lib/vela/claim-design";
+import { CLAIM_LINKS_OG_PATH } from "@/lib/vela/claim-design";
 
 const SITE = "https://app.solportalwallet.com";
 const TITLE = "Send SOL by DM · SolPortal";
@@ -37,15 +37,15 @@ export const Route = createFileRoute("/claim-links")({
         { property: "og:title", content: title },
         { property: "og:description", content: description },
         { property: "og:url", content: `${SITE}/claim-links${isRequest ? "?v=4&request=1" : ""}` },
-        { property: "og:image", content: `${SITE}${CLAIM_OG_PATH}` },
+        { property: "og:image", content: `${SITE}${CLAIM_LINKS_OG_PATH}` },
         { property: "og:image:type", content: "image/png" },
         { property: "og:image:width", content: "1200" },
         { property: "og:image:height", content: "630" },
-        { property: "og:image:alt", content: "Seal SOL in a link. DM it to one person." },
+        { property: "og:image:alt", content: "Solomon the SolPortal mail carrier holding a black claim envelope beside the words Send SOL by DM." },
         { name: "twitter:card", content: "summary_large_image" },
         { name: "twitter:title", content: title },
         { name: "twitter:description", content: description },
-        { name: "twitter:image", content: `${SITE}${CLAIM_OG_PATH}` },
+        { name: "twitter:image", content: `${SITE}${CLAIM_LINKS_OG_PATH}` },
       ],
       links: [{ rel: "canonical", href: `${SITE}/claim-links` }],
     };

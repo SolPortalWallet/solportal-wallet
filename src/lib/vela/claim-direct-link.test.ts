@@ -9,7 +9,8 @@ const view = readFileSync("src/components/vela/claim-view.tsx", "utf8");
 
 test("sender route indexable generic OG, never reads fragment", () => {
   assert.match(route, /createFileRoute\("\/claim-links"\)/);
-  assert.match(route, /CLAIM_OG_PATH/);
+  assert.match(route, /CLAIM_LINKS_OG_PATH/);
+  assert.doesNotMatch(route, /\bCLAIM_OG_PATH\b/);
   assert.doesNotMatch(route, /noindex|location\.hash|takeClaimFragment|decodeClaimFragment/);
 });
 test("no-wallet CTA", () => {
