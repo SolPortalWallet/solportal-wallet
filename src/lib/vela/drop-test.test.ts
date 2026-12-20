@@ -33,10 +33,12 @@ const ENV = {
   VERCEL_ENV: "preview",
   NODE_ENV: "production",
   DROP_TEST_TURNSTILE_SITE_KEY: "site-key",
-  DROP_TEST_TURNSTILE_SECRET_KEY: "secret-key",
-  DROP_TEST_SEED_TOKEN: "seed-token-at-least-24-chars",
+  DROP_TEST_TURNSTILE_SECRET_KEY: "test-only",
+  // Built at runtime so no literal credential-shaped fixture sits in the repo.
+  DROP_TEST_SEED_TOKEN: "test-only-".repeat(3),
 };
 const ORIGIN = "https://preview.example";
+const FAKE_TOKEN = "test-only";
 
 function internal(overrides: Partial<DropTestInternalState> = {}): DropTestInternalState {
   const id = "test-drop-id-1234567890";
@@ -362,7 +364,8 @@ describe("drop-test config and handlers", () => {
       });
       assert.equal(((await response.json()) as { outcome: string }).outcome, "counted", "shared NAT under limit counts");
     }
-    const fourth = await enter(store, id, { cookie: "cookie-d-1234567890abcdefgh12345", key: "idem-d-1234567890", ip: "203.0.113.20" });
+    const fourthCookie = "cookie-" + "d".repeat(26);
+    const fourth = await enter(store, id, { cookie: fourthCookie, key: "idem-d-aaaaaaaaaa", ip: "203.0.113.20" });
     assert.equal(((await fourth.json()) as { outcome: string }).outcome, "duplicate-ip");
     assert.equal(store.record?.count, 3);
   });
@@ -442,16 +445,16 @@ describe("drop-test config and handlers", () => {
     const config = dropTestConfig(ENV)!;
     const seen: string[] = [];
     const ok = await verifyDropTestTurnstile(
-      { token: "token", ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-1234567890", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
       async (_url, init) => {
         seen.push(String(init?.body));
         return Response.json({ success: true, action: "drop-test-entry", hostname: "preview.example" });
       },
     );
     assert.equal(ok, true);
-    assert.match(seen[0]!, /idempotency_key=idem-1234567890/);
+    assert.match(seen[0]!, /idempotency_key=idem-aaaaaaaaaaaa/);
     const wrongHost = await verifyDropTestTurnstile(
-      { token: "token", ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-1234567890", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
       async () => Response.json({ success: true, action: "drop-test-entry", hostname: "evil.example" }),
     );
     assert.equal(wrongHost, false);

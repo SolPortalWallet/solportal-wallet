@@ -4,3 +4,8 @@
 #
 # Old preview login secret (src/lib/auth/preview.ts, removed from the tree). Rotate it, then keep this entry.
 b40af7c566b3242ecf39d4fa436aa6cb0a3f6471:src/lib/auth/preview.ts:generic-api-key:20
+# Public Drop fake-counter test fixtures (fake cookie value and the literal word for a Turnstile token in
+# src/lib/vela/drop-test.test.ts). Not secrets; the fixtures were rewritten so later commits scan clean.
+ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:365
+ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:445
+ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:454
