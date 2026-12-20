@@ -35,6 +35,22 @@ import {
 } from "@/lib/vela/drop-test";
 
 export const DROP_TEST_COOKIE = "sp_drop_test";
+/**
+ * Modeled Redis commands per surface, counted against the per-drop budget.
+ * Weights cover the actual Lua redis.call count on the worst path plus the
+ * pre-reads and rate-bucket eval, so the budget cannot undercount a flood.
+ */
+export const DROP_TEST_SNAPSHOT_WEIGHT = 12;
+export const DROP_TEST_ENTRY_WEIGHT = 32;
+export const DROP_TEST_CLAIM_WEIGHT = 16;
+/** Separate drop-test rate buckets, checked before any drop Redis read. */
+export const DROP_TEST_RATE_LIMITS = {
+  page: { ip: 30, global: 300 },
+  counter: { ip: 60, global: 600 },
+  entry: { ip: 30, global: 300 },
+  claim: { ip: 20, global: 120 },
+} as const;
+export type DropTestRateSurface = keyof typeof DROP_TEST_RATE_LIMITS;
 const REDIS_TIMEOUT_MS = 3_000;
 const BODY_MAX_BYTES = 4_096;
 const SIGNAL_TTL_MS = DROP_TEST_SIGNAL_TTL_SEC * 1000;
@@ -56,15 +72,15 @@ export type DropTestEntryResult = {
 };
 
 export type DropTestClaimResult = {
-  outcome: "claimed-sim" | "already-claimed-sim" | "not-winner" | "closed" | "not-found";
+  outcome: "claimed-sim" | "already-claimed-sim" | "not-winner" | "closed" | "not-found" | "paused-budget";
   state: DropTestState | "not-found";
   count: number;
 };
 
 export interface DropTestStore {
   seed(record: DropTestInternalState): Promise<boolean>;
-  snapshot(id: string, now: number): Promise<DropTestInternalState | null>;
-  salt(id: string): Promise<string | null>;
+  snapshot(id: string, now: number): Promise<DropTestInternalState | null | "paused-budget">;
+  ipSalt(id: string): Promise<string | null>;
   idempotent(id: string, key: string, cookieHash: string): Promise<DropTestEntryResult | null>;
   enter(args: { id: string; now: number; cookieHash: string; ipHash: string; idempotencyKey: string }): Promise<DropTestEntryResult>;
   claim(args: { id: string; now: number; cookieHash: string }): Promise<DropTestClaimResult>;
@@ -84,6 +100,10 @@ export type DropTestDeps = {
   store?: DropTestStore | null;
   verifier?: DropTestVerifier;
   rateStore?: RateStore;
+  /** Page-load request, for the rate bucket and dedupe-cookie issuance. */
+  request?: Request | null;
+  /** Receives the Set-Cookie value when page load issues the dedupe cookie. */
+  setCookieHeader?: (value: string) => void;
   randomBytes?: (n: number) => Uint8Array;
   randomWinningEntry?: () => number;
   fetch?: typeof fetch;
@@ -132,7 +152,7 @@ redis.call("HSET", KEYS[1],
   "id", ARGV[1], "state", ARGV[2], "count", ARGV[3],
   "winningEntry", ARGV[4], "salt", ARGV[5], "commitment", ARGV[6],
   "rulesHash", ARGV[7], "createdAt", ARGV[8], "expiresAt", ARGV[9],
-  "claimDeadline", ARGV[10], "winnerHash", ARGV[11])
+  "claimDeadline", ARGV[10], "winnerHash", ARGV[11], "ipSalt", ARGV[14])
 redis.call("PEXPIRE", KEYS[1], ARGV[12])
 redis.call("SET", KEYS[2], "0", "PX", ARGV[12])
 redis.call("LPUSH", KEYS[3], ARGV[13])
@@ -163,9 +183,14 @@ end
 export const DROP_TEST_SNAPSHOT_LUA = `
 ${TRANSITION_LUA}
 local now = tonumber(ARGV[1])
+local weight = tonumber(ARGV[2])
+local budgetLimit = tonumber(ARGV[3])
+if redis.call("EXISTS", KEYS[1]) == 0 then return {} end
+local budget = tonumber(redis.call("GET", KEYS[7]) or "0")
+if budget + weight > budgetLimit then return {"paused-budget"} end
 local state = transition(now)
 if not state then return {} end
-redis.call("INCRBY", KEYS[7], 1)
+redis.call("INCRBY", KEYS[7], weight)
 redis.call("PEXPIRE", KEYS[7], ${SIGNAL_TTL_MS})
 return redis.call("HGETALL", KEYS[1])
 `;
@@ -183,7 +208,7 @@ local ipAttemptLimit = tonumber(ARGV[8])
 local budgetLimit = tonumber(ARGV[9])
 local ttlMs = tonumber(ARGV[10])
 if redis.call("EXISTS", KEYS[1]) == 0 then return {"not-found", "not-found", 0, 0, 0, 0} end
-local budget = redis.call("INCRBY", KEYS[7], 8)
+local budget = redis.call("INCRBY", KEYS[7], tonumber(ARGV[11]))
 redis.call("PEXPIRE", KEYS[7], ttlMs)
 local prior = redis.call("HGET", KEYS[5], idemKey)
 if prior then
@@ -239,8 +264,15 @@ ${TRANSITION_LUA}
 local now = tonumber(ARGV[1])
 local cookieHash = ARGV[2]
 local ttlMs = tonumber(ARGV[3])
+local weight = tonumber(ARGV[4])
+local budgetLimit = tonumber(ARGV[5])
 if redis.call("EXISTS", KEYS[1]) == 0 then return {"not-found", "not-found", 0} end
-redis.call("INCRBY", KEYS[7], 2)
+local budget = tonumber(redis.call("GET", KEYS[7]) or "0")
+local count0 = tonumber(redis.call("HGET", KEYS[1], "count") or "0")
+if budget + weight > budgetLimit then
+  return {"paused-budget", redis.call("HGET", KEYS[1], "state"), count0}
+end
+redis.call("INCRBY", KEYS[7], weight)
 redis.call("PEXPIRE", KEYS[7], ttlMs)
 local state = transition(now)
 local count = tonumber(redis.call("HGET", KEYS[1], "count") or "0")
@@ -301,6 +333,7 @@ function parseInternal(raw: unknown): DropTestInternalState | null {
     rulesHash: fields.get("rulesHash") ?? "",
     winningEntry,
     salt: fields.get("salt") ?? "",
+    ipSalt: fields.get("ipSalt") ?? "",
     winnerHash: fields.get("winnerHash") || null,
   };
 }
@@ -341,22 +374,24 @@ export class RedisDropTestStore implements DropTestStore {
       record.winnerHash ?? "",
       SIGNAL_TTL_MS,
       `seed|${record.createdAt}`,
+      record.ipSalt,
     ]));
     return Number(raw) === 1;
   }
 
-  async snapshot(id: string, now: number): Promise<DropTestInternalState | null> {
+  async snapshot(id: string, now: number): Promise<DropTestInternalState | null | "paused-budget"> {
     const k = keys(id);
     const raw = await withTimeout(this.redis.eval(
       DROP_TEST_SNAPSHOT_LUA,
       [k.state, k.cookie, k.ipCount, k.ipAttempts, k.idem, k.audit, k.budget],
-      [now],
+      [now, DROP_TEST_SNAPSHOT_WEIGHT, DROP_TEST_COMMAND_BUDGET],
     ));
+    if (Array.isArray(raw) && raw[0] === "paused-budget") return "paused-budget";
     return parseInternal(raw);
   }
 
-  async salt(id: string): Promise<string | null> {
-    const raw = await withTimeout(this.redis.hget(keys(id).state, "salt"));
+  async ipSalt(id: string): Promise<string | null> {
+    const raw = await withTimeout(this.redis.hget(keys(id).state, "ipSalt"));
     return typeof raw === "string" && raw ? raw : null;
   }
 
@@ -394,6 +429,7 @@ export class RedisDropTestStore implements DropTestStore {
         DROP_TEST_IP_ATTEMPT_LIMIT,
         DROP_TEST_COMMAND_BUDGET,
         SIGNAL_TTL_MS,
+        DROP_TEST_ENTRY_WEIGHT,
       ],
     ));
     return parseEntryResult(raw);
@@ -404,7 +440,7 @@ export class RedisDropTestStore implements DropTestStore {
     const raw = await withTimeout(this.redis.eval(
       DROP_TEST_CLAIM_LUA,
       [k.state, k.cookie, k.ipCount, k.ipAttempts, k.idem, k.audit, k.budget],
-      [args.now, args.cookieHash, SIGNAL_TTL_MS],
+      [args.now, args.cookieHash, SIGNAL_TTL_MS, DROP_TEST_CLAIM_WEIGHT, DROP_TEST_COMMAND_BUDGET],
     ));
     const row = Array.isArray(raw) ? raw : [];
     return {
@@ -490,6 +526,30 @@ function setCookie(request: Request, value: string): string {
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
 
+/**
+ * Separate drop-test rate buckets (per-IP hashed + per-drop global), consumed
+ * BEFORE any drop Redis read, so counter query-busting, page floods, and
+ * invalid-token entry floods are bounded before they can burn shared quota.
+ * Returns a denial response, or null when the request may proceed.
+ */
+async function guardDropRate(
+  deps: DropTestDeps,
+  now: number,
+  surface: DropTestRateSurface,
+  id: string,
+  ip: string,
+): Promise<Response | null> {
+  const limits = DROP_TEST_RATE_LIMITS[surface];
+  const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
+    { key: `drop-test:rate:${surface}:ip:${hash(ip)}`, limit: limits.ip, windowMs: 60_000 },
+    { key: `drop-test:rate:${surface}:global:${id}`, limit: limits.global, windowMs: 60_000 },
+  ]);
+  if (rate.ok) return null;
+  return rate.failedKey === "redis-unavailable"
+    ? unavailable()
+    : json({ error: "rate-limited" }, 429, { "retry-after": String(rate.retryAfterSec) });
+}
+
 export async function verifyDropTestTurnstile(
   args: Parameters<DropTestVerifier>[0],
   fetchImpl: typeof fetch = fetch,
@@ -521,7 +581,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   if (!config) return notFound();
   const now = deps.now ?? Date.now();
   const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
-    { key: `drop-test:seed:${clientIp(request)}`, limit: 5, windowMs: 10 * 60_000 },
+    { key: `drop-test:seed:${hash(clientIp(request))}`, limit: 5, windowMs: 10 * 60_000 },
   ]);
   if (!rate.ok) {
     return rate.failedKey === "redis-unavailable"
@@ -536,6 +596,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   const bytes = deps.randomBytes ?? randomBytes;
   const id = Buffer.from(bytes(24)).toString("base64url");
   const salt = Buffer.from(bytes(24)).toString("base64url");
+  const ipSalt = Buffer.from(bytes(24)).toString("base64url");
   const winningEntry = deps.randomWinningEntry?.() ?? randomInt(DROP_TEST_RANGE_MIN, DROP_TEST_RANGE_MAX + 1);
   const rulesHash = dropTestRulesHash();
   const record: DropTestInternalState = {
@@ -553,6 +614,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
     rulesHash,
     winningEntry,
     salt,
+    ipSalt,
     winnerHash: null,
   };
   try {
@@ -564,14 +626,18 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
 }
 
 export async function handleDropTestCounter(request: Request, id: string, deps: DropTestDeps = {}): Promise<Response> {
-  void request;
   const config = dropTestConfig(deps.env ?? process.env);
   if (!config || !isDropTestId(id)) return notFound();
+  const now = deps.now ?? Date.now();
+  // Bucket before the snapshot read: a query-busted counter URL cannot
+  // bypass the edge cache into unbounded Redis reads.
+  const denied = await guardDropRate(deps, now, "counter", id, clientIp(request));
+  if (denied) return denied;
   const store = storeFor(deps);
   if (!store) return unavailable();
-  const now = deps.now ?? Date.now();
   try {
     const internal = await store.snapshot(id, now);
+    if (internal === "paused-budget") return json({ error: "paused-budget" }, 503);
     if (!internal) return notFound();
     return Response.json(
       { ok: true, snapshot: publicDropTestSnapshot(internal, now) },
@@ -600,9 +666,13 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
   if ((action !== "enter" && action !== "claim") || !isDropTestIdempotencyKey(idempotencyKey)) {
     return json({ error: "invalid-request" }, 400);
   }
+  const now = deps.now ?? Date.now();
+  // Bucket before idempotency/salt reads and Siteverify, so an invalid-token
+  // flood is bounded before it can burn Redis commands uncounted.
+  const denied = await guardDropRate(deps, now, action === "enter" ? "entry" : "claim", id, clientIp(request));
+  if (denied) return denied;
   const store = storeFor(deps);
   if (!store) return unavailable();
-  const now = deps.now ?? Date.now();
   const existingCookie = cookieValue(request);
   const bytes = deps.randomBytes ?? randomBytes;
   const cookie = existingCookie ?? Buffer.from(bytes(32)).toString("base64url");
@@ -614,6 +684,7 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
       if (!existingCookie) return json({ ok: true, outcome: "not-winner", state: "opened", count: 0 });
       const result = await store.claim({ id, now, cookieHash });
       if (result.outcome === "not-found") return notFound();
+      if (result.outcome === "paused-budget") return json({ ok: false, ...result }, 503);
       return json({ ok: true, ...result });
     }
 
@@ -621,8 +692,8 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
     if (replay) {
       return json({ ok: replay.outcome !== "idempotency-conflict", ...replay }, replay.outcome === "idempotency-conflict" ? 409 : 200);
     }
-    const salt = await store.salt(id);
-    if (!salt) return notFound();
+    const ipSalt = await store.ipSalt(id);
+    if (!ipSalt) return notFound();
     const ip = clientIp(request);
     const token = typeof body?.turnstileToken === "string" ? body.turnstileToken : "";
     const verifier = deps.verifier ?? ((args) => verifyDropTestTurnstile(args, deps.fetch ?? fetch));
@@ -634,7 +705,7 @@ export async function handleDropTestEntry(request: Request, id: string, deps: Dr
       config,
     });
     if (!verified) return json({ ok: false, outcome: "turnstile-failed" }, 403);
-    const ipHash = createHmac("sha256", salt).update(`drop-test-ip-v1|${ip}`).digest("hex");
+    const ipHash = createHmac("sha256", ipSalt).update(`drop-test-ip-v1|${ip}`).digest("hex");
     const result = await store.enter({ id, now, cookieHash, ipHash, idempotencyKey });
     if (result.outcome === "not-found") return notFound();
     const status =
@@ -657,11 +728,26 @@ export async function getDropTestPageData(
   if (!config || !isDropTestId(id)) {
     return { enabled: false, siteKey: null, fakeVerifier: false, snapshot: null, error: null };
   }
+  const now = deps.now ?? Date.now();
+  const request = deps.request ?? null;
+  const denied = await guardDropRate(deps, now, "page", id, request ? clientIp(request) : "unknown");
+  if (denied) {
+    return { enabled: true, siteKey: config.siteKey, fakeVerifier: config.fakeVerifier, snapshot: null, error: "rate-limited" };
+  }
+  // Issue the dedupe cookie on page load (counts nothing), so the first tap
+  // already carries a stable identity and a lost winner response cannot
+  // strand the claim cookie.
+  if (request && deps.setCookieHeader && !cookieValue(request)) {
+    const bytes = deps.randomBytes ?? randomBytes;
+    deps.setCookieHeader(setCookie(request, Buffer.from(bytes(32)).toString("base64url")));
+  }
   const store = storeFor(deps);
   if (!store) return { enabled: true, siteKey: config.siteKey, fakeVerifier: config.fakeVerifier, snapshot: null, error: "store-unavailable" };
-  const now = deps.now ?? Date.now();
   try {
     const internal = await store.snapshot(id, now);
+    if (internal === "paused-budget") {
+      return { enabled: true, siteKey: config.siteKey, fakeVerifier: config.fakeVerifier, snapshot: null, error: "paused-budget" };
+    }
     return {
       enabled: true,
       siteKey: config.siteKey,

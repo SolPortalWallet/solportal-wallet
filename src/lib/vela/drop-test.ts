@@ -49,6 +49,8 @@ export type DropTestSnapshot = {
 export type DropTestInternalState = Omit<DropTestSnapshot, "reveal"> & {
   winningEntry: number;
   salt: string;
+  /** IP-HMAC key. Separate from the commitment salt and never revealed. */
+  ipSalt: string;
   winnerHash: string | null;
 };
 
@@ -163,7 +165,7 @@ export function decideDropTestEntry(input: DropTestEntryDecisionInput): {
   const state = deriveDropTestState(input.state, input.now, input.expiresAt, input.claimDeadline);
   if (state === "expired") return { outcome: "closed-expired", state, count: input.count, ordinal: null };
   if (state !== "open") return { outcome: "closed-opened", state, count: input.count, ordinal: null };
-  if (input.commandBudgetUsed >= DROP_TEST_COMMAND_BUDGET) {
+  if (input.commandBudgetUsed > DROP_TEST_COMMAND_BUDGET) {
     return { outcome: "paused-budget", state, count: input.count, ordinal: null };
   }
   if (input.ipAttempts >= DROP_TEST_IP_ATTEMPT_LIMIT) {

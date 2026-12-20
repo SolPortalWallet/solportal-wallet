@@ -24,7 +24,17 @@ const getPageData = createServerFn({ method: "GET" })
   .validator((input: { id: string }) => ({ id: typeof input?.id === "string" ? input.id : "" }))
   .handler(async ({ data }): Promise<PageData> => {
     const { getDropTestPageData } = await import("@/lib/vela/drop-test.server");
-    return getDropTestPageData(data.id);
+    const { getRequest, setResponseHeader } = await import("@tanstack/react-start/server");
+    let request: Request | null = null;
+    try {
+      request = getRequest() ?? null;
+    } catch {
+      request = null;
+    }
+    return getDropTestPageData(data.id, {
+      request,
+      setCookieHeader: (value) => setResponseHeader("set-cookie", value),
+    });
   });
 
 export const Route = createFileRoute("/drop-test/$id")({
@@ -87,6 +97,36 @@ function DropTestRoute() {
   const [token, setToken] = useState<string | null>(initial.fakeVerifier ? "fake-pass" : null);
   const widgetRef = useRef<HTMLDivElement | null>(null);
   const widgetIdRef = useRef<string | null>(null);
+  const inFlightRef = useRef(false);
+
+  // One idempotency key per attempt, persisted until a terminal outcome, so
+  // a double-tap or a retry after a lost response replays instead of
+  // counting twice.
+  const attemptKey = useCallback(
+    (action: "enter" | "claim"): string => {
+      const storageKey = `sp-drop-test:${id}:${action}`;
+      try {
+        const existing = window.sessionStorage.getItem(storageKey);
+        if (existing) return existing;
+        const fresh = crypto.randomUUID();
+        window.sessionStorage.setItem(storageKey, fresh);
+        return fresh;
+      } catch {
+        return crypto.randomUUID();
+      }
+    },
+    [id],
+  );
+  const clearAttemptKey = useCallback(
+    (action: "enter" | "claim") => {
+      try {
+        window.sessionStorage.removeItem(`sp-drop-test:${id}:${action}`);
+      } catch {
+        // Storage-partitioned webview: the page-load cookie still dedupes.
+      }
+    },
+    [id],
+  );
 
   const refresh = useCallback(async () => {
     if (!initial.enabled) return;
@@ -162,6 +202,8 @@ function DropTestRoute() {
 
   const post = useCallback(
     async (action: "enter" | "claim") => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
       setPhase("entering");
       setMessage(null);
       try {
@@ -170,7 +212,7 @@ function DropTestRoute() {
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({
             action,
-            idempotencyKey: crypto.randomUUID(),
+            idempotencyKey: attemptKey(action),
             turnstileToken: token ?? "",
           }),
         });
@@ -181,6 +223,17 @@ function DropTestRoute() {
           winner?: boolean;
         } | null;
         const outcome = body?.outcome ?? "error";
+        const terminal = [
+          "winner",
+          "counted",
+          "duplicate-cookie",
+          "duplicate-ip",
+          "claimed-sim",
+          "already-claimed-sim",
+          "not-winner",
+          "cap-reached",
+        ].includes(outcome) || outcome.startsWith("closed");
+        if (terminal) clearAttemptKey(action);
         if (outcome === "winner") {
           setPhase("winner");
           setMessage(`You opened the fake envelope at entry ${body?.ordinal ?? body?.count}. Fake-claim before the short window ends.`);
@@ -216,6 +269,7 @@ function DropTestRoute() {
         setPhase("error");
         setMessage("Entry was not counted. Check your connection and try again.");
       } finally {
+        inFlightRef.current = false;
         if (!initial.fakeVerifier) {
           setToken(null);
           if (widgetIdRef.current) window.turnstile?.reset(widgetIdRef.current);
@@ -223,7 +277,7 @@ function DropTestRoute() {
         void refresh();
       }
     },
-    [id, initial.fakeVerifier, refresh, token],
+    [attemptKey, clearAttemptKey, id, initial.fakeVerifier, refresh, token],
   );
 
   return (
