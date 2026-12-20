@@ -138,19 +138,3 @@ export function useCopy(): {
   return { copy, copyLater, fallbackUi };
 }
 
-/** A wallet address as selectable text with its own Copy button. */
-export function AddressCopyRow({ label, address, onCopy }: { label: string; address: string; onCopy: () => void }) {
-  return (
-    <div className="mt-3 rounded-control border border-line bg-bg px-3 py-2" data-testid="devnet-address">
-      <p className="text-[11px] text-muted">{label}</p>
-      <div className="mt-1 flex items-center gap-2">
-        <span className="min-w-0 flex-1 font-mono text-xs break-all select-all" style={{ WebkitUserSelect: "all", userSelect: "all" }}>
-          {address}
-        </span>
-        <button type="button" aria-label="Copy address" className="flex h-8 shrink-0 items-center gap-1 rounded-full border border-line px-3 text-xs" onClick={onCopy}>
-          <Copy className="size-3.5" aria-hidden /> Copy
-        </button>
-      </div>
-    </div>
-  );
-}

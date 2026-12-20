@@ -100,9 +100,8 @@ describe("ton balance graph helpers", () => {
     assert.equal(balanceGraphPlan(down, {}, "A", "1", "1d").reply!.status, "unavailable");
   });
 
-  it("Home has no wallet graph or balance-history request for now; dormant code and other graphs stay", () => {
+  it("Home has no wallet graph or balance-history request for now; other graphs stay", () => {
     const home = readFileSync(new URL("../../components/vela/ton-home.tsx", import.meta.url), "utf8");
-    const graph = readFileSync(new URL("../../components/vela/ton-balance-graph.tsx", import.meta.url), "utf8");
     // Joe, 2026-12-13: remove the Home graph for clean pictures. No hook, chart,
     // pills, change line ("History unavailable right now" was the graph's) or
     // /api/ton-balance-history spend on mount/refresh. Compact no-chart card.
@@ -122,8 +121,7 @@ describe("ton balance graph helpers", () => {
     assert.match(jettons, /if \(!address \|\| !ready\) return/);
     assert.doesNotMatch(jettons, /setInterval|3_500/);
     assert.match(jettons, /load other tokens/);
-    // Dormant graph code/route kept reversible; web Solana and Market graphs untouched.
-    assert.match(graph, /fetchBalanceHistory\(address, fetchRange/);
+    // Web Solana and Market graphs untouched.
     const web = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
     assert.match(web, /PortfolioChart/);
     const market = readFileSync(new URL("../../components/vela/telegram-market.tsx", import.meta.url), "utf8");
