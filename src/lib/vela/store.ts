@@ -88,7 +88,8 @@ export type MoreRoute =
   | "invite"
   | "assets"
   | "solana-market"
-  | "ton-contacts";
+  | "ton-contacts"
+  | "tg-claim-gram";
 /** Where closing the cross-chain panel goes back to, when it was not opened from the Solana wallet itself. */
 export type XchainReturn = "ton-home" | "assets" | "market";
 

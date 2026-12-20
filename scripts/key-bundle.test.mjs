@@ -77,6 +77,8 @@ const KEY_HELPERS = new Set([
   "src/lib/vela/priority-fee.ts",
   // Audit B-M2: import-free pinned USDT master/code + local jetton-wallet derivation.
   "src/lib/vela/ton-usdt-wallet.ts",
+  // Import-free TON address codec + claim pins (fee wallet, testnet sender subwallet) read by the claim funding signer.
+  "src/lib/vela/ton-address-codec.ts",
   // Import-free SIMD-0437 rent fallback constants used by mainnet-core.ts.
   "src/lib/vela/rent.ts",
   // Security doors: the shared Terms ack (version import only), used by mainnet-core.ts.

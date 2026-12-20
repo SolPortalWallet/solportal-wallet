@@ -6,6 +6,7 @@ import { lazyWithReload } from "@/lib/vela/chunk-reload";
 const DevnetPage = lazyWithReload(() => import("@/components/vela/devnet-page"));
 const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"));
 const TonContactsPage = lazyWithReload(() => import("@/components/vela/ton-contacts"));
+const TonClaimGramPage = lazyWithReload(() => import("@/components/vela/ton-claim-gram-page"));
 const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-links-page"));
 // Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
@@ -126,6 +127,7 @@ export function MoreView() {
   if (more === "assets") return <TelegramAssetsPage />;
   if (more === "solana-market") return <TelegramSolanaMarketPage />;
   if (more === "ton-contacts") return <Suspense fallback={<PageBar title="TON contacts" />}><TonContactsPage /></Suspense>;
+  if (more === "tg-claim-gram") return <Suspense fallback={<PageBar title="Claim GRAM" />}><TonClaimGramPage /></Suspense>;
 
   // Until the mainnet module has read the vault, the network reads "sandbox": don't flash a Playground prompt.
   if (!ready && isPlaygroundOnlyRoute(more, "sandbox")) return <PageBar title={PLAYGROUND_TITLES[more] ?? ""} />;
@@ -273,6 +275,7 @@ function MoreRoot() {
               {show.jettonCheck ? <TonToolCard art="jetton-check-card.svg" icon={ShieldCheck} title="Jetton Check" subtitle="Check a TON token before you trust it" onClick={() => window.location.assign("/jetton-check")} /> : null}
               {show.tonNfts ? <TonToolCard art="ton-collectibles-card.svg" icon={Images} title="TON Collectibles" subtitle="Your NFTs, or check one gift" onClick={() => openTonPage("/ton-nfts")} /> : null}
               {show.tonContacts ? <TonToolCard art="ton-contacts-card.svg" icon={BookUser} title="TON contacts" subtitle="Saved names, only on this device" onClick={() => setMore("ton-contacts")} /> : null}
+              {show.tonClaimGram ? <TonToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim GRAM" subtitle="Seal testnet GRAM in a link — DM it" onClick={() => setMore("tg-claim-gram")} /> : null}
             </div>
           </section>
         ) : null}
@@ -535,8 +538,8 @@ function SolanaToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick, wid
 /** One full-card engraved TON destination in Telegram More (Joe-approved scenes, 2026-12-13).
  * The picture is decoration only: same title, copy and tap with or without it, a fixed
  * aspect ratio so nothing shifts, and the plain gold icon if the art cannot load. */
-function TonToolCard({ art, icon: Icon, title, subtitle, onClick }: { art: string; icon: IconType; title: string; subtitle: string; onClick: () => void }) {
-  const src = `/more-art/${art}`;
+function TonToolCard({ art, artSrc, icon: Icon, title, subtitle, onClick }: { art?: string; artSrc?: string; icon: IconType; title: string; subtitle: string; onClick: () => void }) {
+  const src = artSrc ?? `/more-art/${art}`;
   const image = useRetryingImage(src);
   return (
     <button

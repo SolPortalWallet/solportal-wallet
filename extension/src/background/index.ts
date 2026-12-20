@@ -48,7 +48,7 @@ import { checkMessageToSign } from "../shared/tx-risk.ts";
 import { PRICES_ORIGIN, pricesFetcher, valueSummaries } from "../shared/token-value.ts";
 import { blocklistDownloader, checkDomainRisk, domainBlockMessage, domainBlocksOnMainnet, localBlocklistRisk, pickBlocklist, type DomainRisk } from "../shared/domain-risk.ts";
 import { BLOCKLIST_SNAPSHOT } from "../shared/blocklist-snapshot.ts";
-import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, ApprovalClaims, approvalExpired } from "../shared/approval-lifecycle.ts";
+import { APPROVAL_ALREADY_DECIDED_MESSAGE, APPROVAL_EXPIRED_MESSAGE, APPROVAL_TOO_MANY_MESSAGE, ApprovalClaims, approvalExpired, pendingAdmission } from "../shared/approval-lifecycle.ts";
 import {
   assertSitePriority,
   batchCap,
@@ -276,6 +276,10 @@ async function openApproval(p: Pending): Promise<void> {
   }
 }
 
+/** One admission at a time (same queue shape as unlock/vault mutations). */
+const queueApprovalAdmission = createPasswordAttemptQueue();
+let approvalAdmissionDepth = 0;
+
 async function handleDappRequest(
   requestId: string,
   params: DappParams,
@@ -305,17 +309,52 @@ async function handleDappRequest(
     return { done: true, ok: false, error: ERR.UNAUTHORIZED };
   }
 
-  await openApproval({
-    id: crypto.randomUUID(),
-    requestId,
-    tabId: sender.tab.id,
-    frameId: sender.frameId ?? 0,
-    origin,
-    params,
-    network,
-    createdAt: Date.now(),
+  // Approval-spam admission, serialized: list -> sweep -> admit -> open is one
+  // queue slot, so concurrent requests cannot both pass the caps. Refused
+  // requests answer at once; the site never hangs.
+  if (approvalAdmissionDepth >= 10)
+    return { done: true as const, ok: false, error: { code: ERR.USER_REJECTED.code, message: APPROVAL_TOO_MANY_MESSAGE } };
+  approvalAdmissionDepth += 1;
+  return queueApprovalAdmission(async () => {
+    const all = await chrome.storage.session.get(null);
+    // Shape-valid pendings only: one malformed entry (shape drift across an
+    // extension update) must not throw every admission shut.
+    const pendings = Object.entries(all)
+      .filter(([key]) => key.startsWith("pending:"))
+      .map(([, value]) => value as Pending)
+      .filter(
+        (q) =>
+          q && typeof q.id === "string" && typeof q.origin === "string" && typeof q.tabId === "number" &&
+          q.params && typeof q.params.method === "string",
+      );
+    const fingerprint = (q: DappParams) => JSON.stringify(q);
+    const verdict = pendingAdmission(
+      pendings.map((q) => ({ id: q.id, origin: q.origin, tabId: q.tabId, fingerprint: fingerprint(q.params), createdAt: q.createdAt, claimed: q.claimed })),
+      { origin, tabId: sender.tab!.id!, fingerprint: fingerprint(params) },
+    );
+    for (const id of verdict.sweepIds) {
+      // Re-read before rejecting: a decision claimed in the meantime wins.
+      const stale = await getPending(id);
+      if (!stale || stale.claimed) continue;
+      await reject(stale, EXPIRED);
+      if (stale.windowId !== undefined) void chrome.windows.remove(stale.windowId).catch(() => {});
+    }
+    if (!verdict.admit)
+      return { done: true as const, ok: false, error: { code: ERR.USER_REJECTED.code, message: APPROVAL_TOO_MANY_MESSAGE } };
+    await openApproval({
+      id: crypto.randomUUID(),
+      requestId,
+      tabId: sender.tab!.id!,
+      frameId: sender.frameId ?? 0,
+      origin,
+      params,
+      network,
+      createdAt: Date.now(),
+    });
+    return { done: false as const };
+  }).finally(() => {
+    approvalAdmissionDepth -= 1;
   });
-  return { done: false };
 }
 
 async function getPending(id: string): Promise<Pending | null> {

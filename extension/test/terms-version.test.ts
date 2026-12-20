@@ -6,7 +6,7 @@ import { MAINNET_TERMS_REFUSAL, TERMS_VERSION, mainnetTermsPrompt, mainnetTermsR
 const read = (p: string) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 
 test("Terms bump: existing mainnet and new users prompt, accepted current does not loop, devnet decline is free", () => {
-  assert.equal(TERMS_VERSION, "2026-12-18.1");
+  assert.equal(TERMS_VERSION, "2026-12-18.3");
   // Background/web collapse old, missing, corrupt and wrong-type acks to false before this rule.
   assert.equal(mainnetTermsPrompt("mainnet", false), true);
   assert.equal(mainnetTermsPrompt("mainnet", true), false);

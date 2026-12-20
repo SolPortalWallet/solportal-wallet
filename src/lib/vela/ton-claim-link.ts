@@ -1,9 +1,8 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Telegram GRAM claim links, slices 0+1: pure policy + crypto core only. NOT wired into any
- * UI, route, store or broadcast path yet, and mainnet is refused in code unless a caller
- * passes mainnetEnabled (nothing does). Testnet-first: sender/receiver UI and a phone
- * testnet proof come before any mainnet flag exists. GRAM only — no USDC/USDT in v1
+ * Telegram GRAM claim links: policy + crypto core. Mainnet is refused in
+ * code unless a caller passes mainnetEnabled — only the reviewed mainnet
+ * sender/receiver paths do, explicitly, per network. GRAM only — no USDC/USDT in v1
  * (there is no native USDC on TON; USDT is a later slice).
  *
  * Same bearer model as Solana claim links (claim-link.ts): the sender's device makes a
@@ -22,50 +21,62 @@
  *
  * Money rules mirror Solana exactly: 0.5% fee on top (ceil), receiver gets the full
  * amount, fee kept on take-back, referral partner earns half the fee (floor) from a
- * code-pinned TON partner map that ships EMPTY/inert. The TON fee wallet is not pinned
- * yet (Joe confirms it in a later reviewed PR), so building funding legs refuses until
- * it is — never invented, never a Solana address reused on TON.
+ * code-pinned TON partner map that ships EMPTY/inert. The TON fee wallet is pinned
+ * per network in ton-address-codec.ts (Joe-confirmed 2026-12-18, same raw account
+ * both forms) — never a Solana address reused on TON.
  *
- * Cap: at most TON_CLAIM_CAP_GRAM (25 GRAM) PLACED per link including the fee reserve
+ * Cap: at most TON_CLAIM_CAP_GRAM (10 GRAM) PLACED per link including the fee reserve
  * that pays the claim's deploy+sweep network fee. The cap is a creation rule, not a
  * recovery rule: GRAM someone later tops a link up with still sweeps in full.
  *
  * Claim = deploy + sweep in one external message: StateInit (when uninitialized) plus a
- * signed v4 body whose single internal message uses send mode 128+32 (carry all remaining
- * balance + destroy the account), bounce=false. valid_until is short (<=180s): after a
- * destroy the account seqno resets to 0, so a withheld signed sweep must die fast or it
- * could replay against a later top-up. Claim vs take-back race: first landed wins;
- * callers must never blindly resend an ambiguous broadcast.
+ * signed v4 body whose single internal message uses send mode 128 (carry all remaining
+ * balance), bounce=false — deliberately WITHOUT +32 destroy. Destroying resets seqno
+ * to 0, so the public signed sweep could replay inside its valid_until window against
+ * a refund/top-up of the same address; leaving the account active at seqno+1 makes the
+ * old sweep fail seqno forever. valid_until stays short (<=180s) as a second wall.
+ * Claim vs take-back race: first landed wins; callers must never blindly resend an
+ * ambiguous broadcast.
  */
 import { Buffer } from "buffer";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { V4R2_CODE_BOC, tonV4R2AccountId } from "./ton-v4r2.ts";
 import {
+  TON_CLAIM_FEE_BPS,
+  TON_CLAIM_FEE_RESERVE_NANO,
+  TON_CLAIM_MIN_AMOUNT_NANO,
+  checkTonClaimRecipient,
+  decodeTonClaimFragment,
+  seedToBase64Url,
+  TON_CLAIM_FEE_WALLETS,
   TON_CLAIM_SUBWALLET,
+  tonClaimFeeWallet,
   parseTonFriendlyAddress,
   sameTonAccount,
   tonAccountRawKey,
   tonAddressCrc16,
   tonFriendlyAddress,
   type TonClaimNetwork,
+  type TonClaimRecipient,
+  type TonClaimSecret,
 } from "./ton-address-codec.ts";
 
-export { TON_CLAIM_SUBWALLET, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export { TON_CLAIM_FEE_BPS, TON_CLAIM_FEE_RESERVE_NANO, TON_CLAIM_MIN_AMOUNT_NANO, TON_CLAIM_SUBWALLET, checkTonClaimRecipient, decodeTonClaimFragment, parseTonFriendlyAddress, sameTonAccount, tonAccountRawKey };
+export type { TonClaimRecipient, TonClaimSecret } from "./ton-address-codec.ts";
 export type { TonClaimNetwork, TonFriendlyAddress } from "./ton-address-codec.ts";
 
 export const TON_CLAIM_ORIGIN = "https://app.solportalwallet.com";
-export const TON_CLAIM_CAP_GRAM = 25;
+export const TON_CLAIM_CAP_GRAM = 10;
 export const TON_CLAIM_CAP_NANO = BigInt(TON_CLAIM_CAP_GRAM) * 1_000_000_000n;
-export const TON_CLAIM_PRESETS_GRAM = [1, 5, 10, 20] as const;
+export const TON_CLAIM_PRESETS_GRAM = [0.1, 1, 5, 9] as const;
 /** Extra GRAM inside every link so the claim's deploy+sweep pays its own network fee. */
-export const TON_CLAIM_FEE_RESERVE_NANO = 50_000_000n; // 0.05 GRAM; live testnet measurement still Joe-gated (slice 2 verdict only)
 /** Largest amount a link can carry: the placed cap includes the reserve. */
 export const TON_CLAIM_MAX_AMOUNT_NANO = TON_CLAIM_CAP_NANO - TON_CLAIM_FEE_RESERVE_NANO;
-/** Smallest link amount: below this the 0.05 reserve dwarfs the gift and dust links confuse. */
-export const TON_CLAIM_MIN_AMOUNT_NANO = 100_000_000n; // 0.1 GRAM
 export const OVER_TON_CLAIM_CAP_MESSAGE = `Over the beta limit for claim links (${TON_CLAIM_CAP_GRAM} GRAM per link).`;
 export const TON_CLAIM_TESTNET_ONLY_MESSAGE = "GRAM claim links are testnet-only for now.";
-/** A signed sweep must expire within this window (replay-after-destroy guard). */
+/** Carry-all-balance WITHOUT destroy: account stays active, seqno advanced, old sweep cannot replay. */
+export const TON_CLAIM_SWEEP_MODE = 128;
+/** A signed sweep must expire within this window (second replay wall; seqno advance is the first). */
 export const TON_CLAIM_VALID_UNTIL_MAX_SECONDS = 180;
 
 
@@ -82,8 +93,6 @@ export function assertTonClaimNetworkAllowed(network: TonClaimNetwork, mainnetEn
 
 const NET_LETTER: Record<TonClaimNetwork, string> = { mainnet: "m", testnet: "t" };
 
-export type TonClaimSecret = { network: TonClaimNetwork; seed: Uint8Array };
-
 /** New random 32-byte one-time seed (Web Crypto). */
 export function newTonClaimSeed(): Uint8Array {
   const seed = new Uint8Array(32);
@@ -91,35 +100,11 @@ export function newTonClaimSeed(): Uint8Array {
   return seed;
 }
 
-function seedToBase64Url(seed: Uint8Array): string {
-  let bin = "";
-  for (const b of seed) bin += String.fromCharCode(b);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 /** Fragment payload, "t1" + network letter + base64url(seed). Refuses mainnet unless enabled. */
 export function encodeTonClaimFragment(secret: TonClaimSecret, mainnetEnabled = false): string {
   assertTonClaimNetworkAllowed(secret.network, mainnetEnabled);
   if (secret.seed.length !== 32) throw new Error("Claim seed must be 32 bytes.");
   return `t1${NET_LETTER[secret.network]}${seedToBase64Url(secret.seed)}`;
-}
-
-/** Parses a fragment payload (with or without "#"). Null for anything malformed or non-canonical. */
-export function decodeTonClaimFragment(fragment: string | null | undefined): TonClaimSecret | null {
-  if (typeof fragment !== "string") return null;
-  const f = fragment.trim().replace(/^#/, "");
-  const m = /^t1([mt])([A-Za-z0-9_-]{43})$/.exec(f);
-  if (!m) return null;
-  let seed: Uint8Array;
-  try {
-    const bin = atob(m[2]!.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 32) return null;
-    seed = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return null;
-  }
-  if (seedToBase64Url(seed) !== m[2]) return null; // canonical form only (trailing-bit malleability refused)
-  return { network: m[1] === "m" ? "mainnet" : "testnet", seed };
 }
 
 /** Full link. The secret goes ONLY in the fragment — never a query, never Telegram startapp. */
@@ -148,9 +133,6 @@ export function takeTonClaimFragment(url: string): { secret: TonClaimSecret; scr
 
 /* ---------------- fee + referral split (pinned, inert until Joe pins) ---------------- */
 
-/** SolPortal fee on a GRAM claim link: 0.5% on top, same token. Receiver gets the full amount. */
-export const TON_CLAIM_FEE_BPS = 50;
-
 /** Exact fee in nanotons, rounded up so it never rounds short. */
 export function tonClaimFeeNano(amountNano: bigint): bigint {
   if (amountNano <= 0n) return 0n;
@@ -158,11 +140,12 @@ export function tonClaimFeeNano(amountNano: bigint): bigint {
 }
 
 /**
- * Code-pinned TON fee wallet. NOT pinned yet: Joe confirms his TON fee address in a small
- * reviewed PR before any funding leg can be built. Until then legs refuse (fail closed) —
- * never invent one and never reuse the Solana fee wallet on TON.
+ * Code-pinned TON fee wallet, per-network forms of one raw account
+ * (ton-address-codec.ts). Re-exported for callers; selection is always by
+ * network via tonClaimFeeWallet — a single mainnet string would fail the
+ * testnet network-flag check on every seal.
  */
-export const TON_CLAIM_FEE_WALLET: string | null = null;
+export { TON_CLAIM_FEE_WALLETS, tonClaimFeeWallet };
 
 /**
  * ref code -> partner TON wallet, code-pinned like partner-wallets.ts (Solana). Ships
@@ -191,7 +174,7 @@ export function pinnedTonClaimPartnerWallet(
   ref: string | null | undefined,
   network: TonClaimNetwork,
   map: Readonly<Record<string, string>> = TON_CLAIM_PARTNER_WALLETS,
-  feeWallet: string | null = TON_CLAIM_FEE_WALLET,
+  feeWallet: string | null = tonClaimFeeWallet(network),
 ): string | null {
   const code = parseTonRefCode(ref);
   if (!code || !Object.hasOwn(map, code)) return null;
@@ -230,7 +213,7 @@ export function tonClaimPartnerShareNano(feeNano: bigint): bigint {
 export function resolveTonClaimPartnerSplit(
   input: { ref: string | null | undefined; from: string | null; feeNano: bigint; network: TonClaimNetwork },
   map: Readonly<Record<string, string>> = TON_CLAIM_PARTNER_WALLETS,
-  feeWallet: string | null = TON_CLAIM_FEE_WALLET,
+  feeWallet: string | null = tonClaimFeeWallet(input.network),
 ): TonClaimPartnerSplit | null {
   const code = parseTonRefCode(input.ref);
   if (!code) return null;
@@ -284,7 +267,7 @@ export type TonClaimFundingOptions = {
 
 /**
  * Funding plan for one link. Refuses mainnet (unless enabled), zero/negative amounts and
- * anything whose amount + reserve would place over the 25 GRAM cap.
+ * anything whose amount + reserve would place over the 10 GRAM cap.
  */
 export function planTonClaimFunding(
   seed: Uint8Array,
@@ -311,7 +294,7 @@ export function planTonClaimFunding(
     partner: resolveTonClaimPartnerSplit(
       { ref: options.partnerRef ?? null, from, feeNano, network },
       options.partnerWallets ?? TON_CLAIM_PARTNER_WALLETS,
-      options.feeWallet !== undefined ? options.feeWallet : TON_CLAIM_FEE_WALLET,
+      options.feeWallet !== undefined ? options.feeWallet : tonClaimFeeWallet(network),
     ),
     totalNano: placedNano + feeNano,
   };
@@ -327,6 +310,8 @@ export type TonClaimFundingLeg = {
 
 export type TonClaimPins = {
   feeWallet?: string | null;
+  /** Mainnet stays refused unless the reviewed mainnet path passes this. */
+  mainnetEnabled?: boolean;
   partnerWallets?: Readonly<Record<string, string>>;
   /** When given, the plan destination must re-derive from this seed (slice-2 Low). */
   seed?: Uint8Array;
@@ -334,12 +319,15 @@ export type TonClaimPins = {
 
 /**
  * The exact internal-message legs the sender signs, in order: claim funding, SolPortal
- * fee leg, partner leg when split. Refuses until the TON fee wallet is pinned, and
- * re-derives the partner pin instead of trusting the plan — a plan naming any other
- * partner wallet, share or fee total cannot become legs.
+ * fee leg, partner leg when split. Mainnet plans refuse without the explicit
+ * mainnetEnabled pin, the fee leg pays the pinned wallet in the plan
+ * network's form, and the partner pin is re-derived instead of trusting the
+ * plan — a plan naming any other partner wallet, share or fee total cannot
+ * become legs.
  */
 export function buildTonClaimFundingLegs(plan: TonClaimFundingPlan, pins: TonClaimPins = {}): TonClaimFundingLeg[] {
-  const feeWallet = pins.feeWallet !== undefined ? pins.feeWallet : TON_CLAIM_FEE_WALLET;
+  assertTonClaimNetworkAllowed(plan.network, pins.mainnetEnabled ?? false);
+  const feeWallet = pins.feeWallet !== undefined ? pins.feeWallet : tonClaimFeeWallet(plan.network);
   if (!feeWallet) throw new Error("GRAM claim links are not open yet (fee wallet not pinned).");
   const feeParsed = parseTonFriendlyAddress(feeWallet);
   if (!feeParsed || feeParsed.testOnly !== (plan.network === "testnet"))
@@ -400,55 +388,7 @@ export function guardTonClaimFundingLegs(
 
 /* ---------------- recipient ---------------- */
 
-export type TonClaimRecipient = {
-  /** Normalized non-bounceable friendly form for `network` (the form the sweep signs). */
-  address: string;
-  /** Raw 32-byte account id. */
-  accountId: Uint8Array;
-};
-
-/**
- * The address a claim sweeps to. Friendly form only, workchain 0, checksum checked, and
- * the testnet flag must match the link's network exactly. Bounceable input is accepted
- * but normalized to non-bounceable: the sweep always sends bounce=false so a brand-new
- * undeployed wallet can receive and nothing can bounce back into the destroyed account.
- */
-export function checkTonClaimRecipient(
-  value: unknown,
-  network: TonClaimNetwork,
-): { ok: true; recipient: TonClaimRecipient } | { ok: false; error: string } {
-  const v = typeof value === "string" ? value.trim() : "";
-  if (!v) return { ok: false, error: "Enter the TON address to claim to." };
-  if (/^-?\d+:[0-9a-fA-F]{64}$/.test(v))
-    return { ok: false, error: "Use the full TON address (EQ… or UQ…), not the raw form." };
-  if (v.length !== 48 || !/^[A-Za-z0-9+/_-]+$/.test(v))
-    return { ok: false, error: "Use the full TON address (EQ… or UQ…), not the raw form." };
-  let bytes: Uint8Array;
-  try {
-    const bin = atob(v.replace(/-/g, "+").replace(/_/g, "/"));
-    if (bin.length !== 36) return { ok: false, error: "That isn't a valid TON address." };
-    bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
-  } catch {
-    return { ok: false, error: "That isn't a valid TON address." };
-  }
-  const crc = tonAddressCrc16(bytes.subarray(0, 34));
-  if (((crc >> 8) & 0xff) !== bytes[34] || (crc & 0xff) !== bytes[35])
-    return { ok: false, error: "That TON address has a typo (checksum failed). Copy it again from your wallet." };
-  if (bytes[1] !== 0x00) return { ok: false, error: "Use a regular TON wallet address (workchain 0)." };
-  const parsed = parseTonFriendlyAddress(v);
-  if (!parsed) return { ok: false, error: "That isn't a valid TON address." };
-  if (parsed.testOnly !== (network === "testnet"))
-    return {
-      ok: false,
-      error:
-        network === "testnet"
-          ? "That's a mainnet TON address. This is a testnet claim link — use a testnet address."
-          : "That's a TON testnet address. Use your mainnet TON address.",
-    };
-  return { ok: true, recipient: { address: parsed.address, accountId: parsed.accountId } };
-}
-
-/* ---------------- sweep (deploy + carry-all + destroy) ---------------- */
+/* ---------------- sweep (deploy + carry-all, no destroy) ---------------- */
 
 export type TonClaimSweepArgs = {
   seed: Uint8Array;
@@ -483,10 +423,12 @@ function assertValidUntil(validUntil: number, now: number): void {
 }
 
 /**
- * Sign the claim sweep with the one-time seed. Mode 128+32 carries the whole remaining
- * balance to the recipient and destroys the claim account; the internal value is 0 because
- * mode 128 replaces it. Expiry is short (now < valid_until <= now+180) so a withheld
- * message cannot replay after the destroy resets seqno. Nothing is broadcast here.
+ * Sign the claim sweep with the one-time seed. Mode 128 carries the whole remaining
+ * balance to the recipient; the internal value is 0 because mode 128 replaces it.
+ * No +32 destroy: the account stays active with seqno advanced, so this signed sweep
+ * can never replay against a later top-up (destroy would reset seqno to 0 and reopen
+ * it inside valid_until). Expiry is also short (now < valid_until <= now+180).
+ * Nothing is broadcast here.
  */
 export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<SignedTonClaimSweep> {
   assertTonClaimNetworkAllowed(args.network, args.mainnetEnabled ?? false);
@@ -518,7 +460,7 @@ export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<Signe
     .storeUint(args.validUntil, 32)
     .storeUint(args.seqno, 32)
     .storeUint(0, 8)
-    .storeUint(128 + 32, 8)
+    .storeUint(TON_CLAIM_SWEEP_MODE, 8)
     .storeRef(
       ton.beginCell().store(
         ton.storeMessageRelaxed(ton.internal({ to: ton.Address.parse(check.recipient.address), value: 0n, bounce: false })),
@@ -543,7 +485,7 @@ export async function buildTonClaimSweep(args: TonClaimSweepArgs): Promise<Signe
  * Exact guard over a signed sweep BoC before broadcast: destination is this seed's claim
  * account on this network, StateInit (when deploying) is the pinned v4R2 code with this
  * seed's data cell, body signature verifies, wallet_id/seqno/opcode exact, valid_until
- * inside the short window, send mode exactly 128+32 (no +2 ignore-errors, no other bits),
+ * inside the short window, send mode exactly 128 carry-all (no +32 destroy, no +2 ignore-errors, no other bits),
  * and the single internal message pays the reviewed recipient, value 0, bounce=false,
  * no init/body. Any deviation refuses.
  */
@@ -609,7 +551,7 @@ export async function guardTonClaimSweepBoc(
   const seqno = body.loadUint(32);
   const opcode = body.loadUint(8);
   const mode = body.loadUint(8);
-  if (walletId !== subwallet || seqno !== expected.seqno || opcode !== 0 || mode !== 128 + 32) fail();
+  if (walletId !== subwallet || seqno !== expected.seqno || opcode !== 0 || mode !== TON_CLAIM_SWEEP_MODE) fail();
   assertValidUntil(validUntil, now);
   if (body.remainingBits !== 0 || body.remainingRefs !== 1) fail();
   const internalCell = body.loadRef();

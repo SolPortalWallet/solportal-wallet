@@ -3,6 +3,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { clientIp, getRateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import { looksLikePhrase, redactPhrases } from "@/lib/vela/support-kb";
+import { looksLikeSecret } from "@/lib/vela/support-secret";
+import { isSolanaAddress } from "@/lib/vela/address";
+import { validateTonAddress } from "@/lib/vela/xchain";
 
 /**
  * Forwards an escalated support question to the owner's inbox.
@@ -66,10 +69,25 @@ export async function handleSupport(request: Request): Promise<Response> {
   if (looksLikePhrase(full(body.question))) {
     return Response.json({ ok: false, error: "That looks like a recovery phrase. Never share it, not even with support." }, { status: 400 });
   }
+  // Same secret rule as the Telegram support bot: a private key, bot token, API key or
+  // claim link in any typed field is refused whole, never forwarded or logged. A pasted
+  // address/signature in the question is refused too (indistinguishable from a seed);
+  // the error tells the user to remove long codes and resend.
+  if ([body.question, body.contact, body.topic, body.transcript].some((v) => looksLikeSecret(full(v)))) {
+    return Response.json(
+      { ok: false, error: "That looks like a private key or secret. Never share it, not even with support. Remove long codes/addresses and try again." },
+      { status: 400 },
+    );
+  }
   const question = clean(body.question, 2000);
   const contact = field(body.contact, 200);
   const topic = field(body.topic, 80) || "General";
-  const wallet = field(body.wallet, 64);
+  // Wallet is client-filled with the active public address, which itself trips the
+  // long-run rule. Keep it only when it is exactly a valid Solana address or a
+  // 48-char friendly TON address (raw 0:<hex> form would let a hex secret ride in);
+  // anything else is dropped to unknown, never forwarded.
+  const rawWallet = full(body.wallet).trim();
+  const wallet = isSolanaAddress(rawWallet) || (rawWallet.length === 48 && validateTonAddress(rawWallet).ok) ? rawWallet : "";
   const transcript = field(body.transcript, 4000);
   if (question.length < 5) return Response.json({ ok: false, error: "Please describe the issue." }, { status: 400 });
 

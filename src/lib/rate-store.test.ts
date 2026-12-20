@@ -399,3 +399,45 @@ describe("routes use the shared store", () => {
     );
   });
 });
+
+describe("createRateStore production Redis-missing fail-loud", () => {
+  it("attack: production with no pair denies consume/peek, backend unavailable", async () => {
+    const store = createRateStore({ VERCEL_ENV: "production" });
+    assert.equal(store.backend, "unavailable");
+    const op: RateConsume = { key: "k", limit: 100, windowMs: 60_000 };
+    assert.equal((await store.consume(1, [op])).ok, false);
+    assert.equal((await store.consume(1, [op])).failedKey, "redis-unavailable");
+    assert.equal((await store.peek(1, [op])).ok, false);
+  });
+
+  it("attack: production with a half pair denies too", async () => {
+    const store = createRateStore({ NODE_ENV: "production", KV_REST_API_URL: "https://example-kv.upstash.io" });
+    assert.equal(store.backend, "unavailable");
+    assert.equal((await store.consume(1, [{ key: "k", limit: 1, windowMs: 60_000 }])).ok, false);
+  });
+
+  it("normal: preview and dev keep the memory fallback", async () => {
+    for (const env of [{ VERCEL_ENV: "preview", NODE_ENV: "production" }, { NODE_ENV: "development" }, {}]) {
+      const store = createRateStore(env);
+      assert.equal(store.backend, "memory");
+      assert.equal((await store.consume(1, [{ key: "k", limit: 1, windowMs: 60_000 }])).ok, true);
+    }
+  });
+
+  it("normal: production with a full pair uses Redis", () => {
+    const store = createRateStore({ VERCEL_ENV: "production", KV_REST_API_URL: "https://example-kv.upstash.io", KV_REST_API_TOKEN: "test-token" });
+    assert.equal(store.backend, "redis");
+  });
+});
+
+describe("createRateStore malformed Redis URL", () => {
+  it("attack: rediss:// in the REST URL name denies in production instead of throwing", async () => {
+    const store = createRateStore({ VERCEL_ENV: "production", KV_REST_API_URL: "rediss://example.invalid:6379", KV_REST_API_TOKEN: "test-token" });
+    assert.equal(store.backend, "unavailable");
+    assert.equal((await store.consume(1, [{ key: "k", limit: 1, windowMs: 60_000 }])).ok, false);
+  });
+  it("normal: malformed URL outside production keeps memory fallback", () => {
+    const store = createRateStore({ VERCEL_ENV: "preview", KV_REST_API_URL: "rediss://example.invalid:6379", KV_REST_API_TOKEN: "test-token" });
+    assert.equal(store.backend, "memory");
+  });
+});

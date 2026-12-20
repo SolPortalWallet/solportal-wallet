@@ -82,8 +82,9 @@ test("M2: mainnet receiver Terms/18+ gate in the screen and asserted in connect,
 });
 
 test("M2: Terms are conditional, Privacy names the records, and the version moved", () => {
-  assert.equal(TERMS_VERSION, "2026-12-18.1");
-  assert.match(terms, /Version 2026-12-18\.1/);
+  assert.equal(TERMS_VERSION, "2026-12-18.3");
+  assert.match(terms, /Version 2026-12-18\.3/);
+  assert.match(terms, /GRAM claim-link cap is 10 GRAM placed per link including the 0\.05 GRAM claim reserve/);
   assert.match(terms, /Claim links:<\/strong> <strong>0\.5%<\/strong> fee on top, same token\. The receiver gets the full amount\. The fee is kept if you take the link back\./);
   assert.match(terms, /0\.5 SOL of value SolPortal will place in a mainnet claim link, where mainnet claim links are offered/);
   assert.match(terms, /recoverable token-account rent placed in the link count toward the link cap, and the sender's network and priority fees are separate/);
@@ -133,6 +134,15 @@ test("receiver: dust, exact detail, changed holdings refresh, pasted-address che
   assert.match(view, /h-11 shrink-0 rounded-control border border-line px-4/, "44px Change target");
   for (const src of [view, page]) assert.match(src, /ClaimEnvelope/, "stitched envelope art, no image to fail");
   assert.ok(!/animate-|confetti/.test(view), "motion lives in CSS, reduced-motion off");
+});
+
+test("dispatch proof: a failed lookup never hides a stored signature (partial, honest gap)", () => {
+  const detail = slice(page, "async function openDetail", "async function connectExternal");
+  assert.match(detail, /if \(stored\.funding \|\| stored\.sweep\) setProof\(\{ kind: "partial", \.\.\.stored \}\)/);
+  assert.match(detail, /else setProof\(\{ kind: "error" \}\)/);
+  assert.match(page, /proof\.kind === "ready" \|\| proof\.kind === "partial"/);
+  assert.match(page, /Couldn&apos;t load every transaction/);
+  assert.match(page, /transaction couldn't load — tap the row again/);
 });
 
 test("no cash-out promise anywhere on the claim surfaces", () => {

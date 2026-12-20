@@ -415,7 +415,13 @@ function ClaimLinksSender() {
   const [devnetKp, setDevnetKp] = useState<Keypair | null>(null);
   const [links, setLinks] = useState<ClaimLinkRecord[]>([]);
   const [detail, setDetail] = useState<ClaimLinkRecord | null>(null);
-  const [proof, setProof] = useState<{ kind: "loading" } | { kind: "ready"; funding: string | null; sweep: string | null } | { kind: "error" }>({ kind: "loading" });
+  const [proof, setProof] = useState<
+    | { kind: "loading" }
+    | { kind: "ready"; funding: string | null; sweep: string | null }
+    // Lookup failed but a stored signature is already proved on-device: show it, name the gap.
+    | { kind: "partial"; funding: string | null; sweep: string | null }
+    | { kind: "error" }
+  >({ kind: "loading" });
   const detailSeq = useRef(0);
   const [storeCorrupt, setStoreCorrupt] = useState(false);
   const [status, setStatus] = useState<Record<string, ClaimRowStatus>>({});
@@ -759,7 +765,10 @@ function ClaimLinksSender() {
       const found = classifyClaimTxs(txs, amountRaw ? fundingLamports(r.token, amountRaw) : 0);
       setProof({ kind: "ready", funding: stored.funding ?? found.funding, sweep: stored.sweep ?? found.sweep });
     } catch {
-      if (detailSeq.current === seq) setProof({ kind: "error" });
+      if (detailSeq.current !== seq) return;
+      // Never hide a signature already saved on this device behind a lookup failure.
+      if (stored.funding || stored.sweep) setProof({ kind: "partial", ...stored });
+      else setProof({ kind: "error" });
     }
   }
 
@@ -1340,14 +1349,26 @@ function ClaimLinksSender() {
             </div>
             {proof.kind === "loading" ? <p className="mt-4 text-sm text-muted" aria-live="polite">Finding transactions…</p> : null}
             {proof.kind === "error" ? <p className="mt-4 text-sm text-danger">Couldn&apos;t load transactions. Check your connection and tap the row again.</p> : null}
-            {proof.kind === "ready" ? (
+            {proof.kind === "ready" || proof.kind === "partial" ? (
               <div className="mt-4 space-y-3">
+                {proof.kind === "partial" ? (
+                  <p className="text-sm text-danger">Couldn&apos;t load every transaction. What&apos;s saved on this device is below — tap the row again to retry.</p>
+                ) : null}
                 {([
-                  { label: "Sealed (funding) transaction", sig: proof.funding, missing: "Sealed transaction not found yet." },
+                  {
+                    label: "Sealed (funding) transaction",
+                    sig: proof.funding,
+                    missing: proof.kind === "partial" ? "Sealed transaction couldn't load — tap the row again." : "Sealed transaction not found yet.",
+                  },
                   {
                     label: detail.takenBack ? "Taken-back transaction" : "Claim transaction",
                     sig: proof.sweep,
-                    missing: detail.takenBack || status[detail.id]?.kind === "empty" ? "Claim transaction not found yet." : "Not claimed yet.",
+                    missing:
+                      proof.kind === "partial"
+                        ? `${detail.takenBack ? "Taken-back" : "Claim"} transaction couldn't load — tap the row again.`
+                        : detail.takenBack || status[detail.id]?.kind === "empty"
+                          ? "Claim transaction not found yet."
+                          : "Not claimed yet.",
                   },
                 ] as const).map((row) => {
                   const url = solscanTxUrl(detail.network, row.sig);

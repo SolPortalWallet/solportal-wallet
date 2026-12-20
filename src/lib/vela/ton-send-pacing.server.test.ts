@@ -119,6 +119,80 @@ describe("ton-send read pacing (Trade USDT balance)", () => {
     } finally { delete process.env.UPSTREAM_TONCENTER_PER_IP_PER_MIN; }
   });
 
+  // Confirm archival + pacing (phone, 2026-12-18): limit=100&archival=false
+  // 500'd whole-read (lt not in db) across a history gap, so landed sends
+  // sat in Waiting ~2.5 min then read unknown. Fake upstream only.
+  function confirmFake(over: { txStatus?: number; txBusy?: number; txs?: unknown[] } = {}) {
+    const urls: string[] = [];
+    let txBusy = over.txBusy ?? 0;
+    const fetchFn = (async (url: string) => {
+      const u = String(url);
+      urls.push(u);
+      const json = (v: unknown, status = 200) => new Response(JSON.stringify(v), { status, headers: { "content-type": "application/json" } });
+      if (u.includes("getTransactions")) {
+        if (txBusy > 0) { txBusy--; return json({ ok: false }, 429); }
+        if (over.txStatus) return json({ ok: false, code: over.txStatus, error: "LITE_SERVER_UNKNOWN: cannot compute block with specified transaction: lt=123124330000009: lt not in db" }, over.txStatus);
+        return json({ ok: true, result: over.txs ?? [] });
+      }
+      if (u.includes("getWalletInformation")) return json({ ok: true, result: { wallet: true, wallet_id: 698983191, wallet_type: "v4 r2", seqno: 3 } });
+      if (u.includes("getAddressInformation")) return json({ ok: true, result: { state: "active", balance: "2000000000", last_transaction_id: { lt: "10" }, sync_utime: 1_700_000_000 } });
+      return json({ ok: false });
+    }) as unknown as typeof fetch;
+    const sleeps: number[] = [];
+    return { urls, sleeps, deps: { fetch: fetchFn, env: {}, sleep: async (ms: number) => { sleeps.push(ms); } } };
+  }
+  const landedRow = (lt: string) => ({
+    transaction_id: { lt, hash: Buffer.alloc(32, 7).toString("base64") },
+    in_msg: { body_hash: Buffer.alloc(32, 9).toString("base64"), source: "", value: "0" },
+    out_msgs: [{ destination: OWNER, value: "140000000" }],
+  });
+
+  it("confirm reads archival=true limit=100; pre-baseline archival rows cannot complete a match window wrongly", async () => {
+    setRateStore(new FakeRateStore());
+    const f = confirmFake({ txs: [landedRow("10")] }); // at baseline: old history, not this send
+    const res = await handleTonSend(req({ action: "confirm", address: OWNER, baselineLt: "10" }), f.deps);
+    assert.equal(res.status, 200);
+    const j = (await res.json()) as { seqno?: number; txs?: { lt: string }[]; windowComplete?: boolean };
+    assert.equal(j.seqno, 3);
+    assert.deepEqual(j.txs?.map((t) => t.lt), ["10"]);
+    assert.equal(j.windowComplete, true); // window provably reaches baseline
+    const txUrl = f.urls.find((u) => u.includes("getTransactions"))!;
+    assert.ok(txUrl.includes("limit=100&archival=true"), txUrl);
+    assert.ok(!txUrl.includes("archival=false"));
+  });
+
+  it("tonight's exact 500 shape: txs empty, window incomplete, seqno still returned, retries bounded+charged", async () => {
+    const store = new FakeRateStore(); setRateStore(store);
+    const f = confirmFake({ txStatus: 500 });
+    const res = await handleTonSend(req({ action: "confirm", address: OWNER, baselineLt: "10" }), f.deps);
+    assert.equal(res.status, 200);
+    const j = (await res.json()) as { seqno?: number; txs?: unknown[]; windowComplete?: boolean };
+    assert.deepEqual(j.txs, []);
+    assert.equal(j.windowComplete, false, "a broken read never proves failed");
+    assert.equal(j.seqno, 3, "seqno evidence survives a broken tx read");
+    assert.equal(f.urls.filter((u) => u.includes("getTransactions")).length, 3); // 1 + 2 paced retries, bounded
+    const charges = store.calls.filter((c) => c.method === "consume").map((c) => c.ops?.find((o) => o.key === "upstream:toncenter")?.n);
+    assert.deepEqual(charges, [3, 1, 1]); // confirm cost 3, each retry charged 1
+  });
+
+  it("confirm 429s pace + retry once charged, then succeed; malformed row drops window completeness", async () => {
+    const store = new FakeRateStore(); setRateStore(store);
+    const f = confirmFake({ txBusy: 1, txs: [landedRow("11")] });
+    const res = await handleTonSend(req({ action: "confirm", address: OWNER, baselineLt: "10" }), f.deps);
+    const j = (await res.json()) as { txs?: { lt: string }[]; windowComplete?: boolean };
+    assert.deepEqual(j.txs?.map((t) => t.lt), ["11"]);
+    assert.equal(j.windowComplete, false); // newest row only, baseline not reached
+    assert.ok(f.sleeps.some((ms) => ms >= 1_200), "429 backoff slept");
+    const charges = store.calls.filter((c) => c.method === "consume").map((c) => c.ops?.find((o) => o.key === "upstream:toncenter")?.n);
+    assert.deepEqual(charges, [3, 1]);
+    // Malformed archival row: dropped, so readOk false, window never complete.
+    const g = confirmFake({ txs: [landedRow("10"), { transaction_id: { lt: "junk", hash: "!!" }, out_msgs: [] }] });
+    const res2 = await handleTonSend(req({ action: "confirm", address: OWNER, baselineLt: "10" }), g.deps);
+    const j2 = (await res2.json()) as { txs?: unknown[]; windowComplete?: boolean };
+    assert.equal(j2.txs?.length, 1);
+    assert.equal(j2.windowComplete, false, "malformed row dropped = incomplete window, never failed");
+  });
+
   it("broadcast is never paced or retried: a 429 stays one ambiguous call", async () => {
     setRateStore(new FakeRateStore());
     const f = fake({ status: 429 });

@@ -56,6 +56,7 @@ function harness(over: Partial<CoinbaseDeps> = {}, upstream?: () => Promise<Resp
     env: env(),
     redis: redis as never,
     rateStore: store,
+    logFailureReason: () => {},
     now: () => now,
     randomBytes: (n) => new Uint8Array(n).fill(++counter),
     fetch: (async (url: string | URL, init?: RequestInit) => {
@@ -222,7 +223,9 @@ test("expired, wrong address, wrong host, tampered field, wrong key, malformed s
   ]) {
     const h = harness();
     const c = await challenge(h);
-    assert.equal((await handleCoinbase(req(make(c.body.nonce, c.body.expiresAt)), h.deps)).status, 401);
+    const res = await handleCoinbase(req(make(c.body.nonce, c.body.expiresAt)), h.deps);
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { error: "coinbase-refused" }, "no allowlist oracle before the signature verifies");
     assert.equal(h.calls.length, 0);
   }
   const h = harness();
@@ -248,10 +251,16 @@ test("Redis missing or down refuses; valid non-allowlisted signature refuses", a
   h.redis.down = true;
   assert.equal((await handleCoinbase(req({ action: "challenge", address: ME }), h.deps)).status, 503);
 
-  const g = harness();
+  const reasons: string[] = [];
+  const g = harness({ logFailureReason: (r) => reasons.push(r) });
   const c = await challenge(g, addressOf(8));
-  assert.equal((await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { address: addressOf(8), key: 8 })), g.deps)).status, 401);
-  assert.equal(g.calls.length, 0);
+  const refusedRes = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { address: addressOf(8), key: 8 })), g.deps);
+  assert.equal(refusedRes.status, 401);
+  // After a verified signature the signer may learn its own wallet is not on the
+  // staging test list; that is the CDP reviewer case, not an outage.
+  assert.deepEqual(await refusedRes.json(), { error: "coinbase-not-allowlisted" });
+  assert.deepEqual(reasons, ["session-not-allowlisted"]);
+  assert.equal(g.calls.length, 0, "Coinbase is never called for a non-allowlisted wallet");
 });
 
 test("challenge, session and global limits trip", async () => {
@@ -546,4 +555,39 @@ test("trustedCoinbaseClientIp: strict shape, whitespace and spoof headers refuse
   for (const raw of [" 203.0.113.9", "203.0.113.9 ", "203.0.113.9\t", "", " ", "203.0.113.9\n198.51.100.2"]) {
     assert.equal(trustedCoinbaseClientIp(stub({ "x-vercel-forwarded-for": raw })), null, JSON.stringify(raw));
   }
+});
+
+test("failure reasons: upstream class logged coarse, response stays generic", async () => {
+  for (const [status, reason] of [[400, "session-upstream-4xx"], [429, "session-upstream-429"], [500, "session-upstream-5xx"]] as const) {
+    const reasons: string[] = [];
+    const h = harness({ logFailureReason: (r) => reasons.push(r) }, async () => new Response("upstream detail", { status }));
+    const c = await challenge(h);
+    const res = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt)), h.deps);
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: "coinbase-error" }, "upstream detail never reaches the browser");
+    assert.deepEqual(reasons, [reason]);
+  }
+  const reasons: string[] = [];
+  const h = harness({ logFailureReason: (r) => reasons.push(r) });
+  const c = await challenge(h);
+  const noIp = new Request(`${ORIGIN}/api/coinbase-session`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: ORIGIN },
+    body: JSON.stringify(signedBody(c.body.nonce, c.body.expiresAt)),
+  });
+  assert.equal((await handleCoinbase(noIp, h.deps)).status, 503);
+  assert.deepEqual(reasons, ["session-client-ip"], "missing trusted IP names itself in the log");
+  assert.equal(h.calls.length, 0);
+});
+
+test("client names the staging test list instead of a fake outage", async () => {
+  const expiresAt = 1_800_000_060_000;
+  const fake = (async (_url: string, init?: RequestInit) => {
+    const body = JSON.parse(String(init?.body));
+    return body.action === "challenge"
+      ? Response.json({ nonce: "e".repeat(64), expiresAt })
+      : Response.json({ error: "coinbase-not-allowlisted" }, { status: 401 });
+  }) as typeof fetch;
+  const deps = { now: () => 1_800_000_000_000, fetch: fake, sign: (m: Uint8Array) => ed25519.sign(m, seed(8)) };
+  await assert.rejects(startCoinbaseBuy({ address: addressOf(8), host: HOST }, deps), /not on the Coinbase staging test list/);
 });

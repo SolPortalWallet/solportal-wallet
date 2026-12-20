@@ -342,9 +342,12 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
   // one more send-tier budget unit as it happens (a denied charge stops
   // the retry, so the budget ceiling is never exceeded and a quiet request
   // costs exactly what it did before). Broadcast NEVER goes through this
-  // (an ambiguous broadcast is never resent); confirm polls on its own
-  // cadence and the fee estimate is retried by the client.
-  const readDeps: Deps = b.action === "state" || b.action === "usdt" || b.action === "jetton"
+  // (an ambiguous broadcast is never resent); the fee estimate is retried
+  // by the client. Confirm is paced too: its three sequential reads
+  // self-429 on the anonymous tier exactly like state/usdt did (the claim
+  // route already paces confirm for this reason), and a 429ed seqno/tx
+  // read turns a landed send into minutes of Waiting, then unknown.
+  const readDeps: Deps = b.action === "state" || b.action === "usdt" || b.action === "jetton" || b.action === "confirm"
     ? {
         ...deps,
         fetch: pacedToncenterFetch(deps, Date.now() + 24_000, { // inside the route's 30 s function limit
@@ -380,14 +383,21 @@ export async function handleTonSend(request: Request, deps: Deps = {}): Promise<
     return json({ outcome: broadcastOutcome(await toncenter(deps, "sendBoc", { boc })) });
   }
   if (b.action === "confirm" && address) {
-    const own = await account(deps, address);
-    const raw = await toncenter(deps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=false`);
+    const own = await account(readDeps, address);
+    // archival=true: the non-archival lite server only holds recent blocks,
+    // so walking 100 txs back across a history gap 500s the WHOLE read
+    // (LITE_SERVER_UNKNOWN, lt not in db — reproduced on a real wallet
+    // 2026-12-18). Every poll then returned no txs and a landed send read
+    // unknown after minutes of Waiting. Archival reads the full window;
+    // pre-baseline rows still cannot match (tonMatchingTx requires
+    // lt > baseline and this message's body hash).
+    const raw = await toncenter(readDeps, `getTransactions?address=${encodeURIComponent(address)}&limit=${TON_CONFIRM_LIMIT}&archival=true`);
     const txs = await parseLandedTxs(raw?.json);
     const answer = raw?.json as { ok?: unknown; result?: unknown } | null;
     // Complete only on a good read with nothing malformed dropped, reaching the baseline.
     const readOk = answer?.ok === true && Array.isArray(answer.result) && txs.length === answer.result.slice(0, TON_CONFIRM_LIMIT).length;
     return json({
-      seqno: own ? await seqnoOf(deps, address, own.state) : null,
+      seqno: own ? await seqnoOf(readDeps, address, own.state) : null,
       state: own?.state ?? null, balanceNano: own?.balanceNano ?? null,
       txs, windowComplete: tonWindowComplete(txs, baselineLt, readOk),
     });

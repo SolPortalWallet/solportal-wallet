@@ -8,7 +8,7 @@ import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { Buffer } from "buffer";
 import { Keypair, PublicKey, SystemProgram, Transaction, TransactionInstruction, type AccountInfo } from "@solana/web3.js";
-import { APPROVAL_TTL_MS, ApprovalClaims, approvalExpired } from "../src/shared/approval-lifecycle.ts";
+import { APPROVAL_TTL_MS, ApprovalClaims, approvalExpired, pendingAdmission, type PendingLike } from "../src/shared/approval-lifecycle.ts";
 import { domainAllowsApproval, recheckDomainBeforeSigning, type DomainRisk } from "../src/shared/domain-risk.ts";
 import { summarizeTx, TOKEN_PROGRAM } from "../src/shared/summary.ts";
 
@@ -159,5 +159,46 @@ describe("H4: summarizeTx reports accounts the swap check asks to watch, even ne
     const { conn } = fakeRpc(new Map([[me.publicKey.toBase58(), SIGNER]]), new Map());
     const s = await summarizeTx(conn, bytes, me.publicKey, "mainnet");
     assert.ok(s.simulation.ok && s.simulation.watched === undefined);
+  });
+});
+
+
+describe("approval spam admission (Medium fix)", () => {
+  const now = 1_000_000_000;
+  const p = (over: Partial<PendingLike>): PendingLike => ({
+    id: "p1", origin: "https://a.example", tabId: 1, fingerprint: "sign:tx1", createdAt: now, ...over,
+  });
+  const cand = { origin: "https://a.example", tabId: 1, fingerprint: "sign:tx2" };
+
+  it("attack: 2nd same-origin and duplicate requests are refused", () => {
+    assert.equal(pendingAdmission([p({})], cand, now).admit, false);
+    assert.equal(pendingAdmission([p({})], cand, now).reason, "origin-cap");
+    const dup = pendingAdmission([p({})], { ...cand, fingerprint: "sign:tx1" }, now);
+    assert.equal(dup.admit, false);
+    assert.equal(dup.reason, "duplicate");
+  });
+
+  it("attack: 4th pending overall is refused even from fresh origins", () => {
+    const live = [p({ id: "1", origin: "https://a.example" }), p({ id: "2", origin: "https://b.example" }), p({ id: "3", origin: "https://c.example" })];
+    const v = pendingAdmission(live, { origin: "https://d.example", tabId: 9, fingerprint: "sign:x" }, now);
+    assert.equal(v.admit, false);
+    assert.equal(v.reason, "total-cap");
+  });
+
+  it("normal: expired unclaimed are swept and free their slot; claimed never swept or counted", () => {
+    const stale = p({ id: "stale", createdAt: now - APPROVAL_TTL_MS - 1 });
+    const v = pendingAdmission([stale], cand, now);
+    assert.equal(v.admit, true);
+    assert.deepEqual(v.sweepIds, ["stale"]);
+    const claimed = p({ id: "claimed", claimed: true, createdAt: now - APPROVAL_TTL_MS - 1 });
+    const v2 = pendingAdmission([claimed], cand, now);
+    assert.equal(v2.admit, true);
+    assert.deepEqual(v2.sweepIds, []);
+    const badClock = p({ id: "bad", createdAt: "soon" });
+    assert.deepEqual(pendingAdmission([badClock], cand, now).sweepIds, ["bad"]);
+  });
+
+  it("normal: first request from an origin is admitted", () => {
+    assert.equal(pendingAdmission([], cand, now).admit, true);
   });
 });

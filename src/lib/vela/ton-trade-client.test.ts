@@ -364,7 +364,10 @@ describe("executeDedustTrade", () => {
   it("no web, extension, dApp or TON Connect path reaches trading", () => {
     const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
     // Session signer re-checks the verified launch; only the trade client calls it.
-    assert.match(read("./mainnet.ts"), /signDedustTrade[\s\S]{0,400}telegramSigningAllowed/);
+    assert.match(read("./mainnet.ts"), /signDedustTrade[\s\S]{0,400}requireVerifiedTelegramLaunch/);
+    // Every TON Connect key entry re-checks the verified launch too (2026-12-19).
+    for (const fn of ["tonConnectAccount", "signTonProof", "signTonConnectText", "signTonConnect", "signStonfiTrade", "signGramStaking"])
+      assert.match(read("./mainnet.ts"), new RegExp(`${fn}[\\s\\S]{0,400}requireVerifiedTelegramLaunch`), fn);
     assert.match(read("./ton-trade-client.ts"), /assertVerifiedTelegram/);
     // Entry mounts only on the verified launch, inside Telegram TON Home.
     assert.match(read("../../components/vela/ton-home.tsx"), /verifiedLaunch \? \([\s\S]*?ton-trade-entry/);

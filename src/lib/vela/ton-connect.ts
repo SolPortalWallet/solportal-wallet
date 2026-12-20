@@ -412,6 +412,52 @@ export function rpcIdIsFresh(lastRpcId: string | null, id: string): boolean {
   return lastRpcId === null || BigInt(id) > BigInt(lastRpcId);
 }
 
+/** Approval RPCs held at once across sessions: 4 queued + 1 on screen. */
+export const TON_CONNECT_MAX_PENDING_APPROVALS = 5;
+
+export type TonConnectRpcAcceptance =
+  | "drop" // replay/stale id: silent, never a second approval
+  | "queue" // approval RPC (sendTransaction/signData) within the cap
+  | "disconnect" // bypasses the cap and the approval queue entirely
+  | "refuse-busy" // approval flood: persist the id, error-reply, retry = new id
+  | "refuse-unsupported"; // unknown method: answered at acceptance, no queue slot
+
+/**
+ * Pure acceptance decision for one delivered RPC (2026-12-19 Medium: the
+ * host checked freshness then awaited persist unserialized, so one
+ * ciphertext delivered twice could queue two approvals, and the queue was
+ * unbounded). The host serializes check -> persist -> act per session with
+ * createKeyedSerialChain and feeds the CURRENT lastRpcId/pending count in,
+ * so a concurrent duplicate re-reads state after the first persist and
+ * drops. Disconnect is never capped or queued behind approval sheets.
+ */
+export function tonConnectRpcAcceptance(args: {
+  lastRpcId: string | null;
+  rpc: TonConnectRpc;
+  pendingApprovals: number;
+}): TonConnectRpcAcceptance {
+  if (!rpcIdIsFresh(args.lastRpcId, args.rpc.id)) return "drop";
+  if (args.rpc.method === "disconnect") return "disconnect";
+  if (args.rpc.method !== "sendTransaction" && args.rpc.method !== "signData") return "refuse-unsupported";
+  return args.pendingApprovals >= TON_CONNECT_MAX_PENDING_APPROVALS ? "refuse-busy" : "queue";
+}
+
+/**
+ * Run tasks for the same key one at a time, in arrival order; different
+ * keys still run concurrently. A failed task never poisons the chain.
+ */
+export function createKeyedSerialChain(): <T>(key: string, task: () => Promise<T>) => Promise<T> {
+  const tails = new Map<string, Promise<unknown>>();
+  return (key, task) => {
+    const run = (tails.get(key) ?? Promise.resolve()).then(task, task);
+    tails.set(key, run);
+    void run.catch(() => {}).finally(() => {
+      if (tails.get(key) === run) tails.delete(key);
+    });
+    return run;
+  };
+}
+
 /* ---------------- sendTransaction (structure; the signer re-checks the money) ---------------- */
 
 export type TonConnectMessageInput = { address: string; amountNano: bigint; payload: string | null; stateInit: string | null };

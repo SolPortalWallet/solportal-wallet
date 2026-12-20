@@ -59,6 +59,8 @@ import {
   sealedSignTonJetton,
   sealedSignTonProof,
   sealedTonConnectAccount,
+  sealedSignTonClaimFunding,
+  sealedTonClaimSenderAddress,
   sealedSignTonTransfer,
   disableTelegramFaceId,
   enableTelegramFaceId,
@@ -76,7 +78,7 @@ import {
   type RecoveryOther,
   type RevealedSecret,
 } from "@/lib/vela/mainnet-keyring";
-import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
+import { decodeTonConnectMessages, type DecodedTonConnectMessage, type DedustTradeArgs, type GramStakingArgs, type SignedGramStaking, type MultichainAddresses, type SignedDedustTrade, type SignedTonTransfer, type TonConnectAccountInfo, type TonClaimFundingArgs, type TonConnectSignArgs, type TonConnectSignerMessage, type TonJettonArgs, type TonProofReply, type TonSignDataTextReply, type TonTransferArgs } from "@/lib/vela/mainnet-multichain";
 import { telegramLaunch, telegramSigningAllowed } from "@/lib/telegram/mini-app";
 import { closeBlockedFor, type CloseBlocked } from "@/lib/vela/token-close";
 import { resolveTelegramBiometric } from "@/lib/telegram/biometric";
@@ -843,6 +845,22 @@ export async function signTonTransfer(args: TonTransferArgs): Promise<SignedTonT
   return signed;
 }
 
+/** Sign GRAM claim funding for the unlocked phrase wallet. Same gates as native TON. */
+export async function signTonClaimFunding(args: TonClaimFundingArgs): Promise<SignedTonTransfer> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const signed = await sealedSignTonClaimFunding(mk, sealed, args);
+  stillActive(address);
+  return signed;
+}
+
+/** Dedicated claim sender address for the unlocked phrase wallet. */
+export async function tonClaimSenderAddress(network: "mainnet" | "testnet"): Promise<string> {
+  const { mk, sealed, address } = unlockedPhraseWallet();
+  const sender = await sealedTonClaimSenderAddress(mk, sealed, network);
+  stillActive(address);
+  return sender;
+}
+
 /** Sign a USDT jetton transfer for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonJetton(args: TonJettonArgs): Promise<SignedTonTransfer> {
   const kp = getSession();
@@ -874,8 +892,24 @@ function stillActive(address: string): void {
   if (getSession()?.publicKey.toBase58() !== address) throw new Error("The wallet changed while signing. Nothing was sent.");
 }
 
+/**
+ * Telegram-only signing gate, re-checked at the session signer (defence in
+ * depth: the host mounts only on a verified launch, but no mount/exec
+ * regression may reach a signer). Honest limit: telegramLaunch() is this
+ * page load's cached server verdict, not a fresh initData verification at
+ * signing time — that design item stays parked.
+ */
+export async function requireVerifiedTelegramLaunch(
+  message: string,
+  getLaunch: typeof telegramLaunch = telegramLaunch,
+): Promise<void> {
+  const launch = await getLaunch().catch(() => null);
+  if (!launch || !telegramSigningAllowed(launch.state)) throw new Error(message);
+}
+
 /** Public TON Connect account for the unlocked phrase wallet. */
 export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { solAddress: string }> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was shared.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const account = await sealedTonConnectAccount(mk, sealed);
   stillActive(address);
@@ -884,6 +918,7 @@ export async function tonConnectAccount(): Promise<TonConnectAccountInfo & { sol
 
 /** Sign one ton_proof for the unlocked phrase wallet only. */
 export async function signTonProof(args: { domain: string; payload: string; timestamp: number }): Promise<TonProofReply> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const proof = await sealedSignTonProof(mk, sealed, args);
   stillActive(address);
@@ -892,6 +927,7 @@ export async function signTonProof(args: { domain: string; payload: string; time
 
 /** Sign one SignData text request for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnectText(args: { domain: string; text: string; timestamp: number; expectedAddress: string }): Promise<TonSignDataTextReply> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignTonConnectText(mk, sealed, args);
   stillActive(address);
@@ -911,9 +947,7 @@ export { decodeTonConnectMessages };
  * phrase-wallet gates as native TON.
  */
 export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignDedustTrade(mk, sealed, args);
   stillActive(address);
@@ -922,9 +956,7 @@ export async function signDedustTrade(args: DedustTradeArgs): Promise<SignedDedu
 
 /** STON.fi twin: identical verified-Telegram + unlocked phrase-wallet gates. */
 export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedustTrade> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM jetton trading is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM jetton trading is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignStonfiTrade(mk, sealed, args);
   stillActive(address);
@@ -936,9 +968,7 @@ export async function signStonfiTrade(args: DedustTradeArgs): Promise<SignedDedu
  * re-checked here at the session signer, then the unlocked phrase-wallet gates.
  */
 export async function signGramStaking(args: GramStakingArgs): Promise<SignedGramStaking> {
-  const launch = await telegramLaunch().catch(() => null);
-  if (!launch || !telegramSigningAllowed(launch.state))
-    throw new Error("GRAM staking is inside Telegram only. Nothing was sent.");
+  await requireVerifiedTelegramLaunch("GRAM staking is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignGramStaking(mk, sealed, args);
   stillActive(address);
@@ -947,6 +977,7 @@ export async function signGramStaking(args: GramStakingArgs): Promise<SignedGram
 
 /** Sign one TON Connect transaction for the unlocked phrase wallet only. Same gates as native TON. */
 export async function signTonConnect(args: TonConnectSignArgs): Promise<SignedTonTransfer> {
+  await requireVerifiedTelegramLaunch("TON Connect is inside Telegram only. Nothing was sent.");
   const { mk, sealed, address } = unlockedPhraseWallet();
   const signed = await sealedSignTonConnect(mk, sealed, args);
   stillActive(address);
@@ -1386,15 +1417,30 @@ function tokenRepliesComplete(rawLists: readonly unknown[], address: string): bo
 
 export type MainnetTx = { signature: string; at: number | null; ok: boolean; /** SOL change for this wallet in lamports (fee included), null when unknown. */ deltaLamports: number | null };
 
+/** getParsedTransactions sends one getTransaction per signature in a single JSON-RPC batch;
+ *  the /api/rpc proxy refuses batches over RPC_MAX_BATCH (5), so chunk to fit. A test pins
+ *  this to the proxy cap — the server module itself must never be imported client-side. */
+export const PARSED_TX_BATCH = 5;
+
+/** Signatures split into proxy-sized batches, order preserved. */
+export function parsedTxBatches(signatures: readonly string[]): string[][] {
+  const out: string[][] = [];
+  for (let i = 0; i < signatures.length; i += PARSED_TX_BATCH) out.push(signatures.slice(i, i + PARSED_TX_BATCH));
+  return out;
+}
+
 export async function recentTxs(address: string): Promise<MainnetTx[]> {
   const owner = new PublicKey(address);
   const list = await conn().getSignaturesForAddress(owner, { limit: 10 }, "confirmed");
   let deltas: Array<number | null> = list.map(() => null);
   try {
-    const parsed = await conn().getParsedTransactions(
-      list.map((s) => s.signature),
-      { maxSupportedTransactionVersion: 0, commitment: "confirmed" },
-    );
+    const parsed = (
+      await Promise.all(
+        parsedTxBatches(list.map((s) => s.signature)).map((batch) =>
+          conn().getParsedTransactions(batch, { maxSupportedTransactionVersion: 0, commitment: "confirmed" }),
+        ),
+      )
+    ).flat();
     deltas = parsed.map((tx) => {
       const meta = tx?.meta;
       if (!tx || !meta) return null;
