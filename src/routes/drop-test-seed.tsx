@@ -7,7 +7,7 @@ import {
   type DropTestSeedPhase,
 } from "@/components/vela/drop-test-seed-page";
 import { copyTextNow } from "@/lib/vela/copy-text";
-import { createDropTestSeeder } from "@/lib/vela/drop-test-seed-client";
+import { createDropTestSeeder, type DropTestSeedHarness } from "@/lib/vela/drop-test-seed-client";
 
 /**
  * Operator-only seed page for the closed fake-counter run. The loader asks
@@ -46,6 +46,8 @@ export const Route = createFileRoute("/drop-test-seed")({
 
 function DropTestSeedRoute() {
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const winningEntryRef = useRef<HTMLInputElement | null>(null);
+  const claimWindowRef = useRef<HTMLInputElement | null>(null);
   const seederRef = useRef<ReturnType<typeof createDropTestSeeder> | null>(null);
   if (!seederRef.current) seederRef.current = createDropTestSeeder();
   const [phase, setPhase] = useState<DropTestSeedPhase>("idle");
@@ -61,10 +63,18 @@ function DropTestSeedRoute() {
     // Clear the DOM input before the request starts so the token does not
     // sit in the page while seeding; it is never kept in React state.
     if (input) input.value = "";
+    // Optional harness fields: blank keeps endpoint defaults. Values are
+    // not secret and stay visible for the next seed; the seeder mirrors
+    // endpoint bounds and refuses out-of-bound input without fetching.
+    const harness: DropTestSeedHarness = {};
+    const winningRaw = winningEntryRef.current?.value.trim() ?? "";
+    const claimRaw = claimWindowRef.current?.value.trim() ?? "";
+    if (winningRaw) harness.winningEntry = Number(winningRaw);
+    if (claimRaw) harness.claimWindowMs = Number(claimRaw);
     setPhase("seeding");
     setMessage(null);
     setCopied(false);
-    void seederRef.current!(token).then((result) => {
+    void seederRef.current!(token, harness).then((result) => {
       if (result.ok) {
         setTestUrl(result.url);
         setExpiresAt(result.expiresAt);
@@ -101,6 +111,8 @@ function DropTestSeedRoute() {
       expiresAt={expiresAt}
       copied={copied}
       inputRef={inputRef}
+      winningEntryRef={winningEntryRef}
+      claimWindowRef={claimWindowRef}
       onSeed={onSeed}
       onCopy={onCopy}
       onReset={onReset}

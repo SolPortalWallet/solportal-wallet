@@ -9,7 +9,13 @@
  * 404 for a wrong token and a disabled test, so this client must not invent
  * an oracle that distinguishes them.
  */
-import { DROP_TEST_PREVIEW_ALIAS_ORIGIN, GIVEAWAY_ORIGIN, isDropTestId } from "./drop-test.ts";
+import {
+  DROP_TEST_PREVIEW_ALIAS_ORIGIN,
+  GIVEAWAY_ORIGIN,
+  isDropTestHarnessClaimWindowMs,
+  isDropTestHarnessWinningEntry,
+  isDropTestId,
+} from "./drop-test.ts";
 
 /**
  * Test-only canonical host for the closed fake-counter run: the exact
@@ -31,9 +37,39 @@ export type DropTestSeedSuccess = {
 
 export type DropTestSeedFailure = {
   ok: false;
-  kind: "empty" | "busy" | "refused" | "rate-limited" | "unavailable" | "ambiguous";
+  kind: "empty" | "invalid" | "busy" | "refused" | "rate-limited" | "unavailable" | "ambiguous";
   message: string;
 };
+
+/**
+ * Optional Stage A/B harness params, TEST ONLY. Both absent keeps the
+ * endpoint defaults (random winner 30-50, 2-minute claim window). The
+ * endpoint re-validates bounds and unknown keys after the seed-token
+ * check; this client mirrors the bounds so a typo seeds nothing instead
+ * of burning a rate bucket. Harness values are not secret, but they ride
+ * only in this POST body beside the token header — never storage or URL.
+ */
+export type DropTestSeedHarness = {
+  winningEntry?: number;
+  claimWindowMs?: number;
+};
+
+function harnessBody(harness: DropTestSeedHarness | undefined): string | null {
+  if (harness === undefined) return "{}";
+  if (!harness || typeof harness !== "object" || Array.isArray(harness)) return null;
+  const keys = Object.keys(harness);
+  if (keys.some((key) => key !== "winningEntry" && key !== "claimWindowMs")) return null;
+  const body: DropTestSeedHarness = {};
+  if (harness.winningEntry !== undefined) {
+    if (!isDropTestHarnessWinningEntry(harness.winningEntry)) return null;
+    body.winningEntry = harness.winningEntry;
+  }
+  if (harness.claimWindowMs !== undefined) {
+    if (!isDropTestHarnessClaimWindowMs(harness.claimWindowMs)) return null;
+    body.claimWindowMs = harness.claimWindowMs;
+  }
+  return JSON.stringify(body);
+}
 
 export type DropTestSeedResult = DropTestSeedSuccess | DropTestSeedFailure;
 
@@ -77,9 +113,16 @@ function parseSuccess(body: unknown): DropTestSeedSuccess | null {
  */
 export function createDropTestSeeder(fetchImpl: FetchLike = fetch) {
   let inFlight = false;
-  return async (rawToken: string): Promise<DropTestSeedResult> => {
+  return async (rawToken: string, harness?: DropTestSeedHarness): Promise<DropTestSeedResult> => {
     const token = rawToken.trim();
     if (!token) return failure("empty", "Paste the seed token first. Nothing was seeded.");
+    const body = harnessBody(harness);
+    if (body === null) {
+      return failure(
+        "invalid",
+        "Harness fields out of bounds. Winner entry 1-50, claim window 60000-1800000 ms, or leave blank for defaults. Nothing was seeded.",
+      );
+    }
     if (inFlight) return failure("busy", "Seeding is already in progress. Do not tap again.");
     inFlight = true;
     try {
@@ -93,7 +136,7 @@ export function createDropTestSeeder(fetchImpl: FetchLike = fetch) {
           "content-type": "application/json",
           "x-drop-test-seed-token": token,
         },
-        body: "{}",
+        body,
       });
       if (response.status === 201) {
         const body = await response.json().catch(() => null);

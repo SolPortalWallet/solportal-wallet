@@ -191,3 +191,77 @@ test("giveaway pinned origin accepted, arbitrary success URL refused", async () 
   );
   assert.equal((await evil(TOKEN)).ok, false);
 });
+
+test("harness fields ride in body only, token stays header-only", async () => {
+  const calls: Array<{ input: string; init: RequestInit }> = [];
+  const seed = createDropTestSeeder(async (input, init) => {
+    calls.push({ input, init });
+    return jsonResponse(201, { ok: true, id: ID, path: `/drop-test/${ID}`, snapshot: { expiresAt: 1 } });
+  });
+  const result = await seed(TOKEN, { winningEntry: 3, claimWindowMs: 900000 });
+  assert.equal(result.ok, true);
+  assert.equal(calls[0].init.body, '{"winningEntry":3,"claimWindowMs":900000}');
+  const headers = calls[0].init.headers as Record<string, string>;
+  assert.equal(headers["x-drop-test-seed-token"], TOKEN);
+  assert.equal(String(calls[0].init.body).includes(TOKEN), false);
+  // One field only, and empty harness keeps the exact default body.
+  await seed(TOKEN, { winningEntry: 1 });
+  assert.equal(calls[1].init.body, '{"winningEntry":1}');
+  await seed(TOKEN, {});
+  assert.equal(calls[2].init.body, "{}");
+  await seed(TOKEN, { claimWindowMs: 1800000 });
+  assert.equal(calls[3].init.body, '{"claimWindowMs":1800000}');
+});
+
+test("out-of-bound or unknown harness fields seed nothing and never fetch", async () => {
+  let calls = 0;
+  const seed = createDropTestSeeder(async () => {
+    calls += 1;
+    return jsonResponse(201, {});
+  });
+  const bad: unknown[] = [
+    { winningEntry: 0 },
+    { winningEntry: 51 },
+    { winningEntry: 1.5 },
+    { winningEntry: Number.NaN },
+    { winningEntry: "3" },
+    { winningEntry: null },
+    { claimWindowMs: 59999 },
+    { claimWindowMs: 1800001 },
+    { claimWindowMs: 900000.5 },
+    { claimWindowMs: "900000" },
+    { claimWindowMs: null },
+    { winningEntry: 3, evil: 1 },
+    { preset: 100 },
+    null,
+    [],
+    "winningEntry=3",
+  ];
+  for (const harness of bad) {
+    const result = await seed(TOKEN, harness as never);
+    assert.equal(result.ok, false, JSON.stringify(harness));
+    if (!result.ok) {
+      assert.equal(result.kind, "invalid");
+      assert.equal(result.message.includes(TOKEN), false);
+    }
+  }
+  assert.equal(calls, 0);
+});
+
+test("seed page harness inputs are optional bounded number fields", () => {
+  const component = readFileSync(
+    new URL("../../components/vela/drop-test-seed-page.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(component, /id="drop-test-winning-entry"/);
+  assert.match(component, /id="drop-test-claim-window"/);
+  assert.match(component, /min=\{1\}/);
+  assert.match(component, /max=\{50\}/);
+  assert.match(component, /min=\{60000\}/);
+  assert.match(component, /max=\{1800000\}/);
+  assert.match(component, /Blank = random 30-50/);
+  const route = readFileSync(new URL("../../routes/drop-test-seed.tsx", import.meta.url), "utf8");
+  assert.match(route, /winningEntryRef/);
+  assert.match(route, /claimWindowRef/);
+  assert.doesNotMatch(route, /localStorage|sessionStorage/);
+});

@@ -14,6 +14,8 @@ export function DropTestSeedPageView({
   expiresAt,
   copied,
   inputRef,
+  winningEntryRef,
+  claimWindowRef,
   onSeed,
   onCopy,
   onReset,
@@ -24,6 +26,8 @@ export function DropTestSeedPageView({
   expiresAt: number | null;
   copied: boolean;
   inputRef: RefObject<HTMLInputElement | null>;
+  winningEntryRef: RefObject<HTMLInputElement | null>;
+  claimWindowRef: RefObject<HTMLInputElement | null>;
   onSeed: (event: FormEvent<HTMLFormElement>) => void;
   onCopy: () => void;
   onReset: () => void;
@@ -139,6 +143,40 @@ export function DropTestSeedPageView({
                   marginBottom: 14,
                 }}
               />
+              <label htmlFor="drop-test-winning-entry" style={{ display: "block", fontWeight: 800, marginBottom: 10 }}>
+                Winner entry (optional, test harness)
+              </label>
+              <input
+                id="drop-test-winning-entry"
+                ref={winningEntryRef}
+                type="number"
+                name="winning-entry"
+                inputMode="numeric"
+                min={1}
+                max={50}
+                step={1}
+                autoComplete="off"
+                disabled={busy}
+                placeholder="Blank = random 30-50"
+                style={fieldStyle}
+              />
+              <label htmlFor="drop-test-claim-window" style={{ display: "block", fontWeight: 800, marginBottom: 10 }}>
+                Claim window ms (optional, test harness)
+              </label>
+              <input
+                id="drop-test-claim-window"
+                ref={claimWindowRef}
+                type="number"
+                name="claim-window-ms"
+                inputMode="numeric"
+                min={60000}
+                max={1800000}
+                step={1000}
+                autoComplete="off"
+                disabled={busy}
+                placeholder="Blank = 120000 (2 min)"
+                style={fieldStyle}
+              />
               <button type="submit" disabled={busy} style={buttonStyle(busy)}>
                 {busy ? "Seeding…" : "Seed test"}
               </button>
@@ -175,6 +213,19 @@ const cardStyle = {
   padding: 20,
   background: "linear-gradient(180deg, rgba(224,184,106,0.10), rgba(0,0,0,0.42))",
   boxShadow: "0 18px 50px rgba(0,0,0,0.45)",
+} as const;
+
+const fieldStyle = {
+  width: "100%",
+  minHeight: 56,
+  borderRadius: 14,
+  border: "1px solid rgba(224,184,106,0.65)",
+  background: "rgba(0,0,0,0.45)",
+  color: FG,
+  padding: "0 14px",
+  fontSize: 17,
+  boxSizing: "border-box",
+  marginBottom: 14,
 } as const;
 
 const h2Style = { margin: "0 0 10px", fontSize: 24 } as const;
