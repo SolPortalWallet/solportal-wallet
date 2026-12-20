@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { getRateStore, type RateConsume } from "@/lib/rate-store";
+import { getRateStore, type RateConsume, type RateStore } from "@/lib/rate-store";
 
 /**
  * One shared per-minute budget per paid upstream (Helius, Jupiter), across every route that
@@ -215,13 +215,33 @@ export class UpstreamBusyError extends Error {
   }
 }
 
+export type UpstreamVerdict = { ok: true } | { ok: false; failedKey?: string };
+
+/**
+ * spendUpstream with the denial named: failedKey is the budget key that
+ * refused, or "redis-unavailable" when the store itself did not answer —
+ * an outage is not a spent budget, and callers that can tell the user so
+ * (RPC proxy) must not collapse the two into one 429.
+ */
+export async function spendUpstreamVerdict(
+  url: string,
+  n = 1,
+  now = Date.now(),
+  store: RateStore = getRateStore(),
+): Promise<UpstreamVerdict> {
+  const u = upstreamOf(url);
+  if (!u) return { ok: true };
+  const r = await store.consume(now, upstreamBudgetOps(u, n));
+  if (!r.ok) {
+    noteBudgetDenial(u, now);
+    return { ok: false, failedKey: r.failedKey };
+  }
+  return { ok: true };
+}
+
 /** Spend `n` calls of the upstream this url belongs to. Resolves true when allowed (or not a paid upstream). */
 export async function spendUpstream(url: string, n = 1, now = Date.now()): Promise<boolean> {
-  const u = upstreamOf(url);
-  if (!u) return true;
-  const r = await getRateStore().consume(now, upstreamBudgetOps(u, n));
-  if (!r.ok) noteBudgetDenial(u, now);
-  return r.ok;
+  return (await spendUpstreamVerdict(url, n, now)).ok;
 }
 
 /** spendUpstream, throwing UpstreamBusyError when denied. */
