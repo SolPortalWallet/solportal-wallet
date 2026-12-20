@@ -17,6 +17,7 @@ import {
   paramProblem,
   takeRateBudget,
 } from "./rpc-proxy.server.ts";
+import { setRateStore } from "./rate-store.ts";
 
 const KEY = "test-secret-helius-key";
 const URL_ = "https://app.solportalwallet.com/api/rpc";
@@ -59,6 +60,7 @@ describe("rpc-proxy.server", () => {
     process.env.RPC_ALLOWED_ORIGINS = EXT;
   });
   afterEach(() => {
+    setRateStore(null);
     if (originalOrigins === undefined) delete process.env.RPC_ALLOWED_ORIGINS;
     else process.env.RPC_ALLOWED_ORIGINS = originalOrigins;
     if (originalKey === undefined) delete process.env.HELIUS_API_KEY;
@@ -230,6 +232,40 @@ describe("rpc-proxy.server", () => {
     assert.equal((await handleRpcProxy(req(call("getBlockHeight"), { ip: "5.6.7.8" }), { fetch: m.fn, now })).status, 200);
     t += 60_001;
     assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
+  });
+
+  it("rate store unavailable is a 503 outage, never a fake rate limit", async () => {
+    // RedisRateStore denies with this failedKey on error/timeout. A cold
+    // first tap must not read as Helius rate-limiting (2026-12-20).
+    const unavailable = {
+      backend: "redis" as const,
+      consume: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+      peek: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+      reset: () => {},
+    };
+    const m = mockFetch(echo);
+    setRateStore(unavailable as never);
+    const res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn });
+    assert.equal(res.status, 503);
+    const body = await res.json();
+    assert.match(body.error.message, /unavailable/i);
+    assert.doesNotMatch(body.error.message, /rate.?limit|too many/i);
+    assert.equal(m.calls.length, 0, "Helius is never called when the rate store is down");
+
+    // Second consume (upstream budget) down, first allowed: same 503.
+    let consumes = 0;
+    setRateStore({
+      backend: "redis" as const,
+      consume: async () =>
+        ++consumes === 1
+          ? { ok: true, remaining: 1, retryAfterSec: 0 }
+          : { ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" },
+      peek: async () => ({ ok: true, remaining: 1, retryAfterSec: 0 }),
+      reset: () => {},
+    } as never);
+    const res2 = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn });
+    assert.equal(res2.status, 503);
+    assert.equal(m.calls.length, 0);
   });
 
   it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
