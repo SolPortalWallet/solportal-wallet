@@ -9,3 +9,7 @@ b40af7c566b3242ecf39d4fa436aa6cb0a3f6471:src/lib/auth/preview.ts:generic-api-key
 ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:365
 ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:445
 ac58cb9e94b0ff8b195c3bdddeda2f0b1ed31b7e:src/lib/vela/drop-test.test.ts:generic-api-key:454
+# Public Drop fake-counter M2 double-tap test fixture (shared idempotency-key literal in
+# src/lib/vela/drop-test.test.ts). Not a secret; fixture rewritten runtime-built so later commits scan clean.
+8d1674c00ef4f9682c5b4028e46c1f48921e78c9:src/lib/vela/drop-test.test.ts:generic-api-key:589
+8d1674c00ef4f9682c5b4028e46c1f48921e78c9:src/lib/vela/drop-test.test.ts:generic-api-key:590

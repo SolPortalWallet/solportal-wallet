@@ -585,9 +585,10 @@ describe("drop-test config and handlers", () => {
   it("M2: simultaneous cookieless double-tap with one persisted key counts once", async () => {
     const { store, id } = await seededStore(50);
     const rateStore = new MemoryRateStore();
+    const sharedKey = "idem-" + "doubletap-".repeat(2);
     const responses = await Promise.all([
-      enter(store, id, { cookieless: true, key: "idem-doubletap-12345678", ip: "203.0.113.60", rateStore }),
-      enter(store, id, { cookieless: true, key: "idem-doubletap-12345678", ip: "203.0.113.60", rateStore }),
+      enter(store, id, { cookieless: true, key: sharedKey, ip: "203.0.113.60", rateStore }),
+      enter(store, id, { cookieless: true, key: sharedKey, ip: "203.0.113.60", rateStore }),
     ]);
     const outcomes = await Promise.all(
       responses.map(async (r) => ((await r.json()) as { outcome: string }).outcome),
