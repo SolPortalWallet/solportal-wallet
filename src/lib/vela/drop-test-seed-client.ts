@@ -11,10 +11,21 @@
  */
 import { isDropTestId } from "./drop-test.ts";
 
+/**
+ * Test-only canonical host for the closed fake-counter run: the exact
+ * Turnstile-authorized branch alias. Seeding through a temporary
+ * per-deployment host must never leak that host into the success link,
+ * because Turnstile rejects it. Delete with the fake-counter harness;
+ * never generalize into the real product.
+ */
+export const DROP_TEST_ALIAS_ORIGIN =
+  "https://solportal-wallet-git-test-public-f607b3-joes-projects-ed2853fe.vercel.app";
+
 export type DropTestSeedSuccess = {
   ok: true;
   id: string;
   path: string;
+  url: string;
   expiresAt: number | null;
 };
 
@@ -49,7 +60,7 @@ function parseSuccess(body: unknown): DropTestSeedSuccess | null {
     snapshot && typeof snapshot.expiresAt === "number" && Number.isFinite(snapshot.expiresAt)
       ? snapshot.expiresAt
       : null;
-  return { ok: true, id: record.id, path, expiresAt };
+  return { ok: true, id: record.id, path, url: DROP_TEST_ALIAS_ORIGIN + path, expiresAt };
 }
 
 /**

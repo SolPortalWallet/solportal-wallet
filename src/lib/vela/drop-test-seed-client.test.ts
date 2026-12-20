@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { createDropTestSeeder } from "./drop-test-seed-client.ts";
+import { createDropTestSeeder, DROP_TEST_ALIAS_ORIGIN } from "./drop-test-seed-client.ts";
 
 const TOKEN = "fake-seed-token-for-tests-only-123456";
 const ID = "AbCdEfGhIjKlMnOpQrStUv";
@@ -30,6 +30,7 @@ test("seed token travels only in the header of one same-origin POST", async () =
     ok: true,
     id: ID,
     path: `/drop-test/${ID}`,
+    url: `https://solportal-wallet-git-test-public-f607b3-joes-projects-ed2853fe.vercel.app/drop-test/${ID}`,
     expiresAt: 1_800_000_000_000,
   });
   assert.equal(calls.length, 1);
@@ -83,6 +84,12 @@ test("evil or mismatched 201 bodies are refused as ambiguous", async () => {
   const bodies: unknown[] = [
     { ok: true, id: ID, path: "https://evil.example/drop-test/x" },
     { ok: true, id: ID, path: `/drop-test/${ID}?next=evil` },
+    { ok: true, id: ID, path: `//evil.example/drop-test/${ID}` },
+    { ok: true, id: ID, path: `/drop-test/${ID}#frag` },
+    { ok: true, id: ID, path: `\\drop-test\\${ID}` },
+    { ok: true, id: ID, path: `/drop-test%2F${ID}` },
+    { ok: true, id: ID, path: `/drop-test/${ID}/` },
+    { ok: true, id: ID, path: `/DROP-TEST/${ID}` },
     { ok: true, id: "short", path: "/drop-test/short" },
     { ok: true, id: ID, path: "/drop-test/OtherIdOtherIdOtherId1" },
     { ok: false, id: ID, path: `/drop-test/${ID}` },
@@ -161,4 +168,14 @@ test("seed page source keeps the token out of storage, logs, and toggles", () =>
   assert.match(server, /drop-test-seed/);
   assert.match(server, /Referrer-Policy", "no-referrer"/);
   assert.match(server, /X-Robots-Tag", "noindex, nofollow"/);
+});
+
+test("alias origin is the exact Turnstile branch host, no temp-host input", () => {
+  assert.equal(
+    DROP_TEST_ALIAS_ORIGIN,
+    "https://solportal-wallet-git-test-public-f607b3-joes-projects-ed2853fe.vercel.app",
+  );
+  const route = readFileSync(new URL("../../routes/drop-test-seed.tsx", import.meta.url), "utf8");
+  assert.doesNotMatch(route, /window\.location\.origin|location\.host|location\.href/);
+  assert.match(route, /setTestUrl\(result\.url\)/);
 });
