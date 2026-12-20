@@ -21,11 +21,15 @@ function walk(dir: string): string[] {
 
 const WEB = "src/components/vela/password-field.tsx";
 const EXT = "extension/src/ui/password-field.tsx";
+// Sole exception: the Preview-only operator seed token is not a wallet
+// password and must never get a reveal eye (screenshot leak). Its own
+// source guards pin autoComplete off, tap-time clearing, and no toggle.
+const SEED = "src/components/vela/drop-test-seed-page.tsx";
 
 describe("password field: one component, passwords only", () => {
   it("whole tree: no raw password input outside the two components", () => {
     for (const rel of [...walk("src"), ...walk("extension/src"), ...walk("public")]) {
-      if (rel === WEB || rel === EXT) continue;
+      if (rel === WEB || rel === EXT || rel === SEED) continue;
       assert.doesNotMatch(read(rel), /type=["']password["']|type=\{["']password["']\}/, rel);
     }
   });
