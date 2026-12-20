@@ -275,6 +275,36 @@ test("challenge, session and global limits trip", async () => {
   assert.equal(s.calls.length, 0);
 });
 
+test("rate store unavailable is a 503 outage, never a fake too-many-tries", async () => {
+  // RedisRateStore denies with this failedKey on error/timeout (300ms shared
+  // default). One cold first click must not read as a spent rate limit.
+  const unavailable = {
+    backend: "redis" as const,
+    consume: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+    peek: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
+    reset: () => {},
+  };
+
+  const challengeReasons: string[] = [];
+  const ch = harness({ rateStore: unavailable as never, logFailureReason: (r) => challengeReasons.push(r) });
+  const challengeRes = await handleCoinbase(req({ action: "challenge", address: ME }), ch.deps);
+  assert.equal(challengeRes.status, 503);
+  assert.deepEqual(await challengeRes.json(), { error: "coinbase-unavailable" });
+  assert.deepEqual(challengeReasons, ["challenge-rate-store"]);
+  assert.equal(ch.calls.length, 0);
+
+  const sessionReasons: string[] = [];
+  const se = harness({ logFailureReason: (r) => sessionReasons.push(r) });
+  const c = await challenge(se);
+  assert.equal(c.res.status, 200);
+  se.deps.rateStore = unavailable as never;
+  const sessionRes = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt)), se.deps);
+  assert.equal(sessionRes.status, 503);
+  assert.deepEqual(await sessionRes.json(), { error: "coinbase-unavailable" });
+  assert.deepEqual(sessionReasons, ["session-rate-store"]);
+  assert.equal(se.calls.length, 0, "Coinbase is never called when the rate store is down");
+});
+
 test("session limit: five an hour per address", async () => {
   const h = harness();
   // Pre-spend the address session budget the way the handler keys it, then a real signed try.
