@@ -78,7 +78,7 @@ describe("solana graph delivery", () => {
 
   it("sparse real 200 and unproven pool stay blank with no retry; budget denial retries", async () => {
     const sparse = deps(async (url) => ({ status: 200, body: url.includes("tokens/multi") ? poolsBody([JUP]) : candles(4) }));
-    assert.deepEqual(await loadSparklinesDetailed([JUP], sparse), { sparks: {}, retryMs: 0 });
+    assert.deepEqual(await loadSparklinesDetailed([JUP], sparse), { sparks: {}, retryMs: 0 }); // discovery finds no candidate either
     clearSolSparkCache();
     const denied = await loadSparklinesDetailed([JUP], deps(async () => ({ status: 200, body: poolsBody([JUP]) }), { reserve: async () => 12_000 }));
     assert.equal(denied.retryMs, 12_000);
@@ -108,9 +108,44 @@ describe("solana graph delivery", () => {
       return { status: 200, body: url.includes("tokens/multi") ? multiPoolsBody(JUP, ["SparseA", "SparseB"]) : candles(4) };
     });
     assert.deepEqual(await loadSparklinesDetailed([JUP], d), { sparks: {}, retryMs: 0 });
-    assert.equal(calls, 3); // pool lookup + both pools tried
+    assert.equal(calls, 5); // lookup + both pools + two discovery pages, no candidate
     assert.deepEqual(await loadSparklinesDetailed([JUP], d), { sparks: {}, retryMs: 0 });
-    assert.equal(calls, 3); // remembered miss: no new upstream call
+    assert.equal(calls, 5); // remembered miss: no new upstream call
+  });
+
+  it("discovery fallback: single spoof top pool sparse, real pool found on discovery page 2", async () => {
+    const urls: string[] = [];
+    const discovery = (pools: Array<[string, string, string]>) => ({
+      data: pools.map(([id, reserve, volume]) => ({
+        id: `solana_${id}`, type: "pool",
+        attributes: { address: id, reserve_in_usd: reserve, volume_usd: { h24: volume } },
+        relationships: { base_token: { data: { id: "solana_Other" } }, quote_token: { data: { id: `solana_${JUP}` } } },
+      })),
+      included: [],
+    });
+    const d = deps(async (url) => {
+      urls.push(url);
+      if (url.includes("tokens/multi")) return { status: 200, body: multiPoolsBody(JUP, ["SpoofTop"]) };
+      if (url.includes(`/tokens/${JUP}/pools?page=1`)) return { status: 200, body: discovery([["SpoofA", "4194699581", "934874"]]) };
+      if (url.includes(`/tokens/${JUP}/pools?page=2`)) return { status: 200, body: discovery([["RealPool", "15060502", "35027054"]]) };
+      return { status: 200, body: url.includes("/pools/RealPool/") ? candles() : candles(4) };
+    });
+    const r = await loadSparklinesDetailed([JUP], d);
+    assert.equal(r.retryMs, 0);
+    assert.ok(r.sparks[JUP]!.length >= 12);
+    assert.ok(urls.some((u) => u.includes("/pools/RealPool/ohlcv/minute?aggregate=15&limit=96&currency=usd&token=quote")));
+    assert.ok(!urls.some((u) => u.includes("/pools/SpoofA/"))); // screened out, never burned
+  });
+
+  it("discovery fallback: transient discovery failure stays retryMs, never a remembered miss", async () => {
+    const d = deps(async (url) => {
+      if (url.includes("tokens/multi")) return { status: 200, body: multiPoolsBody(JUP, ["SpoofTop"]) };
+      if (url.includes(`/tokens/${JUP}/pools`)) return { status: 429, body: null, retryAfter: "30" };
+      return { status: 200, body: candles(4) };
+    });
+    const r = await loadSparklinesDetailed([JUP], d);
+    assert.deepEqual(r.sparks, {});
+    assert.equal(r.retryMs, 30_000);
   });
 
   it("pool cascade: a 429 on the first pool stops the cascade and stays transient", async () => {

@@ -151,6 +151,53 @@ export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRe
   return out;
 }
 
+/**
+ * Fallback pool discovery (Joe's phone 2026-12-20, after the top-pool cascade):
+ * GeckoTerminal `tokens/multi?include=top_pools` returns exactly ONE pool for
+ * SOL and USDC, and that pool is spoof-liquidity (billions in fake reserve,
+ * 13 sparse candles for SOL) — the cascade had nothing to cascade to, so both
+ * rows stayed dashed while BTC/JitoSOL/BONK drew. The token's pool list does
+ * contain the real SOL/USDC pool, buried under spoof pools whose 24h volume
+ * is a rounding error against their claimed reserve (live: spoofs
+ * vol/reserve < 0.004, real pool 2.33). Candidates must prove the mint's side
+ * from included base/quote tokens AND clear a volume/reserve floor an order
+ * of magnitude above the spoofs; sorted by real 24h volume, capped like the
+ * cascade. Display-only series, same trust class as a top pool.
+ */
+export const SPARK_MIN_VOL_RESERVE_RATIO = 0.01;
+/** Absolute floors so a dust pool cannot pass the ratio on wash volume alone. */
+export const SPARK_MIN_POOL_RESERVE_USD = 10_000;
+export const SPARK_MIN_POOL_VOLUME_USD = 1_000;
+export function parseGeckoTokenPools(payload: unknown, mint: string): GeckoPoolRef[] {
+  const included = new Map<string, Rec>();
+  for (const item of arr(rec(payload)?.included)) {
+    const row = rec(item);
+    const id = str(row?.id);
+    if (row && id) included.set(id, row);
+  }
+  const sideMint = (pool: Rec, key: string): string | null => {
+    const id = str(rec(rec(rec(pool.relationships)?.[key])?.data)?.id);
+    return str(rec(included.get(id ?? "")?.attributes)?.address) ?? idAddress(id);
+  };
+  const ranked: Array<{ ref: GeckoPoolRef; volume: number }> = [];
+  const seen = new Set<string>();
+  for (const item of arr(rec(payload)?.data).slice(0, 40)) {
+    const pool = rec(item);
+    const address = str(rec(pool?.attributes)?.address);
+    if (!pool || !address || seen.has(address)) continue;
+    const isBase = sideMint(pool, "base_token") === mint;
+    const isQuote = sideMint(pool, "quote_token") === mint;
+    if (isBase === isQuote) continue;
+    const reserve = num(rec(pool.attributes)?.reserve_in_usd);
+    const volume = num(rec(rec(pool.attributes)?.volume_usd)?.h24);
+    if (reserve === null || volume === null || reserve < SPARK_MIN_POOL_RESERVE_USD || volume < SPARK_MIN_POOL_VOLUME_USD) continue;
+    if (volume / reserve < SPARK_MIN_VOL_RESERVE_RATIO) continue; // spoof-liquidity shape
+    seen.add(address);
+    ranked.push({ ref: { pool: address, side: isBase ? "base" : "quote" }, volume });
+  }
+  return ranked.sort((a, b) => b.volume - a.volume).slice(0, SPARK_MAX_POOLS).map((r) => r.ref);
+}
+
 /** GeckoTerminal pool OHLCV rows are [time (s), open, high, low, close, volume]. Returns closes, oldest first. */
 export function parseGeckoOhlcv(payload: unknown, limit = SPARK_CANDLES): SparkPoint[] {
   const list = arr(rec(rec(rec(payload)?.data)?.attributes)?.ohlcv_list);
