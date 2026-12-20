@@ -1,0 +1,219 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Public Drop fake-counter test, pure rules.
+ *
+ * This is a no-money measurement surface only: no prize, custody, claim
+ * secret, fee, wallet connect, or sender flow exists here. Preset 50 means
+ * "opens by 50": the winning eligible entry is pre-committed inside the
+ * disclosed 30-50 mystery range, never an exact public final click.
+ */
+import { sha256 } from "@noble/hashes/sha2.js";
+
+export const DROP_TEST_PRESET = 50;
+export const DROP_TEST_RANGE_MIN = 30;
+export const DROP_TEST_RANGE_MAX = 50;
+export const DROP_TEST_ENTRY_CAP = 100;
+export const DROP_TEST_EXPIRY_MS = 10 * 60_000;
+export const DROP_TEST_CLAIM_WINDOW_MS = 2 * 60_000;
+export const DROP_TEST_SIGNAL_TTL_SEC = 24 * 60 * 60;
+export const DROP_TEST_COMMAND_BUDGET = 5_000;
+export const DROP_TEST_IP_COUNTED_LIMIT = 3;
+export const DROP_TEST_IP_ATTEMPT_LIMIT = 20;
+export const DROP_TEST_OG_PATH = "/api/drop-test/og?v=1";
+export const DROP_TEST_TITLE = "SolPortal Public Drop Fake Counter — Test Only, No Prize";
+export const DROP_TEST_DESCRIPTION =
+  "Closed SolPortal fake-counter test only. No prize, no wallet connect, and no fee. One eligible entry opens it between 30 and 50 entries. Closed test.";
+
+export const DROP_TEST_RULES =
+  "solportal-drop-test-v1|preset=50|range=30-50|cap=100|expiryMs=600000|claimWindowMs=120000|no-prize|free-entry|one-entry-per-person-rule|no-take-back-after-first-entry|expiry=rollover-simulation";
+
+export type DropTestState = "open" | "opened" | "expired" | "claimed-sim" | "unclaimed-rollover";
+
+export type DropTestSnapshot = {
+  id: string;
+  state: DropTestState;
+  count: number;
+  preset: typeof DROP_TEST_PRESET;
+  rangeMin: typeof DROP_TEST_RANGE_MIN;
+  rangeMax: typeof DROP_TEST_RANGE_MAX;
+  entryCap: typeof DROP_TEST_ENTRY_CAP;
+  createdAt: number;
+  expiresAt: number;
+  claimDeadline: number | null;
+  commitment: string;
+  rulesHash: string;
+  /** Revealed only in a terminal state, so testers can recompute the commitment. */
+  reveal: { winningEntry: number; salt: string } | null;
+};
+
+export type DropTestInternalState = Omit<DropTestSnapshot, "reveal"> & {
+  winningEntry: number;
+  salt: string;
+  /** IP-HMAC key. Separate from the commitment salt and never revealed. */
+  ipSalt: string;
+  winnerHash: string | null;
+};
+
+const ID_RE = /^[A-Za-z0-9_-]{22,64}$/;
+const IDEMPOTENCY_RE = /^[A-Za-z0-9_-]{16,80}$/;
+const SALT_RE = /^[A-Za-z0-9_-]{22,64}$/;
+
+export function isDropTestId(value: unknown): value is string {
+  return typeof value === "string" && ID_RE.test(value);
+}
+
+export function isDropTestIdempotencyKey(value: unknown): value is string {
+  return typeof value === "string" && IDEMPOTENCY_RE.test(value);
+}
+
+export function isDropTestWinningEntry(value: unknown): value is number {
+  return Number.isInteger(value) && (value as number) >= DROP_TEST_RANGE_MIN && (value as number) <= DROP_TEST_RANGE_MAX;
+}
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export function dropTestRulesHash(): string {
+  return hex(sha256(new TextEncoder().encode(DROP_TEST_RULES)));
+}
+
+export function dropTestCommitmentPreimage(id: string, winningEntry: number, salt: string, rulesHash: string): string {
+  return `solportal-drop-test-commitment-v1|${id}|${winningEntry}|${salt}|${rulesHash}`;
+}
+
+export function dropTestCommitment(id: string, winningEntry: number, salt: string, rulesHash = dropTestRulesHash()): string {
+  if (!isDropTestId(id) || !isDropTestWinningEntry(winningEntry) || !SALT_RE.test(salt)) {
+    throw new Error("invalid drop-test commitment input");
+  }
+  return hex(sha256(new TextEncoder().encode(dropTestCommitmentPreimage(id, winningEntry, salt, rulesHash))));
+}
+
+export function verifyDropTestCommitment(
+  id: string,
+  winningEntry: number,
+  salt: string,
+  commitment: string,
+  rulesHash = dropTestRulesHash(),
+): boolean {
+  if (!isDropTestId(id) || !isDropTestWinningEntry(winningEntry) || !SALT_RE.test(salt)) return false;
+  return dropTestCommitment(id, winningEntry, salt, rulesHash) === commitment;
+}
+
+/** Time-only transitions. Entry counting itself is atomic in the server Lua script. */
+export function deriveDropTestState(state: DropTestState, now: number, expiresAt: number, claimDeadline: number | null): DropTestState {
+  if (state === "open" && now >= expiresAt) return "expired";
+  if (state === "opened" && claimDeadline !== null && now >= claimDeadline) return "unclaimed-rollover";
+  return state;
+}
+
+export function publicDropTestSnapshot(internal: DropTestInternalState, now: number): DropTestSnapshot {
+  const state = deriveDropTestState(internal.state, now, internal.expiresAt, internal.claimDeadline);
+  const terminal = state === "expired" || state === "claimed-sim" || state === "unclaimed-rollover";
+  return {
+    id: internal.id,
+    state,
+    count: internal.count,
+    preset: DROP_TEST_PRESET,
+    rangeMin: DROP_TEST_RANGE_MIN,
+    rangeMax: DROP_TEST_RANGE_MAX,
+    entryCap: DROP_TEST_ENTRY_CAP,
+    createdAt: internal.createdAt,
+    expiresAt: internal.expiresAt,
+    claimDeadline: internal.claimDeadline,
+    commitment: internal.commitment,
+    rulesHash: internal.rulesHash,
+    reveal: terminal ? { winningEntry: internal.winningEntry, salt: internal.salt } : null,
+  };
+}
+
+export type DropTestEntryOutcome =
+  | "counted"
+  | "winner"
+  | "duplicate-cookie"
+  | "duplicate-ip"
+  | "rate-limited-ip"
+  | "closed-expired"
+  | "closed-opened"
+  | "cap-reached"
+  | "paused-budget";
+
+export type DropTestEntryDecisionInput = {
+  state: DropTestState;
+  count: number;
+  winningEntry: number;
+  now: number;
+  expiresAt: number;
+  claimDeadline: number | null;
+  cookieSeen: boolean;
+  ipCounted: number;
+  ipAttempts: number;
+  commandBudgetUsed: number;
+};
+
+/**
+ * Pure entry decision table mirrored by the Redis Lua script. The Lua script
+ * is the atomic authority in production/Preview; this reducer exists so the
+ * rule itself is adversarially testable without a live Redis.
+ */
+export function decideDropTestEntry(input: DropTestEntryDecisionInput): {
+  outcome: DropTestEntryOutcome;
+  state: DropTestState;
+  count: number;
+  ordinal: number | null;
+} {
+  const state = deriveDropTestState(input.state, input.now, input.expiresAt, input.claimDeadline);
+  if (state === "expired") return { outcome: "closed-expired", state, count: input.count, ordinal: null };
+  if (state !== "open") return { outcome: "closed-opened", state, count: input.count, ordinal: null };
+  if (input.commandBudgetUsed > DROP_TEST_COMMAND_BUDGET) {
+    return { outcome: "paused-budget", state, count: input.count, ordinal: null };
+  }
+  if (input.ipAttempts >= DROP_TEST_IP_ATTEMPT_LIMIT) {
+    return { outcome: "rate-limited-ip", state, count: input.count, ordinal: null };
+  }
+  if (input.cookieSeen) return { outcome: "duplicate-cookie", state, count: input.count, ordinal: null };
+  if (input.ipCounted >= DROP_TEST_IP_COUNTED_LIMIT) {
+    return { outcome: "duplicate-ip", state, count: input.count, ordinal: null };
+  }
+  if (input.count >= DROP_TEST_ENTRY_CAP) return { outcome: "cap-reached", state, count: input.count, ordinal: null };
+  const ordinal = input.count + 1;
+  const winner = ordinal === input.winningEntry;
+  return {
+    outcome: winner ? "winner" : "counted",
+    state: winner ? "opened" : "open",
+    count: ordinal,
+    ordinal,
+  };
+}
+
+export type DropTestKillMetrics = {
+  previewOrCrawlerCounted: number;
+  countedEntries: number;
+  countedDuplicates: number;
+  sharedNatHumansBlocked: number;
+  turnstilePassRateByWebview: Record<string, number>;
+  burstWinners: number;
+  redisCommands: number;
+  commitmentVerified: boolean;
+  cloneWarningUnderstood: boolean;
+  disputesResolvable: boolean;
+};
+
+/** Kill criteria from the 2026-12-20 research; any returned reason pauses the lane. */
+export function dropTestKillReasons(metrics: DropTestKillMetrics): string[] {
+  const reasons: string[] = [];
+  if (metrics.previewOrCrawlerCounted > 0) reasons.push("preview/crawler counted");
+  if (metrics.countedEntries > 0 && metrics.countedDuplicates / metrics.countedEntries > 0.05) {
+    reasons.push("counted duplicate rate above 5%");
+  }
+  if (metrics.sharedNatHumansBlocked > 0) reasons.push("shared-NAT human blocked");
+  for (const [webview, rate] of Object.entries(metrics.turnstilePassRateByWebview)) {
+    if (rate < 0.9) reasons.push(`Turnstile pass rate below 90% in ${webview}`);
+  }
+  if (metrics.burstWinners !== 1) reasons.push("burst did not crown exactly one winner");
+  if (metrics.redisCommands > DROP_TEST_COMMAND_BUDGET) reasons.push("Redis command budget exceeded");
+  if (!metrics.commitmentVerified) reasons.push("commitment verification failed");
+  if (!metrics.cloneWarningUnderstood) reasons.push("clone warning not understood");
+  if (!metrics.disputesResolvable) reasons.push("dispute not resolvable from hashed audit log");
+  return reasons;
+}
