@@ -1,9 +1,10 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 /**
- * Shared back control for the standalone public tools. One compact struck-gold
- * control instead of the plain dark pill each tool header used to draw itself:
- * dark engraved center, bright double gold bevel, and the arrow set in a small
- * coin-like circle. Always the wallet home ("/"), always a 44px tap target.
+ * Shared back control for the standalone public tools. One slim engraved-gold
+ * pill instead of the plain dark pill each tool header used to draw itself:
+ * single hairline gold border, plain arrow, flat dark center — the logo coin
+ * opposite it stays the only coin in the header. Always the wallet home
+ * ("/"), always a 44px tap target.
  */
 import { ArrowLeft } from "lucide-react";
 
@@ -12,11 +13,9 @@ export function ToolWalletBack({ wideLabel }: { wideLabel?: string }) {
     <a
       href="/"
       aria-label="Back to wallet"
-      className="tool-wallet-back flex h-11 min-h-11 shrink-0 items-center gap-1.5 rounded-full pr-2.5 pl-[5px] transition-[filter,transform] duration-150 hover:brightness-110 active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0"
+      className="tool-wallet-back flex h-11 min-h-11 shrink-0 items-center gap-1.5 rounded-full pr-3.5 pl-3 transition-[filter,transform] duration-150 hover:brightness-125 active:translate-y-px motion-reduce:transition-none motion-reduce:active:translate-y-0"
     >
-      <span className="tool-wallet-back__coin" aria-hidden="true">
-        <ArrowLeft className="size-[18px]" strokeWidth={2.75} aria-hidden />
-      </span>
+      <ArrowLeft className="size-[18px] shrink-0" strokeWidth={2.5} aria-hidden />
       <span className="tool-wallet-back__label">
         {wideLabel ? (
           <>

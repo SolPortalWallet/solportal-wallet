@@ -14,6 +14,7 @@ import { Route as BurnRouteImport } from './routes/burn'
 import { Route as ClaimRouteImport } from './routes/claim'
 import { Route as ClaimLinksRouteImport } from './routes/claim-links'
 import { Route as ClaimTonRouteImport } from './routes/claim-ton'
+import { Route as DropTestSeedRouteImport } from './routes/drop-test-seed'
 import { Route as JettonCheckRouteImport } from './routes/jetton-check'
 import { Route as PartnerRouteImport } from './routes/partner'
 import { Route as SurvivalRadarRouteImport } from './routes/survival-radar'
@@ -125,6 +126,11 @@ const ClaimLinksRoute = ClaimLinksRouteImport.update({
 const ClaimTonRoute = ClaimTonRouteImport.update({
   id: '/claim-ton',
   path: '/claim-ton',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DropTestSeedRoute = DropTestSeedRouteImport.update({
+  id: '/drop-test-seed',
+  path: '/drop-test-seed',
   getParentRoute: () => rootRouteImport,
 } as any)
 const JettonCheckRoute = JettonCheckRouteImport.update({
@@ -571,6 +577,7 @@ export interface FileRoutesByFullPath {
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
+  '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -665,6 +672,7 @@ export interface FileRoutesByTo {
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
+  '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -760,6 +768,7 @@ export interface FileRoutesById {
   '/claim': typeof ClaimRoute
   '/claim-links': typeof ClaimLinksRoute
   '/claim-ton': typeof ClaimTonRoute
+  '/drop-test-seed': typeof DropTestSeedRoute
   '/jetton-check': typeof JettonCheckRoute
   '/partner': typeof PartnerRoute
   '/survival-radar': typeof SurvivalRadarRoute
@@ -856,6 +865,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/claim-links'
     | '/claim-ton'
+    | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -950,6 +960,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/claim-links'
     | '/claim-ton'
+    | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -1044,6 +1055,7 @@ export interface FileRouteTypes {
     | '/claim'
     | '/claim-links'
     | '/claim-ton'
+    | '/drop-test-seed'
     | '/jetton-check'
     | '/partner'
     | '/survival-radar'
@@ -1139,6 +1151,7 @@ export interface RootRouteChildren {
   ClaimRoute: typeof ClaimRoute
   ClaimLinksRoute: typeof ClaimLinksRoute
   ClaimTonRoute: typeof ClaimTonRoute
+  DropTestSeedRoute: typeof DropTestSeedRoute
   JettonCheckRoute: typeof JettonCheckRoute
   PartnerRoute: typeof PartnerRoute
   SurvivalRadarRoute: typeof SurvivalRadarRoute
@@ -1263,6 +1276,13 @@ declare module '@tanstack/react-router' {
       path: '/claim-ton'
       fullPath: '/claim-ton'
       preLoaderRoute: typeof ClaimTonRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/drop-test-seed': {
+      id: '/drop-test-seed'
+      path: '/drop-test-seed'
+      fullPath: '/drop-test-seed'
+      preLoaderRoute: typeof DropTestSeedRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/jetton-check': {
@@ -1883,6 +1903,7 @@ const rootRouteChildren: RootRouteChildren = {
   ClaimRoute: ClaimRoute,
   ClaimLinksRoute: ClaimLinksRoute,
   ClaimTonRoute: ClaimTonRoute,
+  DropTestSeedRoute: DropTestSeedRoute,
   JettonCheckRoute: JettonCheckRoute,
   PartnerRoute: PartnerRoute,
   SurvivalRadarRoute: SurvivalRadarRoute,

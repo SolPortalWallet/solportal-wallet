@@ -16,7 +16,7 @@ const TOOLS = [
   "./external-incinerator-view.tsx",
 ];
 
-describe("struck-gold tool back control", () => {
+describe("slim engraved-gold tool back control", () => {
   it("is the one header back control on every standalone tool that had the plain pill", () => {
     for (const tool of TOOLS) {
       const view = read(tool);
@@ -38,11 +38,17 @@ describe("struck-gold tool back control", () => {
     assert.doesNotMatch(control, /onClick|fetch\(|localStorage|track\(/);
   });
 
-  it("is engraved gold with a coin-set arrow, visible focus and no motion requirement", () => {
-    assert.match(control, /tool-wallet-back__coin/);
+  it("is a slim hairline pill: plain arrow, no coin, glow or gradient label", () => {
+    assert.doesNotMatch(control, /tool-wallet-back__coin/);
+    assert.match(control, /<ArrowLeft className="size-\[18px\] shrink-0"/);
     assert.match(control, /motion-reduce:transition-none/);
     assert.match(styles, /\.tool-wallet-back:focus-visible/);
-    assert.match(styles, /\.tool-wallet-back__coin\s*\{[^}]*border-radius: 999px/s);
-    assert.doesNotMatch(styles.match(/\.tool-wallet-back \{.*?\n\}/s)?.[0] ?? "", /purple|animation/);
+    assert.doesNotMatch(styles, /\.tool-wallet-back__coin/);
+    const pill = styles.match(/\.tool-wallet-back \{.*?\n\}/s)?.[0] ?? "";
+    assert.match(pill, /border: 1px solid rgb\(224 184 106 \/ 0\.55\)/);
+    assert.doesNotMatch(pill, /purple|animation|radial-gradient|0 7px 20px/);
+    const label = styles.match(/\.tool-wallet-back__label \{.*?\n\}/s)?.[0] ?? "";
+    assert.match(label, /color: #e8c578/);
+    assert.doesNotMatch(label, /background-clip|color: transparent/);
   });
 });
