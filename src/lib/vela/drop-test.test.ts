@@ -20,6 +20,7 @@ import {
   DROP_TEST_SNAPSHOT_WEIGHT,
   DROP_TEST_ENTRY_LUA,
   DROP_TEST_SNAPSHOT_LUA,
+  dropRateStore,
   dropRedisCredentials,
   dropTestConfig,
   getDropTestPageData,
@@ -31,7 +32,7 @@ import {
   type DropTestEntryResult,
   type DropTestStore,
 } from "./drop-test.server.ts";
-import { MemoryRateStore } from "../rate-store.ts";
+import { MemoryRateStore, UnavailableRateStore } from "../rate-store.ts";
 
 const NOW = 1_800_000_000_000;
 const ENV = {
@@ -778,5 +779,24 @@ describe("drop-test config and handlers", () => {
       dropRedisCredentials({ DROP_TEST_REDIS_REST_API_URL: "https://example.invalid", DROP_TEST_REDIS_REST_API_TOKEN: "x" }),
       { url: "https://example.invalid", token: "x" },
     );
+  });
+
+  it("load: partial isolated pair rate store is unavailable, never shared fallback", async () => {
+    for (const env of [
+      { DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" },
+      { DROP_TEST_REDIS_REST_API_TOKEN: "x" },
+    ]) {
+      const rate = dropRateStore({ env });
+      assert.ok(rate instanceof UnavailableRateStore, "partial pair must not use shared wallet rate store");
+      const denied = await rate.consume(NOW, [{ key: "k", limit: 1, windowMs: 60_000 }]);
+      assert.equal(denied.ok, false);
+      assert.equal(denied.failedKey, "redis-unavailable");
+    }
+    // Seed surface fails closed 503 on a partial pair before any store read.
+    const seeded = await handleDropTestSeed(
+      request("/api/drop-test/seed", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+      { env: { ...ENV, DROP_TEST_REDIS_REST_API_URL: "https://example.invalid" }, now: NOW },
+    );
+    assert.equal(seeded.status, 503);
   });
 });

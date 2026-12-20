@@ -11,7 +11,7 @@
  */
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from "node:crypto";
 import { Redis } from "@upstash/redis";
-import { clientIp, createRateStore, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import { UnavailableRateStore, clientIp, createRateStore, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
 import { readBoundedBody } from "@/lib/vela/bounded-body.server";
 import {
   DROP_TEST_CLAIM_WINDOW_MS,
@@ -557,11 +557,15 @@ const hash = (value: string) => createHash("sha256").update(value).digest("hex")
  * invalid-token entry floods are bounded before they can burn shared quota.
  * Returns a denial response, or null when the request may proceed.
  */
-function dropRateStore(deps: DropTestDeps): RateStore {
+export function dropRateStore(deps: DropTestDeps): RateStore {
   if (deps.rateStore) return deps.rateStore;
   const env = deps.env ?? process.env;
   const isolated = dropRedisCredentials(env);
-  if (isolated && isolated !== "partial") {
+  // Partial isolated pair fails closed: never fall back to the wallet's
+  // shared rate store, or guard/seed rate burn hits shared quota exactly
+  // when isolation was intended (review #409 M1).
+  if (isolated === "partial") return new UnavailableRateStore();
+  if (isolated) {
     return createRateStore(
       { ...env, KV_REST_API_URL: isolated.url, KV_REST_API_TOKEN: isolated.token },
       REDIS_TIMEOUT_MS,
