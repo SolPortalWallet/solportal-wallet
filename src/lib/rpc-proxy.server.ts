@@ -7,7 +7,7 @@
  * read only in `heliusRpcUrl()` and never appears in a response, a log line or an error:
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
-import { clientIp, getRateStore } from "@/lib/rate-store";
+import { MemoryRateStore, clientIp, getRateStore } from "@/lib/rate-store";
 import { sleepMs, with429Retry } from "@/lib/retry-429.server";
 import { spendUpstreamVerdict } from "@/lib/upstream-budget.server";
 
@@ -167,7 +167,19 @@ export function rpcPreflight(request: Request): Response {
 // See README "RPC proxy limits". Each call in a batch counts.
 export function resetRpcRateLimit(): void {
   getRateStore(RPC_RATE_STORE_TIMEOUT_MS).reset("rpc:");
+  fallbackStore.reset("rpc:");
+  fallbackStore.reset("upstream:");
 }
+
+/**
+ * Per-instance fallback used only when the shared Redis store is unavailable
+ * and the request carries no sendTransaction. Live 2026-12-20: the store
+ * denied every consume fast, so holdings/balance reads 503'd for every
+ * customer while Helius sat at 4.8% of credits. Reads degrade to the same
+ * limits counted per instance instead of a total outage; sends stay
+ * fail-closed 503, and the fallback is logged (rpc-rate-store-fallback).
+ */
+const fallbackStore = new MemoryRateStore();
 
 export type RpcDenialReason =
   | "rpc-rate-global"
@@ -175,6 +187,7 @@ export type RpcDenialReason =
   | "rpc-rate-heavy"
   | "rpc-rate-sends"
   | "rpc-rate-store"
+  | "rpc-rate-store-fallback"
   | "rpc-upstream-rate-minute"
   | "rpc-upstream-rate-hour"
   | "rpc-upstream-rate-day"
@@ -194,12 +207,17 @@ export type RateVerdict =
   | { ok: false; message: string; status: 429 | 503; reason: RpcDenialReason };
 
 export async function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): Promise<RateVerdict> {
-  const result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, [
+  const ops = [
     { key: "rpc:global", limit: RPC_GLOBAL_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}`, limit: RPC_RATE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}:heavy`, limit: RPC_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
     { key: `rpc:${ip}:sends`, limit: RPC_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
-  ]);
+  ];
+  let result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
+  if (!result.ok && result.failedKey === "redis-unavailable" && sends === 0) {
+    noteRpcDenial("rpc-rate-store-fallback", now);
+    result = await fallbackStore.consume(now, ops);
+  }
   if (result.ok) return { ok: true };
   if (result.failedKey === "redis-unavailable") {
     noteRpcDenial("rpc-rate-store", now);
@@ -359,12 +377,16 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   const sends = calls.filter((c) => c.method === "sendTransaction").length;
   const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
   if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), budget.status);
-  const upstreamBudget = await spendUpstreamVerdict(
+  let upstreamBudget = await spendUpstreamVerdict(
     upstream,
     calls.length,
     now,
     getRateStore(RPC_RATE_STORE_TIMEOUT_MS),
   );
+  if (!upstreamBudget.ok && upstreamBudget.failedKey === "redis-unavailable" && sends === 0) {
+    noteRpcDenial("rpc-rate-store-fallback", now);
+    upstreamBudget = await spendUpstreamVerdict(upstream, calls.length, now, fallbackStore);
+  }
   if (!upstreamBudget.ok) {
     if (upstreamBudget.failedKey === "redis-unavailable") {
       noteRpcDenial("rpc-upstream-rate-store", now);

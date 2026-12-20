@@ -234,9 +234,10 @@ describe("rpc-proxy.server", () => {
     assert.equal((await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn, now })).status, 200);
   });
 
-  it("rate store unavailable is a 503 outage, never a fake rate limit", async () => {
-    // RedisRateStore denies with this failedKey on error/timeout. A cold
-    // first tap must not read as Helius rate-limiting (2026-12-20).
+  it("rate store unavailable: reads fall back per-instance, sends stay 503", async () => {
+    // Live 2026-12-20: shared Redis denied every consume, holdings 503'd
+    // for everyone. Reads degrade to same limits in memory; a send must
+    // never ride the fallback.
     const unavailable = {
       backend: "redis" as const,
       consume: async () => ({ ok: false, remaining: 0, retryAfterSec: 5, failedKey: "redis-unavailable" }),
@@ -245,14 +246,16 @@ describe("rpc-proxy.server", () => {
     };
     const m = mockFetch(echo);
     setRateStore(unavailable as never);
-    const res = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn });
-    assert.equal(res.status, 503);
-    const body = await res.json();
-    assert.match(body.error.message, /unavailable/i);
-    assert.doesNotMatch(body.error.message, /rate.?limit|too many/i);
-    assert.equal(m.calls.length, 0, "Helius is never called when the rate store is down");
+    const read = await handleRpcProxy(req(call("getBalance", 1, ["11111111111111111111111111111111"])), { fetch: m.fn });
+    assert.equal(read.status, 200, "holdings read survives a store outage");
+    assert.equal(m.calls.length, 1);
 
-    // Second consume (upstream budget) down, first allowed: same 503.
+    const send = await handleRpcProxy(req(call("sendTransaction", 1, ["AAAA"])), { fetch: m.fn });
+    assert.equal(send.status, 503);
+    assert.match((await send.json()).error.message, /unavailable/i);
+    assert.equal(m.calls.length, 1, "send never reaches Helius on fallback");
+
+    // Second consume (upstream budget) down, first allowed: read still 200.
     let consumes = 0;
     setRateStore({
       backend: "redis" as const,
@@ -264,8 +267,7 @@ describe("rpc-proxy.server", () => {
       reset: () => {},
     } as never);
     const res2 = await handleRpcProxy(req(call("getBlockHeight")), { fetch: m.fn });
-    assert.equal(res2.status, 503);
-    assert.equal(m.calls.length, 0);
+    assert.equal(res2.status, 200);
   });
 
   it("CORS: allows the app origin and explicitly listed origins only, refuses others", async () => {
