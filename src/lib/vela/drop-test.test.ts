@@ -783,7 +783,7 @@ describe("drop-test config and handlers", () => {
     let winnerCookie = "";
     for (let i = 0; i < 3; i++) {
       winnerCookie = `cookie-harness-${i}-1234567890abcd12`;
-      const res = await enter(store, id, { cookie: winnerCookie, key: `idem-harness-${i}-12345678`, ip: `192.0.5.${i + 1}` });
+      const res = await enter(store, id, { cookie: winnerCookie, key: `idem-h-${i}-12345678`, ip: `192.0.5.${i + 1}` });
       const body = (await res.json()) as { outcome: string; ordinal: number };
       assert.equal(body.outcome, i === 2 ? "winner" : "counted");
       assert.equal(body.ordinal, i + 1);
@@ -795,7 +795,7 @@ describe("drop-test config and handlers", () => {
       request(`/api/drop-test/${id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
-        body: JSON.stringify({ action: "claim", turnstileToken: "bad", idempotencyKey: "claim-harness-fail-12345" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "bad", idempotencyKey: "claim-fail-00000001" }),
       }),
       id,
       { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
@@ -807,7 +807,7 @@ describe("drop-test config and handlers", () => {
       request(`/api/drop-test/${id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
-        body: JSON.stringify({ action: "claim", turnstileToken: "good", idempotencyKey: "claim-harness-good-12345" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "good", idempotencyKey: "claim-good-00000001" }),
       }),
       id,
       { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
