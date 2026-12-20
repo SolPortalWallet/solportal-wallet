@@ -4,7 +4,8 @@
  * every server-rendered HTML document (any status, 404s and error pages included). The nonce is the one
  * getRouter() gave this request's router (src/lib/csp-nonce.ts), so the header and the nonce on the
  * page's scripts always match. API routes and server functions never reach this handler.
- * The private partner stats link (/partner/link) also gets no-referrer and noindex headers.
+ * The private partner stats link (/partner/link) and the operator seed page
+ * (/drop-test-seed) also get no-referrer and noindex headers.
  */
 import {
   createStartHandler,
@@ -32,7 +33,7 @@ const handler = defineHandlerCallback((ctx) => {
       (process.env.VERCEL_ENV ? process.env.VERCEL_ENV === "preview" : process.env.NODE_ENV !== "production");
     ctx.responseHeaders.set("Content-Security-Policy", documentContentSecurityPolicy(nonce, { turnstile }));
   }
-  if (isPartnerLinkPath(ctx.request.url)) {
+  if (isPartnerLinkPath(ctx.request.url) || /^\/drop-test-seed\/?$/.test(new URL(ctx.request.url).pathname)) {
     ctx.responseHeaders.set("Referrer-Policy", "no-referrer");
     ctx.responseHeaders.set("X-Robots-Tag", "noindex, nofollow");
   }
