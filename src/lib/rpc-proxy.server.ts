@@ -7,9 +7,9 @@
  * read only in `heliusRpcUrl()` and never appears in a response, a log line or an error:
  * upstream bodies are scrubbed of it and upstream failures are reported generically.
  */
-import { clientIp, getRateStore } from "@/lib/rate-store";
+import { MemoryRateStore, clientIp, getRateStore } from "@/lib/rate-store";
 import { sleepMs, with429Retry } from "@/lib/retry-429.server";
-import { spendUpstream } from "@/lib/upstream-budget.server";
+import { spendUpstreamVerdict } from "@/lib/upstream-budget.server";
 
 /**
  * RPC methods the extension and the web app actually call through this proxy (reviewed in the
@@ -59,6 +59,14 @@ export const RPC_SEND_LIMIT = 40;
 /** All callers together, per window, per instance: a ceiling on what one instance forwards to Helius. */
 export const RPC_GLOBAL_LIMIT = 1_500;
 export const RPC_RATE_WINDOW_MS = 60_000;
+/**
+ * Redis budget for this route's rate consumes. The shared store denies as
+ * redis-unavailable past 300ms, and a cold Upstash eval on a first tap read
+ * as "RPC is rate-limiting" (2026-12-20) while Helius credits sat at 4.8%.
+ * Same Redis, keys and limits, fail-closed — only the wait is longer, and a
+ * store outage answers 503 named rpc-rate-store, never a fake 429.
+ */
+export const RPC_RATE_STORE_TIMEOUT_MS = 3_000;
 /** Whole upstream exchange (429 retries and body read included), matching the other Helius helpers: a hung upstream answers 502 instead of holding the function to the platform timeout. */
 export const RPC_UPSTREAM_TIMEOUT_MS = 8_000;
 
@@ -158,23 +166,77 @@ export function rpcPreflight(request: Request): Response {
 // (audit L1). Falls back to in-memory counters otherwise; Helius usage alerts remain a backstop.
 // See README "RPC proxy limits". Each call in a batch counts.
 export function resetRpcRateLimit(): void {
-  getRateStore().reset("rpc:");
+  getRateStore(RPC_RATE_STORE_TIMEOUT_MS).reset("rpc:");
+  fallbackStore.reset("rpc:");
+  fallbackStore.reset("upstream:");
 }
 
-export type RateVerdict = { ok: true } | { ok: false; message: string };
+/**
+ * Per-instance fallback used only when the shared Redis store is unavailable
+ * and the request carries no sendTransaction. Live 2026-12-20: the store
+ * denied every consume fast, so holdings/balance reads 503'd for every
+ * customer while Helius sat at 4.8% of credits. Reads degrade to the same
+ * limits counted per instance instead of a total outage; sends stay
+ * fail-closed 503, and the fallback is logged (rpc-rate-store-fallback).
+ */
+const fallbackStore = new MemoryRateStore();
+
+export type RpcDenialReason =
+  | "rpc-rate-global"
+  | "rpc-rate-ip"
+  | "rpc-rate-heavy"
+  | "rpc-rate-sends"
+  | "rpc-rate-store"
+  | "rpc-rate-store-fallback"
+  | "rpc-upstream-rate-minute"
+  | "rpc-upstream-rate-hour"
+  | "rpc-upstream-rate-day"
+  | "rpc-upstream-rate-store"
+  | "rpc-upstream-429";
+
+const denialLoggedAt = new Map<RpcDenialReason, number>();
+/** Throttled operator signal, reason name only: never an IP, address or key. */
+export function noteRpcDenial(reason: RpcDenialReason, now = Date.now()): void {
+  if (now - (denialLoggedAt.get(reason) ?? 0) < 60_000) return;
+  denialLoggedAt.set(reason, now);
+  console.warn(`[solportal] rpc denied: ${reason}`);
+}
+
+export type RateVerdict =
+  | { ok: true }
+  | { ok: false; message: string; status: 429 | 503; reason: RpcDenialReason };
 
 export async function takeRateBudget(ip: string, calls: number, heavy: number, now: number, sends = 0): Promise<RateVerdict> {
-  const result = await getRateStore().consume(now, [
+  const ops = [
     { key: "rpc:global", limit: RPC_GLOBAL_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}`, limit: RPC_RATE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: calls },
     { key: `rpc:${ip}:heavy`, limit: RPC_EXPENSIVE_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: heavy },
     { key: `rpc:${ip}:sends`, limit: RPC_SEND_LIMIT, windowMs: RPC_RATE_WINDOW_MS, n: sends },
-  ]);
+  ];
+  let result = await getRateStore(RPC_RATE_STORE_TIMEOUT_MS).consume(now, ops);
+  if (!result.ok && result.failedKey === "redis-unavailable" && sends === 0) {
+    noteRpcDenial("rpc-rate-store-fallback", now);
+    result = await fallbackStore.consume(now, ops);
+  }
   if (result.ok) return { ok: true };
-  if (result.failedKey === "rpc:global") return { ok: false, message: "RPC is busy, try again in a minute" };
-  if (result.failedKey?.endsWith(":heavy")) return { ok: false, message: "Too many heavy requests, slow down" };
-  if (result.failedKey?.endsWith(":sends")) return { ok: false, message: "Too many transactions sent, slow down" };
-  return { ok: false, message: "Too many requests, slow down" };
+  if (result.failedKey === "redis-unavailable") {
+    noteRpcDenial("rpc-rate-store", now);
+    return { ok: false, message: "RPC unavailable, try again shortly", status: 503, reason: "rpc-rate-store" };
+  }
+  if (result.failedKey === "rpc:global") {
+    noteRpcDenial("rpc-rate-global", now);
+    return { ok: false, message: "RPC is busy, try again in a minute", status: 429, reason: "rpc-rate-global" };
+  }
+  if (result.failedKey?.endsWith(":heavy")) {
+    noteRpcDenial("rpc-rate-heavy", now);
+    return { ok: false, message: "Too many heavy requests, slow down", status: 429, reason: "rpc-rate-heavy" };
+  }
+  if (result.failedKey?.endsWith(":sends")) {
+    noteRpcDenial("rpc-rate-sends", now);
+    return { ok: false, message: "Too many transactions sent, slow down", status: 429, reason: "rpc-rate-sends" };
+  }
+  noteRpcDenial("rpc-rate-ip", now);
+  return { ok: false, message: "Too many requests, slow down", status: 429, reason: "rpc-rate-ip" };
 }
 
 function idOf(item: unknown): Id {
@@ -314,8 +376,30 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
   const heavy = calls.filter((c) => RPC_EXPENSIVE_METHODS.has(c.method)).length;
   const sends = calls.filter((c) => c.method === "sendTransaction").length;
   const budget = await takeRateBudget(clientIp(request), calls.length, heavy, now, sends);
-  if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), 429);
-  if (!(await spendUpstream(upstream, calls.length, now))) return json(request, rpcError(null, -32005, "RPC is busy, try again in a minute"), 429);
+  if (!budget.ok) return json(request, rpcError(null, -32005, budget.message), budget.status);
+  let upstreamBudget = await spendUpstreamVerdict(
+    upstream,
+    calls.length,
+    now,
+    getRateStore(RPC_RATE_STORE_TIMEOUT_MS),
+  );
+  if (!upstreamBudget.ok && upstreamBudget.failedKey === "redis-unavailable" && sends === 0) {
+    noteRpcDenial("rpc-rate-store-fallback", now);
+    upstreamBudget = await spendUpstreamVerdict(upstream, calls.length, now, fallbackStore);
+  }
+  if (!upstreamBudget.ok) {
+    if (upstreamBudget.failedKey === "redis-unavailable") {
+      noteRpcDenial("rpc-upstream-rate-store", now);
+      return json(request, rpcError(null, -32005, "RPC unavailable, try again shortly"), 503);
+    }
+    const window = upstreamBudget.failedKey?.startsWith("upstream:hour:")
+      ? "hour"
+      : upstreamBudget.failedKey?.startsWith("upstream:day:")
+        ? "day"
+        : "minute";
+    noteRpcDenial(`rpc-upstream-rate-${window}`, now);
+    return json(request, rpcError(null, -32005, "RPC is busy, try again in a minute"), 429);
+  }
 
   // Helius free plan is ~10 requests/second, so a burst (Home load) trips 429 even with credits
   // to spare. Retry the upstream call with a short backoff; the per-IP and global budgets above
@@ -341,7 +425,10 @@ export async function handleRpcProxy(request: Request, deps: RpcProxyDeps = {}):
         }),
       deps.sleep ?? sleepMs,
     );
-    if (res.status === 429) return json(request, rpcError(null, -32005, "Upstream RPC rate limit, slow down"), 429);
+    if (res.status === 429) {
+      noteRpcDenial("rpc-upstream-429", now);
+      return json(request, rpcError(null, -32005, "Upstream RPC rate limit, slow down"), 429);
+    }
     text = await res.text();
   } catch {
     // Never surface the upstream error: it may contain the URL with the key.

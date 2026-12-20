@@ -418,6 +418,7 @@ export class RedisRateStore implements RateStore {
 
 let override: RateStore | null = null;
 let cached: RateStore | null = null;
+const cachedByTimeout = new Map<number, RateStore>();
 
 function trimEnv(env: NodeJS.Dict<string> | NodeJS.ProcessEnv, key: string): string {
   const value = env[key];
@@ -437,13 +438,16 @@ export function redisCredentials(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = 
 
 let warnedMissingRedis = false;
 
-export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): RateStore {
+export function createRateStore(
+  env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env,
+  timeoutMs: number = RATE_STORE_TIMEOUT_MS,
+): RateStore {
   const creds = redisCredentials(env);
   if (creds) {
     try {
       return new RedisRateStore({
         redis: new Redis({ url: creds.url, token: creds.token }),
-        timeoutMs: RATE_STORE_TIMEOUT_MS,
+        timeoutMs,
         prefix: RATE_STORE_PREFIX,
         env,
       });
@@ -471,10 +475,25 @@ export function createRateStore(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = p
   return new MemoryRateStore();
 }
 
-export function getRateStore(): RateStore {
+/**
+ * The shared store, or a same-Redis/keys/limits variant with a longer
+ * timeout for routes whose Redis budget is bigger than the 300ms default
+ * (Coinbase nonce ops, RPC proxy): a cold Upstash eval must not masquerade
+ * as a spent rate limit there. Fail-closed rules are identical; a test
+ * override wins over every variant.
+ */
+export function getRateStore(timeoutMs?: number): RateStore {
   if (override) return override;
-  cached ??= createRateStore(process.env);
-  return cached;
+  if (timeoutMs === undefined || timeoutMs === RATE_STORE_TIMEOUT_MS) {
+    cached ??= createRateStore(process.env);
+    return cached;
+  }
+  let store = cachedByTimeout.get(timeoutMs);
+  if (!store) {
+    store = createRateStore(process.env, timeoutMs);
+    cachedByTimeout.set(timeoutMs, store);
+  }
+  return store;
 }
 
 /** Test hook: inject a store (pass null to clear). */
@@ -485,6 +504,7 @@ export function setRateStore(store: RateStore | null): void {
 /** Test hook: drop the memoized default store so the next getRateStore() re-reads env. */
 export function resetRateStoreCache(): void {
   cached = null;
+  cachedByTimeout.clear();
   warnedMissingRedis = false;
 }
 

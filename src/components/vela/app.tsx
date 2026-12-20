@@ -15,6 +15,7 @@ import { useVela, type Tab } from "@/lib/vela/store";
 import { appGate, mainnetVaultPresent, useWalletNetwork } from "@/lib/vela/network";
 import { hasAnyMainnetWallet } from "@/lib/vela/mainnet-wallets";
 import { installShellScrollReset } from "@/lib/vela/shell-scroll";
+import { installKeyboardNav } from "@/lib/vela/keyboard-nav";
 import { telegramVisibility, useTelegramMode, useVerifiedTelegramLaunch, visibleTab, type TonWalletState } from "@/lib/telegram/mode";
 import { coinLinkIdFromSignedStartParam, coinLinkStep } from "@/lib/telegram/coin-link";
 import { decodeTonClaimRequestStartParam, setTonClaimRequestIntent } from "@/lib/vela/ton-claim-request";
@@ -116,15 +117,10 @@ export function VelaApp() {
   useEffect(() => installShellScrollReset(), []);
 
   // Hide the bottom nav while the iOS keyboard is open — otherwise it ghosts above the keys.
+  // Only while an editable field is focused: a visual viewport iOS never restores after the
+  // keyboard closes must not strand the user with no nav (see keyboard-nav.ts).
   const [keyboardOpen, setKeyboardOpen] = useState(false);
-  useEffect(() => {
-    const vv = window.visualViewport;
-    if (!vv) return;
-    const check = () => setKeyboardOpen(vv.height < window.innerHeight * 0.75);
-    check();
-    vv.addEventListener("resize", check);
-    return () => vv.removeEventListener("resize", check);
-  }, []);
+  useEffect(() => installKeyboardNav(setKeyboardOpen), []);
 
   useEffect(() => {
     if (!toast) return;
