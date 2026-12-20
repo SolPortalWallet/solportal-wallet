@@ -37,13 +37,21 @@
  * returned only after the wallet signature verifies, so it tells a signer about its
  * own wallet only, and the reviewer stops mistaking a test-list refusal for an outage.
  * Every other refusal stays generic.
+ *
+ * Rate store (2026-12-20, one click showed "Too many tries"): the shared store
+ * denies as redis-unavailable on error or its 300ms timeout, and this handler
+ * mapped every denial to 429 — a cold Upstash eval on a first click read as a
+ * spent limit. This route now uses its own store instance with the same 3s
+ * Redis budget as the nonce ops, same keys and limits, failOpen off, and a
+ * store-unavailable denial is a 503 logged *-rate-store, never a fake limit.
+ * True limits still 429 and log *-rate, so the next failure names itself.
  */
 import { createHash, createPrivateKey, randomBytes as nodeRandomBytes, sign as nodeSign } from "node:crypto";
 import { isIP } from "node:net";
 import { ed25519 } from "@noble/curves/ed25519.js";
 import { PublicKey } from "@solana/web3.js";
 import { Redis } from "@upstash/redis";
-import { clientIp, getRateStore, redisCredentials, type RateStore } from "@/lib/rate-store";
+import { RedisRateStore, clientIp, redisCredentials, type RateStore } from "@/lib/rate-store";
 import {
   COINBASE_ASSET,
   COINBASE_CHALLENGE_TTL_MS,
@@ -183,6 +191,7 @@ const logStatusReason = coinbaseStatusLogger();
 export type CoinbaseFailureReason =
   | "challenge-config"
   | "challenge-rate"
+  | "challenge-rate-store"
   | "challenge-redis"
   | "session-config"
   | "session-client-ip"
@@ -190,6 +199,7 @@ export type CoinbaseFailureReason =
   | "session-signature"
   | "session-not-allowlisted"
   | "session-rate"
+  | "session-rate-store"
   | "session-upstream-4xx"
   | "session-upstream-429"
   | "session-upstream-5xx"
@@ -214,11 +224,31 @@ function redisFor(deps: CoinbaseDeps): RedisLike | null {
   return redisCached;
 }
 
+let rateStoreCached: RateStore | null = null;
+
 function rateStoreFor(deps: CoinbaseDeps): RateStore | null {
   if (deps.rateStore !== undefined) return deps.rateStore;
-  const store = getRateStore();
-  // The shared store falls back to per-instance memory without Redis; this route never does.
-  return store.backend === "redis" ? store : null;
+  if (rateStoreCached) return rateStoreCached;
+  const creds = redisCredentials(deps.env ?? process.env);
+  if (!creds) return null;
+  // Own instance, same Redis/keys/limits: the shared store's 300ms timeout is
+  // sized for high-volume routes and a cold Upstash eval blows it on a first
+  // click, which used to surface as a fake rate limit. This low-volume money
+  // route budgets the same 3s as its nonce ops. Never memory, never fail-open:
+  // config already refuses RATE_STORE_FAIL_OPEN, and failOpen:false keeps a
+  // Redis outage a refusal here regardless.
+  try {
+    rateStoreCached = new RedisRateStore({
+      redis: new Redis({ url: creds.url, token: creds.token }),
+      timeoutMs: REDIS_TIMEOUT_MS,
+      failOpen: false,
+      env: deps.env ?? process.env,
+    });
+  } catch {
+    // Malformed Redis URL in env: refuse like a missing store, never throw.
+    return null;
+  }
+  return rateStoreCached;
 }
 
 function json(body: unknown, status = 200, origin?: string): Response {
@@ -402,7 +432,11 @@ async function challenge(request: Request, raw: Record<string, unknown> | null, 
       { key: `coinbase:ch:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.challengePerIp, windowMs: COINBASE_LIMITS.challengeWindowMs },
       { key: `coinbase:ch:pair:${hash(`${clientIp(request)}\n${address}`)}`, limit: COINBASE_LIMITS.challengePerIpAddress, windowMs: COINBASE_LIMITS.challengeWindowMs },
     ]);
-    if (!limited.ok) { log("challenge-rate"); return json({ error: "slow-down" }, 429, at.origin); }
+    if (!limited.ok) {
+      // Store down/timed out is an outage, not a spent limit: 503, named apart.
+      if (limited.failedKey === "redis-unavailable") { log("challenge-rate-store"); return unavailable(at.origin); }
+      log("challenge-rate"); return json({ error: "slow-down" }, 429, at.origin);
+    }
     const nonce = Buffer.from((deps.randomBytes ?? nodeRandomBytes)(32)).toString("hex");
     const exp = now + COINBASE_CHALLENGE_TTL_MS;
     const binding: Binding = { address, host: at.host, purpose: COINBASE_PURPOSE, asset: COINBASE_ASSET, network: COINBASE_NETWORK, exp };
@@ -479,7 +513,10 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
       { key: `coinbase:se:ip:${hash(clientIp(request))}`, limit: COINBASE_LIMITS.sessionPerIp, windowMs: COINBASE_LIMITS.sessionWindowMs },
       { key: "coinbase:se:global", limit: COINBASE_LIMITS.globalPerDay, windowMs: COINBASE_LIMITS.dayMs },
     ]);
-    if (!limited.ok) { log("session-rate"); return json({ error: "slow-down" }, 429, at.origin); }
+    if (!limited.ok) {
+      if (limited.failedKey === "redis-unavailable") { log("session-rate-store"); return unavailable(at.origin); }
+      log("session-rate"); return json({ error: "slow-down" }, 429, at.origin);
+    }
     const res = await (deps.fetch ?? globalThis.fetch)(COINBASE_SESSION_URL, {
       method: "POST",
       headers: { authorization: `Bearer ${buildCdpJwt(cfg, now, deps.randomBytes)}`, "content-type": "application/json", accept: "application/json" },
