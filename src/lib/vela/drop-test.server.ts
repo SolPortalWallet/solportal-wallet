@@ -40,9 +40,11 @@ export const DROP_TEST_COOKIE = "sp_drop_test";
  * Weights cover the actual Lua redis.call count on the worst path plus the
  * pre-reads and rate-bucket eval, so the budget cannot undercount a flood.
  */
-export const DROP_TEST_SNAPSHOT_WEIGHT = 12;
-export const DROP_TEST_ENTRY_WEIGHT = 32;
-export const DROP_TEST_CLAIM_WEIGHT = 16;
+// Worst-path recount incl. rate-bucket eval (2 GET + 2 SET), pre-reads,
+// transition writes, and audit trim: snapshot 18, entry 36, claim 24.
+export const DROP_TEST_SNAPSHOT_WEIGHT = 18;
+export const DROP_TEST_ENTRY_WEIGHT = 36;
+export const DROP_TEST_CLAIM_WEIGHT = 24;
 /** Separate drop-test rate buckets, checked before any drop Redis read. */
 export const DROP_TEST_RATE_LIMITS = {
   page: { ip: 30, global: 300 },
@@ -521,7 +523,14 @@ function cookieValue(request: Request): string | null {
 
 function setCookie(request: Request, value: string): string {
   const secure = new URL(request.url).protocol === "https:" ? "; Secure" : "";
-  return `${DROP_TEST_COOKIE}=${value}; Path=/api/drop-test; Max-Age=${DROP_TEST_SIGNAL_TTL_SEC}; HttpOnly; SameSite=Lax${secure}`;
+  // Path=/ is deliberate: the page (/drop-test/<id>) issues the cookie and
+  // must receive it back on reload, while entry/claim POSTs live under
+  // /api/drop-test. A narrower Path silently rotated identity every reload.
+  // Dual-path same-name cookies would make send order ambiguous, so one
+  // root-path cookie is the deterministic choice. It is only ever set when
+  // the flag-on non-production config exists, is HttpOnly, random, hashed
+  // server-side, and expires with the 24h signal TTL.
+  return `${DROP_TEST_COOKIE}=${value}; Path=/; Max-Age=${DROP_TEST_SIGNAL_TTL_SEC}; HttpOnly; SameSite=Lax${secure}`;
 }
 
 const hash = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -582,6 +591,7 @@ export async function handleDropTestSeed(request: Request, deps: DropTestDeps = 
   const now = deps.now ?? Date.now();
   const rate = await (deps.rateStore ?? getRateStore(REDIS_TIMEOUT_MS)).consume(now, [
     { key: `drop-test:seed:${hash(clientIp(request))}`, limit: 5, windowMs: 10 * 60_000 },
+    { key: "drop-test:seed:global", limit: 20, windowMs: 10 * 60_000 },
   ]);
   if (!rate.ok) {
     return rate.failedKey === "redis-unavailable"

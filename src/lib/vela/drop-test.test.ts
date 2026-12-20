@@ -253,6 +253,56 @@ function enter(
   );
 }
 
+/**
+ * Minimal browser cookie jar: stores Set-Cookie with its Path attribute and
+ * only sends a cookie when the request path path-matches (RFC 6265 5.1.4).
+ * This is what hand-carrying the cookie value cannot prove: a cookie scoped
+ * to /api/drop-test is never sent back to the /drop-test/<id> page reload.
+ */
+class BrowserJar {
+  private jar = new Map<string, { value: string; path: string }>();
+  store(setCookie: string): void {
+    const [pair, ...attrs] = setCookie.split(";").map((part) => part.trim());
+    const eq = pair!.indexOf("=");
+    const pathAttr = attrs.find((attr) => attr.toLowerCase().startsWith("path="));
+    this.jar.set(pair!.slice(0, eq), {
+      value: pair!.slice(eq + 1),
+      path: pathAttr ? pathAttr.slice(5) : "/",
+    });
+  }
+  headerFor(requestPath: string): string | null {
+    const send: string[] = [];
+    for (const [name, cookie] of this.jar) {
+      const cp = cookie.path;
+      const matches =
+        requestPath === cp ||
+        (requestPath.startsWith(cp) && (cp.endsWith("/") || requestPath[cp.length] === "/"));
+      if (matches) send.push(`${name}=${cookie.value}`);
+    }
+    return send.length ? send.join("; ") : null;
+  }
+}
+
+async function pageLoad(
+  store: FakeDropTestStore,
+  id: string,
+  jar: BrowserJar,
+  ip = "203.0.113.70",
+): Promise<{ issued: string; count: number | undefined }> {
+  let issued = "";
+  const cookie = jar.headerFor(`/drop-test/${id}`);
+  const data = await getDropTestPageData(id, {
+    env: ENV,
+    now: NOW,
+    store,
+    rateStore: new MemoryRateStore(),
+    request: request(`/drop-test/${id}`, { headers: cookie ? { cookie } : {} }, ip),
+    setCookieHeader: (value) => { issued = value; },
+  });
+  if (issued) jar.store(issued);
+  return { issued, count: data.snapshot?.count };
+}
+
 describe("drop-test pure rules", () => {
   it("commitment verifies and tampering fails", () => {
     const record = internal();
@@ -571,7 +621,7 @@ describe("drop-test config and handlers", () => {
       setCookieHeader: (value) => { setCookie = value; },
     });
     assert.equal(data.snapshot?.count, 0, "page load counts nothing");
-    assert.match(setCookie, /^sp_drop_test=[A-Za-z0-9_-]{32,64}; Path=\/api\/drop-test;.*HttpOnly/);
+    assert.match(setCookie, /^sp_drop_test=[A-Za-z0-9_-]{32,64}; Path=\/;.*HttpOnly/);
     const issued = setCookie.split(";")[0]!.split("=")[1]!;
     // Two taps carrying the page-load cookie: second is a duplicate, and the
     // same cookie can fake-claim if it wins (lost response cannot strand it).
@@ -597,6 +647,85 @@ describe("drop-test config and handlers", () => {
     assert.equal(store.record?.count, 1, "double-tap counted exactly once");
   });
 
+  it("M2 residual: reload keeps one identity (browser cookie path simulation)", async () => {
+    const { store, id } = await seededStore(30);
+    const jar = new BrowserJar();
+    const first = await pageLoad(store, id, jar);
+    assert.match(first.issued, /; Path=\/;/, "page-load cookie is root-path");
+    assert.equal(first.count, 0, "page load counts nothing");
+    // Reload: browser sends the cookie back to the page path, so the server
+    // must not mint/overwrite a fresh identity.
+    const reload = await pageLoad(store, id, jar);
+    assert.equal(reload.issued, "", "second page load carrying issued cookie does not reissue");
+    const cookie = jar.headerFor(`/api/drop-test/${id}/entry`)!.split("=")[1]!;
+    const entered = await enter(store, id, { cookie, key: "idem-reload-1-1234567890", ip: "203.0.113.70" });
+    assert.equal(((await entered.json()) as { outcome: string }).outcome, "counted");
+    // Enter -> reload -> enter again with a fresh key: duplicate, not recount.
+    const reload2 = await pageLoad(store, id, jar);
+    assert.equal(reload2.issued, "", "reload after entry does not rotate identity");
+    const again = await enter(store, id, { cookie, key: "idem-reload-2-1234567890", ip: "203.0.113.70" });
+    assert.equal(((await again.json()) as { outcome: string }).outcome, "duplicate-cookie");
+    assert.equal(store.record?.count, 1);
+    // Retained session idempotency key after reload replays, never conflicts.
+    const replay = await enter(store, id, { cookie, key: "idem-reload-1-1234567890", ip: "203.0.113.70", verified: false });
+    const replayBody = (await replay.json()) as { outcome: string; replay: boolean };
+    assert.equal(replay.status, 200);
+    assert.equal(replayBody.outcome, "counted");
+    assert.equal(replayBody.replay, true);
+    assert.equal(store.record?.count, 1);
+  });
+
+  it("M2 residual: winner reloads then fake-claims with the same cookie", async () => {
+    const { store, id } = await seededStore(30);
+    for (let i = 0; i < 29; i += 1) {
+      await enter(store, id, {
+        cookie: `cookie-fill-${i}-1234567890abcd12345`,
+        key: `idem-fill-${i}-1234567890`,
+        ip: `192.0.2.${i + 1}`,
+      });
+    }
+    const jar = new BrowserJar();
+    await pageLoad(store, id, jar, "203.0.113.71");
+    const cookie = jar.headerFor(`/api/drop-test/${id}/entry`)!.split("=")[1]!;
+    const entered = await enter(store, id, { cookie, key: "idem-win-reload-1234567", ip: "203.0.113.71" });
+    assert.equal(((await entered.json()) as { outcome: string }).outcome, "winner");
+    const reload = await pageLoad(store, id, jar, "203.0.113.71");
+    assert.equal(reload.issued, "", "winner reload does not strand the claim cookie");
+    const claim = await handleDropTestEntry(
+      request(`/api/drop-test/${id}/entry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: jar.headerFor(`/api/drop-test/${id}/entry`)! },
+        body: JSON.stringify({ action: "claim", idempotencyKey: "claim-win-reload-123456" }),
+      }, "203.0.113.71"),
+      id,
+      { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async () => true },
+    );
+    assert.equal(((await claim.json()) as { outcome: string }).outcome, "claimed-sim");
+    assert.equal(store.record?.state, "claimed-sim");
+  });
+
+  it("L1r: budget weights cover worst path and seed has a global bucket", async () => {
+    assert.ok(DROP_TEST_SNAPSHOT_WEIGHT >= 15, "snapshot weight covers rate eval + transition");
+    assert.ok(DROP_TEST_CLAIM_WEIGHT >= 22, "claim weight covers rate eval + transition");
+    assert.ok(DROP_TEST_ENTRY_WEIGHT >= 34, "entry weight covers rate eval + pre-reads + Lua");
+    // Seed flood from rotating IPs: per-IP bucket never trips, global does.
+    const rateStore = new MemoryRateStore();
+    const statuses: number[] = [];
+    for (let i = 0; i < 21; i += 1) {
+      const response = await handleDropTestSeed(
+        request("/api/drop-test/seed", {
+          method: "POST",
+          headers: { "x-drop-test-seed-token": "wrong-token-value-123456", "content-type": "application/json" },
+          body: "{}",
+        }, `198.51.100.${i + 1}`),
+        { env: ENV, now: NOW, store: new FakeDropTestStore(), rateStore },
+      );
+      statuses.push(response.status);
+    }
+    assert.deepEqual(statuses.slice(0, 20), Array(20).fill(404), "wrong token refused before global cap");
+    assert.equal(statuses[20], 429, "21st seed attempt in window hits the global bucket");
+  });
+
   it("L1: seed record carries a separate never-revealed IP salt", async () => {
     const { store, id } = await seededStore(30);
     assert.ok(store.record?.ipSalt);
@@ -619,6 +748,8 @@ describe("drop-test config and handlers", () => {
     assert.match(server, /drop-test:seed:\$\{hash\(clientIp\(request\)\)\}/);
     assert.doesNotMatch(server, /drop-test:seed:\$\{clientIp/);
     assert.match(server, /guardDropRate/);
+    assert.doesNotMatch(server, /Path=\/api\/drop-test/);
+    assert.match(server, /drop-test:seed:global/);
     assert.match(server, /createHmac\("sha256", ipSalt\)/);
     assert.doesNotMatch(server, /createHmac\("sha256", salt\)/);
     assert.match(DROP_TEST_SNAPSHOT_LUA, /paused-budget/);
