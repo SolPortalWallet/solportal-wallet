@@ -58,6 +58,8 @@ function internal(overrides: Partial<DropTestInternalState> = {}): DropTestInter
     createdAt: NOW,
     expiresAt: NOW + 600_000,
     claimDeadline: null,
+    claimWindowMs: 120_000,
+    harness: false,
     commitment: dropTestCommitment(id, 30, salt),
     rulesHash: "rules",
     winningEntry: 30,
@@ -154,7 +156,7 @@ class FakeDropTestStore implements DropTestStore {
         this.ipCounted.set(args.ipHash, (this.ipCounted.get(args.ipHash) ?? 0) + 1);
         if (decision.outcome === "winner") {
           this.record.winnerHash = args.cookieHash;
-          this.record.claimDeadline = args.now + 120_000;
+          this.record.claimDeadline = args.now + this.record.claimWindowMs;
         }
       }
       const result: DropTestEntryResult = {
@@ -204,14 +206,17 @@ function request(path: string, init: RequestInit = {}, ip = "203.0.113.10"): Req
   });
 }
 
-async function seededStore(winningEntry = 30): Promise<{ store: FakeDropTestStore; id: string }> {
+async function seededStore(
+  winningEntry = 30,
+  seedBody: Record<string, unknown> = {},
+): Promise<{ store: FakeDropTestStore; id: string }> {
   const store = new FakeDropTestStore();
   let counter = 0;
   const response = await handleDropTestSeed(
     request("/api/drop-test/seed", {
       method: "POST",
       headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json" },
-      body: "{}",
+      body: JSON.stringify(seedBody),
     }),
     {
       env: ENV,
@@ -466,7 +471,7 @@ describe("drop-test config and handlers", () => {
         request(`/api/drop-test/${id}/entry`, {
           method: "POST",
           headers: { "content-type": "application/json", cookie: `sp_drop_test=${cookie}` },
-          body: JSON.stringify({ action: "claim", idempotencyKey: `claim-${cookie.slice(7, 15)}-1234567890` }),
+          body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: `claim-${cookie.slice(7, 15)}-1234567890` }),
         }),
         id,
         { env: ENV, now, store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -512,7 +517,7 @@ describe("drop-test config and handlers", () => {
     const config = dropTestConfig(ENV)!;
     const seen: string[] = [];
     const ok = await verifyDropTestTurnstile(
-      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", action: "drop-test-entry", config },
       async (_url, init) => {
         seen.push(String(init?.body));
         return Response.json({ success: true, action: "drop-test-entry", hostname: "preview.example" });
@@ -521,7 +526,7 @@ describe("drop-test config and handlers", () => {
     assert.equal(ok, true);
     assert.match(seen[0]!, /idempotency_key=idem-aaaaaaaaaaaa/);
     const wrongHost = await verifyDropTestTurnstile(
-      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", config },
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-aaaaaaaaaaaa", action: "drop-test-entry", config },
       async () => Response.json({ success: true, action: "drop-test-entry", hostname: "evil.example" }),
     );
     assert.equal(wrongHost, false);
@@ -599,7 +604,7 @@ describe("drop-test config and handlers", () => {
       request(`/api/drop-test/${second.id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
-        body: JSON.stringify({ action: "claim", idempotencyKey: "claim-budget-1234567890" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: "claim-budget-1234567890" }),
       }),
       second.id,
       { env: ENV, now: NOW, store: second.store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -695,7 +700,7 @@ describe("drop-test config and handlers", () => {
       request(`/api/drop-test/${id}/entry`, {
         method: "POST",
         headers: { "content-type": "application/json", cookie: jar.headerFor(`/api/drop-test/${id}/entry`)! },
-        body: JSON.stringify({ action: "claim", idempotencyKey: "claim-win-reload-123456" }),
+        body: JSON.stringify({ action: "claim", turnstileToken: "token", idempotencyKey: "claim-win-reload-123456" }),
       }, "203.0.113.71"),
       id,
       { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async () => true },
@@ -765,5 +770,106 @@ describe("drop-test config and handlers", () => {
     assert.doesNotMatch(page, /wallet connect|private key|recovery phrase/i);
     const ogRoute = readFileSync(new URL("../../routes/api/drop-test_.og.ts", import.meta.url), "utf8");
     assert.doesNotMatch(ogRoute.replace(/\/\*[\s\S]*?\*\//g, ""), /searchParams|request\.url/);
+  });
+
+  it("Stage A harness: deterministic winner 3, claim window bound, verify match/tamper", async () => {
+    const { store, id } = await seededStore(30, { winningEntry: 3, claimWindowMs: 900_000 });
+    assert.equal(store.record?.winningEntry, 3, "seed-token harness winner overrides random");
+    assert.equal(store.record?.harness, true);
+    assert.equal(store.record?.claimWindowMs, 900_000);
+    const snap0 = publicDropTestSnapshot(store.record!, NOW);
+    assert.equal(snap0.harness, true);
+    assert.equal(snap0.reveal, null, "harness winner never revealed before terminal");
+    let winnerCookie = "";
+    for (let i = 0; i < 3; i++) {
+      winnerCookie = `cookie-harness-${i}-1234567890abcd12`;
+      const res = await enter(store, id, { cookie: winnerCookie, key: `idem-harness-${i}-12345678`, ip: `192.0.5.${i + 1}` });
+      const body = (await res.json()) as { outcome: string; ordinal: number };
+      assert.equal(body.outcome, i === 2 ? "winner" : "counted");
+      assert.equal(body.ordinal, i + 1);
+    }
+    assert.equal(store.record?.state, "opened");
+    assert.equal(store.record?.claimDeadline, NOW + 900_000, "harness claim window applied");
+    // Claim Turnstile failure claims nothing.
+    const failClaim = await handleDropTestEntry(
+      request(`/api/drop-test/${id}/entry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
+        body: JSON.stringify({ action: "claim", turnstileToken: "bad", idempotencyKey: "claim-harness-fail-12345" }),
+      }),
+      id,
+      { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
+    );
+    assert.equal(failClaim.status, 403);
+    assert.equal(((await failClaim.json()) as { outcome: string }).outcome, "turnstile-failed");
+    assert.equal(store.record?.state, "opened", "failed claim Turnstile consumes nothing");
+    const goodClaim = await handleDropTestEntry(
+      request(`/api/drop-test/${id}/entry`, {
+        method: "POST",
+        headers: { "content-type": "application/json", cookie: `sp_drop_test=${winnerCookie}` },
+        body: JSON.stringify({ action: "claim", turnstileToken: "good", idempotencyKey: "claim-harness-good-12345" }),
+      }),
+      id,
+      { env: ENV, now: NOW, store, rateStore: new MemoryRateStore(), verifier: async (args) => args.action === "drop-test-claim" && args.token === "good" },
+    );
+    assert.equal(((await goodClaim.json()) as { outcome: string }).outcome, "claimed-sim");
+    const terminal = publicDropTestSnapshot(store.record!, NOW);
+    assert.deepEqual(terminal.reveal, { winningEntry: 3, salt: store.record!.salt });
+    assert.equal(
+      verifyDropTestCommitment(id, 3, store.record!.salt, terminal.commitment, terminal.rulesHash),
+      true,
+      "verify-button recomputation matches",
+    );
+    assert.equal(
+      verifyDropTestCommitment(id, 3, "tampered-salt-1234567890", terminal.commitment, terminal.rulesHash),
+      false,
+      "tampered salt mismatches",
+    );
+    assert.equal(
+      verifyDropTestCommitment(id, 4, store.record!.salt, terminal.commitment, terminal.rulesHash),
+      false,
+      "moved winner mismatches",
+    );
+  });
+
+  it("Stage A harness params are seed-token-only and bounded; defaults unchanged", async () => {
+    const noToken = await handleDropTestSeed(
+      request("/api/drop-test/seed", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ winningEntry: 1, claimWindowMs: 900_000 }),
+      }),
+      { env: ENV, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+    );
+    assert.equal(noToken.status, 404, "harness seed without operator token refused");
+    for (const bad of [{ winningEntry: 0 }, { winningEntry: 51 }, { winningEntry: 2.5 }, { claimWindowMs: 1_000 }, { claimWindowMs: 3_600_000 }, { prize: 1 }]) {
+      const res = await handleDropTestSeed(
+        request("/api/drop-test/seed", {
+          method: "POST",
+          headers: { "x-drop-test-seed-token": ENV.DROP_TEST_SEED_TOKEN, "content-type": "application/json" },
+          body: JSON.stringify(bad),
+        }),
+        { env: ENV, now: NOW, store: new FakeDropTestStore(), rateStore: new MemoryRateStore() },
+      );
+      assert.equal(res.status, 400, `bounded harness seed rejects ${JSON.stringify(bad)}`);
+    }
+    const plain = await seededStore(30);
+    assert.equal(plain.store.record?.harness, false);
+    assert.equal(plain.store.record?.claimWindowMs, 120_000, "default claim window unchanged");
+    assert.equal(plain.store.record?.winningEntry, 30);
+  });
+
+  it("claim Siteverify binds drop-test-claim action", async () => {
+    const config = dropTestConfig(ENV)!;
+    const entryTokenOnClaim = await verifyDropTestTurnstile(
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-claim-aaaaaaaa", action: "drop-test-claim", config },
+      async () => Response.json({ success: true, action: "drop-test-entry", hostname: "preview.example" }),
+    );
+    assert.equal(entryTokenOnClaim, false, "entry-action token cannot claim");
+    const claimToken = await verifyDropTestTurnstile(
+      { token: FAKE_TOKEN, ip: "203.0.113.1", hostname: "preview.example", idempotencyKey: "idem-claim-aaaaaaaa", action: "drop-test-claim", config },
+      async () => Response.json({ success: true, action: "drop-test-claim", hostname: "preview.example" }),
+    );
+    assert.equal(claimToken, true);
   });
 });
