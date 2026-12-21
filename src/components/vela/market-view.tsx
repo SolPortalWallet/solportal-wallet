@@ -25,17 +25,25 @@ import { provenCoinSheetBalances, type CoinSheetHoldings } from "@/lib/vela/sola
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
 import { useTokenCheck } from "@/components/vela/token-check-ui";
+import { practiceChartAllowed, practiceCoinSheetBalances } from "@/lib/vela/practice-pitch";
+import { tokenByMint } from "@/lib/vela/tokens";
+import { WSOL_MINT } from "@/lib/vela/mainnet-swap";
 
 export function MarketView() {
   const [network, setNetwork] = useState(DEFAULT_MARKET_NETWORK);
   const [query, setQuery] = useState("");
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;
+  const practiceWallet = useVela((state) => Boolean(state.wallet));
+  const practiceHoldings = useVela((state) => state.holdings);
   const openSwap = useVela((state) => state.openSwap);
   const [door, setDoor] = useState<MarketDoorToken | null>(null);
   // One gate for both doors: ready mainnet web, not watching, locked
-  // included. Playground, watching and every other row keep today's tap.
-  const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching });
+  // included — or Practice, where the same read-only credited sheet shows
+  // practice balances and Buy/Sell prefill a practice swap. Watching and
+  // every other row keep today's tap.
+  const practice = practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
+  const credited = marketCreditedDoorAllowed({ ready: net.ready, network: net.network, watching }) || (net.ready && practice);
   const setToast = useVela((state) => state.setToast);
   // Gate loss clears state, not just the render: no sheet reopens without a tap.
   useEffect(() => {
@@ -92,6 +100,8 @@ export function MarketView() {
           unlocked={net.unlocked}
           address={net.mainnetAddress}
           holdings={holdings}
+          practice={practice}
+          practiceHoldings={practiceHoldings}
           onClose={() => setDoor(null)}
           onBuy={() => {
             setDoor(null);
@@ -120,6 +130,8 @@ function MarketCoinDoor({
   unlocked,
   address,
   holdings,
+  practice,
+  practiceHoldings,
   onClose,
   onBuy,
   onSell,
@@ -128,6 +140,8 @@ function MarketCoinDoor({
   unlocked: boolean;
   address: string | null;
   holdings: CoinSheetHoldings;
+  practice: boolean;
+  practiceHoldings: Record<string, number>;
   onClose: () => void;
   onBuy: () => void;
   onSell: () => void;
@@ -141,7 +155,17 @@ function MarketCoinDoor({
       unverified={meta[token.mint]?.verified !== true}
       tokenCheck={tokenCheck}
       onRetryCheck={tokenCheck.retry}
-      balances={provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })}
+      practice={practice}
+      balances={
+        practice
+          ? practiceCoinSheetBalances({
+              mint: token.mint,
+              solMint: WSOL_MINT,
+              holdings: practiceHoldings,
+              symbolForMint: (mint) => tokenByMint(mint)?.symbol ?? null,
+            })
+          : provenCoinSheetBalances({ mint: token.mint, mainnet: true, unlocked, address, holdings })
+      }
       onClose={onClose}
       onBuy={onBuy}
       onSell={onSell}

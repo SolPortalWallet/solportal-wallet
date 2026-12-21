@@ -103,16 +103,17 @@ export function homeScreen(input: {
 }
 
 /**
- * More pages that exist only in the Playground (Practice mode): sandbox daily rewards and the
- * simulated owner revenue (mainnet fees are off, so there is nothing real to show).
+ * More pages that exist only in the Playground (Practice mode). Revenue and
+ * Daily rewards were removed from Practice (2026-12-21), so none remain;
+ * Buy/Collectibles/dual routes are handled below.
  */
-const PLAYGROUND_ONLY_ROUTES = new Set(["rewards", "revenue"]);
+const PLAYGROUND_ONLY_ROUTES = new Set<string>();
 /** More pages with a Playground version and a Mainnet version (liquid stake, real history, sites, security). */
 const DUAL_ROUTES = new Set(["stake", "activity", "sites", "security"]);
 
 /**
- * Pure rule: does this More page need a Playground wallet on this network? On Mainnet only Daily
- * rewards and Revenue do; Stake, Activity, Connected sites and Security have Mainnet versions.
+ * Pure rule: does this More page need a Playground wallet on this network? On Mainnet none do;
+ * Stake, Activity, Connected sites and Security have Mainnet versions.
  * On the Playground side every sandbox page does. Buy and Collectibles have their own Mainnet versions.
  */
 export function isPlaygroundOnlyRoute(route: string, network: WalletNetwork): boolean {
@@ -129,7 +130,7 @@ export type PlaygroundGate = "open" | "create-playground" | "practice-mode";
 
 /**
  * Pure rule for a More page before it renders:
- * - "open": render it (a Mainnet version, or the Playground page with a Playground wallet on that side);
+ * - "open": render it (a Mainnet version, or the Practice page with a Practice wallet on that side);
  * - "create-playground": Playground-only and this device has no Playground wallet (offer to make one);
  * - "practice-mode": Playground-only, a Playground wallet exists but Mainnet is active (offer Practice mode).
  */
@@ -169,7 +170,7 @@ export function showPracticeLink(input: { hasPlayground: boolean }): boolean {
 /**
  * Practice mode: on a device with a Mainnet Wallet the Playground is tucked away. The Mainnet /
  * Sandbox pill is hidden while Mainnet is active and only shows in Practice mode (Playground side),
- * so the user can get back. Practice mode is turned on from More > Help.
+ * so the user can get back. Practice mode is turned on from More › Settings & security.
  * A device with no Mainnet Wallet is all Playground, as before (no pill either).
  */
 export function practiceModeOn(input: { vaultExists: boolean; network: WalletNetwork }): boolean {

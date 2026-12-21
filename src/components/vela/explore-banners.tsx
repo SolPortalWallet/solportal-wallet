@@ -7,6 +7,8 @@ import { BrandBadge } from "@/components/vela/ui";
 import { tonBannersForState, type TonBannerDestination } from "@/lib/telegram/banners";
 import type { TonWalletState } from "@/lib/telegram/mode";
 import { destinationForTarget } from "@/lib/vela/xchain-targets";
+import { PRACTICE_TOKEN_CHECK_USDC, PRACTICE_XRAY } from "@/lib/vela/practice-pitch";
+import { useWalletNetwork } from "@/lib/vela/network";
 
 const DISMISS_KEY = "solportal-explore-banners-dismissed";
 
@@ -20,7 +22,7 @@ type Banner = {
   go: () => void;
 };
 
-function useHomeBanners(): Banner[] {
+function useHomeBanners(practice = false): Banner[] {
   return [
     {
       id: "incinerate",
@@ -41,7 +43,7 @@ function useHomeBanners(): Banner[] {
       body: "See dust, spam and locked SOL.",
       cta: "Open X-ray",
       image: "/banners/xray-dragon.svg",
-      go: () => window.location.assign("/xray"),
+      go: () => window.location.assign(practice ? PRACTICE_XRAY : "/xray"),
     },
     {
       id: "token-check",
@@ -50,27 +52,26 @@ function useHomeBanners(): Banner[] {
       body: "Spot rugs and risky mints first.",
       cta: "Open Token Check",
       image: "/banners/token-check.webp",
-      go: () => window.location.assign("/token-check"),
+      go: () => window.location.assign(practice ? PRACTICE_TOKEN_CHECK_USDC : "/token-check"),
     },
   ];
 }
 
-function useBanners(): Banner[] {
+function useBanners(practice = false): Banner[] {
   const setTab = useVela((state) => state.setTab);
   // Tools first (Joe, 2026-12-14). Buy SOL is not live on mainnet, so it
   // does not headline Explore with a test-mode amount.
   return [
-    { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray-dragon.svg", go: () => window.location.assign("/xray") },
-    { id: "token-check", kicker: "Before you swap", title: "Check any token", body: "See the Trap Map first.", cta: "Open Token Check", image: "/banners/token-check.webp", go: () => window.location.assign("/token-check") },
+    { id: "xray", kicker: "Free scan", title: "X-ray any wallet", body: "See dust, spam and locked SOL.", cta: "Open X-ray", image: "/banners/xray-dragon.svg", go: () => window.location.assign(practice ? PRACTICE_XRAY : "/xray") },
+    { id: "token-check", kicker: "Before you swap", title: "Check any token", body: "See the Trap Map first.", cta: "Open Token Check", image: "/banners/token-check.webp", go: () => window.location.assign(practice ? PRACTICE_TOKEN_CHECK_USDC : "/token-check") },
     { id: "incinerate", kicker: "1 tap", title: "Turn dead coins into SOL", body: "Burn dust, close accounts.", cta: "Clean up", image: "/banners/incinerate.webp", go: () => { setTab("home"); window.setTimeout(() => document.getElementById("incinerator")?.scrollIntoView({ behavior: "smooth", block: "start" }), 80); } },
     { id: "radar", kicker: "Survival Radar", title: "How many pools survive?", body: "A labelled CoinGecko sample.", cta: "Open Radar", image: "/more-art/survival-radar.svg", go: () => window.location.assign("/survival-radar") },
   ];
 }
 
 /** Home banners for both Mainnet and Playground. The Daily rewards banner was removed (Dec 2026). */
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-export function HomeBanners(_props: { mainnet?: boolean } = {}) {
-  const banners = useHomeBanners();
+export function HomeBanners(props: { mainnet?: boolean; practice?: boolean } = {}) {
+  const banners = useHomeBanners(props.practice === true);
   const visibility = useVisibility();
   // Promo banners point at Solana cleanup, X-ray and Token Check: never inside Telegram, wherever
   // a caller mounts them.
@@ -86,7 +87,8 @@ export function HomeBanners(_props: { mainnet?: boolean } = {}) {
 }
 
 export function ExploreBanners() {
-  const banners = useBanners();
+  const net = useWalletNetwork();
+  const banners = useBanners(net.ready && net.network === "sandbox");
   const visibility = useVisibility();
   if (!visibility.homeBanners) return null;
   return <BannerCarousel banners={banners} storageKey={DISMISS_KEY} className="mt-3" compact />;

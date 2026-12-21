@@ -62,6 +62,7 @@ export function SolanaCoinSheet({
   tokenCheck,
   onRetryCheck,
   balances,
+  practice = false,
   onClose,
   onBuy,
   onSell,
@@ -72,6 +73,8 @@ export function SolanaCoinSheet({
   tokenCheck: TokenCheckState;
   onRetryCheck: () => void;
   balances: { coin: number | null; sol: number | null };
+  /** Practice: read-only credited chart, practice balances, Buy/Sell prefill a practice swap. */
+  practice?: boolean;
   onClose: () => void;
   onBuy: () => void;
   onSell: () => void;
@@ -153,6 +156,7 @@ export function SolanaCoinSheet({
       tokenCheck={tokenCheck}
       onRetryCheck={onRetryCheck}
       balances={balances}
+      practice={practice}
       price={price}
       chart={chart.key === key ? chart : { status: "loading", answer: null }}
       tf={tf}
@@ -175,6 +179,7 @@ export function SolanaCoinSheetView({
   tokenCheck,
   onRetryCheck,
   balances,
+  practice = false,
   price,
   chart,
   tf,
@@ -192,6 +197,7 @@ export function SolanaCoinSheetView({
   tokenCheck: TokenCheckState;
   onRetryCheck: () => void;
   balances: { coin: number | null; sol: number | null };
+  practice?: boolean;
   price: SolanaCoinSheetPrice;
   chart: SolanaCoinSheetChart;
   tf: CoinTimeframe;
@@ -226,6 +232,11 @@ export function SolanaCoinSheetView({
         data-testid="solana-coin-screen"
       >
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[#e0b86a]/50" aria-hidden />
+        {practice ? (
+          <p data-testid="solana-coin-practice" className="mb-3 rounded-control border border-[#5fd4c4]/40 bg-[#0b2420] px-3 py-2 text-center font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase">
+            Demo · Practice — read-only chart, practice balances, no real money
+          </p>
+        ) : null}
         <div className="flex items-center gap-3">
           <button
             type="button"
@@ -273,8 +284,8 @@ export function SolanaCoinSheetView({
           <SolanaCoinChartPanel mint={token.mint} chart={chart} tf={tf} mode={mode} onTf={onTf} onMode={onMode} onRetry={onRetryChart} />
         </div>
         <div className="mt-3 grid grid-cols-2 gap-2">
-          {stat("Balance", balances.coin === null ? "—" : `${formatAmt(balances.coin, 6)} ${token.symbol}`, "solana-coin-balance")}
-          {stat("SOL", balances.sol === null ? "—" : `${formatAmt(balances.sol, 6)} SOL`, "solana-coin-sol")}
+          {stat(practice ? "Practice balance" : "Balance", balances.coin === null ? "—" : `${formatAmt(balances.coin, 6)} ${token.symbol}`, "solana-coin-balance")}
+          {stat(practice ? "Practice SOL" : "SOL", balances.sol === null ? "—" : `${formatAmt(balances.sol, 6)} SOL`, "solana-coin-sol")}
           {answer?.pool ? (
             <>
               {stat("Pool liquidity", answer.liquidityUsd === null ? "—" : formatCompactUsd(answer.liquidityUsd), "solana-coin-liquidity")}
@@ -306,7 +317,7 @@ export function SolanaCoinSheetView({
             onClick={onSell}
             className="h-14 flex-1 rounded-full border border-line bg-surface text-base font-black"
           >
-            Sell
+            {practice ? "Sell (practice)" : "Sell"}
           </button>
           <button
             type="button"
@@ -314,7 +325,7 @@ export function SolanaCoinSheetView({
             onClick={onBuy}
             className="h-14 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)]"
           >
-            Buy
+            {practice ? "Buy (practice)" : "Buy"}
           </button>
         </div>
         {detailsOpen && check.kind === "done" ? <TokenCheckSheet result={check.result} onClose={() => setDetailsOpen(false)} /> : null}

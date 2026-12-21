@@ -79,8 +79,10 @@ test("About SolPortal sheet links Terms of Service and Privacy policy; no plain 
 test("Claim Links card in More uses the sealed envelope art", () => {
   // Joe 2026-12-18: the card replaced Wallet Wrapped in Solana Tools and the
   // duplicate row below it is gone, so exactly one door, with envelope art.
-  assert.match(moreView, /<SolanaToolCard artSrc=\{CLAIM_ENVELOPE_DATA_URL\}[^>]*title="Claim Links"[^>]*subtitle="Send SOL by DM — no address needed"/);
-  assert.equal(moreView.split('setMore("claim-links")').length - 1, 1);
+  // Mainnet subtitle unchanged; Practice names the simulated demo instead.
+  assert.match(moreView, /<SolanaToolCard artSrc=\{CLAIM_ENVELOPE_DATA_URL\}[^>]*title="Claim Links"[^>]*Send SOL by DM — no address needed[^>]*Practice: seal practice SOL in a link/);
+  const root = moreView.slice(moreView.indexOf("function MoreRoot()"), moreView.indexOf("function SolanaToolCard"));
+  assert.equal(root.split('setMore("claim-links")').length - 1, 1, "one Claim Links door in More root");
   assert.ok(!moreView.includes("Wallet Wrapped"), "Wrapped card replaced");
 });
 

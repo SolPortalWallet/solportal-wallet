@@ -6,7 +6,9 @@
  * opposite it stays the only coin in the header. Always the wallet home
  * ("/"), always a 44px tap target.
  */
+import { useEffect, useState } from "react";
 import { ArrowLeft } from "lucide-react";
+import { isPracticeReturn, PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 
 export function ToolWalletBack({ wideLabel }: { wideLabel?: string }) {
   return (
@@ -27,5 +29,30 @@ export function ToolWalletBack({ wideLabel }: { wideLabel?: string }) {
         )}
       </span>
     </a>
+  );
+}
+
+/**
+ * Practice return bar for the standalone tools: when Practice sent the user
+ * here (`?from=practice`), every frame still says DEMO/PRACTICE and one tap
+ * returns to the wallet. Captured on mount, so in-page URL rewrites (a
+ * check, a share link) cannot strand the recording. Absent otherwise.
+ */
+export function PracticeReturnBar() {
+  const [practice, setPractice] = useState(false);
+  useEffect(() => {
+    setPractice(isPracticeReturn(window.location.search));
+  }, []);
+  if (!practice) return null;
+  return (
+    <div
+      data-testid="practice-return-bar"
+      className="relative z-30 flex items-center justify-between gap-3 border-b border-[#5fd4c4]/40 bg-[#0b2420] px-4 py-2"
+    >
+      <span className="min-w-0 truncate font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase">{PRACTICE_STRIP}</span>
+      <a href="/" className="shrink-0 rounded-full border border-[#5fd4c4]/60 px-3 py-1.5 text-xs font-bold text-[#5fd4c4]">
+        Back to Practice
+      </a>
+    </div>
   );
 }

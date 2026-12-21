@@ -1,6 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { Suspense, useMemo, useState, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, ShieldAlert, Vault } from "lucide-react";
+import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, Send, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
 import { WORDLIST, generatePhrase, parseSandboxPhrase } from "@/lib/vela/crypto";
@@ -172,9 +172,10 @@ export function Onboarding() {
           </p>
           <ul className="mt-5 flex flex-wrap gap-2" aria-label="What you can practice">
             {[
-              { icon: <ArrowLeftRight className="size-3.5" aria-hidden />, label: "Practice swaps" },
-              { icon: <LineChart className="size-3.5" aria-hidden />, label: "Real market prices" },
-              { icon: <Flame className="size-3.5" aria-hidden />, label: "Try the Incinerator" },
+              { icon: <Send className="size-3.5" aria-hidden />, label: "Claim Links" },
+              { icon: <ShieldAlert className="size-3.5" aria-hidden />, label: "Token Check + charts" },
+              { icon: <Flame className="size-3.5" aria-hidden />, label: "Incinerator" },
+              { icon: <ArrowLeftRight className="size-3.5" aria-hidden />, label: "Swap quote" },
             ].map((item) => (
               <li
                 key={item.label}
@@ -198,7 +199,7 @@ export function Onboarding() {
               icon={<FlaskConical className="size-5" aria-hidden />}
               title="Start the demo"
               badge={null}
-              detail="Make a practice wallet with test balances in a few seconds."
+              detail="Make a practice wallet with practice balances in a few seconds. No phrase shown unless you choose backup."
               onClick={startCreate}
             />
             <ChoiceCard

@@ -59,7 +59,7 @@ import {
   ringPoint,
   type MedalCheck,
 } from "@/components/vela/xray-medal";
-import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { PracticeReturnBar, ToolWalletBack } from "@/components/vela/tool-wallet-back";
 import { xrayScrollBehavior, xrayScrollTarget, xrayScrollTop } from "@/lib/vela/xray-scroll";
 import { DragonVideo } from "@/components/vela/dragon-video";
 
@@ -111,6 +111,7 @@ function Logo({ className }: { className?: string }) {
 
 function Header() {
   return (
+    <>
     <header className="safe-header sticky top-0 z-30 border-b border-white/[0.07] bg-[#070605]/80 backdrop-blur-xl">
       <div className="mx-auto flex h-16 w-full max-w-6xl items-center justify-between gap-3 px-5">
         <a href="/xray" className="flex min-w-0 items-center gap-2.5" aria-label="SolPortal Wallet X-ray">
@@ -122,6 +123,8 @@ function Header() {
         <ToolWalletBack wideLabel="Back to wallet" />
       </div>
     </header>
+    <PracticeReturnBar />
+    </>
   );
 }
 

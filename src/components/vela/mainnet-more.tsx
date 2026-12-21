@@ -351,7 +351,7 @@ function MainnetStake({ net, address }: { net: WalletNetworkState; address: stri
         </p>
       </div>
 
-      <PracticeLink text="Native staking with a validator isn't on Mainnet yet. Practice it with test SOL in Practice mode." />
+      <PracticeLink text="Native staking with a validator isn't on Mainnet yet. Practice it with practice funds in Practice mode." />
 
       {prepared ? (
         <MainnetSwapConfirm

@@ -133,7 +133,7 @@ export function StakeView() {
       return;
     }
     if (!lst) return;
-    const monthRev = rewards?.usd ? (rewards.usd * 0.1) / 12 : 0;
+    const monthRev = 0;
     const intent: TxIntent = {
       kind: "stake",
       origin: "https://solportal.wallet",
@@ -156,7 +156,7 @@ export function StakeView() {
       ],
       authorities: [],
       warnings: simulatedWarnings(
-        `Live rate is ${solPerToken.toFixed(4)} SOL per ${lst.symbol}. Estimated yearly rewards ${rewards ? `${formatAmt(rewards.sol, 4)} SOL` : "—"}${rewards?.usd != null ? ` (${formatUsd(rewards.usd)})` : ""}. A 10% illustrative rebate, if collected, would go to the fee wallet — this sandbox does not collect it.`,
+        `Live rate is ${solPerToken.toFixed(4)} SOL per ${lst.symbol}. Estimated yearly rewards ${rewards ? `${formatAmt(rewards.sol, 4)} SOL` : "—"}${rewards?.usd != null ? ` (${formatUsd(rewards.usd)})` : ""}. Simulated in Practice: nothing broadcasts and no fee is collected.`,
         feeWallet,
       ),
     };

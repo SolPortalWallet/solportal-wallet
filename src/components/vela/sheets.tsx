@@ -14,6 +14,7 @@ import { CardSkinSheet } from "@/components/vela/balance-card";
 import { AddWalletSheet, WalletsSheet } from "@/components/vela/wallets-sheet";
 import { PlaygroundOnlySheet } from "@/components/vela/playground-prompt";
 import { DangerButton, GhostButton, Overlay, PercentChips, percentAmount, PrimaryButton, TokenMark } from "@/components/vela/ui";
+import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 
 export function Sheets() {
   const sheet = useVela((state) => state.sheet);
@@ -49,6 +50,9 @@ function SignSheet({ intent }: { intent: TxIntent }) {
 
   return (
     <Overlay label="Review transaction" onClose={reject}>
+      <p className="mb-3 rounded-control border border-[#5fd4c4]/40 bg-[#0b2420] px-3 py-2 text-center font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase">
+        {PRACTICE_STRIP} · simulated approval
+      </p>
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="font-mono text-xs tracking-widest text-muted uppercase">

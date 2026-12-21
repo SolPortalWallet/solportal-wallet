@@ -66,20 +66,17 @@ test("playground screens need a playground wallet only on the sandbox side", () 
   assert.equal(needsPlaygroundWallet({ network: "mainnet", sandboxWallet: false, watching: false }), false);
 });
 
-test("on mainnet only Daily rewards and Revenue stay Playground-only", () => {
-  for (const route of ["rewards", "revenue"]) {
-    assert.equal(isPlaygroundOnlyRoute(route, "mainnet"), true, route);
-  }
-  for (const route of ["stake", "activity", "sites", "security", "buy", "collectibles", "root", "mainnet", "incinerator", "watch", "pro", "support", "devnet"]) {
+test("on mainnet nothing stays Playground-only (Revenue/Daily rewards removed from Practice)", () => {
+  for (const route of ["rewards", "revenue", "stake", "activity", "sites", "security", "buy", "collectibles", "root", "mainnet", "incinerator", "watch", "pro", "support", "devnet"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "mainnet"), false, route);
   }
 });
 
 test("on the Playground side every sandbox page still needs a Playground wallet", () => {
-  for (const route of ["stake", "activity", "sites", "security", "rewards", "revenue", "buy", "collectibles"]) {
+  for (const route of ["stake", "activity", "sites", "security", "buy", "collectibles"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "sandbox"), true, route);
   }
-  for (const route of ["root", "mainnet", "incinerator", "watch", "support", "devnet"]) {
+  for (const route of ["root", "mainnet", "incinerator", "watch", "support", "devnet", "rewards", "revenue"]) {
     assert.equal(isPlaygroundOnlyRoute(route, "sandbox"), false, route);
   }
 });
@@ -97,12 +94,12 @@ test("Stake, Activity, Sites and Security have Mainnet versions", () => {
 test("playground gate: create a wallet, offer Practice mode, or open", () => {
   // Mainnet-only device.
   assert.equal(playgroundGate("stake", { network: "mainnet", hasPlayground: false }), "open");
-  assert.equal(playgroundGate("rewards", { network: "mainnet", hasPlayground: false }), "create-playground");
-  // Device with both wallets on Mainnet: sandbox-only pages point to Practice mode, the sandbox wallet is untouched.
-  assert.equal(playgroundGate("revenue", { network: "mainnet", hasPlayground: true }), "practice-mode");
+  assert.equal(playgroundGate("buy", { network: "mainnet", hasPlayground: false }), "open");
+  // Removed Practice pages never gate: a stale route opens (MoreView lands it on root).
+  assert.equal(playgroundGate("revenue", { network: "mainnet", hasPlayground: true }), "open");
   assert.equal(playgroundGate("activity", { network: "mainnet", hasPlayground: true }), "open");
   // Practice mode / Playground-only device: unchanged.
-  assert.equal(playgroundGate("rewards", { network: "sandbox", hasPlayground: true }), "open");
+  assert.equal(playgroundGate("buy", { network: "sandbox", hasPlayground: true }), "open");
   assert.equal(playgroundGate("stake", { network: "sandbox", hasPlayground: true }), "open");
   assert.equal(playgroundGate("stake", { network: "sandbox", hasPlayground: false }), "create-playground");
   assert.equal(playgroundGate("root", { network: "sandbox", hasPlayground: false }), "open");
@@ -133,8 +130,8 @@ test("More routing: a Mainnet-only device always gets the Mainnet Recovery & sec
 test("More routing: Practice mode with a Playground wallet still opens the Playground pages", () => {
   assert.equal(moreRouteView("security", { network: "sandbox", hasPlayground: true, vaultExists: true }), "open");
   assert.equal(moreRouteView("security", { network: "mainnet", hasPlayground: true, vaultExists: true }), "mainnet");
-  assert.equal(moreRouteView("rewards", { network: "mainnet", hasPlayground: true, vaultExists: true }), "practice-mode");
-  assert.equal(moreRouteView("rewards", { network: "mainnet", hasPlayground: false, vaultExists: true }), "create-playground");
+  assert.equal(moreRouteView("rewards", { network: "mainnet", hasPlayground: true, vaultExists: true }), "open");
+  assert.equal(moreRouteView("revenue", { network: "mainnet", hasPlayground: false, vaultExists: true }), "open");
   // No Mainnet Wallet: Playground-only device, unchanged.
   assert.equal(moreRouteView("security", { network: "sandbox", hasPlayground: true, vaultExists: false }), "open");
   assert.equal(moreRouteView("security", { network: "sandbox", hasPlayground: false, vaultExists: false }), "create-playground");
