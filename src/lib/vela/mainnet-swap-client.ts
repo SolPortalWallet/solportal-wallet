@@ -22,6 +22,8 @@ import {
   swapCapCheck,
   SWAP_NETWORK_FEE_ESTIMATE_LAMPORTS,
   TOKEN_ACCOUNT_RENT,
+  USDC_MINT,
+  USDT_MINT,
   WSOL_MINT,
   type SwapBuildResponse,
   type SwapFlow,
@@ -75,42 +77,67 @@ export async function valueSwapInput(inputMint: string, deps: { getPrices?: Pric
 
 export type SwapMintSide = { mint: string; symbol: string; decimals: number };
 
+/** Canonical mints already pinned in mainnet-swap.ts: exact mint + exact decimals, no RPC read. */
+const PINNED_SWAP_DECIMALS = new Map<string, number>([
+  [WSOL_MINT, 9],
+  [USDC_MINT, 6],
+  [USDT_MINT, 6],
+]);
+
+const isRateLimited = (error: unknown): boolean => {
+  const e = error as { status?: unknown; statusCode?: unknown; message?: unknown } | null;
+  return e?.status === 429 || e?.statusCode === 429 || /\b429\b|rate.?limit|too many requests/i.test(String(e?.message ?? error));
+};
+
 /**
  * Both swap sides against their mint accounts, before any quote or amount math is trusted.
- * Native SOL is the one explicit special case: the wSOL mint with exactly 9 decimals needs
- * no read. Every other mint (pinned, held or discovered) is read in one batched RPC call
- * through the existing mainnet connection; an unread, non-mint or mismatched account throws,
- * so the swap blocks instead of guessing. SPL Token and Token-2022 mints both pass.
+ * Pinned canonical mints (wSOL 9, USDC 6, USDT 6) need no read: exact mint with exactly the
+ * pinned decimals passes, any other decimals block. Every other mint is read in one batched
+ * RPC call through the existing mainnet connection, with ONE bounded retry on a transient
+ * throw (never on 429 — provider rate limit is a hard stop); an unread, non-mint or
+ * mismatched account throws, so the swap blocks instead of guessing.
  */
 export async function verifySwapMintDecimals(
   sides: SwapMintSide[],
-  deps: { getAccounts?: (mints: string[]) => Promise<Array<RawMintAccount | null>> } = {},
+  deps: {
+    getAccounts?: (mints: string[]) => Promise<Array<RawMintAccount | null>>;
+    sleep?: (ms: number) => Promise<void>;
+  } = {},
 ): Promise<void> {
   const toRead: SwapMintSide[] = [];
   for (const side of sides) {
     if (!validSolanaMint(side.mint) || validCoinDecimals(side.decimals) === null)
       throw new Error(`${side.symbol}'s mint or decimals couldn't be proven. Nothing was swapped.`);
-    if (side.mint === WSOL_MINT) {
-      if (side.decimals !== 9) throw new Error("SOL is listed with the wrong decimals. Nothing was swapped.");
+    const pinned = PINNED_SWAP_DECIMALS.get(side.mint);
+    if (pinned !== undefined) {
+      if (side.decimals !== pinned) throw new Error(`${side.symbol} is listed with the wrong decimals. Nothing was swapped.`);
       continue;
     }
     if (!toRead.some((item) => item.mint === side.mint)) toRead.push(side);
   }
   if (!toRead.length) return;
-  let accounts: Array<RawMintAccount | null>;
-  try {
-    accounts = deps.getAccounts
-      ? await deps.getAccounts(toRead.map((side) => side.mint))
-      : await mainnetConnection()
+  const read = (): Promise<Array<RawMintAccount | null>> =>
+    deps.getAccounts
+      ? deps.getAccounts(toRead.map((side) => side.mint))
+      : mainnetConnection()
           .getMultipleAccountsInfo(toRead.map((side) => new PublicKey(side.mint)), "confirmed")
           .then((infos) => infos.map((info) => (info ? { owner: info.owner.toBase58(), data: new Uint8Array(info.data), executable: info.executable } : null)));
-  } catch {
-    throw new Error("Solana couldn't be reached to prove these coins' decimals. Nothing was swapped.");
+  let accounts: Array<RawMintAccount | null>;
+  try {
+    accounts = await read();
+  } catch (error) {
+    if (isRateLimited(error)) throw new Error("Solana couldn't be reached to prove these coins' decimals. Nothing was swapped.");
+    try {
+      await (deps.sleep ?? ((ms: number) => new Promise((resolve) => setTimeout(resolve, ms))))(400);
+      accounts = await read();
+    } catch {
+      throw new Error("Solana couldn't be reached to prove these coins' decimals. Nothing was swapped.");
+    }
   }
   if (accounts.length !== toRead.length) throw new Error("Solana returned an incomplete mint check. Nothing was swapped.");
   const byMint = new Map(toRead.map((side, i) => [side.mint, accounts[i]]));
   for (const side of sides) {
-    if (side.mint === WSOL_MINT) continue;
+    if (PINNED_SWAP_DECIMALS.has(side.mint)) continue;
     const check = checkMintDecimals(side, byMint.get(side.mint));
     if (!check.ok) throw new Error(check.reason);
   }

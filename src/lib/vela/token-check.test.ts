@@ -462,6 +462,18 @@ test("official USDC: exact mint only, missing honeypot field alone is not Be car
   assert.doesNotMatch(noAge.reasons.find((r) => r.key === "coverage")!.title, /honeypot/);
   assert.equal(buildVerdict(usdc({ pools: [pool({ liquidityUsd: 5_000 })] }), NOW).level, "high");
   assert.equal(buildVerdict(usdc({ top10Pct: 80 }), NOW).level, "high");
+  // No credited CoinGecko pool depth on the exact mint is info, not Be careful (2026-12-21
+  // SOL -> USDC screenshot); coverage still lists the pool fields missing.
+  const excludedPool = pool({ liquidityUsd: 5_900_000_000, volume24hUsd: 100, buys24h: 1, sells24h: 0 });
+  const poolGap = buildVerdict(usdc({ isHoneypot: "no", pools: [excludedPool] }), NOW);
+  assert.equal(poolGap.level, "ok");
+  assert.ok(poolGap.reasons.some((r) => r.key === "liquidity" && r.severity === "info" && /Official Circle USDC mint/.test(r.title)));
+  assert.ok(!poolGap.reasons.some((r) => r.severity === "warn" || r.severity === "danger"));
+  assert.ok(tokenCheckCoverage(usdc({ pools: [excludedPool] })).missing.includes("pool liquidity"));
+  // Spoof USDC with the same excluded pool still warns.
+  const spoof = buildVerdict(usdc({ isHoneypot: "no", address: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", mintAuthority: "no", freezeAuthority: "no", pools: [excludedPool] }), NOW);
+  assert.ok(spoof.reasons.some((r) => r.key === "liquidity" && r.severity === "warn" && /No credited pool depth/.test(r.title)));
+  assert.notEqual(spoof.level, "ok");
   // Exact mint keeps issuer controls as info even if CoinGecko drops the coin id.
   assert.ok(!buildVerdict(usdc({ coingeckoCoinId: null }), NOW).reasons.some((r) => (r.key === "mint" || r.key === "freeze") && r.severity === "danger"));
 });

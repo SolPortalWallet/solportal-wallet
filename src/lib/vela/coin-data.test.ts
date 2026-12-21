@@ -22,6 +22,7 @@ const SOL = "So11111111111111111111111111111111111111112";
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const BONK = "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263";
 const PYUSD = "2b1kV6DkPAnxd5ixfnxCpjxmKwqjjaYmCZfHsFu24GXo";
+const USDT = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB";
 const OTHER = "8DMBwTqebhHT8mm1dnw29LPWmg5ZtbDknSLgNGzw5Quz";
 
 /** Raw mint account: decimals at 44, initialized at 45, Token-2022 type byte at 165. */
@@ -203,13 +204,13 @@ describe("Swap mint-account proof", () => {
     assert.equal(checkMintDecimals({ mint: USDC, symbol: "USDC", decimals: 9 }, splMint(6)).ok, false);
   });
 
-  it("pinned SOL/USDC, a held coin and Token-2022 still work; SOL needs no read", async () => {
-    const read: string[][] = [];
+  it("pinned SOL/USDC/USDT need no read, even with RPC down; held and Token-2022 still read", async () => {
+    let reads = 0;
     await verifySwapMintDecimals(
-      [{ mint: SOL, symbol: "SOL", decimals: 9 }, { mint: USDC, symbol: "USDC", decimals: 6 }],
-      { getAccounts: async (mints) => (read.push(mints), [splMint(6)]) },
+      [{ mint: SOL, symbol: "SOL", decimals: 9 }, { mint: USDC, symbol: "USDC", decimals: 6 }, { mint: USDT, symbol: "USDT", decimals: 6 }],
+      { getAccounts: async () => { reads++; throw new Error("rpc down"); } },
     );
-    assert.deepEqual(read, [[USDC]]);
+    assert.equal(reads, 0);
     await verifySwapMintDecimals(
       [{ mint: BONK, symbol: "BONK", decimals: 5 }, { mint: PYUSD, symbol: "PYUSD", decimals: 6 }],
       { getAccounts: async () => [splMint(5), { owner: TOKEN_2022_PROGRAM_ID, data: mintData(6, 300) }] },
@@ -227,6 +228,30 @@ describe("Swap mint-account proof", () => {
     );
     await assert.rejects(verifySwapMintDecimals([{ mint: "bad", symbol: "X", decimals: 6 }]), /couldn't be proven/);
     await assert.rejects(verifySwapMintDecimals([{ mint: SOL, symbol: "SOL", decimals: 6 }]), /wrong decimals/);
+    await assert.rejects(verifySwapMintDecimals([{ mint: USDC, symbol: "USDC", decimals: 9 }]), /wrong decimals/);
+    await assert.rejects(verifySwapMintDecimals([{ mint: USDT, symbol: "USDT", decimals: 9 }]), /wrong decimals/);
     await assert.rejects(verifySwapMintDecimals([{ mint: USDC, symbol: "USDC", decimals: 6.5 }]), /couldn't be proven/);
+  });
+
+  it("non-pinned read retries once on transient throw, never on 429", async () => {
+    const pair = [{ mint: OTHER, symbol: "X", decimals: 6 }];
+    let calls = 0;
+    await verifySwapMintDecimals(pair, {
+      sleep: async () => {},
+      getAccounts: async () => { calls++; if (calls === 1) throw new Error("timeout"); return [splMint(6)]; },
+    });
+    assert.equal(calls, 2);
+    calls = 0;
+    await assert.rejects(
+      verifySwapMintDecimals(pair, { sleep: async () => {}, getAccounts: async () => { calls++; throw new Error("429 Too Many Requests"); } }),
+      /couldn't be reached/,
+    );
+    assert.equal(calls, 1, "429 is a hard stop, no retry storm");
+    calls = 0;
+    await assert.rejects(
+      verifySwapMintDecimals(pair, { sleep: async () => {}, getAccounts: async () => { calls++; throw new Error("rpc down"); } }),
+      /couldn't be reached/,
+    );
+    assert.equal(calls, 2, "exactly one retry, then blocks");
   });
 });
