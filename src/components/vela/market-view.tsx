@@ -70,6 +70,7 @@ export function MarketView() {
         onQuery={setQuery}
         balanceFor={(coin) => solBalance(coin)}
         balanceStatus={balanceStatus}
+        practice={practice}
         onRetryBalances={() => void holdings.refresh()}
         onOpenSolanaCoin={
           credited

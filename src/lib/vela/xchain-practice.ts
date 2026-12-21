@@ -2,14 +2,15 @@
 /**
  * Playground (Practice mode) version of "Swap to other chains". A simulation only:
  *
- * - It may read a live estimate from /api/xchain/quote (read-only: quote-lite creates no order).
- * - It NEVER calls the swap-creation endpoint, never creates an Instaswap order, never signs or sends
+ * - The estimate is simulated locally (option A): no server quote, no too-small
+ *   route error, no shared quote budget spent while recording a demo.
+ * - It NEVER calls any quote or swap-creation endpoint, never creates an Instaswap order, never signs or sends
  *   SOL (devnet or mainnet), and never touches the Playground balances.
  *
  * Keep this module free of the swap-creation and send paths; xchain-practice.test.ts checks for them.
  */
-import { XCHAIN_STEPS, parseXchainAmount, type XchainQuote } from "@/lib/vela/xchain";
-import { fetchXchainQuoteRetrying } from "@/lib/vela/xchain-client";
+import { XCHAIN_STEPS, parseXchainAmount } from "@/lib/vela/xchain";
+import type { XchainChainId } from "@/lib/vela/xchain-targets";
 
 /** Plain label shown on every practice screen. */
 export const PRACTICE_LABEL = "Practice — no real coins move";
@@ -34,9 +35,62 @@ export function checkPracticeAmount(input: string, simulatedSol: number | null):
   return { ok: true, amount };
 }
 
-/** Live estimate for the practice sheet. Quote endpoint only (read-only), with the same quiet busy retry. */
-export function practiceQuote(amount: string, opts: { signal?: AbortSignal; to?: string; onRetry?: () => void } = {}): Promise<{ quote: XchainQuote; at: number }> {
-  return fetchXchainQuoteRetrying(amount, null, { signal: opts.signal, to: opts.to, onRetry: opts.onRetry });
+/**
+ * Clearly fake practice recipient per chain kind, auto-filled so the demo
+ * never asks for a real address. Deliberately not a usable address (the EVM
+ * one is not hex, the others carry the word PRACTICE), so real funds can
+ * never be sent to it by mistake. Never derived from any phrase: skip-phrase
+ * sandbox wallets have none, and a shown real 0x would invite real funds.
+ */
+export function practiceAddress(chain: XchainChainId): string {
+  if (chain === "ton") return "UQPRACTICE-practice-address-no-real-delivery";
+  if (chain === "btc") return "bc1practicepracticepracticepracticepractice";
+  return "0xPRACTICE00000000000000000000000000000000";
+}
+
+/** True only for the auto-filled practice address of this chain. */
+export function isPracticeAddress(chain: XchainChainId, value: string): boolean {
+  return value.trim() === practiceAddress(chain);
+}
+
+export type PracticeEstimate = {
+  /** Simulated units out, null when the coin has no illustrative rate (never invented). */
+  estimatedOut: number | null;
+  estimatedOutUsd: number;
+  feeUsd: number;
+  simulated: true;
+};
+
+/**
+ * Illustrative rates for the simulated estimate only. Round numbers on
+ * purpose and labelled simulated on screen: this is a demo of the flow,
+ * never a market quote. Unknown coins get a simulated USD value only.
+ */
+const ILLUSTRATIVE_USD: Record<string, number> = {
+  SOL: 60,
+  ETH: 3000,
+  BTC: 90000,
+  BNB: 600,
+  GRAM: 1.5,
+  TON: 1.5,
+  USDC: 1,
+  USDT: 1,
+};
+
+/** Simulated local estimate: 1% illustrative fee, no network, no minimum. */
+export function simulatedPracticeEstimate(amountSol: string, symbol: string): PracticeEstimate | null {
+  const amount = Number(amountSol);
+  if (!(amount > 0) || !Number.isFinite(amount)) return null;
+  const grossUsd = amount * ILLUSTRATIVE_USD.SOL!;
+  const feeUsd = grossUsd * 0.01;
+  const estimatedOutUsd = grossUsd - feeUsd;
+  const rate = ILLUSTRATIVE_USD[symbol.toUpperCase()];
+  return {
+    estimatedOut: rate ? estimatedOutUsd / rate : null,
+    estimatedOutUsd,
+    feeUsd,
+    simulated: true,
+  };
 }
 
 export type PracticeResult = {

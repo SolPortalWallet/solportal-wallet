@@ -23,7 +23,9 @@ import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
 import { engravedGoldButton } from "@/components/vela/ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
-import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
+import { PRACTICE_STRIP, practiceChartAllowed } from "@/lib/vela/practice-pitch";
+import { PracticeXchainPanel } from "@/components/vela/practice-xchain";
+import { Overlay } from "@/components/vela/ui";
 
 // TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
 // the host, the bridge client or its session crypto.
@@ -48,6 +50,9 @@ export function VelaApp() {
   const toast = useVela((state) => state.toast);
   const setToast = useVela((state) => state.setToast);
   const browser = useVela((state) => state.browser);
+  const practiceXchainTarget = useVela((state) => state.practiceXchainTarget);
+  const clearPracticeXchain = useVela((state) => state.clearPracticeXchain);
+  const practiceHoldings = useVela((state) => state.holdings);
   const telegram = useTelegramMode();
   // TON Connect needs a server-verified Telegram launch, not just a hash (mini-app.ts).
   const telegramSigning = useVerifiedTelegramLaunch();
@@ -155,6 +160,14 @@ export function VelaApp() {
         {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={setTab} /> : null}
         {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
         {!telegram || inApp ? <Sheets /> : null}
+        {/* Shared Practice cross-chain overlay for Market/Explore doors.
+            Same gate as the DEMO strip: web sandbox wallet, not watching.
+            Gate loss hides it; nothing here can reach mainnet. */}
+        {inApp && practiceXchainTarget && practiceChartAllowed({ telegram, network: net.network, hasPracticeWallet: Boolean(wallet), watching: Boolean(watchAddress) }) ? (
+          <Overlay label="Swap to other chains (practice)" surface="plain" onClose={clearPracticeXchain}>
+            <PracticeXchainPanel key={practiceXchainTarget.id} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} onClose={clearPracticeXchain} />
+          </Overlay>
+        ) : null}
         <UpdateBar />
         {inApp && show.dappConnections ? <BrowserView /> : null}
         {telegram && telegramSigning && inApp ? (

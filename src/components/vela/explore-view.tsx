@@ -22,12 +22,15 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { solMarketBalanceForWallet } from "@/lib/telegram/market";
 import { exploreDisplayName, shortMint } from "@/lib/vela/explore-presentation";
 import { engravedKicker } from "@/components/vela/ui";
+import { practiceChartAllowed } from "@/lib/vela/practice-pitch";
 
 export function ExploreView() {
   const [query, setQuery] = useState("");
   const { feed } = useMemeFeed(false, 30_000);
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;
+  const practiceWallet = useVela((state) => Boolean(state.wallet));
+  const practice = practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
   // Market's one holdings read, once per Explore mount; never a read per row.
   const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
   const balanceFor = (mint: string, symbol: string) => solMarketBalanceForWallet({ network: "sol", address: mint, symbol }, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });
@@ -44,7 +47,7 @@ export function ExploreView() {
         <>
           <ExploreBanners />
           <HotMarkets news={news} balanceFor={balanceFor} />
-          <ExploreMarkets feed={feed} news={news} balanceFor={balanceFor} />
+          <ExploreMarkets feed={feed} news={news} balanceFor={balanceFor} practice={practice} />
           <Discover />
           <Recents />
           <LearnCard />
