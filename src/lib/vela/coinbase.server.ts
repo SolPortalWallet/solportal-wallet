@@ -25,6 +25,11 @@
  * Env (server-only, Vercel Preview, never VITE_): COINBASE_ONRAMP_STAGING=1, CDP_API_KEY_ID,
  * CDP_API_KEY_SECRET (Ed25519), COINBASE_ONRAMP_ALLOWLIST (comma-separated public addresses).
  * Production refuses even with every value set; a missing allowlist never means open.
+ * Reviewer window (2026-12-21, Joe): COINBASE_ONRAMP_STAGING_OPEN=1 in Preview only skips
+ * allowlist membership so the CDP reviewer wallet works without sharing its address first.
+ * Open requires staging + VERCEL_ENV=preview exactly; production/local/garbage values keep
+ * the allowlist (or refuse). Signature, nonce, rate limits and clientIp still carry the gate.
+ * Remove the open value after review; it is never a production enable.
  * clientIp is sent to Coinbase (its compliance field; omitting it is a violation) from
  * Vercel's trusted x-vercel-forwarded-for only — never the caller-influencable
  * x-forwarded-for/x-real-ip the rate-limit reader falls back to. Absent or invalid fails
@@ -84,7 +89,7 @@ export const COINBASE_LIMITS = {
   dayMs: 24 * 60 * 60_000,
 } as const;
 
-export type CoinbaseConfig = { apiKeyId: string; apiKeySecret: string; allowlist: string[] };
+export type CoinbaseConfig = { apiKeyId: string; apiKeySecret: string; allowlist: string[]; stagingOpen: boolean };
 type RedisLike = Pick<Redis, "set" | "getdel">;
 export type CoinbaseDeps = {
   fetch?: typeof fetch;
@@ -150,11 +155,14 @@ function checkCoinbaseConfig(env: NodeJS.Dict<string> = process.env): ConfigChec
   const apiKeySecret = env.CDP_API_KEY_SECRET?.trim();
   if (!apiKeySecret) return { config: null, reason: "secret-missing" };
   if (!ed25519Secret(apiKeySecret)) return { config: null, reason: "secret-shape" };
+  // Explicit reviewer-open switch: Preview only, exact "1". The env-not-preview
+  // refusal above already welded production shut before this can be read.
+  const stagingOpen = vercel === "preview" && env.COINBASE_ONRAMP_STAGING_OPEN?.trim() === "1";
   const raw = (env.COINBASE_ONRAMP_ALLOWLIST ?? "").split(",").map((s) => s.trim()).filter(Boolean);
-  if (raw.length === 0 || raw.length > 10) return { config: null, reason: "allowlist" };
+  if ((!stagingOpen && raw.length === 0) || raw.length > 10) return { config: null, reason: "allowlist" };
   const allowlist = raw.map(canonicalSolanaAddress);
   if (allowlist.some((a) => a === null)) return { config: null, reason: "allowlist" };
-  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[] }, reason: null };
+  return { config: { apiKeyId, apiKeySecret, allowlist: allowlist as string[], stagingOpen }, reason: null };
 }
 
 export function coinbaseConfig(env: NodeJS.Dict<string> = process.env): CoinbaseConfig | null {
@@ -500,10 +508,11 @@ async function session(request: Request, raw: Record<string, unknown> | null, de
     verified = false;
   }
   if (!verified) { log("session-signature"); return refused(at.origin); }
-  // Staging seatbelt, after the proof: only allowlisted wallets mint in Preview. The
-  // distinct code is safe here and only here: the signature already verified, so the
-  // caller learns about its own wallet, never anyone else's.
-  if (!cfg.allowlist.includes(address)) {
+  // Staging seatbelt, after the proof: only allowlisted wallets mint in Preview,
+  // unless Joe opened the Preview reviewer window (stagingOpen, Preview-only above).
+  // The distinct code is safe here and only here: the signature already verified, so
+  // the caller learns about its own wallet, never anyone else's.
+  if (!cfg.stagingOpen && !cfg.allowlist.includes(address)) {
     log("session-not-allowlisted");
     return json({ error: "coinbase-not-allowlisted" }, 401, at.origin);
   }
