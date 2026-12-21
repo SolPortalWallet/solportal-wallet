@@ -148,10 +148,40 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
 
   it("copycat with zero credited pools is honest unavailable with no Gecko call", async () => {
     const h = harness(async () => { throw new Error("must not call"); }, {
+      rateStore: recordingStore().store,
+      loadPoolPage2: async () => [pool(A(9), { poolKind: "concentrated", liquidityUsd: 9e8 })],
       loadCheck: async () => checkOf([pool("4XspUUYDz5EkNvNKy8BngHt6Tx4rTe6nJvbq7A9hUmR1", { poolKind: "concentrated", liquidityUsd: 1_663_935.9538, volume24hUsd: 0.3091 })]),
     });
     const out = await loadSolanaCoinChart(COPYCAT, "15m", h.deps, IP);
     assert.deepEqual([out.unavailable, out.retryMs, out.pool, h.calls.length], ["no-credited-pool", 0, null, 0]);
+  });
+
+  it("page1 crowded out: bounded page2 credited pool charts, deduped, filter unchanged", async () => {
+    let page2 = 0;
+    const h = harness(serving([gRow(A(7), USDC, SOL)]), {
+      rateStore: recordingStore().store,
+      loadCheck: async () => checkOf([pool(SPOOF, { poolKind: "concentrated", liquidityUsd: 7e9, counterpartyMint: JUP })]),
+      loadPoolPage2: async () => { page2 += 1; return [pool(A(7), { counterpartyMint: SOL }), pool(A(7), { counterpartyMint: SOL }), pool(A(8), { poolKind: "concentrated", liquidityUsd: 9e8 })]; },
+    });
+    const out = await loadSolanaCoinChart(USDC, "15m", h.deps, IP);
+    assert.equal(page2, 1);
+    assert.equal(out.pool, A(7));
+    assert.equal(out.candles.length, 2);
+    assert.ok(!h.calls.some((u) => u.includes(A(8)) || u.includes(SPOOF)));
+    const again = await loadSolanaCoinChart(USDC, "1H", h.deps, IP);
+    assert.equal(page2, 1, "repeat ask reuses bounded page2 cache, zero re-spend");
+    assert.equal(again.pool, A(7));
+  });
+
+  it("page2 budget denial is busy retry, never no-credited", async () => {
+    const store: RateStore = { backend: "memory", consume: async () => ({ ok: false, remaining: 0, retryAfterSec: 42 }), peek: async () => ({ ok: false, remaining: 0, retryAfterSec: 42 }), reset: () => {} };
+    const h = harness(async () => { throw new Error("must not call"); }, {
+      rateStore: store,
+      loadCheck: async () => checkOf([]),
+      loadPoolPage2: async () => { throw new Error("budget first"); },
+    });
+    const out = await loadSolanaCoinChart(USDC, "15m", h.deps, IP);
+    assert.deepEqual([out.unavailable, out.retryMs], [null, 42_000]);
   });
 
   it("quote-side coin reads its own side; timeframe shapes are the proven ones", async () => {

@@ -55,6 +55,8 @@ import {
   coingeckoConfig,
   isTokenCheckWarm,
   loadTokenCheck,
+  loadTokenCheckPoolsPage2,
+  CoinGeckoError,
   type TokenCheckDeps,
 } from "@/lib/vela/token-check.server";
 
@@ -68,6 +70,7 @@ export type SolanaCoinChartDeps = {
   tokenCheck?: TokenCheckDeps;
   isWarm?: (mint: string, now: number) => boolean;
   loadCheck?: (mint: string) => Promise<TokenCheckResponse>;
+  loadPoolPage2?: (mint: string) => Promise<TokenCheckPool[]>;
 };
 
 const GECKO_BUDGET_MS = 9_000;
@@ -83,6 +86,7 @@ const emptyCache = new Map<string, number>();
 const confirmedNoneCache = new Map<string, number>();
 const refusalCache = new Map<string, number>();
 const inflight = new Map<string, Promise<SolanaCoinChart>>();
+const page2Cache = new Map<string, { at: number; pools: TokenCheckPool[] }>();
 
 export function clearSolanaCoinChartCache(): void {
   selectionCache.clear();
@@ -91,6 +95,7 @@ export function clearSolanaCoinChartCache(): void {
   confirmedNoneCache.clear();
   refusalCache.clear();
   inflight.clear();
+  page2Cache.clear();
 }
 
 function setBounded<K, V>(map: Map<K, V>, key: K, value: V): void {
@@ -173,7 +178,33 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
   const credited = await loadCredited(mint, deps, kv, ip);
   if (!credited.ok) return blank(mint, tf, { retryMs: credited.retryMs });
   const { generatedAt } = credited;
-  if (!credited.credited.length) return blank(mint, tf, { generatedAt, unavailable: "no-credited-pool" });
+  if (!credited.credited.length) {
+    // Page 1 can be crowded out by concentrated spoof pools (USDC Dec 21).
+    // One bounded, budget-guarded page-2 look, charts only; creditedPools()
+    // unchanged, Token Check verdict untouched. Budget denial/failure is
+    // busy/transient, never a false no-credited verdict.
+    const cachedPage2 = page2Cache.get(mint);
+    if (cachedPage2 && now() - cachedPage2.at < TOKEN_CHECK_CACHE_MS) {
+      const seen = new Set<string>();
+      credited.credited = creditedOf(mint, cachedPage2.pools).filter((p) => p.address && !seen.has(p.address) && seen.add(p.address));
+    } else {
+    const guard = await guardTokenCheckBudget({
+      ip, mint, now,
+      plan: () => (deps.tokenCheck?.config ?? coingeckoConfig()).plan,
+      ipLimits: "always", store: deps.rateStore, warm: () => false,
+    });
+    if (!guard.ok) return blank(mint, tf, { generatedAt, retryMs: Math.max(1_000, guard.retryAfterSec * 1000) });
+    try {
+      const page2 = await (deps.loadPoolPage2 ?? ((m: string) => loadTokenCheckPoolsPage2(m, deps.tokenCheck)))(mint);
+      const seen = new Set<string>();
+      setBounded(page2Cache, mint, { at: now(), pools: page2 });
+      credited.credited = creditedOf(mint, page2).filter((p) => p.address && !seen.has(p.address) && seen.add(p.address));
+    } catch (error) {
+      return blank(mint, tf, { generatedAt, retryMs: error instanceof CoinGeckoError && error.status === 429 ? 30_000 : 5_000 });
+    }
+    }
+    if (!credited.credited.length) return blank(mint, tf, { generatedAt, unavailable: "no-credited-pool" });
+  }
 
   const deadline = now() + GECKO_BUDGET_MS;
   const gecko = (url: string) => getSolanaGeckoJson(url, deadline, { ...deps.gecko, now }, ip);
