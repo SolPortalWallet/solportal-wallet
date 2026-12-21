@@ -168,6 +168,9 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     assert.equal(out.pool, A(7));
     assert.equal(out.candles.length, 2);
     assert.ok(!h.calls.some((u) => u.includes(A(8)) || u.includes(SPOOF)));
+    const again = await loadSolanaCoinChart(USDC, "1H", h.deps, IP);
+    assert.equal(page2, 1, "repeat ask reuses bounded page2 cache, zero re-spend");
+    assert.equal(again.pool, A(7));
   });
 
   it("page2 budget denial is busy retry, never no-credited", async () => {
