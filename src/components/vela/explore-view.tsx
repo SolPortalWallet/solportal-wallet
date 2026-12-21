@@ -30,7 +30,7 @@ export function ExploreView() {
   const net = useWalletNetwork();
   const watching = useVela((state) => state.watchAddress) !== null;
   const practiceWallet = useVela((state) => Boolean(state.wallet));
-  const practice = practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
+  const practice = net.ready && practiceChartAllowed({ telegram: false, network: net.network, hasPracticeWallet: practiceWallet, watching });
   // Market's one holdings read, once per Explore mount; never a read per row.
   const holdings = useMainnetHoldings(net.ready && net.network === "mainnet" && net.unlocked && !watching ? net.mainnetAddress : null);
   const balanceFor = (mint: string, symbol: string) => solMarketBalanceForWallet({ network: "sol", address: mint, symbol }, { ready: net.ready, walletNetwork: net.network, address: net.mainnetAddress, watching, unlocked: net.unlocked, holdings });

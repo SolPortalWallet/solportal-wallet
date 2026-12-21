@@ -128,6 +128,13 @@ export function VelaApp() {
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   useEffect(() => installKeyboardNav(setKeyboardOpen), []);
 
+  // Gate loss clears the Practice overlay state, not just the render:
+  // it must never reopen without a tap after a network/watch switch.
+  const practiceGate = net.ready && practiceChartAllowed({ telegram, network: net.network, hasPracticeWallet: Boolean(wallet), watching: Boolean(watchAddress) });
+  useEffect(() => {
+    if (!practiceGate && practiceXchainTarget) clearPracticeXchain();
+  }, [practiceGate, practiceXchainTarget, clearPracticeXchain]);
+
   useEffect(() => {
     if (!toast) return;
     const timer = window.setTimeout(() => setToast(null), 2400);
@@ -163,7 +170,7 @@ export function VelaApp() {
         {/* Shared Practice cross-chain overlay for Market/Explore doors.
             Same gate as the DEMO strip: web sandbox wallet, not watching.
             Gate loss hides it; nothing here can reach mainnet. */}
-        {inApp && practiceXchainTarget && practiceChartAllowed({ telegram, network: net.network, hasPracticeWallet: Boolean(wallet), watching: Boolean(watchAddress) }) ? (
+        {inApp && practiceXchainTarget && practiceGate ? (
           <Overlay label="Swap to other chains (practice)" surface="plain" onClose={clearPracticeXchain}>
             <PracticeXchainPanel key={practiceXchainTarget.id} simulatedSol={practiceHoldings.SOL ?? 0} initialTarget={practiceXchainTarget} onClose={clearPracticeXchain} />
           </Overlay>

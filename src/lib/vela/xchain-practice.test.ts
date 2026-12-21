@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import assert from "node:assert/strict";
-import { isBusyUpstream, isRetryableQuoteError } from "./xchain.ts";
+import { isBusyUpstream, isRetryableQuoteError, validateXchainRecipient } from "./xchain.ts";
 import { XchainError, fetchXchainQuoteRetrying, quoteErrorText } from "./xchain-client.ts";
 import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate } from "./xchain-practice.ts";
 import { practiceChartAllowed } from "./practice-pitch.ts";
@@ -111,6 +111,7 @@ describe("Playground practice swap to other chains", () => {
       assert.match(addr, /PRACTICE|practice/);
       assert.equal(isPracticeAddress(chain, addr), true);
       assert.equal(isPracticeAddress(chain, "0x0000000000000000000000000000000000000000"), false);
+      assert.equal(validateXchainRecipient(chain, addr).ok, false, `${chain} practice address must never validate as real`);
     }
     assert.equal(practiceAddress("eth"), practiceAddress("base"), "one practice EVM address, like mainnet derivation");
   });
@@ -135,7 +136,7 @@ describe("Playground practice swap to other chains", () => {
     }
     assert.match(read("src/components/vela/explore-banners.tsx"), /TonHomeBanners/, "banner door is Telegram Home only");
     // Shared overlay is gate-checked in the app shell.
-    assert.match(read("src/components/vela/app.tsx"), /practiceXchainTarget && practiceChartAllowed/);
+    assert.match(read("src/components/vela/app.tsx"), /practiceXchainTarget && practiceGate/);
   });
 
   it("the practice sheet and its module have no path to swap creation or sending", () => {

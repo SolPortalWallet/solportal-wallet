@@ -98,7 +98,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const check = checkPracticeAmount(amount, simulatedSol);
   const amt = check.ok ? check.amount : null;
   const recipientIsPractice = isPracticeAddress(chain, recipient);
-  const recipientCheck = recipientIsPractice ? null : recipient.trim() ? validateXchainRecipient(chain, recipient) : null;
+  const recipientCheck = recipientIsPractice ? null : recipient.trim() ? validateXchainRecipient(chain, recipient) : { ok: false as const, error: "Enter an address, or put the practice address back." };
   // Simulated local estimate (option A): no server call, no too-small error.
   const estimate = amt ? simulatedPracticeEstimate(amt, sym) : null;
   const canReview = Boolean(amt && estimate && (!recipientCheck || recipientCheck.ok) && stage.kind === "form");
