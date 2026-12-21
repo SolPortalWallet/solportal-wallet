@@ -42,7 +42,7 @@ export function BackupPrompt({ onBackup, onSkip, busy }: { onBackup: () => void;
           Backup now
         </PrimaryButton>
         <GhostButton onClick={onSkip} disabled={busy}>
-          Skip for now
+          Start demo, no phrase shown
         </GhostButton>
       </div>
     </div>

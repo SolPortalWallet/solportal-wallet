@@ -12,6 +12,7 @@ import type { NativeStakePosition } from "@/lib/vela/stake";
 import { preferSwapOutput } from "@/lib/vela/incinerator";
 import type { XchainDestination, XchainDirection } from "@/lib/vela/xchain-targets";
 import { claimReward, EMPTY_REWARDS, newerRewards, type Rewards } from "@/lib/vela/rewards";
+import { PRACTICE_BANNER_DISMISS_KEYS, PRACTICE_CLAIM_FEE_PCT, PRACTICE_CLAIM_SOL, type PracticeClaimPhase } from "@/lib/vela/practice-pitch";
 import {
   holdingKeyFor,
   setCustomTokens,
@@ -236,6 +237,8 @@ type Ephemeral = {
   xchainDirection: XchainDirection | null;
   /** Home's Send / Receive: open that sheet on the Mainnet Wallet, then go back to Home when it closes. */
   mainnetAction: "send" | "receive" | null;
+  /** Simulated Practice claim phase; session only, reset with the demo. */
+  practiceClaimPhase: PracticeClaimPhase;
 };
 
 type Actions = {
@@ -282,6 +285,11 @@ type Actions = {
   setCardSkin: (skin: CardSkinId) => void;
   /** Claim today's check-in reward; returns the free trades gained, or 0 when already claimed. */
   claimDaily: () => number;
+  setPracticeClaimPhase: (phase: PracticeClaimPhase) => void;
+  /** Mirror a simulated Practice claim in practice holdings/activity. No signer, no server. */
+  applyPracticeClaim: (kind: "seal" | "claim" | "take-back") => void;
+  /** Reset demo for recording: fresh holdings/activity/banners state, wallet kept, no phrase shown. */
+  resetDemoForRecording: () => void;
 };
 
 /** Register a runtime token; returns its holdings key (reuses an existing key for the same mint). */
@@ -443,6 +451,7 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
       xchainReturn: null,
       xchainDirection: null,
       mainnetAction: null,
+      practiceClaimPhase: "ready",
 
       setHydrated: (hydrated) => set({ hydrated }),
       claimDaily: () => {
@@ -626,6 +635,57 @@ export const useVela = create<Persisted & Ephemeral & Actions>()(
           incineratedMints: [],
           toast: "Sandbox balances restored",
         }),
+
+      setPracticeClaimPhase: (practiceClaimPhase) => set({ practiceClaimPhase }),
+
+      applyPracticeClaim: (kind) => {
+        const state = get();
+        if (!state.wallet || state.watchAddress) return;
+        const fee = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
+        const delta = kind === "seal" ? -(PRACTICE_CLAIM_SOL + fee) : PRACTICE_CLAIM_SOL;
+        const holdings = applyDeltas(state.holdings, { SOL: delta });
+        const title =
+          kind === "seal" ? "Sealed a practice claim link" : kind === "claim" ? "Claimed a practice link" : "Took back a practice link";
+        set({
+          holdings,
+          activity: pushActivity(state.activity, {
+            kind: kind === "seal" ? "send" : "receive",
+            title,
+            detail: `Practice · ${PRACTICE_CLAIM_SOL} SOL · simulated, nothing broadcasts`,
+            usd: 0,
+          }),
+        });
+      },
+
+      resetDemoForRecording: () => {
+        try {
+          for (const key of PRACTICE_BANNER_DISMISS_KEYS) sessionStorage.removeItem(key);
+        } catch {
+          /* storage unavailable: the store reset below still runs */
+        }
+        const state = get();
+        const fresh = freshSnapshot(Date.now());
+        // Wallet (and its phrase/backup state) is kept untouched; only demo
+        // state resets. The live account snapshot is refreshed too, so
+        // switching away and back cannot resurrect the pre-reset balances.
+        const accounts = state.accounts.map((account) =>
+          account.kind !== "watch" && account.address === state.wallet?.address ? { ...account, snapshot: fresh } : account,
+        );
+        set({
+          accounts,
+          ...fresh,
+          connected: [],
+          revenue: { ...EMPTY_REVENUE },
+          rewards: { ...EMPTY_REWARDS },
+          practiceClaimPhase: "ready",
+          sheet: null,
+          browser: null,
+          swapPrefill: null,
+          tab: "home",
+          more: "root",
+          toast: "Demo reset for recording · practice funds restored",
+        });
+      },
 
       openDapp: (dappId, stage) => {
         const dapp = dappById(dappId);

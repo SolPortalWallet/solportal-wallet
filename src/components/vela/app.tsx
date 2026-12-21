@@ -23,6 +23,7 @@ import type { TradableJettonId } from "@/lib/vela/mainnet-core";
 import { PageBar } from "@/components/vela/more-ui";
 import { engravedGoldButton } from "@/components/vela/ui";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
+import { PRACTICE_STRIP } from "@/lib/vela/practice-pitch";
 
 // TON Connect is Telegram only and loaded on demand: the web and the extension never fetch
 // the host, the bridge client or its session crypto.
@@ -132,6 +133,14 @@ export function VelaApp() {
     <div className="app-frame min-h-dvh text-fg lg:flex lg:h-dvh lg:overflow-hidden">
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:w-112 lg:max-w-none lg:shrink-0 lg:border-x">
+        {inApp && !telegram && net.ready && net.network === "sandbox" && wallet && !watchAddress ? (
+          <div
+            data-testid="practice-strip"
+            className="sticky top-0 z-30 shrink-0 border-b border-[#5fd4c4]/40 bg-[#0b2420] px-4 py-1.5 text-center font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase"
+          >
+            {PRACTICE_STRIP}
+          </div>
+        ) : null}
         <div className="min-h-0 flex-1 overflow-y-auto">
           {blank ? (
             <div className="px-5 pt-5 pb-6" />

@@ -1,0 +1,185 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Practice Claim Links: a simulated seal → copy → claim/take-back demo.
+ * No signer, no server, no secret fragment — the copied link is a fixed
+ * secret-free demo URL, and balances move only in practice holdings.
+ * The mainnet claim page is untouched; this renders only in Practice.
+ * Solomon art is the approved claim mail-carrier image, CSS-cropped only.
+ */
+import { useState } from "react";
+import { Check, Copy } from "lucide-react";
+import { useVela } from "@/lib/vela/store";
+import {
+  PRACTICE_CLAIM_FEE_PCT,
+  PRACTICE_CLAIM_HONESTY,
+  PRACTICE_CLAIM_SOL,
+  practiceClaimLink,
+  practiceClaimNext,
+  type PracticeClaimPhase,
+} from "@/lib/vela/practice-pitch";
+import { CLAIM_LINKS_SOLOMON_DATA_URL } from "@/lib/vela/claim-solomon-asset";
+import { ClaimEnvelope } from "@/components/vela/claim-envelope";
+import { GhostButton, PrimaryButton } from "@/components/vela/ui";
+import { PageBar } from "@/components/vela/more-ui";
+import { copyTextNow } from "@/lib/vela/copy-text";
+
+const FEE_SOL = (PRACTICE_CLAIM_SOL * PRACTICE_CLAIM_FEE_PCT) / 100;
+
+/** Solomon claim banner for Practice Home: approved art, crop only, practice words. */
+export function PracticeClaimBanner() {
+  const setMore = useVela((state) => state.setMore);
+  return (
+    <button
+      type="button"
+      data-testid="practice-claim-banner"
+      onClick={() => setMore("claim-links")}
+      className="relative mt-6 block aspect-[1000/558] min-h-[11.75rem] w-full overflow-hidden rounded-[1.5rem] bg-[#09090c] text-left ring-1 ring-[#e0b86a]/35 ring-inset focus-visible:ring-2 focus-visible:ring-[#f1d08e] focus-visible:outline-none"
+      aria-label="Practice Claim Links. Seal practice SOL in a link. No real money."
+    >
+      <img
+        src={CLAIM_LINKS_SOLOMON_DATA_URL}
+        alt=""
+        aria-hidden
+        width={630}
+        height={630}
+        loading="lazy"
+        draggable={false}
+        className="pointer-events-none absolute inset-0 size-full object-cover object-right"
+      />
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-0"
+        style={{
+          background:
+            "linear-gradient(90deg, rgb(7 7 9 / 0.94) 0%, rgb(7 7 9 / 0.86) 34%, rgb(7 7 9 / 0.45) 52%, transparent 66%)",
+        }}
+      />
+      <span className="relative z-10 flex h-full w-[62%] flex-col justify-center gap-1 py-4 pr-1 pl-5">
+        <span className="font-mono text-[11px] leading-none font-bold tracking-[0.18em] text-[#e9c47c] uppercase">
+          Practice · Claim Links
+        </span>
+        <span className="mt-1 block text-[22px] leading-[1.12] font-extrabold tracking-tight text-balance text-white [text-shadow:0_2px_10px_rgb(0_0_0/0.75)]">
+          Send SOL by DM
+        </span>
+        <span className="block text-[16px] leading-snug font-medium text-pretty text-[#f6ead2] [text-shadow:0_1px_8px_rgb(0_0_0/0.7)]">
+          Seal it in a link. No address needed. Practice funds only.
+        </span>
+      </span>
+    </button>
+  );
+}
+
+export function PracticeClaimPage() {
+  const phase = useVela((state) => state.practiceClaimPhase);
+  const setPhase = useVela((state) => state.setPracticeClaimPhase);
+  const applyPracticeClaim = useVela((state) => state.applyPracticeClaim);
+  const sol = useVela((state) => state.holdings.SOL ?? 0);
+  const watching = useVela((state) => Boolean(state.watchAddress));
+  const [copied, setCopied] = useState(false);
+  const link = practiceClaimLink(typeof window === "undefined" ? "" : window.location.origin);
+
+  function act(action: "seal" | "claim" | "take-back" | "again") {
+    const next: PracticeClaimPhase = practiceClaimNext(phase, action);
+    if (next === phase && action !== "again") return;
+    if (action === "seal") applyPracticeClaim("seal");
+    if (action === "claim") applyPracticeClaim("claim");
+    if (action === "take-back") applyPracticeClaim("take-back");
+    setCopied(false);
+    setPhase(next);
+  }
+
+  async function copy() {
+    const ok = await copyTextNow(link);
+    setCopied(ok);
+  }
+
+  return (
+    <div>
+      <PageBar title="Claim Links — practice" />
+      <div className="px-5 pt-4 pb-8">
+        <p className="font-mono text-[11px] font-bold tracking-[0.18em] text-[#e9c47c] uppercase">
+          Demo · practice funds · no real money
+        </p>
+        <h2 className="mt-2 text-2xl font-semibold tracking-tight text-balance">
+          {phase === "ready"
+            ? "Seal practice SOL in a link"
+            : phase === "sealed"
+              ? "Sealed. Send it by private DM."
+              : phase === "claimed"
+                ? "Claimed into your practice wallet"
+                : "Taken back to your practice wallet"}
+        </h2>
+
+        <div className="relative mt-4 overflow-hidden rounded-card border border-[#e0b86a]/35 bg-[#09090c]">
+          <img
+            src={CLAIM_LINKS_SOLOMON_DATA_URL}
+            alt=""
+            aria-hidden
+            width={630}
+            height={630}
+            draggable={false}
+            className="pointer-events-none absolute inset-y-0 right-0 h-full w-1/2 object-cover object-right opacity-90"
+          />
+          <span
+            aria-hidden
+            className="pointer-events-none absolute inset-0"
+            style={{ background: "linear-gradient(90deg, rgb(7 7 9 / 0.96) 0%, rgb(7 7 9 / 0.82) 46%, transparent 78%)" }}
+          />
+          <div className="relative w-[68%] p-4">
+            <ClaimEnvelope
+              state={phase === "sealed" ? "sealed" : phase === "claimed" ? "opened" : phase === "taken-back" ? "recalled" : "open"}
+              className="w-40 max-w-full"
+            />
+            <p className="mt-2 text-sm font-semibold tabular-nums">
+              {PRACTICE_CLAIM_SOL} practice SOL
+              <span className="block text-xs font-medium text-muted">
+                + {FEE_SOL.toFixed(4)} SOL fee on top, simulated · receiver gets the full {PRACTICE_CLAIM_SOL}
+              </span>
+            </p>
+            <p className="mt-1 text-xs text-muted tabular-nums">Practice balance: {sol.toFixed(4)} SOL</p>
+          </div>
+        </div>
+
+        <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">{PRACTICE_CLAIM_HONESTY}</p>
+
+        {phase === "sealed" ? (
+          <div className="mt-4 rounded-card border border-line bg-surface p-4">
+            <p className="text-xs font-semibold tracking-wide text-muted uppercase">Practice link — no secret in it</p>
+            <p className="mt-1 font-mono text-sm break-all">{link}</p>
+            <div className="mt-3">
+              <PrimaryButton onClick={() => void copy()}>
+                {copied ? <Check className="mr-1.5 size-4" aria-hidden /> : <Copy className="mr-1.5 size-4" aria-hidden />}
+                {copied ? "PRACTICE link copied" : "Copy PRACTICE link"}
+              </PrimaryButton>
+            </div>
+            <p className="mt-2 text-xs text-muted" role="status" aria-live="polite">
+              {copied ? "Copied. This demo link holds no money and no secret." : "Anyone with a real claim link can claim it — private DM only."}
+            </p>
+          </div>
+        ) : null}
+
+        <div className="mt-4 flex flex-col gap-2">
+          {phase === "ready" ? (
+            <PrimaryButton disabled={watching || sol < PRACTICE_CLAIM_SOL + FEE_SOL} onClick={() => act("seal")}>
+              Seal {PRACTICE_CLAIM_SOL} practice SOL
+            </PrimaryButton>
+          ) : phase === "sealed" ? (
+            <>
+              <PrimaryButton onClick={() => act("claim")}>Claim into practice wallet</PrimaryButton>
+              <GhostButton onClick={() => act("take-back")}>Take it back</GhostButton>
+            </>
+          ) : (
+            <PrimaryButton onClick={() => act("again")}>Seal another practice link</PrimaryButton>
+          )}
+        </div>
+        {watching ? <p className="mt-3 text-sm text-muted">View only — switch to your practice wallet to seal a demo link.</p> : null}
+        {!watching && phase === "ready" && sol < PRACTICE_CLAIM_SOL + FEE_SOL ? (
+          <p className="mt-3 text-sm text-muted">Not enough practice SOL. Reset the demo in More to restore practice funds.</p>
+        ) : null}
+        <p className="mt-3 text-xs text-pretty text-muted">
+          Simulated on this device: no signer, no server, nothing broadcasts. The real Claim Links page is on mainnet.
+        </p>
+      </div>
+    </div>
+  );
+}

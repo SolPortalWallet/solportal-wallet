@@ -1,0 +1,164 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  PRACTICE_BUY_COPY,
+  PRACTICE_CLAIM_HONESTY,
+  PRACTICE_ONBOARDING_CHIPS,
+  PRACTICE_STRIP,
+  PRACTICE_SWAP_SUBTITLE,
+  isPracticeReturn,
+  practiceBuyScreen,
+  practiceChartAllowed,
+  practiceClaimLink,
+  practiceClaimNext,
+  practiceCoinSheetBalances,
+  practiceSwapOverCap,
+} from "./practice-pitch.ts";
+
+const read = (rel: string) => readFileSync(new URL(rel, import.meta.url), "utf8");
+const practiceClaim = read("../../components/vela/practice-claim.tsx");
+const more = read("../../components/vela/more-view.tsx");
+const swap = read("../../components/vela/swap-view.tsx");
+const market = read("../../components/vela/market-view.tsx");
+const home = read("../../components/vela/home.tsx");
+const app = read("../../components/vela/app.tsx");
+const store = read("./store.ts");
+
+describe("Practice claim is simulated only", () => {
+  it("link carries no fragment or secret", () => {
+    const link = practiceClaimLink("https://app.solportalwallet.com/");
+    assert.equal(link, "https://app.solportalwallet.com/claim-links?practice=1");
+    assert.ok(!link.includes("#"));
+  });
+
+  it("state machine: seal, then claim or take-back, terminal both ways", () => {
+    assert.equal(practiceClaimNext("ready", "seal"), "sealed");
+    assert.equal(practiceClaimNext("sealed", "claim"), "claimed");
+    assert.equal(practiceClaimNext("sealed", "take-back"), "taken-back");
+    assert.equal(practiceClaimNext("claimed", "take-back"), "claimed");
+    assert.equal(practiceClaimNext("taken-back", "claim"), "taken-back");
+    assert.equal(practiceClaimNext("ready", "claim"), "ready");
+    assert.equal(practiceClaimNext("claimed", "again"), "ready");
+  });
+
+  it("honesty copy names bearer risk, cap, fee, private DM, no real money", () => {
+    for (const words of ["anyone with the link", "0.5 SOL", "0.5% fee on top", "private DM", "no real money"])
+      assert.ok(PRACTICE_CLAIM_HONESTY.includes(words), words);
+  });
+
+  it("practice claim component never touches a signer or server", () => {
+    assert.doesNotMatch(practiceClaim, /fetch\(|keypair|claim-client|\/api\/|from "@\/lib\/vela\/mainnet/);
+    assert.match(practiceClaim, /Copy PRACTICE link/);
+    assert.match(practiceClaim, /CLAIM_LINKS_SOLOMON_DATA_URL/);
+    // More routes Practice to the demo and mainnet to the real page.
+    assert.match(more, /network === "sandbox"[\s\S]*PracticeClaimPage/);
+    assert.match(more, /<ClaimLinksPage \/>/);
+  });
+});
+
+describe("Practice charts", () => {
+  it("chart allowed only for a web Practice wallet, never Telegram/watch", () => {
+    assert.equal(practiceChartAllowed({ telegram: false, network: "sandbox", hasPracticeWallet: true, watching: false }), true);
+    assert.equal(practiceChartAllowed({ telegram: true, network: "sandbox", hasPracticeWallet: true, watching: false }), false);
+    assert.equal(practiceChartAllowed({ telegram: false, network: "mainnet", hasPracticeWallet: true, watching: false }), false);
+    assert.equal(practiceChartAllowed({ telegram: false, network: "sandbox", hasPracticeWallet: false, watching: false }), false);
+    assert.equal(practiceChartAllowed({ telegram: false, network: "sandbox", hasPracticeWallet: true, watching: true }), false);
+  });
+
+  it("swap and market wire the practice gate; mainnet paths stay", () => {
+    assert.match(swap, /practiceChartAllowed/);
+    assert.match(swap, /onMainnet \|\| practiceChartAllowed/);
+    assert.match(swap, /provenCoinSheetBalances/);
+    assert.match(market, /marketCreditedDoorAllowed/);
+    assert.match(market, /practiceCoinSheetBalances/);
+  });
+
+  it("practice balances by exact mint, unknown mint is an honest 0", () => {
+    const balances = practiceCoinSheetBalances({
+      mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+      solMint: "So11111111111111111111111111111111111111112",
+      holdings: { SOL: 18.42, USDC: 2450 },
+      symbolForMint: (mint) => (mint.startsWith("EPj") ? "USDC" : null),
+    });
+    assert.deepEqual(balances, { coin: 2450, sol: 18.42 });
+    const unknown = practiceCoinSheetBalances({
+      mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263",
+      solMint: "So11111111111111111111111111111111111111112",
+      holdings: { SOL: 1 },
+      symbolForMint: () => null,
+    });
+    assert.deepEqual(unknown, { coin: 0, sol: 1 });
+  });
+});
+
+describe("Practice swap cap and copy", () => {
+  it("2 SOL simulation cap by amount and by value", () => {
+    assert.equal(practiceSwapOverCap({ amountIn: 2, inputIsSol: true, inputPriceUsd: 100, solPriceUsd: 100 }), false);
+    assert.equal(practiceSwapOverCap({ amountIn: 2.01, inputIsSol: true, inputPriceUsd: 100, solPriceUsd: 100 }), true);
+    assert.equal(practiceSwapOverCap({ amountIn: 201, inputIsSol: false, inputPriceUsd: 1, solPriceUsd: 100 }), true);
+    assert.equal(practiceSwapOverCap({ amountIn: 199, inputIsSol: false, inputPriceUsd: 1, solPriceUsd: 100 }), false);
+    assert.equal(practiceSwapOverCap({ amountIn: 999, inputIsSol: false, inputPriceUsd: null, solPriceUsd: null }), false);
+  });
+
+  it("subtitle mirrors cap and simulated fee", () => {
+    assert.equal(PRACTICE_SWAP_SUBTITLE, "Practice swaps · up to 2 SOL · 0.85% fee simulated, not collected");
+    assert.match(swap, /PRACTICE_SWAP_SUBTITLE/);
+    assert.match(swap, /practiceOverCap/);
+  });
+});
+
+describe("Practice Buy (Option A)", () => {
+  it("sandbox never reaches a partner or Coinbase session", () => {
+    assert.equal(practiceBuyScreen("sandbox"), "practice");
+    assert.equal(practiceBuyScreen("mainnet"), "mainnet");
+    assert.doesNotMatch(more, /openMoonPay|openTransak|DevnetBuyPage|test card/i);
+    const practiceBuy = more.slice(more.indexOf("function PracticeBuyPage"), more.indexOf("function BuyComingSoon"));
+    assert.doesNotMatch(practiceBuy, /fetch\(|coinbase-session|CoinbaseBuyPage/);
+    assert.match(more, /function MainnetBuyPage[\s\S]*useCoinbaseStaging/);
+  });
+
+  it("copy is honest: not live production, staging in review, never live", () => {
+    assert.match(PRACTICE_BUY_COPY.body, /not live in production/);
+    assert.match(PRACTICE_BUY_COPY.body, /Coinbase staging is in review/);
+    assert.doesNotMatch(PRACTICE_BUY_COPY.body, /Coinbase is live|buy now/i);
+  });
+});
+
+describe("Practice shell, reset and stale copy guards", () => {
+  it("strip on every Practice screen; no backup nudge on Practice Home", () => {
+    assert.match(PRACTICE_STRIP, /DEMO · PRACTICE/);
+    assert.match(app, /practice-strip/);
+    assert.match(app, /net\.network === "sandbox"/);
+    assert.doesNotMatch(home, /BackupNudge/);
+    assert.match(home, /PracticeClaimBanner/);
+    assert.match(home, /HomeBanners practice/);
+  });
+
+  it("reset keeps the wallet, restores demo state, clears banner dismissals", () => {
+    assert.match(store, /resetDemoForRecording/);
+    assert.match(store, /freshSnapshot\(Date\.now\(\)\)/);
+    assert.match(more, /Reset demo for recording/);
+    assert.match(store, /PRACTICE_BANNER_DISMISS_KEYS/);
+    const resetStart = store.indexOf("      resetDemoForRecording: () => {");
+    const reset = store.slice(resetStart, store.indexOf("openDapp:", resetStart));
+    assert.doesNotMatch(reset, /wallet: null|wallet\.phrase|backedUp:/);
+    assert.match(reset, /practiceClaimPhase: "ready"/);
+  });
+
+  it("stale Practice rows and copy are gone from the pitch surfaces", () => {
+    for (const src of [more, swap]) {
+      assert.doesNotMatch(src, /Daily rewards|fees are off|Free trade/);
+    }
+    assert.doesNotMatch(more, /title="Revenue"|RevenuePage|RewardsPage/);
+    assert.doesNotMatch(more, /Practice mode \(test SOL\)|Card, test mode/);
+  });
+
+  it("onboarding chips are current surfaces; practice return marker is exact", () => {
+    assert.deepEqual([...PRACTICE_ONBOARDING_CHIPS], ["Claim Links", "Token Check + charts", "Incinerator", "Swap quote"]);
+    assert.equal(isPracticeReturn("?from=practice"), true);
+    assert.equal(isPracticeReturn("?from=mainnet"), false);
+    assert.equal(isPracticeReturn(""), false);
+  });
+});

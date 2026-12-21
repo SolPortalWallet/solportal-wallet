@@ -103,9 +103,10 @@ function SandboxIncineratorCard({
         {net.showPill && !viewOnly ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
       <div className="mt-3 rounded-card border border-line bg-surface p-4">
-        <p className="font-medium">One-click dead coins</p>
+        <p className="font-medium">One-click dead coins{viewOnly ? "" : " · practice"}</p>
         <p className="mt-1 text-sm text-pretty text-muted">
           Dust under $1, unpriced tokens, and empty accounts. Swap to SOL when Jupiter has a route; otherwise burn and close the account for rent.
+          {viewOnly ? "" : " Simulated here: the 2% fee on reclaimed SOL is shown, not collected, and nothing broadcasts."}
         </p>
         {loading ? <p className="mt-3 text-sm text-muted">Scanning for dead coins…</p> : null}
         {error ? <p className="mt-3 text-sm text-danger">{error}</p> : null}

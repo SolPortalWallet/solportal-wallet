@@ -18,7 +18,6 @@ import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { BackupNudge } from "@/components/vela/backup";
 import { MainnetHome } from "@/components/vela/mainnet-home";
 import { CardNetworkBadge, NetworkPill } from "@/components/vela/mainnet-ui";
 import { homeScreen, useWalletNetwork, type WalletNetworkState } from "@/lib/vela/network";
@@ -30,6 +29,10 @@ import { useTelegramMode } from "@/lib/telegram/mode";
 // Loaded on demand: the TON Home reads the wallet's phrase-derived addresses, which live in the keystore
 // chunk that must stay out of the startup graph (scripts/key-bundle.test.mjs).
 const TonHome = lazyWithReload(() => import("@/components/vela/ton-home"));
+// Practice claim banner + Solomon art load on demand, out of the startup graph.
+const PracticeClaimBanner = lazyWithReload(() =>
+  import("@/components/vela/practice-claim").then((m) => ({ default: m.PracticeClaimBanner })),
+);
 
 export function HomeView() {
   const watchAddress = useVela((state) => state.watchAddress);
@@ -144,7 +147,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
 
-      <BackupNudge />
+      {/* No backup nudge in Practice: recording must never surface a phrase prompt. */}
 
       <BalanceCard
         label="Demo · practice funds · nothing broadcasts"
@@ -178,7 +181,11 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
       </div>
 
-      <HomeBanners />
+      <Suspense fallback={<div className="mt-6 aspect-[1000/558] min-h-[11.75rem] rounded-[1.5rem] border border-[#e0b86a]/35 bg-[#09090c]" aria-hidden />}>
+        <PracticeClaimBanner />
+      </Suspense>
+
+      <HomeBanners practice />
 
       <div className="mt-6 flex items-end justify-between">
         <SectionLabel>Assets</SectionLabel>

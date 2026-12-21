@@ -54,6 +54,13 @@ import { mainnetFeesEnabled } from "@/lib/vela/mainnet-fees";
 import { HighRiskConfirm, TokenCheckCard, TokenCheckSheet, useTokenCheck } from "@/components/vela/token-check-ui";
 import { coinSheetSellPair, provenCoinSheetBalances } from "@/lib/vela/solana-coin-sheet";
 import { SolanaCoinSheet } from "@/components/vela/solana-coin-sheet";
+import {
+  PRACTICE_SWAP_SUBTITLE,
+  practiceChartAllowed,
+  practiceCoinSheetBalances,
+  practiceSwapOverCap,
+} from "@/lib/vela/practice-pitch";
+import { tokenByMint } from "@/lib/vela/tokens";
 
 function asSwapSideToken(token: Token): CustomToken {
   const custom = customTokenLookup(token.symbol);
@@ -314,13 +321,18 @@ export function SwapView() {
   const outBalance = onMainnet ? mainnetBalanceOf(outTok.mint) : (holdings[outTok.symbol] ?? 0);
   const viewOnly = !onMainnet && Boolean(watchAddress);
   const shown = quote && !pending ? quote : null;
-  const freeTrades = useVela((state) => state.rewards?.freeTrades ?? 0);
-  const freeTrade = !onMainnet && freeTrades > 0;
-  const feeRefundOut = shown && freeTrade && shown.feeSymbol === outTok.symbol ? shown.feeUi : 0;
   const tooMuch = amountIn > balance + 1e-8;
   // Dust output (a few base units or < $0.001): "Amount too small to swap"; price impact is meaningless there.
   const dust = Boolean(shown) && amountIn > 0 && !tooMuch && isDustOutput(shown?.outUi ?? 0, outTok.decimals, outLive.priceUsd);
   const overCapIn = onMainnet && solInputOverCap(inTok.mint, rawIn);
+  const practiceOverCap =
+    !onMainnet &&
+    practiceSwapOverCap({
+      amountIn,
+      inputIsSol: inTok.mint === WSOL_MINT,
+      inputPriceUsd: inLive.priceUsd,
+      solPriceUsd: market.tokens.SOL?.priceUsd ?? null,
+    });
   const slippageTooHigh = onMainnet && slippageBps > MAINNET_MAX_SLIPPAGE_BPS;
   const inIsSol = inTok.mint === WSOL_MINT;
   const solBalanceLamports = mainnetHoldings.solLamports;
@@ -349,7 +361,7 @@ export function SwapView() {
       (!budget && !accountStateFailed) ||
       Boolean(budgetMsg) ||
       dust
-    : viewOnly || !wallet || !shown || tooMuch || dust;
+    : viewOnly || !wallet || !shown || tooMuch || dust || practiceOverCap;
   // A balance problem or dust outranks the price-impact warning.
   const impact = shown && !dust && !tooMuch ? impactLevel(shown.impactPct) : "ok";
   const outPrice = outLive.priceUsd > 0 ? outLive.priceUsd : shown && shown.outUi > 0 ? (shown.inUi * inLive.priceUsd) / (shown.outUi + shown.feeUi) : 0;
@@ -396,7 +408,7 @@ export function SwapView() {
       void reviewMainnet();
       return;
     }
-    if (!shown || !wallet) return;
+    if (!shown || !wallet || practiceOverCap) return;
     const isNew = !tokenLookup(outTok.symbol);
     const intent: TxIntent = {
       kind: "swap",
@@ -407,28 +419,21 @@ export function SwapView() {
       input: inTok.symbol,
       output: outTok.symbol,
       amountIn,
-      amountOut: shown.outUi + feeRefundOut,
-      feeUsd: freeTrade ? 0 : shown.feeUsd,
-      freeTrade: freeTrade || undefined,
+      amountOut: shown.outUi,
+      feeUsd: shown.feeUsd,
       networkFeeSol: priorityFeeSol(priority),
       outputToken: isNew ? { ...outTok, priceUsd: outPrice, verified: !outUnverified } : undefined,
       effects: [
         { symbol: inTok.symbol, delta: -amountIn, usd: -inUsd },
-        { symbol: outTok.symbol, delta: shown.outUi + feeRefundOut, usd: (shown.outUi + feeRefundOut) * outPrice },
+        { symbol: outTok.symbol, delta: shown.outUi, usd: (shown.outUi) * outPrice },
       ],
       authorities: [],
       warnings: [
-        freeTrade
-          ? {
-              level: "info",
-              title: "Free trade applied",
-              detail: `Daily reward: the ${PLATFORM_FEE_BPS} bps platform fee is waived. ${freeTrades - 1} free trade${freeTrades - 1 === 1 ? "" : "s"} left after this.`,
-            }
-          : {
-              level: "info",
-              title: `${PLATFORM_FEE_BPS} bps platform fee`,
-              detail: `${formatAmt(shown.feeUi, 6)} ${shown.feeSymbol} would go to the SolPortal cold wallet. This sandbox does not collect it.`,
-            },
+        {
+          level: "info",
+          title: `${PLATFORM_FEE_BPS} bps platform fee · simulated`,
+          detail: `${formatAmt(shown.feeUi, 6)} ${shown.feeSymbol} would go to the SolPortal cold wallet on mainnet. Practice does not collect it.`,
+        },
       ],
     };
     if (shown.source === "estimated") {
@@ -561,7 +566,7 @@ export function SwapView() {
         </button>
       ) : null}
       <p className="mt-1 text-sm text-muted">
-        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : "Live Jupiter quotes · 0.85% platform fee"}
+        {onMainnet ? `Real swaps on Solana mainnet · up to ${MAINNET_SWAP_CAP_SOL} SOL per swap` : PRACTICE_SWAP_SUBTITLE}
       </p>
 
       {!telegram && !onMainnet && wallet && !watchAddress ? (
@@ -645,7 +650,7 @@ export function SwapView() {
           usd={outUsd}
           onPick={() => setPicking("out")}
           action={
-            telegram || !onMainnet ? null : (
+            telegram || !(onMainnet || practiceChartAllowed({ telegram, network: net.network, hasPracticeWallet: Boolean(wallet), watching: Boolean(watchAddress) })) ? null : (
               <button
                 type="button"
                 data-testid="swap-coin-chart"
@@ -712,8 +717,7 @@ export function SwapView() {
           <Row k="Slippage" v={slippageLabel(slippageBps)} />
           <Row
             k="Platform fee"
-            v={onMainnet ? (mainnetFeesEnabled() ? "0.85% on SOL / USDC / USDT pairs" : "None") : freeTrade ? `Free trade · ${freeTrades} left` : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)}`}
-            tone={freeTrade ? "text-accent" : undefined}
+            v={onMainnet ? (mainnetFeesEnabled() ? "0.85% on SOL / USDC / USDT pairs" : "None") : `${PLATFORM_FEE_BPS} bps · ${formatUsd(shown.feeUsd)} · simulated, not collected`}
           />
           {onMainnet ? null : <Row k="Fee mint" v={shown.feeSymbol} />}
           <Row k="Fee recipient" v="SolPortal cold wallet" />
@@ -770,7 +774,9 @@ export function SwapView() {
                           : !shown
                             ? "Fetching quote…"
                             : "Review mainnet swap"
-            : viewOnly
+            : practiceOverCap
+              ? "Over the practice limit (2 SOL)"
+              : viewOnly
               ? "View only"
               : tooMuch
                 ? "Not enough balance"
@@ -809,20 +815,30 @@ export function SwapView() {
         </Overlay>
       ) : null}
 
-      {chartMint !== null && chartMint === outTok.mint && !telegram && onMainnet ? (
+      {chartMint !== null && chartMint === outTok.mint && !telegram && (onMainnet || practiceChartAllowed({ telegram, network: net.network, hasPracticeWallet: Boolean(wallet), watching: Boolean(watchAddress) })) ? (
         <SolanaCoinSheet
           token={outTok}
           icon={meta[outTok.mint]?.icon ?? outTok.image ?? null}
           unverified={outUnverified}
           tokenCheck={tokenCheck}
           onRetryCheck={tokenCheck.retry}
-          balances={provenCoinSheetBalances({
-            mint: outTok.mint,
-            mainnet: onMainnet,
-            unlocked: net.unlocked,
-            address: mainnetAddress,
-            holdings: mainnetHoldings,
-          })}
+          practice={!onMainnet}
+          balances={
+            onMainnet
+              ? provenCoinSheetBalances({
+                  mint: outTok.mint,
+                  mainnet: onMainnet,
+                  unlocked: net.unlocked,
+                  address: mainnetAddress,
+                  holdings: mainnetHoldings,
+                })
+              : practiceCoinSheetBalances({
+                  mint: outTok.mint,
+                  solMint: WSOL_MINT,
+                  holdings,
+                  symbolForMint: (mint) => tokenByMint(mint)?.symbol ?? null,
+                })
+          }
           onClose={() => setChartMint(null)}
           onBuy={() => setChartMint(null)}
           onSell={sellFromSheet}

@@ -20,7 +20,7 @@ describe("Solana web More lists each destination once, by job", () => {
       "Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare",
       "Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites",
       "Stake", "Buy crypto", "Support chat", "SolPortal guide", "About SolPortal",
-      "Recovery & security", "Manage wallets", "Card style", "Practice mode (test SOL)", "Revenue", "Erase demo wallet",
+      "Recovery & security", "Manage wallets", "Card style", "Practice mode", "Reset demo for recording", "Erase demo wallet",
     ]) assert.equal(count(root, `title="${title}"`), 1, title);
     // Profile card, socials and legal links stay.
     assert.match(root, /<ProfileCard/);
@@ -31,10 +31,14 @@ describe("Solana web More lists each destination once, by job", () => {
   });
 
   it("keeps the same handler or route, once, for each moved destination", () => {
-    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "security", "revenue"])
+    for (const route of ["activity", "collectibles", "claim-links", "invite", "watch", "sites", "stake", "buy", "support", "security"])
       assert.equal(count(root, `setMore("${route}")`), 1, route);
-    for (const path of ["/xray", "/token-check", "/survival-radar", "/burn"])
+    for (const path of ["/survival-radar", "/burn"])
       assert.equal(count(root, `window.location.assign("${path}")`), 1, path);
+    // Practice sends X-ray/Token Check through the practice return hrefs.
+    assert.ok(root.includes("PRACTICE_XRAY") && root.includes("PRACTICE_TOKEN_CHECK_USDC"));
+    assert.ok(root.includes("PRACTICE_TOKEN_CHECK_RISKY"), "risky-mint shortcut");
+    assert.ok(!root.includes('title="Revenue"'), "Revenue row removed from Practice");
     assert.equal(count(root, "setLearn(true)"), 1);
     assert.equal(count(root, "setAbout(true)"), 1);
     assert.equal(count(root, 'setSheet({ kind: "card-skin" })'), 1);
@@ -50,14 +54,14 @@ describe("Solana web More lists each destination once, by job", () => {
     for (const t of ["Wallet X-ray", "Token Check", "Survival Radar", "Claim Links", "Incinerator for Phantom & Solflare"])
       assert.ok(tools.includes(`title="${t}"`), t);
     assert.ok(!root.includes("Wallet Wrapped"), "Wrapped card replaced by Claim Links");
-    assert.ok(tools.includes('subtitle="Send SOL by DM — no address needed"'));
+    assert.ok(tools.includes("Send SOL by DM — no address needed"));
     assert.ok(tools.includes("artSrc={CLAIM_ENVELOPE_DATA_URL}"), "sealed envelope art");
     const wallet = between('title="Wallet"', 'title="Earn & Buy"');
     for (const t of ["Activity", "Collectibles", "Invite friends", "Watch a wallet", "Connected sites"])
       assert.ok(wallet.includes(`title="${t}"`), t);
     // Practice mode is a setting, not help.
     assert.ok(!between('title="Help"', 'title="Settings & security"').includes("Practice mode"));
-    assert.ok(between('title="Settings & security"', 'title="Owner"').includes("Practice mode"));
+    assert.ok(root.slice(root.indexOf('title="Settings & security"')).includes("Practice mode"));
   });
 
   it("keeps every visibility, network and wallet-state gate", () => {
@@ -65,8 +69,8 @@ describe("Solana web More lists each destination once, by job", () => {
       "show.xray && !telegram", "show.tokenCheck && !telegram", "show.survivalRadar && !telegram",
       "show.externalIncinerator", "show.dappConnections", "show.invite && referralLinksEnabled()",
       "!telegram && (show.solanaStake || show.buy)", "mainnetVault && show.practiceMode",
-      "onMainnet || telegram ? null", "wallet && !onMainnet && !telegram",
-      'buyNetwork === "mainnet" ? "Coming soon"',
+      "wallet && !onMainnet && !telegram",
+      'buyNetwork === "mainnet" ? "Coming soon" : "Practice — card buy not live yet"',
       "watching ? \"NFTs in the watched wallet\"", "wallet?.phrase",
     ]) assert.ok(root.includes(gate), gate);
     // No empty web group can render if a flag is ever turned off.

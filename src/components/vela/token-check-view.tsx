@@ -7,7 +7,8 @@ import { useState, type FormEvent } from "react";
 import { Activity, AlertTriangle, ClipboardPaste, Droplets, Eye, Gift, Hourglass, KeyRound, Search, ShieldCheck, Users } from "lucide-react";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { CoinGeckoAttribution, TokenCheckReport, useTokenCheck } from "@/components/vela/token-check-ui";
-import { ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { PracticeReturnBar, ToolWalletBack } from "@/components/vela/tool-wallet-back";
+import { isPracticeReturn } from "@/lib/vela/practice-pitch";
 
 const LOGO_SRC = "/icons/icon-512.png";
 
@@ -181,7 +182,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
     setInputError(null);
     setInput(value);
     setMint(value);
-    window.history.replaceState(window.history.state, "", `${window.location.pathname}?address=${encodeURIComponent(value)}`);
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}?address=${encodeURIComponent(value)}${isPracticeReturn(window.location.search) ? "&from=practice" : ""}`);
     // The hero is about to collapse; land at the top instead of wherever the old scroll offset ends up.
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
@@ -222,6 +223,7 @@ export function TokenCheckView({ initialAddress }: { initialAddress?: string }) 
           <ToolWalletBack />
         </div>
       </header>
+      <PracticeReturnBar />
 
       <main className="relative z-10 mx-auto w-full max-w-6xl px-4 pb-16 sm:px-6">
         {active ? (

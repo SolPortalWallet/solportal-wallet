@@ -8,6 +8,9 @@ const MainnetPage = lazyWithReload(() => import("@/components/vela/mainnet-page"
 const TonContactsPage = lazyWithReload(() => import("@/components/vela/ton-contacts"));
 const TonClaimGramPage = lazyWithReload(() => import("@/components/vela/ton-claim-gram-page"));
 const ClaimLinksPage = lazyWithReload(() => import("@/components/vela/claim-links-page"));
+const PracticeClaimPage = lazyWithReload(() =>
+  import("@/components/vela/practice-claim").then((m) => ({ default: m.PracticeClaimPage })),
+);
 // Referral links are not live yet: the Invite friends page only exists with VITE_REFERRAL_LINKS=true.
 const InvitePage = lazyWithReload(() => import("@/components/vela/claim-links-page").then((m) => ({ default: m.InvitePage })));
 // Mainnet versions of Stake, Activity, Connected sites and Security (one lazy chunk).
@@ -20,7 +23,6 @@ import {
   ArrowLeftRight,
   ArrowUpRight,
   BookUser,
-  ChartNoAxesCombined,
   Check,
   Copy,
   CreditCard,
@@ -44,18 +46,16 @@ import {
   Send,
   UserPlus,
 } from "lucide-react";
-import { formatAmt, formatUsd, shortAddr } from "@/lib/vela/format";
+import { formatUsd, shortAddr } from "@/lib/vela/format";
 import { referralLinksEnabled } from "@/lib/vela/claim-flags";
 import { CLAIM_ENVELOPE_DATA_URL } from "@/lib/vela/claim-envelope-asset";
-import { loadKeypair } from "@/lib/vela/devnet";
-import { type TxIntent } from "@/lib/vela/provider";
-import { priorityFeeSol, useVela } from "@/lib/vela/store";
+import { useVela } from "@/lib/vela/store";
 import { cardSkinAfterArtError, resolveCardSkin } from "@/lib/vela/card-skins";
-import { tokenBySymbol, tokenLookup } from "@/lib/vela/tokens";
+import { tokenLookup } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
 import { ActivityView } from "@/components/vela/activity-view";
 import { LearnGuide } from "@/components/vela/explore-learn";
-import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage, type Tone } from "@/components/vela/more-ui";
+import { IconTile, PageBar, SettingsGroup, SettingsRow, useRetryingImage } from "@/components/vela/more-ui";
 import { AccountAvatar } from "@/components/vela/wallets-sheet";
 import { GhostButton, Mark, Overlay, PrimaryButton, SectionLabel } from "@/components/vela/ui";
 import { Collectibles } from "@/components/vela/home";
@@ -64,13 +64,18 @@ import { StakeView } from "@/components/vela/stake-view";
 import { SupportChat } from "@/components/vela/support-chat";
 import { ReportProblemRow } from "@/components/vela/report-problem";
 import { WatchAddressForm } from "@/components/vela/watch-address";
-import { RewardsView } from "@/components/vela/rewards-page";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import type { NftHolding } from "@/lib/vela/helius-parse";
 import { isPlaygroundOnlyRoute, moreRouteView, useWalletNetwork } from "@/lib/vela/network";
 import { PlaygroundPrompt } from "@/components/vela/playground-prompt";
 import { QuantumVaultCard } from "@/components/vela/quantum-vault-card";
-import { buyMode, buyPartner, isMoonPayTestKey, isTransakStagingUrl, type BuyMode } from "@/lib/vela/buy";
+import {
+  PRACTICE_BUY_COPY,
+  PRACTICE_TOKEN_CHECK_RISKY,
+  PRACTICE_TOKEN_CHECK_USDC,
+  PRACTICE_XRAY,
+  practiceBuyScreen,
+} from "@/lib/vela/practice-pitch";
 import { incineratorBackRoute, moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
@@ -155,12 +160,21 @@ export function MoreView() {
         <MainnetPage />
       </Suspense>
     );
-  if (more === "claim-links")
+  if (more === "claim-links") {
+    // Practice gets the simulated claim demo (no signer/server/secret);
+    // mainnet and Telegram keep the real claim page untouched.
+    if (!telegram && ready && network === "sandbox")
+      return (
+        <Suspense fallback={<PageBar title="Claim Links — practice" />}>
+          <PracticeClaimPage />
+        </Suspense>
+      );
     return (
       <Suspense fallback={<PageBar title="Claim links" />}>
         <ClaimLinksPage />
       </Suspense>
     );
+  }
   if (more === "invite" && referralLinksEnabled())
     return (
       <Suspense fallback={<PageBar title="Invite friends" />}>
@@ -176,8 +190,7 @@ export function MoreView() {
   if (more === "sites") return <SitesPage />;
   if (more === "security") return <SecurityPage />;
   if (more === "support") return <SupportPage />;
-  if (more === "revenue") return <RevenuePage />;
-  if (more === "rewards") return <RewardsPage />;
+  // Removed Practice pages: a stale route lands on root.
   return <MoreRoot />;
 }
 
@@ -186,7 +199,7 @@ function MoreRoot() {
   const setSheet = useVela((state) => state.setSheet);
   const setToast = useVela((state) => state.setToast);
   const wallet = useVela((state) => state.wallet);
-  const revenue = useVela((state) => state.revenue);
+  const resetDemoForRecording = useVela((state) => state.resetDemoForRecording);
   const resetWallet = useVela((state) => state.resetWallet);
   const cardSkinName = useVela((state) => resolveCardSkin(state.cardSkins, state.activeAccountId).name);
   const watchAddress = useVela((state) => state.watchAddress);
@@ -219,7 +232,6 @@ function MoreRoot() {
     const lst = LST_SYMBOLS.reduce((sum, symbol) => sum + (holdings[symbol] ?? 0) * price(symbol), 0);
     return native + lst;
   }, [holdings, market.tokens, nativeStakes, watching]);
-  const revenueTotal = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
 
   // Dynamic, on tap only: key-handling code stays out of the startup graph and
   // More itself makes no network read. Locked/private-key wallets open the
@@ -297,13 +309,27 @@ function MoreRoot() {
           <section className="mt-6" aria-label="Solana tools">
             <h2 className="mb-2 px-1 font-mono text-[11px] font-semibold tracking-[0.14em] text-[#e0b86a] uppercase">Solana tools</h2>
             <div className="grid grid-cols-2 gap-3">
-              {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign("/xray")} /> : null}
-              {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign("/token-check")} /> : null}
+              {show.xray && !telegram ? <SolanaToolCard art="xray-dragon.svg" icon={ScanLine} title="Wallet X-ray" subtitle="Safety report card for any address (beta)" onClick={() => window.location.assign(onMainnet ? "/xray" : PRACTICE_XRAY)} /> : null}
+              {show.tokenCheck && !telegram ? <SolanaToolCard art="tokencheck.webp" icon={ShieldCheck} title="Token Check" subtitle="See the Trap Map before you swap" onClick={() => window.location.assign(onMainnet ? "/token-check" : PRACTICE_TOKEN_CHECK_USDC)} /> : null}
               {show.survivalRadar && !telegram ? <SolanaToolCard art="survival-radar.svg" icon={Radar} title="Survival Radar" subtitle="See how many liquidity pools survive" onClick={() => window.location.assign("/survival-radar")} /> : null}
-              {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle="Send SOL by DM — no address needed" onClick={() => setMore("claim-links")} /> : null}
+              {show.solanaExtras ? <SolanaToolCard artSrc={CLAIM_ENVELOPE_DATA_URL} icon={Send} title="Claim Links" subtitle={onMainnet ? "Send SOL by DM — no address needed" : "Practice: seal practice SOL in a link"} onClick={() => setMore("claim-links")} /> : null}
               {show.externalIncinerator ? <SolanaToolCard wide art="incinerator.webp" icon={Flame} title="Incinerator for Phantom & Solflare" subtitle="Reclaim rent from an outside wallet (beta)" onClick={() => window.location.assign("/burn")} /> : null}
             </div>
           </section>
+        ) : null}
+
+        {!telegram && !onMainnet && wallet ? (
+          <div className="mt-3 flex flex-wrap gap-2" aria-label="Practice shortcuts">
+            <button type="button" className="min-h-11 rounded-full border border-[#e0b86a]/40 px-3.5 text-xs font-bold text-[#e0b86a]" onClick={() => window.location.assign(PRACTICE_TOKEN_CHECK_USDC)}>
+              Token Check · USDC
+            </button>
+            <button type="button" className="min-h-11 rounded-full border border-[#e0b86a]/40 px-3.5 text-xs font-bold text-[#e0b86a]" onClick={() => window.location.assign(PRACTICE_TOKEN_CHECK_RISKY)}>
+              Token Check · risky mint
+            </button>
+            <button type="button" className="min-h-11 rounded-full border border-[#e0b86a]/40 px-3.5 text-xs font-bold text-[#e0b86a]" onClick={() => window.location.assign(PRACTICE_XRAY)}>
+              X-ray · practice return
+            </button>
+          </div>
         ) : null}
 
         {!telegram && (show.solanaExtras || show.dappConnections || (show.invite && referralLinksEnabled())) ? (
@@ -353,7 +379,7 @@ function MoreRoot() {
           />
           ) : null}
           {show.buy ? (
-          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Card, test mode"} onClick={() => setMore("buy")} />
+          <SettingsRow art="buy" icon={CreditCard} tone="emerald" title="Buy crypto" subtitle={buyNetwork === "mainnet" ? "Coming soon" : "Practice — card buy not live yet"} onClick={() => setMore("buy")} />
           ) : null}
         </SettingsGroup>
         ) : null}
@@ -406,25 +432,27 @@ function MoreRoot() {
             <SettingsRow
               art="practice" icon={FlaskConical}
               tone="lime"
-              title="Practice mode (test SOL)"
+              title="Practice mode"
               subtitle={practice ? "On · simulated funds, nothing broadcasts" : "Playground with simulated funds"}
               value={practice ? "On" : "Off"}
               onClick={() => {
                 setNetwork(practice ? "mainnet" : "sandbox");
-                setToast(practice ? "Back on Mainnet" : "Practice mode on · test SOL only");
+                setToast(practice ? "Back on Mainnet" : "Practice mode on · practice funds only");
               }}
             />
           ) : null}
         </SettingsGroup>
 
-        {onMainnet || telegram ? null : (
-          <SettingsGroup title="Owner" emphasis>
-            <SettingsRow art="revenue" icon={ChartNoAxesCombined} tone="gold" title="Revenue" subtitle="Swap, stake, and on-ramp fees" value={formatUsd(revenueTotal)} onClick={() => setMore("revenue")} />
-          </SettingsGroup>
-        )}
-
         {wallet && !onMainnet && !telegram ? (
           <ul className="mt-6 overflow-hidden rounded-card border border-line/70 bg-surface/90">
+            <SettingsRow
+              icon={FlaskConical}
+              tone="lime"
+              title="Reset demo for recording"
+              subtitle="Fresh practice holdings, activity and banners · wallet kept, no phrase shown"
+              chevron={false}
+              onClick={resetDemoForRecording}
+            />
             <SettingsRow icon={Trash2} tone="red" title="Erase demo wallet" danger chevron={false} onClick={resetWallet} />
           </ul>
         ) : null}
@@ -465,7 +493,7 @@ function MoreRoot() {
           <p className="mt-4 text-sm leading-relaxed text-pretty text-muted">
             {telegram
               ? "A non-custodial TON wallet in Telegram, in beta. Send and receive GRAM (75 GRAM beta cap) and USDT (50 USDT beta cap), and see your balance and activity. Your keys stay on this phone, and the same recovery phrase opens your Solana wallet under Tools for Solana. SolPortal is not independently audited yet, so start small: Solana sends are capped at 1 SOL and swaps at 2 SOL during beta."
-              : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while SolPortal is not independently audited yet. The Playground (Demo) lets you practice with test SOL anytime."}
+              : "A non-custodial Solana wallet, live on Mainnet in beta. Your keys stay on your device, every transaction is previewed before you sign, and sends are capped at 1 SOL (swaps at 2 SOL) while SolPortal is not independently audited yet. The Playground (Demo) lets you practice with practice funds anytime — no real money moves there."}
           </p>
           <p className="mt-4 flex gap-4 text-xs">
             <a href="/terms.html" target="_blank" rel="noreferrer" className="text-accent underline-offset-2 hover:underline">Terms of Service</a>
@@ -713,8 +741,6 @@ const PLAYGROUND_TITLES: Record<string, string> = {
   activity: "Activity",
   sites: "Connected sites",
   security: "Security",
-  rewards: "Daily rewards",
-  revenue: "Revenue",
   buy: "Buy crypto",
 };
 
@@ -725,10 +751,7 @@ const MAINNET_TITLES: Record<string, string> = {
   security: "Security",
 };
 
-const PRACTICE_DETAIL: Record<string, string> = {
-  rewards: "Daily rewards give free trades in the Playground. They aren't on Mainnet.",
-  revenue: "Revenue shows simulated fees from the Playground. Mainnet fees are off.",
-};
+const PRACTICE_DETAIL: Record<string, string> = {};
 
 function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-playground" | "practice-mode" }) {
   const { vault, setNetwork } = useWalletNetwork();
@@ -741,7 +764,7 @@ function PlaygroundOnlyPage({ route, gate }: { route: string; gate: "create-play
             <IconTile icon={FlaskConical} tone="lime" />
             <div className="min-w-0">
               <p className="font-semibold">Practice mode only</p>
-              <p className="mt-1 text-sm text-pretty text-muted">{PRACTICE_DETAIL[route] ?? "This runs in the Playground with test SOL. Nothing broadcasts."}</p>
+              <p className="mt-1 text-sm text-pretty text-muted">{PRACTICE_DETAIL[route] ?? "This runs in Practice with practice funds. Nothing broadcasts."}</p>
             </div>
           </div>
           <div className="mt-4">
@@ -810,57 +833,10 @@ function StakePage() {
   );
 }
 
-function RewardsPage() {
-  return (
-    <SubPage title="Daily rewards">
-      <RewardsView />
-    </SubPage>
-  );
-}
-
 function SupportPage() {
   return (
     <SubPage title="Support">
       <SupportChat />
-    </SubPage>
-  );
-}
-
-function RevenuePage() {
-  const revenue = useVela((state) => state.revenue);
-  const total = revenue.swapFeesUsd + revenue.stakeRevUsd + revenue.onrampRevUsd;
-  const stats: Array<{ label: string; detail: string; value: number; icon: IconType; tone: Tone }> = [
-    { label: "Swap fees", detail: "Platform fee on swaps", value: revenue.swapFeesUsd, icon: ArrowLeftRight, tone: "gold" },
-    { label: "Stake", detail: "Liquid-staking rebates", value: revenue.stakeRevUsd, icon: Layers, tone: "sky" },
-    { label: "On-ramp", detail: "Partner affiliate", value: revenue.onrampRevUsd, icon: CreditCard, tone: "emerald" },
-  ];
-  return (
-    <SubPage title="Revenue">
-      <div
-        className="rounded-card border border-[#e0b86a]/25 p-4"
-        style={{ background: "linear-gradient(135deg, #1d1a14 0%, #15130f 60%, #262014 100%)" }}
-      >
-        <p className="font-mono text-[11px] tracking-widest text-muted uppercase">Total recorded</p>
-        <p className="mt-1 text-3xl font-semibold tracking-tight tabular-nums">{formatUsd(total)}</p>
-        <p className="mt-1 text-xs text-muted">Owner earnings this sandbox wallet has recorded. Simulated — nothing is collected.</p>
-      </div>
-      <dl className="mt-3 grid grid-cols-3 gap-2">
-        {stats.map((stat) => (
-          <div key={stat.label} className="rounded-card border border-line/70 bg-surface/90 p-3">
-            <IconTile icon={stat.icon} tone={stat.tone} />
-            <dt className="mt-3 text-xs text-muted">{stat.label}</dt>
-            <dd className="mt-0.5 text-[15px] font-semibold tabular-nums">{formatUsd(stat.value)}</dd>
-          </div>
-        ))}
-      </dl>
-      <ul className="mt-4 overflow-hidden rounded-card border border-line/70 bg-surface/90">
-        {stats.map((stat) => (
-          <li key={stat.label} className="flex items-center justify-between gap-3 border-b border-line/70 px-4 py-3 text-sm last:border-b-0">
-            <span className="text-muted">{stat.detail}</span>
-            <span className="tabular-nums">{total > 0 ? `${((stat.value / total) * 100).toFixed(0)}%` : "—"}</span>
-          </li>
-        ))}
-      </ul>
     </SubPage>
   );
 }
@@ -971,142 +947,6 @@ function CollectiblesPage() {
   );
 }
 
-const SOL_MINT = "So11111111111111111111111111111111111111112";
-const BUY_PRESETS = [20, 25, 50] as const;
-/** MoonPay: $20 minimum (moonpay.com/buy/sol); per-purchase max depends on the buyer's verification level. */
-const MOONPAY_LIMITS = { min: 20, max: 30_000 } as const;
-/** Transak staging: the widget enforces its own limits; this only blocks obvious nonsense. */
-const TRANSAK_TEST_LIMITS = { min: 1, max: 30_000 } as const;
-
-const SOL_PRICE_POLL_MS = 5_000;
-/** Without a fresh tick for this long the dot goes grey again. */
-const SOL_PRICE_STALE_MS = 30_000;
-
-type SolPriceState = { price: number; live: boolean; updatedAt: number | null };
-
-async function fetchSolPrice(): Promise<number | null> {
-  // Single-mint route first; the batch route is a separate cache and Jupiter call, so it covers a miss.
-  const urls = [`/api/price?mint=${SOL_MINT}`, `/api/prices?mints=${SOL_MINT}`];
-  for (const url of urls) {
-    try {
-      const res = await fetch(url, { cache: "no-store" });
-      if (!res.ok) continue;
-      const body = (await res.json()) as { priceUsd?: number | null; prices?: Record<string, { priceUsd: number | null }> };
-      const price = body.priceUsd ?? body.prices?.[SOL_MINT]?.priceUsd ?? null;
-      if (typeof price === "number" && Number.isFinite(price) && price > 0) return price;
-    } catch {
-      /* try the next source */
-    }
-  }
-  return null;
-}
-
-function useLiveSolPrice(): SolPriceState {
-  const market = useMarket();
-  const marketSol = market.tokens.SOL;
-  const marketLive = market.live && marketSol?.source === "live" && marketSol.priceUsd > 0;
-  const [state, setState] = useState<SolPriceState>(() => ({
-    price: marketLive ? marketSol.priceUsd : tokenBySymbol("SOL").priceUsd,
-    live: false,
-    updatedAt: null,
-  }));
-  const [now, setNow] = useState(() => Date.now());
-
-  // Until the first tick lands, show the market snapshot's live SOL price rather than the built-in table.
-  useEffect(() => {
-    if (marketLive) setState((prev) => (prev.updatedAt === null ? { ...prev, price: marketSol.priceUsd } : prev));
-  }, [marketLive, marketSol?.priceUsd]);
-
-  useEffect(() => {
-    let stopped = false;
-    const tick = async () => {
-      const price = await fetchSolPrice();
-      const at = Date.now();
-      if (stopped) return;
-      setNow(at);
-      if (price !== null) setState({ price, live: true, updatedAt: at });
-    };
-    void tick();
-    const id = window.setInterval(() => void tick(), SOL_PRICE_POLL_MS);
-    return () => {
-      stopped = true;
-      window.clearInterval(id);
-    };
-  }, []);
-
-  const fresh = state.live && state.updatedAt !== null && now - state.updatedAt < SOL_PRICE_STALE_MS;
-  return { ...state, live: fresh };
-}
-
-const MOONPAY_KEY = (import.meta.env.VITE_MOONPAY_PUBLISHABLE_KEY as string | undefined)?.trim() ?? "";
-
-/** MoonPay hosted widget, test mode only: a pk_test_ key opens MoonPay's sandbox (test cards, no real money). Devnet only. */
-function openMoonPay(usd: number) {
-  if (!isMoonPayTestKey(MOONPAY_KEY)) return;
-  const params = new URLSearchParams({
-    apiKey: MOONPAY_KEY,
-    currencyCode: "sol",
-    baseCurrencyCode: "usd",
-    baseCurrencyAmount: String(Math.round(usd)),
-  });
-  // No walletAddress: MoonPay rejects it unless the URL is signed server-side with the secret
-  // key ("Signature check failed"). The buyer pastes their devnet address in the widget instead.
-  window.open(`https://buy.moonpay.com/?${params.toString()}`, "_blank", "noopener,noreferrer");
-}
-
-/** Whether the server has Transak staging configured. null while checking. */
-function useTransakTest(): boolean | null {
-  const [enabled, setEnabled] = useState<boolean | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetch("/api/transak-session", { cache: "no-store" })
-      .then((res) => (res.ok ? res.json() : { enabled: false }))
-      .then((body: { enabled?: boolean }) => live && setEnabled(body.enabled === true))
-      .catch(() => live && setEnabled(false));
-    return () => {
-      live = false;
-    };
-  }, []);
-  return enabled;
-}
-
-/**
- * Transak staging (test cards, no real money). The server makes a single-use widget URL;
- * the tab is opened first so the popup survives the await.
- */
-async function openTransak(usd: number): Promise<string | null> {
-  let address: string | undefined;
-  try {
-    address = loadKeypair()?.publicKey.toBase58();
-  } catch {
-    address = undefined;
-  }
-  if (!address) return "Create or import a devnet wallet first.";
-  const tab = window.open("about:blank", "_blank");
-  try {
-    const res = await fetch("/api/transak-session", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ address, usd }),
-    });
-    const body = (await res.json().catch(() => ({}))) as { widgetUrl?: string };
-    if (!res.ok || !isTransakStagingUrl(body.widgetUrl)) {
-      tab?.close();
-      return res.status === 429 ? "Too many tries. Wait a minute." : "Transak test mode isn't available right now.";
-    }
-    if (tab) {
-      tab.opener = null;
-      tab.location.href = body.widgetUrl;
-    } else {
-      window.location.href = body.widgetUrl;
-    }
-    return null;
-  } catch {
-    tab?.close();
-    return "Transak test mode isn't available right now.";
-  }
-}
-
 /** Whether the server has Coinbase staging configured. False while checking and on any error. */
 function useCoinbaseStaging(): boolean {
   const [enabled, setEnabled] = useState(false);
@@ -1125,14 +965,39 @@ function useCoinbaseStaging(): boolean {
 
 function BuyPage() {
   const { ready, network } = useWalletNetwork();
-  const transak = useTransakTest();
-  const coinbase = useCoinbaseStaging();
   if (!ready) return <SubPage title="Buy" backdrop>{null}</SubPage>;
+  // Option A (Joe, 2026-12-21): Practice Buy is an honest screen only. No
+  // MoonPay/Transak test-card detour, no Coinbase session, no checkout.
+  if (practiceBuyScreen(network) === "practice") return <PracticeBuyPage />;
+  return <MainnetBuyPage />;
+}
+
+function MainnetBuyPage() {
+  const coinbase = useCoinbaseStaging();
   // Coinbase staging only: the server says enabled in Preview with its env set, never in production.
-  if (network === "mainnet" && coinbase) return <CoinbaseBuyPage />;
-  const mode = buyMode(network, MOONPAY_KEY, transak === true);
-  if (mode === "coming-soon") return <BuyComingSoon />;
-  return <DevnetBuyPage mode={mode} />;
+  if (coinbase) return <CoinbaseBuyPage />;
+  return <BuyComingSoon />;
+}
+
+/** Practice: card buy is not live production; Coinbase staging is in review. Nothing opens. */
+function PracticeBuyPage() {
+  const setMore = useVela((state) => state.setMore);
+  const openSwap = useVela((state) => state.openSwap);
+  return (
+    <SubPage title={PRACTICE_BUY_COPY.title} backdrop>
+      <div className="rounded-card border border-[#e0b86a]/35 bg-surface px-4 py-6 text-center">
+        <IconTile icon={CreditCard} tone="emerald" size="lg" />
+        <p className="mt-3 font-mono text-[11px] font-bold tracking-[0.18em] text-[#5fd4c4] uppercase">Demo · Practice</p>
+        <p className="mt-2 text-lg font-semibold">Card buy is not live yet</p>
+        <p className="mt-2 text-sm text-pretty text-muted">{PRACTICE_BUY_COPY.body}</p>
+        <p className="mt-2 text-sm text-pretty text-muted">{PRACTICE_BUY_COPY.detail}</p>
+      </div>
+      <div className="mt-4 flex flex-col gap-2">
+        <PrimaryButton onClick={() => openSwap()}>Practice a swap instead</PrimaryButton>
+        <GhostButton onClick={() => setMore("claim-links")}>Seal a practice claim link</GhostButton>
+      </div>
+    </SubPage>
+  );
 }
 
 /** Mainnet: no approved card partner yet, so nothing opens and nothing is charged. */
@@ -1143,144 +1008,8 @@ function BuyComingSoon() {
         <IconTile icon={CreditCard} tone="emerald" size="lg" />
         <p className="mt-3 text-lg font-semibold">Buy coming soon</p>
         <p className="mt-2 text-sm text-pretty text-muted">
-          Buying SOL with a card is not live on mainnet yet. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
+          Buying SOL with a card is not live on mainnet yet. Coinbase staging is in review. To fund your Mainnet Wallet, send SOL to its address from another wallet or exchange.
         </p>
-      </div>
-    </SubPage>
-  );
-}
-
-function DevnetBuyPage({ mode }: { mode: BuyMode }) {
-  const priority = useVela((state) => state.priority);
-  const setSheet = useVela((state) => state.setSheet);
-  const [preset, setPreset] = useState<number | "other">(25);
-  const [custom, setCustom] = useState("");
-  const partner = buyPartner(mode);
-  const isTransak = mode === "transak-test";
-  const testMode = mode === "transak-test" || mode === "moonpay-test";
-  const [opening, setOpening] = useState(false);
-  const [openError, setOpenError] = useState<string | null>(null);
-  const sol = useLiveSolPrice();
-  const usd = preset === "other" ? Number(custom.replace(/[^0-9.]/g, "")) || 0 : preset;
-  const limits = isTransak ? TRANSAK_TEST_LIMITS : MOONPAY_LIMITS;
-  const spread = 0.015;
-  const out = usd > 0 ? (usd * (1 - spread)) / sol.price : 0;
-  const commission = usd * 0.01;
-  const problem =
-    usd <= 0
-      ? "Enter an amount."
-      : usd < limits.min
-        ? `${partner}'s minimum is ${formatUsd(limits.min)}.`
-        : usd > limits.max
-          ? `${partner}'s maximum is ${formatUsd(limits.max)} per purchase.`
-          : null;
-
-  function review() {
-    if (problem) return;
-    const intent: TxIntent = {
-      kind: "buy",
-      origin: "https://solportal.wallet",
-      site: partner,
-      verified: true,
-      title: `Buy SOL with ${partner}`,
-      usd,
-      symbol: "SOL",
-      amountOut: out,
-      commissionUsd: commission,
-      partner,
-      networkFeeSol: priorityFeeSol(priority),
-      effects: [{ symbol: "SOL", delta: out, usd }],
-      authorities: [],
-      warnings: [
-        {
-          level: "info",
-          title: "Card fees stay with the partner",
-          detail: `Illustrative ${partner} spread 1.5%. SolPortal affiliate is 1% (${formatUsd(commission)}), paid by the partner — not added on top.`,
-        },
-      ],
-    };
-    setSheet({ kind: "sign", intent });
-  }
-
-  return (
-    <SubPage title="Buy" backdrop>
-      <p className="text-sm text-pretty text-muted">
-        On iOS the live purchase has to open outside the in-app purchase flow. Apple does not allow buying crypto with IAP.
-      </p>
-      <div className="mt-4 flex items-center justify-between rounded-control border border-line bg-surface px-3 py-2">
-        <span className="text-sm text-muted">SOL price</span>
-        <span className="flex items-center gap-2 font-mono text-sm tabular-nums">
-          <span className={`size-2 rounded-full ${sol.live ? "animate-pulse bg-emerald-400" : "bg-muted"}`} />
-          {formatUsd(sol.price)}
-        </span>
-      </div>
-      <div className="mt-3 grid grid-cols-4 gap-2">
-        {BUY_PRESETS.map((value) => (
-          <button
-            key={value}
-            onClick={() => setPreset(value)}
-            className={`h-11 rounded-control border text-sm ${preset === value ? "border-accent bg-accent text-on-accent" : "border-line"}`}
-          >
-            ${value}
-          </button>
-        ))}
-        <button
-          onClick={() => setPreset("other")}
-          className={`h-11 rounded-control border text-sm ${preset === "other" ? "border-accent bg-accent text-on-accent" : "border-line"}`}
-        >
-          Other
-        </button>
-      </div>
-      {preset === "other" ? (
-        <label className="mt-2 flex h-12 items-center gap-1 rounded-control border border-accent bg-bg px-3">
-          <span className="text-muted">$</span>
-          <input
-            autoFocus
-            inputMode="decimal"
-            value={custom}
-            onChange={(event) => setCustom(event.target.value.replace(/[^0-9.]/g, "").slice(0, 9))}
-            placeholder="Enter amount"
-            className="min-w-0 flex-1 bg-transparent text-lg tabular-nums outline-none"
-          />
-          <span className="text-xs text-muted">USD</span>
-        </label>
-      ) : null}
-      <p className="mt-2 text-xs text-muted">
-        {isTransak
-          ? "Test mode: use Transak's test card. No real money moves, and test SOL lands on devnet."
-          : `${partner} limits: ${formatUsd(limits.min)} minimum, up to ${formatUsd(limits.max)} per purchase depending on your ${partner} verification level.`}
-      </p>
-      <p className="mt-3 rounded-control border border-line bg-surface px-4 py-3 text-sm">
-        {partner} {testMode ? "(test mode, devnet only)" : "(preview, devnet only)"}
-      </p>
-      {problem ? (
-        <p className="mt-4 text-sm text-danger">{problem}</p>
-      ) : (
-        <p className="mt-4 text-sm text-muted">
-          You receive about {formatAmt(out, 4)} SOL after the partner spread. Affiliate {formatUsd(commission)}.
-        </p>
-      )}
-      <div className="mt-4">
-        <PrimaryButton disabled={Boolean(problem)} onClick={review}>
-          Review purchase
-        </PrimaryButton>
-        {isTransak ? (
-          <GhostButton
-            disabled={Boolean(problem) || opening}
-            onClick={async () => {
-              setOpening(true);
-              setOpenError(await openTransak(usd));
-              setOpening(false);
-            }}
-          >
-            {opening ? "Opening Transak..." : "Open Transak (test mode)"}
-          </GhostButton>
-        ) : mode === "moonpay-test" ? (
-          <GhostButton disabled={Boolean(problem)} onClick={() => openMoonPay(usd)}>
-            Open MoonPay (test mode)
-          </GhostButton>
-        ) : null}
-        {openError ? <p className="mt-2 text-sm text-danger">{openError}</p> : null}
       </div>
     </SubPage>
   );
