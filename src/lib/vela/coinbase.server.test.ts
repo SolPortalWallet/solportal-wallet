@@ -99,6 +99,44 @@ test("config: staging Preview only, allowlist required, Ed25519 key only", () =>
   assert.equal(coinbaseConfig(env({ RATE_STORE_FAIL_OPEN: "1" })), null, "fail-open memory fallback disables Coinbase");
 });
 
+test("staging open: Preview exact 1 only, production/local/garbage never open", () => {
+  assert.equal(coinbaseConfig(env())?.stagingOpen, false);
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1" }))?.stagingOpen, true);
+  assert.ok(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1", COINBASE_ONRAMP_ALLOWLIST: "" })), "open needs no allowlist");
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1", VERCEL_ENV: "production" })), null, "production+open refuses");
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1", VERCEL_ENV: undefined, NODE_ENV: "production" })), null);
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1", VERCEL_ENV: undefined }))?.stagingOpen, false, "local dev never opens");
+  for (const v of ["0", "true", "yes", "*", "all", ""]) {
+    assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: v }))?.stagingOpen, false, v);
+    assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: v, COINBASE_ONRAMP_ALLOWLIST: "" })), null, `${v} keeps allowlist`);
+  }
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING_OPEN: "1", COINBASE_ONRAMP_ALLOWLIST: "not-an-address" })), null, "garbage allowlist still refuses");
+  assert.equal(coinbaseConfig(env({ COINBASE_ONRAMP_STAGING: undefined, COINBASE_ONRAMP_STAGING_OPEN: "1" })), null, "open without staging refuses");
+});
+
+test("staging open: any signed wallet mints, unsigned and rate limits still refuse", async () => {
+  const open = () => harness({ env: env({ COINBASE_ONRAMP_STAGING_OPEN: "1", COINBASE_ONRAMP_ALLOWLIST: "" }) });
+  const h = open();
+  const c = await challenge(h, addressOf(8));
+  const out = await handleCoinbase(req(signedBody(c.body.nonce, c.body.expiresAt, { address: addressOf(8), key: 8 })), h.deps);
+  assert.equal(out.status, 200, "reviewer wallet not on any list works in open Preview");
+  assert.equal(h.calls.length, 1);
+  assert.equal(JSON.parse(String(h.calls[0]!.init.body)).destinationAddress, addressOf(8));
+
+  const bad = open();
+  const bc = await challenge(bad, addressOf(8));
+  const refused = await handleCoinbase(req(signedBody(bc.body.nonce, bc.body.expiresAt, { address: addressOf(8), key: 7 })), bad.deps);
+  assert.equal(refused.status, 401, "wrong key still refuses when open");
+  assert.deepEqual(await refused.json(), { error: "coinbase-refused" });
+  assert.equal(bad.calls.length, 0);
+
+  const limited = open();
+  await limited.store.consume(limited.now(), [{ key: "coinbase:se:global", limit: 20, windowMs: 24 * 60 * 60_000, n: 20 }]);
+  const lc = await challenge(limited, addressOf(8));
+  assert.equal((await handleCoinbase(req(signedBody(lc.body.nonce, lc.body.expiresAt, { address: addressOf(8), key: 8 })), limited.deps)).status, 429, "global breaker still trips when open");
+  assert.equal(limited.calls.length, 0);
+});
+
 test("status says disabled without env or Redis", async () => {
   assert.deepEqual(await handleCoinbaseStatus({ env: {}, redis: null }).json(), { enabled: false, mode: "staging" });
   const h = harness();
