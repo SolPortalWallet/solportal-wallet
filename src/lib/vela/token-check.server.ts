@@ -473,6 +473,14 @@ export function resetTokenCheckCache(): void {
   inflight.clear();
 }
 
+/** Chart-only bounded pool discovery: page 2, parsed exactly like page 1. Never feeds Token Check verdicts. */
+export async function loadTokenCheckPoolsPage2(mint: string, deps: TokenCheckDeps = {}): Promise<TokenCheckPool[]> {
+  const cfg = deps.config ?? coingeckoConfig();
+  const get = deps.fetchJson ?? defaultFetchJson;
+  const body = await get(`${cfg.baseUrl}/onchain/networks/solana/tokens/${encodeURIComponent(mint)}/pools?page=2&include=dex,base_token,quote_token`, cfg.headers);
+  return parsePools(body, mint).pools;
+}
+
 export async function loadTokenCheck(mint: string, deps: TokenCheckDeps = {}): Promise<TokenCheckResponse> {
   const now = deps.now ?? Date.now;
   const hit = cache.get(mint);
