@@ -11,12 +11,11 @@ const LAMPORTS_PER_SOL = 1_000_000_000;
 
 /**
  * Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them.
- * JUP/JitoSOL are not pinned defaults (Joe, 2026-12-22): a held balance still lists as a token row.
+ * JUP/JitoSOL/USDT are not pinned defaults (Joe, 2026-12-22): a held balance still lists as a token row.
  * `icon` is a bundled logo for a coin whose upstream image host is unreliable.
  */
 export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }> = [
   { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", decimals: 6 },
-  { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, icon: "/tokens/usdt.webp" },
   { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", decimals: 5 },
 ];
 
@@ -78,7 +77,13 @@ export type OtherChainInput = {
 
 export { otherChainRowVisible } from "./other-chain-visibility.ts";
 
-export type MainnetPinnedQuote = { priceUsd: number | null; icon: string | null; change24hPct: number | null };
+export type MainnetPinnedQuote = {
+  priceUsd: number | null;
+  icon: string | null;
+  change24hPct: number | null;
+  /** Bounded-delayed last-good price: displays labelled, never totals as live. */
+  delayed?: boolean;
+};
 
 export type MainnetTokenInput = { account: string; mint: string; amountRaw: string; uiAmount: number; decimals: number };
 export type MainnetMetaInput = { symbol: string; name: string; icon: string | null; priceUsd: number | null };
@@ -99,6 +104,8 @@ export type MainnetAssetRow = {
   amount: number | null;
   decimals: number;
   priceUsd: number | null;
+  /** The shown price is a bounded-delayed last-good quote, labelled on the row. */
+  priceDelayed?: boolean;
   usd: number | null;
   change24hPct: number | null;
 };
@@ -180,9 +187,11 @@ export function mainnetPortfolio(input: {
         amount,
         decimals: coin.decimals,
         priceUsd: price,
+        priceDelayed: price !== null && got?.quote?.delayed === true,
         // Unknown balance reads "—", never $0, and stays out of the total. A known 0 is $0
-        // even while its price leg is down; a held amount with no price stays amount-only.
-        usd: amount === null ? null : amount === 0 ? 0 : price === null ? null : amount * price,
+        // even while its price leg is down; a held amount with no price — or only a
+        // bounded-delayed price — stays amount-only, never totalled as live.
+        usd: amount === null ? null : amount === 0 ? 0 : price === null || got?.quote?.delayed ? null : amount * price,
         change24hPct: price === null ? null : (got?.quote?.change24hPct ?? null),
       });
     }
@@ -221,7 +230,7 @@ export function mainnetPortfolio(input: {
   // native id (the no-history pattern), so the line sums to the total with no faked gain.
   const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
   for (const row of rows) {
-    if ((row.amount ?? 0) <= 0 || row.priceUsd === null) continue;
+    if ((row.amount ?? 0) <= 0 || row.priceUsd === null || row.priceDelayed) continue;
     const chartId = row.mint || (row.chain ? (NATIVE_CHART_IDS[row.chain] ?? "") : "");
     if (!chartId) continue;
     const got = chartByMint.get(chartId);

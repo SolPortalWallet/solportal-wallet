@@ -8,7 +8,7 @@ import {
   CHART_FUTURE_ALLOWANCE_MS,
   CHART_REFUSAL_TTL_MS,
   CREDITED_SNAPSHOT_TTL_MS,
-  CHART_SELECTION_TTL_MS,
+  CHART_STALE_MAX_MS,
   confirmCreditedPools,
   creditedSnapshotOf,
   parseSolanaCoinCandles,
@@ -368,7 +368,7 @@ describe("solana coin chart: Token Check proposes, Gecko only confirms", () => {
     await loadSolanaCoinChart(BONK, "15m", h.deps, IP);
     assert.deepEqual(sets, [
       { key: `solchart:candle:v1:${BONK}:${A(1)}:base:15m`, ttlMs: CHART_CANDLE_RETENTION_MS },
-      { key: `solchart:sel:v1:${BONK}`, ttlMs: CHART_SELECTION_TTL_MS },
+      { key: `solchart:sel:v1:${BONK}`, ttlMs: CHART_STALE_MAX_MS }, // hint lives to the 6h stale bound; reuse enforces 1h
     ]);
     clearSolanaCoinChartCache();
     const cold = harness(async () => { throw new Error("must not call"); }, { kv, loadCheck: async () => checkOf([pool(A(1))]) });

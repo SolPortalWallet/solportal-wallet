@@ -9,7 +9,7 @@ import { destinationForTarget, matchOtherChainCoins, matchTonCoins, XCHAIN_CHAIN
 import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
-import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote } from "@/lib/vela/mainnet-portfolio";
+import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote, type MainnetPinnedQuote } from "@/lib/vela/mainnet-portfolio";
 import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
@@ -53,14 +53,21 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       chain: coin.chain,
       amount: otherChains.amounts[coin.chain],
       evidencedHold: otherChains.evidenced[coin.chain],
-      quote: quote ? { ...quote, icon: null } : null,
+      quote: quote
+        ? ({
+            priceUsd: quote.priceUsd,
+            change24hPct: quote.change24hPct,
+            icon: null,
+            delayed: "delayed" in quote && quote.delayed === true,
+          } satisfies MainnetPinnedQuote)
+        : null,
     };
   });
   const otherNote = otherChainHomeNote({
     status: otherChains.status,
     loading: otherChains.loading,
     amounts: otherChains.amounts,
-    quotedChains: otherInput.filter((c) => c.quote?.priceUsd != null).map((c) => c.chain),
+    quotedChains: otherInput.filter((c) => c.quote?.priceUsd != null && !c.quote.delayed).map((c) => c.chain),
     evidenced: otherChains.evidenced,
   });
   const market = useMarket();
@@ -232,6 +239,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
               amountText={row.chain && (otherChains.loading || otherChains.status === null) ? "…" : undefined}
               usd={row.usd}
               priceUsd={row.priceUsd}
+              priceDelayed={row.priceDelayed}
               change24hPct={row.change24hPct}
               onClick={() => {
                 // ETH / BTC live on other chains: open "Swap to other chains" (SOL -> native coin), not Jupiter.

@@ -20,8 +20,11 @@
  * per-IP misses, 429 hard-stop cooldown), so no surface gets a second
  * allowance. Cache hits and in-flight joiners are free. Transient blanks
  * carry retryMs and are never remembered as no-chart; last-good stale is
- * same mint+pool+side+timeframe only, only while that pool is still
- * credited, and always labelled with its time. Row sparklines, TON, the
+ * same mint+pool+side+timeframe only, bounded 6h and always labelled
+ * with its time — while the credit check is busy the persisted proven
+ * pool is a hint for that stale serve only, never a substitute for the
+ * credited check (a fresh answer, credited or not, always wins). Row
+ * sparklines, TON, the
  * Token Check verdict and the signer are untouched.
  */
 import { limitPerIp } from "@/lib/api-guard.server";
@@ -34,11 +37,12 @@ import {
   CHART_FUTURE_ALLOWANCE_MS,
   CHART_EMPTY_TTL_MS,
   CHART_REFUSAL_TTL_MS,
-  CHART_SELECTION_TTL_MS,
+  CHART_STALE_MAX_MS,
   CREDITED_SNAPSHOT_TTL_MS,
   confirmCreditedPools,
   parseSolanaCoinCandles,
   parseStoredCandles,
+  persistedChartHint,
   reuseSelection,
   selectionOf,
   type ConfirmedPool,
@@ -172,11 +176,55 @@ async function loadCredited(mint: string, deps: SolanaCoinChartDeps, kv: ChartKv
   return fromCheck();
 }
 
+/**
+ * Bounded labelled-stale from the persisted proven chart, ONLY while the
+ * credit check itself is busy (budget/transient): the pool was credited
+ * and Gecko-confirmed when stored, candles are real and at most 6h old,
+ * and the answer is stale-labelled with a retry so the client keeps
+ * asking for live. A fresh credit answer — credited or not — never comes
+ * through here, so a pool that lost credit is never resurrected, and no
+ * upstream spend happens on this path.
+ */
+async function persistedStaleChart(
+  mint: string,
+  tf: CoinTimeframe,
+  deps: SolanaCoinChartDeps,
+  kv: ChartKv | null,
+  retryMs: number,
+): Promise<SolanaCoinChart | null> {
+  const now = deps.now ?? Date.now;
+  const q = COIN_TIMEFRAME_QUERY[tf];
+  const stored = selectionCache.get(mint) ?? (kv ? await kv.get(`solchart:sel:v1:${mint}`).catch(() => null) : null);
+  const hint = persistedChartHint(stored, mint, now());
+  if (!hint) return null;
+  for (const candidate of hint.slice(0, 2)) {
+    const key = `${mint}:${candidate.pool}:${candidate.side}:${tf}`;
+    let entry = candleCache.get(key) ?? null;
+    if (entry && now() - entry.at > CHART_STALE_MAX_MS) entry = null;
+    if (!entry && kv) entry = parseStoredCandles(await kv.get(`solchart:candle:v1:${key}`).catch(() => null), q.limit, now());
+    if (!entry || !entry.candles.length) continue;
+    return blank(mint, tf, {
+      pool: candidate.pool,
+      side: candidate.side,
+      liquidityUsd: candidate.liquidityUsd,
+      volume24hUsd: candidate.volume24hUsd,
+      candles: entry.candles,
+      stale: true,
+      asOf: entry.at,
+      retryMs,
+    });
+  }
+  return null;
+}
+
 async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartDeps, ip: string): Promise<SolanaCoinChart> {
   const now = deps.now ?? Date.now;
   const kv = deps.kv === undefined ? sharedChartKv : deps.kv;
   const credited = await loadCredited(mint, deps, kv, ip);
-  if (!credited.ok) return blank(mint, tf, { retryMs: credited.retryMs });
+  if (!credited.ok) {
+    const stale = await persistedStaleChart(mint, tf, deps, kv, credited.retryMs);
+    return stale ?? blank(mint, tf, { retryMs: credited.retryMs });
+  }
   const { generatedAt } = credited;
   if (!credited.credited.length) {
     // Page 1 can be crowded out by concentrated spoof pools (USDC Dec 21).
@@ -299,7 +347,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     emptyCache.delete(key);
     if (kv) {
       await kv.set(`solchart:candle:v1:${key}`, fresh, CHART_CANDLE_RETENTION_MS).catch(() => {});
-      if (stored) await kv.set(selectionKey, stored, CHART_SELECTION_TTL_MS).catch(() => {});
+      if (stored) await kv.set(selectionKey, stored, CHART_STALE_MAX_MS).catch(() => {}); // hint lives to the stale bound; reuse still enforces its own 1h
     }
     return blank(mint, tf, { ...ofPool(candidate), generatedAt, candles });
   }

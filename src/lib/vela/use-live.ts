@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useEffect, useRef, useState } from "react";
 import { staleMemeFeed, type MemeFeed } from "@/lib/vela/memecoins";
-import { freshNativeQuote, NO_NATIVE_QUOTE, type NativePriceId, type NativeQuote } from "@/lib/vela/native-prices";
+import { nativeQuoteState, NO_NATIVE_QUOTE, type NativePriceId, type NativeQuote } from "@/lib/vela/native-prices";
 
 export type LiveQuote = { priceUsd: number | null; change24hPct: number | null };
 
@@ -61,20 +61,25 @@ export function useLivePrices(mints: string[], ms = 30_000): Record<string, Live
   return prices;
 }
 
+/** A native quote for display: delayed quotes show labelled, never totalled as live. */
+export type HomeNativeQuote = NativeQuote & { delayed: boolean };
+
 export type HomeOtherChainPrices = {
-  /** Wrapped-mint quotes (ETH/Base/BTC), keyed by mint. */
+  /** Wrapped-mint quotes (ETH/BTC), keyed by mint. */
   mintQuotes: Record<string, LiveQuote>;
-  /** Native BNB/GRAM quotes, already fresh-window checked: stale reads as unknown (dash). */
-  nativeQuotes: Record<NativePriceId, NativeQuote>;
+  /** Native BNB/GRAM quotes, state-checked: fresh, bounded delayed, or unknown (dash). */
+  nativeQuotes: Record<NativePriceId, HomeNativeQuote>;
 };
 
 type NativeWireQuote = NativeQuote & { at: number | null };
 
 /**
- * Mainnet Home other-chain prices in one poll: wrapped-mint quotes plus native
- * BNB/GRAM (`/api/prices?native=1`). A native quote is only handed out while
- * its server fetch time is inside the fresh window; a 10s tick re-renders so
- * it dashes on screen when it goes stale, not only on the next poll.
+ * Home other-chain prices in one poll (mainnet + Practice): wrapped-mint
+ * quotes plus native BNB/GRAM (`/api/prices?native=1`). Price is public
+ * data — it never depends on unlock or a known balance. A native quote is
+ * handed out fresh inside its window, then labelled delayed inside the
+ * bounded stale window, then dashes; a 10s tick re-renders so the label
+ * and the dash land on time, not only on the next poll.
  */
 export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOtherChainPrices {
   const [mintQuotes, setMintQuotes] = useState<Record<string, LiveQuote>>({});
@@ -94,7 +99,10 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
             if (gotMint) setMintQuotes((prev) => ({ ...prev, ...body!.prices }));
             if (body?.native) setNative(body.native);
             setNow(Date.now());
-            if (!gotMint && !gotNative && retry) window.setTimeout(() => load(false), 4_000);
+            // One bounded retry when either leg missed (BNB/GRAM dashing
+            // beside priced ETH/BTC was Joe's screenshot); the server's
+            // attempt cache makes the re-ask spend nothing upstream.
+            if ((!gotMint || !gotNative) && retry) window.setTimeout(() => load(false), 4_000);
           })
           .catch(() => {
             if (retry) window.setTimeout(() => load(false), 4_000);
@@ -109,12 +117,14 @@ export function useHomeOtherChainPrices(mints: string[], ms = 30_000): HomeOther
     const timer = window.setInterval(() => setNow(Date.now()), 10_000);
     return () => window.clearInterval(timer);
   }, []);
+  const display = (id: NativePriceId): HomeNativeQuote => {
+    const wire = native?.[id];
+    const state = nativeQuoteState(wire, wire?.at, now);
+    return state === "none" ? { ...NO_NATIVE_QUOTE, delayed: false } : { priceUsd: wire!.priceUsd, change24hPct: wire!.change24hPct, delayed: state === "delayed" };
+  };
   return {
     mintQuotes,
-    nativeQuotes: {
-      bnb: native ? freshNativeQuote(native.bnb, native.bnb?.at, now) : NO_NATIVE_QUOTE,
-      gram: native ? freshNativeQuote(native.gram, native.gram?.at, now) : NO_NATIVE_QUOTE,
-    },
+    nativeQuotes: { bnb: display("bnb"), gram: display("gram") },
   };
 }
 

@@ -307,3 +307,54 @@ export function coinSheetSellPair(mint: string): { payMint: string; receiveMint:
     ? { payMint: mint, receiveMint: USDC_MINT, receiveSymbol: "USDC" }
     : { payMint: mint, receiveMint: WSOL_MINT, receiveSymbol: "SOL" };
 }
+
+/**
+ * Client chart retry: at most 3 retries, backoff doubling from a 2s floor
+ * and always respecting the server's wait (its Retry-After equivalent,
+ * retryMs) up to a 5-minute bound. A definitive answer (retryMs 0) is
+ * never retried. Solana-sheet only — Telegram's chart retry is untouched.
+ */
+export function solanaChartRetryDelay(retryMs: unknown, retriesDone: number): number | null {
+  if (!Number.isInteger(retriesDone) || retriesDone < 0 || retriesDone >= 3) return null;
+  if (retryMs === 0) return null;
+  const serverWait = typeof retryMs === "number" && Number.isFinite(retryMs) && retryMs > 0 ? retryMs : 5_000;
+  const backoff = 2_000 * 2 ** retriesDone;
+  return Math.min(Math.max(serverWait, backoff, 1_000), 5 * 60_000);
+}
+
+export type CoinSheetHeaderPrice = {
+  priceUsd: number | null;
+  change24hPct: number | null;
+  /** live = Jupiter now; known = price already on screen (Market row); chart = last real close; none = honest dash. */
+  source: "live" | "known" | "chart" | "none";
+};
+
+/**
+ * The sheet's big price, never a permanent dash when a real price is
+ * already known elsewhere: live Jupiter first, then the price the user
+ * tapped through from (exact mint row), then the chart's last real
+ * close, then an honest dash. Junk at any step falls through, never 0.
+ */
+export function coinSheetHeaderPrice(
+  live: { priceUsd: number | null; change24hPct: number | null },
+  known: { priceUsd: number | null; change24hPct: number | null } | null | undefined,
+  chartLastClose: number | null | undefined,
+): CoinSheetHeaderPrice {
+  const sane = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null);
+  const change = (v: number | null | undefined) =>
+    typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= 100_000 ? v : null;
+  const livePrice = sane(live.priceUsd);
+  if (livePrice !== null) return { priceUsd: livePrice, change24hPct: change(live.change24hPct), source: "live" };
+  const knownPrice = sane(known?.priceUsd);
+  if (knownPrice !== null) return { priceUsd: knownPrice, change24hPct: change(known?.change24hPct), source: "known" };
+  const close = sane(chartLastClose);
+  if (close !== null) return { priceUsd: close, change24hPct: null, source: "chart" };
+  return { priceUsd: null, change24hPct: null, source: "none" };
+}
+
+/** In-chart delayed label for a bounded-stale series: age said plainly, never posing live. */
+export function coinSheetDelayedNote(asOf: number, now: number): string {
+  const minutes = Math.max(0, Math.floor((now - asOf) / 60_000));
+  const age = minutes < 1 ? "just now" : minutes < 60 ? `${minutes}m ago` : `${Math.floor(minutes / 60)}h ago`;
+  return `Delayed · updated ${age}. Live chart is busy right now.`;
+}

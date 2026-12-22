@@ -91,7 +91,7 @@ export function MarketBoard({
   /** Why Solana balances dash (locked / error / incomplete), shown as a slim strip under the header. */
   balanceStatus?: { text: string; retry: boolean } | null;
   onRetryBalances?: () => void;
-  /** Mainnet web credited-sheet door, called only after the mint/decimals proof below. Absent keeps straight-to-Swap. */
+  /** Credited-sheet door (mainnet + Practice), called for any exact mint; decimals gate Swap inside. Absent keeps straight-to-Swap. */
   onOpenSolanaCoin?: (coin: MarketCoin) => void;
   /** Practice (sandbox wallet, web, not watching): other-chain rows open the simulated panel, never mainnet. */
   practice?: boolean;
@@ -197,16 +197,26 @@ export function MarketBoard({
 
   function open(coin: MarketCoin) {
     if (coin.network === "sol" && coin.address) {
+      // Viewing is safe: an exact mint opens the coin sheet/chart even
+      // when the feed carried no decimals (trending rows often don't).
+      // Swap stays blocked inside the sheet until decimals are proven —
+      // a tap must never dead-end in a toast, and never make an unproven
+      // coin buyable either.
+      if (!validSolanaMint(coin.address)) {
+        setToast("This coin's mint couldn't be proven, so it can't open.");
+        return;
+      }
+      if (onOpenSolanaCoin) {
+        setToast(null);
+        onOpenSolanaCoin(coin);
+        return;
+      }
       const decimals = validCoinDecimals(coin.decimals);
-      if (!validSolanaMint(coin.address) || decimals === null) {
+      if (decimals === null) {
         setToast("This coin's mint or decimals couldn't be proven, so Swap is blocked.");
         return;
       }
       setToast(null);
-      if (onOpenSolanaCoin) {
-        onOpenSolanaCoin(coin);
-        return;
-      }
       openSwap({
         input: "SOL",
         output: coin.symbol,

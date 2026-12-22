@@ -21,7 +21,6 @@ import { useEffect, useRef, useState } from "react";
 import { AlertTriangle, X } from "lucide-react";
 import {
   axisLabelHidden,
-  chartRetryDelay,
   chartTimeLabels,
   COIN_TIMEFRAMES,
   type CoinTimeframe,
@@ -31,6 +30,8 @@ import { privateImageSrc } from "@/lib/vela/private-image";
 import {
   coinSheetAxisPriceTexts,
   coinSheetCandleAgeNote,
+  coinSheetDelayedNote,
+  coinSheetHeaderPrice,
   coinSheetChangeText,
   coinSheetChartPriceText,
   coinSheetLineSegments,
@@ -39,6 +40,7 @@ import {
   coinSheetUnverifiedNote,
   parseJupiterCoinPrice,
   parseSolanaCoinChart,
+  solanaChartRetryDelay,
   solanaChartGeometry,
   type SolanaCoinChartAnswer,
 } from "@/lib/vela/solana-coin-sheet";
@@ -63,6 +65,8 @@ export function SolanaCoinSheet({
   onRetryCheck,
   balances,
   practice = false,
+  fallbackPrice = null,
+  tradeBlocked = false,
   onClose,
   onBuy,
   onSell,
@@ -75,6 +79,10 @@ export function SolanaCoinSheet({
   balances: { coin: number | null; sol: number | null };
   /** Practice: read-only credited chart, practice balances, Buy/Sell prefill a practice swap. */
   practice?: boolean;
+  /** Price already known for this exact mint (the Market row tapped): header fallback, never a quote. */
+  fallbackPrice?: SolanaCoinSheetPrice | null;
+  /** Decimals unproven: viewing/chart open, Buy/Sell blocked honestly until proven. */
+  tradeBlocked?: boolean;
   onClose: () => void;
   onBuy: () => void;
   onSell: () => void;
@@ -129,7 +137,7 @@ export function SolanaCoinSheet({
             setChart({ key, status: "ready", answer });
             return;
           }
-          const delay = chartRetryDelay(answer ? answer.retryMs : 5_000, retries);
+          const delay = solanaChartRetryDelay(answer ? answer.retryMs : 5_000, retries);
           if (delay === null) {
             setChart({ key, status: "unavailable", answer });
             return;
@@ -158,6 +166,8 @@ export function SolanaCoinSheet({
       balances={balances}
       practice={practice}
       price={price}
+      fallbackPrice={fallbackPrice}
+      tradeBlocked={tradeBlocked}
       chart={chart.key === key ? chart : { status: "loading", answer: null }}
       tf={tf}
       mode={mode}
@@ -181,6 +191,8 @@ export function SolanaCoinSheetView({
   balances,
   practice = false,
   price,
+  fallbackPrice = null,
+  tradeBlocked = false,
   chart,
   tf,
   mode,
@@ -199,6 +211,8 @@ export function SolanaCoinSheetView({
   balances: { coin: number | null; sol: number | null };
   practice?: boolean;
   price: SolanaCoinSheetPrice;
+  fallbackPrice?: SolanaCoinSheetPrice | null;
+  tradeBlocked?: boolean;
   chart: SolanaCoinSheetChart;
   tf: CoinTimeframe;
   mode: "candles" | "line";
@@ -216,8 +230,13 @@ export function SolanaCoinSheetView({
     tokenCheck.kind === "done" && tokenCheck.result.address !== token.mint ? { kind: "loading" } : tokenCheck;
   const note = coinSheetUnverifiedNote(unverified);
   const answer = chart.answer;
-  const change = price.change24hPct;
-  const priceText = coinSheetPriceText(price.priceUsd);
+  // Live Jupiter -> price already known for this mint -> chart last close
+  // -> honest dash. The label names the source; a fallback never poses live.
+  const header = coinSheetHeaderPrice(price, fallbackPrice, chart.answer?.candles.at(-1)?.c);
+  const change = header.change24hPct;
+  const priceText = coinSheetPriceText(header.priceUsd);
+  const priceLabel =
+    header.source === "live" ? "Jupiter price" : header.source === "known" ? "Market price" : header.source === "chart" ? "Chart price" : "Price";
   const stat = (label: string, value: string, testid: string) => (
     <div className="min-w-0 rounded-card border border-line bg-surface px-3 py-3" data-testid={testid}>
       <p className="text-[11px] font-semibold tracking-widest text-muted uppercase">{label}</p>
@@ -269,7 +288,7 @@ export function SolanaCoinSheetView({
             <span className="min-w-0">{note}</span>
           </p>
         ) : null}
-        <p className="mt-4 text-[11px] font-semibold tracking-widest text-muted uppercase">Jupiter price</p>
+        <p className="mt-4 text-[11px] font-semibold tracking-widest text-muted uppercase">{priceLabel}</p>
         <p
           className={`mt-1 leading-none font-semibold whitespace-nowrap tabular-nums ${priceText.length > 12 ? "text-3xl" : "text-[40px]"}`}
           data-testid="solana-coin-price"
@@ -307,6 +326,11 @@ export function SolanaCoinSheetView({
           </p>
         ) : null}
         <TokenCheckCard state={check} symbol={token.symbol} onDetails={() => setDetailsOpen(true)} onRetry={onRetryCheck} />
+        {tradeBlocked ? (
+          <p className="mt-3 rounded-control border border-amber-400/40 bg-amber-400/10 px-3 py-2 text-xs text-amber-300" data-testid="solana-coin-trade-blocked" role="status">
+            Viewing only for now: this coin&apos;s decimals couldn&apos;t be proven yet, so Swap is blocked. The chart and Token Check above are still exact-mint.
+          </p>
+        ) : null}
         <div
           className="sticky bottom-0 -mx-4 mt-3 flex gap-2 border-t border-[#e0b86a]/25 bg-bg px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] before:pointer-events-none before:absolute before:inset-x-0 before:-top-7 before:h-7 before:bg-[linear-gradient(to_top,var(--color-bg),transparent)] before:content-['']"
           data-testid="solana-coin-sticky-trade"
@@ -315,7 +339,8 @@ export function SolanaCoinSheetView({
             type="button"
             data-testid="solana-coin-sell"
             onClick={onSell}
-            className="h-14 flex-1 rounded-full border border-line bg-surface text-base font-black"
+            disabled={tradeBlocked}
+            className="h-14 flex-1 rounded-full border border-line bg-surface text-base font-black disabled:opacity-40"
           >
             {practice ? "Sell (practice)" : "Sell"}
           </button>
@@ -323,7 +348,8 @@ export function SolanaCoinSheetView({
             type="button"
             data-testid="solana-coin-buy"
             onClick={onBuy}
-            className="h-14 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)]"
+            disabled={tradeBlocked}
+            className="h-14 flex-1 rounded-full bg-[linear-gradient(180deg,#f0cd84_0%,#e0b86a_55%,#c99a48_100%)] text-base font-black text-black shadow-[0_4px_24px_rgba(224,184,106,0.35)] disabled:opacity-40"
           >
             {practice ? "Buy (practice)" : "Buy"}
           </button>
@@ -510,9 +536,8 @@ function SolanaCoinChartPanel({
         </div>
       )}
       {answer?.stale && answer.asOf ? (
-        <p className="px-1 pb-1 text-[11px] text-muted" data-testid="solana-coin-chart-stale">
-          Last good chart · {new Date(answer.asOf).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}. Live chart is
-          busy right now.
+        <p className="px-1 pb-1 text-[11px] font-semibold text-[#e0b86a]" data-testid="solana-coin-chart-stale" role="status">
+          {coinSheetDelayedNote(answer.asOf, Date.now())}
         </p>
       ) : null}
       {candles.length ? (

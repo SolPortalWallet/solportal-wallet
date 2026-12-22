@@ -815,6 +815,7 @@ export function SwapView() {
           tokenCheck={tokenCheck}
           onRetryCheck={tokenCheck.retry}
           practice={!onMainnet}
+          fallbackPrice={{ priceUsd: meta[outTok.mint]?.priceUsd ?? outTok.priceUsd ?? null, change24hPct: null }}
           balances={
             onMainnet
               ? provenCoinSheetBalances({

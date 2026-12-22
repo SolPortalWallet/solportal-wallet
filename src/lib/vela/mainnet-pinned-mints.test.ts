@@ -13,7 +13,11 @@ test("pinned Home coins use the canonical mints", () => {
     if (want) assert.equal(pin.mint, want, `${pin.symbol} mint`);
     assert.match(pin.mint, /^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
   }
-  assert.equal(MAINNET_PINNED.find((p) => p.symbol === "USDT")?.mint, USDT_MINT);
+  // USDT left the pinned defaults (Joe, 2026-12-22): no zero row on mainnet
+  // Home, held USDT still lists as a token row. Its canonical mint stays
+  // pinned where swap needs it.
+  assert.equal(MAINNET_PINNED.some((p) => p.symbol === "USDT"), false);
+  assert.equal(popular.get("USDT"), USDT_MINT);
 });
 
 test("pinned coins with bundled logos point at local files", () => {
