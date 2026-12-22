@@ -20,7 +20,7 @@ import { BalanceCard } from "@/components/vela/balance-card";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { IncineratorCard } from "@/components/vela/incinerator-card";
 import { HomeBanners } from "@/components/vela/explore-banners";
-import { AssetRow, AssetSearch, matchesQuery, TokenAddressResult } from "@/components/vela/home";
+import { AssetRow, AssetSearch, HomeTokenSearchResults, matchesQuery, TokenAddressResult } from "@/components/vela/home";
 import { isSolanaAddress } from "@/lib/vela/address";
 import { isBackupPending, takeLaunchReminder, useBackupPending } from "@/lib/vela/backup-pending";
 import { BackupReminder } from "@/components/vela/backup-reminder";
@@ -223,7 +223,7 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
       <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
         {!loading ? <TokenAddressResult query={query} knownMints={portfolio.rows.filter((row) => !row.chain).map((row) => row.mint)} /> : null}
         {portfolio.rows.length > 0 && query.trim() && visibleRows.length === 0 && otherMatches.length === 0 && !isSolanaAddress(query.trim()) ? (
-          <li className="px-4 py-6 text-sm text-muted">No assets match “{query.trim()}”.</li>
+          <li className="px-4 py-6 text-sm text-muted">No held assets match “{query.trim()}”.</li>
         ) : null}
         {portfolio.rows.length === 0 ? (
           <li className="px-4 py-6 text-sm text-muted">{error && !loading ? "Couldn't load assets. Tap refresh to try again." : loading || solLamports === null ? "Loading…" : "No assets yet."}</li>
@@ -303,6 +303,10 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
           <li className="px-4 py-3 text-xs text-muted">Tap a coin to buy it with Swap.</li>
         ) : null}
       </ul>
+      {/* Wider search waits until holdings are known: before that, a held coin would list as "don't hold" with a $0 sheet (never fake 0). Chain rows' wrapped mints are known too, so wrapped ETH/BTC never duplicate the native rows. */}
+      {!loading && solLamports !== null && !error ? (
+        <HomeTokenSearchResults query={query} knownMints={portfolio.rows.map((row) => row.mint).filter(Boolean)} />
+      ) : null}
 
       <div id="incinerator" className="scroll-mt-4">
         <IncineratorCard />
