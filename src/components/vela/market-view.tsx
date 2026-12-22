@@ -78,7 +78,7 @@ export function MarketView() {
                 const token = marketDoorToken({ network: coin.network, address: coin.address, symbol: coin.symbol, name: coin.name, decimals: coin.decimals, priceUsd: coin.priceUsd, image: coin.image });
                 // Board already proved mint/decimals; a blank-symbol row
                 // gets plain words, never a silent no-op or invented ticker.
-                if (token) setDoor(token);
+                if (token) { setToast(null); setDoor(token); }
                 else setToast("This coin has no symbol in the feed, so its sheet can't open. Check its mint instead.");
               }
             : undefined
@@ -103,12 +103,14 @@ export function MarketView() {
           holdings={holdings}
           practice={practice}
           practiceHoldings={practiceHoldings}
-          onClose={() => setDoor(null)}
+          onClose={() => { setToast(null); setDoor(null); }}
           onBuy={() => {
+            setToast(null);
             setDoor(null);
             openSwap(marketDoorBuyPlan(door));
           }}
           onSell={() => {
+            setToast(null);
             setDoor(null);
             openSwap(marketDoorSellPlan(door));
           }}
@@ -183,6 +185,7 @@ function MarketSearchResults({ query, balanceFor, onOpenCredited }: { query: str
   const [showAll, setShowAll] = useState(false);
   const { results, searching, error } = useTokenSearch(query);
   const setSheet = useVela((state) => state.setSheet);
+  const setToast = useVela((state) => state.setToast);
   const q = query.trim();
   useEffect(() => setShowAll(false), [q]);
   const open = (token: PickerToken) => {
@@ -191,6 +194,7 @@ function MarketSearchResults({ query, balanceFor, onOpenCredited }: { query: str
     if (onOpenCredited) {
       const door = marketDoorToken({ network: "sol", address: token.mint, symbol: token.symbol, name: token.name, decimals: token.decimals, priceUsd: token.priceUsd, image: token.icon });
       if (door) {
+        setToast(null);
         onOpenCredited(door);
         return;
       }
