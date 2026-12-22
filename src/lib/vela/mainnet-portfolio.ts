@@ -6,20 +6,17 @@
  */
 import type { NativePriceId } from "@/lib/vela/native-prices";
 
-import { otherChainRowVisible } from "./other-chain-visibility.ts";
-
 export const SOL_MINT = "So11111111111111111111111111111111111111112";
 const LAMPORTS_PER_SOL = 1_000_000_000;
 
 /**
  * Main coins always listed on mainnet Home (at 0 when not held), so nobody has to search for them.
+ * JUP/JitoSOL are not pinned defaults (Joe, 2026-12-22): a held balance still lists as a token row.
  * `icon` is a bundled logo for a coin whose upstream image host is unreliable.
  */
 export const MAINNET_PINNED: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }> = [
   { mint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", symbol: "USDC", name: "USD Coin", decimals: 6 },
   { mint: "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", symbol: "USDT", name: "Tether USD", decimals: 6, icon: "/tokens/usdt.webp" },
-  { mint: "JUPyiwrYJFskUPiHa7hkeR8VUtAeFoSYbKedZNsDvCN", symbol: "JUP", name: "Jupiter", decimals: 6 },
-  { mint: "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn", symbol: "JitoSOL", name: "Jito Staked SOL", decimals: 9 },
   { mint: "DezXAZ8z7PnrnRJjz3wXBoRgixCa6xjnB7YaB1pPB263", symbol: "BONK", name: "Bonk", decimals: 5 },
 ];
 
@@ -33,12 +30,13 @@ export type OtherChainId = "eth" | "bsc" | "btc" | "ton";
 export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "native-bnb", ton: "native-gram" };
 
 /**
- * Native coins on other chains that can appear on mainnet Home, held-only (see
- * otherChainRowVisible). The balance is read from this wallet's own address on that chain
- * (recovery-phrase wallets only); price and 24h change come from the Solana wrapped mint
- * (ETH/BTC) or the native price source (BNB/GRAM, native-prices.ts). Tapping a held one
- * opens "Swap to other chains" with its Instaswap target; buying one is also reachable from
- * Home search and Swap when no row is shown.
+ * Native coins on other chains, always listed on mainnet Home (Joe, 2026-12-22: the big
+ * four are permanent fixtures, priced and graphed even at zero). The balance is read from
+ * this wallet's own address on that chain (recovery-phrase wallets only); an unknown
+ * balance (locked, no phrase, loading, failed read) shows as —, never a fake 0, and stays
+ * out of the total. Price and 24h change come from the Solana wrapped mint (ETH/BTC) or
+ * the native price source (BNB/GRAM, native-prices.ts). Tapping one opens "Swap to other
+ * chains" with its Instaswap target.
  */
 export const MAINNET_OTHER_CHAINS: Array<{
   chain: OtherChainId;
@@ -124,7 +122,7 @@ export function mainnetPortfolio(input: {
   meta: Record<string, MainnetMetaInput | undefined>;
   pinned?: Array<{ mint: string; symbol: string; name: string; decimals: number; icon?: string }>;
   pinnedQuotes?: Record<string, MainnetPinnedQuote | undefined>;
-  /** Native coins on other chains, held-only (otherChainRowVisible). Priced held amounts count in the total and chart. */
+  /** Native coins on other chains, always listed. Priced held amounts count in the total and chart; zero/unknown never do. */
   otherChains?: OtherChainInput[];
 }): MainnetPortfolio {
   const rows: MainnetAssetRow[] = [];
@@ -168,10 +166,9 @@ export function mainnetPortfolio(input: {
   if (input.solLamports !== null && input.otherChains) {
     for (const coin of MAINNET_OTHER_CHAINS) {
       const got = input.otherChains.find((c) => c.chain === coin.chain);
-      if (!got) continue;
-      const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
-      if (!otherChainRowVisible(amount, got.evidencedHold === true)) continue;
-      const price = priced(got.quote?.priceUsd);
+      const amount =
+        got && typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
+      const price = priced(got?.quote?.priceUsd);
       rows.push({
         key: `chain:${coin.chain}`,
         chain: coin.chain,
@@ -183,9 +180,10 @@ export function mainnetPortfolio(input: {
         amount,
         decimals: coin.decimals,
         priceUsd: price,
-        // Unknown balance or unknown/stale price reads "—", never $0, and stays out of the total.
-        usd: amount === null || price === null ? null : amount * price,
-        change24hPct: price === null ? null : (got.quote?.change24hPct ?? null),
+        // Unknown balance reads "—", never $0, and stays out of the total. A known 0 is $0
+        // even while its price leg is down; a held amount with no price stays amount-only.
+        usd: amount === null ? null : amount === 0 ? 0 : price === null ? null : amount * price,
+        change24hPct: price === null ? null : (got?.quote?.change24hPct ?? null),
       });
     }
   }
@@ -261,10 +259,9 @@ export function mergeEvidencedHolds(prev: EvidencedHolds | null, sameAddresses: 
 
 /**
  * The one honest line Home shows under Assets about other-chain balances, or null when there is
- * nothing to explain. Held-only rows mean zero/not-held coins need no line at all: locked and
- * private-key wallets keep their existing explanation (no derived addresses to read, no rows
- * invented), loading shows no wall of text, a failed read is named only for a coin whose row
- * is actually shown as — (evidenced hold, never 0), and held BNB/GRAM whose fresh price
+ * nothing to explain. The big four always list: locked and private-key wallets keep their
+ * explanation for why amounts read —, loading shows no wall of text, a failed read is named
+ * only for a coin with an evidenced hold (never 0), and held BNB/GRAM whose fresh price
  * couldn't load are named as amount-only, outside the USD total.
  */
 export function otherChainHomeNote(input: {

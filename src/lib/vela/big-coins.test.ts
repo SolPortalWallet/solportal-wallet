@@ -125,7 +125,7 @@ describe("big coins only", () => {
       "bsc.cap": { targetId: "bsc.cap", chain: "bsc" as const, symbol: "CAP", name: "Cap", amount: 100, usd: 50 },
       "bsc.bnb": { targetId: "bsc.bnb", chain: "bsc" as const, symbol: "BNB", name: "BNB", amount: 1, usd: 442 },
     };
-    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["bsc.bnb"]);
+    assert.deepEqual(practiceChainHomeRows(holdings).map((r) => r.targetId), ["eth.eth", "bsc.bnb", "btc.btc", "ton.gram"], "CAP never lists; big four always do");
     assert.equal(practiceChainUsd(holdings), 442);
   });
 });

@@ -5,7 +5,7 @@ import { otherChainRowVisible } from "./other-chain-visibility.ts";
 import { practiceChainHomeRows, PRACTICE_CHAIN_ROWS, type PracticeChainHoldings } from "./xchain-practice.ts";
 import { STARTER_HOLDINGS } from "./tokens.ts";
 
-test("visibility rule is the same sentence on mainnet and Practice", () => {
+test("extra credited-coin visibility rule: only a credited >0 holding shows", () => {
   assert.equal(otherChainRowVisible(1, false), true);
   assert.equal(otherChainRowVisible(0, true), false);
   assert.equal(otherChainRowVisible(null, false), false);
@@ -21,26 +21,19 @@ const held = (targetId: string, chain: PracticeChainHoldings[string]["chain"], s
   usd: amount * 100,
 });
 
-test("Practice cross-chain rows: only a credited >0 holding shows; zero/missing/invalid invent nothing", () => {
-  assert.deepEqual(practiceChainHomeRows({}), [], "fresh Practice wallet: no cross-chain rows");
+test("Practice cross-chain rows: big four always list; zero/missing/invalid read as zero fixtures", () => {
   assert.deepEqual(
-    practiceChainHomeRows({
-      "eth.eth": held("eth.eth", "eth", "ETH", 0),
-      "bsc.bnb": held("bsc.bnb", "bsc", "BNB", 0),
-      "btc.btc": held("btc.btc", "btc", "BTC", 0),
-      "ton.gram": held("ton.gram", "ton", "GRAM", 0),
-    }),
-    [],
-    "known zeros hide",
+    practiceChainHomeRows({}).map((r) => [r.targetId, r.amount]),
+    [["eth.eth", 0], ["bsc.bnb", 0], ["btc.btc", 0], ["ton.gram", 0]],
+    "fresh/reset Practice wallet: big four at zero (Joe 2026-12-22)",
   );
-  assert.deepEqual(
+  assert.ok(
     practiceChainHomeRows({
       "eth.eth": held("eth.eth", "eth", "ETH", Number.NaN),
       "btc.btc": held("btc.btc", "btc", "BTC", -1),
       "ton.gram": held("ton.gram", "ton", "GRAM", Number.POSITIVE_INFINITY),
-    }),
-    [],
-    "invalid amounts invent no row",
+    }).every((r) => r.amount === 0 && r.usd === 0),
+    "invalid amounts invent no units",
   );
   const rows = practiceChainHomeRows({
     "base.eth": held("base.eth", "base" as never, "ETH", 0.25),
@@ -51,9 +44,11 @@ test("Practice cross-chain rows: only a credited >0 holding shows; zero/missing/
     rows.map((r) => [r.targetId, r.symbol, r.amount]),
     [
       ["eth.eth", "ETH", 0.000000000000000001],
+      ["bsc.bnb", "BNB", 0],
+      ["btc.btc", "BTC", 0],
       ["ton.gram", "GRAM", 40],
     ],
-    "bought/credited coins show (dust too), in Home order; an old Base holding no longer lists",
+    "credited coins fill their fixture row (dust too), in Home order; an old Base holding no longer lists",
   );
   assert.deepEqual(
     PRACTICE_CHAIN_ROWS.map((c) => c.targetId),

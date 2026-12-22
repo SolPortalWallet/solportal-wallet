@@ -20,9 +20,9 @@ export type OtherChainBalances = {
   /** Native balances in whole coins; null when unknown (no phrase, locked, loading or the read failed). */
   amounts: OtherChainAmounts;
   /**
-   * Chains this session has seen held (>0) by this exact wallet. Home is held-only: an unknown
-   * balance keeps its row (shown as —) only with this evidence; without it no row is invented.
-   * Cleared on wallet switch and on lock (no derived addresses, no evidence, no rows).
+   * Chains this session has seen held (>0) by this exact wallet. The big four always list;
+   * this evidence only decides whether a failed read gets the "couldn't read" note.
+   * Cleared on wallet switch and on lock (no derived addresses, no evidence).
    */
   evidenced: EvidencedHolds;
   /** True while the current wallet's balances are still being read. */
@@ -40,7 +40,7 @@ const RETRY_DELAY_MS = 1_000;
  * wallet's own addresses, for mainnet Home. Re-reads when `refreshKey` changes (the Home refresh
  * button). Private-key wallets get no addresses; a wallet switch clears the previous wallet's
  * balances and evidenced holds instead of showing them for the new one. A failed re-read is
- * unknown (null, shown as — on an evidenced row), never a stale amount and never a fake 0.
+ * unknown (null, shown as — on the always-listed row), never a stale amount and never a fake 0.
  */
 export function useOtherChainBalances(solAddress: string, refreshKey: number): OtherChainBalances {
   const multi = useLazyMultichainAddresses(solAddress);
