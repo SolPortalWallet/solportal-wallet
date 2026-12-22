@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, Check, ChevronDown, Copy, Eye, KeyRound, MoreVertical, Plus, Sparkles } from "lucide-react";
 import { requestMainnetImport } from "@/lib/vela/mainnet-intent";
 import { isSolanaAddress } from "@/lib/vela/address";
@@ -260,6 +260,7 @@ export function AddWalletSheet() {
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const creating = useRef(false);
 
   const back = () => {
     setError("");
@@ -271,7 +272,8 @@ export function AddWalletSheet() {
   // quiz. Sandbox words stay on-device and control no real funds; real
   // keys belong in the encrypted Mainnet Wallet (RealKeyNote below).
   async function startCreate() {
-    if (busy) return;
+    if (creating.current) return;
+    creating.current = true;
     setBusy(true);
     setError("");
     try {
@@ -280,6 +282,7 @@ export function AddWalletSheet() {
     } catch {
       setError("Could not create the practice wallet.");
     } finally {
+      creating.current = false;
       setBusy(false);
     }
   }

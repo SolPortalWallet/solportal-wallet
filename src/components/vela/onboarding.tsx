@@ -1,5 +1,5 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronRight, Eye, Flame, FlaskConical, LineChart, ScanSearch, Send, ShieldAlert, Vault } from "lucide-react";
 import { lazyWithReload } from "@/lib/vela/chunk-reload";
 import { writePreference } from "@/lib/vela/network";
@@ -28,6 +28,7 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
   const [ack, setAck] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const creating = useRef(false);
 
   async function finish(mode: WalletMode, words: string[] | null, backedUp?: boolean) {
     setBusy(true);
@@ -44,8 +45,11 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
   // sandbox words are generated and stored on-device exactly as before;
   // they control no real funds. Mainnet creation is MainnetPage, untouched.
   function startCreate() {
-    if (busy) return;
-    void finish("seed", generatePhrase(), false);
+    if (creating.current) return;
+    creating.current = true;
+    void finish("seed", generatePhrase(), false).finally(() => {
+      creating.current = false;
+    });
   }
 
   function submitImport() {
@@ -176,7 +180,7 @@ export function Onboarding({ demo = false }: { demo?: boolean }) {
             />
           </div>
           {error ? <p className="mt-4 text-sm text-danger">{error}</p> : null}
-          <button className="mt-4 h-11 text-sm text-muted" onClick={() => setStep("import")}>
+          <button className="mt-4 h-11 text-sm text-muted" onClick={() => { setError(""); setStep("import"); }}>
             Import practice words
           </button>
           <button className="h-11 text-sm text-muted" onClick={() => setStep("intro")}>
@@ -391,13 +395,4 @@ function ChoiceCard({
       <ChevronRight className={`size-5 shrink-0 ${gold ? "text-[#e0b86a]" : "text-muted"}`} aria-hidden />
     </button>
   );
-}
-
-function shuffle<T>(items: T[]): T[] {
-  const out = [...items];
-  for (let i = out.length - 1; i > 0; i -= 1) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [out[i], out[j]] = [out[j]!, out[i]!];
-  }
-  return out;
 }
