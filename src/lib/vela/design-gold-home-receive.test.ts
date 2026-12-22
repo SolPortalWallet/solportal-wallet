@@ -22,14 +22,16 @@ describe("Solana engraved gold Home and Receive", () => {
     assert.ok(ui.includes("disabled:pointer-events-none"));
   });
 
-  it("Home stamps Send, Receive and Swap, keeps Buy secondary and every handler", () => {
-    assert.equal(home.match(/h-12 min-w-0[^`]*engravedGoldButton/g)?.length, 3);
+  it("Home medallion actions keep every handler (v2 stills, Joe 2026-12-22)", () => {
+    assert.equal(home.match(/<Quick\n?\s*medallion/g)?.length, 4);
+    for (const label of ['label="Receive"', 'label="Send"', 'label="Swap"', 'label="Buy"']) {
+      assert.ok(home.includes(label), label);
+    }
     assert.ok(home.includes('openMainnetAction("send")'));
     assert.ok(home.includes('openMainnetAction("receive")'));
     assert.ok(home.includes('writePreference("mainnet");\n            openSwap();'));
-    assert.ok(home.includes('setMore("buy")') && home.includes("engravedGhostButton"));
+    assert.ok(home.includes('setMore("buy")'));
     assert.ok(home.includes("size-10 shrink-0"), "refresh tap target is no longer 24px");
-    assert.ok(!home.includes("<Quick"));
   });
 
   it("Receive has no Telegram-only skin gate, but QR, picker and honest balance stay", () => {

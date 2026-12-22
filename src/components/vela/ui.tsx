@@ -65,6 +65,24 @@ export const engravedInsetTray =
 
 export const engravedKicker = "font-mono text-[10px] font-bold tracking-[0.22em] text-[#e0b86a] uppercase";
 
+/** Serif masthead for Home/Incinerator (v2 stills): engraved gold, letterspaced. */
+export const engravedSerifTitle = "font-serif text-[22px] leading-none font-semibold tracking-[0.14em] text-[#f3e3bd] uppercase";
+
+/** Gold medallion ring around a coin mark or action icon. */
+export const medallionRing = "shadow-[0_0_0_1px_rgba(224,184,106,0.55),0_0_0_3px_rgba(224,184,106,0.12),inset_0_1px_0_rgba(255,248,220,0.25)]";
+
+/** Section header with a gold hairline running to the edge (ASSETS, SWAP TO SOL…). */
+export function HairlineLabel({ children, tone = "gold", className }: { children: ReactNode; tone?: "gold" | "danger" | "muted"; className?: string }) {
+  const text = tone === "danger" ? "text-[#ff8a66]" : tone === "muted" ? "text-muted" : "text-[#e0b86a]";
+  const line = tone === "danger" ? "bg-[#ff6b4a]/35" : tone === "muted" ? "bg-line" : "bg-[#e0b86a]/35";
+  return (
+    <div className={`flex items-center gap-3 ${className ?? ""}`}>
+      <p className={`shrink-0 font-mono text-[11px] font-bold tracking-[0.22em] uppercase ${text}`}>{children}</p>
+      <span aria-hidden className={`h-px min-w-0 flex-1 ${line}`} />
+    </div>
+  );
+}
+
 export function PrimaryButton({ className, ...props }: ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button

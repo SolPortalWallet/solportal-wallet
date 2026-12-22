@@ -1,7 +1,7 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import { useVela } from "@/lib/vela/store";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ExternalLink, Flame, RefreshCw, X } from "lucide-react";
+import { Check, ExternalLink, Flame, RefreshCw, TriangleAlert, X } from "lucide-react";
 import { feeWalletAddress } from "@/lib/vela/fee-wallet";
 import { formatAmt, formatUsd } from "@/lib/vela/format";
 import { incineratorFeeBps } from "@/lib/vela/incinerator";
@@ -11,7 +11,7 @@ import { burnSummary, classifyAccounts, defaultSelected, planIncineration, type 
 import type { PreparedIncineration } from "@/lib/vela/mainnet-incinerator-client";
 import type { WalletNetworkState } from "@/lib/vela/network";
 import { tokenMetaSettled, useTokenMeta } from "@/lib/vela/use-token-meta";
-import { GhostButton, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
+import { engravedGoldButton, engravedKicker, engravedSerifTitle, GhostButton, HairlineLabel, medallionRing, PrimaryButton, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { MainnetBadge, MainnetBanner, MainnetUnlock, NetworkPill, SwipeToConfirm } from "@/components/vela/mainnet-ui";
 import { MainnetSuccessSheet } from "@/components/vela/mainnet-success";
 import { OutLink } from "@/components/vela/out-link";
@@ -85,18 +85,64 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
     }
   }
 
+  const feePct = `${feeBps / 100}%`;
+  const burnItems = items.filter((i) => i.kind !== "empty");
+  const emptyItems = items.filter((i) => i.kind === "empty");
+  const chosenBurns = chosen.some((i) => i.kind !== "empty");
+  const heroReady = accounts !== null && metaReady && items.length > 0;
+
   return (
     <div className="mt-8">
       <div className="flex items-center justify-between gap-2">
-        <span className="flex items-center gap-2">
-          <SectionLabel>Incinerator</SectionLabel>
-          <MainnetBadge label="Mainnet" />
-        </span>
+        {telegram ? (
+          <span className="flex items-center gap-2">
+            <SectionLabel>Incinerator</SectionLabel>
+            <MainnetBadge label="Mainnet" />
+          </span>
+        ) : (
+          <span className="flex min-w-0 items-center gap-2.5">
+            <span className={engravedSerifTitle}>Incinerator</span>
+            <MainnetBadge label="Mainnet" />
+          </span>
+        )}
         {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
-      <div className="mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4">
+      <div className={telegram ? "mt-3 rounded-card border border-[#e0b86a]/25 bg-surface p-4" : "mt-3"}>
+        {/* Web hero (v2 still): net SOL back first, rent/fee ledger under it.
+            Mainnet has no swap leg, so no swaps column is promised here. */}
+        {!telegram && heroReady ? (
+          <div className="mb-3 overflow-hidden rounded-[24px] border border-[#e0b86a]/45 bg-[radial-gradient(circle_at_85%_0%,rgba(224,184,106,0.22),transparent_45%),linear-gradient(180deg,#211a10,#100e0a_60%)] p-4 shadow-[inset_0_1px_0_rgba(255,248,220,0.2)]">
+            <p className={engravedKicker}>You get back</p>
+            {chosen.length ? (
+              <>
+                <p className="mt-1 bg-[linear-gradient(180deg,#f6dc9f,#d9ae5c)] bg-clip-text text-[40px] leading-none font-bold tracking-tight text-transparent tabular-nums">
+                  ≈{formatSol(plan.netLamports)}
+                </p>
+                <p className="mt-1.5 text-sm text-fg">
+                  SOL · from {chosen.length} account{chosen.length === 1 ? "" : "s"} · minus network fees
+                </p>
+                <div className="mt-3 grid grid-cols-3 gap-2 border-t border-[#e0b86a]/25 pt-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-[10px] tracking-[0.18em] text-muted uppercase">Rent back</p>
+                    <p className="truncate text-sm font-semibold tabular-nums">{formatSol(plan.reclaimLamports)}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-[10px] tracking-[0.18em] text-muted uppercase">{feeBps > 0 ? `Fee ${feePct}` : "Fee"}</p>
+                    <p className="truncate text-sm font-semibold text-[#ff8a66] tabular-nums">{feeBps > 0 ? `-${formatSol(plan.feeLamports)}` : "None"}</p>
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate font-mono text-[10px] tracking-[0.18em] text-muted uppercase">Transactions</p>
+                    <p className="truncate text-sm font-semibold tabular-nums">{plan.batches.length}</p>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <p className="mt-2 text-sm text-muted">Pick accounts below to see what you get back.</p>
+            )}
+          </div>
+        ) : null}
         {/* Telegram: the engraved tile its Assets row already carries, beside the same words.
-            The picks and the confirm below stay plain in both modes; the web is unchanged. */}
+            The picks and the confirm below stay plain in both modes. */}
         <div className={telegram ? "flex items-start gap-3" : undefined}>
           {telegram ? <IconTile icon={Flame} tone="orange" size="lg" art="incinerator" /> : null}
           <div className="min-w-0">
@@ -113,7 +159,7 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
         {accounts !== null && !metaReady ? <p className="mt-3 text-sm text-muted">Pricing tokens…</p> : null}
         {accounts !== null && metaReady && items.length === 0 ? <p className="mt-3 text-sm text-muted">Nothing to clean up. No empty accounts or balances under $1.</p> : null}
 
-        {metaReady
+        {metaReady && telegram
           ? GROUPS.map((g) => {
               const rows = items.filter((i) => i.kind === g.kind);
               if (!rows.length) return null;
@@ -132,7 +178,42 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
             })
           : null}
 
-        {chosen.length ? (
+        {/* Web groups (v2 still): burn+close is gone forever; empty is close-only. */}
+        {metaReady && !telegram && burnItems.length ? (
+          <div className="mt-4">
+            <HairlineLabel tone="danger">Burn + Close — Gone Forever · {burnItems.length}</HairlineLabel>
+            {GROUPS.filter((g) => g.kind !== "empty").map((g) => {
+              const rows = burnItems.filter((i) => i.kind === g.kind);
+              if (!rows.length) return null;
+              return (
+                <div key={g.kind} className="mt-3">
+                  <p className="text-xs text-muted">
+                    <span className="font-medium tracking-wide uppercase">{g.title}</span> · {g.hint}
+                  </p>
+                  <ul className="mt-1.5 divide-y divide-[#ff6b4a]/10 overflow-hidden rounded-[20px] border border-[#ff6b4a]/30 bg-[linear-gradient(180deg,rgba(255,107,74,0.07),rgba(255,107,74,0.01)_40%),#14110c] px-3.5">
+                    {rows.map((item) => (
+                      <BurnRow key={item.account} item={item} pill="BURN" on={picks.has(item.account)} onToggle={() => toggle(item.account)} disabled={run.kind !== "idle"} />
+                    ))}
+                  </ul>
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
+        {metaReady && !telegram && emptyItems.length ? (
+          <div className="mt-4">
+            <HairlineLabel tone="muted">Empty Accounts · {emptyItems.length}</HairlineLabel>
+            <p className="mt-2 text-xs text-muted">Selected. Nothing is burned, only rent is reclaimed.</p>
+            <ul className="mt-1.5 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[20px] border border-[#e0b86a]/25 bg-[linear-gradient(180deg,rgba(224,184,106,0.06),rgba(224,184,106,0.01)_40%),#14110c] px-3.5">
+              {emptyItems.map((item) => (
+                <BurnRow key={item.account} item={item} pill="CLOSE" on={picks.has(item.account)} onToggle={() => toggle(item.account)} disabled={run.kind !== "idle"} />
+              ))}
+            </ul>
+          </div>
+        ) : null}
+
+
+        {chosen.length && telegram ? (
           <div className="mt-4 space-y-0.5 text-sm">
             <p>
               {chosen.length} account{chosen.length === 1 ? "" : "s"} · {plan.batches.length} transaction{plan.batches.length === 1 ? "" : "s"}
@@ -153,13 +234,49 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
             <p className="font-medium text-[#e0b86a]">You get back about {formatSol(plan.netLamports)} SOL, minus network fees</p>
           </div>
         ) : null}
+        {chosen.length && !telegram && burning.burns ? (
+          <p className="mt-3 text-sm text-muted">
+            Burns {burning.burns} token balance{burning.burns === 1 ? "" : "s"}
+            {burning.valueUsd > 0 ? ` worth about ${formatUsd(burning.valueUsd)}` : ""}
+            {burning.unpriced + burning.nfts ? ` (${burning.unpriced + burning.nfts} without a price)` : ""}
+          </p>
+        ) : null}
         {error ? <p className="mt-3 rounded-control border border-danger px-3 py-2 text-sm text-danger">{error}</p> : null}
-        <div className="mt-4">
-          <PrimaryButton disabled={!net.unlocked || !chosen.length || run.kind !== "idle"} onClick={() => void review()}>
-            <Flame className="mr-1.5 size-4" />
-            {run.kind === "preparing" ? "Simulating…" : !net.unlocked ? "Unlock to incinerate" : chosen.length ? `Review ${chosen.length} account${chosen.length === 1 ? "" : "s"}` : "Select accounts"}
-          </PrimaryButton>
-        </div>
+        {telegram ? (
+          <div className="mt-4">
+            <PrimaryButton disabled={!net.unlocked || !chosen.length || run.kind !== "idle"} onClick={() => void review()}>
+              <Flame className="mr-1.5 size-4" />
+              {run.kind === "preparing" ? "Simulating…" : !net.unlocked ? "Unlock to incinerate" : chosen.length ? `Review ${chosen.length} account${chosen.length === 1 ? "" : "s"}` : "Select accounts"}
+            </PrimaryButton>
+          </div>
+        ) : (
+          <>
+            {items.length ? (
+              <p className="mt-4 flex items-start gap-2 text-sm font-medium text-[#ff8a66]">
+                <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+                {burnItems.length ? "Burned coins can't come back. Unpriced is not worthless." : "Closing empty accounts is final once sent."}
+              </p>
+            ) : null}
+            <button
+              type="button"
+              disabled={!net.unlocked || !chosen.length || run.kind !== "idle"}
+              onClick={() => void review()}
+              className={`mt-2 flex h-14 w-full items-center justify-center gap-1.5 rounded-2xl px-4 text-base whitespace-nowrap ${engravedGoldButton}`}
+            >
+              <Flame className="size-4 shrink-0" aria-hidden />
+              {run.kind === "preparing"
+                ? "Simulating…"
+                : !net.unlocked
+                  ? "Unlock to incinerate"
+                  : chosen.length
+                    ? `${chosenBurns ? "Review burn" : "Review close"} · get ≈${formatSol(plan.netLamports)} SOL`
+                    : "Select accounts"}
+            </button>
+            <p className="mt-2 text-center text-xs text-muted">
+              {feeBps > 0 ? `${feePct} fee on reclaimed SOL · estimate, minus network fees` : "No SolPortal fee · estimate, minus network fees"}
+            </p>
+          </>
+        )}
       </div>
 
       {run.kind === "confirm" || run.kind === "sending" || run.kind === "done" ? (
@@ -199,24 +316,37 @@ export function MainnetIncinerator({ net }: { net: WalletNetworkState }) {
   );
 }
 
-function BurnRow({ item, on, onToggle, disabled }: { item: BurnItem; on: boolean; onToggle: () => void; disabled: boolean }) {
+function BurnRow({ item, on, onToggle, disabled, pill }: { item: BurnItem; on: boolean; onToggle: () => void; disabled: boolean; pill?: "BURN" | "CLOSE" }) {
   return (
     <li>
-      <button type="button" role="checkbox" aria-checked={on} disabled={disabled} onClick={onToggle} className="flex w-full items-center gap-3 py-2 text-left text-sm">
+      <button type="button" role="checkbox" aria-checked={on} disabled={disabled} onClick={onToggle} className={`flex w-full items-center gap-3 text-left text-sm ${pill ? "py-3" : "py-2"}`}>
         <span className={`flex size-5 shrink-0 items-center justify-center rounded border ${on ? "border-[#e0b86a] bg-[#e0b86a] text-[#15130f]" : "border-line"}`}>
           {on ? <Check className="size-3.5" /> : null}
         </span>
-        <TokenMark small symbol={item.symbol} src={item.icon} />
+        {pill ? (
+          <span className={`inline-flex shrink-0 rounded-full ${medallionRing}`}>
+            <TokenMark symbol={item.symbol} src={item.icon} />
+          </span>
+        ) : (
+          <TokenMark small symbol={item.symbol} src={item.icon} />
+        )}
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">
             {item.symbol}
             {item.programId === "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" ? <span className="ml-1.5 rounded bg-line px-1 py-0.5 text-[10px] text-muted">Token-2022</span> : null}
           </span>
           <span className="text-xs text-muted">
-            {item.kind === "empty" ? "Empty account" : item.kind === "nft" ? "NFT · no floor price" : `${formatAmt(item.uiAmount, item.uiAmount >= 1000 ? 0 : 4)} ${item.valueUsd !== null ? `· ${formatUsd(item.valueUsd)}` : "· no price"}`}
+            {item.kind === "empty" ? "empty · rent only" : item.kind === "nft" ? "NFT · no floor price" : `${formatAmt(item.uiAmount, item.uiAmount >= 1000 ? 0 : 4)} ${item.valueUsd !== null ? `· ${formatUsd(item.valueUsd)}` : "· no price"}`}
           </span>
         </span>
-        <span className="text-xs text-muted tabular-nums">{formatSol(item.lamports)} SOL</span>
+        {pill ? (
+          <span className="flex shrink-0 flex-col items-end gap-1">
+            <span className={`rounded-full border px-2.5 py-1 font-mono text-[10px] font-bold tracking-[0.14em] ${pill === "BURN" ? "border-[#ff6b4a]/60 text-[#ff8a66]" : "border-line text-muted"}`}>{pill}</span>
+            <span className="text-[11px] text-muted tabular-nums">{formatSol(item.lamports)} SOL</span>
+          </span>
+        ) : (
+          <span className="text-xs text-muted tabular-nums">{formatSol(item.lamports)} SOL</span>
+        )}
       </button>
     </li>
   );

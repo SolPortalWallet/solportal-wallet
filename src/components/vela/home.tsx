@@ -10,8 +10,7 @@ import { useVela } from "@/lib/vela/store";
 import { holdingValueUsd, isDeadCoin } from "@/lib/vela/incinerator";
 import { customTokenLookup, holdingsUsd, tokenLookup, walletTokens } from "@/lib/vela/tokens";
 import { useMarket } from "@/lib/vela/use-market";
-import { SectionLabel, TokenMark } from "@/components/vela/ui";
-import { Sparkline } from "@/components/vela/sparkline";
+import { engravedGhostButton, engravedSerifTitle, HairlineLabel, medallionRing, SectionLabel, TokenMark } from "@/components/vela/ui";
 import { PortfolioChart } from "@/components/vela/portfolio-chart";
 import { BalanceCard } from "@/components/vela/balance-card";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
@@ -173,15 +172,16 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
   return (
     <div className="px-5 pt-5 pb-6">
       <div className="mb-3 flex items-center justify-between gap-2" data-testid="demo-home-strip">
-        <span className="inline-flex min-w-0 items-center gap-2">
-          <SectionLabel>Demo</SectionLabel>
-          <span className="truncate text-xs text-muted">Practice funds · nothing broadcasts</span>
+        <span className="min-w-0">
+          <span className={`block truncate ${engravedSerifTitle}`}>SolPortal</span>
+          <span className="mt-1 block truncate text-xs text-muted">Practice funds · nothing broadcasts</span>
         </span>
         {net.showPill ? <NetworkPill network={net.network} onChange={net.setNetwork} /> : null}
       </div>
 
       {/* No backup nudge in Practice: recording must never surface a phrase prompt. */}
 
+      <HeroFrame>
       <BalanceCard
         label="Demo · practice funds · nothing broadcasts"
         address={wallet?.address ?? null}
@@ -200,6 +200,7 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           </div>
         }
       />
+      </HeroFrame>
 
       {total > 0 ? null : (
         <button type="button" className="mt-3 text-sm text-accent" onClick={restoreSandbox}>
@@ -208,10 +209,10 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
       )}
 
       <div className="mt-6 grid grid-cols-4 gap-2">
-        <Quick icon={<ArrowUpRight className="size-4" />} label="Send" onClick={() => setSheet({ kind: "send" })} />
-        <Quick icon={<ArrowDownLeft className="size-4" />} label="Receive" onClick={() => setSheet({ kind: "receive" })} />
-        <Quick icon={<ArrowLeftRight className="size-4" />} label="Swap" onClick={() => openSwap()} />
-        <Quick icon={<CreditCard className="size-4" />} label="Buy Crypto" onClick={() => setMore("buy")} />
+        <Quick medallion icon={<ArrowDownLeft className="size-5" />} label="Receive" onClick={() => setSheet({ kind: "receive" })} />
+        <Quick medallion icon={<ArrowUpRight className="size-5" />} label="Send" onClick={() => setSheet({ kind: "send" })} />
+        <Quick medallion icon={<ArrowLeftRight className="size-5" />} label="Swap" onClick={() => openSwap()} />
+        <Quick medallion icon={<CreditCard className="size-5" />} label="Buy" onClick={() => setMore("buy")} />
       </div>
 
       {/* Send SOL by DM rides with the other banners (Joe 2026-12-22), first slide. */}
@@ -224,14 +225,15 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
         }
       />
 
-      <div className="mt-6 flex items-end justify-between">
-        <SectionLabel>Assets</SectionLabel>
-        <button className="text-xs text-muted" onClick={() => openSwap()}>
+      <div className="mt-6 flex items-center gap-3">
+        <HairlineLabel className="min-w-0 flex-1">Assets</HairlineLabel>
+        <button className="shrink-0 text-xs font-semibold text-[#e0b86a]" onClick={() => openSwap()}>
           Swap
         </button>
       </div>
       <AssetSearch value={query} onChange={setQuery} />
-      <ul className="mt-3 divide-y divide-line rounded-card border border-line bg-surface">
+      {/* ONE combined list (Joe 2026-12-22): Solana coins and ETH/BNB/BTC/GRAM together. */}
+      <ul className="mt-3 divide-y divide-[#e0b86a]/10 overflow-hidden rounded-[24px] border border-[#e0b86a]/30 bg-[linear-gradient(180deg,rgba(224,184,106,0.07),rgba(224,184,106,0.02)_40%),#14110c] shadow-[inset_0_1px_0_rgba(255,248,220,0.12)]">
         <TokenAddressResult query={query} knownMints={heldRows.map((token) => token.mint)} />
         {rows.length === 0 && chainRows.length === 0 ? (
           query.trim() ? (
@@ -248,7 +250,6 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
             return (
               <AssetRow
                 key={token.symbol}
-                mint={token.mint}
                 symbol={token.symbol}
                 name={token.name}
                 image={image}
@@ -280,7 +281,6 @@ function SandboxHome({ net }: { net: WalletNetworkState }) {
           return (
             <AssetRow
               key={row.targetId}
-              sparkId={row.targetId === "eth.eth" ? "native-eth" : row.targetId === "bsc.bnb" ? "native-bnb" : row.targetId === "btc.btc" ? "native-btc" : row.targetId === "ton.gram" || row.targetId === "ton.ton" ? "native-gram" : undefined}
               symbol={row.symbol}
               name={`${row.name} · practice`}
               image={row.icon}
@@ -427,7 +427,6 @@ function WatchedHome({ address }: { address: string }) {
           rows.map((token) => (
             <AssetRow
               key={token.mint}
-              mint={token.mint}
               symbol={token.symbol}
               name={token.name}
               image={token.image}
@@ -480,8 +479,8 @@ export function matchesQuery(query: string, token: { symbol: string; name: strin
 
 export function AssetSearch({ value, onChange }: { value: string; onChange: (value: string) => void }) {
   return (
-    <label className="mt-3 flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-2">
-      <Search className="size-4 shrink-0 text-muted" />
+    <label className="mt-3 flex items-center gap-2 rounded-full border border-[#e0b86a]/35 bg-[#100e0a] px-3.5 py-2.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.08)]">
+      <Search className="size-4 shrink-0 text-[#e0b86a]" />
       <input
         type="text"
         inputMode="search"
@@ -545,7 +544,6 @@ export function TokenAddressResult({ query, knownMints }: { query: string; known
   const token = state.token;
   return (
     <AssetRow
-      mint={token.mint}
       symbol={token.symbol}
       name={`${token.name} · ${shortAddr(token.mint)}`}
       image={token.image}
@@ -639,8 +637,6 @@ function WatchBanner({ address }: { address: string }) {
 }
 
 export function AssetRow({
-  mint,
-  sparkId,
   symbol,
   name,
   image,
@@ -652,9 +648,6 @@ export function AssetRow({
   amountText,
   onClick,
 }: {
-  mint?: string;
-  /** Graph series id when the coin has no Solana mint (native-eth/bnb/btc/gram Home rows). */
-  sparkId?: string;
   symbol: string;
   name: string;
   image?: string | null;
@@ -670,11 +663,13 @@ export function AssetRow({
 }) {
   return (
     <li>
-    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-3 py-3 text-left">
-      <TokenMark symbol={symbol} src={image} />
+    <button type="button" onClick={onClick} className="flex w-full items-center gap-3 px-3.5 py-3.5 text-left active:bg-[#e0b86a]/5">
+      <span className={`inline-flex shrink-0 rounded-full ${medallionRing}`}>
+        <TokenMark symbol={symbol} src={image} />
+      </span>
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
-          <p className="font-medium">{symbol}</p>
+          <p className="font-semibold tracking-wide">{symbol}</p>
           {token2022 ? (
             <span className="rounded-full border border-line px-2 py-0.5 font-mono text-xs text-muted">Token-2022</span>
           ) : null}
@@ -687,7 +682,6 @@ export function AssetRow({
           <p className="truncate text-xs text-muted">{name}</p>
         )}
       </div>
-      {(sparkId ?? mint) ? <Sparkline mint={(sparkId ?? mint)!} change24hPct={change24hPct} /> : null}
       <div className="min-w-[5.5rem] text-right">
         <p className="tabular-nums">{amount === null ? (amountText ?? "—") : formatAmt(amount, symbol === "BONK" ? 0 : 4)}</p>
         <p className="text-xs text-muted tabular-nums">{usd === null ? "—" : formatUsd(usd)}</p>
@@ -738,11 +732,36 @@ export function Collectibles({
   );
 }
 
-export function Quick({ icon, label, onClick }: { icon: ReactNode; label: string; onClick: () => void }) {
+export function Quick({ icon, label, onClick, medallion = false }: { icon: ReactNode; label: string; onClick: () => void; medallion?: boolean }) {
+  if (medallion) {
+    return (
+      <button type="button" onClick={onClick} className="flex flex-col items-center gap-2">
+        <span className={`grid size-14 place-items-center rounded-full text-[#f3e3bd] ${engravedGhostButton} ${medallionRing}`}>{icon}</span>
+        <span className="text-xs font-medium whitespace-nowrap text-fg">{label}</span>
+      </button>
+    );
+  }
   return (
     <button onClick={onClick} className="flex flex-col items-center gap-2">
       <span className="grid size-11 place-items-center rounded-full border border-line bg-surface text-fg">{icon}</span>
       <span className="text-xs whitespace-nowrap text-muted">{label}</span>
     </button>
+  );
+}
+
+/**
+ * Engraved frame AROUND the existing BalanceCard (v2 stills). The chosen
+ * wallet graphic card art and picker inside stay exactly as they were —
+ * this only adds the gold border, inner line and corner rivets.
+ */
+export function HeroFrame({ children }: { children: ReactNode }) {
+  return (
+    <div className="relative rounded-[32px] border border-[#e0b86a]/45 bg-[linear-gradient(180deg,rgba(224,184,106,0.14),rgba(224,184,106,0.03)_45%)] p-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.25),0_18px_44px_rgba(0,0,0,0.45)]">
+      <span aria-hidden className="pointer-events-none absolute inset-1.5 z-10 rounded-[26px] border border-[#e0b86a]/25" />
+      {["top-2.5 left-2.5", "top-2.5 right-2.5", "bottom-2.5 left-2.5", "bottom-2.5 right-2.5"].map((pos) => (
+        <span key={pos} aria-hidden className={`pointer-events-none absolute z-10 size-1.5 rounded-full bg-[#e0b86a]/80 shadow-[inset_0_1px_1px_rgba(255,248,220,0.8)] ${pos}`} />
+      ))}
+      {children}
+    </div>
   );
 }

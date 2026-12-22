@@ -187,11 +187,11 @@ export function VelaApp() {
       <Atmosphere />
       <section className="relative z-10 mx-auto flex h-dvh w-full pt-[env(safe-area-inset-top)] lg:pt-0 max-w-lg flex-col border-line lg:w-112 lg:max-w-none lg:shrink-0 lg:border-x">
         {inApp && !telegram && net.ready && net.network === "sandbox" && wallet && !watchAddress ? (
-          <div
-            data-testid="practice-strip"
-            className="sticky top-0 z-30 shrink-0 border-b border-[#5fd4c4]/40 bg-[#0b2420] px-4 py-1.5 text-center font-mono text-[10px] font-bold tracking-[0.14em] text-[#5fd4c4] uppercase"
-          >
-            {PRACTICE_STRIP}
+          <div data-testid="practice-strip" className="sticky top-0 z-30 shrink-0 bg-bg/90 px-4 pt-2 pb-1 backdrop-blur-sm">
+            <div className="flex items-center justify-center gap-2 rounded-full border border-[#e0b86a]/50 bg-[linear-gradient(180deg,rgba(224,184,106,0.16),rgba(224,184,106,0.05))] px-3 py-1.5 shadow-[inset_0_1px_0_rgba(255,248,220,0.2)]">
+              <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-[#5fd4c4]" />
+              <span className="truncate font-mono text-[9.5px] font-bold tracking-[0.08em] whitespace-nowrap text-[#f3e3bd] uppercase">{PRACTICE_STRIP}</span>
+            </div>
           </div>
         ) : null}
         <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
@@ -205,7 +205,7 @@ export function VelaApp() {
             <Onboarding demo={demoIntent} />
           )}
         </div>
-        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} onTab={(next) => { if (!telegram) setToast(null); setTab(next); }} /> : null}
+        {inApp && !keyboardOpen && !(browser && show.dappConnections) ? <Nav tabs={show.tabs} tab={shownTab} engraved={!telegram} onTab={(next) => { if (!telegram) setToast(null); setTab(next); }} /> : null}
         {/* Sheets gate themselves by mode too; Telegram simply has none outside the app. */}
         {!telegram || inApp ? <Sheets /> : null}
         {/* Shared Practice cross-chain overlay for Market/Explore doors.
@@ -263,10 +263,10 @@ function AssetsSwap() {
   );
 }
 
-function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab: Tab) => void }) {
+function Nav({ tabs, tab, engraved = false, onTab }: { tabs: readonly Tab[]; tab: Tab; engraved?: boolean; onTab: (tab: Tab) => void }) {
   const items = TABS.filter((item) => tabs.includes(item.id));
   return (
-    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : items.length === 3 ? "grid-cols-3" : "grid-cols-2"} border-t border-line bg-surface px-1`}>
+    <nav className={`nav-safe grid ${items.length === 5 ? "grid-cols-5" : items.length === 3 ? "grid-cols-3" : "grid-cols-2"} border-t px-1 ${engraved ? "border-[#e0b86a]/30 bg-[linear-gradient(180deg,#17130d,#0c0a07)]" : "border-line bg-surface"}`}>
       {items.map((item) => {
         const Icon = item.icon;
         const active = tab === item.id;
@@ -276,12 +276,14 @@ function Nav({ tabs, tab, onTab }: { tabs: readonly Tab[]; tab: Tab; onTab: (tab
             key={item.id}
             onClick={() => onTab(item.id)}
             aria-label={item.label}
-            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? "text-fg" : "text-muted"}`}
+            aria-current={active ? "page" : undefined}
+            className={`flex h-16 flex-col items-center justify-center gap-1 text-xs focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#f1d08e] ${active ? (engraved ? "font-semibold text-[#e0b86a]" : "text-fg") : "text-muted"}`}
           >
             <span className={swap ? `grid size-11 place-items-center rounded-full ${engravedGoldButton}` : ""}>
               <Icon className="size-5" />
             </span>
             {swap ? null : item.label}
+            {engraved && active && !swap ? <span aria-hidden className="size-1 rounded-full bg-[#e0b86a]" /> : null}
           </button>
         );
       })}

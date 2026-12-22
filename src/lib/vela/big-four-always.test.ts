@@ -108,9 +108,9 @@ test("practice total: live price values the credit, absent price falls back to s
   assert.equal(practiceChainUsd(holdings), 59.4);
 });
 
-test("practice Home wires the real price leg into chain rows (price + graph, zero included)", () => {
+test("practice Home wires the real price leg into chain rows (price, zero included; no Home graph)", () => {
   const home = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
   assert.match(home, /useHomeOtherChainPrices\(/, "Sandbox Home polls the same budgeted price source as mainnet");
   assert.match(home, /priceUsd=\{chainPrice\}/, "chain AssetRow receives the live price");
-  assert.match(home, /sparkId=\{row\.targetId === "eth\.eth"/, "chain rows keep their native graph ids");
+  assert.doesNotMatch(home, /sparkId|Sparkline/, "Home rows have no graph column (Joe 2026-12-22)");
 });
