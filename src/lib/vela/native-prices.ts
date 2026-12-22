@@ -1,0 +1,77 @@
+// Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
+/**
+ * Honest USD prices for the native BNB and GRAM coins on mainnet Home.
+ *
+ * ETH/Base/BTC price from their Solana Portal wrapped mints (Jupiter). No
+ * wrapped BNB/GRAM mint is pinned in this repo, and guessing one is the
+ * copycat problem, so these two price from GeckoTerminal's free keyless
+ * simple-price endpoint by exact identity: the WBNB contract on BNB Chain
+ * (wrapped native, price == BNB) and GeckoTerminal's TON native placeholder
+ * (the zero-address native ton-market.ts already documents). Never by symbol.
+ * Anything malformed, zero, negative or absurd is unknown (dash), never 0,
+ * and a quote older than the fresh window dashes instead of posing as live.
+ */
+
+export type NativePriceId = "bnb" | "gram";
+
+export const NATIVE_PRICE_SOURCES: Record<NativePriceId, { network: string; address: string }> = {
+  bnb: { network: "bsc", address: "0xbb4CdB9CBd36B01bD1cBaEBF2De08d9173bc095c" },
+  gram: { network: "ton", address: "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c" },
+};
+
+export type NativeQuote = { priceUsd: number | null; change24hPct: number | null };
+
+export const NO_NATIVE_QUOTE: NativeQuote = { priceUsd: null, change24hPct: null };
+
+/** A native quote may price a Home row only while this fresh; older dashes. */
+export const NATIVE_QUOTE_FRESH_MS = 120_000;
+
+/** Sanity bounds: past these the upstream answer is broken data, not a coin. */
+const MAX_PRICE_USD = 1_000_000;
+const MAX_CHANGE_24H_PCT = 10_000;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** A plain decimal string or finite number; hex/exponent/comma junk is unknown. */
+function decimal(value: unknown): number | null {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string" || !/^-?\d+(\.\d+)?$/.test(value)) return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function keyed(map: Record<string, unknown> | null, address: string): unknown {
+  if (!map) return undefined;
+  if (address in map) return map[address];
+  const lower = address.toLowerCase();
+  for (const key of Object.keys(map)) {
+    if (key.toLowerCase() === lower) return map[key];
+  }
+  return undefined;
+}
+
+/**
+ * One coin's quote from a GeckoTerminal simple-price answer
+ * (`data.attributes.token_prices` / `h24_price_change_percentage`, keyed by
+ * address). Only the exact pinned address prices the coin; a junk 24h change
+ * drops the change, not the real price.
+ */
+export function parseGeckoSimplePrice(payload: unknown, address: string): NativeQuote {
+  const attrs = asRecord(asRecord(asRecord(payload)?.data)?.attributes);
+  const price = decimal(keyed(asRecord(attrs?.token_prices), address));
+  if (price === null || price <= 0 || price > MAX_PRICE_USD) return NO_NATIVE_QUOTE;
+  const change = decimal(keyed(asRecord(attrs?.h24_price_change_percentage), address));
+  return {
+    priceUsd: price,
+    change24hPct: change !== null && Math.abs(change) <= MAX_CHANGE_24H_PCT ? change : null,
+  };
+}
+
+/** The quote if it was fetched inside the fresh window, else unknown. Future timestamps are junk. */
+export function freshNativeQuote(quote: NativeQuote | null | undefined, at: number | null | undefined, now: number): NativeQuote {
+  if (!quote || typeof at !== "number" || !Number.isFinite(at)) return NO_NATIVE_QUOTE;
+  if (at > now || now - at > NATIVE_QUOTE_FRESH_MS) return NO_NATIVE_QUOTE;
+  return quote;
+}

@@ -16,13 +16,15 @@ import {
   type XchainChainId,
   type XchainDestination,
 } from "@/lib/vela/xchain";
-import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult } from "@/lib/vela/xchain-practice";
+import { PRACTICE_DONE, PRACTICE_LABEL, PRACTICE_STEPS, checkPracticeAmount, isPracticeAddress, practiceAddress, runPracticeSwap, simulatedPracticeEstimate, type PracticeEstimate, type PracticeResult, type PracticeXchainOutcome } from "@/lib/vela/xchain-practice";
+import { useVela } from "@/lib/vela/store";
 
 /**
  * "Swap to other chains" in the Playground (Practice mode). Same networks and coin chips as the real
  * sheet, but a simulation: the estimate is simulated locally (no server quote), and Review runs
- * simulated steps. It never creates an order, never sends SOL (devnet or mainnet), and leaves the
- * Playground balances as they are.
+ * simulated steps. It never creates an order and never sends SOL (devnet or mainnet). When the
+ * simulated run finishes, Practice balances mirror it once: practice SOL is debited and the
+ * practice coin is credited on Practice Home (applyPracticeXchain, idempotent by run id).
  */
 
 const GOLD = "#e0b86a";
@@ -36,7 +38,7 @@ const CHAIN_ICON: Record<XchainChainId, string> = {
   base: "/tokens/base.svg",
 };
 
-type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult };
+type Stage = { kind: "form" } | { kind: "review"; amount: string; estimate: PracticeEstimate } | { kind: "running"; amount: string; estimate: PracticeEstimate; step: number } | { kind: "done"; result: PracticeResult; outcome: PracticeXchainOutcome };
 
 function stepLabel(i: number, sym: string): string {
   const s = PRACTICE_STEPS[i];
@@ -90,6 +92,8 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   const [recipientTouched, setRecipientTouched] = useState(false);
   const [stage, setStage] = useState<Stage>({ kind: "form" });
   const runRef = useRef<AbortController | null>(null);
+  const runningRef = useRef(false);
+  const applyPracticeXchain = useVela((state) => state.applyPracticeXchain);
   useEffect(() => {
     if (initialTarget) setTarget(initialTarget);
   }, [initialTarget]);
@@ -112,17 +116,35 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
   }
 
   async function run(s: Extract<Stage, { kind: "review" }>) {
+    // Synchronous guard: a double-tap before the running stage renders must
+    // start one simulated run, so it can only ever credit once.
+    if (runningRef.current) return;
+    runningRef.current = true;
     const ctrl = new AbortController();
     runRef.current = ctrl;
+    const dest = target;
+    const toPracticeAddress = recipientIsPractice;
     setStage({ kind: "running", amount: s.amount, estimate: s.estimate, step: 0 });
     try {
       const result = await runPracticeSwap(
-        { amountSol: s.amount, to: target.id, estimatedOut: s.estimate.estimatedOut },
+        { amountSol: s.amount, to: dest.id, estimatedOut: s.estimate.estimatedOut },
         { signal: ctrl.signal, onStep: (step) => setStage({ kind: "running", amount: s.amount, estimate: s.estimate, step }) },
       );
-      setStage({ kind: "done", result });
+      // Only a finished run mirrors in Practice balances. Close/cancel aborts
+      // above and never reaches this line, so it credits and debits nothing.
+      const outcome = applyPracticeXchain({
+        id: result.id,
+        amountSol: s.amount,
+        target: { id: dest.id, chain: dest.chain, symbol: dest.symbol, name: dest.name },
+        estimatedOut: s.estimate.estimatedOut,
+        estimatedOutUsd: s.estimate.estimatedOutUsd,
+        toPracticeAddress,
+      });
+      setStage({ kind: "done", result, outcome });
     } catch {
-      /* closed mid-run */
+      /* closed mid-run: no credit, no debit */
+    } finally {
+      runningRef.current = false;
     }
   }
 
@@ -173,7 +195,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             })}
           </div>
           <p className="mt-2 text-xs text-muted">
-            Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is simulated on this device; nothing is sent and no order is made. Your Playground balance stays as it is. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
+            Try a swap from practice SOL to {target.native ? `native ${sym} on ${net.name}` : `${sym} on ${net.name}`}. The estimate is simulated on this device; nothing is sent and no order is made. When it finishes, the practice SOL leaves this Playground wallet and the practice {sym} shows on Practice Home. A real swap needs a Mainnet Wallet, beta cap {XCHAIN_MAX_SOL} SOL, and its estimate is not guaranteed.
           </p>
           <Field label="Amount (practice SOL)">
             <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ""))} placeholder="0.00" className={`${inputCls} tabular-nums`} />
@@ -218,7 +240,7 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             <Row k={`To (${net.name})`} v={recipientCheck?.ok ? shortAddr(recipientCheck.address) : `Practice ${net.name} address`} />
             <Row k="Simulated fees" v={`≈ ${formatUsd(stage.estimate.feeUsd)}`} />
           </dl>
-          <p className="mt-2 text-xs text-muted">This is a simulation. No SOL leaves any wallet and no swap order is created. A real swap to other chains needs a Mainnet Wallet.</p>
+          <p className="mt-2 text-xs text-muted">This is a simulation. No real SOL leaves any wallet and no swap order is created; only Practice balances move. A real swap to other chains needs a Mainnet Wallet.</p>
           <div className="mt-3 grid grid-cols-2 gap-2">
             <GhostButton plain onClick={() => setStage({ kind: "form" })}>
               Back
@@ -246,7 +268,13 @@ export function PracticeXchainPanel({ simulatedSol, initialTarget, onClose }: { 
             <div data-testid="xchain-practice-done" className="mt-3 rounded-control border border-emerald-300/40 bg-emerald-300/5 px-3 py-3 text-sm">
               <p className="font-semibold text-emerald-300">{PRACTICE_DONE}</p>
               <p className="mt-1 text-xs text-muted">
-                {stage.result.estimatedOut !== null ? `The simulated estimate was about ${formatAmt(stage.result.estimatedOut)} ${sym} for ${stage.result.amountSol} practice SOL; a real swap's amount moves with the market and is not guaranteed.` : "That was a simulated value only; a real swap's amount moves with the market and is not guaranteed."}
+                {stage.outcome === "credited" && stage.result.estimatedOut !== null
+                  ? `Credited about ${formatAmt(stage.result.estimatedOut)} practice ${sym} on Practice Home; ${stage.result.amountSol} practice SOL left this Playground wallet. A real swap's amount moves with the market and is not guaranteed.`
+                  : stage.outcome === "debited"
+                    ? `${stage.result.amountSol} practice SOL left this Playground wallet; the practice ${sym} went to the address entered, so nothing was credited on Practice Home.`
+                    : stage.outcome === "duplicate"
+                      ? "This practice swap was already counted once, so Practice balances did not move again."
+                      : "Practice balances did not change: this coin has no simulated unit rate, or the practice SOL balance changed during the run. Try again from the form."}
               </p>
               <div className="mt-3 grid grid-cols-2 gap-2">
                 <GhostButton plain onClick={() => setStage({ kind: "form" })}>

@@ -4,6 +4,7 @@
  * holdings the portfolio chart replays. Only real inputs: SOL from the chain, prices from the market
  * feed / Jupiter metadata. A token with no price counts as unpriced (no USD), never as a guess.
  */
+import type { NativePriceId } from "@/lib/vela/native-prices";
 
 import { otherChainRowVisible } from "./other-chain-visibility.ts";
 
@@ -28,28 +29,34 @@ export const PORTAL_BTC_MINT = "3NZ9JMVBmGAqocybic2c7LQCJScmgsAZ6vQqTDzcqmJh";
 
 export type OtherChainId = "eth" | "bsc" | "base" | "btc" | "ton";
 
+/** Chart holding ids for natively-priced coins (no mint history to replay; flat at today's price). */
+export const NATIVE_CHART_IDS: Partial<Record<OtherChainId, string>> = { bsc: "native-bnb", ton: "native-gram" };
+
 /**
  * Native coins on other chains that can appear on mainnet Home, held-only (see
  * otherChainRowVisible). The balance is read from this wallet's own address on that chain
- * (recovery-phrase wallets only); price and 24h change come from the Solana wrapped mint.
- * Tapping a held one opens "Swap to other chains" with its Instaswap target; buying one is
- * also reachable from Home search and Swap when no row is shown.
+ * (recovery-phrase wallets only); price and 24h change come from the Solana wrapped mint
+ * (ETH/Base/BTC) or the native price source (BNB/GRAM, native-prices.ts). Tapping a held one
+ * opens "Swap to other chains" with its Instaswap target; buying one is also reachable from
+ * Home search and Swap when no row is shown.
  */
 export const MAINNET_OTHER_CHAINS: Array<{
   chain: OtherChainId;
   symbol: string;
   name: string;
-  /** Solana wrapped mint whose live price values this coin, or null when no honest price source is wired (amount-only). */
+  /** Solana wrapped mint whose live price values this coin, or null when priced natively (BNB/GRAM). */
   priceMint: string | null;
+  /** Native price source (native-prices.ts) for coins with no pinned wrapped mint. */
+  nativePrice?: NativePriceId;
   icon: string;
   xchain: "eth.eth" | "bsc.bnb" | "base.eth" | "btc.btc" | "ton.gram";
   decimals: number;
 }> = [
   { chain: "eth", symbol: "ETH", name: "Ethereum", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "eth.eth", decimals: 18 },
-  { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, icon: "/tokens/bnb.svg", xchain: "bsc.bnb", decimals: 18 },
+  { chain: "bsc", symbol: "BNB", name: "BNB Chain", priceMint: null, nativePrice: "bnb", icon: "/tokens/bnb.svg", xchain: "bsc.bnb", decimals: 18 },
   { chain: "base", symbol: "ETH", name: "Ether on Base", priceMint: PORTAL_ETH_MINT, icon: "/tokens/eth.webp", xchain: "base.eth", decimals: 18 },
   { chain: "btc", symbol: "BTC", name: "Bitcoin", priceMint: PORTAL_BTC_MINT, icon: "/tokens/btc.webp", xchain: "btc.btc", decimals: 8 },
-  { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
+  { chain: "ton", symbol: "GRAM", name: "TON", priceMint: null, nativePrice: "gram", icon: "/tokens/ton.svg", xchain: "ton.gram", decimals: 9 },
 ];
 
 /** Balance on another chain: a number once read, null when unknown (no phrase, locked, loading, failed). */
@@ -82,7 +89,7 @@ export type MainnetMetaInput = { symbol: string; name: string; icon: string | nu
 export type MainnetAssetRow = {
   /** A main coin shown at 0 because it isn't held. */
   pinned?: boolean;
-  /** Native coin on another chain; `mint` is then its Solana wrapped price mint, or "" when amount-only. */
+  /** Native coin on another chain; `mint` is then its Solana wrapped price mint, or "" when priced natively. */
   chain?: OtherChainId;
   /** Instaswap target opened when an other-chain row is tapped. */
   xchain?: (typeof MAINNET_OTHER_CHAINS)[number]["xchain"];
@@ -165,7 +172,7 @@ export function mainnetPortfolio(input: {
       if (!got) continue;
       const amount = typeof got.amount === "number" && Number.isFinite(got.amount) && got.amount >= 0 ? got.amount : null;
       if (!otherChainRowVisible(amount, got.evidencedHold === true)) continue;
-      const price = coin.priceMint ? priced(got.quote?.priceUsd) : null;
+      const price = priced(got.quote?.priceUsd);
       rows.push({
         key: `chain:${coin.chain}`,
         chain: coin.chain,
@@ -177,9 +184,9 @@ export function mainnetPortfolio(input: {
         amount,
         decimals: coin.decimals,
         priceUsd: price,
-        // Unknown balance reads "—", never $0; amount-only coins (no price source) never guess a USD value.
+        // Unknown balance or unknown/stale price reads "—", never $0, and stays out of the total.
         usd: amount === null || price === null ? null : amount * price,
-        change24hPct: coin.priceMint ? (got.quote?.change24hPct ?? null) : null,
+        change24hPct: price === null ? null : (got.quote?.change24hPct ?? null),
       });
     }
   }
@@ -213,12 +220,16 @@ export function mainnetPortfolio(input: {
     totalUsd = rows.reduce((sum, row) => sum + (row.usd ?? 0), 0);
   }
   // ETH on Ethereum and Base share one price mint: merge so the chart replays their sum once.
+  // BNB/GRAM have no mint to replay history from: they ride flat at today's price under a
+  // native id (the no-history pattern), so the line sums to the total with no faked gain.
   const chartByMint = new Map<string, { mint: string; amount: number; price: number }>();
   for (const row of rows) {
-    if ((row.amount ?? 0) <= 0 || row.priceUsd === null || !row.mint) continue;
-    const got = chartByMint.get(row.mint);
+    if ((row.amount ?? 0) <= 0 || row.priceUsd === null) continue;
+    const chartId = row.mint || (row.chain ? (NATIVE_CHART_IDS[row.chain] ?? "") : "");
+    if (!chartId) continue;
+    const got = chartByMint.get(chartId);
     if (got) got.amount += row.amount!;
-    else chartByMint.set(row.mint, { mint: row.mint, amount: row.amount!, price: row.priceUsd });
+    else chartByMint.set(chartId, { mint: chartId, amount: row.amount!, price: row.priceUsd });
   }
   const chartHoldings = [...chartByMint.values()];
   return { totalUsd, rows, chartHoldings };
@@ -253,14 +264,16 @@ export function mergeEvidencedHolds(prev: EvidencedHolds | null, sameAddresses: 
  * The one honest line Home shows under Assets about other-chain balances, or null when there is
  * nothing to explain. Held-only rows mean zero/not-held coins need no line at all: locked and
  * private-key wallets keep their existing explanation (no derived addresses to read, no rows
- * invented), loading shows no wall of text, and a failed read is named only for a coin whose
- * row is actually shown as — (evidenced hold), never as 0. Amount-only coins held are named
- * as outside the USD total.
+ * invented), loading shows no wall of text, a failed read is named only for a coin whose row
+ * is actually shown as — (evidenced hold, never 0), and held BNB/GRAM whose fresh price
+ * couldn't load are named as amount-only, outside the USD total.
  */
 export function otherChainHomeNote(input: {
   status: "ok" | "no-phrase" | "locked" | null;
   loading: boolean;
   amounts: OtherChainAmounts;
+  /** Other chains with a fresh price right now; held BNB/GRAM missing here are amount-only. */
+  quotedChains?: OtherChainId[];
   evidenced?: EvidencedHolds;
 }): string | null {
   if (input.status === "no-phrase") return NO_PHRASE_NOTE;
@@ -270,7 +283,10 @@ export function otherChainHomeNote(input: {
     c.chain === "base" ? "Base ETH" : c.symbol,
   );
   if (unknown.length > 0) return `Couldn't read your ${unknown.join(", ")} balance${unknown.length > 1 ? "s" : ""} just now — shown as —, not 0. Tap refresh to try again.`;
-  const amountOnly = MAINNET_OTHER_CHAINS.filter((c) => !c.priceMint && (input.amounts[c.chain] ?? 0) > 0).map((c) => c.symbol);
-  if (amountOnly.length > 0) return `${amountOnly.join(" and ")} ${amountOnly.length > 1 ? "are" : "is"} shown by amount only and not counted in the USD total above.`;
+  const amountOnly = MAINNET_OTHER_CHAINS.filter(
+    (c) => c.nativePrice && (input.amounts[c.chain] ?? 0) > 0 && !(input.quotedChains ?? []).includes(c.chain),
+  ).map((c) => c.symbol);
+  if (amountOnly.length > 0)
+    return `${amountOnly.join(" and ")} price${amountOnly.length > 1 ? "s" : ""} couldn't load just now — shown by amount only and not counted in the USD total above.`;
   return null;
 }

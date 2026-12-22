@@ -10,7 +10,7 @@ import { useMainnetHoldings } from "@/lib/vela/use-mainnet-holdings";
 import { useTokenMeta } from "@/lib/vela/use-token-meta";
 import { useMarket } from "@/lib/vela/use-market";
 import { mainnetPortfolio, MAINNET_OTHER_CHAINS, MAINNET_PINNED, NO_PHRASE_NOTE, otherChainHomeNote } from "@/lib/vela/mainnet-portfolio";
-import { useLivePrices } from "@/lib/vela/use-live";
+import { useHomeOtherChainPrices } from "@/lib/vela/use-live";
 import { useOtherChainBalances } from "@/lib/vela/use-other-chain-balances";
 import type { PortfolioRange } from "@/lib/vela/portfolio-history";
 import { describeChange, usePortfolioHistory } from "@/lib/vela/use-portfolio-history";
@@ -42,20 +42,25 @@ export function MainnetHome({ net }: { net: WalletNetworkState }) {
   const setToast = useVela((state) => state.setToast);
   const { solLamports, tokens, loading, error, refresh } = useMainnetHoldings(address);
   // Native coins on other chains (ETH, BNB, Base ETH, BTC, GRAM): balances from this wallet's
-  // phrase-derived addresses; ETH/Base/BTC priced from the Solana wrapped (Portal) mints, BNB/GRAM amount-only.
+  // phrase-derived addresses; ETH/Base/BTC priced from the Solana wrapped (Portal) mints,
+  // BNB/GRAM from the native price source (fresh-window checked, stale dashes).
   const [chainRefresh, setChainRefresh] = useState(0);
   const otherChains = useOtherChainBalances(address, chainRefresh);
-  const otherQuotes = useLivePrices(OTHER_PRICE_MINTS);
-  const otherInput = MAINNET_OTHER_CHAINS.map((coin) => ({
-    chain: coin.chain,
-    amount: otherChains.amounts[coin.chain],
-    evidencedHold: otherChains.evidenced[coin.chain],
-    quote: coin.priceMint && otherQuotes[coin.priceMint] ? { ...otherQuotes[coin.priceMint]!, icon: null } : null,
-  }));
+  const { mintQuotes, nativeQuotes } = useHomeOtherChainPrices(OTHER_PRICE_MINTS);
+  const otherInput = MAINNET_OTHER_CHAINS.map((coin) => {
+    const quote = coin.priceMint ? mintQuotes[coin.priceMint] : coin.nativePrice ? nativeQuotes[coin.nativePrice] : undefined;
+    return {
+      chain: coin.chain,
+      amount: otherChains.amounts[coin.chain],
+      evidencedHold: otherChains.evidenced[coin.chain],
+      quote: quote ? { ...quote, icon: null } : null,
+    };
+  });
   const otherNote = otherChainHomeNote({
     status: otherChains.status,
     loading: otherChains.loading,
     amounts: otherChains.amounts,
+    quotedChains: otherInput.filter((c) => c.quote?.priceUsd != null).map((c) => c.chain),
     evidenced: otherChains.evidenced,
   });
   const market = useMarket();

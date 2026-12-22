@@ -47,7 +47,14 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
   const addresses = multi?.kind === "ok" ? multi.addresses : null;
   const addrKey = addresses ? `${addresses.evm}|${addresses.btc}|${addresses.ton}` : "";
   const key = `${addrKey}|${refreshKey}`;
-  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; evidenced: EvidencedHolds } | null>(null);
+  const [state, setState] = useState<{ key: string; amounts: OtherChainAmounts; evidenced: EvidencedHolds; settled: boolean } | null>(null);
+
+  // Lock / no-phrase / wallet switch DROPS the stored amounts+evidence, not just masks them:
+  // unlocking or switching back must re-earn evidence from a fresh known >0 read, never
+  // resurrect a pre-lock hold. A refresh of the same addresses keeps it (addrKey unchanged).
+  useEffect(() => {
+    if (state && (!addrKey || !state.key.startsWith(`${addrKey}|`))) setState(null);
+  }, [addrKey, state]);
 
   useEffect(() => {
     if (!addresses) return;
@@ -60,10 +67,18 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
       });
       return out;
     };
+    const publish = (amounts: OtherChainAmounts, settled: boolean) =>
+      setState((prev) => {
+        const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
+        return { key, amounts, settled, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, amounts) };
+      });
     void (async () => {
       const fresh = await read(MAINNET_OTHER_CHAINS);
       if (ctrl.signal.aborted) return;
+      // Publish known rows immediately: the bounded retry for unknown chains must not delay
+      // a coin already read as held (or already known 0) behind the retry delay + re-read.
       const unknown = MAINNET_OTHER_CHAINS.filter((coin) => fresh[coin.chain] === null);
+      publish(fresh, unknown.length === 0);
       if (unknown.length > 0) {
         await new Promise<void>((resolve) => {
           const t = setTimeout(resolve, RETRY_DELAY_MS);
@@ -72,12 +87,10 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
         if (ctrl.signal.aborted) return;
         const retry = await read(unknown);
         if (ctrl.signal.aborted) return;
-        for (const coin of unknown) fresh[coin.chain] = retry[coin.chain];
+        const merged = { ...fresh };
+        for (const coin of unknown) merged[coin.chain] = retry[coin.chain];
+        publish(merged, true);
       }
-      setState((prev) => {
-        const sameAddresses = Boolean(prev && addrKey && prev.key.startsWith(`${addrKey}|`));
-        return { key, amounts: fresh, evidenced: mergeEvidencedHolds(sameAddresses ? prev!.evidenced : null, sameAddresses, fresh) };
-      });
     })();
     return () => ctrl.abort();
     // addresses is rebuilt only when the derived set changes; addrKey is its content.
@@ -89,7 +102,7 @@ export function useOtherChainBalances(solAddress: string, refreshKey: number): O
     status: multi?.kind ?? null,
     amounts: current ? current.amounts : NO_OTHER_CHAIN_AMOUNTS,
     evidenced: current ? current.evidenced : NO_EVIDENCED_HOLDS,
-    loading: multi?.kind === "ok" && (!current || current.key !== key),
+    loading: multi?.kind === "ok" && (!current || current.key !== key || !current.settled),
   };
 }
 
