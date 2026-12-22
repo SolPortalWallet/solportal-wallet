@@ -2,8 +2,9 @@
 /**
  * Giveaway Links custody core, pure rules. Flag-off beta shape only:
  * disclosed encrypted server-held bearer secret, preset-50 SOL only.
- * Never call this non-custodial, safe, or audited. Real prize and fee
- * collection stay attorney-gated; this module moves no money.
+ * Never call this non-custodial, safe, or audited. No SolPortal fee is
+ * collected (Joe 2026-12-22). Real prizes stay attorney-gated; this
+ * module moves no money.
  */
 import { sha256 } from "@noble/hashes/sha2.js";
 
@@ -13,7 +14,7 @@ export const GIVEAWAY_MAX_PRIZE_LAMPORTS = 100_000_000n; // 0.1 SOL
 export const GIVEAWAY_MAX_PRIZE_USD_CENTS = 2_500n; // $25 at seal, whichever lower
 export const GIVEAWAY_AGGREGATE_CAP_LAMPORTS = 500_000_000n; // 0.5 SOL live total
 export const GIVEAWAY_MAX_CONCURRENT_DROPS = 5;
-export const GIVEAWAY_FEE_BPS = 100; // 1% sender fee on top, attorney-gated collection
+export const GIVEAWAY_FEE_BPS = 0; // No SolPortal fee (Joe 2026-12-22); never a third leg
 export const GIVEAWAY_ENTRY_WINDOW_MS = 24 * 60 * 60_000;
 export const GIVEAWAY_CLAIM_WINDOW_MS = 48 * 60 * 60_000;
 export const GIVEAWAY_HARD_TERMINAL_MS = 72 * 60 * 60_000;
@@ -87,7 +88,8 @@ export function giveawayRulesText(outcome: GiveawayUnclaimedOutcome): string {
     `maxUsdCents=${GIVEAWAY_MAX_PRIZE_USD_CENTS}`,
     `aggregateCapLamports=${GIVEAWAY_AGGREGATE_CAP_LAMPORTS}`,
     `feeBps=${GIVEAWAY_FEE_BPS}`,
-    "feeOnTop=winner-full",
+    "no-fee",
+    "winner-full",
     "free-entry",
     "one-entry-per-person-rule",
     "no-take-back-after-first-entry",

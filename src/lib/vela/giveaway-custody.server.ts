@@ -39,8 +39,8 @@ function masterKey(env: NodeJS.Dict<string> | NodeJS.ProcessEnv): Buffer | null 
 }
 
 export function giveawayCustodyEnabled(env: NodeJS.Dict<string> | NodeJS.ProcessEnv = process.env): boolean {
-  // Separate explicit flag plus a valid master key; default off, and fee
-  // collection additionally requires attorney clearance outside this code.
+  // Separate explicit flag plus a valid master key; default off. No fee
+  // is collected; real prizes require attorney clearance outside this code.
   return env.GIVEAWAY_CUSTODY_ENABLED?.trim() === "1" && masterKey(env) !== null;
 }
 
