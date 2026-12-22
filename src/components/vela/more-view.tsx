@@ -76,6 +76,13 @@ import {
   PRACTICE_XRAY,
   practiceBuyScreen,
 } from "@/lib/vela/practice-pitch";
+import {
+  PRACTICE_RESET_ARM_MS,
+  PRACTICE_RESET_ARMED_SUBTITLE,
+  practiceResetTap,
+  type PracticeResetAction,
+  type PracticeResetArm,
+} from "@/lib/vela/practice-reset-guard";
 import { moreRouteAllowed, useTelegramMode, useVisibility } from "@/lib/telegram/mode";
 import { TelegramAssetsPage } from "@/components/vela/telegram-assets";
 import { TelegramSolanaMarketPage } from "@/components/vela/telegram-market";
@@ -213,6 +220,22 @@ function MoreRoot() {
   const market = useMarket();
   const [learn, setLearn] = useState(false);
   const [about, setAbout] = useState(false);
+  // Two-tap guard: Reset/Erase clear the ETH/BNB/BTC/GRAM practice coins too,
+  // so the first tap only arms the row and names them (practice-reset-guard.ts).
+  const [resetArm, setResetArm] = useState<PracticeResetArm | null>(null);
+  useEffect(() => {
+    if (!resetArm) return;
+    const timer = window.setTimeout(() => setResetArm(null), PRACTICE_RESET_ARM_MS);
+    return () => window.clearTimeout(timer);
+  }, [resetArm]);
+  const tapPracticeReset = (action: PracticeResetAction) => {
+    const tap = practiceResetTap(resetArm, action, wallet?.address ?? null, Date.now());
+    setResetArm(tap.arm);
+    if (!tap.execute) return;
+    if (action === "reset") resetDemoForRecording();
+    else resetWallet();
+  };
+  const armedReset = resetArm && resetArm.walletAddress === wallet?.address ? resetArm.action : null;
   // Telegram mode: TON-first. Solana lives one tap away under Assets (in-app only); dapp connections, Buy,
   // Invite, the outside-wallet Incinerator and other Solana extras are hidden.
   const show = useVisibility();
@@ -449,11 +472,26 @@ function MoreRoot() {
               icon={FlaskConical}
               tone="lime"
               title="Reset demo for recording"
-              subtitle="Fresh practice holdings, activity and banners · wallet kept, no phrase shown"
+              subtitle={
+                armedReset === "reset"
+                  ? PRACTICE_RESET_ARMED_SUBTITLE.reset
+                  : "Fresh practice holdings, activity and banners · wallet kept, no phrase shown"
+              }
+              subtitleWrap={armedReset === "reset"}
+              danger={armedReset === "reset"}
               chevron={false}
-              onClick={resetDemoForRecording}
+              onClick={() => tapPracticeReset("reset")}
             />
-            <SettingsRow icon={Trash2} tone="red" title="Erase demo wallet" danger chevron={false} onClick={resetWallet} />
+            <SettingsRow
+              icon={Trash2}
+              tone="red"
+              title="Erase demo wallet"
+              subtitle={armedReset === "erase" ? PRACTICE_RESET_ARMED_SUBTITLE.erase : undefined}
+              subtitleWrap={armedReset === "erase"}
+              danger
+              chevron={false}
+              onClick={() => tapPracticeReset("erase")}
+            />
           </ul>
         ) : null}
         <nav aria-label="SolPortal social links" className="mt-6 flex items-center justify-center gap-4">

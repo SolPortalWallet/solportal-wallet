@@ -153,6 +153,7 @@ export function SettingsRow({
   art,
   title,
   subtitle,
+  subtitleWrap = false,
   value,
   onClick,
   danger,
@@ -164,6 +165,8 @@ export function SettingsRow({
   art?: string;
   title: string;
   subtitle?: string;
+  /** Let a long warning subtitle wrap instead of truncating (armed destructive rows). */
+  subtitleWrap?: boolean;
   value?: ReactNode;
   onClick: () => void;
   danger?: boolean;
@@ -180,7 +183,7 @@ export function SettingsRow({
         <IconTile icon={icon} tone={tone} art={art} />
         <span className="min-w-0 flex-1">
           <span className={`block leading-tight ${emphasis ? "text-base font-semibold" : "text-[15px] font-medium"} ${danger ? "text-danger" : ""}`}>{title}</span>
-          {subtitle ? <span className={`mt-0.5 block text-xs ${emphasis ? "leading-snug font-medium text-fg/70" : "truncate text-muted"}`}>{subtitle}</span> : null}
+          {subtitle ? <span aria-live={subtitleWrap ? "polite" : undefined} className={`mt-0.5 block text-xs ${emphasis ? "leading-snug font-medium text-fg/70" : subtitleWrap ? "leading-snug text-danger" : "truncate text-muted"}`}>{subtitle}</span> : null}
         </span>
         {value !== undefined && value !== null ? (
           <span className="max-w-[40%] shrink-0 truncate text-sm text-muted tabular-nums">{value}</span>
