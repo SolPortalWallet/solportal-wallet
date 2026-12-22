@@ -4,6 +4,7 @@ import { VelaApp } from "@/components/vela/app";
 import {
   DEMO_OG_DESCRIPTION,
   DEMO_OG_TITLE,
+  DEMO_OG_URL,
   demoShareMeta,
   isDemoShareSearch,
 } from "@/lib/vela/demo-og";
@@ -36,8 +37,10 @@ export const Route = createFileRoute("/")({
   head: ({ loaderData }) => {
     // The exact ?demo=1 share link gets the Demo card; every other root
     // visit keeps today's head, so the platform injector still serves the
-    // generic app card. Canonical stays the root either way, so the demo
-    // URL never splits indexing.
+    // generic app card. The demo head canonicalises to DEMO_OG_URL itself
+    // (?demo=1&v=2) so canonical and og:url name the same object — pointing
+    // canonical at the root collapsed the share toward the generic card X
+    // had cached. Non-demo canonical stays the root, unchanged.
     const demo = Boolean(loaderData);
     return {
       meta: demo
@@ -47,7 +50,7 @@ export const Route = createFileRoute("/")({
             ...demoShareMeta(),
           ]
         : [{ title: TITLE }, { name: "description", content: DESCRIPTION }],
-      links: [{ rel: "canonical", href: `${SITE}/` }],
+      links: [{ rel: "canonical", href: demo ? DEMO_OG_URL : `${SITE}/` }],
       scripts: [{ type: "application/ld+json", children: JSON.stringify(JSON_LD) }],
     };
   },
