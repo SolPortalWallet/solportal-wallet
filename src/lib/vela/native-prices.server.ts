@@ -4,10 +4,13 @@
  * identity and honesty rules). Two fixed GeckoTerminal simple-price URLs —
  * local constants only, no user input — each attempt spends the shared
  * GeckoTerminal budget, bounded at 5s, and a 429 is a hard stop for that
- * attempt (no retry loop; the next Home poll is the retry). Answers are
- * cached 45s per coin with the fetch time attached; a failed refresh keeps
- * the last value WITH its old timestamp, so the client's fresh window
- * dashes it instead of stale posing as live.
+ * attempt (no retry loop; the next Home poll after the cache window is the
+ * retry). Each coin is cached independently for 45s per ATTEMPT, success or
+ * failure: a failed BNB refresh must not refetch GRAM and vice versa, and a
+ * failing coin must not re-spend the shared budget (Token Check / charts /
+ * Radar ride it too) on every /api/prices?native=1 call. A failed refresh
+ * keeps the last value WITH its old timestamp, so the client's fresh window
+ * dashes it instead of stale posing as live; never-priced stays unknown.
  */
 import { spendUpstream } from "@/lib/upstream-budget.server";
 import {
@@ -53,15 +56,26 @@ const defaultDeps: NativePricesDeps = {
   now: () => Date.now(),
 };
 
-let cache: NativePrices | null = null;
-let inflight: Promise<NativePrices> | null = null;
+type CoinState = {
+  quote: NativePriceQuote;
+  /** When the last attempt finished, whatever its outcome; null = never tried. */
+  attemptAt: number | null;
+  inflight: Promise<NativePriceQuote> | null;
+};
+
+const freshState = (): CoinState => ({ quote: { ...NO_NATIVE_QUOTE, at: null }, attemptAt: null, inflight: null });
+const freshCoins = (): Record<NativePriceId, CoinState> =>
+  Object.fromEntries((Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[]).map((id) => [id, freshState()])) as Record<
+    NativePriceId,
+    CoinState
+  >;
+let coins = freshCoins();
 
 export function clearNativePricesCache(): void {
-  cache = null;
-  inflight = null;
+  coins = freshCoins();
 }
 
-async function loadOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
+async function attemptOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
   const url = urlFor(id);
   if (!(await deps.spend(url))) return { ...NO_NATIVE_QUOTE, at: null };
   const payload = await deps.fetchJson(url);
@@ -70,25 +84,33 @@ async function loadOne(id: NativePriceId, deps: NativePricesDeps): Promise<Nativ
   return quote.priceUsd === null ? { ...NO_NATIVE_QUOTE, at: null } : { ...quote, at: deps.now() };
 }
 
-export async function loadNativePrices(deps: NativePricesDeps = defaultDeps): Promise<NativePrices> {
-  const now = deps.now();
-  if (cache && (Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[]).every((id) => cache![id].at !== null && now - cache![id].at! < CACHE_MS)) {
-    return cache;
-  }
-  if (inflight) return inflight;
-  inflight = (async () => {
-    const ids = Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[];
-    const fresh = await Promise.all(ids.map((id) => loadOne(id, deps)));
-    const out = {} as NativePrices;
-    ids.forEach((id, i) => {
+function loadOne(id: NativePriceId, deps: NativePricesDeps): Promise<NativePriceQuote> {
+  const coin = coins[id];
+  // Per-coin attempt cache: inside 45s of the last attempt — priced, failed,
+  // malformed, budget-denied or 429 — serve what we have and spend nothing.
+  if (coin.attemptAt !== null && deps.now() - coin.attemptAt < CACHE_MS) return Promise.resolve(coin.quote);
+  if (coin.inflight) return coin.inflight;
+  coin.inflight = attemptOne(id, deps)
+    .catch(() => ({ ...NO_NATIVE_QUOTE, at: null }) as NativePriceQuote)
+    .then((fresh) => {
+      coin.attemptAt = deps.now();
       // A failed refresh keeps the last value with its old timestamp; the
       // client's fresh window decides when it dashes.
-      out[id] = fresh[i]!.at !== null ? fresh[i]! : (cache?.[id] ?? fresh[i]!);
+      if (fresh.at !== null) coin.quote = fresh;
+      return coin.quote;
+    })
+    .finally(() => {
+      coin.inflight = null;
     });
-    cache = out;
-    return out;
-  })().finally(() => {
-    inflight = null;
+  return coin.inflight;
+}
+
+export async function loadNativePrices(deps: NativePricesDeps = defaultDeps): Promise<NativePrices> {
+  const ids = Object.keys(NATIVE_PRICE_SOURCES) as NativePriceId[];
+  const quotes = await Promise.all(ids.map((id) => loadOne(id, deps)));
+  const out = {} as NativePrices;
+  ids.forEach((id, i) => {
+    out[id] = quotes[i]!;
   });
-  return inflight;
+  return out;
 }

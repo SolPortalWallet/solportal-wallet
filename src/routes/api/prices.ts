@@ -22,18 +22,26 @@ export const Route = createFileRoute("/api/prices")({
         const params = new URL(request.url).searchParams;
         const mints = parseMintList(params.get("mints")).filter(isSolanaAddress);
         if (!mints.length) return Response.json({ error: "no valid mints" }, { status: 400 });
-        const native: NativePrices | undefined =
-          params.get("native") === "1" ? await loadNativePrices().catch(() => undefined) : undefined;
-        const respond = (prices: Record<string, Quote>, at: number) =>
+        const wantNative = params.get("native") === "1";
+        const respond = (prices: Record<string, Quote>, at: number, native?: NativePrices) =>
           Response.json({ prices, at, ...(native ? { native } : {}) }, { headers: { "cache-control": "no-store" } });
         const key = [...mints].sort().join(",");
         const now = Date.now();
         const hit = cache.get(key);
-        if (hit && now - hit.at < TTL_MS) return respond(hit.value, hit.at);
+        // Cached mint answers stay free for plain callers. A native=1 poll can
+        // spend the shared GeckoTerminal budget, so it goes through the per-IP
+        // limit first — an unauthenticated IP must never reach that spend
+        // unthrottled. A limited caller with a mint hit still gets the hit,
+        // just without native (the client dashes BNB/GRAM past its window).
+        if (hit && now - hit.at < TTL_MS && !wantNative) return respond(hit.value, hit.at);
         const limited = await limitPerIp(request, "prices", 60, 900, now);
         if (limited) return hit ? respond(hit.value, hit.at) : limited;
+        const native: NativePrices | undefined = wantNative
+          ? await loadNativePrices().catch(() => undefined)
+          : undefined;
+        if (hit && now - hit.at < TTL_MS) return respond(hit.value, hit.at, native);
         const quotes = await fetchJupiterPrices(mints).catch(() => []);
-        if (!quotes.length && hit) return respond(hit.value, hit.at);
+        if (!quotes.length && hit) return respond(hit.value, hit.at, native);
         const prices: Record<string, Quote> = {};
         for (const mint of mints) {
           const quote = quotes.find((item) => item.mint === mint);
@@ -42,7 +50,7 @@ export const Route = createFileRoute("/api/prices")({
         // Never cache an empty upstream answer: the next poll should try again.
         if (quotes.length) cache.set(key, { at: now, value: prices });
         if (cache.size > 200) cache.delete(cache.keys().next().value!);
-        return respond(prices, now);
+        return respond(prices, now, native);
       },
     },
   },

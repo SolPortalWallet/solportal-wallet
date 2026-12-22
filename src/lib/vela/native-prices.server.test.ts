@@ -1,5 +1,6 @@
 // Copyright (c) 2026 SolPortal. All rights reserved. Proprietary — see LICENSE.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { beforeEach, test } from "node:test";
 import { clearNativePricesCache, loadNativePrices, type NativePricesDeps } from "./native-prices.server.ts";
 
@@ -70,4 +71,152 @@ test("a failed refresh keeps the last value with its OLD timestamp so the client
   const later = await loadNativePrices(deps({ now: () => 1_000_000 + 60_000, fetchJson: async () => null }));
   assert.equal(later.bnb.priceUsd, 442.19);
   assert.equal(later.bnb.at, 1_000_000, "timestamp does not move on failure — stale never poses as live");
+});
+
+/** Counting scenario: mutable clock + per-coin failure switches. */
+function scenario() {
+  const state = { now: 1_000_000, failBnb: false, failGram: false, denySpend: false, gramDelayMs: 0 };
+  const calls: string[] = [];
+  const spends: string[] = [];
+  const d: NativePricesDeps = {
+    now: () => state.now,
+    spend: async (url) => {
+      spends.push(url);
+      return !state.denySpend;
+    },
+    fetchJson: async (url) => {
+      calls.push(url);
+      const bnb = url.includes("/bsc/");
+      if (!bnb && state.gramDelayMs) {
+        // Let BNB's attempt finish and record its time first, then GRAM's
+        // slow answer lands 10s later — as real fetch durations would.
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        state.now += state.gramDelayMs;
+      }
+      if (bnb ? state.failBnb : state.failGram) return null;
+      return bnb
+        ? okPayload("0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c", "442.19", "0.85")
+        : okPayload("EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c", "0.716692", "-1.83");
+    },
+  };
+  const count = (net: string) => calls.filter((url) => url.includes(net)).length;
+  return { state, d, calls, spends, count };
+}
+
+test("both coins failing: 5 calls spend 2 fetches total, not 10 (negative cache)", async () => {
+  const s = scenario();
+  s.state.failBnb = true;
+  s.state.failGram = true;
+  for (let i = 0; i < 5; i++) {
+    const got = await loadNativePrices(s.d);
+    assert.equal(got.bnb.priceUsd, null);
+    assert.equal(got.gram.priceUsd, null);
+  }
+  assert.equal(s.calls.length, 2, "failed attempts are cached ~45s per coin");
+  assert.equal(s.spends.length, 2, "shared GeckoTerminal budget is not re-spent per call");
+});
+
+test("GRAM-only failing: BNB is fetched once, GRAM once, across 5 calls", async () => {
+  const s = scenario();
+  s.state.failGram = true;
+  for (let i = 0; i < 5; i++) {
+    const got = await loadNativePrices(s.d);
+    assert.equal(got.bnb.priceUsd, 442.19);
+    assert.equal(got.gram.priceUsd, null);
+  }
+  assert.equal(s.count("/bsc/"), 1, "GRAM failure must not refetch BNB");
+  assert.equal(s.count("/ton/"), 1, "GRAM failure is negative-cached");
+  assert.equal(s.spends.length, 2);
+});
+
+test("BNB-only failing: GRAM is fetched once, BNB once, across 5 calls", async () => {
+  const s = scenario();
+  s.state.failBnb = true;
+  for (let i = 0; i < 5; i++) {
+    const got = await loadNativePrices(s.d);
+    assert.equal(got.bnb.priceUsd, null);
+    assert.equal(got.gram.priceUsd, 0.716692);
+  }
+  assert.equal(s.count("/bsc/"), 1, "BNB failure is negative-cached");
+  assert.equal(s.count("/ton/"), 1, "BNB failure must not refetch GRAM");
+  assert.equal(s.spends.length, 2);
+});
+
+test("both coins OK: 5 calls inside the window fetch twice total", async () => {
+  const s = scenario();
+  for (let i = 0; i < 5; i++) await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.spends.length, 2);
+});
+
+test("recovery: no retry before 45s, retry at expiry, recovered coin prices again", async () => {
+  const s = scenario();
+  s.state.failGram = true;
+  await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 2);
+  s.state.now += 44_999;
+  s.state.failGram = false;
+  const early = await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 2, "negative cache holds until 45s after the failed attempt");
+  assert.equal(early.gram.priceUsd, null);
+  s.state.now += 1;
+  const recovered = await loadNativePrices(s.d);
+  assert.equal(recovered.gram.priceUsd, 0.716692, "GRAM recovers after negative-cache expiry");
+  assert.equal(s.count("/ton/"), 2);
+});
+
+test("per-coin windows are independent: a slow GRAM failure does not hold or free BNB", async () => {
+  const s = scenario();
+  s.state.failGram = true;
+  s.state.gramDelayMs = 10_000; // GRAM attempt completes 10s after BNB's
+  await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 2);
+  s.state.gramDelayMs = 0;
+  // 45s after BNB's attempt, only 35s after GRAM's failed attempt.
+  s.state.now = 1_000_000 + 45_000;
+  await loadNativePrices(s.d);
+  assert.equal(s.count("/bsc/"), 2, "BNB retries on its own window");
+  assert.equal(s.count("/ton/"), 1, "GRAM still negative-cached on its own window");
+});
+
+test("429 (mapped to null by the default fetch, no retry) is not hammered", async () => {
+  const s = scenario();
+  s.state.failBnb = true;
+  s.state.failGram = true;
+  for (let i = 0; i < 5; i++) await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 2, "a 429 answer is negative-cached like any failure");
+  s.state.now += 45_000;
+  await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 4, "one retry per coin after the window, still no loop");
+});
+
+test("budget denial is an attempt too: 5 denied calls spend-check twice, fetch never", async () => {
+  const s = scenario();
+  s.state.denySpend = true;
+  for (let i = 0; i < 5; i++) await loadNativePrices(s.d);
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.spends.length, 2, "denied attempts are negative-cached, not re-checked per call");
+  s.state.now += 45_000;
+  s.state.denySpend = false;
+  const got = await loadNativePrices(s.d);
+  assert.equal(got.bnb.priceUsd, 442.19, "recovers once budget returns and window expires");
+});
+
+test("concurrent calls share one attempt per coin even when failing", async () => {
+  const s = scenario();
+  s.state.failBnb = true;
+  s.state.failGram = true;
+  await Promise.all(Array.from({ length: 5 }, () => loadNativePrices(s.d)));
+  assert.equal(s.calls.length, 2);
+  assert.equal(s.spends.length, 2);
+});
+
+test("route order: native loading happens after the per-IP limit, never before it", () => {
+  const route = readFileSync(new URL("../../routes/api/prices.ts", import.meta.url), "utf8");
+  const limitAt = route.indexOf("await limitPerIp");
+  const nativeAt = route.indexOf("await loadNativePrices");
+  assert.ok(limitAt >= 0 && nativeAt >= 0, "both calls exist in the route");
+  assert.ok(limitAt < nativeAt, "an unauthenticated IP hits limitPerIp before any native upstream spend");
 });
