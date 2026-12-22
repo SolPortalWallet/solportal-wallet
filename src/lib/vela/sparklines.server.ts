@@ -398,6 +398,11 @@ export type NativeEvmSparkId = keyof typeof NATIVE_EVM_SPARK_SOURCES;
  * every surface. Series/miss caching shares the Solana maps under the native
  * id (60m real, 10m remembered miss, stale real kept on transient failure).
  * Sparse, malformed or unproven-side data is a blank, never a fake line.
+ * Series also ride the shared Redis store under the native id, exactly like
+ * Solana mints: without it every cold instance re-spent two shared-budget
+ * calls per coin and lost to cache-warm Solana rows, leaving zero-balance
+ * big-four rows flat while prices loaded (Joe, 2026-12-22). A stored series
+ * must re-clear the real-data floor (normalizeSpark24h) before it draws.
  */
 export async function loadNativeEvmSparkline(
   id: NativeEvmSparkId,
@@ -417,6 +422,14 @@ export async function loadNativeEvmSparkline(
     return { points: r.points, retryMs: r.transient && r.points.length < 2 ? Math.max(r.waitMs, 5_000) : 0 };
   }
   const job = (async (): Promise<MintResult> => {
+    if (deps.store) {
+      const shared = await deps.store.get([id]).catch(() => ({} as Record<string, SparkPoint[]>));
+      const stored = normalizeSpark24h(shared[id] ?? [], now());
+      if (stored.length >= 2) {
+        seriesCache.set(id, { at: now(), points: stored });
+        return { points: stored, transient: false, waitMs: 0 };
+      }
+    }
     const deadline = now() + BUDGET_MS;
     const stale = seriesCache.get(id)?.points ?? [];
     const settle = (r: MintResult): MintResult => {
@@ -450,6 +463,7 @@ export async function loadNativeEvmSparkline(
       const points = normalizeSpark24h(parseGeckoOhlcv(res.body), now());
       if (points.length < 2) continue;
       poolCache.set(id, { at: now(), value: [ref, ...refs.filter((r) => r.pool !== ref.pool)] });
+      if (deps.store) await deps.store.set(id, points).catch(() => {});
       return settle({ points, transient: false, waitMs: 0 });
     }
     return settle({ points: [], transient: false, waitMs: 0 });
