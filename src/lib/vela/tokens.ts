@@ -140,13 +140,19 @@ export const TOKEN_MAP = Object.fromEntries(TOKENS.map((token) => [token.symbol,
   Token
 >;
 
+/**
+ * Fresh Practice seed. PYUSD/JUP/JitoSOL start at 0 (Joe, 2026-12-22): Home is held-only, so
+ * they appear only after a Practice buy/stake credits them. Existing persisted Practice
+ * wallets keep whatever they already hold — a seeded amount is indistinguishable from a
+ * bought one, so nothing is silently deleted; the 0 seed applies on fresh/reset wallets.
+ */
 export const STARTER_HOLDINGS: Record<string, number> = {
   SOL: 18.42,
   USDC: 2450.12,
-  PYUSD: 320.44,
-  JUP: 840,
+  PYUSD: 0,
+  JUP: 0,
   BONK: 12_500_000,
-  JitoSOL: 2.1,
+  JitoSOL: 0,
   mSOL: 0,
   bSOL: 0,
   INF: 0,

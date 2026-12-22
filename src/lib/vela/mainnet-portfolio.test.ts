@@ -6,11 +6,12 @@ import {
   MAINNET_OTHER_CHAINS,
   MAINNET_PINNED,
   NO_PHRASE_NOTE,
-  PORTAL_BTC_MINT,
   PORTAL_ETH_MINT,
   SOL_MINT,
   mainnetPortfolio,
-  mergeOtherChainAmounts,
+  mergeEvidencedHolds,
+  NO_EVIDENCED_HOLDS,
+  otherChainRowVisible,
   NO_OTHER_CHAIN_AMOUNTS,
   otherChainHomeNote,
   parseChainAmount,
@@ -105,7 +106,6 @@ test("ETH and BTC rows: held amounts count in the total and chart at the wrapped
   });
   assert.equal(p.totalUsd, 1600);
   const eth = p.rows.find((r) => r.chain === "eth")!;
-  const btc = p.rows.find((r) => r.chain === "btc")!;
   assert.equal(eth.symbol, "ETH");
   assert.equal(eth.name, "Ethereum");
   assert.equal(eth.mint, PORTAL_ETH_MINT);
@@ -113,10 +113,7 @@ test("ETH and BTC rows: held amounts count in the total and chart at the wrapped
   assert.equal(eth.xchain, "eth.eth");
   assert.equal(eth.usd, 1500);
   assert.equal(eth.change24hPct, 2);
-  assert.equal(btc.mint, PORTAL_BTC_MINT);
-  assert.equal(btc.xchain, "btc.btc");
-  assert.equal(btc.usd, 0);
-  assert.equal(btc.icon, "/tokens/btc.webp");
+  assert.equal(p.rows.find((r) => r.chain === "btc"), undefined, "known-0 BTC row hidden (held-only)");
   assert.deepEqual(p.chartHoldings, [
     { mint: SOL_MINT, amount: 1, price: 100 },
     { mint: PORTAL_ETH_MINT, amount: 0.5, price: 3000 },
@@ -124,7 +121,19 @@ test("ETH and BTC rows: held amounts count in the total and chart at the wrapped
   assert.ok(p.rows.findIndex((r) => r.chain) < p.rows.findIndex((r) => r.pinned), "chain rows come before pins");
 });
 
-test("unknown other-chain balance (private-key wallet, locked, failed read): amount null (—), never fake 0, total unchanged", () => {
+test("held-only rule: >0 (dust too) shows, known 0 hides, unknown shows only with evidenced hold", () => {
+  assert.equal(otherChainRowVisible(0.5, false), true);
+  assert.equal(otherChainRowVisible(0.000000000000000001, false), true, "1 wei of dust still shows");
+  assert.equal(otherChainRowVisible(0, false), false);
+  assert.equal(otherChainRowVisible(0, true), false, "a known 0 hides even after a hold (spent/sold)");
+  assert.equal(otherChainRowVisible(null, false), false, "unknown, no evidence: no invented row");
+  assert.equal(otherChainRowVisible(null, true), true, "unknown with evidenced hold: row stays, shown as —");
+  assert.equal(otherChainRowVisible(Number.NaN, false), false);
+  assert.equal(otherChainRowVisible(-1, false), false);
+  assert.equal(otherChainRowVisible(Number.POSITIVE_INFINITY, false), false);
+});
+
+test("unknown other-chain balance with no evidenced hold (private-key, locked, watch, first failed read): no row invented, total unchanged", () => {
   const p = mainnetPortfolio({
     solLamports: 1_000_000_000,
     sol: { priceUsd: 100, icon: null, change24hPct: null },
@@ -136,11 +145,41 @@ test("unknown other-chain balance (private-key wallet, locked, failed read): amo
     ],
   });
   assert.equal(p.totalUsd, 100);
-  for (const row of p.rows.filter((r) => r.chain)) {
-    assert.equal(row.amount, null, `${row.symbol} unknown is null, not 0`);
-    assert.equal(row.usd, null);
-  }
+  assert.deepEqual(p.rows.filter((r) => r.chain), [], "unknown without evidence invents no row and no fake 0");
   assert.equal(p.chartHoldings.length, 1);
+});
+
+test("unknown balance with evidenced hold: row stays as amount null (—), never fake 0, total unchanged", () => {
+  const p = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [],
+    meta: {},
+    otherChains: [
+      { chain: "eth", amount: null, evidencedHold: true, quote: { priceUsd: 3000, icon: null, change24hPct: null } },
+      { chain: "btc", amount: null, quote: null },
+    ],
+  });
+  assert.equal(p.totalUsd, 100);
+  const chainRows = p.rows.filter((r) => r.chain);
+  assert.deepEqual(chainRows.map((r) => r.chain), ["eth"], "only the evidenced coin keeps its row");
+  assert.equal(chainRows[0]!.amount, null, "unknown is null, not 0");
+  assert.equal(chainRows[0]!.usd, null);
+  assert.equal(p.chartHoldings.length, 1);
+});
+
+test("all five known-0 cross-chain coins: no chain rows, pinned Solana coins untouched", () => {
+  const p = mainnetPortfolio({
+    solLamports: 1_000_000_000,
+    sol: { priceUsd: 100, icon: null, change24hPct: null },
+    tokens: [],
+    meta: {},
+    pinned: MAINNET_PINNED,
+    otherChains: MAINNET_OTHER_CHAINS.map((c) => ({ chain: c.chain, amount: 0, quote: null })),
+  });
+  assert.deepEqual(p.rows.filter((r) => r.chain), []);
+  assert.equal(p.rows.filter((r) => r.pinned).length, MAINNET_PINNED.length, "Solana pins are a separate Joe decision, unchanged");
+  assert.equal(p.totalUsd, 100);
 });
 
 test("held ETH without a price stays out of the total rather than guessed", () => {
@@ -269,7 +308,7 @@ test("BNB/GRAM without a fresh price dash and stay outside the total, never fake
     sol: { priceUsd: 100, icon: null, change24hPct: null },
     tokens: [],
     meta: {},
-    otherChains: [{ chain: "bsc", amount: null, quote: { priceUsd: 442, icon: null, change24hPct: 1 } }],
+    otherChains: [{ chain: "bsc", amount: null, evidencedHold: true, quote: { priceUsd: 442, icon: null, change24hPct: 1 } }],
   });
   const bnb = unknown.rows.find((r) => r.chain === "bsc")!;
   assert.equal(bnb.amount, null);
@@ -277,21 +316,39 @@ test("BNB/GRAM without a fresh price dash and stay outside the total, never fake
   assert.equal(unknown.totalUsd, 100);
 });
 
-test("mergeOtherChainAmounts: failed re-read keeps last good only for the same addresses, wallet switch clears", () => {
-  const prev = { eth: 0.5, bsc: 1, base: 0.25, btc: 0.1, ton: 40 };
+test("mergeEvidencedHolds: >0 evidences, known 0 clears, unknown keeps evidence only for the same wallet", () => {
+  const held = { eth: true, bsc: false, base: true, btc: false, ton: false };
   const failed = { ...NO_OTHER_CHAIN_AMOUNTS };
-  assert.deepEqual(mergeOtherChainAmounts(prev, true, failed), prev, "same wallet: last good kept");
-  assert.deepEqual(mergeOtherChainAmounts(prev, false, failed), NO_OTHER_CHAIN_AMOUNTS, "switched wallet: nothing carried over");
-  assert.deepEqual(mergeOtherChainAmounts(null, false, { ...failed, eth: 0 }), { ...failed, eth: 0 }, "a real read 0 stays 0");
+  assert.deepEqual(mergeEvidencedHolds(held, true, failed), held, "failed re-read, same wallet: evidenced rows stay as —");
+  assert.deepEqual(mergeEvidencedHolds(held, false, failed), NO_EVIDENCED_HOLDS, "wallet switch/lock: evidence cleared, nothing invented");
+  assert.deepEqual(
+    mergeEvidencedHolds(held, true, { eth: 0, bsc: 2, base: null, btc: 0, ton: 0.000000001 }),
+    { eth: false, bsc: true, base: true, btc: false, ton: true },
+    "known 0 clears (spent), dust evidences, unknown keeps prior evidence",
+  );
+  assert.deepEqual(mergeEvidencedHolds(null, false, { ...failed, eth: 0 }), NO_EVIDENCED_HOLDS, "first read 0 evidences nothing");
 });
 
-test("otherChainHomeNote: locked, private-key, loading, failed and amount-only states are honest", () => {
+test("otherChainHomeNote: held-only states are honest and zero/not-held needs no line", () => {
   const all = { eth: 0, bsc: 0, base: 0, btc: 0, ton: 0 };
   assert.match(otherChainHomeNote({ status: "locked", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Unlock with your SolPortal password/);
   assert.equal(otherChainHomeNote({ status: "no-phrase", loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), NO_PHRASE_NOTE);
-  assert.match(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
-  assert.match(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS })!, /Loading/);
-  assert.match(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, base: null } })!, /Couldn't read your ETH, Base ETH balances.*not 0/);
+  assert.equal(otherChainHomeNote({ status: null, loading: false, amounts: NO_OTHER_CHAIN_AMOUNTS }), null, "loading invents no wall of text");
+  assert.equal(otherChainHomeNote({ status: "ok", loading: true, amounts: NO_OTHER_CHAIN_AMOUNTS }), null);
+  assert.equal(
+    otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, eth: null, base: null } }),
+    null,
+    "unknown with no evidenced hold: hidden row, no note, never fake 0",
+  );
+  assert.match(
+    otherChainHomeNote({
+      status: "ok",
+      loading: false,
+      amounts: { ...all, eth: null, base: null },
+      evidenced: { ...NO_EVIDENCED_HOLDS, eth: true, base: true },
+    })!,
+    /Couldn't read your ETH, Base ETH balances.*not 0/,
+  );
   assert.match(
     otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: [] })!,
     /BNB and GRAM prices couldn't load just now — shown by amount only and not counted in the USD total/,
@@ -301,13 +358,24 @@ test("otherChainHomeNote: locked, private-key, loading, failed and amount-only s
     /GRAM price couldn't load/,
   );
   assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: { ...all, bsc: 1, ton: 2 }, quotedChains: ["bsc", "ton"] }), null, "priced BNB/GRAM need no note");
-  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all, quotedChains: [] }), null, "nothing held, nothing to explain");
+  assert.equal(otherChainHomeNote({ status: "ok", loading: false, amounts: all, quotedChains: [] }), null, "all zero: rows hidden, no note");
 });
 
-test("Practice and watch-only Home never read real other-chain balances", () => {
+test("Practice and watch-only Home never read real other-chain balances; Practice rows come from local holdings only", () => {
   const practiceWatch = readFileSync(new URL("../../components/vela/home.tsx", import.meta.url), "utf8");
   assert.doesNotMatch(practiceWatch, /useOtherChainBalances|fetchChainBalance|MAINNET_OTHER_CHAINS/);
+  assert.match(practiceWatch, /practiceChainHomeRows\(practiceChainHoldings\)/, "Practice held-only rows read local credited holdings, never the chain");
   const mainnetHome = readFileSync(new URL("../../components/vela/mainnet-home.tsx", import.meta.url), "utf8");
   assert.match(mainnetHome, /useOtherChainBalances/);
+  assert.match(mainnetHome, /evidencedHold: otherChains\.evidenced\[coin\.chain\]/);
   assert.match(mainnetHome, /home-other-chain-note/);
+  const hook = readFileSync(new URL("./use-other-chain-balances.ts", import.meta.url), "utf8");
+  assert.match(hook, /mergeEvidencedHolds/, "session evidence is merged in the hook");
+  assert.match(hook, /state\.key\.startsWith\(`\$\{addrKey\}\|`\)/, "amounts/evidence are address-keyed: a switch clears them");
+  // L1: lock/switch drops stored evidence (setState(null)), not just masks it in the return —
+  // unlocking/switching back must re-earn evidence from a fresh known >0 read.
+  assert.match(hook, /if \(state && \(!addrKey \|\| !state\.key\.startsWith\(`\$\{addrKey\}\|`\)\)\) setState\(null\)/, "lock/switch clears stored evidence");
+  // L2: known rows publish before the bounded retry; the retry only republishes merged unknowns.
+  assert.ok(hook.indexOf("publish(fresh, unknown.length === 0)") < hook.indexOf("setTimeout(resolve, RETRY_DELAY_MS)"), "known rows are not delayed by the retry");
+  assert.match(hook, /publish\(merged, true\)/, "retry result republishes merged amounts");
 });

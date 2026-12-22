@@ -13,6 +13,7 @@
  */
 import { XCHAIN_STEPS } from "@/lib/vela/xchain";
 import { chainForXchainId, type XchainChainId } from "@/lib/vela/xchain-targets";
+import { otherChainRowVisible } from "@/lib/vela/other-chain-visibility";
 
 /** Plain label shown on every practice screen. */
 export const PRACTICE_LABEL = "Practice — no real coins move";
@@ -174,7 +175,7 @@ export type PracticeChainHolding = {
 };
 export type PracticeChainHoldings = Record<string, PracticeChainHolding>;
 
-/** Native practice coins always listed on Practice Home, mirroring mainnet Home's other-chain rows. */
+/** Native practice coins that can appear on Practice Home, held-only like mainnet (Joe 2026-12-22). */
 export const PRACTICE_CHAIN_ROWS: Array<{ targetId: string; chain: XchainChainId; symbol: string; name: string; icon: string }> = [
   { targetId: "eth.eth", chain: "eth", symbol: "ETH", name: "Ethereum", icon: "/tokens/eth.webp" },
   { targetId: "bsc.bnb", chain: "bsc", symbol: "BNB", name: "BNB Chain", icon: "/tokens/bnb.svg" },
@@ -199,13 +200,14 @@ export function practiceCreditTargetId(targetId: string): string {
 export type PracticeChainHomeRow = PracticeChainHolding & { icon: string; native: boolean };
 
 /**
- * Rows Practice Home lists: the five native practice coins always (a true
- * practice 0 before any credit, never an unknown), then any other credited
- * practice coin (e.g. USDC on Ethereum) by simulated value.
+ * Rows Practice Home lists, held-only like mainnet (Joe 2026-12-22: cross-chain
+ * coins only show up if you buy them): a native practice coin appears only after
+ * a credit lands >0, then any other credited practice coin (e.g. USDC on
+ * Ethereum) by simulated value. Zero/missing/invalid invents no row.
  */
 export function practiceChainHomeRows(holdings: PracticeChainHoldings): PracticeChainHomeRow[] {
   const nativeIds = new Set(PRACTICE_CHAIN_ROWS.map((row) => row.targetId));
-  const rows: PracticeChainHomeRow[] = PRACTICE_CHAIN_ROWS.map((row) => {
+  const rows: PracticeChainHomeRow[] = PRACTICE_CHAIN_ROWS.filter((row) => otherChainRowVisible(holdings[row.targetId]?.amount ?? null, false)).map((row) => {
     const held = holdings[row.targetId];
     return {
       targetId: row.targetId,
@@ -219,7 +221,7 @@ export function practiceChainHomeRows(holdings: PracticeChainHoldings): Practice
     };
   });
   const extra = Object.values(holdings)
-    .filter((held) => !nativeIds.has(held.targetId) && held.amount > 0)
+    .filter((held) => !nativeIds.has(held.targetId) && otherChainRowVisible(held.amount, false))
     .sort((a, b) => b.usd - a.usd)
     .map((held) => ({ ...held, icon: CHAIN_ICON[held.chain], native: false }));
   return [...rows, ...extra];
