@@ -60,10 +60,14 @@ export async function handleSparklines(request: Request): Promise<Response> {
     else retryMs = Math.max(retryMs, gramOut?.retryMs ?? 0, 5_000);
   }
   // A partial answer is never CDN-cached: that kept real graphs blank
-  // for five minutes after one upstream 429 (phone, 2026-12-14).
+  // for five minutes after one upstream 429 (phone, 2026-12-14). A missing
+  // big-four native is partial too — those four coins always have a real
+  // series upstream, so a blank is a delivery failure, not a settled answer
+  // worth caching while the client retries (Joe, 2026-12-22).
+  const nativeMissing = natives.some((id) => !sparks[id]);
   return Response.json(
     { sparks, retryMs },
-    { headers: { "cache-control": retryMs > 0 ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=300" } },
+    { headers: { "cache-control": retryMs > 0 || nativeMissing ? "no-store" : "public, max-age=60, s-maxage=300, stale-while-revalidate=300" } },
   );
 }
 

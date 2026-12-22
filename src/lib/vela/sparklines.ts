@@ -113,6 +113,21 @@ export const SPARK_MAX_POOLS = 3;
 /** Top-pool entries scanned per mint, so a huge unproven list cannot make the parser walk it all. */
 export const SPARK_MAX_POOL_SCAN = 10;
 
+/**
+ * Address identity for pool-side proof. Solana base58 is case-sensitive and
+ * must match exactly; EVM 0x addresses are the same contract in checksummed
+ * or lowercase form, and GeckoTerminal mixes the two (token attributes vs
+ * relationship ids), which proved neither side and blanked ETH/BNB/BTC Home
+ * graphs as a remembered miss (Joe, 2026-12-22). Fold case only for exact
+ * 40-hex 0x addresses, never for base58.
+ */
+const EVM_ADDRESS = /^0x[0-9a-fA-F]{40}$/;
+export function samePoolAddress(a: string | null, b: string | null): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  return EVM_ADDRESS.test(a) && EVM_ADDRESS.test(b) && a.toLowerCase() === b.toLowerCase();
+}
+
 /** GeckoTerminal ids look like "solana_<address>". */
 const idAddress = (id: string | null): string | null => (id ? (id.includes("_") ? id.slice(id.indexOf("_") + 1) || null : id) : null);
 
@@ -152,8 +167,8 @@ export function parseGeckoTopPools(payload: unknown): Record<string, GeckoPoolRe
       const pool = poolId ? included.get(poolId) : undefined;
       const address = str(rec(pool?.attributes)?.address) ?? idAddress(poolId);
       if (!pool || !address || seen.has(address)) continue;
-      const isBase = sideMint(pool, "base_token") === mint;
-      const isQuote = sideMint(pool, "quote_token") === mint;
+      const isBase = samePoolAddress(sideMint(pool, "base_token"), mint);
+      const isQuote = samePoolAddress(sideMint(pool, "quote_token"), mint);
       if (isBase === isQuote) continue; // neither side, or impossibly both: unproven
       seen.add(address);
       refs.push({ pool: address, side: isBase ? "base" : "quote" });
@@ -197,8 +212,8 @@ export function parseGeckoTokenPools(payload: unknown, mint: string): GeckoPoolR
     const pool = rec(item);
     const address = str(rec(pool?.attributes)?.address);
     if (!pool || !address || seen.has(address)) continue;
-    const isBase = sideMint(pool, "base_token") === mint;
-    const isQuote = sideMint(pool, "quote_token") === mint;
+    const isBase = samePoolAddress(sideMint(pool, "base_token"), mint);
+    const isQuote = samePoolAddress(sideMint(pool, "quote_token"), mint);
     if (isBase === isQuote) continue;
     const reserve = num(rec(pool.attributes)?.reserve_in_usd);
     const volume = num(rec(rec(pool.attributes)?.volume_usd)?.h24);
