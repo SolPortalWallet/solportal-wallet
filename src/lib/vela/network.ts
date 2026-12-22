@@ -103,11 +103,13 @@ export function homeScreen(input: {
 }
 
 /**
- * More pages that exist only in the Playground (Practice mode). Revenue and
- * Daily rewards were removed from Practice (2026-12-21), so none remain;
- * Buy/Collectibles/dual routes are handled below.
+ * More pages that exist only in the Playground (Practice mode). Giveaway
+ * Links is Practice-only while real prizes stay flag-off pending written
+ * NJ counsel clearance (2026-12-22); Revenue and Daily rewards were
+ * removed from Practice (2026-12-21). Buy/Collectibles/dual routes are
+ * handled below.
  */
-const PLAYGROUND_ONLY_ROUTES = new Set<string>();
+const PLAYGROUND_ONLY_ROUTES = new Set<string>(["giveaway-links"]);
 /** More pages with a Playground version and a Mainnet version (liquid stake, real history, sites, security). */
 const DUAL_ROUTES = new Set(["stake", "activity", "sites", "security"]);
 

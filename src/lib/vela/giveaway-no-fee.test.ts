@@ -25,6 +25,7 @@ import {
 
 const page = readFileSync(new URL("../../components/vela/drop-test-page.tsx", import.meta.url), "utf8");
 const seedPage = readFileSync(new URL("../../components/vela/drop-test-seed-page.tsx", import.meta.url), "utf8");
+const sender = readFileSync(new URL("../../components/vela/giveaway-practice-sender.tsx", import.meta.url), "utf8");
 
 describe("giveaway no-fee (Joe 2026-12-22)", () => {
   it("fee is exactly zero at every prize, sender total equals prize, no third leg in rules", () => {
@@ -171,9 +172,10 @@ describe("giveaway no-fee (Joe 2026-12-22)", () => {
     assert.match(rules, /18\+ US/);
     assert.match(rules, /Entries 1-29 cannot/);
     assert.match(rules, /no take-back/i);
-    assert.doesNotMatch(rules + page + seedPage, /non-custodial|risk-free|audited/i);
-    assert.doesNotMatch(page + seedPage, /SolPortal fee 1%|fee 1% on top/i);
-    assert.match(seedPage, /Practice sender|Seal a giveaway/);
+    assert.doesNotMatch(rules + page + seedPage + sender, /non-custodial|risk-free|audited/i);
+    assert.doesNotMatch(page + seedPage + sender, /SolPortal fee 1%|fee 1% on top/i);
+    assert.match(sender, /Practice sender|Seal a giveaway/);
+    assert.match(seedPage, /GiveawayPracticeSender/, "operator seed page reuses the shared sender");
     assert.match(page, /#e0b86a/i);
     assert.doesNotMatch(page, /purple|#8b5cf6|#a855f7/i);
   });
