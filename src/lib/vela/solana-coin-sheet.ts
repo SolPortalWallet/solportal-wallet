@@ -309,16 +309,19 @@ export function coinSheetSellPair(mint: string): { payMint: string; receiveMint:
 }
 
 /**
- * Client chart retry: at most 3 retries, backoff doubling from a 2s floor
- * and always respecting the server's wait (its Retry-After equivalent,
- * retryMs) up to a 5-minute bound. A definitive answer (retryMs 0) is
+ * Client chart retry while the sheet stays open (Joe, 2026-12-22: a
+ * 3-retry cap turned a one-minute budget wait into a permanently busy
+ * chart). No count cap — the sheet closing is the stop — but pacing is
+ * strict: always respect the server's wait (its Retry-After equivalent,
+ * retryMs), backoff doubling from a 2s floor to a 64s floor, one
+ * in-flight ask, 5-minute bound. A definitive answer (retryMs 0) is
  * never retried. Solana-sheet only — Telegram's chart retry is untouched.
  */
 export function solanaChartRetryDelay(retryMs: unknown, retriesDone: number): number | null {
-  if (!Number.isInteger(retriesDone) || retriesDone < 0 || retriesDone >= 3) return null;
+  if (!Number.isInteger(retriesDone) || retriesDone < 0) return null;
   if (retryMs === 0) return null;
   const serverWait = typeof retryMs === "number" && Number.isFinite(retryMs) && retryMs > 0 ? retryMs : 5_000;
-  const backoff = 2_000 * 2 ** retriesDone;
+  const backoff = 2_000 * 2 ** Math.min(retriesDone, 5);
   return Math.min(Math.max(serverWait, backoff, 1_000), 5 * 60_000);
 }
 

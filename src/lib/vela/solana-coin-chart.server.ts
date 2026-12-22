@@ -137,7 +137,7 @@ function creditedOf(mint: string, pools: TokenCheckPool[]): TokenCheckPool[] {
     .map((p) => ({ ...p, address: p.address.trim() }));
 }
 
-type Credited = { ok: true; generatedAt: number; credited: TokenCheckPool[] } | { ok: false; retryMs: number };
+type Credited = { ok: true; generatedAt: number; credited: TokenCheckPool[]; rawAddresses: string[] } | { ok: false; retryMs: number };
 
 async function loadCredited(mint: string, deps: SolanaCoinChartDeps, kv: ChartKv | null, ip: string): Promise<Credited> {
   const now = deps.now ?? Date.now;
@@ -150,7 +150,7 @@ async function loadCredited(mint: string, deps: SolanaCoinChartDeps, kv: ChartKv
       // A failed pools read is transient, never "no credited pool". It sits
       // in Token Check's memory cache, so ask again when that copy expires.
       if (!check.sources.pools) return { ok: false, retryMs: Math.min(TOKEN_CHECK_CACHE_MS, Math.max(5_000, check.generatedAt + TOKEN_CHECK_CACHE_MS - now())) };
-      return { ok: true, generatedAt: check.generatedAt, credited: creditedOf(mint, check.data.pools) };
+      return { ok: true, generatedAt: check.generatedAt, credited: creditedOf(mint, check.data.pools), rawAddresses: check.data.pools.map((p) => p.address.trim()) };
     } catch (error) {
       return { ok: false, retryMs: error instanceof TokenCheckUnavailableError && error.rateLimited ? 30_000 : 5_000 };
     }
@@ -161,7 +161,7 @@ async function loadCredited(mint: string, deps: SolanaCoinChartDeps, kv: ChartKv
     warmRetryMs = hit.retryMs;
   }
   const snapshot = await readCreditedSnapshot(mint, now(), kv);
-  if (snapshot) return { ok: true, generatedAt: snapshot.generatedAt, credited: creditedOf(mint, snapshot.pools) }; // zero CoinGecko
+  if (snapshot) return { ok: true, generatedAt: snapshot.generatedAt, credited: creditedOf(mint, snapshot.pools), rawAddresses: snapshot.pools.map((p) => p.address.trim()) }; // zero CoinGecko
   if (warmRetryMs !== null) return { ok: false, retryMs: warmRetryMs };
   const guard = await guardTokenCheckBudget({
     ip,
@@ -191,13 +191,21 @@ async function persistedStaleChart(
   deps: SolanaCoinChartDeps,
   kv: ChartKv | null,
   retryMs: number,
+  /** When a fresh credited set exists, only its exact pools may serve stale. */
+  creditedNow?: readonly TokenCheckPool[],
+  /** Pools a fresh page-1 answer showed but excluded: their stale never serves. */
+  excludedPools?: ReadonlySet<string>,
 ): Promise<SolanaCoinChart | null> {
   const now = deps.now ?? Date.now;
   const q = COIN_TIMEFRAME_QUERY[tf];
   const stored = selectionCache.get(mint) ?? (kv ? await kv.get(`solchart:sel:v1:${mint}`).catch(() => null) : null);
   const hint = persistedChartHint(stored, mint, now());
   if (!hint) return null;
-  for (const candidate of hint.slice(0, 2)) {
+  const allowed = (creditedNow
+    ? hint.filter((c) => creditedNow.some((p) => p.address === c.pool && p.counterpartyMint === c.counterpartyMint))
+    : hint
+  ).filter((c) => !excludedPools?.has(c.pool));
+  for (const candidate of allowed.slice(0, 2)) {
     const key = `${mint}:${candidate.pool}:${candidate.side}:${tf}`;
     let entry = candleCache.get(key) ?? null;
     if (entry && now() - entry.at > CHART_STALE_MAX_MS) entry = null;
@@ -241,14 +249,18 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
       plan: () => (deps.tokenCheck?.config ?? coingeckoConfig()).plan,
       ipLimits: "always", store: deps.rateStore, warm: () => false,
     });
-    if (!guard.ok) return blank(mint, tf, { generatedAt, retryMs: Math.max(1_000, guard.retryAfterSec * 1000) });
+    if (!guard.ok) {
+      const retryMs = Math.max(1_000, guard.retryAfterSec * 1000);
+      return (await persistedStaleChart(mint, tf, deps, kv, retryMs, undefined, new Set(credited.rawAddresses))) ?? blank(mint, tf, { generatedAt, retryMs });
+    }
     try {
       const page2 = await (deps.loadPoolPage2 ?? ((m: string) => loadTokenCheckPoolsPage2(m, deps.tokenCheck)))(mint);
       const seen = new Set<string>();
       setBounded(page2Cache, mint, { at: now(), pools: page2 });
       credited.credited = creditedOf(mint, page2).filter((p) => p.address && !seen.has(p.address) && seen.add(p.address));
     } catch (error) {
-      return blank(mint, tf, { generatedAt, retryMs: error instanceof CoinGeckoError && error.status === 429 ? 30_000 : 5_000 });
+      const retryMs = error instanceof CoinGeckoError && error.status === 429 ? 30_000 : 5_000;
+      return (await persistedStaleChart(mint, tf, deps, kv, retryMs, undefined, new Set(credited.rawAddresses))) ?? blank(mint, tf, { generatedAt, retryMs });
     }
     }
     if (!credited.credited.length) return blank(mint, tf, { generatedAt, unavailable: "no-credited-pool" });
@@ -257,6 +269,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
   const deadline = now() + GECKO_BUDGET_MS;
   const gecko = (url: string) => getSolanaGeckoJson(url, deadline, { ...deps.gecko, now }, ip);
   const selectionKey = `solchart:sel:v1:${mint}`;
+  let selectionPersisted = false;
   let stored: StoredSelection | null = selectionCache.get(mint) ?? null;
   let confirmed = stored ? reuseSelection(stored, credited.credited, now()) : null;
   if (!confirmed && kv) {
@@ -264,6 +277,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     confirmed = reuseSelection(shared, credited.credited, now());
     if (confirmed) {
       stored = shared as StoredSelection;
+      selectionPersisted = true;
       setBounded(selectionCache, mint, stored);
     }
   }
@@ -276,19 +290,30 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     const asked = credited.credited.map((p) => encodeURIComponent(p.address)).join(",");
     const res = await gecko(`${SOLANA_GECKO_BASE}/pools/multi/${asked}?include=base_token,quote_token`);
     if (!res.ok) {
-      if (res.transient) return blank(mint, tf, { generatedAt, retryMs: Math.max(1_000, res.waitMs) });
+      if (res.transient) {
+        const retryMs = Math.max(1_000, res.waitMs);
+        const stale = await persistedStaleChart(mint, tf, deps, kv, retryMs, credited.credited);
+        return stale ? { ...stale, generatedAt } : blank(mint, tf, { generatedAt, retryMs });
+      }
       setBounded(refusalCache, `${credit}|multi`, now());
       return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
     }
     confirmed = confirmCreditedPools(res.body, mint, credited.credited);
-    if (!confirmed) return blank(mint, tf, { generatedAt, retryMs: 5_000 }); // not an answer shape: transient, not no-pool
+    if (!confirmed) {
+      const stale = await persistedStaleChart(mint, tf, deps, kv, 5_000, credited.credited);
+      return stale ? { ...stale, generatedAt } : blank(mint, tf, { generatedAt, retryMs: 5_000 }); // not an answer shape: transient, not no-pool
+    }
     if (!confirmed.length) {
       setBounded(confirmedNoneCache, credit, now());
       return blank(mint, tf, { generatedAt, unavailable: "no-candles" });
     }
     stored = selectionOf(now(), credited.credited, confirmed);
     setBounded(selectionCache, mint, stored);
-    // Redis only once real candles exist below: arbitrary mints must not mint keys on a blank.
+    // Persist the proven selection NOW (Joe, 2026-12-22): if candles are
+    // budget-busy, the next open still skips the pools/multi spend and
+    // asks only for OHLCV. Credited + Gecko-confirmed pools only — an
+    // arbitrary mint with no credited pool never mints a key.
+    if (kv) selectionPersisted = await kv.set(selectionKey, stored, CHART_STALE_MAX_MS).then(() => true, () => false);
   }
 
   const q = COIN_TIMEFRAME_QUERY[tf];
@@ -324,7 +349,9 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     if (!res.ok && res.transient) {
       const retryMs = Math.max(1_000, res.waitMs);
       if (entry) return stale({ c: candidate, ...entry }, retryMs);
-      return staleFallback ? stale(staleFallback, retryMs) : blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs });
+      if (staleFallback) return stale(staleFallback, retryMs);
+      const persisted = await persistedStaleChart(mint, tf, deps, kv, retryMs, confirmed.map((c) => c.pool));
+      return persisted ? { ...persisted, generatedAt } : blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs });
     }
     if (!res.ok) {
       // A definitive upstream refusal is not a genuine empty 200: no cascade.
@@ -335,7 +362,9 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     const candles = parseSolanaCoinCandles(res.body, q.limit, now());
     if (!candles) {
       if (entry) return stale({ c: candidate, ...entry }, 5_000);
-      return staleFallback ? stale(staleFallback, 5_000) : blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs: 5_000 });
+      if (staleFallback) return stale(staleFallback, 5_000);
+      const persisted = await persistedStaleChart(mint, tf, deps, kv, 5_000, confirmed.map((c) => c.pool));
+      return persisted ? { ...persisted, generatedAt } : blank(mint, tf, { ...ofPool(candidate), generatedAt, retryMs: 5_000 });
     }
     if (!candles.length) {
       setBounded(emptyCache, key, now()); // memory only, ten minutes: a blank mints no Redis key
@@ -347,7 +376,7 @@ async function loadChart(mint: string, tf: CoinTimeframe, deps: SolanaCoinChartD
     emptyCache.delete(key);
     if (kv) {
       await kv.set(`solchart:candle:v1:${key}`, fresh, CHART_CANDLE_RETENTION_MS).catch(() => {});
-      if (stored) await kv.set(selectionKey, stored, CHART_STALE_MAX_MS).catch(() => {}); // hint lives to the stale bound; reuse still enforces its own 1h
+      if (stored && !selectionPersisted) await kv.set(selectionKey, stored, CHART_STALE_MAX_MS).catch(() => {}); // hint lives to the stale bound; reuse still enforces its own 1h
     }
     return blank(mint, tf, { ...ofPool(candidate), generatedAt, candles });
   }
